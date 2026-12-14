@@ -83,8 +83,8 @@ export interface RepoSettingsDigest {
 export type RepoSettingsCompareView =
   | { status: 'missing' }
   | { status: 'invalid'; error: string }
-  | { status: 'identical'; digest: RepoSettingsDigest }
-  | { status: 'diff'; digest: RepoSettingsDigest; diff: SettingsDiffEntry[] }
+  | { status: 'identical'; digest: RepoSettingsDigest; savedAt: string }
+  | { status: 'diff'; digest: RepoSettingsDigest; savedAt: string; diff: SettingsDiffEntry[] }
 
 /** 「保存到仓库」的结果：commit = 新提交短 sha；null = 内容一致，无变化不提交 */
 export interface RepoSettingsSaveResult {
