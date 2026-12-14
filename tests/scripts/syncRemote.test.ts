@@ -150,6 +150,19 @@ describe('sync-remote.sh', () => {
     expect(existsSync(lock)).toBe(true)
   })
 
+  it('artifact 锁存在：SYNC_ISSUE=artifact-lock 退出码 2，不做任何事', () => {
+    env = createSyncEnv()
+    env.advanceRemote('develop', 'remote-develop')
+    const lock = join(env.repo, '.git', 'flagship-artifact.lock')
+    writeFileSync(lock, 'app writing docs\n')
+    const before = env.sha('develop')
+    const r = env.sync()
+    expect(r.code).toBe(2)
+    expect(marker(r.out, 'SYNC_ISSUE')).toContain('artifact-lock')
+    expect(env.sha('develop')).toBe(before)
+    expect(existsSync(lock)).toBe(true)
+  })
+
   it('远端缺 develop 分支：跳过它，其余分支照常处理，skipped 里列出', () => {
     env = createSyncEnv()
     env.git(env.remote, 'update-ref', '-d', 'refs/heads/develop')
