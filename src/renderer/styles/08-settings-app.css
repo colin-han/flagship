@@ -22,7 +22,7 @@
 .settings-panel .settings-check-label { color: var(--text); font-size: 13px; }
 .settings-note { margin: 0; }
 .settings-row input, .settings-row textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
-.settings-row textarea { resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.settings-row textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
 .settings-hint.clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .settings-hint-toggle { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0 0 0 6px; }
 .settings-thresholds { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }

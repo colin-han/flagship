@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   KILL_GRACE_MS,
+  SETUP_ALLOWED_TOOLS,
   SETUP_DENIED_TOOLS,
   SETUP_INITIAL_PROMPT,
   NOT_TRUSTED_CODE,
@@ -21,6 +22,7 @@ import { SETUP_MCP_PROJECT, type SetupCreateOptions } from '../../../src/main/mc
 import type { ChatEvent } from '../../../src/shared/setupChat'
 import type { SetupAssistantEndReason, SetupDraft } from '../../../src/shared/setupDraft'
 import type { CreateProjectResult } from '../../../src/shared/ipc'
+import type { SetupRuntimeConfig } from '../../../src/main/project/setupRuntime'
 
 /** 假的 stream-json 进程：记录 stdin，测试里手动吐 stdout / 退出 */
 class FakeProc implements ChatProcess {
@@ -266,6 +268,66 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     await expect(h.svc.start(1, '/repo/demo')).rejects.toThrow(/写不了/)
     expect(h.svc.activeCount()).toBe(0)
     expect(h.spawns).toEqual([])
+  })
+
+  it('未配置 Model Profile（无 runtime 依赖）时保持现状：不传 --model / --settings（TK-20）', async () => {
+    const h = harness()
+    await h.svc.start(1, '/repo/demo')
+    expect(h.spawns[0].args).not.toContain('--model')
+    expect(h.spawns[0].args).not.toContain('--settings')
+  })
+
+  it('按系统默认 Model Profile 运行：--model / --settings 用解析结果，只读约束不变；默认 Profile 改后下一次拉起用新配置（TK-20）', async () => {
+    let cfg: SetupRuntimeConfig = { model: 'glm-5.3', settings: '{"env":{"ANTHROPIC_BASE_URL":"https://demo.example"}}' }
+    const h = harness({ runtime: () => cfg })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const args = h.spawns[0].args
+    expect(args[args.indexOf('--model') + 1]).toBe('glm-5.3')
+    expect(JSON.parse(args[args.indexOf('--settings') + 1])).toMatchObject({ env: { ANTHROPIC_BASE_URL: 'https://demo.example' } })
+    expect(args[args.indexOf('--permission-prompts') + 1]).toBe('none')
+    expect(args[args.indexOf('--allowedTools') + 1].split(',')).toEqual(SETUP_ALLOWED_TOOLS)
+    expect(args[args.indexOf('--disallowedTools') + 1].split(',')).toEqual(SETUP_DENIED_TOOLS)
+    // 运行中的进程不打断
+    h.procs[0].emit(...reply('m1', '好的', 'sess-1'))
+    cfg = { model: 'opus' }
+    h.svc.send(1, id, '下一句')
+    expect(h.spawns).toHaveLength(1)
+    // 默认 Profile 改了：下一次拉起（进程退出后续上时）用新配置
+    h.procs[0].exit(0)
+    h.svc.send(1, id, '再一句')
+    expect(h.spawns).toHaveLength(2)
+    const next = h.spawns[1].args
+    expect(next[next.indexOf('--model') + 1]).toBe('opus')
+    expect(next).not.toContain('--settings')
+    expect(next[next.indexOf('--resume') + 1]).toBe('sess-1')
+  })
+
+  it('回退：--model 用默认模型、不带 --settings，聊天里一行提示回退原因（TK-20）', async () => {
+    const h = harness({ runtime: () => ({ model: 'sonnet', fallback: '项目使用默认 Profile，但未设置默认 Profile，已回退到默认模型 sonnet + claude-official' }) })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const args = h.spawns[0].args
+    expect(args[args.indexOf('--model') + 1]).toBe('sonnet')
+    expect(args).not.toContain('--settings')
+    expect(h.svc.chatOf(id)?.messages.some((m) => m.role === 'system' && m.text.includes('已回退到默认模型 sonnet'))).toBe(true)
+  })
+
+  it('默认 Profile 是尚未确认网络的智能 Profile：不用占位配置启动；确认后下一条消息拉起，等待期间的消息不丢（TK-20）', async () => {
+    let cfg: SetupRuntimeConfig = { awaitingNetwork: 'sm' }
+    const h = harness({ runtime: () => cfg })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    expect(h.spawns).toEqual([])
+    expect(h.procs).toEqual([])
+    expect(h.svc.chatOf(id)?.messages.some((m) => m.role === 'system' && m.text.includes('等待网络确认后启动'))).toBe(true)
+    // 等待期间用户发的消息排队，不丢
+    h.svc.send(1, id, '先用默认设置吧')
+    expect(h.spawns).toEqual([])
+    cfg = { model: 'glm-5.3', settings: '{"env":{}}' }
+    h.svc.send(1, id, '好了吗')
+    expect(h.spawns).toHaveLength(1)
+    const args = h.spawns[0].args
+    expect(args[args.indexOf('--model') + 1]).toBe('glm-5.3')
+    expect(args).toContain('--settings')
+    expect(h.procs[0].sent()).toEqual([SETUP_INITIAL_PROMPT, '先用默认设置吧', '好了吗'])
   })
 })
 

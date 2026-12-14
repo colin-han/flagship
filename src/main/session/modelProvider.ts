@@ -54,6 +54,15 @@ export function configureProfiles(opts: { custom?: Record<string, CustomModelPro
 
 export const isBuiltinProfile = (name: string): boolean => Object.hasOwn(BUILTIN_PROFILES, name)
 export const isKnownProfile = (name: string): boolean => isBuiltinProfile(name) || Object.hasOwn(custom, name)
+
+/** provider 是否可用（存在且密钥齐全）；解析失败（如缺密钥）视为不存在，槽位解析据此回退。 */
+export const providerExists = (name: string): boolean => {
+  try {
+    return resolveProfile(name) !== undefined
+  } catch {
+    return false
+  }
+}
 /** 内置在前、自定义在后（按名字排序）。 */
 export const profileNames = (): string[] => [...Object.keys(BUILTIN_PROFILES), ...Object.keys(custom).sort()]
 export const customProfiles = (): Record<string, CustomModelProvider> => custom
