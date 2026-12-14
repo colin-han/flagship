@@ -11,7 +11,7 @@ import { shortcutKeys } from '@shared/shortcutRegistry'
 
 /** 终端字体与行距；以后放进设置页（D5）时从这里取默认值。 */
 export const TERMINAL_FONT = {
-  fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+  fontFamily: '"Maple Mono NF CN", ui-monospace, "SF Mono", Menlo, Consolas, monospace',
   fontSize: 14,
   lineHeight: 1.35,
   letterSpacing: 0.2

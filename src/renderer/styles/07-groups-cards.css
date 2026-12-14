@@ -93,7 +93,7 @@
 .rejection-note { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
 .drawer-rejection details { margin-top: 6px; }
 .drawer-rejection summary { cursor: pointer; color: var(--text-dim); }
-.rejection-output { margin: 6px 0 0; max-height: 240px; overflow: auto; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.rejection-output { margin: 6px 0 0; max-height: 240px; overflow: auto; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .drawer-review-note { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 
 /* memory 面板 */
