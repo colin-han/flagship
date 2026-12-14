@@ -86,7 +86,8 @@ const projectSettingsPatch = z
     mergeChecks: mergeChecksSchema.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
-    modelProfile: z.string().trim().max(100).nullable().optional()
+    modelProfile: z.string().trim().max(100).nullable().optional(),
+    artifactDir: z.string().trim().max(500).nullable().optional()
   })
   .strict()
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
@@ -328,6 +329,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
+  handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
+  handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
+  handle(IPC.applyRepoProjectSettings, (e) => c.applyRepoProjectSettings(e.sender.id))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())

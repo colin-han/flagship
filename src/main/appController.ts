@@ -883,6 +883,9 @@ export class AppController {
   addWorker(...a: Parameters<WorkerConfigService['addWorker']>): ReturnType<WorkerConfigService['addWorker']> { return this.workers.addWorker(...a) }
   rerunWorktreeSetup(...a: Parameters<WorkerConfigService['rerunWorktreeSetup']>): ReturnType<WorkerConfigService['rerunWorktreeSetup']> { return this.workers.rerunWorktreeSetup(...a) }
   updateProjectSettings(...a: Parameters<WorkerConfigService['updateProjectSettings']>): ReturnType<WorkerConfigService['updateProjectSettings']> { return this.workers.updateProjectSettings(...a) }
+  compareRepoProjectSettings(...a: Parameters<WorkerConfigService['compareRepoProjectSettings']>): ReturnType<WorkerConfigService['compareRepoProjectSettings']> { return this.workers.compareRepoProjectSettings(...a) }
+  saveRepoProjectSettings(...a: Parameters<WorkerConfigService['saveRepoProjectSettings']>): ReturnType<WorkerConfigService['saveRepoProjectSettings']> { return this.workers.saveRepoProjectSettings(...a) }
+  applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }

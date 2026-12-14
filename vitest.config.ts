@@ -15,6 +15,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
   'tests/main/project/preflight.test.ts',
+  // 项目设置保存到 git 仓库（D-6 / TK-21）
+  'tests/main/project/settingsFile.test.ts',
   'tests/scripts/signMac.test.ts',
   // 每日同步远端脚本（D-3 / TK-15）
   'tests/scripts/syncRemote.test.ts',

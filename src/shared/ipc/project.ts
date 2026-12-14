@@ -1,6 +1,7 @@
 import type { TaskLevel } from '../dispatchRules'
-import type { PhaseStatus, TaskSchedule } from '../types'
+import type { PhaseStatus, ProjectConfig, TaskSchedule } from '../types'
 import type { PreflightFixId } from '../projectPreflight'
+import type { SettingsDiffEntry } from '../projectSettingsFile'
 
 /** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
 export interface TaskDispatchPatch {
@@ -68,3 +69,30 @@ export type CreateProjectResult = { ok: true } | { ok: false; code?: string; bra
 /** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
 export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'wake'
 export type Unsubscribe = () => void
+
+/** 项目设置保存到 git 仓库（D-6 / TK-21）：`.flagship/settings-<主工作分支>.json` */
+
+/** 设置文件内容摘要 */
+export interface RepoSettingsDigest {
+  /** sha256 前 12 个十六进制字符 */
+  sha256: string
+  bytes: number
+}
+
+/** 「读取仓库文件并与本地比较」的结果 */
+export type RepoSettingsCompareView =
+  | { status: 'missing' }
+  | { status: 'invalid'; error: string }
+  | { status: 'identical'; digest: RepoSettingsDigest }
+  | { status: 'diff'; digest: RepoSettingsDigest; diff: SettingsDiffEntry[] }
+
+/** 「保存到仓库」的结果：commit = 新提交短 sha；null = 内容一致，无变化不提交 */
+export interface RepoSettingsSaveResult {
+  commit: string | null
+}
+
+/** 「从仓库读取」的结果：应用后的项目配置与未应用的项（会话增删 / kind / cwd 变化等，附原因） */
+export interface RepoSettingsApplyResult {
+  cfg: ProjectConfig
+  skipped: string[]
+}

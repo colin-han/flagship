@@ -30,7 +30,7 @@ import type { RemotePairResult, RemoteStateView } from './remote'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe } from './project'
+import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 /** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
@@ -285,6 +285,12 @@ export interface FlagshipApi {
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
+  /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */
+  compareRepoProjectSettings(): Promise<RepoSettingsCompareView>
+  /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致返回 commit=null */
+  saveRepoProjectSettings(): Promise<RepoSettingsSaveResult>
+  /** 「从仓库读取」：应用仓库设置文件的可移植字段；返回应用后的配置与未应用的项 */
+  applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
