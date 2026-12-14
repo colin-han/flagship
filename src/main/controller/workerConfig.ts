@@ -437,8 +437,8 @@ export class WorkerConfigService {
       return { status: 'invalid', error: e instanceof Error ? e.message : String(e) }
     }
     const diff = diffProjectSettings(ctx.cfg, file)
-    if (diff.length === 0) return { status: 'identical', digest }
-    return { status: 'diff', digest, diff }
+    if (diff.length === 0) return { status: 'identical', digest, savedAt: file.savedAt }
+    return { status: 'diff', digest, savedAt: file.savedAt, diff }
   }
 
   /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致时不提交。 */

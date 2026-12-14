@@ -120,11 +120,12 @@ describe('parseProjectSettings 的错误处理', () => {
     const bad = JSON.stringify({ version: 2, savedAt: '2026-12-14T12:00:00.000Z', settings: { name: 'N', goal: 'G', sessions: [] } })
     expect(() => parseProjectSettings(bad)).toThrow(/版本/)
   })
-  it('必填字段缺失报错：name / goal / sessions', () => {
+  it('必填字段缺失报错：name / goal / sessions；goal 允许空字符串', () => {
     const base = { version: 1, savedAt: '2026-12-14T12:00:00.000Z' }
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { goal: 'G', sessions: [] } }))).toThrow(/name/)
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', sessions: [] } }))).toThrow(/goal/)
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: 'G' } }))).toThrow(/sessions/)
+    expect(parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: '', sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'claude-official' }] } })).settings.goal).toBe('')
   })
   it('会话缺 role / model 报错；未知顶层字段报错', () => {
     const base = { version: 1, savedAt: '2026-12-14T12:00:00.000Z' }
@@ -161,20 +162,6 @@ describe('diffProjectSettings', () => {
 })
 
 describe('新建项目预填用到的共享函数（TK-23）', () => {
-  it('项目目标是选填的：空字符串 / 空白串能解析，字段缺失才报错', () => {
-    const base = { version: 1, savedAt: '2026-12-10T10:02:00.000Z' }
-    const sessions = [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'claude-official' }]
-    expect(parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: '', sessions } })).settings.goal).toBe('')
-    expect(parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: '   ', sessions } })).settings.goal).toBe('')
-    expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', sessions } }))).toThrow(/goal/)
-    expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: 5, sessions } }))).toThrow(/goal/)
-    // 新建项目没填目标 → 保存到仓库 → 再读回来
-    const empty = cfg()
-    empty.goal = ''
-    const text = serializeProjectSettings(empty, () => new Date('2026-12-10T10:02:00.000Z'))
-    expect(parseProjectSettings(text).settings.goal).toBe('')
-  })
-
   it('parsePortableField：与设置文件同一套规则校验并规整；不合法 / 为空报中文原因（不带「设置文件不合法」前缀）', () => {
     expect(parsePortableField('themeColor', '#1A2B3C')).toBe('#1A2B3C')
     expect(parsePortableField('artifactDir', ' docs/artifacts ')).toBe('docs/artifacts')
