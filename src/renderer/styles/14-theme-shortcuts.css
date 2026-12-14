@@ -45,7 +45,7 @@
 /* 快捷键提示（TK-154 / TK-175）：浮层，始终挂载，用 opacity 显隐——出现 / 消失都不占布局空间。
    按下修饰键立即显示，200ms 淡入；隐藏时立即消失（base 无 transition，transition 只写在 .show 上）。
    宿主（.row / .item / 按钮）需 position: relative；默认贴在宿主右侧垂直居中。 */
-.kbd-hint, .kbd-static { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 13px/18px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.kbd-hint, .kbd-static { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-active); color: var(--text); font: 600 13px/18px 'Maple Mono NF CN', ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 .kbd-hint { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 5; opacity: 0; pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
 .kbd-hint.show { opacity: 1; transition: opacity 200ms ease-out; }
 .kbd-host { position: relative; display: inline-block; }
@@ -69,5 +69,5 @@
 }
 
 /* 确认框按钮上的快捷键标注（TK-177） */
-.btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.btn-key { margin-left: 6px; opacity: 0.75; font: 600 12px/1 'Maple Mono NF CN', ui-monospace, SFMono-Regular, Menlo, monospace; }
 

@@ -14,7 +14,7 @@
   --yellow: #e2c14b;
   --blue: #5b9bf0;
   --gray: #5c6370;
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: 'Maple Mono NF CN', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   color-scheme: dark;
 }
 
