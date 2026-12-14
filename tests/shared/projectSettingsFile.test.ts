@@ -116,11 +116,12 @@ describe('parseProjectSettings 的错误处理', () => {
     const bad = JSON.stringify({ version: 2, savedAt: '2026-12-14T12:00:00.000Z', settings: { name: 'N', goal: 'G', sessions: [] } })
     expect(() => parseProjectSettings(bad)).toThrow(/版本/)
   })
-  it('必填字段缺失报错：name / goal / sessions', () => {
+  it('必填字段缺失报错：name / goal / sessions；goal 允许空字符串', () => {
     const base = { version: 1, savedAt: '2026-12-14T12:00:00.000Z' }
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { goal: 'G', sessions: [] } }))).toThrow(/name/)
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', sessions: [] } }))).toThrow(/goal/)
     expect(() => parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: 'G' } }))).toThrow(/sessions/)
+    expect(parseProjectSettings(JSON.stringify({ ...base, settings: { name: 'N', goal: '', sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'claude-official' }] } })).settings.goal).toBe('')
   })
   it('会话缺 role / model 报错；未知顶层字段报错', () => {
     const base = { version: 1, savedAt: '2026-12-14T12:00:00.000Z' }

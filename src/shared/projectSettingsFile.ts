@@ -167,7 +167,9 @@ export function parseProjectSettings(text: string): ProjectSettingsFile {
   if (Number.isNaN(Date.parse(savedAt))) throw bad('savedAt 不是有效的 ISO 时间')
   const s = asRecord(root.settings, 'settings 不是对象')
   for (const k of Object.keys(s)) if (!(PROJECT_KEYS as readonly string[]).includes(k)) throw bad(`settings 有未知字段 ${k}`)
-  const out: Record<string, unknown> = { name: asStr(s.name, 'settings.name 缺失'), goal: asStr(s.goal, 'settings.goal 缺失（可为空字符串）') }
+  if (typeof s.name !== 'string' || s.name.trim() === '') throw bad('settings.name 缺失')
+  if (typeof s.goal !== 'string') throw bad('settings.goal 缺失') // goal 允许空字符串
+  const out: Record<string, unknown> = { name: s.name, goal: s.goal }
   const releaseBranch = optStr(s.releaseBranch, 'settings.releaseBranch 不合法')
   if (releaseBranch !== undefined) out.releaseBranch = releaseBranch
   if (s.icon !== undefined) {
