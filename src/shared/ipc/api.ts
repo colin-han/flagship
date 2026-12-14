@@ -30,7 +30,7 @@ import type { RemotePairResult, RemoteStateView } from './remote'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from './project'
+import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 /** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
@@ -71,6 +71,8 @@ export interface FlagshipApi {
   projectPreflight(req: PreflightRequest): Promise<import('../projectPreflight').PreflightItem[]>
   /** 执行用户勾选的修复（建分支 / 补 .gitignore / 生成 CLAUDE.md），不提交不推送；返回逐项结果 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]>
+  /** 新建项目预填（D-6 / TK-23）：读仓库里该主工作分支的设置文件（只读；检出在别的分支时走 git show） */
+  readRepoProjectSettings(repoPath: string, mainBranch: string): Promise<RepoSettingsReadView>
   /** 「去信任」（TK-254）：在仓库里拉起交互式 claude 的临时终端；已信任则直接返回 trusted、不拉起 */
   trustTerminalStart(repoPath: string, cols: number, rows: number): Promise<import('../types').TrustTerminalStart>
   trustTerminalWrite(id: string, data: string): Promise<void>

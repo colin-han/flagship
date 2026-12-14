@@ -5,11 +5,14 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
+import { readFromRepo } from '../project/settingsFile'
+import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
+import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
-import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
+import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
@@ -92,6 +95,31 @@ export class ProjectLifecycleService {
   defaultWorktreeRoot(slug: string): string {
     validateSlug(slug)
     return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
+  }
+
+  /**
+   * 新建项目预填（D-6 / TK-23）：读仓库里该主工作分支的设置文件（只读；主工作分支没检出时走 git show）。
+   * 文件不存在 / 不合法 / 读取失败都如实返回，不抛错——预填只是锦上添花，不能挡住创建项目。
+   * 文件引用的模型 Profile 本机没有时用 unknownProfile 指出，由界面 / 助手决定不采用（采用会让创建失败）。
+   */
+  async readRepoProjectSettings(repoPath: string, mainBranch: string): Promise<RepoSettingsReadView> {
+    const path = settingsFileName(mainBranch)
+    let text: string | undefined
+    try {
+      text = await readFromRepo(repoPath, mainBranch, this.h.deps.artifactGit ?? realArtifactGitDeps())
+    } catch (e) {
+      return { status: 'unreadable', path, error: e instanceof Error ? e.message : String(e) }
+    }
+    if (text === undefined) return { status: 'missing', path }
+    let file: ProjectSettingsFile
+    try {
+      file = parseProjectSettings(text)
+    } catch (e) {
+      return { status: 'invalid', path, error: e instanceof Error ? e.message : String(e) }
+    }
+    const profile = file.settings.modelProfile
+    const known = profile !== undefined && profile !== USE_DEFAULT && (this.h.deps.settings.modelProfiles?.[profile] !== undefined || this.h.deps.settings.smartProfiles?.[profile] !== undefined)
+    return { status: 'found', path, file, ...(profile !== undefined && !known ? { unknownProfile: profile } : {}) }
   }
 
   /**

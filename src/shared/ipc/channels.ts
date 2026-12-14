@@ -4,6 +4,7 @@ export const IPC = {
   createProject: 'flagship:createProject',
   projectPreflight: 'flagship:projectPreflight',
   projectApplyFixes: 'flagship:projectApplyFixes',
+  readRepoProjectSettings: 'flagship:readRepoProjectSettings',
   trustTerminalStart: 'flagship:trustTerminalStart',
   trustTerminalWrite: 'flagship:trustTerminalWrite',
   trustTerminalResize: 'flagship:trustTerminalResize',

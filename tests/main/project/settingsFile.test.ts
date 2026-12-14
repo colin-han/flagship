@@ -1,4 +1,7 @@
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { ProjectLifecycleService, type ProjectLifecycleServiceHost } from '../../../src/main/controller/projectLifecycle'
+import { serializeProjectSettings } from '../../../src/shared/projectSettingsFile'
+import type { ProjectConfig } from '../../../src/shared/types'
 import { rmSync, utimesSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -110,5 +113,65 @@ describe('项目设置文件：写并提交（saveToRepo）', () => {
       expect(git('log', '-1', '--stat', '--format=').trim()).toContain('settings-develop.json')
     },
     REAL_PROCESS_TIMEOUT_MS * 4
+  )
+})
+
+describe('新建项目预填读取（readRepoProjectSettings，TK-23）：真实 git 临时仓库', () => {
+  const host = (profiles: Record<string, unknown>): ProjectLifecycleServiceHost => ({ deps: { artifactGit: deps, settings: { modelProfiles: profiles, smartProfiles: {} } } }) as unknown as ProjectLifecycleServiceHost
+  const cfg = (): ProjectConfig => ({
+    slug: 'demo',
+    name: 'Demo',
+    repoPath: repo,
+    mainBranch: 'develop',
+    goal: '',
+    worktreeRoot: '/wt/demo',
+    modelProfile: 'Fast',
+    sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p' }]
+  })
+
+  it(
+    '主工作分支没检出时走 git show 读到文件并解析；引用的模型 Profile 本机没有时指出',
+    async () => {
+      await setup()
+      const rel = settingsFilePathOf('develop')
+      await mkdir(dirname(join(repo, rel)), { recursive: true })
+      await writeFile(join(repo, rel), serializeProjectSettings(cfg(), () => new Date('2026-12-10T10:02:00.000Z')), 'utf8')
+      git('add', rel)
+      git('commit', '-q', '-m', 'settings')
+      git('switch', '-q', '-c', 'other', 'HEAD~1') // 仓库检出在别的分支：预填靠 git show
+      expect(await readFile(join(repo, rel), 'utf8').catch(() => 'missing')).toBe('missing')
+      const found = await new ProjectLifecycleService(host({ Fast: {} })).readRepoProjectSettings(repo, 'develop')
+      expect(found).toEqual({
+        status: 'found',
+        path: '.flagship/settings-develop.json',
+        file: { version: 1, savedAt: '2026-12-10T10:02:00.000Z', settings: { name: 'Demo', goal: '', modelProfile: 'Fast', sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p' }] } }
+      })
+      expect(await new ProjectLifecycleService(host({})).readRepoProjectSettings(repo, 'develop')).toMatchObject({ status: 'found', unknownProfile: 'Fast' })
+      // 检出在主工作分支时读工作区文件（未提交的修改也读得到）
+      git('switch', '-q', 'develop')
+      expect(await new ProjectLifecycleService(host({ Fast: {} })).readRepoProjectSettings(repo, 'develop')).toMatchObject({ status: 'found' })
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '没有文件 / 分支不存在 / 不是 git 仓库 / 目录不存在 → missing；文件不合法 → invalid（带原因），都不抛错',
+    async () => {
+      await setup()
+      const svc = new ProjectLifecycleService(host({}))
+      expect(await svc.readRepoProjectSettings(repo, 'develop')).toEqual({ status: 'missing', path: '.flagship/settings-develop.json' })
+      expect(await svc.readRepoProjectSettings(repo, 'release/x')).toEqual({ status: 'missing', path: '.flagship/settings-release_x.json' })
+      const plain = join(root!, 'plain')
+      await mkdir(plain)
+      expect(await svc.readRepoProjectSettings(plain, 'main')).toEqual({ status: 'missing', path: '.flagship/settings-main.json' })
+      expect(await svc.readRepoProjectSettings(join(root!, 'nope'), 'main')).toEqual({ status: 'missing', path: '.flagship/settings-main.json' })
+      const rel = settingsFilePathOf('develop')
+      await mkdir(dirname(join(repo, rel)), { recursive: true })
+      await writeFile(join(repo, rel), '{"version":9,', 'utf8')
+      expect(await svc.readRepoProjectSettings(repo, 'develop')).toMatchObject({ status: 'invalid', error: expect.stringContaining('JSON') })
+      await writeFile(join(repo, rel), JSON.stringify({ version: 2, savedAt: '2026-12-10T10:02:00.000Z', settings: { name: 'N', goal: '', sessions: [] } }), 'utf8')
+      expect(await svc.readRepoProjectSettings(repo, 'develop')).toMatchObject({ status: 'invalid', error: expect.stringContaining('版本') })
+    },
+    REAL_PROCESS_TIMEOUT_MS
   )
 })
