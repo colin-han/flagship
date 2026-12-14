@@ -2025,6 +2025,70 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(existsSync(join(paths.projectDir('alpha'), 'sessions.json'))).toBe(true)
   })
 
+  it('启动恢复：启动日志记录 restoring 与 ready 之间的各阶段（TK-24）', async () => {
+    const marks: string[] = []
+    controller = makeController({ startup: { mark: (l) => void marks.push(l), span: () => undefined } })
+    await controller.lifecycle.restoreProject(1, 'alpha')
+    expect(marks[0]).toBe('alpha: 开始恢复项目')
+    expect(marks).toEqual(expect.arrayContaining([expect.stringContaining('alpha: restoring')]))
+    // store.get（在 restoring 之前）、buildContext、writePromptFiles 都可见
+    expect(marks.some((m) => m.includes('store.get'))).toBe(true)
+    // restoring 与 loading-board 之间：buildContext 与 writePromptFiles 可见（卡住时最后一行就是那一步）
+    const i0 = marks.findIndex((m) => m.includes('restoring'))
+    const i1 = marks.findIndex((m) => m.includes('loading-board'))
+    const between = marks.slice(i0 + 1, i1)
+    expect(between.some((m) => m.includes('buildContext'))).toBe(true)
+    expect(between.some((m) => m.includes('writePromptFiles'))).toBe(true)
+    expect(marks.at(-1)).toContain('ready（界面可用）')
+  })
+
+  it('恢复卡住时看门狗写出现场并上报一次，不中断恢复（TK-24）', async () => {
+    let block = false
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const inner = fakeArchiveIo()
+    const innerTar = inner.tar!
+    const notes: string[] = []
+    const scenes: string[] = []
+    controller = makeController({
+      archiveIo: {
+        ...inner,
+        tar: {
+          ...innerTar,
+          extract: async (file, dest) => {
+            if (block) {
+              scenes.push('extract 被卡住')
+              await gate
+            }
+            return innerTar.extract(file, dest)
+          }
+        }
+      },
+      startup: { mark: () => undefined, span: () => undefined, note: (l) => void notes.push(l) },
+      restoreWatchdog: {
+        timeoutMs: 20,
+        collect: async (stage) => ({ stage, locks: [`${join(paths.dataDir, 'demo.lock')}（持有进程：123 git status）`], processes: ['456 claude -p --input-format stream-json'] })
+      }
+    })
+    // 先正常归档，再让恢复过程里的 tar.extract 卡住
+    await controller.openProject(1, 'alpha')
+    expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
+    block = true
+    const restoring = controller.lifecycle.restoreProject(1, 'alpha')
+    await waitFor(() => expect(broadcasts.some((b) => b.channel === IPC_PUSH.appError && String(b.args[0]).includes('卡住'))).toBe(true))
+    release()
+    await restoring
+    // 现场写进了启动日志：阶段与锁、进程都在
+    expect(notes.some((l) => l.includes('停留超过') && l.includes('restoreNow（归档恢复）'))).toBe(true)
+    expect(notes.some((l) => l.includes('demo.lock'))).toBe(true)
+    expect(notes.some((l) => l.includes('claude -p'))).toBe(true)
+    // 不中断恢复：项目照常打开
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect(scenes).toEqual(['extract 被卡住'])
+  })
+
   it('删除：名称不一致拒绝；一致时关闭项目并只删除该项目的数据目录', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.deleteProject(1, 'alpha', 'alpha', { worktrees: false, branches: false })).rejects.toThrow('项目名不一致')

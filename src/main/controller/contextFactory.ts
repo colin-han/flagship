@@ -68,11 +68,15 @@ export class ContextFactory {
   buildContext(cfg: ProjectConfig): ProjectContext {
     const { paths } = this.h.deps
     const dir = paths.projectDir(cfg.slug)
+    // 构建是同步的，卡住时看门狗的定时器也不会跑；这些标记给「恢复慢」事后看 Δ 用（TK-24）
+    const mark = (label: string): void => this.h.deps.startup?.mark(`${cfg.slug}: buildContext ${label}`)
     // Monitor 改名迁移（目录 / 事件流；幂等，事件流改写前备份）
+    mark('迁移检查')
     for (const n of migrateLegacyMonitorData(dir)) console.log(`[迁移] 项目 ${cfg.slug}：${n}`)
     const sessionNames = sessionNamesOf(paths, cfg)
     const triageName = sessionNames['triage']
     if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
+    mark('事件流与看板')
     const events = new EventLog(dir)
     // 跨项目总览（TK-211）：项目事件（讨论 / 任务 / 会话状态等）都会让总览变化；监听随上下文存在，不因窗口释放摘掉
     events.on('event', () => this.h.overview.changed())
@@ -117,6 +121,7 @@ export class ContextFactory {
           .catch((err: unknown) => console.error('[通知] 读取讨论失败：', errMsg(err)))
       }
     })
+    mark('sessions')
     const sessions = new SessionManager({
       ...this.h.deps.session,
       setup: this.h.setup,
@@ -153,6 +158,7 @@ export class ContextFactory {
         }
       }
     })
+    mark('bridge / login / 守护服务')
     const bridge = new TriageBridge({
       write: (name, text) => this.h.ptyHub.write(name, text),
       triageName,
@@ -230,6 +236,7 @@ export class ContextFactory {
       }
     })
     const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
+    mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
