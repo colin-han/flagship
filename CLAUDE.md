@@ -65,6 +65,11 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - **加载与回退**：创建 / 刷新窗口时，overlay 有效（`base` 等于当前 app 构建提交、目录里有 `index.html`）就从它加载，主窗口与成本面板都一样；`did-fail-load` 或文件缺失时清除 overlay、回退到 app 包自带的界面并记录错误。
 - **有效版本**：overlay 有效时，有效提交 = overlay 提交，检查更新以它为基准（不重复提示）。完整安装成功后清除全部 overlay；app 启动时发现 overlay 基于别的构建也会清除。
 
+## 定期同步远端（D-3）
+
+- 计划任务 S-1 每天 19:00 派发「同步远端」任务，唯一允许的动作是运行 `scripts/sync-remote.sh`：把 `origin` 上的新提交快进合并到本地 `main` / `develop`（在任意 worktree 里都能运行）。**只拉取、只快进、永不 push**。
+- 这是「除 reviewer 外不修改 develop」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
+- 脚本输出约定：成功 `SYNC_OK updated=<分支列表或 none> skipped=<分支列表>`（退出码 0）；失败 `SYNC_ISSUE=<代码> <说明>`（退出码 2）。
 
 ## 约定
 

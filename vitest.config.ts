@@ -16,6 +16,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/update/installScripts.test.ts',
   'tests/main/project/preflight.test.ts',
   'tests/scripts/signMac.test.ts',
+  // 每日同步远端脚本（D-3 / TK-15）
+  'tests/scripts/syncRemote.test.ts',
   // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
   'tests/main/remote/remoteRelay.test.ts',
   // 中继部署脚本（TK-265）
