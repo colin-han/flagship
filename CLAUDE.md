@@ -88,7 +88,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 ## 定期同步远端（D-3）
 
 - 计划任务 S-1 每天 19:00 派发「同步远端」任务，唯一允许的动作是运行 `scripts/sync-remote.sh`：把 `origin` 上的新提交快进合并到本地 `main` / `develop`（在任意 worktree 里都能运行）。**只拉取、只快进、永不 push**。
-- 这是「除 reviewer 外不修改 develop」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
+- 这是「除 reviewer 外不修改 develop」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、app 正在写仓库文档即 artifact 锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
 - 脚本输出约定：成功 `SYNC_OK updated=<分支列表或 none> skipped=<分支列表>`（退出码 0）；失败 `SYNC_ISSUE=<代码> <说明>`（退出码 2）。
 
 ## 约定
@@ -101,3 +101,4 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - 与用户交互、文档与代码注释使用中文。
 - 测试不得依赖真实耗时：需要"过一段时间"的用例用注入的时钟 / 定时器（`tests/helpers/clock.ts` 的 `manualClock`，或 `vi.useFakeTimers`），等待异步结果用 `tests/helpers/waitFor.ts` 的 `waitFor`（上限 20 秒，条件满足即返回），不要 `sleep` 一个"应该够了"的时长，也不要用 `vi.waitFor` 默认的 1 秒。
 - 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 60 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。
+- **看板编号撞号（D-5）**：本机看板独立于主开发机的看板，两边 TK-n / D-n / P-n 编号各自计数、互相撞号（主开发机看板编号已用到 TK-332 ~ TK-399+，本机编号较小且从 TK-1 重新开始）。文档或提交说明里引用**本机**看板的对象时写明「本机看板 TK-n」；引用主开发机看板的编号（如上文多处 `TK-nnn`）视语境可写「主看板 TK-n」以区分。

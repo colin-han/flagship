@@ -44,6 +44,11 @@ if [ -e "$common/flagship-release.lock" ]; then
   issue release-running "发布正在进行（存在 flagship-release.lock），本次不同步，等发布结束后再试"
 fi
 
+# app 正在往仓库写文档（讨论定论入库 / 改路径期间持有此锁）：同样一个引用都不动
+if [ -e "$common/flagship-artifact.lock" ]; then
+  issue artifact-lock "app 正在写入仓库文档（存在 flagship-artifact.lock），本次不同步，等写入结束后再试"
+fi
+
 git fetch --prune "$REMOTE" >/dev/null 2>&1 ||
   issue fetch-failed "git fetch $REMOTE 失败：远端不可用或网络异常，请检查远端配置"
 
