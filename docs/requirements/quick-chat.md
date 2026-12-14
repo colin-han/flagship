@@ -41,6 +41,13 @@ flowchart LR
 | M4 | 在回复下追问，直接投给同一个会话，不再分诊 | TK-471 |
 | M5 | 提示词约定：只读的简单问题，用一条回复直接作答 | TK-471 |
 
+## 4. 助手按系统默认 Model Profile 运行（TK-20）
+
+- 助手按**系统默认 Model Profile 的 `plan` 槽位**解析模型与 Model Provider（职责对应 architect 一档），并复用普通会话同一套 `--settings`（env 里的端点 / 模型映射 / 密钥、crossSessionInbound、permissions.deny、安静状态栏、禁用插件）；`SETUP_ALLOWED_TOOLS` / `--permission-prompts none` 等只读约束不变。
+- **回退**：未设置默认 Profile、Profile 不存在、`plan` 槽位缺模型或引用的 Model Provider 不存在时，按默认模型 + claude-official 启动（与不设 Profile 时的行为一致，`--settings` 不带 provider 环境变量），并在聊天里用一行系统提示写明回退原因。
+- **智能 Profile 未确认网络**：默认 Profile 是尚未确认网络的智能 Profile 时，助手不用占位配置启动——聊天里提示「等待网络确认后启动」，确认后由下一条用户消息触发启动；等待期间发出的消息排队，随启动一起发出，不丢。
+- **运行中切换**：默认 Profile 修改后，下一次拉起助手进程（开场、续会话、换仓库）用新配置；已在运行的进程不打断。
+
 ## 结论（用户 12-08 确认）
 1. 场景一做「建项目助手」；场景二改为优化主入口，不新增对话方式。
 2. 撤回「讨论 / 任务新增 draft 状态」，改为在建项目窗口里用预览清单。

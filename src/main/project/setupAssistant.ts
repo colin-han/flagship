@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setupSlugOf } from '../../shared/projectDefaults'
+import type { SetupRuntimeConfig } from './setupRuntime'
 import setupPrompt from '../../../resources/setup/assistant.md?raw'
 import { tokenMatches, writeMcpConfig } from '../mcp/mcpServer'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions, type SetupToolContext } from '../mcp/setupTools'
@@ -40,7 +41,7 @@ export const SETUP_INITIAL_PROMPT =
  * 助手会话的 claude 参数（TK-478）：非交互的 stream-json 多轮会话——stdin 逐条写入用户消息，stdout 逐行输出事件。
  * resume = 进程意外退出后续上原会话（沿用同一会话名）。
  */
-export function setupAssistantArgs(spec: { name: string; model?: string; mcpConfigPath: string; promptFile: string; resume?: string }): string[] {
+export function setupAssistantArgs(spec: { name: string; model?: string; settings?: string; mcpConfigPath: string; promptFile: string; resume?: string }): string[] {
   return [
     '-p',
     '--input-format',
@@ -65,6 +66,7 @@ export function setupAssistantArgs(spec: { name: string; model?: string; mcpConf
     '--mcp-config',
     spec.mcpConfigPath,
     '--strict-mcp-config',
+    ...(spec.settings ? ['--settings', spec.settings] : []),
     '--append-system-prompt-file',
     spec.promptFile,
     ...(spec.resume ? ['--resume', spec.resume] : [])
@@ -111,8 +113,11 @@ export const NOT_TRUSTED_MESSAGE = '仓库还没有被 Claude Code 信任：等�
 export interface SetupAssistantDeps {
   /** 写出会话文件（MCP 配置、提示词） */
   prepare: (id: string, token: string) => Promise<SetupFiles>
-  /** 默认模型（设置里的 defaultModel；未设置时不传 --model） */
-  model?: () => string | undefined
+  /**
+   * 本次拉起所用的运行配置（TK-20：按系统默认 Model Profile 的 plan 槽位解析；每次拉起时重新求值），
+   * awaitingNetwork 时不拉起、等网络确认后由下一条用户消息触发；缺省 = 不传 --model / --settings（行为同回退）。
+   */
+  runtime?: () => SetupRuntimeConfig
   /** 在仓库里拉起 claude（参数见 setupAssistantArgs） */
   spawn: (cwd: string, args: string[]) => ChatProcess
   /** 删除会话文件（取消 / 创建完成 / 窗口关闭时）；失败只记日志 */
@@ -154,6 +159,10 @@ interface SetupSession {
   parser: StreamJsonParser
   /** 续上会话用（进程意外退出后，下一条消息带 --resume） */
   claudeSessionId?: string
+  /** 没有进程时发出的消息行（等待网络确认、拉起失败等）：成功拉起后按序补发（TK-20） */
+  pending: string[]
+  /** 是否已提示「等待网络确认后启动」（避免每次 send 重复提示；成功拉起后复位） */
+  heldForNetwork: boolean
   stderr: string
   ended: boolean
   msgSeq: number
@@ -187,6 +196,8 @@ export class SetupAssistantService {
       draft: emptyDraft({ name: basename(repoPath), repoPath }),
       chat: emptyChat(),
       parser: new StreamJsonParser(),
+      pending: [],
+      heldForNetwork: false,
       stderr: '',
       ended: false,
       msgSeq: 0
@@ -195,9 +206,9 @@ export class SetupAssistantService {
     try {
       s.files = await this.deps.prepare(id, s.token)
       if (s.ended) throw new Error('助手已关闭')
-      this.spawn(s)
-      this.deps.onStarted?.(s.sessionName, repoPath)
+      const held = this.spawn(s) === 'held'
       this.sendLine(s, SETUP_INITIAL_PROMPT, true)
+      if (held) this.emit(s, { t: 'turnEnd' }) // 没有进程：不显示「正在思考」
     } catch (e) {
       this.finish(s, undefined, false)
       throw e
@@ -205,13 +216,14 @@ export class SetupAssistantService {
     return { id, sessionName: s.sessionName, draft: s.draft, chat: s.chat }
   }
 
-  /** 用户发一条消息；进程意外退出过就先续上原会话 */
+  /** 用户发一条消息；进程意外退出过就先续上原会话；等待网络确认时消息排队（确认后随拉起一起发出） */
   send(windowId: number, id: string, text: string): void {
     const s = this.mustOwn(windowId, id)
     const t = text.trim()
     if (t === '') return
-    if (!s.proc) this.spawn(s)
+    const held = !s.proc && this.spawn(s) === 'held'
     this.sendLine(s, t, false)
+    if (held) this.emit(s, { t: 'turnEnd' }) // 没有进程：不显示「正在思考」
   }
 
   get(windowId: number, id: string): SetupDraft {
@@ -344,7 +356,6 @@ export class SetupAssistantService {
     this.deps.onDraft(s.windowId, s.id, s.draft)
     this.emit(s, { t: 'turnEnd' }) // 旧进程可能正忙：清掉「正在思考」
     this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: `已切换到仓库 ${repoPath}（原仓库 ${old}）` })
-    this.deps.onStarted?.(s.sessionName, repoPath)
     try {
       this.spawn(s)
     } catch (e) {
@@ -363,21 +374,45 @@ export class SetupAssistantService {
 
   private sendLine(s: SetupSession, text: string, hidden: boolean): void {
     this.emit(s, { t: 'user', id: `u${++s.msgSeq}`, text, ...(hidden ? { hidden: true } : {}) })
+    const line = userInputLine(text)
+    if (!s.proc) {
+      s.pending.push(line) // 没有进程（等待网络确认等）：排队，成功拉起后按序补发
+      return
+    }
     try {
-      s.proc?.write(userInputLine(text))
+      s.proc.write(line)
     } catch (e) {
       this.emit(s, { t: 'turnEnd', error: `发送失败：${e instanceof Error ? e.message : String(e)}` })
     }
   }
 
-  private spawn(s: SetupSession): void {
+  /** 拉起助手进程（每次都按当前 runtime 依赖重新解析，TK-20）；'held' = 等待网络确认，未拉起。 */
+  private spawn(s: SetupSession): 'ok' | 'held' {
     if (!s.files) throw new Error('助手会话文件未就绪')
-    const model = this.deps.model?.()
-    const args = setupAssistantArgs({ name: s.sessionName, ...(model ? { model } : {}), ...s.files, ...(s.claudeSessionId ? { resume: s.claudeSessionId } : {}) })
+    const rt = this.deps.runtime?.()
+    if (rt?.awaitingNetwork !== undefined) {
+      if (!s.heldForNetwork) {
+        s.heldForNetwork = true
+        this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: `默认 Model Profile 是尚未确认网络的智能 Profile（${rt.awaitingNetwork}），等待网络确认后启动。` })
+      }
+      return 'held'
+    }
+    s.heldForNetwork = false
+    const model = rt?.model
+    const args = setupAssistantArgs({
+      name: s.sessionName,
+      ...(model ? { model } : {}),
+      ...(rt?.settings ? { settings: rt.settings } : {}),
+      ...s.files,
+      ...(s.claudeSessionId ? { resume: s.claudeSessionId } : {})
+    })
+    if (rt?.fallback) this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: rt.fallback })
     const proc = this.deps.spawn(s.repoPath, args)
     s.proc = proc
     s.parser = new StreamJsonParser()
     s.stderr = ''
+    this.deps.onStarted?.(s.sessionName, s.repoPath)
+    for (const line of s.pending.splice(0)) proc.write(line)
     proc.onStdout((chunk) => {
       if (s.ended || s.proc !== proc) return
       for (const ev of s.parser.push(chunk)) this.emit(s, ev)
@@ -395,6 +430,7 @@ export class SetupAssistantService {
       const failed = code !== 0 || s.chat.busy
       this.emit(s, { t: 'exited', ...(failed ? { error: `助手进程已退出${code !== null ? `（退出码 ${code}）` : ''}${tail ? `：${tail}` : ''}；再发一条消息会自动续上对话。` } : {}) })
     })
+    return 'ok'
   }
 
   private own(windowId: number, id: string): SetupSession | undefined {
