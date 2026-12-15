@@ -351,6 +351,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
   handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
   handle(IPC.applyRepoProjectSettings, (e) => c.applyRepoProjectSettings(e.sender.id))
+  handle(IPC.acknowledgeIssue, (e, k: unknown) => c.acknowledgeIssue(e.sender.id, parse(z.string().min(1).max(200), k, 'issueKey')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())

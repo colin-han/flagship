@@ -127,6 +127,7 @@ export const IPC = {
   compareRepoProjectSettings: 'flagship:compareRepoProjectSettings',
   saveRepoProjectSettings: 'flagship:saveRepoProjectSettings',
   applyRepoProjectSettings: 'flagship:applyRepoProjectSettings',
+  acknowledgeIssue: 'flagship:acknowledgeIssue',
   restartAllSessions: 'flagship:restartAllSessions',
   restartSessions: 'flagship:restartSessions',
   strayAction: 'flagship:strayAction',

@@ -34,7 +34,7 @@ export function parsePs(out: string): ProcInfo[] {
   return procs
 }
 
-/** 默认排除的常驻子进程（MCP server、语言服务等）：命令里包含任一子串就不算"长时间运行的命令"。 */
+/** 默认排除的常驻子进程（MCP server、语言服务、防休眠等）：命令里包含任一子串就不算"长时间运行的命令"。 */
 export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
   'claude-mermaid',
   'tsserver',
@@ -45,6 +45,14 @@ export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
   ' --mcp',
   'mcp-remote',
   'playwright-mcp',
+  // npx 形式的 MCP 服务（本机看板 TK-27）：`npx @playwright/mcp@latest`、`npx @browsermcp/mcp@latest` 等，含 `mcp@` 即命中；
+  // `@playwright/mcp` 与上面的 playwright-mcp 合并保留，`browsermcp` / `browser-mcp` 是浏览器 MCP 的两种包名写法
+  '@playwright/mcp',
+  'mcp@',
+  'browsermcp',
+  'browser-mcp',
+  // 防休眠常驻进程（本机看板 TK-27）
+  'caffeinate',
   // 语言服务器类常驻进程（TK-195）：按子串匹配。刻意不用裸的 'lsp'（路径 / 参数里常有 lsp 字样，如测试命令 `vitest tests/lsp/…`），
   // 而是要求 lsp 作为独立单词（前后有空格，如 `lupin.js lsp --class …`）或带 `--class lsp-` 前缀，以及各语言服务器的专有名字。
   ' lsp ',
@@ -57,6 +65,11 @@ export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
   'clangd',
   'solargraph'
 ]
+
+/** 统一判定（TK-195 / TK-281 / 本机看板 TK-27 同一份名单）：常驻进程（MCP 服务 / 语言服务 / 防休眠 / npx 缓存）不算"长时间运行"。 */
+export function isLongRunExcluded(command: string, exclude: readonly string[] = DEFAULT_LONGRUN_EXCLUDE): boolean {
+  return matches(command, exclude) || isNpxResident(command)
+}
 
 const matches = (command: string, patterns: readonly string[]): boolean => patterns.some((p) => p !== '' && command.includes(p))
 
@@ -84,7 +97,7 @@ export function descendantsOf(procs: readonly ProcInfo[], rootPid: number, exclu
     for (const c of children.get(pid) ?? []) {
       if (seen.has(c.pid)) continue
       seen.add(c.pid)
-      if (matches(c.command, exclude) || isNpxResident(c.command) || isZombie(c.command)) continue
+      if (isLongRunExcluded(c.command, exclude) || isZombie(c.command)) continue
       out.push(c)
       walk(c.pid)
     }

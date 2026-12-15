@@ -43,6 +43,7 @@ import { SchedulerService } from '../scheduler/schedulerService'
 import { type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorService } from '../monitor/monitorService'
 import { EventLog } from '../store/eventLog'
+import type { IssuesService } from './issues'
 import type { SleepBlocker } from '../sleepGuard'
 import type { GatewayInfo } from '../../shared/smartProfiles'
 
@@ -224,6 +225,8 @@ export interface ProjectContext {
   /** 配置修改（增删改 worker）串行执行 */
   configChain: Promise<unknown>
   events: EventLog
+  /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
+  issues: IssuesService
   board: BoardStore
   /** 计划任务（scheduler）：存储与到点生成任务 */
   schedulers: SchedulerService

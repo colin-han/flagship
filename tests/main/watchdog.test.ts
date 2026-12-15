@@ -613,6 +613,9 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       await tick(h, 1)
       expect(h.mergedCalls).not.toContain('task/TK-2') // 已确认合入，不再检查
       expect(h.mergedCalls).toContain('task/TK-1')
+      expect(h.reports.filter((r) => r.label === '已合并的任务不在主工作分支')).toHaveLength(1) // 已报告过：每个任务只报一次（本机看板 TK-27）
+      await tick(h, 1)
+      expect(h.reports.filter((r) => r.label === '已合并的任务不在主工作分支')).toHaveLength(1)
     })
   })
 
