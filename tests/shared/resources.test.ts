@@ -7,6 +7,8 @@ import {
   effectiveClaims,
   exclusiveClaim,
   isYieldReason,
+  onlyWaitsForRequest,
+  pickHead,
   LOCAL_COMPUTE,
   lockStatusText,
   nextWake,
@@ -17,6 +19,7 @@ import {
   startFromNextNight,
   stepLock,
   validateResourceDef,
+  type RequestTaskStates,
   yieldReason,
   type ExclusiveRequest,
   type ResourceLockState
@@ -202,6 +205,67 @@ describe('锁状态机', () => {
     expect(nextWake(def, y, rs, t(20))).toBe(t(20, 15))
     const g = run(y, rs, t(20, 1), 0)
     expect(nextWake(def, g.state, g.requests, t(21))).toBe(t(7, 30, 1))
+  })
+})
+
+describe('授锁前检查任务可执行（TK-509）', () => {
+  const step = (rs: ExclusiveRequest[], states: RequestTaskStates, now: number, state: ResourceLockState = sharedState(LOCAL_COMPUTE)) => stepLock({ def, state, requests: rs, now, sharedHolders: 0, taskStates: states })
+
+  it('队首任务因别的原因挂起：不让出机器、通知一次；顺位靠后且能执行的申请照常让出', () => {
+    const rs = [req('XR-1', { decidedAt: iso(t(11)) }), req('XR-2', { decidedAt: iso(t(12)) })]
+    const states: RequestTaskStates = { 'XR-1': { state: 'blocked', detail: '等 D-5' } }
+    const o = step(rs, states, t(20))
+    expect(o.effects.map((e) => e.kind)).toEqual(['taskSkipped', 'yieldStart'])
+    expect(o.state).toMatchObject({ phase: 'yielding', request: 'XR-2' })
+    expect(o.effects[0]).toMatchObject({ kind: 'taskSkipped', detail: '等 D-5', windowEnd: t(8, 0, 1) })
+  })
+
+  it('只有一条且任务挂起：保持共享，同一可独占期内再推进不重复通知，下一晚再通知', () => {
+    const rs = [req('XR-1')]
+    const states: RequestTaskStates = { 'XR-1': { state: 'blocked', detail: '等 D-5' } }
+    let o = step(rs, states, t(20))
+    expect(o.state.phase).toBe('shared')
+    expect(o.effects.map((e) => e.kind)).toEqual(['taskSkipped'])
+    const s = o.state
+    o = step(rs, states, t(23), s)
+    expect(o.effects).toEqual([])
+    o = step(rs, states, t(20, 0, 1), s)
+    expect(o.effects.map((e) => e.kind)).toEqual(['taskSkipped'])
+    // 解除挂起后，同一晚就能让出
+    o = step(rs, {}, t(23), s)
+    expect(o.state).toMatchObject({ phase: 'yielding', request: 'XR-1' })
+  })
+
+  it('可独占期之外不通知（只在可独占期内通知一次）', () => {
+    const o = step([req('XR-1')], { 'XR-1': { state: 'blocked', detail: 'x' } }, t(12))
+    expect(o.effects).toEqual([])
+  })
+
+  it('任务已结束：申请收尾（cancelled 任务 → cancelled，其余 → done），不让出', () => {
+    const rs = [req('XR-1'), req('XR-2', { task: 'TK-2' })]
+    const o = step(rs, { 'XR-1': { state: 'ended', taskStatus: 'done' }, 'XR-2': { state: 'ended', taskStatus: 'cancelled' } }, t(20))
+    expect(o.state.phase).toBe('shared')
+    expect(o.effects.map((e) => e.kind)).toEqual(['requestEnded', 'requestEnded'])
+    expect(o.requests.map((r) => r.status)).toEqual(['done', 'cancelled'])
+  })
+
+  it('持锁任务结束后交给下一个时同样跳过不可执行的申请', () => {
+    const rs = [req('XR-1', { status: 'running' }), req('XR-2', { decidedAt: iso(t(12)) }), req('XR-3', { decidedAt: iso(t(13)) })]
+    const state: ResourceLockState = { resource: LOCAL_COMPUTE, phase: 'exclusive', request: 'XR-1', windowEnd: iso(t(8, 0, 1)) }
+    const finished = rs.map((r) => (r.id === 'XR-1' ? { ...r, status: 'done' as const } : r))
+    const o = step(finished, { 'XR-2': { state: 'blocked', detail: 'x' } }, t(22), state)
+    expect(o.state).toMatchObject({ phase: 'exclusive', request: 'XR-3' })
+  })
+
+  it('pickHead 与 onlyWaitsForRequest', () => {
+    expect(pickHead([req('XR-1')], LOCAL_COMPUTE, t(21)).head?.id).toBe('XR-1')
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-1'] } }, 'XR-1', true)).toBe(true)
+    expect(onlyWaitsForRequest({ blockedOn: { reason: '等用户批准本机独占申请 XR-1' } }, 'XR-1', true)).toBe(true)
+    expect(onlyWaitsForRequest({ blockedOn: { reason: '等用户批准本机独占申请 XR-12' } }, 'XR-1', true)).toBe(false) // 不是同一个编号
+    expect(onlyWaitsForRequest({ blockedOn: { reason: '等 XR-1', discussions: ['D-5'] } }, 'XR-1', true)).toBe(false)
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-1'] } }, 'XR-1', false)).toBe(false) // 依赖未满足
+    expect(onlyWaitsForRequest({ blockedOn: { reason: '等环境' } }, 'XR-1', true)).toBe(false)
+    expect(onlyWaitsForRequest({}, 'XR-1', true)).toBe(false)
   })
 })
 

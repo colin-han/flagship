@@ -39,7 +39,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
     const w = waitingFor(t)
     const st = waitingStatus(t, allTasks, allDiscussions)
     // 带原因的挂起（D-83 q3）条件满足也不自动解除，需手动解除
-    const auto = (w.tasks.length > 0 || w.discussions.length > 0) && !w.reason
+    const auto = (w.tasks.length > 0 || w.discussions.length > 0) && !w.reason && w.resources.length === 0
     return (
       <div className="task-block" data-testid="task-block">
         <div className="field-label">挂起</div>
@@ -62,6 +62,11 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
               </div>
             )
           })}
+          {w.resources.map((r) => (
+            <div key={r} className="wait-item" data-testid="wait-pending">
+              ⏳ 独占申请 <span className="mono">{r}</span>（授锁时自动解除）
+            </div>
+          ))}
           {w.reason ? <div>原因：{w.reason}</div> : null}
         </div>
         <div className="hint">{auto ? '全部条件满足后会自动解除挂起并回到待认领。' : '带原因的挂起不会自动解除（条件满足后也需手动解除）。'}</div>

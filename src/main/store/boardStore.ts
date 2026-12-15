@@ -967,7 +967,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       /** 所属阶段（TK-182）：P-n；空字符串清除（= "随时"通道）；不传不变 */
       phase?: string
       /** 挂起（status=blocked）时等待的讨论与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
-      waitFor?: { discussions?: string[]; reason?: string }
+      waitFor?: { discussions?: string[]; resources?: string[]; reason?: string }
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -993,7 +993,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           const wf = await this.normalizeWaitFor(patch.waitFor)
           const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks()) : (doc.dependsOn ?? [])
           assertBlockedCondition(id, deps, wf)
-          if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
+          if (wf.discussions?.length || wf.resources?.length || wf.reason) doc.blockedOn = wf
           else delete doc.blockedOn
           unassign(doc, new Date())
         } else if (from === 'blocked') {
@@ -1023,8 +1023,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (patch.waitFor !== undefined && !(patch.status === 'blocked' && from !== 'blocked')) {
         if (doc.status !== 'blocked') throw new Error(`任务 ${id} 当前是 ${doc.status}，waitFor 只能在挂起（status=blocked）时设置`)
         const wf = await this.normalizeWaitFor(patch.waitFor)
-        if (!hasWaitCondition({ tasks: doc.dependsOn ?? [], discussions: wf.discussions ?? [], reason: wf.reason })) throw new Error(`挂起任务 ${id} 必须至少保留一项等待条件`)
-        if (wf.discussions?.length || wf.reason) doc.blockedOn = wf
+        if (!hasWaitCondition({ tasks: doc.dependsOn ?? [], discussions: wf.discussions ?? [], resources: wf.resources, reason: wf.reason })) throw new Error(`挂起任务 ${id} 必须至少保留一项等待条件`)
+        if (wf.discussions?.length || wf.resources?.length || wf.reason) doc.blockedOn = wf
         else delete doc.blockedOn
       }
       // 单独修改 / 清除 notBefore（TK-104）：只在任务处于 todo 时允许；空字符串清除；非 todo 明确报错，不静默忽略。
@@ -1272,14 +1272,16 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */
-  private async normalizeWaitFor(wf: { discussions?: string[]; reason?: string } | undefined): Promise<{ discussions?: string[]; reason?: string }> {
+  private async normalizeWaitFor(wf: { discussions?: string[]; resources?: string[]; reason?: string } | undefined): Promise<{ discussions?: string[]; resources?: string[]; reason?: string }> {
     const discussions = [...new Set((wf?.discussions ?? []).map((d) => d.trim()).filter(Boolean))]
     if (discussions.length > 0) {
       const known = new Set((await this.listDiscussions()).map((d) => d.id))
       for (const d of discussions) if (!known.has(d)) throw new Error(`关联的讨论 ${d} 不存在`)
     }
+    const resources = [...new Set((wf?.resources ?? []).map((r) => r.trim()).filter(Boolean))]
+    for (const r of resources) if (!/^XR-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n：${r}`)
     const reason = wf?.reason?.trim()
-    return { ...(discussions.length > 0 ? { discussions } : {}), ...(reason ? { reason } : {}) }
+    return { ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
   }
 
   /** 任务 / 讨论变更后统一对账；返回最新的任务（对账可能刚刚把它挂起或解除）。 */
