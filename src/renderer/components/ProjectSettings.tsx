@@ -9,6 +9,7 @@ import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, 
 import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { MergeChecksEditor } from './MergeChecksEditor'
+import { RepoSettingsSection } from './RepoSettingsSection'
 import { sameMergeChecks } from '../mergeChecksLogic'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
@@ -296,6 +297,8 @@ export function ProjectSettings(): React.JSX.Element | null {
               </div>
             </section>
           ) : null}
+
+          {section === 'repo' ? <RepoSettingsSection project={project} dirtyCount={dirty.count} onApplied={(cfg) => setForm(settingsFormOf(cfg))} /> : null}
 
           {section === 'danger' ? (
             <DangerZone testId="project-danger-zone">

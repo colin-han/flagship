@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,6 +9,7 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
+import { makeRepo } from './git/artifactRepo'
 import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { loadSettings } from '../../src/main/settings'
@@ -2023,6 +2024,70 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     await controller.setProjectArchived(1, 'alpha', false)
     expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
     expect(existsSync(join(paths.projectDir('alpha'), 'sessions.json'))).toBe(true)
+  })
+
+  it('启动恢复：启动日志记录 restoring 与 ready 之间的各阶段（TK-24）', async () => {
+    const marks: string[] = []
+    controller = makeController({ startup: { mark: (l) => void marks.push(l), span: () => undefined } })
+    await controller.lifecycle.restoreProject(1, 'alpha')
+    expect(marks[0]).toBe('alpha: 开始恢复项目')
+    expect(marks).toEqual(expect.arrayContaining([expect.stringContaining('alpha: restoring')]))
+    // store.get（在 restoring 之前）、buildContext、writePromptFiles 都可见
+    expect(marks.some((m) => m.includes('store.get'))).toBe(true)
+    // restoring 与 loading-board 之间：buildContext 与 writePromptFiles 可见（卡住时最后一行就是那一步）
+    const i0 = marks.findIndex((m) => m.includes('restoring'))
+    const i1 = marks.findIndex((m) => m.includes('loading-board'))
+    const between = marks.slice(i0 + 1, i1)
+    expect(between.some((m) => m.includes('buildContext'))).toBe(true)
+    expect(between.some((m) => m.includes('writePromptFiles'))).toBe(true)
+    expect(marks.at(-1)).toContain('ready（界面可用）')
+  })
+
+  it('恢复卡住时看门狗写出现场并上报一次，不中断恢复（TK-24）', async () => {
+    let block = false
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const inner = fakeArchiveIo()
+    const innerTar = inner.tar!
+    const notes: string[] = []
+    const scenes: string[] = []
+    controller = makeController({
+      archiveIo: {
+        ...inner,
+        tar: {
+          ...innerTar,
+          extract: async (file, dest) => {
+            if (block) {
+              scenes.push('extract 被卡住')
+              await gate
+            }
+            return innerTar.extract(file, dest)
+          }
+        }
+      },
+      startup: { mark: () => undefined, span: () => undefined, note: (l) => void notes.push(l) },
+      restoreWatchdog: {
+        timeoutMs: 20,
+        collect: async (stage) => ({ stage, locks: [`${join(paths.dataDir, 'demo.lock')}（持有进程：123 git status）`], processes: ['456 claude -p --input-format stream-json'] })
+      }
+    })
+    // 先正常归档，再让恢复过程里的 tar.extract 卡住
+    await controller.openProject(1, 'alpha')
+    expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
+    block = true
+    const restoring = controller.lifecycle.restoreProject(1, 'alpha')
+    await waitFor(() => expect(broadcasts.some((b) => b.channel === IPC_PUSH.appError && String(b.args[0]).includes('卡住'))).toBe(true))
+    release()
+    await restoring
+    // 现场写进了启动日志：阶段与锁、进程都在
+    expect(notes.some((l) => l.includes('停留超过') && l.includes('restoreNow（归档恢复）'))).toBe(true)
+    expect(notes.some((l) => l.includes('demo.lock'))).toBe(true)
+    expect(notes.some((l) => l.includes('claude -p'))).toBe(true)
+    // 不中断恢复：项目照常打开
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect(scenes).toEqual(['extract 被卡住'])
   })
 
   it('删除：名称不一致拒绝；一致时关闭项目并只删除该项目的数据目录', async () => {
@@ -4221,5 +4286,96 @@ describe('智能 Profile：网络变化暂停 / 确认恢复 / 取消（TK-333�
     await expect(controller.updateSettings({ modelProfiles: { 家里: slotsOf('haiku') } })).rejects.toThrow(/正被智能 Profile 自动 的网络映射使用/)
     await controller.updateSettings({ defaultModelProfile: '自动' })
     expect(controller.deps.settings.defaultModelProfile).toBe('自动')
+  })
+})
+
+describe('项目设置保存到仓库（D-6 / TK-21）', () => {
+  let repoRoot: string | undefined
+  let repo = ''
+  let git: (...args: string[]) => string = () => ''
+
+  /** 把 alpha 项目的仓库指到真实临时 git 仓库（主工作分支 develop）并打开 */
+  const seedRepo = async (): Promise<void> => {
+    const r = await makeRepo()
+    repoRoot = r.root
+    repo = r.repo
+    git = r.git
+    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: r.repo, mainBranch: 'develop' })
+    await controller.openProject(1, 'alpha')
+  }
+
+  afterEach(() => {
+    if (repoRoot) rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    repoRoot = undefined
+  })
+
+  const fileText = (): string => git('show', 'develop:.flagship/settings-develop.json')
+
+  it('compare：仓库没有设置文件 → missing；保存后 → identical', async () => {
+    await seedRepo()
+    expect(await controller.compareRepoProjectSettings(1)).toEqual({ status: 'missing' })
+    const saved = await controller.saveRepoProjectSettings(1)
+    expect(saved.commit).toBeTruthy()
+    expect(await controller.compareRepoProjectSettings(1)).toMatchObject({ status: 'identical' })
+    // git log -1 --stat 只包含设置文件这一个路径
+    const log = git('log', '-1', '--stat', '--format=%s').trim()
+    expect(log.split('\n')[0]).toBe('chore(flagship): 更新项目设置（develop）')
+    expect(log).toContain('settings-develop.json')
+    expect(log).not.toContain('README')
+  })
+
+  it('save：内容不变时不产生新提交（commit null）', async () => {
+    await seedRepo()
+    await controller.saveRepoProjectSettings(1)
+    const before = git('rev-parse', 'HEAD')
+    expect((await controller.saveRepoProjectSettings(1)).commit).toBeNull()
+    expect(git('rev-parse', 'HEAD')).toBe(before)
+  })
+
+  it('compare：本地改了设置后 → diff 列出字段差异', async () => {
+    await seedRepo()
+    await controller.saveRepoProjectSettings(1)
+    await controller.updateProjectSettings(1, { themeColor: '#abcdef' })
+    const r = await controller.compareRepoProjectSettings(1)
+    expect(r.status).toBe('diff')
+    if (r.status === 'diff') {
+      expect(r.diff.map((d) => `${d.kind}:${d.path}`)).toContain('changed:themeColor')
+      expect(r.digest.sha256).toMatch(/^[0-9a-f]{12}$/)
+    }
+  })
+
+  it('apply：应用文件里的项目与会话改动，写时间线；文件里多出的会话跳过并说明', async () => {
+    await seedRepo()
+    await controller.saveRepoProjectSettings(1)
+    // 手工改仓库里的文件：改项目名、worker-1 档位，并多出一个本地没有的会话
+    const file = JSON.parse(fileText()) as { settings: Record<string, unknown>; savedAt: string; version: number }
+    file.settings.name = '仓库名'
+    const sessions = file.settings.sessions as Array<Record<string, unknown>>
+    const w1 = sessions.find((s) => s.role === 'worker-1')
+    w1!['tier'] = 'L'
+    sessions.push({ role: 'worker-9', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' })
+    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
+    git('add', '.flagship/settings-develop.json')
+    git('commit', '-q', '-m', 'chore(flagship): 更新项目设置（develop）')
+    const r = await controller.applyRepoProjectSettings(1)
+    expect(r.cfg.name).toBe('仓库名')
+    expect(r.cfg.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('L')
+    expect(r.cfg.sessions.some((s) => s.role === 'worker-9')).toBe(false)
+    expect(r.skipped.join('\n')).toContain('worker-9')
+    // 时间线写明来源文件
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('settings-develop.json'))).toBe(true)
+  })
+
+  it('apply：文件不合法（未知模型 Profile）时报错，本地配置不被部分应用', async () => {
+    await seedRepo()
+    await controller.saveRepoProjectSettings(1)
+    const file = JSON.parse(fileText()) as { settings: Record<string, unknown> }
+    file.settings.name = '不会被应用的名字'
+    ;(file.settings as Record<string, unknown>).modelProfile = 'no-such-profile'
+    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
+    git('add', '.flagship/settings-develop.json')
+    git('commit', '-q', '-m', 'bad settings')
+    await expect(controller.applyRepoProjectSettings(1)).rejects.toThrow(/no-such-profile/)
+    expect((await controller.getCurrentProject(1))?.name).toBe('Project alpha')
   })
 })

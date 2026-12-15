@@ -1,6 +1,7 @@
 import type { TaskLevel } from '../dispatchRules'
-import type { PhaseStatus, TaskSchedule } from '../types'
+import type { PhaseStatus, ProjectConfig, TaskSchedule } from '../types'
 import type { PreflightFixId } from '../projectPreflight'
+import type { ProjectSettingsFile, SettingsDiffEntry } from '../projectSettingsFile'
 
 /** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
 export interface TaskDispatchPatch {
@@ -68,3 +69,41 @@ export type CreateProjectResult = { ok: true } | { ok: false; code?: string; bra
 /** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
 export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'wake'
 export type Unsubscribe = () => void
+
+/** 项目设置保存到 git 仓库（D-6 / TK-21）：`.flagship/settings-<主工作分支>.json` */
+
+/** 设置文件内容摘要 */
+export interface RepoSettingsDigest {
+  /** sha256 前 12 个十六进制字符 */
+  sha256: string
+  bytes: number
+}
+
+/** 「读取仓库文件并与本地比较」的结果 */
+export type RepoSettingsCompareView =
+  | { status: 'missing' }
+  | { status: 'invalid'; error: string }
+  | { status: 'identical'; digest: RepoSettingsDigest; savedAt: string }
+  | { status: 'diff'; digest: RepoSettingsDigest; savedAt: string; diff: SettingsDiffEntry[] }
+
+/** 「保存到仓库」的结果：commit = 新提交短 sha；null = 内容一致，无变化不提交 */
+export interface RepoSettingsSaveResult {
+  commit: string | null
+}
+
+/** 「从仓库读取」的结果：应用后的项目配置与未应用的项（会话增删 / kind / cwd 变化等，附原因） */
+export interface RepoSettingsApplyResult {
+  cfg: ProjectConfig
+  skipped: string[]
+}
+
+/**
+ * 新建项目预填（D-6 / TK-23）：按仓库路径 + 主工作分支读仓库里的设置文件（此时还没有项目，不绑定窗口）。
+ * missing = 仓库里没有这个文件；found = 读到且合法；invalid = 文件不合法（坏 JSON / 版本不支持等，附原因）；
+ * unreadable = 读取本身失败（不是 git 仓库等，附原因）。
+ */
+export type RepoSettingsReadView =
+  | { status: 'missing'; path: string }
+  | { status: 'found'; path: string; file: ProjectSettingsFile; unknownProfile?: string }
+  | { status: 'invalid'; path: string; error: string }
+  | { status: 'unreadable'; path: string; error: string }

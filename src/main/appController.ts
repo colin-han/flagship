@@ -508,6 +508,8 @@ export class AppController {
       checkTrust: (repoPath) => this.lifecycle.setupRepoTrust(repoPath),
       onTrust: (windowId, id, status) => this.deps.host.send(windowId, IPC_PUSH.setupAssistantTrust, id, status),
       create: (windowId, id, opts) => this.lifecycle.createFromSetup(windowId, id, opts),
+      // 仓库里已有该主工作分支的项目设置文件时，用它做草案的初始值（TK-23）
+      readRepoSettings: (repoPath, mainBranch) => this.lifecycle.readRepoProjectSettings(repoPath, mainBranch),
       onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })
     // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉
@@ -892,6 +894,9 @@ export class AppController {
   addWorker(...a: Parameters<WorkerConfigService['addWorker']>): ReturnType<WorkerConfigService['addWorker']> { return this.workers.addWorker(...a) }
   rerunWorktreeSetup(...a: Parameters<WorkerConfigService['rerunWorktreeSetup']>): ReturnType<WorkerConfigService['rerunWorktreeSetup']> { return this.workers.rerunWorktreeSetup(...a) }
   updateProjectSettings(...a: Parameters<WorkerConfigService['updateProjectSettings']>): ReturnType<WorkerConfigService['updateProjectSettings']> { return this.workers.updateProjectSettings(...a) }
+  compareRepoProjectSettings(...a: Parameters<WorkerConfigService['compareRepoProjectSettings']>): ReturnType<WorkerConfigService['compareRepoProjectSettings']> { return this.workers.compareRepoProjectSettings(...a) }
+  saveRepoProjectSettings(...a: Parameters<WorkerConfigService['saveRepoProjectSettings']>): ReturnType<WorkerConfigService['saveRepoProjectSettings']> { return this.workers.saveRepoProjectSettings(...a) }
+  applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
@@ -991,6 +996,7 @@ export class AppController {
   defaultWorktreeRoot(...a: Parameters<ProjectLifecycleService['defaultWorktreeRoot']>): ReturnType<ProjectLifecycleService['defaultWorktreeRoot']> { return this.lifecycle.defaultWorktreeRoot(...a) }
   projectPreflight(...a: Parameters<ProjectLifecycleService['projectPreflight']>): ReturnType<ProjectLifecycleService['projectPreflight']> { return this.lifecycle.projectPreflight(...a) }
   projectApplyFixes(...a: Parameters<ProjectLifecycleService['projectApplyFixes']>): ReturnType<ProjectLifecycleService['projectApplyFixes']> { return this.lifecycle.projectApplyFixes(...a) }
+  readRepoProjectSettings(...a: Parameters<ProjectLifecycleService['readRepoProjectSettings']>): ReturnType<ProjectLifecycleService['readRepoProjectSettings']> { return this.lifecycle.readRepoProjectSettings(...a) }
   createProject(...a: Parameters<ProjectLifecycleService['createProject']>): ReturnType<ProjectLifecycleService['createProject']> { return this.lifecycle.createProject(...a) }
   switchProject(...a: Parameters<ProjectLifecycleService['switchProject']>): ReturnType<ProjectLifecycleService['switchProject']> { return this.lifecycle.switchProject(...a) }
   openProject(...a: Parameters<ProjectLifecycleService['openProject']>): ReturnType<ProjectLifecycleService['openProject']> { return this.lifecycle.openProject(...a) }

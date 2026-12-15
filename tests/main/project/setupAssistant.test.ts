@@ -20,7 +20,9 @@ import {
 import { startMcpServer } from '../../../src/main/mcp/mcpServer'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions } from '../../../src/main/mcp/setupTools'
 import type { ChatEvent } from '../../../src/shared/setupChat'
-import type { SetupAssistantEndReason, SetupDraft } from '../../../src/shared/setupDraft'
+import { draftBlockReason, draftSummary, repoFileFields, type SetupAssistantEndReason, type SetupDraft } from '../../../src/shared/setupDraft'
+import { parseProjectSettings } from '../../../src/shared/projectSettingsFile'
+import type { RepoSettingsReadView } from '../../../src/shared/ipc'
 import type { CreateProjectResult } from '../../../src/shared/ipc'
 import type { SetupRuntimeConfig } from '../../../src/main/project/setupRuntime'
 
@@ -603,5 +605,168 @@ describe('setup_* MCP 工具', () => {
     } finally {
       await server.close()
     }
+  })
+
+  it('来自仓库项目设置文件的设置（TK-23）：setup_settings 可以改、可以恢复默认；不合法返回设置文件的校验原因；摘要标「来自仓库文件」并提醒不要改动', async () => {
+    const file = parseProjectSettings(
+      JSON.stringify({
+        version: 1,
+        savedAt: '2026-12-10T10:02:00.000Z',
+        settings: { name: 'Repo Demo', goal: '来自文件的目标', modelProfile: 'Fast', artifactDir: 'docs', extraPrompts: { common: '全局提示' }, sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p' }] }
+      })
+    )
+    const h = harness({ readRepoSettings: async () => ({ status: 'found', path: '.flagship/settings-develop.json', file }) })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const port = await freePort()
+    const server = await startMcpServer({ port, resolve: () => undefined, resolveSetup: (s, t) => h.svc.resolveMcp(s, t) })
+    const c = new Client({ name: 't', version: '1' })
+    const call = async (name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; text: string }> => {
+      const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+      return { isError: r.isError, text: r.content[0].text }
+    }
+    try {
+      await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/${SETUP_MCP_PROJECT}/${id}`), { requestInit: { headers: { Authorization: 'Bearer tok' } } }))
+      const first = await call('setup_settings', { mainBranch: 'develop' })
+      // 主工作分支一确认，工具返回的就是预填后的摘要
+      expect(first.text).toContain('项目名称：Repo Demo（来自仓库文件）')
+      expect(first.text).toContain('Artifact 目录：docs（来自仓库文件）')
+      expect(first.text).toMatch(/除非用户要求，否则不要改动/)
+      // 用户要求改：照常可改（附加提示词恢复默认、会话列表换成新的）
+      const changed = await call('setup_settings', { extraPrompts: null, sessions: [{ role: 'worker-9', model: 'opus', cwd: 'worktree', modelProvider: 'p', tier: 'H' }] })
+      expect(changed.isError).toBeFalsy()
+      expect(h.svc.get(1, id).settings).toMatchObject({ name: 'Repo Demo', sessions: [{ role: 'worker-9', tier: 'H' }] })
+      expect(h.svc.get(1, id).settings).not.toHaveProperty('extraPrompts')
+      expect(changed.text).toContain('附加提示词：（无）\n')
+      expect(changed.text).toContain('会话：worker-9（H） · opus · p · worktree')
+      expect(repoFileFields(h.svc.get(1, id))).toEqual(['name', 'goal', 'artifactDir', 'modelProfile'])
+      // 不合法：返回设置文件的校验原因，草案不变
+      const bad = await call('setup_settings', { sessions: [{ role: 'x', model: 'sonnet', cwd: 'repo' }] })
+      expect(bad.isError).toBe(true)
+      expect(bad.text).toContain('modelProvider')
+      expect(h.svc.get(1, id).settings.sessions![0].role).toBe('worker-9')
+      expect((await call('setup_settings', { artifactDir: '/abs' })).isError).toBe(true)
+      expect(h.svc.get(1, id).settings.artifactDir).toBe('docs')
+      expect((await call('setup_settings', { themeColor: '#112233', autoHibernate: { idleMin: 30 } })).isError).toBeFalsy()
+      expect(h.svc.get(1, id).settings).toMatchObject({ themeColor: '#112233', autoHibernate: { idleMin: 30 } })
+    } finally {
+      await c.close()
+      await server.close()
+    }
+  })
+})
+
+describe('仓库项目设置文件预填草案（TK-23）', () => {
+  const savedAt = '2026-12-10T10:02:00.000Z'
+  const fileOf = (name: string): Extract<RepoSettingsReadView, { status: 'found' }> => ({
+    status: 'found',
+    path: '.flagship/settings-develop.json',
+    file: parseProjectSettings(
+      JSON.stringify({ version: 1, savedAt, settings: { name, goal: '来自文件的目标', releaseBranch: 'release', worktreeSetup: { command: './boot.sh' }, mergeChecks: { commands: ['yarn lint'] }, sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p' }] } })
+    )
+  })
+  type Read = NonNullable<SetupAssistantDeps['readRepoSettings']>
+  /** 按「仓库目录 + 主工作分支」查表的读取桩，并记录每次读取 */
+  const repoFiles = (table: Record<string, RepoSettingsReadView>): { read: Read; asked: string[] } => {
+    const asked: string[] = []
+    return {
+      asked,
+      read: async (repo, branch) => {
+        asked.push(`${repo} ${branch}`)
+        return table[`${repo} ${branch}`] ?? { status: 'missing', path: `.flagship/settings-${branch}.json` }
+      }
+    }
+  }
+  const okRepo = async (): Promise<{ errors: string[]; warnings: string[] }> => ({ errors: [], warnings: [] })
+
+  it('主工作分支没确认时不读；确认后读文件并把可移植设置作为草案初始值；之后改别的设置不重复读', async () => {
+    const rf = repoFiles({ '/repo/demo develop': fileOf('Repo Demo') })
+    const h = harness({ readRepoSettings: rf.read })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    expect(rf.asked).toEqual([])
+    await h.svc.apply(1, id, { op: 'settings', patch: { name: 'Chat Demo', mainBranch: 'develop', goal: '助手起草的目标' } })
+    expect(rf.asked).toEqual(['/repo/demo develop'])
+    const d = h.svc.get(1, id)
+    expect(d.settings).toEqual({ name: 'Repo Demo', mainBranch: 'develop', goal: '来自文件的目标', repoPath: '/repo/demo', releaseBranch: 'release', worktreeSetup: './boot.sh', mergeChecks: { commands: ['yarn lint'] }, sessions: [{ role: 'triage', model: 'sonnet', cwd: 'repo', modelProvider: 'p' }] })
+    expect(d.repoFile).toMatchObject({ path: '.flagship/settings-develop.json', savedAt, skipped: [] })
+    expect(d.rev).toBe(2) // 设置 +1，预填 +1
+    await h.svc.apply(1, id, { op: 'settings', patch: { worktreeRoot: '/wt/x' } })
+    expect(rf.asked).toHaveLength(1)
+    expect(h.svc.get(1, id).settings.name).toBe('Repo Demo')
+  })
+
+  it('助手经 MCP 确认主工作分支：预填后的草案推送给界面；用户在预览里改过的字段不再算「来自仓库文件」', async () => {
+    const rf = repoFiles({ '/repo/demo develop': fileOf('Repo Demo') })
+    const h = harness({ readRepoSettings: rf.read })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const ctx = h.svc.resolveMcp(id, 'tok')
+    expect(ctx).toBeDefined()
+    await ctx!.apply({ op: 'settings', patch: { mainBranch: 'develop' } })
+    expect(h.drafts.map(([, , d]) => d.settings.name)).toEqual(['Repo Demo'])
+    expect(repoFileFields(h.svc.get(1, id))).toEqual(['name', 'goal', 'releaseBranch', 'worktreeSetup', 'mergeChecks', 'sessions'])
+    await h.svc.apply(1, id, { op: 'settings', patch: { name: '我的名字', worktreeSetup: './mine.sh' } })
+    expect(repoFileFields(h.svc.get(1, id))).toEqual(['goal', 'releaseBranch', 'mergeChecks', 'sessions'])
+  })
+
+  it('换了主工作分支后没有文件：恢复成预填前的值、repoFile 清除；换回来重新预填', async () => {
+    const rf = repoFiles({ '/repo/demo develop': fileOf('Repo Demo') })
+    const h = harness({ readRepoSettings: rf.read })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop', goal: '助手起草的目标', worktreeRoot: '/wt/x' } })
+    const back = await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'main' } })
+    // 预填前：名称是仓库目录名、目标是助手刚起草的；worktree 目录不是文件里的，保留
+    expect(back.settings).toEqual({ name: 'demo', mainBranch: 'main', goal: '助手起草的目标', repoPath: '/repo/demo', worktreeRoot: '/wt/x' })
+    expect(back).not.toHaveProperty('repoFile')
+    expect(h.chat.filter((e) => e.t === 'notice')).toHaveLength(0)
+    const again = await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop' } })
+    expect(again.settings).toMatchObject({ name: 'Repo Demo', goal: '来自文件的目标', releaseBranch: 'release' })
+    expect(rf.asked).toEqual(['/repo/demo develop', '/repo/demo main', '/repo/demo develop'])
+  })
+
+  it('文件不合法 / 读不了：不预填、草案不变，聊天里给一条系统提示（提到用户可以继续创建）；没有文件不给提示', async () => {
+    const h = harness({ readRepoSettings: repoFiles({ '/repo/demo develop': { status: 'invalid', path: '.flagship/settings-develop.json', error: '设置文件不合法：不支持的设置文件版本：2（当前支持 1）' } }).read })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    const d = await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop', goal: 'x' } })
+    expect(d.settings).toMatchObject({ name: 'demo', goal: 'x' })
+    expect(d).not.toHaveProperty('repoFile')
+    expect(h.svc.chatOf(id)?.messages.at(-1)).toMatchObject({ role: 'system', text: '仓库的 .flagship/settings-develop.json 无法读取（不支持的设置文件版本：2（当前支持 1）），没有用它预填项目设置；不影响创建项目。' })
+    expect(draftBlockReason(h.svc.get(1, id))).toBeNull()
+    const h2 = harness({ readRepoSettings: async () => { throw new Error('boom') } })
+    const b = await h2.svc.start(1, '/repo/demo')
+    await h2.svc.apply(1, b.id, { op: 'settings', patch: { mainBranch: 'develop' } })
+    expect(h2.svc.chatOf(b.id)?.messages.at(-1)).toMatchObject({ role: 'system', text: expect.stringContaining('boom') })
+    const h3 = harness()
+    const c = await h3.svc.start(1, '/repo/demo')
+    await h3.svc.apply(1, c.id, { op: 'settings', patch: { mainBranch: 'develop' } })
+    expect(h3.chat.filter((e) => e.t === 'notice')).toHaveLength(0)
+  })
+
+  it('文件引用的模型 Profile 本机没有：不采用，摘要与草案里说明', async () => {
+    const gone = fileOf('Repo Demo')
+    gone.file.settings.modelProfile = 'Gone'
+    const h = harness({ readRepoSettings: async () => ({ ...gone, unknownProfile: 'Gone' }) })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop', modelProfile: 'Mine' } })
+    const d = h.svc.get(1, id)
+    expect(d.settings.modelProfile).toBe('Mine')
+    expect(d.repoFile?.skipped).toEqual(['模型 Profile「Gone」本机没有，未采用'])
+    expect(draftSummary(d)).toMatch(/没有采用的：模型 Profile「Gone」本机没有，未采用。$/)
+  })
+
+  it('换仓库后重新判断：新仓库有文件就按它预填，交接消息里说明；新仓库没有文件就恢复成预填前的值（名称跟着新目录名）', async () => {
+    const rf = repoFiles({ '/repo/demo develop': fileOf('Demo Repo'), '/repo/other develop': { ...fileOf('Other Repo'), path: '.flagship/settings-develop.json' } })
+    const h = harness({ readRepoSettings: rf.read, checkRepo: okRepo })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    await h.svc.apply(1, id, { op: 'settings', patch: { mainBranch: 'develop', goal: 'g' } })
+    expect(h.svc.get(1, id).settings.name).toBe('Demo Repo')
+    const toOther = await h.svc.apply(1, id, { op: 'settings', patch: { repoPath: '/repo/other' } })
+    expect(toOther.settings).toMatchObject({ repoPath: '/repo/other', name: 'Other Repo', goal: '来自文件的目标' })
+    expect(toOther.repoFile?.path).toBe('.flagship/settings-develop.json')
+    expect(h.procs[1].sent()[0]).toContain('预览里标着「来自仓库文件」的项目设置读自新仓库的 .flagship/settings-develop.json')
+    // 换到没有文件的仓库：恢复预填前（预填前的名称是自动值，跟着新目录名走；目标仍是助手起草的）
+    const toPlain = await h.svc.apply(1, id, { op: 'settings', patch: { repoPath: '/repo/third' } })
+    expect(toPlain.settings).toMatchObject({ repoPath: '/repo/third', name: 'third', goal: 'g' })
+    expect(toPlain).not.toHaveProperty('repoFile')
+    expect(h.procs[2].sent()[0]).not.toContain('来自仓库文件')
+    expect(rf.asked).toEqual(['/repo/demo develop', '/repo/other develop', '/repo/third develop'])
   })
 })

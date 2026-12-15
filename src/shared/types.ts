@@ -57,6 +57,8 @@ export interface ProjectSettingsPatch {
   extraPrompts?: ExtraPrompts | null
   autoHibernate?: AutoHibernate | null
   modelProfile?: string | null
+  /** Artifact 目录（TK-339 / D-64，仓库内相对路径）：null 清除 */
+  artifactDir?: string | null
 }
 export interface ProjectConfig {
   slug: string
