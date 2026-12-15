@@ -17,6 +17,11 @@ export function TaskResourceSection({ t }: { t: Task }): React.JSX.Element | nul
       <div className="task-resource-title">资源</div>
       <div data-testid="task-resource-claim">声明：{view.claim}</div>
       {view.request ? <div data-testid="task-resource-request">独占申请：{view.request}</div> : null}
+      {view.waiting ? (
+        <div className="task-resource-suspended" data-testid="task-resource-waiting">
+          挂起原因：{view.waiting}
+        </div>
+      ) : null}
       {view.suspended ? (
         <div className="task-resource-suspended" data-testid="task-resource-suspended">
           因资源挂起：{view.suspended.reason}

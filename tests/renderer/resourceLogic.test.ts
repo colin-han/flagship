@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultResources, LOCAL_COMPUTE, type ExclusiveRequest, type ResourceLockState, type ResourcePendingCard, type ResourceSnapshot } from '../../src/shared/resources'
-import { buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, windowText } from '../../src/renderer/resourceLogic'
+import { buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, waitedRequestIds, windowText } from '../../src/renderer/resourceLogic'
 
 /** 本地时间 2030-06-15 hh:mm（不依赖真实时钟）。 */
 const at = (h: number, m = 0, day = 15): number => new Date(2030, 5, day, h, m, 0, 0).getTime()
@@ -113,6 +113,33 @@ describe('taskResourceView：任务详情', () => {
 
   it('其他原因的挂起不算资源挂起', () => {
     expect(taskResourceView({ id: 'TK-3', status: 'blocked', blockedOn: { reason: '等 D-5' } }, 'demo', snap({ phase: 'shared' }, []))).toBeNull()
+  })
+})
+
+describe('等资源挂起的实时原因（TK-509）', () => {
+  const blocked = (blockedOn: { resources?: string[]; reason?: string }) => ({ id: 'TK-3', status: 'blocked' as const, blockedOn })
+  const resources = [{ resource: LOCAL_COMPUTE, mode: 'exclusive' as const }]
+
+  it('结构化 resources 优先；没有时从自由文本原因里找 XR 编号；非挂起不算', () => {
+    expect(waitedRequestIds(blocked({ resources: ['XR-2'], reason: '等 XR-9' }))).toEqual(['XR-2'])
+    expect(waitedRequestIds(blocked({ reason: '等用户批准 XR-1 / XR-1' }))).toEqual(['XR-1'])
+    expect(waitedRequestIds(blocked({ reason: '等 D-5' }))).toEqual([])
+    expect(waitedRequestIds({ status: 'todo', blockedOn: { resources: ['XR-2'] } })).toEqual([])
+  })
+
+  it('按申请状态生成文案：待批准 / 已批准等可独占期 / 已拒绝', () => {
+    const now = at(12)
+    expect(taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'pending' })]), now)?.waiting).toBe('等用户批准 XR-1')
+    const approved = taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'approved' })]), now)?.waiting
+    expect(approved).toContain('等本机独占 XR-1（已批准')
+    expect(approved).toContain('20:00')
+    expect(taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'rejected' })]), now)?.waiting).toContain('已被拒绝')
+  })
+
+  it('旧任务的过期自由文本：申请已批准后，显示的是实时状态，不是「等用户批准」', () => {
+    const v = taskResourceView({ ...blocked({ reason: '等用户批准本机独占申请 XR-1' }), resources }, 'demo', snap({}, [req({ status: 'approved' })]), at(12))
+    expect(v?.waiting).toContain('已批准')
+    expect(v?.waiting).not.toContain('等用户批准')
   })
 })
 

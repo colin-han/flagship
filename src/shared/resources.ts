@@ -80,6 +80,8 @@ export interface ResourceLockState {
   warned?: boolean
   /** 最近一次通知过「申请未批准、已顺延」的可独占期结束时间（ISO），避免重复通知 */
   missedNotifiedAt?: string
+  /** 申请对应的任务不可执行而被跳过时已通知过的可独占期（申请号 → 该可独占期结束时间 ISO），每个可独占期只通知一次（TK-509） */
+  skipNotified?: Record<string, string>
 }
 
 /** 最近的锁历史（设置页显示最近 30 条） */
@@ -269,6 +271,41 @@ export function queueHead(requests: readonly ExclusiveRequest[], resource: strin
   return queueOf(requests, resource).find((r) => !r.notBefore || Date.parse(r.notBefore) <= now)
 }
 
+/**
+ * 申请对应任务此刻能否执行（TK-509，调用方从各项目的任务板读出后传入）：
+ * - ok：todo / in_progress / rejected / review，或挂起但只是在等这个申请（授锁时自动解除）；
+ * - blocked：因别的原因挂起（detail = 挂起原因摘要）——授锁也不会运行，跳过这条申请；
+ * - ended：任务已结束（done / cancelled / merged / released）——申请收尾，不让出；
+ * 没有给出的申请（项目没打开、任务读不到）按 ok 处理，保持原有行为。
+ */
+export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string } | { state: 'ended'; taskStatus: string }
+
+export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
+
+/** 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含该申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。 */
+export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean): boolean {
+  const b = t.blockedOn
+  if (!b || !depsSatisfied) return false
+  if ((b.discussions?.length ?? 0) > 0) return false
+  if (b.resources?.includes(requestId)) return true
+  return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
+}
+
+/** 队首中此刻可以开始、任务也能执行的申请；同时返回要收尾的（任务已结束）与被跳过的（任务因别的原因挂起） */
+export function pickHead(requests: readonly ExclusiveRequest[], resource: string, now: number, states: RequestTaskStates = {}): { head?: ExclusiveRequest; ended: { request: ExclusiveRequest; taskStatus: string }[]; skipped: { request: ExclusiveRequest; detail: string }[] } {
+  const ended: { request: ExclusiveRequest; taskStatus: string }[] = []
+  const skipped: { request: ExclusiveRequest; detail: string }[] = []
+  let head: ExclusiveRequest | undefined
+  for (const r of queueOf(requests, resource)) {
+    if (r.notBefore && Date.parse(r.notBefore) > now) continue
+    const st = states[r.id]
+    if (st?.state === 'ended') ended.push({ request: r, taskStatus: st.taskStatus })
+    else if (st?.state === 'blocked') skipped.push({ request: r, detail: st.detail })
+    else if (!head) head = r
+  }
+  return { ...(head ? { head } : {}), ended, skipped }
+}
+
 // ---------- 锁获取 ----------
 
 /**
@@ -301,6 +338,10 @@ export type LockEffect =
   | { kind: 'release'; resource: string }
   /** 可独占期结束时仍未批准的申请：顺延，通知申请方 architect */
   | { kind: 'pendingMissed'; resource: string; requests: ExclusiveRequest[] }
+  /** 申请对应的任务因别的原因挂起：本可独占期不为它让出机器，通知申请方 architect（每个可独占期一次，TK-509） */
+  | { kind: 'taskSkipped'; resource: string; request: ExclusiveRequest; detail: string; windowEnd: number }
+  /** 申请对应的任务已结束：申请收尾（done / cancelled），不让出（TK-509） */
+  | { kind: 'requestEnded'; resource: string; request: ExclusiveRequest; taskStatus: string }
 
 export interface StepInput {
   def: ResourceDef
@@ -309,6 +350,8 @@ export interface StepInput {
   now: number
   /** 仍未停下的共享持有者数（worker 会话仍在运行被让出的任务、reviewer 正在合并等） */
   sharedHolders: number
+  /** 各申请对应任务此刻能否执行（TK-509）；缺省 = 都能执行 */
+  taskStates?: RequestTaskStates
 }
 
 export interface StepOutput {
@@ -344,8 +387,28 @@ export function stepLock(input: StepInput): StepOutput {
   }
 
   const toShared = (): void => {
-    state = { resource, phase: 'shared', ...(state.missedNotifiedAt ? { missedNotifiedAt: state.missedNotifiedAt } : {}) }
+    state = { resource, phase: 'shared', ...(state.missedNotifiedAt ? { missedNotifiedAt: state.missedNotifiedAt } : {}), ...(state.skipNotified ? { skipNotified: state.skipNotified } : {}) }
     effects.push({ kind: 'release', resource })
+  }
+
+  /**
+   * 选队首（TK-509）：任务已结束的申请收尾、任务因别的原因挂起的申请跳过（每个可独占期通知一次），
+   * 返回第一个任务可以执行的申请。
+   */
+  const pick = (windowEnd: number | null): ExclusiveRequest | undefined => {
+    const p = pickHead(requests, resource, now, input.taskStates)
+    for (const { request, taskStatus } of p.ended) {
+      requests = setRequest(requests, request.id, { status: taskStatus === 'cancelled' ? 'cancelled' : 'done', endedAt: iso(now), note: `任务 ${taskStatus}，授锁前收尾` })
+      effects.push({ kind: 'requestEnded', resource, request: requests.find((r) => r.id === request.id) ?? request, taskStatus })
+    }
+    if (windowEnd !== null) {
+      for (const { request, detail } of p.skipped) {
+        if (state.skipNotified?.[request.id] === iso(windowEnd)) continue
+        state = { ...state, skipNotified: { ...state.skipNotified, [request.id]: iso(windowEnd) } }
+        effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd })
+      }
+    }
+    return p.head
   }
 
   const grant = (req: ExclusiveRequest, windowEnd: number): void => {
@@ -357,7 +420,7 @@ export function stepLock(input: StepInput): StepOutput {
   }
 
   if (state.phase === 'shared') {
-    const head = win ? queueHead(requests, resource, now) : undefined
+    const head = pick(win ? win.end : null)
     if (win && head) {
       // 可独占期内且队列非空：进入让出中。挂起共享任务后由调用方再推进一次，持有者都已停下就立即授权
       state = { ...state, phase: 'yielding', request: head.id, yieldStartedAt: iso(now), windowEnd: iso(win.end) }
@@ -393,7 +456,7 @@ export function stepLock(input: StepInput): StepOutput {
   }
   if (!holder || holder.status !== 'running') {
     // 持锁任务已结束（done / cancelled）：交给下一个，队列空了（或已出可独占期）就释放
-    const next = win ? queueHead(requests, resource, now) : undefined
+    const next = pick(win ? win.end : null)
     if (next && win) grant(next, win.end)
     else toShared()
     return { state, requests, effects }

@@ -5,12 +5,15 @@ import { dependencyState, DEPENDENCY_DONE } from './dependencies'
 export interface WaitingFor {
   tasks: string[]
   discussions: string[]
+  /** 等待的独占申请 XR-n（TK-509）；由资源锁管理器在授锁时解除，不参与依赖 / 讨论的自动解除 */
+  resources: string[]
   reason?: string
 }
 
 export const waitingFor = (t: Pick<Task, 'dependsOn' | 'blockedOn'>): WaitingFor => ({
   tasks: t.dependsOn ?? [],
   discussions: t.blockedOn?.discussions ?? [],
+  resources: t.blockedOn?.resources ?? [],
   ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {})
 })
 
@@ -39,14 +42,15 @@ export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'>, tasks: r
 }
 
 /** 挂起条件是否至少有一项（前置任务 / 讨论 / 原因）。 */
-export const hasWaitCondition = (w: WaitingFor): boolean => w.tasks.length > 0 || w.discussions.length > 0 || !!w.reason?.trim()
+export const hasWaitCondition = (w: Pick<WaitingFor, 'tasks' | 'discussions' | 'reason'> & { resources?: readonly string[] }): boolean => w.tasks.length > 0 || w.discussions.length > 0 || (w.resources?.length ?? 0) > 0 || !!w.reason?.trim()
 
 /** 列表 / 详情里的"等什么"文案：⛓ TK-x、💬 D-n、原因摘要。 */
 export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
-  const w: WaitingFor = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {}) } : waitingFor(t)
+  const w: WaitingFor = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, resources: t.blockedOn?.resources ?? [], ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {}) } : waitingFor(t)
   const parts: string[] = []
   if (w.tasks.length > 0) parts.push(`⛓ ${w.tasks.join(', ')}`)
   if (w.discussions.length > 0) parts.push(`💬 ${w.discussions.join(', ')}`)
+  if (w.resources.length > 0) parts.push(`🔒 ${w.resources.join(', ')}`)
   if (w.reason) parts.push(w.reason.length > max ? `${w.reason.slice(0, max)}…` : w.reason)
   return parts.join('；')
 }
@@ -86,7 +90,8 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
       out.push({ id: t.id, to: 'todo', note: '挂起解除：已没有任何等待条件（依赖已清除）' }) // 如把 dependsOn 清空
       continue
     }
-    if (w.tasks.length === 0 && w.discussions.length === 0) continue // 只有原因：人工解除
+    if (w.tasks.length === 0 && w.discussions.length === 0) continue // 只有原因 / 只等资源：人工解除，或由资源锁管理器在授锁时解除（TK-509）
+    if (w.resources.length > 0 && dependencyState(t, tasks).satisfied && w.discussions.every((d) => dStatus.get(d) === 'settled')) continue // 依赖 / 讨论都满足了，仍在等独占资源：交给资源锁管理器
     const dep = dependencyState(t, tasks)
     if (!dep.satisfied || w.discussions.some((d) => dStatus.get(d) !== 'settled')) {
       // 部分满足：保持 blocked（含已取消的依赖也不自动解除），对新满足的条件追加一条说明（TK-283）

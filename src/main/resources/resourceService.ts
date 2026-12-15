@@ -19,6 +19,7 @@ import {
   type ExclusiveDecision,
   type ExclusiveRequest,
   type LockEffect,
+  type RequestTaskStates,
   type ResourceSnapshot,
   type ResourceDef,
   type ResourceLocksFile,
@@ -48,6 +49,8 @@ export interface ResourceServiceDeps {
   clearTimer: (t: unknown) => void
   /** 某资源当前仍未停下的共享持有者数（worker 会话仍在运行被让出的任务、reviewer 正在合并等） */
   sharedHolders: (resource: string) => Promise<number>
+  /** 各队列申请对应任务此刻能否执行（TK-509，授锁前检查）；没有给出的申请按能执行处理 */
+  taskStates?: (requests: readonly ExclusiveRequest[]) => Promise<RequestTaskStates>
   /** 执行状态机产生的副作用（挂起 / 恢复任务、通知、中断会话……）；抛错只记日志 */
   apply: (effect: LockEffect, def: ResourceDef) => Promise<void>
   /** 锁状态 / 队列 / 定义变化（广播给所有窗口） */
@@ -314,9 +317,11 @@ export class ResourceService {
         await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
           const f = await this.readLocks()
           const now = this.deps.now()
+          const queued = f.requests.filter((r) => r.status === 'approved' || r.status === 'suspended')
+          const taskStates: RequestTaskStates = queued.length > 0 ? ((await this.deps.taskStates?.(queued).catch((): RequestTaskStates => ({}))) ?? {}) : {}
           for (const def of this.defs) {
             const state = f.states.find((s) => s.resource === def.id) ?? sharedState(def.id)
-            const o = stepLock({ def, state, requests: f.requests, now, sharedHolders: holders.get(def.id) ?? 0 })
+            const o = stepLock({ def, state, requests: f.requests, now, sharedHolders: holders.get(def.id) ?? 0, taskStates })
             f.requests = o.requests
             f.states = [...f.states.filter((s) => s.resource !== def.id), o.state]
             for (const e of o.effects) {
@@ -441,5 +446,9 @@ export function effectText(e: LockEffect): string | undefined {
       return '资源回到共享状态'
     case 'pendingMissed':
       return `可独占期结束时仍未批准的申请顺延：${e.requests.map((r) => `${r.project} ${r.task}`).join('、')}`
+    case 'taskSkipped':
+      return `跳过独占申请 ${e.request.id}（${e.request.project} ${e.request.task}）：任务仍处于挂起（${e.detail}），本可独占期不让出机器`
+    case 'requestEnded':
+      return `独占申请 ${e.request.id}（${e.request.project} ${e.request.task}）收尾：任务已${e.taskStatus}，不让出`
   }
 }

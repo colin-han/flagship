@@ -665,6 +665,15 @@ describe('任务挂起 blocked（TK-159）', () => {
     expect(await status('TK-2')).toBe('todo')
   })
 
+  it('waitFor.resources（TK-509）：只等独占申请也算有等待条件，不被对账自动解除；编号必须是 XR-n', async () => {
+    await mkB('A')
+    await expect(board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { resources: ['申请2'] } })).rejects.toThrow('XR-n')
+    await board.updateTask('TK-1', 'pm', { status: 'blocked', waitFor: { resources: ['XR-2', 'XR-2'] } })
+    expect((await board.getTask('TK-1')).blockedOn).toEqual({ resources: ['XR-2'] })
+    await board.reconcileBlocked()
+    expect(await status('TK-1')).toBe('blocked')
+  })
+
   it('只有 reason：不自动解除；必须说明等什么；讨论必须存在；人工 todo 解除不需要原因', async () => {
     await mkB('A')
     await expect(board.updateTask('TK-1', 'pm', { status: 'blocked' })).rejects.toThrow('必须说明等什么')
