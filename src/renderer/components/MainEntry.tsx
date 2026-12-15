@@ -41,6 +41,7 @@ import { CrossProjectCard } from './CrossProjectCard'
 import { useAgentRequests } from '../useAgentRequests'
 import { AttentionBar } from './AttentionBar'
 import { applyMention, decorateMentions, fileCandidates, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
+import { anchorOffsetFor, createFollowGate, tickMenuAnchor, type FollowGate, type MenuAnchorOffset } from '../timelineFollow'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -370,7 +371,16 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation, followUp, repeats }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean; /** 组内的追问输入（TK-482） */ followUp?: boolean; /** 同一 issueKey 合并进来的重复提示（本机看板 TK-28） */ repeats?: readonly FlagshipEvent[] }): React.JSX.Element {
+/** 时间线右键菜单与贴底自动滚动的协同（本机看板 TK-35）：MainEntry 实现一次，各 EventRow 调用 */
+interface TimelineMenuFollow {
+  gate: FollowGate
+  /** 菜单打开：暂停程序触发的贴底自动滚动（新事件照常渲染，只是不自动滚） */
+  open(): void
+  /** 菜单关闭：解除暂停；用户仍是贴底状态时补一次「滚到最新」 */
+  close(): void
+}
+
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation, followUp, repeats, menuFollow }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean; /** 组内的追问输入（TK-482） */ followUp?: boolean; /** 同一 issueKey 合并进来的重复提示（本机看板 TK-28） */ repeats?: readonly FlagshipEvent[]; menuFollow: TimelineMenuFollow }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
@@ -400,7 +410,43 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
   const repeatLine = repeatList.length > 0 ? repeatLabel(event, repeatList) : ''
   // 右键菜单（TK-301）：选中了文字时交给原生编辑菜单（拷贝 / 全选）；输入控件里交给原生菜单；其余弹消息菜单
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const closeMenu = useCallback(() => setMenu(null), [])
+  const rowRef = useRef<HTMLDivElement>(null)
+  // 菜单打开期间跟随所在行（本机看板 TK-35）：记下相对行的偏移，逐帧按行的当前位置重算锚点
+  const menuOffset = useRef<MenuAnchorOffset | null>(null)
+  const menuAnchor = useRef<{ x: number; y: number } | null>(null)
+  const menuOpenRef = useRef(false)
+  const closeMenu = useCallback((): void => {
+    if (!menuOpenRef.current) return
+    menuOpenRef.current = false
+    menuOffset.current = null
+    menuAnchor.current = null
+    setMenu(null)
+    // 解除贴底暂停；用户仍是贴底状态时补一次「滚到最新」（菜单打开期间新事件已渲染但未自动滚）
+    menuFollow.close()
+  }, [menuFollow])
+  // 行被卸载（分页 / 过滤 / 分组重排）而菜单还开着：把贴底暂停的计数还回去，避免自动滚动被永久暂停
+  useEffect(() => () => {
+    if (menuOpenRef.current) menuFollow.close()
+  }, [menuFollow])
+  const menuOpen = menu !== null
+  useEffect(() => {
+    if (!menuOpen) return
+    let raf = 0
+    const tick = (): void => {
+      const row = rowRef.current
+      const off = menuOffset.current
+      if (row && off) {
+        const next = tickMenuAnchor(off, row.getBoundingClientRect(), menuAnchor.current)
+        if (next) {
+          menuAnchor.current = next
+          setMenu(next)
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [menuOpen])
   const canMove = event.kind === 'user_input' && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok
   const resendable = event.kind === 'user_input' && movedTo === undefined && undelivered === true && (routes ?? []).length === 0
   // macOS 上右键会先选中光标下的词：在 mousedown 捕获阶段记下「右键前是否已有选区」，据此判断用户是不是在选中文字上右键
@@ -413,10 +459,15 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
     if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return
     e.preventDefault()
     window.getSelection()?.removeAllRanges()
-    setMenu({ x: e.clientX, y: e.clientY })
+    const rect = rowRef.current?.getBoundingClientRect()
+    if (rect) menuOffset.current = anchorOffsetFor(e.clientX, e.clientY, rect)
+    menuAnchor.current = { x: e.clientX, y: e.clientY }
+    menuOpenRef.current = true
+    menuFollow.open()
+    setMenu(menuAnchor.current)
   }
   return (
-    <div id={`ev-${event.seq}`} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
+    <div id={`ev-${event.seq}`} ref={rowRef} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
       {event.replyTo && !followUp ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => reply.jumpTo(event.replyTo?.seq ?? 0)}>
@@ -518,7 +569,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
   )
 }
 
-function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem, { type: 'group' }>; expanded: boolean; onToggle(): void }): React.JSX.Element {
+function EventGroup({ group, expanded, onToggle, menuFollow }: { group: Extract<TimelineItem, { type: 'group' }>; expanded: boolean; onToggle(): void; menuFollow: TimelineMenuFollow }): React.JSX.Element {
   const { summary, events } = group
   const range = summary.from === summary.to ? formatTime(summary.from) : `${formatTime(summary.from)}–${formatTime(summary.to)}`
   return (
@@ -534,7 +585,7 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
             const { leadBy, repeatsOf } = mergeNoticeRepeats(events)
             return events
               .filter((e) => !leadBy.has(e.seq))
-              .map((e) => <EventRow key={e.seq} event={e} level={group.levels.get(e.seq)?.level} repeats={repeatsOf.get(e.seq)} />)
+              .map((e) => <EventRow key={e.seq} event={e} level={group.levels.get(e.seq)?.level} repeats={repeatsOf.get(e.seq)} menuFollow={menuFollow} />)
           })()}
         </div>
       ) : null}
@@ -577,6 +628,19 @@ export function MainEntry(): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const stickBottom = useRef(true)
+  // 右键菜单打开期间暂停贴底自动滚动；关闭时按贴底状态补一次「滚到最新」（本机看板 TK-35）。
+  // 实现只初始化一次（useState 惰性初值），gate 计数放闭包里，不进 React 状态。
+  const [menuFollow] = useState<TimelineMenuFollow>(() => {
+    const gate = createFollowGate()
+    return {
+      gate,
+      open: () => gate.pause(),
+      close: () => {
+        const el = listRef.current
+        if (gate.resume(stickBottom.current) && el) el.scrollTop = el.scrollHeight
+      }
+    }
+  })
   // 往上加载更早的一段时记下加载前的高度，渲染后补偿 scrollTop，视口不跳
   const growFrom = useRef<number | null>(null)
   const toggleGroup = (key: number): void =>
@@ -842,8 +906,11 @@ export function MainEntry(): React.JSX.Element {
 
   useLayoutEffect(() => {
     const el = listRef.current
-    if (el && stickBottom.current) el.scrollTop = el.scrollHeight
-  }, [events, filter])
+    // 右键菜单打开期间暂停程序触发的贴底滚动（本机看板 TK-35）：新事件照常渲染，只是不自动滚；
+    // 菜单关闭后由 menuFollow.close 补一次「滚到最新」。由此 scroll 事件只会来自用户操作，
+    // PopMenu 的「滚动即关闭」不再误伤菜单。
+    if (el && stickBottom.current && menuFollow.gate.allowsScroll()) el.scrollTop = el.scrollHeight
+  }, [events, filter, menuFollow])
 
   useLayoutEffect(() => {
     const el = listRef.current
@@ -1022,9 +1089,9 @@ export function MainEntry(): React.JSX.Element {
         ) : null}
         {visible.map((item) =>
           item.type === 'event' ? (
-            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} inConversation={arranged.grouped.has(item.event.seq)} followUp={arranged.followUps.has(item.event.seq)} />
+            <EventRow key={item.event.seq} event={item.event} movedTo={moved.get(item.event.seq)} now={nowMs} routes={routing.routes.get(item.event.seq)} pending={routing.pending.has(item.event.seq)} undelivered={routing.undelivered.has(item.event.seq)} inputStatus={inputStatuses.get(item.event.seq)} inConversation={arranged.grouped.has(item.event.seq)} followUp={arranged.followUps.has(item.event.seq)} menuFollow={menuFollow} />
           ) : (
-            <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} />
+            <EventGroup key={`g${item.key}`} group={item} expanded={expandedGroups.has(item.key)} onToggle={() => toggleGroup(item.key)} menuFollow={menuFollow} />
           )
         )}
       </div>
