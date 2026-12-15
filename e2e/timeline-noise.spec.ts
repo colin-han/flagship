@@ -85,12 +85,16 @@ test('红色只剩 error；notice 折叠计数、重复合并、「已恢复」�
 
   await window.screenshot({ path: screenshotPath('tk28-timeline-noise') })
 
-  // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error
+  // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error。
+  // 建完项目后的几秒内团队还在启动，会话启动 / 状态事件陆续进时间线；时间线贴底时会自动滚动，而右键菜单一遇到滚动就关闭
+  // （PopMenu 的既有行为）。所以「右键 → 点击」可能被新事件打断，整段重试即可：成功一次就停，不会重复点。
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
-  await errRow.click({ button: 'right' })
   const ackItem = window.locator('[data-testid="message-menu-ack-issue"]')
-  await expect(ackItem).toContainText('知道了，以后不提醒')
-  await ackItem.click()
+  await expect(async () => {
+    await errRow.click({ button: 'right' })
+    await expect(ackItem).toContainText('知道了，以后不提醒', { timeout: 2_000 })
+    await ackItem.click({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   const ackedRow = group.locator('.event', { hasText: '环境自检不一致' })
   await expect(ackedRow).not.toHaveClass(/ev-error/)
   await expect(ackedRow).toContainText('环境自检不一致') // 文案保留
