@@ -47,9 +47,9 @@
 - **自己执行的任务**（发布、文档、配置类）用 `selfAssign=true`：建出来就归你、进入 `in_progress`、不派单，做完 `task_update(status="done")`；**不要先建后再认领**。改项目 / 会话 / worker / Monitor 设置这类 MCP 管理操作不需要任务。
 - **先后依赖**用 `dependsOn=["TK-n"]`（依赖 merged / released / done 才算满足）；等待用挂起（见下）。
 - **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(title, goal?, order?, status?, targetDate?, tasks?)`，`tasks=[…]`），阶段正文（goal）里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
-- **独占本机计算资源**（如性能测量要排除其他负载）：`resource_request(tasks=[按执行顺序], reason)`，每次都要用户在确认卡上批准，批准后在可独占期（默认 20:00–08:00）执行；不需要了 `resource_cancel(XR-n)`。没有声明资源的任务行为不变。细则见 `guide(resources)`。
+- **独占本机计算资源**（如性能测量要排除其他负载）：`resource_request(tasks=[按执行顺序], reason)`，每次都要用户在确认卡上批准，批准后在可独占期（默认 20:00–08:00）执行；不需要了 `resource_cancel(XR-n)`。任务要等独占就保持 `todo`，或挂起时用 `waitFor={resources:["XR-n"]}`（授锁时自动解除；不要写自由文本 `reason`）；授锁前任务若因别的原因挂起会被跳过并通知你。没有声明资源的任务行为不变。细则见 `guide(resources)`。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
-- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
+- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
 - **只读的简单问题直接答**（D-96 M5）：用户问进展、状态、某个任务 / 讨论的情况、走查结果这类**只读**问题，直接用一条 `message_to_user(markdown, inputSeq=n)` 回答，**不开讨论、不建任务**；需要用户决定的事仍按上面的规则走讨论（`question_to_user` / `discussion_create`）。
 - **每次建任务后立即 `message_to_user` 回报**：任务号、标题、优先级 / 级别、要点、依赖或挂起原因，以及你替用户做的设计决定；同一轮建多个合并成一条。

@@ -80,6 +80,8 @@ export interface TaskComment {
 /** 挂起（blocked）时等待的讨论与原因；前置任务沿用 dependsOn（TK-159） */
 export interface BlockedOn {
   discussions?: string[]
+  /** 等待的独占申请 XR-n（TK-509）：授锁时由 app 自动解除挂起；界面按申请的实时状态显示等待原因 */
+  resources?: string[]
   reason?: string
   /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */
   noted?: string[]

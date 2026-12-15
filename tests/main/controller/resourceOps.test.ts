@@ -333,4 +333,94 @@ describe('资源锁接线（TK-492）', () => {
     expect(again.service.stateOf()).toMatchObject({ phase: 'exclusive', request: req.id })
     expect(await waitReason(again, a, 'TK-1')).toBeUndefined()
   })
+
+  describe('授锁前检查任务可执行（TK-509）', () => {
+    const ctxOf = (p: Proj): never => ({ cfg: { slug: p.slug }, board: p.board }) as never
+
+    /** 申请并批准独占，返回申请号 */
+    async function approved(ops: ResourceOps, p: Proj, id: string): Promise<string> {
+      const [req] = await ops.requestFor(ctxOf(p), [id], '性能测量')
+      await ops.service.decide(req.batch, 'approve')
+      return req.id
+    }
+
+    it('复现：已批准申请 + 任务 blocked（自由文本 reason 引用 XR 编号）→ 可独占期开始时自动解除挂起、授锁、派单', async () => {
+      const a = await makeProject('a')
+      await mk(a, '性能测量')
+      const ops = makeOps()
+      await ops.start()
+      const [pending] = await ops.requestFor(ctxOf(a), ['TK-1'], '性能测量')
+      await a.board.updateTask('TK-1', 'a-worker', { status: 'blocked', waitFor: { reason: `等用户批准本机独占申请 ${pending.id}` } })
+      await ops.service.decide(pending.batch, 'approve')
+      await advanceTo(ops, t(20))
+      expect(ops.service.stateOf()).toMatchObject({ phase: 'exclusive', request: pending.id })
+      const task = await a.board.getTask('TK-1')
+      expect(task.status).toBe('todo')
+      expect(task.blockedOn).toBeUndefined()
+      expect(task.body).toContain('独占已授权')
+      expect(await waitReason(ops, a, 'TK-1')).toBeUndefined()
+      expect(dispatchChecks).toBeGreaterThan(0)
+    })
+
+    it('结构化的 waitFor.resources：授锁时自动解除；界面等待原因取申请的实时状态', async () => {
+      const a = await makeProject('a')
+      await mk(a, '性能测量')
+      const ops = makeOps()
+      await ops.start()
+      const id = await approved(ops, a, 'TK-1')
+      await a.board.updateTask('TK-1', 'a-worker', { status: 'blocked', waitFor: { resources: [id] } })
+      expect((await a.board.getTask('TK-1')).blockedOn).toEqual({ resources: [id] })
+      await advanceTo(ops, t(13)) // 白天：对账不会把它解除
+      expect((await a.board.getTask('TK-1')).status).toBe('blocked')
+      await advanceTo(ops, t(20))
+      expect((await a.board.getTask('TK-1')).status).toBe('todo')
+      expect(ops.service.stateOf().phase).toBe('exclusive')
+    })
+
+    it('其他原因的挂起：不让出机器，通知申请方 architect 一次；解除挂起后同一晚就让出', async () => {
+      const a = await makeProject('a')
+      const b = await makeProject('b')
+      await mk(a, '性能测量')
+      await mk(b, '共享任务')
+      await run(b, 'TK-1', 'b-w1')
+      b.runtimes.set('b-w1', 'busy')
+      const ops = makeOps()
+      await ops.start()
+      const id = await approved(ops, a, 'TK-1')
+      await a.board.updateTask('TK-1', 'a-worker', { status: 'blocked', waitFor: { reason: '等用户拍板方案' } })
+      await advanceTo(ops, t(20))
+      expect(ops.service.stateOf().phase).toBe('shared')
+      expect((await b.board.getTask('TK-1')).status).toBe('in_progress') // 没有为它挂起别的项目
+      const notes = injected.filter((x) => x.to === 'a-architect' && x.key.startsWith('resource-skipped'))
+      expect(notes).toHaveLength(1)
+      expect(notes[0].text).toContain(id)
+      expect(notes[0].text).toContain('等用户拍板方案')
+      await advanceTo(ops, t(23))
+      expect(injected.filter((x) => x.key.startsWith('resource-skipped'))).toHaveLength(1)
+      expect(ops.snapshot().history.some((h) => h.text.includes('跳过独占申请'))).toBe(true)
+      // architect 解除挂起 → 下一次推进就进入让出
+      await a.board.updateTask('TK-1', 'a-architect', { status: 'todo' })
+      await ops.service.tick()
+      expect(ops.service.stateOf()).toMatchObject({ phase: 'yielding', request: id })
+    })
+
+    it('任务已结束（done / cancelled）：申请收尾，不让出', async () => {
+      const a = await makeProject('a')
+      await mk(a, '性能测量')
+      await mk(a, '另一个')
+      const ops = makeOps()
+      await ops.start()
+      const [r1, r2] = await ops.requestFor(ctxOf(a), ['TK-1', 'TK-2'], '性能测量')
+      await ops.service.decide(r1.batch, 'approve')
+      await run(a, 'TK-1', 'a-w1')
+      await a.board.updateTask('TK-1', 'a-architect', { status: 'done' })
+      await a.board.updateTask('TK-2', 'a-architect', { status: 'cancelled' })
+      await advanceTo(ops, t(20))
+      expect(ops.service.stateOf().phase).toBe('shared')
+      const reqs = ops.snapshot().requests
+      expect(reqs.find((x) => x.id === r1.id)?.status).toBe('done')
+      expect(reqs.find((x) => x.id === r2.id)?.status).toBe('cancelled')
+    })
+  })
+
 })

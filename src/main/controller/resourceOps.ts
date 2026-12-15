@@ -1,13 +1,17 @@
+import { dependencyState, waitingFor } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import {
   exclusiveClaim,
   formatHM,
   LOCAL_COMPUTE,
   isYieldReason,
+  onlyWaitsForRequest,
   WINDOW_END_REASON,
   yieldReason,
   type ExclusiveRequest,
   type LockEffect,
+  type RequestTaskState,
+  type RequestTaskStates,
   type ResourceDef,
   type ResourcePendingCard,
   type ResourceSnapshot
@@ -56,6 +60,10 @@ export const windowEndMessage = (taskId: string, def: ResourceDef): string =>
 export const pendingMissedMessage = (reqs: readonly ExclusiveRequest[]): string =>
   `[flagship-event] 独占申请 ${reqs.map((r) => `${r.id}（${r.task}）`).join('、')} 在可独占期结束时仍未获用户批准，已顺延到下一个可独占期；不再需要的请用 resource_cancel 撤回。`
 
+export const taskSkippedMessage = (req: ExclusiveRequest, detail: string): string =>
+  `[flagship-event] 独占申请 ${req.id}（${req.task}）对应的任务仍处于挂起（${detail}），本可独占期不会为它让出本机，今晚未执行。` +
+  `请解除挂起（task_update(status="todo")）或改用 waitFor.resources 等独占；不再需要独占的请用 resource_cancel 撤回申请。`
+
 export const interruptedNote = (session: string, why: string): string => `${why}：app 中断了 ${session} 的当前一轮（等同于按 Esc，会话进程保留，可继续接收消息）`
 
 /**
@@ -79,6 +87,7 @@ export class ResourceOps {
       setTimer: this.setTimer,
       clearTimer: clock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
       sharedHolders: () => this.sharedHolders(),
+      taskStates: (rs) => this.taskStates(rs),
       apply: (e, def) => this.apply(e, def),
       onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, snap),
       onPending: (rs) => void this.onPending(rs),
@@ -185,6 +194,27 @@ export class ResourceOps {
     return r ? { project: r.project, task: r.task } : undefined
   }
 
+  /**
+   * 授锁前检查申请对应的任务能否执行（TK-509）。项目没打开 / 任务读不到时不判断（按能执行处理）。
+   * 挂起且只在等这个申请（waitFor.resources 含它，或没有讨论、依赖已满足、自由文本原因里引用了它）= 能执行（授锁时自动解除挂起）。
+   */
+  private async taskStates(requests: readonly ExclusiveRequest[]): Promise<RequestTaskStates> {
+    const out: Record<string, RequestTaskState> = {}
+    for (const r of requests) {
+      const ctx = this.h.contexts.get(r.project)
+      if (!ctx) continue
+      const t = await ctx.board.getTask(r.task).catch(() => undefined)
+      if (!t) continue
+      if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
+      else if (t.status === 'blocked') {
+        const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
+        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk)) continue
+        out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
+      }
+    }
+    return out
+  }
+
   /** 共享持有者数：执行中的共享任务、被让出但会话仍在运行的 worker、有待合并任务且正在运行的 reviewer */
   private async sharedHolders(): Promise<number> {
     const target = this.lockTarget()
@@ -267,8 +297,13 @@ export class ResourceOps {
           return
         }
         const t = await ctx.board.getTask(e.request.task).catch(() => undefined)
-        if (t?.status === 'blocked' && (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason))) {
-          await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}，至 ${formatHM(e.windowEnd)}），解除挂起` })
+        if (t?.status === 'blocked') {
+          const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
+          if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
+            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}，至 ${formatHM(e.windowEnd)}），解除挂起` })
+          } else if (onlyWaitsForRequest(t, e.request.id, depsOk)) {
+            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}，至 ${formatHM(e.windowEnd)}），自动解除挂起` })
+          }
         }
         await this.h.checkDispatch()
         return
@@ -306,6 +341,14 @@ export class ResourceOps {
         }
         await this.h.checkDispatch()
         return
+      case 'requestEnded':
+        return // 申请已由状态机收尾并写入历史，没有需要落到项目的动作
+      case 'taskSkipped': {
+        const ctx = this.h.contexts.get(e.request.project)
+        const a = ctx?.sessionNames.architect
+        if (ctx && a) this.notify(ctx, a, `resource-skipped:${e.request.id}:${e.windowEnd}`, taskSkippedMessage(e.request, e.detail))
+        return
+      }
       case 'pendingMissed': {
         const byProject = new Map<string, ExclusiveRequest[]>()
         for (const r of e.requests) byProject.set(r.project, [...(byProject.get(r.project) ?? []), r])
@@ -318,4 +361,10 @@ export class ResourceOps {
       }
     }
   }
+}
+
+/** 挂起原因摘要（通知 architect 用） */
+function blockedDetail(t: Task): string {
+  const w = waitingFor(t)
+  return [w.tasks.length ? `等任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `等讨论 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；') || '无原因'
 }

@@ -84,3 +84,17 @@ describe('waitingLabel', () => {
     expect(waitingLabel(task('TK-1', 'blocked', { blockedOn: { reason: 'x'.repeat(50) } }), 10)).toBe(`${'x'.repeat(10)}…`)
   })
 })
+
+describe('等独占资源的挂起（TK-509）', () => {
+  it('只等资源：不自动解除（由资源锁管理器授锁时解除）；依赖 / 讨论满足后也交给资源锁管理器，不追加提示', () => {
+    expect(planBlockedReconcile([task('TK-2', 'blocked', { blockedOn: { resources: ['XR-1'] } })], [])).toEqual([])
+    const b = task('TK-2', 'blocked', { dependsOn: ['TK-1'], blockedOn: { resources: ['XR-1'] } })
+    expect(planBlockedReconcile([task('TK-1', 'merged'), b], [])).toEqual([])
+  })
+
+  it('依赖未满足时仍按部分满足处理；waitingLabel 显示 🔒 XR-n', () => {
+    const b = task('TK-2', 'blocked', { blockedOn: { resources: ['XR-1'] } })
+    expect(waitingLabel(b)).toBe('🔒 XR-1')
+    expect(waitingLabel(b, 40, { tasks: [], discussions: [] })).toBe('🔒 XR-1')
+  })
+})
