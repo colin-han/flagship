@@ -168,6 +168,8 @@ export class AppController {
   /** 打开/创建项目串行执行 */
   opChain: Promise<unknown> = Promise.resolve()
   private readonly appErrors: string[] = []
+  /** app 级错误的去重（本机看板 TK-27）：规范化文本 → 累计与上次提示时间 */
+  private readonly appErrorSeen = new Map<string, { count: number; at: number }>()
   readonly baseEnv: NodeJS.ProcessEnv
   readonly sessionEnv: Record<string, string>
 
@@ -541,8 +543,17 @@ export class AppController {
   }
 
   /** 应用级错误：记录日志、保留最近若干条供界面拉取，并推送给全部窗口。 */
+  /** 同一问题（规范化文本）6 小时内只在界面重复提示一次；首次与累计次数照常记日志。 */
   reportAppError(message: string): void {
     console.error(`[应用] ${message}`)
+    const key = message.replace(/\d+/g, '#')
+    const seen = this.appErrorSeen.get(key)
+    const now = Date.now()
+    if (seen !== undefined && now - seen.at < 6 * 60 * 60_000) {
+      seen.count += 1
+      return
+    }
+    this.appErrorSeen.set(key, { count: 1, at: now })
     this.appErrors.push(message)
     if (this.appErrors.length > MAX_APP_ERRORS) this.appErrors.shift()
     this.deps.host.broadcast(IPC_PUSH.appError, message)
@@ -897,6 +908,8 @@ export class AppController {
   compareRepoProjectSettings(...a: Parameters<WorkerConfigService['compareRepoProjectSettings']>): ReturnType<WorkerConfigService['compareRepoProjectSettings']> { return this.workers.compareRepoProjectSettings(...a) }
   saveRepoProjectSettings(...a: Parameters<WorkerConfigService['saveRepoProjectSettings']>): ReturnType<WorkerConfigService['saveRepoProjectSettings']> { return this.workers.saveRepoProjectSettings(...a) }
   applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
+  /** 「知道了」（本机看板 TK-27）：标记问题已知晓（窗口绑定的项目），重复报告降为提示 */
+  acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }

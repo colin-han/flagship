@@ -143,6 +143,8 @@ interface Problem {
   once?: boolean
   /** 覆盖默认的 error 事件去重间隔（毫秒）：长期存在、不会自行消失的问题用更长的节流（如同时多个任务，TK-146） */
   reportIntervalMs?: number
+  /** 显式级别（本机看板 TK-27）：需要用户亲自处理的（如要重新登录）标 error；缺省由统一出口按提示类定级 */
+  level?: 'error' | 'warn' | 'info'
 }
 
 /** 任务一致性类告警（TK-49，key 以 task- 开头）只是提示；其余是会话 / 环境异常。 */
@@ -180,6 +182,8 @@ export class Watchdog {
   private readonly noted = new Set<string>()
   /** 已确认合入主工作分支的 merged 任务（slug:id），不再重复检查 */
   private readonly mergedVerified = new Set<string>()
+  /** 已报告过「不在主工作分支」的 merged 任务（slug:id），每个任务只报一次（本机看板 TK-27） */
+  private readonly mergedMissingReported = new Set<string>()
   /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
   /** needs-user 超时已提醒的讨论：key = slug:id，值 = 提醒时的 updatedAt（用户回复后 updatedAt 变了，计时重置、可再提醒） */
@@ -462,7 +466,7 @@ export class Watchdog {
     // 状态已变（merged / 被打回等）或分支不再判定为已合入：清除宽限期起点
     for (const k of [...this.reviewMergedSince.keys()]) if (k.startsWith(`${p.slug}:`) && !mergedInReview.has(k)) this.reviewMergedSince.delete(k)
 
-    // 5. merged 但分支不在主工作分支（已确认合入的不再重复检查）
+    // 5. merged 但分支不在主工作分支（已确认合入的不再重复检查；已报告过的也不再报——本机看板 TK-27）
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
@@ -470,14 +474,17 @@ export class Watchdog {
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
       if (merged === true) this.mergedVerified.add(vk)
-      else if (merged === false) {
+      else if (merged === false && !this.mergedMissingReported.has(vk)) {
+        // 文本带任务号：统一出口查看板可知该任务已 merged，自动标注「已由 TK-n 跟踪」降为提示
         problems.push({
           key: `task-merged-missing:${x.id}`,
           session: x.assignee ?? p.anchor,
           label: '已合并的任务不在主工作分支',
           detail: `${x.id} 标记为已合并，但分支 ${x.branch} 不在主工作分支中（合并可能没有真正完成）`,
-          taskIds: [x.id]
+          taskIds: [x.id],
+          once: true
         })
+        this.mergedMissingReported.add(vk)
       }
     }
     return problems
@@ -608,12 +615,16 @@ export class Watchdog {
       }
       const downFor = this.offlineSince.has(s.name) ? this.awake(this.offlineSince.get(s.name) as number, now) : 0
       if (down && downFor >= t.offlineMin * MIN) {
+        // 自动恢复进行中（非手动停止都会被自动拉起）→ 提示「自动拉起中」（本机看板 TK-27）；
+        // 需要重新登录的没人能自动处理（用户亲自处理）→ error
+        const needLogin = s.authRequired === true
         yield {
           key: `offline:${s.name}`,
           session: s.name,
           once: true,
           label: s.status === 'failed' ? '会话失败' : '意外离线',
-          detail: `会话${s.status === 'failed' ? '处于失败状态' : '已离线'}超过 ${Math.floor(downFor / MIN)} 分钟，不是在界面手动停止的${s.error ? `（${s.error}）` : ''}`
+          detail: `会话${s.status === 'failed' ? '处于失败状态' : '已离线'}超过 ${Math.floor(downFor / MIN)} 分钟，不是在界面手动停止的${s.error ? `（${s.error}）` : ''}${needLogin ? '（需要重新登录）' : '（自动拉起中，重试用尽会另行通知）'}`,
+          ...(needLogin ? { level: 'error' as const } : {})
         }
       }
     }

@@ -4,6 +4,7 @@ import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
+import { IssuesService } from './issues'
 import { DiscussionTaskSync, discussionConclusion } from '../project/discussionTaskSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
@@ -215,7 +216,8 @@ export class ContextFactory {
       // 重启返回后核实会话真的起来了（TK-193）：没起来就记错误、不写“已自动重启”，由意外离线自动拉起接手
       verify: (role, since) => ctx.sessions.verifyStarted(role, since),
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
-      logError: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
+      // 提示词落后的自动重启失败（本机看板 TK-27）：app 自己会接着重试，降为 notice「自动重试中」
+      logError: (text) => void ctx.issues.report({ text, issueKey: `stale-restart`, level: 'warn', autoHandled: '稍后将自动重试' }).catch((e: unknown) => console.error('[自动重启] 写入事件失败：', errMsg(e))),
       onError: (m) => console.error(`[自动重启] ${m}`)
     })
     // 意外离线的受管会话自动拉起（TK-193）：不含手动停止 / 休眠 / 需要登录的会话
@@ -226,16 +228,28 @@ export class ContextFactory {
       restart: (role, opts) => ctx.sessions.restart(role, opts),
       verify: (role, since) => ctx.sessions.verifyStarted(role, since),
       log: (text) => void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_restart', text }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e))),
+      // 自动拉起仍在重试（本机看板 TK-27）：notice「自动拉起中」；重试用尽走 giveUp（message_to_user，保持现状）
       logError: (text) => {
         console.error(`[自动拉起] ${text}`)
-        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
+        void ctx.issues.report({ text, issueKey: 'auto-recover', level: 'warn', autoHandled: '自动拉起中，稍后自动重试' }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       },
       giveUp: async (role, _name, reason) => {
         await ctx.sessions.markUnrecoverable(role, reason)
+        await ctx.issues.resolve('auto-recover', '会话自动拉起已停止重试')
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
+    // 统一告警出口（本机看板 TK-27）：任务 / 讨论跟踪状态查看板
+    const issues = new IssuesService({
+      dir,
+      events,
+      taskOpen: async (id) => {
+        const t = await board.getTask(id)
+        return !(t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled')
+      },
+      discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
+    })
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -404,8 +418,9 @@ export class ContextFactory {
     console.error(`[TriageBridge] 向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：`, msg)
     if (msg === ctx.lastBridgeError) return
     ctx.lastBridgeError = msg
-    ctx.events
-      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: ctx.triageName, text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}` })
-      .catch((err: unknown) => console.error('[TriageBridge] 写入 error 事件失败：', errMsg(err)))
+    // 注入失败已自动排队稍后重试（本机看板 TK-27）：降为 notice，不标红
+    ctx.issues
+      .report({ text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}`, ref: ctx.triageName, issueKey: 'triage-inject', level: 'warn', autoHandled: '已保留在队列中，稍后重试' })
+      .catch((err: unknown) => console.error('[TriageBridge] 写入事件失败：', errMsg(err)))
   }
 }

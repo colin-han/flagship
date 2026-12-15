@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { findNestedRepos, realDeps } from '../git/gitStatus'
 import { DEFAULT_WATCHDOG, WATCHDOG_PREFIX } from '../watchdog'
 import { defaultGit } from '../update/selfUpdate'
-import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** PatrolService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -133,12 +133,18 @@ export class PatrolService {
     }
   }
 
-  /** 巡检发现的问题：写 error 事件（ref 为出问题的会话，TK-8 的 notifier 据此发系统通知）。 */
-  reportWatchdog(r: { slug: string; session: string; label: string; detail: string }): void {
+  /**
+   * 巡检发现的问题（本机看板 TK-27）：巡检是提示类检查，用户不必立刻动手——一律 notice（任务一致性
+   * 提示 info、会话 / 环境异常 warn，需要用户亲自处理的按 Problem.level 显式给 error），同一问题
+   * （issueKey = 巡检去重键）重复出现由统一出口合并累计；文本里带 TK-n 时由出口查看板状态，未结束的
+   * 任务自动标注「已由 TK-n 跟踪」。ref 为出问题的会话，TK-8 的 notifier 据此发系统通知。
+   */
+  reportWatchdog(r: { slug: string; session: string; label: string; detail: string; key?: string; level?: 'error' | 'warn' | 'info' }): void {
     const ctx = this.h.contexts.get(r.slug)
     if (!ctx) return
-    ctx.events
-      .append({ actor: APP_EVENT_ACTOR, kind: 'error', ref: r.session, text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}` })
+    const level = r.level ?? (r.key?.startsWith('task-') ? 'info' : 'warn')
+    ctx.issues
+      .report({ text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}`, ref: r.session, ...(r.key ? { issueKey: `${r.slug}:${r.key}` } : {}), level })
       .catch((e: unknown) => console.error('[巡检] 写入告警事件失败：', errMsg(e)))
   }
 }

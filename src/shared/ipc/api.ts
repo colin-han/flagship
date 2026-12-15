@@ -293,6 +293,8 @@ export interface FlagshipApi {
   saveRepoProjectSettings(): Promise<RepoSettingsSaveResult>
   /** 「从仓库读取」：应用仓库设置文件的可移植字段；返回应用后的配置与未应用的项 */
   applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
+  /** 「知道了」（本机看板 TK-27）：标记某个问题（issueKey）已知晓，之后它的重复报告不再标红，直到问题解除后再次出现 */
+  acknowledgeIssue(issueKey: string): Promise<void>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */

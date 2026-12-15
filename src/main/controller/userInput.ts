@@ -459,11 +459,13 @@ export class UserInputService {
             if (queued.has(e.seq)) continue
             const writtenAt = ctx.bridge.writtenAt(e.seq)
             if (writtenAt !== undefined && now - writtenAt < UNDELIVERED_MS) continue
-            await ctx.events.append({
-              actor: APP_EVENT_ACTOR,
-              kind: 'error',
-              inputSeq: e.seq,
-              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`
+            // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 讨论在处理 → 保持 error（本机看板 TK-27）；
+            // 同一输入的重复检查经 issueKey 合并为 notice，不再标红
+            await ctx.issues.report({
+              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`,
+              issueKey: `undelivered:${ctx.cfg.slug}:${e.seq}`,
+              level: 'error',
+              inputSeq: e.seq
             })
           }
         } catch (e) {
