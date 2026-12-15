@@ -85,7 +85,12 @@ test('红色只剩 error；notice 折叠计数、重复合并、「已恢复」�
 
   await window.screenshot({ path: screenshotPath('tk28-timeline-noise') })
 
-  // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error
+  // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error。
+  // 先往上滚一点停掉「贴底跟随」：项目刚创建时会话事件还在陆续到达，时间线自动滚动会触发
+  // PopMenu 的「滚动即关闭」，右键菜单刚弹开就被关掉（TK-33 压力段抓到的偶发）。
+  await window.locator('.timeline').evaluate((el) => {
+    el.scrollTop = el.scrollHeight - el.clientHeight - 400
+  })
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
   await errRow.click({ button: 'right' })
   const ackItem = window.locator('[data-testid="message-menu-ack-issue"]')
