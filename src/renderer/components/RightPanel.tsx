@@ -16,6 +16,7 @@ import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
 import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
+import { FileTreeTab } from './FileTreeTab'
 import { gitAttention } from '../gitLogic'
 import { DISCUSSION_STATUS_LABEL } from './labels'
 import { KbdHint } from './KbdHint'
@@ -559,7 +560,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         <GitBody />
       </div>
       <div className="right-panel-page" hidden={tab !== 'files'} data-testid="right-page-files">
-        <div className="empty-hint" data-testid="files-placeholder">文件浏览：待后续任务接入</div>
+        <FileTreeTab visible={tab === 'files'} />
       </div>
     </div>
   )

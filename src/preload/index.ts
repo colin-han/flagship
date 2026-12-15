@@ -66,6 +66,7 @@ const api: FlagshipApi = {
   repoFileSearch: (query) => ipcRenderer.invoke(IPC.repoFileSearch, query),
   fileRefsCheck: (paths) => ipcRenderer.invoke(IPC.fileRefsCheck, paths),
   filePreview: (path) => ipcRenderer.invoke(IPC.filePreview, path),
+  repoTree: () => ipcRenderer.invoke(IPC.repoTree),
   fileReveal: (path) => ipcRenderer.invoke(IPC.fileReveal, path),
   sendToFilePreview: (path, line, text, attachments) => ipcRenderer.invoke(IPC.sendToFilePreview, path, line, text, attachments),
   discussionBind: (id, path) => ipcRenderer.invoke(IPC.discussionBind, id, path),
