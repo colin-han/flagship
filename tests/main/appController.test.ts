@@ -271,6 +271,8 @@ describe('窗口与项目绑定', () => {
     await expect(controller.getSessions(1)).resolves.toEqual([])
     await expect(controller.getCurrentProject(1)).resolves.toBeNull()
     await expect(controller.sendUserInput(1, 'hi')).rejects.toThrow('此窗口尚未打开项目')
+    // repoTree（TK-32）同样只对已绑定项目的窗口可用；不接受任何参数
+    await expect(controller.repoTree(1)).rejects.toThrow('此窗口尚未打开项目')
   })
 
   it('两个窗口各开一个项目：当前项目、标题、会话互不串扰', async () => {

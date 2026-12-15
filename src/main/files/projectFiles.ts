@@ -1,6 +1,7 @@
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative } from 'node:path'
-import { FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, normalizeFileRef, previewKindByExt, type FilePreview } from '../../shared/fileRefs'
+import { FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, normalizeFileRef, previewKindByExt, type FilePreview, type RepoTreeResult } from '../../shared/fileRefs'
+import type { GitRunner } from '../update/selfUpdate'
 
 /**
  * 项目集成目录里的文件（TK-488）：存在校验与只读预览，一律限定在集成目录内。
@@ -85,3 +86,56 @@ export async function projectFileBaseDir(root: string, rawPath: string): Promise
 }
 
 export const projectFileName = (path: string): string => basename(path)
+
+// ---------- 文件树（TK-32：右栏「文件」页，只读，限定在集成目录内） ----------
+
+/** 一次 ls-files 最多返回多少个条目，超过截断。 */
+export const REPO_TREE_MAX_ENTRIES = 20_000
+/** ls-files 的超时（ms）。 */
+export const REPO_TREE_TIMEOUT_MS = 10_000
+
+/** 明确排除的路径段（即使它们没被 .gitignore 忽略）：`.git` 内部、依赖、app 自己的游离 worktree。 */
+export const repoTreeExcluded = (path: string): boolean => {
+  const seg = path.split('/')
+  return seg.includes('.git') || seg.includes('node_modules') || (seg[0] === '.claude' && seg[1] === 'worktrees')
+}
+
+/**
+ * 集成目录里 git 关心的文件：`git ls-files -z --cached --others --exclude-standard`
+ * （已跟踪的 + 未跟踪但没被忽略的；忽略的与 `.git` 内部 git 本来就不列）。git 失败向上抛（界面显示错误与重试）。
+ */
+export async function repoTreeEntries(root: string, git: GitRunner): Promise<RepoTreeResult> {
+  const out = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+  const files: string[] = []
+  let truncated = false
+  for (const entry of out.split('\0')) {
+    if (entry === '') continue
+    const p = (entry.startsWith('./') ? entry.slice(2) : entry).split('\\').join('/')
+    if (p === '' || repoTreeExcluded(p)) continue
+    if (files.length >= REPO_TREE_MAX_ENTRIES) {
+      truncated = true
+      break
+    }
+    files.push(p)
+  }
+  return { files, truncated }
+}
+
+/** 给 git 执行包一层超时（defaultGit 没有超时参数；到点拒绝，定时器不阻止进程退出）。 */
+export function timeoutGit(git: GitRunner, timeoutMs: number): GitRunner {
+  return (cwd, args) =>
+    new Promise<string>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`git ls-files 超时（${Math.round(timeoutMs / 1000)} 秒）`)), timeoutMs)
+      ;(t as { unref?: () => void }).unref?.()
+      git(cwd, args).then(
+        (v) => {
+          clearTimeout(t)
+          resolve(v)
+        },
+        (e: unknown) => {
+          clearTimeout(t)
+          reject(e)
+        }
+      )
+    })
+}

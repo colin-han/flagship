@@ -9,7 +9,7 @@ import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flags
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
-import type { FilePreview } from '../fileRefs'
+import type { FilePreview, RepoTreeResult } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -134,6 +134,8 @@ export interface FlagshipApi {
   fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
   /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
   filePreview(path: string): Promise<FilePreview | null>
+  /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
+  repoTree(): Promise<RepoTreeResult>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**

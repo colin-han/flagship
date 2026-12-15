@@ -86,8 +86,12 @@ test('红色只剩 error；notice 折叠计数、重复合并、「已恢复」�
   await window.screenshot({ path: screenshotPath('tk28-timeline-noise') })
 
   // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error。
-  // 建完项目后的几秒内团队还在启动，会话启动 / 状态事件陆续进时间线；时间线贴底时会自动滚动，而右键菜单一遇到滚动就关闭
-  // （PopMenu 的既有行为）。所以「右键 → 点击」可能被新事件打断，整段重试即可：成功一次就停，不会重复点。
+  // 项目刚创建时会话事件还在陆续到达，时间线贴底时自动滚动会触发 PopMenu 的「滚动即关闭」，右键菜单刚弹开就被关掉。
+  // 两道防线：先往上滚一点停掉「贴底跟随」，新事件不再触发滚动；万一还是被打断（如时间线不够高、滚不动），
+  // 「右键 → 点击」整段重试，成功一次就停，不会重复点。
+  await window.locator('.timeline').evaluate((el) => {
+    el.scrollTop = el.scrollHeight - el.clientHeight - 400
+  })
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
   const ackItem = window.locator('[data-testid="message-menu-ack-issue"]')
   await expect(async () => {

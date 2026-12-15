@@ -108,7 +108,7 @@ test('右栏页签（TK-31）：看板 / Git / 文件；Git 内容只在 Git 页
   await expect(c.getByTestId('panel-tab-git')).toHaveAttribute('aria-selected', 'true')
   await c.screenshot({ path: screenshotPath('panel-tabs-git-page') })
   await d.screenshot({ path: screenshotPath('panel-tabs-board-page') })
-  // 「文件」页是占位（放最后：切走会改变 Taba 的页签存储）
+  // 「文件」页有文件树（TK-32 接入；放最后：切走会改变 Taba 的页签存储）
   await c.getByTestId('panel-tab-files').click()
-  await expect(c.getByTestId('files-placeholder')).toContainText('文件浏览：待后续任务接入')
+  await expect(c.getByTestId('file-tree')).toBeVisible({ timeout: 15_000 })
 })

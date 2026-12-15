@@ -90,11 +90,14 @@ test('建项目助手：对话里改全部设置、拒绝 worktree、换到另�
   await expect(replies.last()).toContainText('不存在')
   await expect(page.getByTestId('setup-model-profile')).toHaveValue('Fast')
 
-  // 2. 换到 git worktree：被预检拒绝，不切换（仓库路径与聊天都不变）
+  // 2. 换到 git worktree：被预检拒绝，不切换（仓库路径与聊天都不变）。
+  //    系统提示数不增加（TK-33 修：TK-20 起助手回退（如 e2e 环境没设默认 Profile）会有一条合法的系统提示，
+  //    不能再假设总数为 0；这里只验证被拒绝的切换不产生新的系统提示）
+  const sysCount = await page.getByTestId('setup-msg-system').count()
   await say(`/tool setup_settings ${JSON.stringify({ repoPath: worktree })}`)
   await expect(replies.last()).toContainText('worktree')
   await expect(page.getByTestId('setup-repo-path')).toHaveValue(app.env.repoPath)
-  await expect(page.getByTestId('setup-msg-system')).toHaveCount(0)
+  await expect(page.getByTestId('setup-msg-system')).toHaveCount(sysCount)
 
   // 预览区直接改成 worktree 路径：同样被拒，错误显示在预览区
   await page.getByTestId('setup-repo-path').fill(worktree)
@@ -106,7 +109,7 @@ test('建项目助手：对话里改全部设置、拒绝 worktree、换到另�
   await say(`/tool setup_settings ${JSON.stringify({ repoPath: second })}`)
   await expect(page.getByTestId('setup-repo-path')).toHaveValue(second)
   await expect(page.getByTestId('setup-repo')).toHaveText(second)
-  await expect(page.getByTestId('setup-msg-system')).toContainText(`已切换到仓库 ${second}`)
+  await expect(page.getByTestId('setup-msg-system').filter({ hasText: `已切换到仓库 ${second}` })).toHaveCount(1)
   await expect(replies.last()).toContainText(`cwd=${await realpath(second)}`, { timeout: 30_000 })
   await expect(replies.last()).toContainText(app.env.repoPath)
   await expect(page.getByTestId('setup-name')).toHaveValue('Chat Demo') // 助手起的名字不是旧仓库的自动值，保留（跟随规则见单测）
