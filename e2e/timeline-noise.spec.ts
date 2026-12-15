@@ -93,7 +93,6 @@ test('红色只剩 error；notice 折叠计数、重复合并、「已恢复」�
   // 修复后（本机看板 TK-35）菜单打开期间的程序滚动从源头暂停，「右键前先往上滚」防线已去掉；
   // 万一还是被打断（如时间线不够高、滚不动），「右键 → 点击」整段重试的 toPass() 兜底保留。
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
-  const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
   const ackItem = window.locator('[data-testid="message-menu-ack-issue"]')
   await expect(async () => {
     await errRow.click({ button: 'right' })
