@@ -52,6 +52,7 @@ export const IPC = {
   repoFileSearch: 'flagship:repoFileSearch',
   fileRefsCheck: 'flagship:fileRefsCheck',
   filePreview: 'flagship:filePreview',
+  repoTree: 'flagship:repoTree',
   fileReveal: 'flagship:fileReveal',
   sendToFilePreview: 'flagship:sendToFilePreview',
   discussionBind: 'flagship:discussionBind',

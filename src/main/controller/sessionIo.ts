@@ -7,8 +7,8 @@ import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
-import type { FilePreview } from '../../shared/fileRefs'
-import { checkProjectFiles, previewProjectFile, projectFileBaseDir, resolveProjectFile } from '../files/projectFiles'
+import type { FilePreview, RepoTreeResult } from '../../shared/fileRefs'
+import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
 import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
@@ -184,6 +184,12 @@ export class SessionIoService {
     if (!p) return null
     const d = (await ctx.board.listDiscussions()).find((x) => x.repoPath === p.path)
     return d ? { ...p, discussion: { id: d.id, title: d.title, status: d.status } } : p
+  }
+
+  /** 右栏「文件」页：集成目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。 */
+  async repoTree(windowId: WindowId): Promise<RepoTreeResult> {
+    const root = this.h.requireBound(windowId).cfg.repoPath
+    return repoTreeEntries(root, timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS))
   }
 
   /** 在系统文件管理器中显示该文件。 */
