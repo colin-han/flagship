@@ -5,7 +5,7 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { DONE_PAGE_SIZE, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type SectionKey } from '../rightPanelLogic'
+import { DONE_PAGE_SIZE, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, PANEL_TABS, pendingAheadText, saveCollapsedFor, savePanelTabFor, savePhaseGroupsFor, splitTasks, type PanelTab, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glossary'
 import { BLOCKED_NO_REASON, executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
@@ -411,6 +411,8 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const [collapsed, setCollapsed] = useState(() => loadCollapsedFor(localStorage, slug))
   const [legendOpen, setLegendOpen] = useState(false)
   const [archiveFilter, setArchiveFilter] = useState<ArchiveKindFilter | undefined>(() => loadArchiveFilterFor(localStorage, slug))
+  // 当前页签按项目记忆（TK-31）：没有记录时默认「看板」
+  const [tab, setTab] = useState<PanelTab>(() => loadPanelTabFor(localStorage, slug))
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
@@ -421,6 +423,11 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
       saveCollapsedFor(localStorage, slug, next)
       return next
     })
+  }
+
+  const switchTab = (t: PanelTab): void => {
+    setTab(t)
+    savePanelTabFor(localStorage, slug, t)
   }
 
   const pickArchiveFilter = (f: ArchiveKindFilter): void => {
@@ -434,96 +441,126 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
   const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases)), [discussions, events, tasks, now, releaseBranch, phases])
-  // 待发布组头要显示"领先发布分支 N 个提交"（取自 Git 快照）：该组展开且有任务时也刷新 Git 数据。
-  useGitRefresh(!collapsed.git || (taskGroups.pending.length > 0 && !collapsed.pending))
+  const unreadDiscussions = countUnreadDiscussions(discussionGroups.active, discussionReads)
+  const attentionTasks = taskGroups.open.filter((t) => isAttention(t, now)).length
+  // 页签角标（TK-31）：看板 = 未读讨论 + 需关注任务；Git 与段头同源；快照没拉过不显示、也不为此刷新
+  const tabBadge: Record<PanelTab, number> = {
+    board: unreadDiscussions + attentionTasks,
+    git: gitSnapshot ? gitAttention(gitSnapshot.sessions) : 0,
+    files: 0
+  }
+  // Git 快照的刷新条件跟着页签走（TK-31）：Git 页可见（轮询条件不变）或「待发布」组展开且有任务（组头要显示领先提交数）
+  useGitRefresh(tab === 'git' || (taskGroups.pending.length > 0 && !collapsed.pending))
   const aheadOfRelease = gitSnapshot?.vsRelease?.diff?.ahead
   const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase: hasPhases(phases) }
 
   return (
     <div className="right-panel">
       <div className="right-panel-head">
+        <div className="right-panel-tabs" role="tablist" aria-label="右栏页签">
+          {PANEL_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              className={`right-panel-tab${tab === t.key ? ' on' : ''}`}
+              data-testid={`panel-tab-${t.key}`}
+              onClick={() => switchTab(t.key)}
+            >
+              {t.label}
+              {tabBadge[t.key] > 0 ? <span className="badge">{tabBadge[t.key]}</span> : null}
+            </button>
+          ))}
+        </div>
         <PanelCollapseButton side="right" />
       </div>
-      <Section
-        title="讨论"
-        total={discussionGroups.active.length}
-        attention={countUnreadDiscussions(discussionGroups.active, discussionReads)}
-        collapsed={collapsed.discussions}
-        onToggle={() => toggle('discussions')}
-        action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
-      >
-        {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
-        {discussionGroups.active.map((d) => (
-          <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
-        ))}
-        {discussionGroups.archived.length > 0 ? (
-          <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
-            <GroupHead title="已归档" count={archivedShown.length === discussionGroups.archived.length ? archivedShown.length : `${archivedShown.length}/${discussionGroups.archived.length}`} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
-            {collapsed.archivedDiscussions ? null : (
-              <>
-                <div className="archive-filter" role="group" aria-label="按类别筛选已归档讨论" data-testid="archive-filter">
-                  {ARCHIVE_KIND_FILTERS.map((f) => (
-                    <button key={f} type="button" className={`archive-filter-chip${archiveFilter === f ? ' on' : ''}`} aria-pressed={archiveFilter === f} title={archiveFilter === undefined ? '默认显示「文档 + 讨论」，确认类收起' : undefined} data-testid={`archive-filter-${f}`} onClick={() => pickArchiveFilter(f)}>
-                      {ARCHIVE_FILTER_LABEL[f]}
-                    </button>
+      {/* 未激活的页保持挂载（折叠状态 / 滚动位置不丢），只是不可见且不参与键盘聚焦 / 无障碍树 */}
+      <div className="right-panel-page" hidden={tab !== 'board'} data-testid="right-page-board">
+        <Section
+          title="讨论"
+          total={discussionGroups.active.length}
+          attention={unreadDiscussions}
+          collapsed={collapsed.discussions}
+          onToggle={() => toggle('discussions')}
+          action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
+        >
+          {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
+          {discussionGroups.active.map((d) => (
+            <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
+          ))}
+          {discussionGroups.archived.length > 0 ? (
+            <div className={`done-group archived-group${collapsed.archivedDiscussions ? ' collapsed' : ''}`} data-testid="archived-discussions">
+              <GroupHead title="已归档" count={archivedShown.length === discussionGroups.archived.length ? archivedShown.length : `${archivedShown.length}/${discussionGroups.archived.length}`} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
+              {collapsed.archivedDiscussions ? null : (
+                <>
+                  <div className="archive-filter" role="group" aria-label="按类别筛选已归档讨论" data-testid="archive-filter">
+                    {ARCHIVE_KIND_FILTERS.map((f) => (
+                      <button key={f} type="button" className={`archive-filter-chip${archiveFilter === f ? ' on' : ''}`} aria-pressed={archiveFilter === f} title={archiveFilter === undefined ? '默认显示「文档 + 讨论」，确认类收起' : undefined} data-testid={`archive-filter-${f}`} onClick={() => pickArchiveFilter(f)}>
+                        {ARCHIVE_FILTER_LABEL[f]}
+                      </button>
+                    ))}
+                  </div>
+                  {archivedShown.map((d) => (
+                    <DiscussionItem key={d.id} d={d} />
                   ))}
-                </div>
-                {archivedShown.map((d) => (
-                  <DiscussionItem key={d.id} d={d} />
-                ))}
-              </>
-            )}
-          </div>
-        ) : null}
-      </Section>
-      <Section
-        title="任务"
-        total={taskGroups.open.length + taskGroups.pending.length}
-        attention={taskGroups.open.filter((t) => isAttention(t, now)).length}
-        collapsed={collapsed.tasks}
-        onToggle={() => toggle('tasks')}
-        action={
-          <>
-            <button type="button" className={`legend-btn${legendOpen ? ' active' : ''}`} aria-label="任务状态图例" aria-expanded={legendOpen} title="任务状态图例" data-testid="task-legend-btn" onClick={() => setLegendOpen((v) => !v)}>
-              ？
-            </button>
-            <RoadmapEntry />
-          </>
-        }
-      >
-        {legendOpen ? <TaskLegend /> : null}
-        {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：讨论定论后，architect 会把需求拆成任务，由 worker 认领执行，进度显示在这里。</div> : null}
-        {hasPhases(phases) ? (
-          <>
-            {phaseView.sections.map((sec) =>
-              sec.kind === 'anytime' ? (
-                <PhaseGroup key="anytime" hint={glossaryHint('anytime')} title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
-              ) : sec.kind === 'current' && sec.phase && sec.progress ? (
-                <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" owned={sec.progress.total} activeEmptyWarn />
-              ) : sec.phase ? (
-                <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" owned={sec.total} />
-              ) : null
-            )}
-            <TaskTail pending={phaseView.pending} done={phaseView.done} {...groupCtx} />
-          </>
-        ) : (
-          <>
-            {taskGroups.open.map((t) => (
-              <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
-            ))}
-            <TaskTail pending={taskGroups.pending} done={taskGroups.done} {...groupCtx} />
-          </>
-        )}
-      </Section>
-      <Section
-        title="Git"
-        total={gitSnapshot?.sessions.length ?? 0}
-        attention={gitSnapshot ? gitAttention(gitSnapshot.sessions) : 0}
-        collapsed={collapsed.git}
-        onToggle={() => toggle('git')}
-      >
+                </>
+              )}
+            </div>
+          ) : null}
+        </Section>
+        <Section
+          title="任务"
+          total={taskGroups.open.length + taskGroups.pending.length}
+          attention={attentionTasks}
+          collapsed={collapsed.tasks}
+          onToggle={() => toggle('tasks')}
+          action={
+            <>
+              <button type="button" className={`legend-btn${legendOpen ? ' active' : ''}`} aria-label="任务状态图例" aria-expanded={legendOpen} title="任务状态图例" data-testid="task-legend-btn" onClick={() => setLegendOpen((v) => !v)}>
+                ？
+              </button>
+              <RoadmapEntry />
+            </>
+          }
+        >
+          {legendOpen ? <TaskLegend /> : null}
+          {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：讨论定论后，architect 会把需求拆成任务，由 worker 认领执行，进度显示在这里。</div> : null}
+          {hasPhases(phases) ? (
+            <>
+              {phaseView.sections.map((sec) =>
+                sec.kind === 'anytime' ? (
+                  <PhaseGroup key="anytime" hint={glossaryHint('anytime')} title="随时" tasks={sec.open} {...groupCtx} groupKey="anytime" defaultCollapsed={false} persist testId="phase-group-anytime" count={sec.open.length} />
+                ) : sec.kind === 'current' && sec.phase && sec.progress ? (
+                  <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={currentGroupTitle(sec.phase)} count={`${sec.progress.finished}/${sec.progress.total}`} percent={progressPercent(sec.progress)} tasks={sec.open} {...groupCtx} groupKey={`current:${sec.phase.id}:${sec.phase.startedAt ?? ''}`} defaultCollapsed={false} persist={false} testId="phase-group-current" owned={sec.progress.total} activeEmptyWarn />
+                ) : sec.phase ? (
+                  <PhaseGroup key={sec.phase.id} hint={glossaryHint('phase')} phaseId={sec.phase.id} title={futureGroupTitle(sec.phase)} count={sec.total} tasks={sec.open} {...groupCtx} groupKey={`phase:${sec.phase.id}`} defaultCollapsed persist testId="phase-group-future" owned={sec.total} />
+                ) : null
+              )}
+              <TaskTail pending={phaseView.pending} done={phaseView.done} {...groupCtx} />
+            </>
+          ) : (
+            <>
+              {taskGroups.open.map((t) => (
+                <TaskItem key={t.id} t={t} now={now} n={numbers.get(t.id)} />
+              ))}
+              <TaskTail pending={taskGroups.pending} done={taskGroups.done} {...groupCtx} />
+            </>
+          )}
+        </Section>
+      </div>
+      <div className="right-panel-page" hidden={tab !== 'git'} data-testid="right-page-git">
+        {/* Git 页不再套可折叠段头：条目数与需关注标记保留在页内顶部，内容整页展开 */}
+        <div className="git-page-head">
+          <span className="git-page-label">Git</span>
+          <span className="count">{gitSnapshot?.sessions.length ?? 0}</span>
+          {gitSnapshot && gitAttention(gitSnapshot.sessions) > 0 ? <span className="badge">{gitAttention(gitSnapshot.sessions)}</span> : null}
+        </div>
         <GitBody />
-      </Section>
+      </div>
+      <div className="right-panel-page" hidden={tab !== 'files'} data-testid="right-page-files">
+        <div className="empty-hint" data-testid="files-placeholder">文件浏览：待后续任务接入</div>
+      </div>
     </div>
   )
 }

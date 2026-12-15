@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPhaseGroupsFor, pageSlice, parseCollapsed, pendingAheadText, phaseGroupsKey, saveCollapsedFor, savePhaseGroupsFor, splitTasks } from '../../src/renderer/rightPanelLogic'
+import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, panelTabKey, PANEL_TABS, parseCollapsed, parsePanelTab, pendingAheadText, phaseGroupsKey, saveCollapsedFor, savePanelTabFor, savePhaseGroupsFor, splitTasks, type KvStorage } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -164,5 +164,54 @@ describe('pendingAheadText（TK-448）：待发布组头写"领先发布分支 N
   it('没有领先（0）或数据未知时不显示', () => {
     expect(pendingAheadText('main', 0)).toBeUndefined()
     expect(pendingAheadText('main', undefined)).toBeUndefined()
+  })
+})
+
+describe('右栏页签（TK-31）', () => {
+  const mem = (init: Record<string, string> = {}): { data: Record<string, string> } & KvStorage => {
+    const data: Record<string, string> = { ...init }
+    return {
+      data,
+      getItem: (k) => data[k] ?? null,
+      setItem: (k, v) => {
+        data[k] = v
+      }
+    }
+  }
+
+  it('页签固定顺序：看板、Git、文件（本任务先接前两个，「文件」为占位）', () => {
+    expect(PANEL_TABS.map((t) => [t.key, t.label])).toEqual([
+      ['board', '看板'],
+      ['git', 'Git'],
+      ['files', '文件']
+    ])
+  })
+
+  it('parsePanelTab：合法值保留，非法 / 缺失回退「看板」', () => {
+    expect(parsePanelTab('git')).toBe('git')
+    expect(parsePanelTab('files')).toBe('files')
+    expect(parsePanelTab('board')).toBe('board')
+    expect(parsePanelTab('nope')).toBe('board')
+    expect(parsePanelTab(null)).toBe('board')
+    expect(parsePanelTab('')).toBe('board')
+  })
+
+  it('页签按项目分别存储（与折叠状态同一做法）', () => {
+    const s = mem()
+    savePanelTabFor(s, 'alpha', 'git')
+    savePanelTabFor(s, 'beta', 'files')
+    expect(loadPanelTabFor(s, 'alpha')).toBe('git')
+    expect(loadPanelTabFor(s, 'beta')).toBe('files')
+    expect(loadPanelTabFor(mem(), 'alpha')).toBe('board') // 没有记录时默认看板
+    expect(s.data[panelTabKey('alpha')]).toBe('git')
+  })
+
+  it('存储异常或旧值不合法时回退「看板」，不报错', () => {
+    const broken: KvStorage = { getItem: () => { throw new Error('boom') }, setItem: () => { throw new Error('boom') } }
+    expect(loadPanelTabFor(broken, 'a')).toBe('board')
+    expect(() => savePanelTabFor(broken, 'a', 'git')).not.toThrow()
+    // 旧的折叠状态存储里可能有 git 键：解析仍要容忍（collapsed.git 不再有段头，但解析不报错）
+    const legacy = mem({ [collapsedKey('a')]: JSON.stringify({ ...DEFAULT_COLLAPSED, git: false }) })
+    expect(loadCollapsedFor(legacy, 'a').git).toBe(false)
   })
 })
