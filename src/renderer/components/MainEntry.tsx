@@ -18,7 +18,7 @@ import { shouldCloseDrawerOnMainFocus } from '../drawerLogic'
 import { adjustSuffix, buildRouting, routeBadges, shortTarget, type Route } from '../routing'
 import { deriveInputStatuses, responsesByInput, type InputStatus } from '@shared/inputStatus'
 import { arrangeConversations, DEFAULT_MAIN_ENTRY_VIEW } from '@shared/conversationGroups'
-import { groupTimeline, type EventLevel, type TimelineItem } from '../timelineGroups'
+import { groupTimeline, isRecoveredNotice, mergeNoticeRepeats, repeatLabel, type EventLevel, type TimelineItem } from '../timelineGroups'
 import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
 import { TimelineToolbar } from './TimelineToolbar'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -44,9 +44,13 @@ import { applyMention, decorateMentions, fileCandidates, mentionToken, removeMen
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-function kindClass(kind: FlagshipEvent['kind'], level?: EventLevel): string {
+function kindClass(kind: FlagshipEvent['kind'], level?: EventLevel, opts: { acked?: boolean; noticeLevel?: 'warn' | 'info'; recovered?: boolean } = {}): string {
   // 告警级别来自 timelineGroups.classifyEvents：与折叠组摘要同一口径，展开后行的颜色必与组一致。
-  if (level) return `ev-${level}`
+  // 「知道了」（本机看板 TK-28）与「已恢复」：文案保留，但不再用告警色。
+  if (level && !opts.acked && !opts.recovered) return `ev-${level}`
+  if (opts.recovered) return 'ev-recovered'
+  if (opts.acked) return 'ev-info'
+  if (kind === 'notice') return opts.noticeLevel === 'warn' ? 'ev-notice-warn' : 'ev-info'
   if (kind === 'user_input') return 'ev-user'
   if (kind === 'routed') return 'ev-routed'
   if (kind === 'post_to_user' || kind === 'message_to_user') return 'ev-post'
@@ -366,14 +370,19 @@ function MoveToProject({ seq }: { seq: number }): React.JSX.Element {
   )
 }
 
-function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation, followUp }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean; /** 组内的追问输入（TK-482） */ followUp?: boolean }): React.JSX.Element {
+function EventRow({ event, routes, pending, undelivered, level, movedTo, now, inputStatus, inConversation, followUp, repeats }: { event: FlagshipEvent; routes?: Route[]; pending?: boolean; undelivered?: boolean; level?: EventLevel; movedTo?: string; now?: number; inputStatus?: InputStatus; inConversation?: boolean; /** 组内的追问输入（TK-482） */ followUp?: boolean; /** 同一 issueKey 合并进来的重复提示（本机看板 TK-28） */ repeats?: readonly FlagshipEvent[] }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const sessions = useStore((s) => s.sessions)
   const monitors = useStore((s) => s.monitors)
   const monitorNames = monitors.map((w) => w.name)
   const mentionDisplay = useMentionDisplay()
   const humanize = useHumanize()
-  const cls = kindClass(event.kind, level)
+  // 「知道了」（本机看板 TK-28）：点了之后该行立即改为非告警显示（文案保留），之后同一问题的重复报告由主进程按 notice 写
+  const [acked, setAcked] = useState(false)
+  const repeatList = repeats ?? []
+  const lastRepeat = repeatList[repeatList.length - 1]
+  const recovered = isRecoveredNotice(event) || (lastRepeat !== undefined && isRecoveredNotice(lastRepeat))
+  const cls = kindClass(event.kind, level, { acked, noticeLevel: event.level, recovered })
   const monitorAction = monitorEventAction(event, monitors)
   const reply = useContext(ReplyCtx)
   const search = useContext(SearchCtx)
@@ -384,6 +393,11 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
   const target = event.ref ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitorNames) : null
   const sysText = humanize(event.text)
   const summary = sysText.split('\n')[0]
+  // 「已恢复」行（本机看板 TK-28）：不再醒目，主行显示「已恢复 · 原文摘要」（lead 自带恢复标记时去掉重复的标记）
+  const baseSummary = summary.replace(/（已恢复）$/, '').replace(/^已恢复[:：]?\s*/, '')
+  const rowText = recovered ? `已恢复 · ${baseSummary}` : summary
+  // 同一问题的重复提示合并（TK-28）：「持续 N 小时 · 第 n 次」+ 每一次的时间
+  const repeatLine = repeatList.length > 0 ? repeatLabel(event, repeatList) : ''
   // 右键菜单（TK-301）：选中了文字时交给原生编辑菜单（拷贝 / 全选）；输入控件里交给原生菜单；其余弹消息菜单
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -450,6 +464,12 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
           ) : event.ref ? (
             <span className="event-ref-text">{event.ref}</span>
           ) : null}
+          {/* 「已由 TK-n 跟踪」弱标记（本机看板 TK-28）：可点开任务 / 讨论 */}
+          {(event.trackedBy ?? []).map((id) => (
+            <button key={id} type="button" className="route-badge tracked-by" data-testid="tracked-by" title={`${id} 在处理这个问题，点击打开`} onClick={() => openDetail(id)}>
+              已由 {id} 跟踪
+            </button>
+          ))}
           {event.kind === 'user_input' && event.targetRef ? <TargetBadge ref_={event.targetRef} /> : null}
           {event.kind === 'user_input' && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes ?? []} pending={pending === true} undelivered={undelivered === true} /> : null}
         </span>
@@ -472,10 +492,28 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
         <div className="event-text">{sysText}</div>
       ) : (
         <div className="event-text event-oneline" title={sysText}>
-          <Highlighted text={summary} query={search.query} />
+          <Highlighted text={rowText} query={search.query} />
         </div>
       )}
-      {menu ? <MessageMenu anchor={menu} event={event} moved={movedTo !== undefined} canMove={canMove} resendable={resendable} onReply={reply.onReply} onClose={closeMenu} /> : null}
+      {repeatList.length > 0 ? (
+        <div className="notice-repeat" data-testid="notice-repeat" title={repeatList.map((r) => `${formatTime(r.ts)} ${humanize(r.text).split('\n')[0]}`).join('\n')}>
+          {repeatLine}
+          （{[event, ...repeatList].map((r) => formatTime(r.ts)).join('、')}）
+        </div>
+      ) : null}
+      {menu ? (
+        <MessageMenu
+          anchor={menu}
+          event={event}
+          moved={movedTo !== undefined}
+          canMove={canMove}
+          resendable={resendable}
+          issueKey={acked ? undefined : event.issueKey}
+          onAckIssue={() => setAcked(true)}
+          onReply={reply.onReply}
+          onClose={closeMenu}
+        />
+      ) : null}
     </div>
   )
 }
@@ -491,9 +529,13 @@ function EventGroup({ group, expanded, onToggle }: { group: Extract<TimelineItem
       </button>
       {expanded ? (
         <div className="event-group-body">
-          {events.map((e) => (
-            <EventRow key={e.seq} event={e} level={group.levels.get(e.seq)?.level} />
-          ))}
+          {(() => {
+            // 同一 issueKey 的重复提示合并成一行（本机看板 TK-28）：只有 lead 成行，其余进它的「第 n 次」
+            const { leadBy, repeatsOf } = mergeNoticeRepeats(events)
+            return events
+              .filter((e) => !leadBy.has(e.seq))
+              .map((e) => <EventRow key={e.seq} event={e} level={group.levels.get(e.seq)?.level} repeats={repeatsOf.get(e.seq)} />)
+          })()}
         </div>
       ) : null}
     </div>
