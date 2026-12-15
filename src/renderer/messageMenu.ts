@@ -12,6 +12,7 @@ export type MessageMenuAction =
   | { type: 'resend' }
   | { type: 'open-ref'; ref: string }
   | { type: 'open-session'; name: string }
+  | { type: 'ack-issue' }
 
 export interface MessageMenuItem {
   key: string
@@ -33,6 +34,8 @@ export interface MessageMenuInput {
   sessionNames: readonly string[]
   /** 会话名 → 显示名（菜单文案用） */
   labelOf?: (name: string) => string
+  /** 告警的问题标识（本机看板 TK-28）：error / notice 事件带它才有「知道了，以后不提醒」 */
+  issueKey?: string
 }
 
 const REF_RE = /\b(?:TK|D|P)-\d+\b/g
@@ -73,7 +76,8 @@ export function markdownToPlainText(md: string): string {
  * 所有消息：拷贝文字、拷贝为 Markdown、回复（可回复的类型）；
  * 用户消息：移到其他项目…（TK-137）、重新发送（未送达，TK-31）；
  * 引用了任务 / 讨论 / 阶段：每个引用一项打开详情（最多 3 项）；
- * 发送者是本项目会话：打开该会话。
+ * 发送者是本项目会话：打开该会话；
+ * 带 issueKey 的 error / notice：知道了，以后不提醒（本机看板 TK-28）。
  */
 export function messageMenuItems(input: MessageMenuInput): MessageMenuItem[] {
   const { event, moved } = input
@@ -92,6 +96,12 @@ export function messageMenuItems(input: MessageMenuInput): MessageMenuItem[] {
   const open: MessageMenuItem[] = messageRefs(event).map((ref) => ({ key: `ref:${ref}`, label: `打开 ${ref}`, action: { type: 'open-ref', ref } }))
   if (input.sessionNames.includes(event.actor)) open.push({ key: 'session', label: `打开会话 ${input.labelOf?.(event.actor) ?? event.actor}`, action: { type: 'open-session', name: event.actor } })
 
-  const groups = [copy, user, open].filter((g) => g.length > 0)
+  // 「知道了，以后不提醒」（本机看板 TK-28）：只有带 issueKey 的告警类事件才有；独立成组放在最后
+  const ack: MessageMenuItem[] =
+    input.issueKey !== undefined && (event.kind === 'error' || event.kind === 'notice')
+      ? [{ key: 'ack-issue', label: '知道了，以后不提醒', action: { type: 'ack-issue' } }]
+      : []
+
+  const groups = [copy, user, open, ack].filter((g) => g.length > 0)
   return groups.flatMap((g, i) => (i === 0 ? g : [{ ...g[0]!, separator: true }, ...g.slice(1)]))
 }

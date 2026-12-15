@@ -57,3 +57,19 @@ describe('markdownToPlainText', () => {
     expect(markdownToPlainText(md)).toBe('标题\n\n加粗 和 斜体 以及 code\n\n• 项一\n• 项二\n\n链接 图\n\nconst a = 1')
   })
 })
+
+describe('「知道了，以后不提醒」（本机看板 TK-28）', () => {
+  it('error / notice 且有 issueKey 才有这一项', () => {
+    expect(keys(input({ event: { kind: 'error' as FlagshipEvent['kind'], actor: 'flagship' }, issueKey: 'p:mcp' }))).toContain('ack-issue')
+    expect(keys(input({ event: { kind: 'notice' as FlagshipEvent['kind'], actor: 'flagship' }, issueKey: 'p:mcp' }))).toContain('ack-issue')
+    expect(keys(input({ event: { kind: 'error' as FlagshipEvent['kind'], actor: 'flagship' } }))).not.toContain('ack-issue')
+    expect(keys(input({ event: { kind: 'user_input' }, issueKey: 'p:mcp' }))).not.toContain('ack-issue')
+  })
+  it('菜单项带分隔线，独立成组', () => {
+    const items = messageMenuItems(input({ event: { kind: 'error' as FlagshipEvent['kind'], actor: 'flagship' }, issueKey: 'p:mcp' }))
+    const ack = items.find((i) => i.key === 'ack-issue')
+    expect(ack?.label).toBe('知道了，以后不提醒')
+    expect(ack?.separator).toBe(true)
+    expect(ack?.action).toEqual({ type: 'ack-issue' })
+  })
+})

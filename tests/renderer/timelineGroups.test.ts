@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { classifyEvents, errorLabel, foldedNotices, groupTimeline, summarizeGroup } from '../../src/renderer/timelineGroups'
+import { classifyEvents, errorLabel, foldedNotices, groupTimeline, isRecoveredNotice, mergeNoticeRepeats, repeatLabel, summarizeGroup } from '../../src/renderer/timelineGroups'
 
 let seq = 0
 const ev = (
@@ -328,5 +328,98 @@ describe('任务停摆告警（TK-308）', () => {
     const s = summarizeGroup(events, levels)
     expect(s.severity).toBe('warn')
     expect(s.segments.join(' ')).toContain('任务停摆 1（TK-1）')
+  })
+})
+
+describe('TK-28 主时间线降噪（二）：notice 显示与合并', () => {
+  it('notice（warn / info）不变色、不进告警计数，摘要只加「提示 ×N」', () => {
+    reset()
+    const events = [
+      ev('notice', '巡检：命令长时间运行：demo 下的命令已运行 30 分钟', undefined, undefined, { level: 'warn', issueKey: 'p:longcmd', trackedBy: ['TK-5'] }),
+      ev('notice', '自动拉起失败（第 1/3 次）：超时', undefined, undefined, { level: 'info', issueKey: 'auto-recover' })
+    ]
+    const levels = classifyEvents(events)
+    expect(levels.size).toBe(0)
+    const s = summarizeGroup(events, levels)
+    expect(s.alert).toBe(false)
+    expect(s.severity).toBeUndefined()
+    expect(s.segments.join(' ')).toContain('提示 ×2')
+    expect(s.segments.join(' ')).not.toContain('✖')
+  })
+
+  it('带 trackedBy 的 notice 也不变色（弱标记在行上显示，由组件处理）', () => {
+    reset()
+    const levels = classifyEvents([ev('notice', '问题 A（已由 TK-5 跟踪）', undefined, undefined, { level: 'warn', issueKey: 'a', trackedBy: ['TK-5'] })])
+    expect(levels.size).toBe(0)
+  })
+
+  it('error（含带 issueKey 的新事件）仍是 error；旧的无分级 error 保持红色', () => {
+    reset()
+    const events = [
+      ev('error', '旧错误：读取会话记录失败'),
+      ev('error', '自检不一致', undefined, undefined, { issueKey: 'env-mismatch' })
+    ]
+    const levels = classifyEvents(events)
+    expect(levels.get(1)?.level).toBe('error')
+    expect(levels.get(2)?.level).toBe('error')
+  })
+
+  it('已恢复：同一 issueKey 之后出现恢复标记 → 之前的 error 不再告警；恢复后再出现仍告警', () => {
+    reset()
+    const events = [
+      ev('error', 'MCP 服务异常', undefined, undefined, { issueKey: 'p:mcp' }),
+      ev('notice', 'MCP 服务异常（已恢复）', undefined, undefined, { level: 'info', issueKey: 'p:mcp' }),
+      ev('error', 'MCP 服务异常', undefined, undefined, { issueKey: 'p:mcp' })
+    ]
+    const levels = classifyEvents(events)
+    expect(levels.has(1)).toBe(false)
+    expect(levels.get(3)?.level).toBe('error')
+  })
+
+  it('isRecoveredNotice：识别「已恢复」开头与「…（已恢复）」结尾两种写法；其他事件不算', () => {
+    const n = (text: string): FlagshipEvent => ev('notice', text, undefined, undefined, { level: 'info' })
+    reset()
+    expect(isRecoveredNotice(n('已恢复：一切正常'))).toBe(true)
+    expect(isRecoveredNotice(n('MCP 服务异常（已恢复）'))).toBe(true)
+    expect(isRecoveredNotice(n('MCP 服务异常'))).toBe(false)
+    expect(isRecoveredNotice(ev('error', '已恢复的错误', undefined, undefined, { issueKey: 'x' }))).toBe(false)
+  })
+
+  it('mergeNoticeRepeats：同一 issueKey 的多条 notice 合并成一行（首条 lead），恢复后再次出现另起一行', () => {
+    reset()
+    const events = [
+      ev('notice', '命令长时间运行', undefined, undefined, { level: 'warn', issueKey: 'p:longcmd' }),
+      ev('notice', '命令长时间运行（第 2 次…）', undefined, undefined, { level: 'info', issueKey: 'p:longcmd', repeat: { count: 2, since: '2026-02-01T12:00:00Z' } }),
+      ev('notice', '别的问题', undefined, undefined, { level: 'warn', issueKey: 'p:other' }),
+      ev('notice', '命令长时间运行（已恢复）', undefined, undefined, { level: 'info', issueKey: 'p:longcmd' }),
+      ev('notice', '命令长时间运行', undefined, undefined, { level: 'warn', issueKey: 'p:longcmd' })
+    ]
+    const { leadBy, repeatsOf } = mergeNoticeRepeats(events)
+    expect([...leadBy.entries()]).toEqual([
+      [2, 1],
+      [4, 1]
+    ])
+    expect(repeatsOf.get(1)?.map((e) => e.seq)).toEqual([2, 4])
+    expect(repeatsOf.has(3)).toBe(false)
+    expect(leadBy.has(5)).toBe(false)
+    expect(repeatsOf.has(5)).toBe(false)
+  })
+
+  it('repeatLabel：显示累计次数与持续时长；单次不给行', () => {
+    reset()
+    const lead = ev('notice', '命令长时间运行', undefined, '2026-02-01T12:00:00Z', { level: 'warn', issueKey: 'k', repeat: { count: 1, since: '2026-02-01T12:00:00Z' } })
+    const r2 = ev('notice', '同上（第 2 次…）', undefined, '2026-02-01T12:35:00Z', { level: 'info', issueKey: 'k', repeat: { count: 2, since: '2026-02-01T12:00:00Z' } })
+    const r5 = ev('notice', '同上（第 5 次…）', undefined, '2026-02-01T14:05:00Z', { level: 'info', issueKey: 'k', repeat: { count: 5, since: '2026-02-01T12:00:00Z' } })
+    expect(repeatLabel(lead, [])).toBe('')
+    expect(repeatLabel(lead, [r2])).toBe('持续 35 分钟 · 第 2 次')
+    expect(repeatLabel(lead, [r2, r5])).toBe('持续 2 小时 · 第 5 次')
+  })
+
+  it('无 issueKey 的 notice 不参与合并', () => {
+    reset()
+    const events = [ev('notice', '提示一', undefined, undefined, { level: 'info' }), ev('notice', '提示二', undefined, undefined, { level: 'info' })]
+    const { leadBy, repeatsOf } = mergeNoticeRepeats(events)
+    expect(leadBy.size).toBe(0)
+    expect(repeatsOf.size).toBe(0)
   })
 })

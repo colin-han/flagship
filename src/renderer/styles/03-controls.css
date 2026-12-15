@@ -35,6 +35,14 @@
 .ev-error .event-oneline { color: var(--red); }
 .ev-warn { border-color: var(--orange); }
 .ev-warn .event-oneline { color: var(--orange); }
+/* 降噪后的提示（本机看板 TK-28）：中性偏醒目——边框用警示色点一下，文字保持次要色，不与告警混淆 */
+.ev-notice-warn { border-color: var(--yellow); }
+.ev-notice-warn .event-oneline { color: var(--text-dim); }
+/* 「已恢复」行（本机看板 TK-28）：文案保留但整体退到次要色，不再醒目；点过「知道了」的行用普通 ev-info */
+.ev-recovered { border-color: var(--border); }
+.ev-recovered .event-oneline { color: var(--text-dim); }
+.notice-repeat { color: var(--text-dim); font-size: 11px; padding-left: 8px; }
+.route-badge.tracked-by { color: var(--text-dim); border-color: var(--border); cursor: pointer; }
 
 .composer { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--bg-panel); align-items: flex-end; flex-wrap: wrap; }
 .composer textarea { flex: 1; min-width: 0; resize: none; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; }
