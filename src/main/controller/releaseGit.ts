@@ -2,7 +2,7 @@ import path from 'node:path'
 import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
-import { DELIVERY_PENDING, deliveredTo, userCommentMessage } from '../../shared/comments'
+import { DELIVERY_PENDING, deliveredTo, unassignedCommentMessage, userCommentMessage } from '../../shared/comments'
 import { compareBranches, fetchRemote, listBranches, snapshotProject, type GitDeps } from '../git/gitStatus'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../../shared/git'
 import { getTaskChanges, taskChangesKey } from '../git/taskChanges'
@@ -112,14 +112,17 @@ export class ReleaseGitService {
   /**
    * 用户在任务详情留言（TK-130）：按任务当前状态路由。
    * in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
-   * todo（含已暂停）→ 只记录，认领时在 task_claim 的返回里提示；review 及之后 → 拒绝（留言已关闭）。
+   * 其余可留言的状态（todo 含已暂停、blocked、没有负责人的 in_progress / rejected）→ 立即注入给 architect（TK-508），
+   * 项目里没有 architect 会话时退回「只记录，认领时在 task_claim 的返回里提示」；review 及之后 → 拒绝（留言已关闭）。
    */
   async addTaskComment(windowId: WindowId, taskId: string, body: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
     const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
-    const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: target ? deliveredTo(target) : DELIVERY_PENDING })
-    if (target) this.h.injectorFor(ctx, target).enqueueOnce(`task-comment:${taskId}:${comment.n}`, userCommentMessage(taskId, comment))
+    const architect = target ? undefined : ctx.sessionNames['architect']
+    const to = target ?? architect
+    const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING })
+    if (to) this.h.injectorFor(ctx, to).enqueueOnce(`task-comment:${taskId}:${comment.n}`, target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment))
   }
 
   gitDeps(): GitDeps | undefined {
