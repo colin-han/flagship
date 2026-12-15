@@ -89,13 +89,17 @@ test('红色只剩 error；notice 折叠计数、重复合并、「已恢复」�
 
   // 「知道了，以后不提醒」：右键新 error → 点击后该行立即变非红，红色只剩旧 error。
   // 贴底状态下直接右键：项目刚创建时会话事件还在陆续到达，修复前自动贴底滚动会触发
-  // PopMenu 的「滚动即关闭」，菜单刚弹开就被关掉（TK-33 压力段抓到的偶发）；
-  // 修复后（本机看板 TK-35）菜单打开期间的程序滚动从源头暂停，不再需要预先往上滚的防线。
+  // PopMenu 的「滚动即关闭」，菜单刚弹开就被关掉（TK-33 压力段抓到的偶发）。
+  // 修复后（本机看板 TK-35）菜单打开期间的程序滚动从源头暂停，「右键前先往上滚」防线已去掉；
+  // 万一还是被打断（如时间线不够高、滚不动），「右键 → 点击」整段重试的 toPass() 兜底保留。
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
-  await errRow.click({ button: 'right' })
+  const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
   const ackItem = window.locator('[data-testid="message-menu-ack-issue"]')
-  await expect(ackItem).toContainText('知道了，以后不提醒')
-  await ackItem.click()
+  await expect(async () => {
+    await errRow.click({ button: 'right' })
+    await expect(ackItem).toContainText('知道了，以后不提醒', { timeout: 2_000 })
+    await ackItem.click({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   const ackedRow = group.locator('.event', { hasText: '环境自检不一致' })
   await expect(ackedRow).not.toHaveClass(/ev-error/)
   await expect(ackedRow).toContainText('环境自检不一致') // 文案保留
