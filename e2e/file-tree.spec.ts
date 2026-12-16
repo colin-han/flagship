@@ -138,4 +138,44 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await expect(window.locator('[data-chain-root]')).toHaveCount(0)
   await window.getByTestId('file-tree-compact-toggle').click() // 恢复默认开
   await expect(window.locator('[data-path="src/main/controller"]')).toContainText('src › main › controller')
+
+  // ── 语法着色（TK-38）：.ts 文件有着色 token、行号与内容完整；认不出语言的文件纯文本 ──
+  await window.emulateMedia({ colorScheme: 'dark' }) // 显式深色：不依赖测试机的系统明暗偏好
+  await window.locator('[data-path="src/main/controller/app.ts"]').click()
+  const code = window.getByTestId('file-code')
+  await expect(code.locator('code span[class*="hljs-"]').first()).toBeVisible({ timeout: 15_000 })
+  await expect(code).toContainText('export const a = 1')
+  await expect(code.locator('.file-code-line').first().locator('.file-code-no')).toHaveText('1')
+  await window.screenshot({ path: screenshotPath('file-code-dark') })
+  // 纯文本回退：.txt 认不出语言 → 没有 hljs token，内容完整不报错
+  await window.locator('[data-path="notes.txt"]').click()
+  const plain = window.getByTestId('file-code')
+  await expect(plain).toContainText('普通文本内容')
+  await expect(plain.locator('span[class*="hljs-"]')).toHaveCount(0)
+
+  // 指定行高亮（file:路径:行号）仍然生效：主入口发一条带行号路径引用的消息，点「预览」链接
+  const ta = window.locator('.composer textarea')
+  await ta.fill('看一下 `src/main/controller/app.ts:1`')
+  await ta.press('Meta+Enter')
+  const link = window.locator('.markdown a.ref-link', { hasText: 'app.ts' }).first()
+  await expect(link).toBeVisible({ timeout: 30_000 })
+  await link.click()
+  const hit = window.getByTestId('file-code-hit')
+  await expect(hit).toBeVisible()
+  await expect(hit).toHaveAttribute('data-line', '1')
+  await expect(hit.locator('span[class*="hljs-"]').first()).toBeVisible() // 高亮行内同样有着色 token
+
+  // 明暗切换：配色跟着变（跟随系统偏好，断言 CSS 变量真的翻转）
+  await window.locator('[data-path="src/main/controller/app.ts"]').click()
+  await expect(window.getByTestId('file-code')).toContainText('export const a = 1')
+  const kwVar = (): Promise<string> =>
+    window.evaluate(() => getComputedStyle(document.querySelector('.file-code') as Element).getPropertyValue('--code-kw').trim())
+  await window.emulateMedia({ colorScheme: 'dark' })
+  const darkKw = await kwVar()
+  await window.emulateMedia({ colorScheme: 'light' })
+  const lightKw = await kwVar()
+  expect(darkKw).not.toBe('')
+  expect(lightKw).not.toBe(darkKw)
+  await window.screenshot({ path: screenshotPath('file-code-light') })
+  await window.emulateMedia({ colorScheme: 'dark' })
 })

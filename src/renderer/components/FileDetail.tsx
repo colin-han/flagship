@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isBindableFile, parseFileRef, type FilePreview } from '@shared/fileRefs'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { canComposePreview, previewHint } from '../filePreviewLogic'
+import { codeLanguageOf } from '../codeLanguage'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { useFocusRequest } from '../useFocusRequest'
 import { useRestartBlocker } from '../useRestartBlocker'
@@ -88,7 +89,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
         return preview.htmlUrl ? (
           <TopicFrame info={{ url: preview.htmlUrl, main: path.split('/').pop() ?? path, layout: 'flow', version: 1 }} title={path} style={{ height: 480 }} testid="file-html-frame" />
         ) : (
-          <CodeView text={preview.text ?? ''} line={line} />
+          <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
         )
       case 'image':
         return <img className="file-image" src={preview.imageUrl} alt={path} data-testid="file-image" />
@@ -98,7 +99,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
       case 'toolarge':
         return <div className="empty-hint" data-testid="file-info-only">{preview.reason ?? '文件超过 1MB，不提供预览。'}</div>
       default:
-        return <CodeView text={preview.text ?? ''} line={line} />
+        return <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
     }
   })()
 

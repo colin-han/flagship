@@ -58,6 +58,7 @@
     "croner": "^11.0.1",
     "gray-matter": "^4.0.3",
     "js-yaml": "^4",
+    "lowlight": "^3.3.0",
     "mermaid": "^11.17.2",
     "node-pty": "^1.1.0",
     "pinyin-pro": "^3.29.5",
