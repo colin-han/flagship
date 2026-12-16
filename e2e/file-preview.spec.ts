@@ -10,6 +10,7 @@ import { screenshotPath } from './helpers/env'
 /**
  * 文件引用与预览（TK-488）：任务正文 / 主入口时间线里指向集成目录文件的引用可点击，详情面板只读预览；
  * 预览下输入即创建（或续到）与该文件关联的讨论。
+ * 文本文件和 md 一样可以绑定讨论（D-7）；图片内联预览、不能绑定（预览下输入新建引用它的普通讨论）。
  */
 
 let app: AppInstance
@@ -22,7 +23,9 @@ test.beforeAll(async () => {
   mkdirSync(join(repo, 'src'), { recursive: true })
   writeFileSync(join(repo, 'docs', 'spec.md'), '# 规格说明\n\n这是**渲染后**的文档。\n')
   writeFileSync(join(repo, 'src', 'code.ts'), Array.from({ length: 30 }, (_, i) => `export const v${i + 1} = ${i + 1}`).join('\n') + '\n')
-  execFileSync('git', ['add', 'docs/spec.md', 'src/code.ts'], { cwd: repo, stdio: 'ignore' })
+  // 1×1 的透明 PNG
+  writeFileSync(join(repo, 'docs', 'diagram.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))
+  execFileSync('git', ['add', 'docs/spec.md', 'src/code.ts', 'docs/diagram.png'], { cwd: repo, stdio: 'ignore' })
   execFileSync('git', ['commit', '-m', 'add spec and code'], { cwd: repo, stdio: 'ignore' })
 })
 
@@ -60,7 +63,7 @@ test('任务正文引用 md 文件：点击打开渲染预览；不存在的路�
   await expect(window.locator('[data-testid="project-switch"]')).toContainText('Files')
   const t = await callAsArchitect('task_create', {
     title: '看规格',
-    body: '## 背景\n详见 `docs/spec.md`，代码见 [实现](src/code.ts:12)，不存在的 `docs/nope.md` 不该变成链接。\n\n## 要做什么\nx\n\n## 验收条件\ny',
+    body: '## 背景\n详见 `docs/spec.md`，代码见 [实现](src/code.ts:12)，示意图见 [图](docs/diagram.png)，不存在的 `docs/nope.md` 不该变成链接。\n\n## 要做什么\nx\n\n## 验收条件\ny',
     priority: 'P2',
     level: 4
   })
@@ -69,6 +72,7 @@ test('任务正文引用 md 文件：点击打开渲染预览；不存在的路�
   const body = drawer().getByTestId('task-body')
   await expect(body.locator('a[data-ref="file:docs/spec.md"]')).toBeVisible({ timeout: 20_000 })
   await expect(body.locator('a[data-ref="file:src/code.ts:12"]')).toBeVisible()
+  await expect(body.locator('a[data-ref="file:docs/diagram.png"]')).toBeVisible()
   await expect(body.locator('a[data-ref="file:docs/nope.md"]')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('488-task-body-file-links') })
 
@@ -106,15 +110,36 @@ test('md 文件预览下输入：新建绑定该文件的讨论并切过去；�
   await window.screenshot({ path: screenshotPath('488-file-preview-bound') })
 })
 
-test('非 md 文件预览下输入：新建普通讨论，主题引用文件路径与行号', async () => {
+test('文本文件预览下输入：和 md 一样新建绑定该文件的讨论并切过去（D-7）；详情里是自动摘要与绑定路径', async () => {
   const { window } = app
   await drawer().getByTestId('drawer-nav-back').click()
   await drawer().getByTestId('task-body').locator('a[data-ref="file:src/code.ts:12"]').click()
   const input = drawer().getByTestId('file-reply-input')
   await input.fill('这里为什么这样写')
   await input.press('Enter')
-  await expect(drawer().locator('.drawer-title')).toContainText('这里为什么这样写', { timeout: 20_000 })
-  await expect(drawer()).toContainText('src/code.ts:12')
+  await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/, { timeout: 20_000 })
+  await expect(drawer().getByTestId('discussion-meta-bar')).toBeVisible()
+  await expect(drawer().getByTestId('repo-path')).toHaveText('📄 src/code.ts')
+  // 过渡期的界面：主题位置显示自动摘要（代码视图由后续任务做），不白屏、不报错
+  await expect(drawer()).toContainText('【文本主题】文本文件主题 · 30 行')
+  await expect(drawer().getByTestId('repo-error')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('488-text-file-bound-discussion') })
+})
+
+test('图片预览内联显示；图片预览下输入：新建引用它的普通讨论（图片不能绑定）', async () => {
+  const { window } = app
+  await drawer().getByTestId('drawer-nav-back').click()
+  await drawer().getByTestId('drawer-nav-back').click()
+  await drawer().getByTestId('task-body').locator('a[data-ref="file:docs/diagram.png"]').click()
+  await expect(drawer().getByTestId('file-image')).toBeVisible()
+  await expect(drawer().getByTestId('file-bound')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('488-file-preview-image') })
+  const input = drawer().getByTestId('file-reply-input')
+  await input.fill('这张图要不要更新')
+  await input.press('Enter')
+  await expect(drawer().locator('.drawer-title')).toContainText('这张图要不要更新', { timeout: 20_000 })
+  await expect(drawer()).toContainText('用户在预览文件 docs/diagram.png') // 主题引用图片路径（markdown 渲染后的行内代码）
+  await expect(drawer().getByTestId('repo-bar')).toHaveAttribute('data-bound', 'false')
   await window.screenshot({ path: screenshotPath('488-plain-discussion-created') })
 })
 

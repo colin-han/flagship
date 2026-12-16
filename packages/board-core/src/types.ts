@@ -27,7 +27,7 @@ export interface Discussion {
   /** 主题（原问题陈述）当前版本号（TK-131）：没有该字段 = v1（从未被修改）；每次 discussion_update_topic（或别名 discussion_edit_question）加 1，旧版本存入 history */
   questionVersion?: number
   /** 主题格式（D-73）：缺省 = md；html 时主题放在 `discussions/D-n/topic/`，`body` 的主题位置是自动生成的纯文本摘要 */
-  topicFormat?: 'md' | 'html'
+  topicFormat?: 'md' | 'html' | 'text'
   /** 待回答的题数（D-73，读取时按讨论记录计算，不落盘）：未回答的提问评论里的题目总数 */
   pendingQuestions?: number
   /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
@@ -44,6 +44,8 @@ export interface Discussion {
   repoConflict?: string
   /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
   topicSource?: TopicSource
+  /** 绑定的文本文件当前不能作为主题显示的原因（本机看板 D-7 / TK-36：含不可见字符 / 超过 1MB）：主题保留最后一版，文件改回可显示后自动清除 */
+  repoTopicProblem?: string
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目

@@ -39,7 +39,7 @@ export const MAX_FILE_CHECK = 200
  * 接受：相对路径（可带 `./`）、以 repoRoot 开头的绝对路径；可带 `:行号`（`:12` / `:12:3`）或 `#L12`。
  * 拒绝：含空白、`..` 段、其他绝对路径、URL、`~`、特殊字符、没有扩展名的非常见文件名。
  */
-export function normalizeFileRef(raw: string, repoRoot?: string): FileRef | null {
+export function normalizeFileRef(raw: string, repoRoot?: string, opts: { anyName?: boolean } = {}): FileRef | null {
   let s = raw.trim()
   if (s === '' || s.length > 500) return null
   if (NON_FILE_SCHEME.test(s)) return null
@@ -71,9 +71,10 @@ export function normalizeFileRef(raw: string, repoRoot?: string): FileRef | null
   const segments = s.split('/')
   if (segments.some((p) => p === '' || p === '.' || p === '..')) return null
   const last = segments[segments.length - 1] as string
+  // anyName（D-7：文件树 / 预览这类「调用方明确给了一个路径」的场合）：没有扩展名的文件也算，不限于 BARE_NAMES
   const dot = last.lastIndexOf('.')
   const hasExt = dot > 0 && dot < last.length - 1 && last.length - dot - 1 <= 12
-  if (!hasExt && !BARE_NAMES.has(last)) return null
+  if (!opts.anyName && !hasExt && !BARE_NAMES.has(last)) return null
   return line === undefined ? { path: s } : { path: s, line }
 }
 
@@ -103,19 +104,23 @@ export function extractFileCandidates(markdown: string, repoRoot?: string): stri
 /** 预览详情的标题：路径（带行号）。 */
 export const fileRefTitle = (r: FileRef): string => (r.line === undefined ? r.path : `${r.path}:${r.line}`)
 
-/** 交给 architect 的「用户在预览文件下发起讨论」消息首行（文件不是 md / html，没有绑定）。 */
+/** 交给 architect 的「用户在预览文件下发起讨论」消息首行（文件是图片，不能绑定）。 */
 export const fileMessagePrefix = (id: string, ref: string): string => `[关于文件 ${ref}，讨论 ${id}]`
 
-/** 预览按内容分类：md / html 渲染，其他文本代码块，图片内联，二进制与超大文件只显示信息。 */
+/** 预览按内容分类：md / html 渲染，其他文本代码块，图片内联，含不可见字符与超大文件只显示信息。 */
 export type FilePreviewKind = 'md' | 'html' | 'text' | 'image' | 'binary' | 'toolarge'
 
-/** 超过它的文件（含图片）只显示信息（1MB）。 */
+/** 文本类文件（md / html / text）的预览上限（1MB）：超过的只显示信息；文本文件超过它也不能绑定讨论（本机看板 D-7）。 */
 export const FILE_PREVIEW_MAX_BYTES = 1024 * 1024
+/** 图片的预览上限（10MB，本机看板 D-7）：超过的只显示信息。 */
+export const FILE_PREVIEW_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 
 export interface FilePreview {
   path: string
   size: number
   kind: FilePreviewKind
+  /** binary / toolarge：不能预览的原因（含哪一种不可见字符 / 超过了哪个上限），界面直接显示 */
+  reason?: string
   /** md / text 的全文（text 类型限 1MB） */
   text?: string
   /** image：data URL */
@@ -128,19 +133,63 @@ export interface FilePreview {
   discussion?: { id: string; title: string; status: string }
 }
 
-const EXT_KIND: Record<string, FilePreviewKind> = { md: 'md', markdown: 'md', html: 'html', htm: 'html', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', ico: 'image' }
+const EXT_KIND: Record<string, FilePreviewKind> = { md: 'md', markdown: 'md', html: 'html', htm: 'html', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', ico: 'image', bmp: 'image', avif: 'image' }
+/** 图片扩展名（不含点，小写；本机看板 D-7）：按扩展名内联预览，不能绑定讨论。 */
+export const IMAGE_EXTS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif'])
+
+/** 路径最后一段的扩展名（小写，不含点）；没有扩展名返回 undefined。 */
+export const extOf = (path: string): string | undefined => {
+  const dot = path.lastIndexOf('.')
+  // 点在最后一段的开头（`.gitignore`）或路径末尾（`dir.`）不算扩展名
+  const slash = path.lastIndexOf('/')
+  return dot <= slash + 1 || dot === path.length - 1 ? undefined : path.slice(dot + 1).toLowerCase()
+}
 
 /** 按扩展名预判类型（真正的二进制 / 过大判定在主进程读内容时做）。 */
 export function previewKindByExt(path: string): FilePreviewKind {
-  const dot = path.lastIndexOf('.')
-  return dot < 0 ? 'text' : (EXT_KIND[path.slice(dot + 1).toLowerCase()] ?? 'text')
+  const ext = extOf(path)
+  return ext === undefined ? 'text' : (EXT_KIND[ext] ?? 'text')
 }
 
-/** 能绑定讨论的文件（D-74）：md / html。 */
-export const isBindableFile = (path: string): boolean => {
-  const k = previewKindByExt(path)
-  return k === 'md' || k === 'html'
+/** 是不是图片文件（按扩展名，不区分大小写）。 */
+export const isImageFile = (path: string): boolean => {
+  const ext = extOf(path)
+  return ext !== undefined && IMAGE_EXTS.has(ext)
 }
+
+/** 能绑定讨论的文件（D-74 / 本机看板 D-7）：md / html 与其余文本文件；图片不能。 */
+export const isBindableFile = (path: string): boolean => previewKindByExt(path) !== 'image'
+
+// ---------- 不可见字符检查（本机看板 D-7）：预览与「能不能绑定讨论」共用 ----------
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+/** 除制表 \t、换行 \n、回车 \r、换页 \f 以外的 C0 控制字符（含 NUL）、DEL 与 C1 控制字符。 */
+// eslint-disable-next-line no-control-regex -- 这里就是要匹配控制字符
+const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000E-\u001F\u007F-\u009F]/
+
+/**
+ * 文件内容里有没有「不可见字符」（本机看板 D-7）：有则返回原因（给用户看的中文短语），没有返回 undefined。
+ * - NUL；
+ * - 除 `\t` `\n` `\r` `\f` 外的 C0 控制字符，DEL 与 C1 控制字符；
+ * - 非法的 UTF-8 序列（严格解码判断；UTF-16 等编码的文本也算）。
+ * 文件开头的 BOM 不算。data 是文件的原始字节，整个文件都检查（不只看开头）。
+ */
+export function invisibleCharsReason(data: Uint8Array): string | undefined {
+  if (data.includes(0)) return '含 NUL 字符（二进制文件）'
+  let text: string
+  try {
+    text = strictUtf8.decode(data)
+  } catch {
+    return '不是合法的 UTF-8 文本'
+  }
+  const m = CONTROL_CHARS.exec(text)
+  if (!m) return undefined
+  const code = m[0].charCodeAt(0)
+  return `含控制字符（U+${code.toString(16).toUpperCase().padStart(4, '0')}）`
+}
+
+/** 去掉开头的 BOM（文件开头的 BOM 不算不可见字符，显示时去掉）。 */
+export const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
 
 /** 右栏「文件」页的集成目录文件树（TK-32）：`git ls-files` 的结果。 */
 export interface RepoTreeResult {

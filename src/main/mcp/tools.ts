@@ -7,6 +7,7 @@ import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
 import { annotateQuestionComments, assertCanSettle, commentsText, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, linkedDiscussionIds, PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText, tasksLinkedTo, unhandledUserComments, waitingFor, waitingStatus } from '@flagship/board-core'
+import { splitDiscussionBody } from '@flagship/board-core'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
 import { attachmentSection } from '../../shared/attachments'
@@ -478,6 +479,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     if (!ctx.repoDocs) throw new Error('本项目不支持讨论绑定仓库文件')
     return ctx.repoDocs
   }
+  /**
+   * 「文本文件也能绑定」（本机看板 D-7）的约定：写进绑定相关的工具描述。
+   * 用户在本机看板 D-7 选择：文本文件和 md 文档走同一套讨论入库（定论即提交到主工作分支，代码文件因此绕过任务分支与合并检查）。
+   */
+  const TEXT_FILE_RULE =
+    '文本文件（代码、配置、json、没有扩展名的文件等，本机看板 D-7）同样可以绑定：主题就是文件原文（text 格式，一字不改），绑定后 discussion_get 能读到全文；改主题（discussion_update_topic format="text"）即草稿；定论时 app 把原文原样写回文件并直接提交到主工作分支（提交信息 chore(discussion): D-n <标题>），不经过任务分支和合并检查，只过仓库自己的 git 钩子；定论不要求主题里有 `## 结论` 段，结论写在定论那条回复里。代码文件的改动优先拆任务、走任务分支和合并检查，直接改主题只用于小改动。含不可见字符或超过 1MB 的文本文件不能绑定'
+
   /** 讨论的绑定状态一行（没有绑定返回空串）。 */
   const repoLine = (d: Discussion): string => {
     const st = repoBindingState(d)
@@ -490,8 +498,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_create',
     {
       description:
-        '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，扩展名 .md / .markdown / .html / .htm，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录，.md / .html）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
+        '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，md / html 文档与其余文本文件都可以（图片不行），不能含 .. 或以 . 开头的路径段，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次。' + TEXT_FILE_RULE + '（绑定已有的文本文件时 body 留空；要新建一个文本文件：先建不绑定的讨论，用 discussion_update_topic(format="text") 写好内容，再 discussion_bind）',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录；md / html 文档或其余文本文件，图片不行）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
     ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq }) =>
       guarded(async () => {
@@ -522,7 +530,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description:
-        '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
+        '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息：文档 docs(discussion): D-n <标题>，其余文本文件 chore(discussion): D-n <标题>），成功后才定论；主题是 text 格式（绑定了文本文件，本机看板 D-7）时不检查结论段——不能往文件原文里加 `## 结论`，结论就写在这次回复的 body 里，app 会把它记进关联任务的进展；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
     },
     ({ id, body, status, questions, images }) =>
@@ -556,12 +564,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_update_topic',
     {
       description:
-        '更新讨论的主题（D-73，第一条，`## 讨论记录` 之前的部分；原「问题陈述」）：主题要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新主题再做别的事；讨论定论前主题必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新主题（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的讨论也允许更新。格式：format=md（默认）传 content（主题全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动主题的原意或删除用户写的内容，除非 reason 说明理由。绑定了仓库文件的讨论（D-74）：更新的内容只存本机，是「草稿，未入库」，定论时才由 app 写进文件并提交一次；格式必须与文件扩展名一致（.md → md，.html → html；html 的主文件仍叫 index.html / index.slide.html，入库时写成绑定的文件名，其余文件是资源，要求该文件独占一个文件夹）；已定论的讨论更新主题后会重新打开（discussing）；discardDraft=true 放弃草稿、回到仓库文件。仅 architect / worker / Monitor 可用',
+        '更新讨论的主题（D-73，第一条，`## 讨论记录` 之前的部分；原「问题陈述」）：主题要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新主题再做别的事；讨论定论前主题必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新主题（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的讨论也允许更新。格式：format=md（默认）传 content（主题全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动主题的原意或删除用户写的内容，除非 reason 说明理由。绑定了仓库文件的讨论（D-74）：更新的内容只存本机，是「草稿，未入库」，定论时才由 app 写进文件并提交一次；格式必须与文件一致（.md → md，.html → html，其余文本文件 → text；html 的主文件仍叫 index.html / index.slide.html，入库时写成绑定的文件名，其余文件是资源，要求该文件独占一个文件夹）；format=text 时 content 传文件原文的全文（原样，不 trim、不改换行），由 discussion_get 读到的全文改出来；已定论的讨论更新主题后会重新打开（discussing）；discardDraft=true 放弃草稿、回到仓库文件。' + TEXT_FILE_RULE + '。仅 architect / worker / Monitor 可用',
       inputSchema: {
         id: z.string(),
         reason: z.string().describe('修改原因，非空'),
-        content: z.string().optional().describe('format=md：新的主题全文（不含 `## 讨论记录` 及留言）'),
-        format: z.enum(['md', 'html']).optional().describe('默认：传了 files 为 html，否则 md'),
+        content: z.string().optional().describe('format=md：新的主题全文（不含 `## 讨论记录` 及留言）；format=text：文本文件原文的全文（原样）'),
+        format: z.enum(['md', 'html', 'text']).optional().describe('默认：传了 files 为 html，否则 md；绑定了文本文件的讨论必须传 text'),
         files: z
           .array(z.object({ path: z.string(), content: z.string().optional(), fromPath: z.string().optional() }))
           .optional()
@@ -584,9 +592,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (content !== undefined) throw new Error('format=html 用 files 提供内容，不要同时传 content')
           input = { format: 'html', files }
         } else {
-          if (content === undefined) throw new Error('format=md 必须提供 content（主题全文）')
-          if (files !== undefined) throw new Error('format=md 用 content 提供内容，不要同时传 files')
-          input = { format: 'md', content }
+          if (content === undefined) throw new Error(`format=${fmt} 必须提供 content（${fmt === 'text' ? '文件原文全文' : '主题全文'}）`)
+          if (files !== undefined) throw new Error(`format=${fmt} 用 content 提供内容，不要同时传 files`)
+          input = { format: fmt, content }
         }
         return topicUpdatedText(await updateTopic(id, input, reason))
       })
@@ -609,8 +617,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_bind',
     {
       description:
-        '把讨论绑定到仓库里的一个文件、改路径或解除绑定（D-74）。主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）的讨论才绑定；一次性的确认、排查不绑定。repoPath：相对仓库根目录，扩展名 .md / .markdown / .html / .htm（*.slide.html 是固定 16:9 布局），不能含 .. 或以 . 开头的路径段；一份文件只能绑定一个讨论。绑定时：文件存在且讨论还没有主题 → 主题直接显示文件内容；文件存在且讨论已有主题 → 现有主题成为草稿；文件不存在 → 现有主题成为草稿，定论时新建文件。已绑定的讨论再传别的路径 = 改路径：文件存在时 app 在主工作分支上 git mv 并立即提交（新路径已有文件则拒绝；带资源的 html 整个文件夹一起移动）。repoPath=null = 解除绑定：文件留在仓库，讨论保留当前主题、不再同步。仅 architect / worker / Monitor 可用',
-      inputSchema: { id: z.string(), repoPath: z.string().nullable().describe('相对仓库根目录的文件路径；null = 解除绑定') }
+        '把讨论绑定到仓库里的一个文件、改路径或解除绑定（D-74）。主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）的讨论才绑定；一次性的确认、排查不绑定。repoPath：相对仓库根目录，md / html 文档（*.slide.html 是固定 16:9 布局）与其余文本文件都可以（图片不行），不能含 .. 或以 . 开头的路径段；一份文件只能绑定一个讨论。已有主题是 md / html 格式的讨论不能改绑文本文件（格式不符）。' + TEXT_FILE_RULE + '。绑定时：文件存在且讨论还没有主题 → 主题直接显示文件内容；文件存在且讨论已有主题 → 现有主题成为草稿；文件不存在 → 现有主题成为草稿，定论时新建文件。已绑定的讨论再传别的路径 = 改路径：文件存在时 app 在主工作分支上 git mv 并立即提交（新路径已有文件则拒绝；带资源的 html 整个文件夹一起移动）。repoPath=null = 解除绑定：文件留在仓库，讨论保留当前主题、不再同步。仅 architect / worker / Monitor 可用',
+      inputSchema: { id: z.string(), repoPath: z.string().nullable().describe('相对仓库根目录的文件路径（md / html 文档或其余文本文件，图片不行）；null = 解除绑定') }
     },
     ({ id, repoPath }) =>
       guarded(async () => {
@@ -623,19 +631,29 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_get',
     {
       description:
-        '读取讨论全文：主题（html 主题给自动摘要）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
+        '读取讨论全文：主题（html 主题给自动摘要；text 主题——绑定了文本文件，本机看板 D-7——给文件原文的全文，介于「===== 文件原文开始 / 结束 =====」之间）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在 / 文件当前不能作为主题显示）；没有草稿时主题就是文件的最新内容。text 主题不能往里加 `## 结论`：定论不要求结论段，结论写在 discussion_reply(status="settled") 的 body 里',
       inputSchema: { id: z.string() }
     },
     ({ id }) =>
       guarded(async () => {
         await ctx.repoDocs?.refresh(id)
         const d = await board.getDiscussion(id)
-        const topic = d.topicFormat === 'html' ? `\n主题格式：html（v${d.questionVersion ?? 1}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）` : `\n主题版本：v${d.questionVersion ?? 1}`
+        const version = d.questionVersion ?? 1
+        // text 主题（本机看板 D-7）：主题位置只有自动摘要，这里换成文件原文的全文（agent 要据此改主题）
+        const text = d.topicFormat === 'text' ? await board.textTopic(d.id) : undefined
+        const topic =
+          d.topicFormat === 'html'
+            ? `\n主题格式：html（v${version}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）`
+            : d.topicFormat === 'text'
+              ? `\n主题格式：text（v${version}）：主题是文件原文${d.repoPath ? `（绑定 ${d.repoPath}）` : ''}，一字不改地放在下面两条标记线之间${text === undefined ? '（原文读不到，只有自动摘要）' : '；不要往里加 `## 结论` 段，定论时把结论写在 discussion_reply(status="settled") 的 body 里'}`
+              : `\n主题版本：v${version}`
         const pending = d.pendingQuestions ? `\n待回答：${d.pendingQuestions} 题` : ''
         const st = repoBindingState(d)
         const hint = !st
           ? ''
-          : st.fileChanged
+          : st.topicProblem
+            ? `\n（${st.path} 当前不能作为主题显示：${st.topicProblem}。下面是 app 留存的最后一版；要看文件最新内容请直接读集成目录里的文件，改它请走任务）`
+            : st.fileChanged
             ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取集成目录里的最新文件，把修改合进主题）`
             : st.missing
               ? `\n（${st.path} 已不在仓库里，下面是 app 留存的最后一版；可用 discussion_bind 改路径或解除绑定）`
@@ -645,13 +663,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const repo = st ? `\n${repoLine(d)}${hint}` : ''
         const linked = tasksLinkedTo(d.id, await board.listTasks())
         const linkedLine = linked.length > 0 ? `\n关联任务：${linked.map((t) => `${t.id} [${t.status}] ${t.title}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}`).join('；')}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${annotateQuestionComments(d.body)}`
+        // text 主题的原文里可能有像讨论记录条目的行：只对讨论记录区做提问标注
+        const log = d.topicFormat === 'text' ? (splitDiscussionBody(d.body)?.log ?? `## 讨论记录\n${d.body}`) : d.body
+        const full = text === undefined ? '' : `===== 文件原文开始 =====\n${text}\n===== 文件原文结束 =====\n\n`
+        return `# ${d.id} ${d.title}\n\n状态：${d.status} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${full}${annotateQuestionComments(log)}`
       })
   )
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论，D-98；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论，D-98；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，md / html 文档与其余文本文件，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
     ({ status, bound }) =>
       guarded(async () => {
         const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)

@@ -19,7 +19,8 @@ import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
 import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
-import { copyTopicDir, dirExists, loadTopicFiles, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
+import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, textTopicData, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
+import { TOPIC_MAIN_TEXT, textTopicSummary } from '@flagship/board-core'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
@@ -40,6 +41,12 @@ function unassign(doc: Task, now: Date): void {
 }
 
 type DiscussionMeta = Omit<Discussion, 'body'>
+
+/** 修改主题的入参：md / text 传 content，html 传 files（校验后变成 loaded）。 */
+export type TopicUpdateInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'html'; loaded: readonly TopicFile[] } | { format: 'text'; content: string }
+
+/** 当前主题：md 全文 / html 目录 / text 目录与原文。 */
+export type CurrentTopic = { format: 'md'; content: string } | { format: 'html'; dir: string } | { format: 'text'; dir: string; content: string }
 type TaskMeta = Omit<Task, 'body'>
 /** D-40 之前的任务字段（读取时换算成 level 后丢弃）。 */
 /** 已结束的任务：迁移 expedite 时不再升 P0。 */
@@ -90,7 +97,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
    * 定论之后（D-95 A，TK-468）：讨论从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
    * 失败只记日志，不影响定论本身。
    */
-  afterSettle?: (d: Discussion, actor: string) => Promise<void>
+  afterSettle?: (d: Discussion, actor: string, reply: string) => Promise<void>
 
   /**
    * 讨论被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个讨论的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
@@ -213,13 +220,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const d = await this.replyDiscussionRaw(...a)
     if (closing && !wasClosed) await this.afterClosed(a[0], a[1], a[2].trim())
     await this.reconcileBlocked()
-    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1])
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1], a[2])
     return d
   }
 
-  private async runAfterSettle(d: Discussion, actor: string): Promise<void> {
+  /** reply = 定论那条回复的正文（text 主题没有结论段，本机看板 D-7：结论就是它）；只改状态定论时为空串。 */
+  private async runAfterSettle(d: Discussion, actor: string, reply: string): Promise<void> {
     try {
-      await this.afterSettle?.(d, actor)
+      await this.afterSettle?.(d, actor, reply)
     } catch (e) {
       console.error(`[讨论定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
     }
@@ -286,14 +294,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return join(this.discussionsDir, 'history', id)
   }
 
-  /** html 主题的当前目录：`discussions/D-n/topic/`。 */
+  /** html / text 主题的当前目录：`discussions/D-n/topic/`（html：主文件 + 资源；text：只有 index.txt）。 */
   topicDir(id: string): string {
     return join(this.discussionsDir, id, 'topic')
   }
 
   /**
-   * html 主题的主文件与布局：version 缺省 = 当前版本（主题不是 html 返回 undefined）；给了历史版本号则读该版本的 topic 副本（没有返回 undefined）。
-   * 返回里的 dir 是资源目录；url 由调用方（知道项目 slug）拼。
+   * html 主题的主文件与布局：version 缺省 = 当前版本（主题不是 html 返回 undefined——md 与 text 主题都一样）；给了历史版本号则读该版本的 topic 副本
+   * （不是 html 或没有副本返回 undefined，所以 text 版本的副本不会被当成 html）。返回里的 dir 是资源目录；url 由调用方（知道项目 slug）拼。
    */
   async topicInfo(id: string, version?: number): Promise<{ dir: string; main: string; layout: DiscussionTopicInfo['layout']; version: number } | undefined> {
     const d = await this.getDiscussion(id)
@@ -319,13 +327,15 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
    * 同一次写入里以 author 的身份追加一条「已更新主题（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
    * - md：`content` 是新的主题全文；
    * - html：`files` 是完整的 topic 目录内容（须含 index.html，整体替换旧目录）；正文主题位置写自动摘要，frontmatter 记 `topicFormat: html`；
-   * - 两种格式可互相切换；html 版本把整个 topic 目录一起存进历史；
+   * - text（本机看板 D-7 / TK-36）：`content` 是文本文件的原文，一字不改地存进 `topic/index.txt`（不 trim、不转换换行、允许为空，
+   *   不受「讨论记录」标题与代码块闭合的限制）；正文主题位置写自动摘要，frontmatter 记 `topicFormat: text`；
+   * - 三种格式可互相切换；html / text 版本把整个 topic 目录一起存进历史；
    * - reason 必填；已定论（settled）的讨论也允许更新（用来写最终结论）。
    */
   async updateTopic(
     id: string,
     author: string,
-    input: { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'html'; loaded: readonly TopicFile[] },
+    input: TopicUpdateInput,
     reason: string,
     opts: {
       /** 这个版本的来源（D-74）：记在讨论上，被替换时随旧版本存进历史 */
@@ -342,6 +352,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     if (input.format === 'md' && !opts.allowEmpty && !input.content.trim()) throw new Error('主题不能为空')
     // 先校验并读入文件（不涉及任何落盘），失败时讨论一字不改
     const files = input.format === 'html' ? ('loaded' in input ? input.loaded : await loadTopicFiles(input.files)) : undefined
+    const textData = input.format === 'text' ? textTopicData(input.content) : undefined
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const parts = splitDiscussionBody(doc.body)
@@ -351,6 +362,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (files) {
         const main = topicMainOf(files)
         next = topicSummary((files.find((f) => f.path === main) as { data: Buffer }).data.toString('utf8'))
+      } else if (input.format === 'text') {
+        if (prevFormat === 'text' && (await readTextTopicFile(this.topicDir(id))) === input.content) throw new Error('新的主题与当前内容相同，没有修改')
+        next = textTopicSummary(input.content)
       } else {
         next = input.format === 'md' ? input.content.replace(/\r\n/g, '\n').trim() : ''
         if (prevFormat === 'md' && next === parts.question) throw new Error('新的主题与当前内容相同，没有修改')
@@ -360,20 +374,20 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = new Date()
-      // 先保存旧版本（失败则不改讨论）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html 为摘要），html 另存整个 topic 目录
+      // 先保存旧版本（失败则不改讨论）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html / text 为摘要），html / text 另存整个 topic 目录
       const hist = this.questionHistoryDir(id)
       await mkdir(hist, { recursive: true })
       const stamp = now.toISOString().replace(/[-:.]/g, '')
       const topicDir = this.topicDir(id)
-      if (prevFormat === 'html' && (await dirExists(topicDir))) await copyTopicDir(topicDir, join(hist, `v${prev}-${stamp}.topic`))
+      if (prevFormat !== 'md' && (await dirExists(topicDir))) await copyTopicDir(topicDir, join(hist, `v${prev}-${stamp}.topic`))
       await writeFileAtomic(
         join(hist, `v${prev}-${stamp}.md`),
         serializeDoc(stripUndefined({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat, source: doc.topicSource }), parts.question)
       )
-      if (files) {
+      if (files || textData) {
         await mkdir(join(this.discussionsDir, id), { recursive: true })
-        await replaceTopicDir(topicDir, files)
-        doc.topicFormat = 'html'
+        await replaceTopicDir(topicDir, files ?? [{ path: TOPIC_MAIN_TEXT, data: textData as Buffer }])
+        doc.topicFormat = files ? 'html' : 'text'
       } else {
         await removeTopicDir(topicDir)
         delete doc.topicFormat
@@ -415,7 +429,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         editedBy: String(meta.editedBy),
         reason: String(meta.reason ?? ''),
         question: body.trim(),
-        ...(meta.format === 'html' ? { format: 'html' as const } : {}),
+        ...(meta.format === 'html' || meta.format === 'text' ? { format: meta.format } : {}),
         ...(meta.source ? { source: meta.source } : {})
       })
     }
@@ -428,7 +442,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
     await this.reconcileBlocked()
-    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, actor)
+    if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, actor, '')
     return d
   }
 
@@ -478,11 +492,23 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 当前主题：md 返回全文；html 返回 topic 目录（内容由调用方读取）。 */
-  async currentTopic(id: string): Promise<{ format: 'md'; content: string } | { format: 'html'; dir: string }> {
+  /** 当前主题：md 返回全文；html 返回 topic 目录（内容由调用方读取）；text 返回 topic 目录与原文全文（`topic/index.txt`，没有主文件时为空串）。 */
+  async currentTopic(id: string): Promise<CurrentTopic> {
     const d = await this.getDiscussion(id)
     if (d.topicFormat === 'html') return { format: 'html', dir: this.topicDir(id) }
+    if (d.topicFormat === 'text') return { format: 'text', dir: this.topicDir(id), content: (await readTextTopicFile(this.topicDir(id))) ?? '' }
     return { format: 'md', content: splitDiscussionBody(d.body)?.question ?? '' }
+  }
+
+  /**
+   * text 主题的原文（本机看板 D-7 / TK-36）：version 缺省 = 当前版本；给了历史版本号则读该版本在 history 里的 topic 副本。
+   * 该版本不是 text 格式、或副本 / 主文件不存在返回 undefined（讨论不存在时报错）。
+   */
+  async textTopic(id: string, version?: number): Promise<string | undefined> {
+    const d = await this.getDiscussion(id)
+    if (version === undefined || version === (d.questionVersion ?? 1)) return d.topicFormat === 'text' ? readTextTopicFile(this.topicDir(id)) : undefined
+    const dir = await this.topicVersionDir(id, version)
+    return dir === undefined ? undefined : readTextTopicFile(dir)
   }
 
   async subscribe(id: string, session: string): Promise<Discussion> {

@@ -61,4 +61,10 @@ describe('定论前的结论段校验（D-95）', () => {
     expect(() => assertCanSettle(ok, markdownConclusion(ok))).not.toThrow()
     expect(() => assertCanSettle({ ...none, status: 'settled' }, undefined)).not.toThrow()
   })
+
+  it('text 主题豁免：主题是文件原文、没有结论段也能定论（定论那条回复就是结论）', () => {
+    const text = disc({ body: '【文本主题】文本文件主题 · 3 行\n\n## 讨论记录\n', topicFormat: 'text' })
+    expect(markdownConclusion(text)).toBeUndefined()
+    expect(() => assertCanSettle(text, undefined)).not.toThrow()
+  })
 })
