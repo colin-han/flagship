@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, panelTabKey, PANEL_TABS, parseCollapsed, parsePanelTab, pendingAheadText, phaseGroupsKey, saveCollapsedFor, savePanelTabFor, savePhaseGroupsFor, splitTasks, type KvStorage } from '../../src/renderer/rightPanelLogic'
+import { collapsedKey, DEFAULT_COLLAPSED, DONE_PAGE_SIZE, LEGACY_COLLAPSED_KEY, LEGACY_PHASE_GROUPS_KEY, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, panelTabKey, panelTabShortcut, PANEL_TAB_SHORTCUTS, PANEL_TABS, parseCollapsed, parsePanelTab, pendingAheadText, phaseGroupsKey, resolvePanelTabShortcut, saveCollapsedFor, savePanelTabFor, savePhaseGroupsFor, splitTasks, type KvStorage } from '../../src/renderer/rightPanelLogic'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
 const task = (id: string, status: Task['status'], updatedAt = '2026-02-01T11:59:00Z', priority: Task['priority'] = 'P1'): Task => ({
@@ -213,5 +213,37 @@ describe('右栏页签（TK-31）', () => {
     // 旧的折叠状态存储里可能有 git 键：解析仍要容忍（collapsed.git 不再有段头，但解析不报错）
     const legacy = mem({ [collapsedKey('a')]: JSON.stringify({ ...DEFAULT_COLLAPSED, git: false }) })
     expect(loadCollapsedFor(legacy, 'a').git).toBe(false)
+  })
+})
+
+describe('页签快捷键（TK-512）', () => {
+  const key = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods })
+
+  it('mac：⇧⌘B 看板 / ⇧⌘G Git / ⇧⌘F 文件；其他键、少 ⇧、多 ⌥ / ⌃ 都不算', () => {
+    expect(panelTabShortcut(key('KeyB', { metaKey: true, shiftKey: true }), true)).toBe('board')
+    expect(panelTabShortcut(key('KeyG', { metaKey: true, shiftKey: true }), true)).toBe('git')
+    expect(panelTabShortcut(key('KeyF', { metaKey: true, shiftKey: true }), true)).toBe('files')
+    expect(panelTabShortcut(key('KeyF', { metaKey: true }), true)).toBeNull() // ⌘F 是时间线搜索
+    expect(panelTabShortcut(key('KeyK', { metaKey: true, shiftKey: true }), true)).toBeNull()
+    expect(panelTabShortcut(key('KeyG', { metaKey: true, shiftKey: true, altKey: true }), true)).toBeNull()
+    expect(panelTabShortcut(key('KeyG', { metaKey: true, shiftKey: true, ctrlKey: true }), true)).toBeNull()
+    expect(panelTabShortcut(key('KeyG', { ctrlKey: true, shiftKey: true }), true)).toBeNull()
+  })
+
+  it('非 mac：Ctrl+Shift+B / G / F', () => {
+    expect(panelTabShortcut(key('KeyG', { ctrlKey: true, shiftKey: true }), false)).toBe('git')
+    expect(panelTabShortcut(key('KeyG', { metaKey: true, shiftKey: true }), false)).toBeNull()
+  })
+
+  it('三个快捷键各不相同，且与页签一一对应', () => {
+    expect(new Set(PANEL_TABS.map((t) => PANEL_TAB_SHORTCUTS[t.key].code)).size).toBe(PANEL_TABS.length)
+    expect(new Set(PANEL_TABS.map((t) => PANEL_TAB_SHORTCUTS[t.key].id)).size).toBe(PANEL_TABS.length)
+  })
+
+  it('resolvePanelTabShortcut：展开且就在该页签 → 收起；右栏收起 / 在别的页签 → 展开并切换', () => {
+    expect(resolvePanelTabShortcut({ rightCollapsed: false, current: 'git' }, 'git')).toEqual({ rightCollapsed: true, tab: 'git' })
+    expect(resolvePanelTabShortcut({ rightCollapsed: true, current: 'git' }, 'git')).toEqual({ rightCollapsed: false, tab: 'git' })
+    expect(resolvePanelTabShortcut({ rightCollapsed: true, current: 'board' }, 'git')).toEqual({ rightCollapsed: false, tab: 'git' })
+    expect(resolvePanelTabShortcut({ rightCollapsed: false, current: 'board' }, 'files')).toEqual({ rightCollapsed: false, tab: 'files' })
   })
 })

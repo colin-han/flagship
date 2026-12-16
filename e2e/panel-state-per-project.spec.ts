@@ -63,7 +63,7 @@ test('右栏页签（TK-31）：看板 / Git / 文件；Git 内容只在 Git 页
 
   // 三个页签可见（顺序：看板、Git、文件），默认「看板」
   const tabs = c.locator('.right-panel-tabs .right-panel-tab')
-  await expect(tabs).toHaveText(['看板', 'Git', '文件'])
+  await expect(tabs).toHaveText([/^看板/, /^Git/, /^文件/]) // 页签里还有隐藏的快捷键提示（TK-512），文字只比开头
   await expect(c.getByTestId('panel-tab-board')).toHaveAttribute('aria-selected', 'true')
   await expect(c.getByTestId('right-page-board')).toBeVisible()
   // Git 内容只挂在 Git 页里，看板页看不到
