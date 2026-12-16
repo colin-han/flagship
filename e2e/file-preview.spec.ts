@@ -110,7 +110,7 @@ test('md 文件预览下输入：新建绑定该文件的讨论并切过去；�
   await window.screenshot({ path: screenshotPath('488-file-preview-bound') })
 })
 
-test('文本文件预览下输入：和 md 一样新建绑定该文件的讨论并切过去（D-7）；详情里是自动摘要与绑定路径', async () => {
+test('文本文件预览下输入：和 md 一样新建绑定该文件的讨论并切过去（D-7）；详情里主题是只读代码视图（TK-37）', async () => {
   const { window } = app
   await drawer().getByTestId('drawer-nav-back').click()
   await drawer().getByTestId('task-body').locator('a[data-ref="file:src/code.ts:12"]').click()
@@ -120,8 +120,9 @@ test('文本文件预览下输入：和 md 一样新建绑定该文件的讨论�
   await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/, { timeout: 20_000 })
   await expect(drawer().getByTestId('discussion-meta-bar')).toBeVisible()
   await expect(drawer().getByTestId('repo-path')).toHaveText('📄 src/code.ts')
-  // 过渡期的界面：主题位置显示自动摘要（代码视图由后续任务做），不白屏、不报错
-  await expect(drawer()).toContainText('【文本主题】文本文件主题 · 30 行')
+  // 主题位置是只读代码视图（TK-37）：标题写绑定路径与行数，正文是带行号的原文
+  await expect(drawer().getByTestId('text-topic-box')).toContainText('src/code.ts')
+  await expect(drawer().getByTestId('text-topic-code')).toBeVisible()
   await expect(drawer().getByTestId('repo-error')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('488-text-file-bound-discussion') })
 })
@@ -156,4 +157,73 @@ test('主入口时间线：agent 消息里的文件引用可点击；文件已�
   await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/)
   await expect(drawer().getByTestId('file-path')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('489-bound-file-opens-discussion') })
+})
+
+test('含不可见字符的文件：只显示原因与信息，没有输入框（TK-37）', async () => {
+  const { window } = app
+  writeFileSync(join(app.env.repoPath, 'src', 'blob.ts'), 'const ok = 1\x00binary\n')
+  await window.reload()
+  await expect(window.locator('.composer textarea')).toBeVisible({ timeout: 30_000 })
+  await window.getByTestId('panel-tab-files').click()
+  await expect(window.getByTestId('file-tree')).toBeVisible({ timeout: 30_000 })
+  await window.locator('[data-path="src/blob.ts"]').click()
+  await expect(window.getByTestId('file-info-only')).toContainText('不可见字符')
+  await expect(window.getByTestId('file-reply-input')).toHaveCount(0)
+  // 绑定条不会出现「发起讨论」相关输入；meta 区仍显示文件名与大小
+  await expect(window.getByTestId('file-path')).toHaveText('src/blob.ts')
+  await window.screenshot({ path: screenshotPath('488-binary-no-preview') })
+})
+
+test('超过上限的文件只显示信息、没有输入框：文本 1MB、图片 10MB（TK-37）', async () => {
+  const { window } = app
+  writeFileSync(join(app.env.repoPath, 'big.txt'), `x${'x'.repeat(1024 * 1024)}`)
+  writeFileSync(join(app.env.repoPath, 'docs', 'huge.png'), Buffer.alloc(10 * 1024 * 1024 + 16, 7))
+  await window.reload()
+  await expect(window.locator('.composer textarea')).toBeVisible({ timeout: 30_000 })
+  await window.getByTestId('panel-tab-files').click()
+  await expect(window.getByTestId('file-tree')).toBeVisible({ timeout: 30_000 })
+  await window.locator('[data-path="big.txt"]').click()
+  await expect(window.getByTestId('file-info-only')).toContainText('超过文本预览上限')
+  await expect(window.getByTestId('file-reply-input')).toHaveCount(0)
+  await window.locator('[data-path="docs/huge.png"]').click()
+  await expect(window.getByTestId('file-info-only')).toContainText('超过图片预览上限')
+  await expect(window.getByTestId('file-reply-input')).toHaveCount(0)
+})
+
+test('源码文件预览输入新建绑定讨论：详情切过去，主题区是只读代码视图；@ 补全列出源码文件并区分类型（TK-37）', async () => {
+  const { window } = app
+  // 未绑定过讨论的源码文件（src/code.ts 已被上面的用例绑定，点击会直接进讨论）；须提交到主工作分支，绑定后主题才直接显示文件内容
+  writeFileSync(join(app.env.repoPath, 'src', 'more.ts'), 'export const flag = true\n')
+  execFileSync('git', ['add', 'src/more.ts'], { cwd: app.env.repoPath, stdio: 'ignore' })
+  execFileSync('git', ['commit', '-m', 'add more.ts'], { cwd: app.env.repoPath, stdio: 'ignore' })
+  await window.reload()
+  await expect(window.locator('.composer textarea')).toBeVisible({ timeout: 30_000 })
+  await window.getByTestId('panel-tab-files').click()
+  await expect(window.getByTestId('file-tree')).toBeVisible({ timeout: 30_000 })
+  await expect(window.getByTestId('file-tree-error')).toHaveCount(0)
+  await window.locator('[data-path="src/more.ts"]').click()
+  await expect(window.getByTestId('file-code')).toBeVisible()
+  await expect(window.getByTestId('file-reply-input')).toBeVisible()
+  await window.getByTestId('file-reply-input').fill('看一下这个文件的结构')
+  await window.getByTestId('file-reply-send').click()
+  // 详情切到新建的讨论；topicFormat=text 的主题槽位是只读代码视图（不再是过渡期的自动摘要）
+  await expect(window.getByTestId('discussion-meta-bar')).toBeVisible({ timeout: 30_000 })
+  await expect(window.getByTestId('text-topic-box')).toBeVisible()
+  await expect(window.getByTestId('text-topic-box')).toContainText('src/more.ts')
+  await expect(window.getByTestId('text-topic-code')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('488-text-topic-code-view') })
+
+  // 主入口 @ 补全：源码文件列出并带「文本」类型标签；「新建文件」项对非 md / html 路径
+  await window.keyboard.press('Escape') // 关掉详情抽屉，别挡住主入口输入框
+  await expect(window.getByTestId('detail-drawer')).toHaveCount(0)
+  const input = window.locator('.composer textarea')
+  await input.click()
+  await input.pressSequentially('@src/')
+  const picker = window.locator('.mention-picker')
+  await expect(picker).toBeVisible()
+  const item = picker.locator('.mention-item', { hasText: 'src/code.ts' })
+  await expect(item).toContainText('文本')
+  await input.pressSequentially('new.ts')
+  await expect(picker).toContainText('新建文件 src/new.ts')
+  await input.fill('')
 })
