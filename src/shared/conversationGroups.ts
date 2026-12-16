@@ -1,10 +1,12 @@
 import type { FlagshipEvent } from './types'
 
-/** 主入口显示方式（D-99，全局设置）：timeline = 按时间线（默认，现状）；grouped = 对话分组（T2）。 */
+/**
+ * 主入口显示方式（D-99，全局设置）：grouped = 对话分组（T2，默认，12-16 起）；timeline = 按时间线（用户显式选过的保持不变）。
+ */
 export type MainEntryView = 'timeline' | 'grouped'
-export const MAIN_ENTRY_VIEWS: readonly MainEntryView[] = ['timeline', 'grouped']
-export const DEFAULT_MAIN_ENTRY_VIEW: MainEntryView = 'timeline'
-export const MAIN_ENTRY_VIEW_LABEL: Record<MainEntryView, string> = { timeline: '时间线（默认）', grouped: '对话分组' }
+export const MAIN_ENTRY_VIEWS: readonly MainEntryView[] = ['grouped', 'timeline']
+export const DEFAULT_MAIN_ENTRY_VIEW: MainEntryView = 'grouped'
+export const MAIN_ENTRY_VIEW_LABEL: Record<MainEntryView, string> = { grouped: '对话分组（默认）', timeline: '时间线' }
 export const isMainEntryView = (v: unknown): v is MainEntryView => v === 'timeline' || v === 'grouped'
 
 /**

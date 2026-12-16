@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 主入口显示方式（D-99，TK-473）：时间线（默认）与对话分组；有新回应时整组移到底部。 */
+/** 主入口显示方式（D-99，TK-473 / TK-511）：对话分组（默认）与时间线；有新回应时整组移到底部。 */
 
 let app: AppInstance
 let projectDir = ''
@@ -38,34 +38,38 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-const setView = (view: 'grouped' | null): Promise<unknown> =>
+const setView = (view: 'grouped' | 'timeline' | null): Promise<unknown> =>
   app.window.evaluate((v) => (window as unknown as { flagship: { updateSettings(p: unknown): Promise<unknown> } }).flagship.updateSettings({ mainEntryView: v }), view)
 
 const texts = async (): Promise<string[]> =>
   (await app.window.locator('.event').allInnerTexts()).flatMap((t) => (/(问题[甲乙]|回应[甲乙]|主动汇报)/.exec(t) ? [/(问题[甲乙]|回应[甲乙]|主动汇报)/.exec(t)?.[1] ?? ''] : []))
 
-test('时间线（默认）按时间排；切到对话分组后回应紧跟输入，新回应使整组移到底部', async () => {
+test('对话分组（默认）：回应紧跟输入，新回应使整组移到底部；切到时间线后按时间排', async () => {
   const { window } = app
   await createProjectViaUi(window, { name: 'Eta', repoPath: app.env.repoPath })
   await expect(window.getByText('回应甲（第一条）')).toBeVisible({ timeout: 30_000 })
-  // 默认时间线：两个问题在前，回应在后
+  // 新数据目录没有 mainEntryView：默认对话分组，回应紧跟各自的输入
   const order = async (): Promise<string[]> => await texts()
-  expect(await order()).toEqual(['问题甲', '问题乙', '回应甲', '回应乙', '主动汇报'])
-  await window.screenshot({ path: screenshotPath('473-timeline-mode') })
-
-  // 切到对话分组（设置立即生效）
-  await setView('grouped')
-  await expect.poll(order).toEqual(['问题甲', '回应甲', '问题乙', '回应乙', '主动汇报'])
+  expect(await order()).toEqual(['问题甲', '回应甲', '问题乙', '回应乙', '主动汇报'])
   await expect(window.locator('.event.in-conversation')).toHaveCount(2)
-  await window.screenshot({ path: screenshotPath('474-grouped-mode') })
+  await window.screenshot({ path: screenshotPath('473-grouped-default') })
 
-  // 甲又有新回应：整组移到底部（在无关联的主动汇报之后），再切回时间线恢复原样
+  // 显式切到时间线（设置立即生效）：两个问题在前，回应在后
+  await setView('timeline')
+  await expect.poll(order).toEqual(['问题甲', '问题乙', '回应甲', '回应乙', '主动汇报'])
+  await window.screenshot({ path: screenshotPath('474-timeline-mode') })
+
+  // 切回默认（清空设置）：甲又有新回应时整组移到底部（在无关联的主动汇报之后）
+  await setView(null)
+  await expect.poll(order).toEqual(['问题甲', '回应甲', '问题乙', '回应乙', '主动汇报'])
   appendFileSync(join(projectDir, 'events.jsonl'), `${ev(900, 'eta-dev-architect', 'message_to_user', '回应甲（新）', { inputSeq: 1 })}\n`)
   await window.reload()
   await expect(window.getByText('回应甲（新）')).toBeVisible({ timeout: 30_000 })
   await expect.poll(order).toEqual(['问题乙', '回应乙', '主动汇报', '问题甲', '回应甲', '回应甲'])
   await window.screenshot({ path: screenshotPath('475-grouped-new-reply-moved-to-bottom') })
-  await setView(null)
+
+  // 时间线下原样按时间排
+  await setView('timeline')
   await expect.poll(order).toEqual(['问题甲', '问题乙', '回应甲', '回应乙', '主动汇报', '回应甲'])
 })
 
@@ -100,6 +104,6 @@ test('对话分组：追问某组里的回应，追问与它的回应并入该�
   await expect(window.locator('.event.follow-up [data-testid="reply-quote"]')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('484-grouped-followup-no-quote') })
   // 切回时间线：同一条追问恢复引用摘要
-  await setView(null)
+  await setView('timeline')
   await expect(window.locator('.event', { hasText: '追问乙：具体是哪天？' }).locator('[data-testid="reply-quote"]')).toHaveCount(1)
 })

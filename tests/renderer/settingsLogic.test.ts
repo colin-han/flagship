@@ -153,14 +153,14 @@ describe('会话中禁用的插件（TK-143）', () => {
 })
 
 describe('主入口显示方式（D-99）', () => {
-  it('默认时间线；改成对话分组写入补丁，改回写 null', () => {
+  it('默认对话分组；改成时间线写入补丁，改回对话分组写 null', () => {
     const v = view({})
-    expect(formOf(v)).toMatchObject({ mainEntryView: 'timeline' })
-    expect(buildPatch(v, { ...formOf(v), mainEntryView: 'grouped' }).patch).toEqual({ mainEntryView: 'grouped' })
-    const g = view({ mainEntryView: 'grouped' })
-    expect(formOf(g)).toMatchObject({ mainEntryView: 'grouped' })
-    expect(buildPatch(g, { ...formOf(g), mainEntryView: 'timeline' }).patch).toEqual({ mainEntryView: null })
-    expect(buildPatch(g, formOf(g)).patch).toEqual({})
+    expect(formOf(v)).toMatchObject({ mainEntryView: 'grouped' })
+    expect(buildPatch(v, { ...formOf(v), mainEntryView: 'timeline' }).patch).toEqual({ mainEntryView: 'timeline' })
+    const t = view({ mainEntryView: 'timeline' })
+    expect(formOf(t)).toMatchObject({ mainEntryView: 'timeline' })
+    expect(buildPatch(t, { ...formOf(t), mainEntryView: 'grouped' }).patch).toEqual({ mainEntryView: null })
+    expect(buildPatch(t, formOf(t)).patch).toEqual({})
   })
 })
 
