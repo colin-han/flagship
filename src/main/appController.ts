@@ -979,6 +979,7 @@ export class AppController {
   discussionBind(...a: Parameters<SessionIoService['discussionBind']>): ReturnType<SessionIoService['discussionBind']> { return this.sessionIo.discussionBind(...a) }
   discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }
   discussionRepoVersion(...a: Parameters<SessionIoService['discussionRepoVersion']>): ReturnType<SessionIoService['discussionRepoVersion']> { return this.sessionIo.discussionRepoVersion(...a) }
+  discussionTextTopic(...a: Parameters<SessionIoService['discussionTextTopic']>): ReturnType<SessionIoService['discussionTextTopic']> { return this.sessionIo.discussionTextTopic(...a) }
   repoFileSearch(...a: Parameters<SessionIoService['repoFileSearch']>): ReturnType<SessionIoService['repoFileSearch']> { return this.sessionIo.repoFileSearch(...a) }
   fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
   filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }

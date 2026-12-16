@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { artifactUrl, encodeDocId, resolveArtifactUrl, serveArtifact } from '../../../src/main/artifacts/protocol'
 import { BoardStore } from '../../../src/main/store/boardStore'
+import { parseDiscussionBody, splitDiscussionBody } from '@flagship/board-core'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { loadTopicFiles, normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_MAX_FILES, topicSummary } from '../../../src/main/store/discussionTopic'
 
@@ -158,6 +159,107 @@ describe('html 主题读写与版本（D-73）', () => {
     const d = await board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: 'index.html', content: html('结论', '最终') }] }, '写最终结论')
     expect(d.status).toBe('settled')
     expect((await board.listDiscussions()).map((x) => x.id)).toEqual(['D-1'])
+  })
+})
+
+describe('text 主题读写与版本（D-7 / TK-36）', () => {
+  const textOf = async (dir: string): Promise<string> => readFile(join(dir, 'index.txt'), 'utf8')
+  const current = (): Promise<string | undefined> => board.textTopic('D-1')
+
+  it('md → text：原文一字不改地存进 topic/index.txt，正文主题位置是自动摘要，frontmatter 记 topicFormat: text，追加留言', async () => {
+    await mkD()
+    // 首尾空白、CRLF、没有末尾换行、单独一行的「讨论记录」标题、未闭合的代码块——md 主题放不下的内容
+    const raw = '\n\n  ## 讨论记录\n```ts\nconst a = 1\r\n`\r\n\t'
+    const d = await board.updateTopic('D-1', 'architect', { format: 'text', content: raw }, '绑定文本文件')
+    expect(d.topicFormat).toBe('text')
+    expect(d.questionVersion).toBe(2)
+    expect(await textOf(board.topicDir('D-1'))).toBe(raw)
+    expect(await current()).toBe(raw)
+    expect(d.body.startsWith('【文本主题】文本文件主题 · 7 行\n\n## 讨论记录')).toBe(true)
+    expect(d.body).toContain('· architect\n\n已更新主题（v2）：绑定文本文件')
+    // 讨论正文仍然能正常切成主题与讨论记录（原文里的「## 讨论记录」没有进正文）
+    expect(parseDiscussionBody(d.body)?.question).toBe('【文本主题】文本文件主题 · 7 行')
+    expect(parseDiscussionBody(d.body)?.entries).toHaveLength(1)
+    expect(splitDiscussionBody(d.body)?.log.startsWith('## 讨论记录')).toBe(true)
+    const rawDoc = await readFile(join(dir, 'discussions', (await readdir(join(dir, 'discussions'))).find((n) => n.endsWith('.md')) as string), 'utf8')
+    expect(rawDoc).toContain('topicFormat: text')
+    const h = await board.questionHistory('D-1')
+    expect(h).toEqual([{ version: 1, editedAt: expect.any(String), editedBy: 'architect', reason: '绑定文本文件', question: '原主题' }])
+    const got = await board.getDiscussion('D-1')
+    expect((await board.listDiscussions()).map((x) => x.id)).toEqual(['D-1']) // topic 目录不会被当成别的讨论
+    expect(got.topicFormat).toBe('text')
+  })
+
+  it('text → text：旧原文的整个 topic 目录存进历史版本；textTopic 能读当前版本与指定历史版本；questionHistory 标出 text', async () => {
+    await mkD()
+    await board.updateTopic('D-1', 'w', { format: 'text', content: '第一版\n' }, 'v2')
+    await board.updateTopic('D-1', 'w', { format: 'text', content: '第二版' }, 'v3')
+    expect(await current()).toBe('第二版')
+    expect(await board.textTopic('D-1', 3)).toBe('第二版')
+    const v2 = await board.topicVersionDir('D-1', 2)
+    expect(v2).toBeDefined()
+    expect(await textOf(v2 as string)).toBe('第一版\n')
+    expect(await board.textTopic('D-1', 2)).toBe('第一版\n')
+    expect(await board.textTopic('D-1', 1)).toBeUndefined() // v1 是 md
+    expect(await board.textTopic('D-1', 9)).toBeUndefined()
+    const h = await board.questionHistory('D-1')
+    expect(h.map((v) => [v.version, v.format ?? 'md'])).toEqual([
+      [1, 'md'],
+      [2, 'text']
+    ])
+    expect(h[1]?.question).toBe('【文本主题】文本文件主题 · 1 行')
+    // 当前主题：目录与原文
+    expect(await board.currentTopic('D-1')).toEqual({ format: 'text', dir: board.topicDir('D-1'), content: '第二版' })
+    // 不是 html：预览信息（当前版本与历史版本）都不给
+    expect(await board.topicInfo('D-1')).toBeUndefined()
+    expect(await board.topicInfo('D-1', 2)).toBeUndefined()
+  })
+
+  it('空内容可以（空文件）；md / text / html 三种格式可以互相切换，切走时 topic 目录按格式处理', async () => {
+    await mkD()
+    const e = await board.updateTopic('D-1', 'w', { format: 'text', content: '' }, '空文件')
+    expect(e.body.startsWith('【文本主题】文本文件主题 · 0 行（空文件）')).toBe(true)
+    expect(await current()).toBe('')
+    await board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: 'index.html', content: html('t', 'x') }] }, '转 html')
+    expect((await board.getDiscussion('D-1')).topicFormat).toBe('html')
+    expect(await exists(join(board.topicDir('D-1'), 'index.txt'))).toBe(false)
+    await board.updateTopic('D-1', 'w', { format: 'text', content: '又回 text' }, '转回 text')
+    expect(await exists(join(board.topicDir('D-1'), 'index.html'))).toBe(false)
+    expect(await current()).toBe('又回 text')
+    const d = await board.updateTopic('D-1', 'w', { format: 'md', content: '最后是 md' }, '转 md')
+    expect(d.topicFormat).toBeUndefined()
+    expect(await exists(board.topicDir('D-1'))).toBe(false)
+    expect(await current()).toBeUndefined()
+    // 被替换的 text 版本（v4）在历史里读得到
+    expect(await board.textTopic('D-1', 4)).toBe('又回 text')
+    expect((await board.questionHistory('D-1')).map((v) => v.format ?? 'md')).toEqual(['md', 'text', 'html', 'text'])
+  })
+
+  it('校验失败时讨论一字不改：超过 1MB、含不可见字符、落单的代理项、与当前内容相同', async () => {
+    await mkD()
+    await board.updateTopic('D-1', 'w', { format: 'text', content: '原文' }, 'v2')
+    const before = (await board.getDiscussion('D-1')).body
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'a'.repeat(1024 * 1024 + 1) }, '太大')).rejects.toThrow('超过上限 1 MB')
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'a\0b' }, '有 NUL')).rejects.toThrow('不可见字符')
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'a\u001fb' }, '有控制字符')).rejects.toThrow('不可见字符')
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'a\ud800b' }, '代理项')).rejects.toThrow('无法按 UTF-8 保存')
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: '原文' }, '没改')).rejects.toThrow('没有修改')
+    await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'x' }, '  ')).rejects.toThrow('reason')
+    const now = await board.getDiscussion('D-1')
+    expect(now.body).toBe(before)
+    expect(now.questionVersion).toBe(2)
+    expect(await current()).toBe('原文')
+    expect(await board.questionHistory('D-1')).toHaveLength(1)
+  })
+
+  it('上限刚好 1MB 的文本可以保存；BOM 与中文原样保留', async () => {
+    await mkD()
+    const bom = '\ufeff# 标题\n中文 😀'
+    await board.updateTopic('D-1', 'w', { format: 'text', content: bom }, '带 BOM')
+    expect(await current()).toBe(bom)
+    const limit = 'a'.repeat(1024 * 1024)
+    await board.updateTopic('D-1', 'w', { format: 'text', content: limit }, '刚好 1MB')
+    expect((await current())?.length).toBe(1024 * 1024)
   })
 })
 

@@ -1,6 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative } from 'node:path'
-import { FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, normalizeFileRef, previewKindByExt, type FilePreview, type RepoTreeResult } from '../../shared/fileRefs'
+import { FILE_PREVIEW_IMAGE_MAX_BYTES, FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, invisibleCharsReason, normalizeFileRef, previewKindByExt, stripBom, type FilePreview, type RepoTreeResult } from '../../shared/fileRefs'
 import type { GitRunner } from '../update/selfUpdate'
 
 /**
@@ -21,9 +21,12 @@ export interface ResolvedFile {
   size: number
 }
 
-/** 解析相对路径到集成目录内的真实文件；不合法 / 越界 / 不存在 / 不是普通文件返回 null。 */
+/**
+ * 解析相对路径到集成目录内的真实文件；不合法 / 越界 / 不存在 / 不是普通文件返回 null。
+ * 调用方给的是一个明确的路径（文件树、预览、@ 文件），所以没有扩展名的文件也算（D-7），不限于 markdown 里识别文件引用用的常见文件名。
+ */
 export async function resolveProjectFile(root: string, rawPath: string): Promise<ResolvedFile | null> {
-  const norm = normalizeFileRef(rawPath)
+  const norm = normalizeFileRef(rawPath, undefined, { anyName: true })
   if (!norm) return null
   const [realRoot, real] = await Promise.all([realpath(root).catch(() => undefined), realpath(join(root, ...norm.path.split('/'))).catch(() => undefined)])
   if (realRoot === undefined || real === undefined || !isInside(realRoot, real)) return null
@@ -40,10 +43,10 @@ export async function checkProjectFiles(root: string, paths: readonly string[]):
   return out
 }
 
-const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon' }
+const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', bmp: 'image/bmp', avif: 'image/avif' }
 
-/** 前 8KB 里有 NUL 字节就当二进制。 */
-const looksBinary = (buf: Buffer): boolean => buf.subarray(0, 8000).includes(0)
+/** 文件大小的人话写法：1MB 起用 MB（最多一位小数），更小的用 KB。 */
+const sizeText = (bytes: number): string => (bytes >= 1024 * 1024 ? `${Number((bytes / 1024 / 1024).toFixed(1))} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
 export interface PreviewDeps {
   /** 文件最后一次提交（没有记录返回 undefined） */
@@ -52,27 +55,35 @@ export interface PreviewDeps {
   htmlUrl?(path: string): string
 }
 
-/** 文件预览（只读）：md / 文本给全文，html 给预览地址，图片给 data URL，二进制与超过 1MB 的文件只给基本信息。 */
+/**
+ * 文件预览（只读，本机看板 D-7）：md / 文本给全文（开头的 BOM 去掉），html 给预览地址，图片给 data URL（上限 10MB）；
+ * 其余文件上限 1MB；含不可见字符（NUL、制表 / 换行 / 回车 / 换页以外的控制字符、非法 UTF-8，整个文件都查）的文件
+ * 与超过上限的文件只给基本信息和原因（`reason`）——这两种结果下不能发起讨论。
+ */
 export async function previewProjectFile(root: string, rawPath: string, deps: PreviewDeps): Promise<FilePreview | null> {
   const f = await resolveProjectFile(root, rawPath)
   if (!f) return null
   const base: FilePreview = { path: f.path, size: f.size, kind: previewKindByExt(f.path) }
   const lastCommit = await deps.lastCommit(f.path).catch(() => undefined)
   if (lastCommit) base.lastCommit = lastCommit
-  if (f.size > FILE_PREVIEW_MAX_BYTES) return { ...base, kind: 'toolarge' }
+  const image = base.kind === 'image'
+  const limit = image ? FILE_PREVIEW_IMAGE_MAX_BYTES : FILE_PREVIEW_MAX_BYTES
+  if (f.size > limit) return { ...base, kind: 'toolarge', reason: `${image ? '图片' : '文件'} ${sizeText(f.size)}，超过${image ? '图片' : '文本'}预览上限 ${sizeText(limit)}` }
   const handle = await open(f.real, 'r').catch(() => undefined)
   if (!handle) return null
   try {
     const buf = Buffer.alloc(f.size)
     const { bytesRead } = await handle.read(buf, 0, f.size, 0)
     const data = buf.subarray(0, bytesRead)
-    if (base.kind === 'image') {
+    if (image) {
       const ext = f.path.slice(f.path.lastIndexOf('.') + 1).toLowerCase()
       return { ...base, imageUrl: `data:${IMAGE_MIME[ext] ?? 'application/octet-stream'};base64,${data.toString('base64')}` }
     }
-    if (looksBinary(data)) return { ...base, kind: 'binary' }
-    if (base.kind === 'html') return { ...base, ...(deps.htmlUrl ? { htmlUrl: deps.htmlUrl(f.path) } : {}), text: data.toString('utf8') }
-    return { ...base, text: data.toString('utf8') }
+    const problem = invisibleCharsReason(data)
+    if (problem) return { ...base, kind: 'binary', reason: `文件含不可见字符（${problem}），不提供预览` }
+    const text = stripBom(data.toString('utf8'))
+    if (base.kind === 'html') return { ...base, ...(deps.htmlUrl ? { htmlUrl: deps.htmlUrl(f.path) } : {}), text }
+    return { ...base, text }
   } finally {
     await handle.close()
   }

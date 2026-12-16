@@ -62,8 +62,9 @@ export const markdownConclusion = (d: Pick<Discussion, 'body'>): string | undefi
 /**
  * 定论（settled，D-95）前主题末尾必须有非空的结论段；已经是 settled 的再次定论不检查。
  * conclusion 是主题里的结论段（md 用 markdownConclusion，html 由宿主读主文件取）。
+ * text 主题（本机看板 D-7 / TK-36）豁免：主题是文件原文，不能往里加结论段——定论那条回复就是结论。
  */
-export function assertCanSettle(d: Pick<Discussion, 'id' | 'status'>, conclusion: string | undefined): void {
-  if (d.status === 'settled' || conclusion !== undefined) return
+export function assertCanSettle(d: Pick<Discussion, 'id' | 'status' | 'topicFormat'>, conclusion: string | undefined): void {
+  if (d.status === 'settled' || conclusion !== undefined || d.topicFormat === 'text') return
   throw new Error(`${d.id} 的主题里没有「结论」段，不能定论：先用 discussion_update_topic 在主题末尾写一段非空的 \`${CONCLUSION_HEADING}\`（html 主题写 <h2>结论</h2>），写明最终决定，再 discussion_reply(status="settled")`)
 }

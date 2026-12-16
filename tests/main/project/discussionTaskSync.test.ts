@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import { DiscussionTaskSync, discussionConclusion } from '../../../src/main/project/discussionTaskSync'
+import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../../../src/main/project/discussionTaskSync'
 import type { Task, TaskStatus } from '../../../src/shared/types'
 
 let dir: string
@@ -24,8 +24,9 @@ beforeEach(async () => {
     enqueue: (n, key, text) => void calls.push(`send ${n} ${key.split(':').slice(0, 4).join(':')} ${text}`),
     log: () => undefined
   })
-  board.afterSettle = async (d) => {
-    await sync.onSettled(d, await discussionConclusion(board, d))
+  // 与 contextFactory 相同：text 主题（D-7）没有结论段，定论那条回复就是结论
+  board.afterSettle = async (d, _actor, reply) => {
+    await sync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
   }
 })
 afterEach(async () => {
@@ -113,5 +114,24 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     const d2 = await board.createDiscussion({ title: 'html', body: '摘要', needsUser: false, createdBy: 'p-architect' })
     await board.updateTopic(d2.id, 'p-architect', { format: 'html', files: [{ path: 'index.html', content: '<h1>标题</h1><p>正文</p><h2>结论</h2><ul><li>做 A</li><li>不做 B</li></ul>' }] }, '改 html')
     expect(await discussionConclusion(board, await board.getDiscussion(d2.id))).toBe('- 做 A\n- 不做 B')
+  })
+
+  it('text 主题（D-7）定论：不要求结论段，定论那条回复作为结论记进关联任务；只改状态定论时记一条提示', async () => {
+    const d = await board.createDiscussion({ title: '代码', body: '', needsUser: false, createdBy: 'p-architect' })
+    await board.updateTopic(d.id, 'p-architect', { format: 'text', content: 'export const a = 1\n' }, '改成 text')
+    expect(await discussionConclusion(board, await board.getDiscussion(d.id))).toBeUndefined()
+    expect(textConclusion(await board.getDiscussion(d.id), '  保留 a 的导出\n去掉 b  ')).toBe('定论回复：保留 a 的导出\n去掉 b')
+    const t = await taskIn('todo')
+    await board.replyDiscussion(d.id, 'p-architect', '保留 a 的导出\n去掉 b', 'settled')
+    expect((await board.getDiscussion(d.id)).status).toBe('settled')
+    expect(await lastNote(t.id)).toContain('D-1 已定论，结论：')
+    expect(await lastNote(t.id)).toContain('定论回复：保留 a 的导出')
+    expect(await lastNote(t.id)).toContain('> 去掉 b')
+    // 只改状态定论（没有回复）
+    const d2 = await board.createDiscussion({ title: '代码 2', body: '', needsUser: false, createdBy: 'p-architect' })
+    await board.updateTopic(d2.id, 'p-architect', { format: 'text', content: 'x' }, '改成 text')
+    const t2 = await board.createTask({ title: '关联 2', body: 'b', priority: 'P1', createdBy: 'p-architect', discussions: [d2.id] })
+    await board.setDiscussionStatus(d2.id, 'user', 'settled')
+    expect(await lastNote(t2.id)).toContain('已定论（文本主题不带「结论」段，详见讨论记录）')
   })
 })

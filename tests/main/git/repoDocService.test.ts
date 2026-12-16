@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { MIGRATION_COMMIT_MESSAGE, migrateArtifacts } from '../../../src/main/discussionRepo/artifactMigration'
@@ -7,7 +7,7 @@ import { RepoDocService } from '../../../src/main/discussionRepo/repoDocService'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { parseDiscussionBody } from '@flagship/board-core'
-import { repoBindingState } from '../../../src/shared/discussionRepo'
+import { repoBindingState, repoDocTitle } from '../../../src/shared/discussionRepo'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
 
@@ -233,7 +233,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       await expect(t.svc.bind(b, './docs/a.md', ARCH)).rejects.toThrow(`已绑定讨论 ${a}`)
       await expect(t.svc.bind(b, 'docs/A.md', ARCH)).rejects.toThrow(`已绑定讨论 ${a}`)
       await expect(t.svc.bind(b, '../x.md', ARCH)).rejects.toThrow('..')
-      await expect(t.svc.bind(b, 'docs/a.txt', ARCH)).rejects.toThrow('只能绑定')
+      await expect(t.svc.bind(b, 'docs/a.png', ARCH)).rejects.toThrow('图片不能绑定讨论')
       await expect(t.svc.bind(a, 'docs/a.md', ARCH)).rejects.toThrow('已经绑定')
       // 指向仓库外的符号链接
       await symlink(t.root, join(t.repo, 'out'))
@@ -446,7 +446,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
     '@ 文件：已绑定 → 返回原讨论；未绑定 → 新建并绑定（标题取文档标题，用户的话是第一条评论，订阅 architect）；文件不存在 → 空主题草稿',
     async () => {
       const t = await setup()
-      await t.commit({ 'docs/plan.md': '# 发布计划\n正文', 'docs/other.html': '<title>页面</title>', 'src/x.ts': 'x' })
+      await t.commit({ 'docs/plan.md': '# 发布计划\n正文', 'docs/other.html': '<title>页面</title>', 'img/logo.png': 'x', 'docs/plan.discussion.json': '{}' })
       const r1 = await t.svc.openForFile('docs/plan.md', '风险一节再展开一些', ARCH)
       expect(r1).toMatchObject({ created: true, fileExists: true })
       const d1 = r1.discussion
@@ -462,7 +462,9 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(r3).toMatchObject({ created: true, fileExists: false })
       expect(r3.discussion).toMatchObject({ title: 'new-doc', repoPath: 'docs/new-doc.md', repoDraft: true })
       expect(parseDiscussionBody(r3.discussion.body)?.question).toBe('')
-      await expect(t.svc.openForFile('src/x.ts', 'x', ARCH)).rejects.toThrow('只能绑定')
+      await expect(t.svc.openForFile('img/logo.png', 'x', ARCH)).rejects.toThrow('图片不能绑定讨论')
+      await expect(t.svc.openForFile('docs/plan.discussion.json', 'x', ARCH)).rejects.toThrow('不能绑定')
+      expect(await t.board.listDiscussions()).toHaveLength(2) // 被拒绝的两次没有留下讨论
       // 文件在集成目录里但还没提交：标题取文档标题，按草稿处理；定论不覆盖它；提交后放弃草稿即回到文件
       await t.put('docs/wip.md', '# 还没提交的文档\n正文')
       const r4 = await t.svc.openForFile('docs/wip.md', '看看这份', ARCH)
@@ -475,6 +477,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(await t.topicOf(r4.discussion.id)).toBe('# 还没提交的文档\n正文')
 
       // 文件索引与补全
+      // 索引：全部被跟踪、可以绑定的文件（图片与 .discussion.json 不在内）
       expect(await t.svc.files()).toEqual(['README.md', 'docs/other.html', 'docs/plan.md', 'docs/wip.md'])
       const s = await t.svc.searchFiles('plan')
       expect(s.files).toEqual([{ path: 'docs/plan.md', kind: 'md', discussion: { id: d1.id, status: 'discussing', title: '发布计划' } }])
@@ -487,6 +490,293 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       await t.commit({ 'docs/added.md': '# 新增' })
       await t.svc.sync()
       expect(await t.svc.files()).toContain('docs/added.md')
+    },
+    T
+  )
+})
+
+describe('文本文件绑定讨论（D-7 / TK-36）', () => {
+  /** 用字节写文件并提交（含不可见字符的文件不能用 put 的字符串参数区分） */
+  const commitBytes = async (t: Awaited<ReturnType<typeof setup>>, files: Record<string, Buffer>, message = 'edit'): Promise<string> => {
+    for (const [rel, data] of Object.entries(files)) {
+      await mkdir(dirname(join(t.repo, rel)), { recursive: true })
+      await writeFile(join(t.repo, rel), data)
+    }
+    t.git('add', '-A')
+    t.git('commit', '-q', '-m', message)
+    return t.git('rev-parse', '--short', 'HEAD').trim()
+  }
+  const textOf = (t: Awaited<ReturnType<typeof setup>>, id: string, version?: number): Promise<string | undefined> => t.board.textTopic(id, version)
+  const fileBytes = (t: Awaited<ReturnType<typeof setup>>, rel: string): Promise<Buffer> => readFile(join(t.repo, rel))
+
+  it(
+    '绑定已有的文本文件：主题是原文（一字不改）并跟随文件；改主题成草稿；定论原样写回并提交 chore(discussion)，不要求结论段',
+    async () => {
+      const t = await setup()
+      const settled: Array<{ id: string; reply: string }> = []
+      t.board.afterSettle = async (d, _actor, reply) => void settled.push({ id: d.id, reply })
+      // 首尾空白、CRLF、单独一行的「讨论记录」标题、未闭合代码块、没有末尾换行
+      const raw = Buffer.concat([Buffer.from('\nexport const a = 1\r\n## 讨论记录\n```ts\r\nconst b = 2\r\n'), Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('中文\t')])
+      await commitBytes(t, { 'src/main/index.ts': raw })
+      const id = await t.newDiscussion('index')
+      const r = await t.svc.bind(id, 'src/main/index.ts', ARCH)
+      expect(r.text).toContain('主题显示文件内容')
+      let d = await t.board.getDiscussion(id)
+      expect(d).toMatchObject({ topicFormat: 'text', repoPath: 'src/main/index.ts', topicSource: { kind: 'repo' } })
+      expect(d.repoDraft).toBeUndefined()
+      expect(await textOf(t, id)).toBe(raw.toString('utf8')) // 原样，连 BOM 都在
+      // 讨论正文的主题位置是自动摘要；原文里的「## 讨论记录」没有混进正文
+      expect(await t.topicOf(id)).toBe('【文本主题】文本文件主题 · 6 行')
+      expect(d.body).toContain('## 讨论记录')
+      expect(repoBindingState(d)).toEqual({ path: 'src/main/index.ts', draft: false, fileChanged: false, missing: false })
+      // 仓库版本：原文（与预览一致）
+      expect(await t.svc.repoVersion(id)).toEqual({ kind: 'text', content: raw.toString('utf8') })
+
+      // 文件被别的提交修改：主题跟着变，多一个带提交号的版本
+      const v1 = d.questionVersion ?? 1
+      const sha = await t.commit({ 'src/main/index.ts': 'export const a = 2\n' }, 'worker 改代码')
+      expect(await t.svc.sync()).toBe(1)
+      d = await t.board.getDiscussion(id)
+      expect(await textOf(t, id)).toBe('export const a = 2\n')
+      expect(d.questionVersion).toBe(v1 + 1)
+      expect(d.topicSource).toEqual({ kind: 'repo', commit: sha })
+      expect(await textOf(t, id, v1)).toBe(raw.toString('utf8')) // 旧版本读得到
+      expect((await t.board.questionHistory(id)).at(-1)).toMatchObject({ version: v1, format: 'text', question: '【文本主题】文本文件主题 · 6 行' })
+
+      // 改主题：只存本机（草稿），仓库没有新提交
+      const before = t.subjects()
+      const u = await t.svc.updateTopic(id, ARCH, { format: 'text', content: 'export const a = 2\nexport const b = 3' }, '加一个导出')
+      expect(u).toMatchObject({ draft: true, reopened: false })
+      expect(t.subjects()).toEqual(before)
+      expect(await fileBytes(t, 'src/main/index.ts')).toEqual(Buffer.from('export const a = 2\n'))
+      d = await t.board.getDiscussion(id)
+      expect(repoBindingState(d)).toMatchObject({ draft: true, fileChanged: false })
+      expect(d.topicSource).toEqual({ kind: 'draft' })
+      // 格式必须与文件一致
+      await expect(t.svc.updateTopic(id, ARCH, { format: 'md', content: '# 不是 text' }, '格式不对')).rejects.toThrow('必须用 text 格式')
+
+      // 定论：不要求结论段（结论就是定论那条回复）；原文原样写回（不追加换行），主工作分支恰好多一个 chore(discussion) 提交
+      d = await t.board.replyDiscussion(id, ARCH, '结论：保留 b 的导出', 'settled')
+      expect(d.status).toBe('settled')
+      expect(settled).toEqual([{ id, reply: '结论：保留 b 的导出' }])
+      expect(t.subjects()).toEqual([`chore(discussion): ${id} index`, ...before])
+      expect(t.git('show', '--name-only', '--format=', 'HEAD').trim()).toBe('src/main/index.ts')
+      expect(await fileBytes(t, 'src/main/index.ts')).toEqual(Buffer.from('export const a = 2\nexport const b = 3'))
+      expect(t.git('status', '--porcelain')).toBe('')
+      d = await t.board.getDiscussion(id)
+      expect(d.repoDraft).toBeUndefined()
+      expect(d.topicSource?.kind).toBe('committed')
+      // 入库后文件就是主题，不再多出版本
+      expect(await t.svc.sync()).toBe(0)
+    },
+    T
+  )
+
+  it(
+    '草稿期间文件被别的提交修改：定论失败、不覆盖；按原文比较合并后重新定论成功',
+    async () => {
+      const t = await setup()
+      await t.commit({ 'package.json': '{\n  "name": "demo"\n}\n' })
+      const id = await t.newDiscussion('package')
+      await t.svc.bind(id, 'package.json', ARCH)
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: '{\n  "name": "demo",\n  "private": true\n}\n' }, '设为私有')
+      const sha = await t.commit({ 'package.json': '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n' }, 'worker 升版本')
+      const subjects = t.subjects()
+      const err = await t.board.replyDiscussion(id, ARCH, '定论', 'settled').then(
+        () => undefined,
+        (e: unknown) => (e as Error).message
+      )
+      expect(err).toContain('定论失败')
+      expect(err).toContain(`提交 ${sha}`)
+      expect(await readFile(join(t.repo, 'package.json'), 'utf8')).toBe('{\n  "name": "demo",\n  "version": "1.0.0"\n}\n')
+      expect(t.subjects()).toEqual(subjects)
+      expect(repoBindingState(await t.board.getDiscussion(id))).toMatchObject({ draft: true, fileChanged: true })
+      // 把两边合到一起：产生新版本，比较基准改为文件当前版本
+      const v = (await t.board.getDiscussion(id)).questionVersion ?? 1
+      const merged = '{\n  "name": "demo",\n  "version": "1.0.0",\n  "private": true\n}\n'
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: merged }, '合并')
+      let d = await t.board.getDiscussion(id)
+      expect(d.questionVersion).toBe(v + 1)
+      expect(d.repoConflict).toBeUndefined()
+      // 定论前文件又被改了：再次冲突；这次草稿已经包含了文件里的修改——内容不变地再更新一次 = 确认合并，不产生新版本
+      await t.commit({ 'package.json': merged }, '别人提交了同样的内容')
+      await expect(t.board.replyDiscussion(id, ARCH, '定论', 'settled')).rejects.toThrow('定论失败')
+      d = await t.board.getDiscussion(id)
+      expect(d.repoConflict).toBeDefined()
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: merged }, '已包含仓库里的修改')
+      d = await t.board.getDiscussion(id)
+      expect(d.questionVersion).toBe(v + 1)
+      expect(d.repoConflict).toBeUndefined()
+      expect(repoBindingState(d)).toMatchObject({ draft: true, fileChanged: false })
+      // 再改一点后定论：写回的是最终的主题（与文件不同，产生提交）
+      const final = '{\n  "name": "demo",\n  "version": "1.0.0",\n  "private": true,\n  "license": "MIT"\n}\n'
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: final }, '补 license')
+      d = await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
+      expect(d.status).toBe('settled')
+      expect(await readFile(join(t.repo, 'package.json'), 'utf8')).toBe(final)
+      expect(t.subjects()[0]).toBe(`chore(discussion): ${id} package`)
+      // 没有冲突时，相同内容的更新仍然被拒绝
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: '{\n  "x": 1\n}\n' }, '再改')
+      await expect(t.svc.updateTopic(id, ARCH, { format: 'text', content: '{\n  "x": 1\n}\n' }, '重复')).rejects.toThrow('没有修改')
+    },
+    T
+  )
+
+  it(
+    '首次绑定的几种情况：文本主题与文件相同 → 直接跟随；不同 → 草稿；md 主题不能绑文本文件；空文件；新建文本文件',
+    async () => {
+      const t = await setup()
+      await commitBytes(t, { 'src/a.ts': Buffer.from('const a = 1\r\n'), 'src/b.ts': Buffer.from('const a = 1\r\n'), 'src/c.ts': Buffer.from('const a = 1\r\n'), 'empty.txt': Buffer.alloc(0) })
+      // 讨论已有 text 主题，内容与文件相同（CRLF、末尾换行都一样）：直接跟随，没有草稿
+      const same = await t.newDiscussion('same')
+      await t.board.updateTopic(same, ARCH, { format: 'text', content: 'const a = 1\r\n' }, '先写好')
+      const r1 = await t.svc.bind(same, 'src/a.ts', ARCH)
+      expect(r1.text).toContain('内容相同')
+      expect((await t.board.getDiscussion(same)).repoDraft).toBeUndefined()
+      // 只差一个末尾换行：不同 → 现有主题成为草稿
+      const diff = await t.newDiscussion('diff')
+      await t.board.updateTopic(diff, ARCH, { format: 'text', content: 'const a = 1' }, '先写好')
+      const r2 = await t.svc.bind(diff, 'src/b.ts', ARCH)
+      expect(r2.text).toContain('成为草稿')
+      expect(await textOf(t, diff)).toBe('const a = 1')
+      // 讨论已有 md 主题：不能绑文本文件，并说明怎么做
+      const md = await t.newDiscussion('md', '# md 主题')
+      await expect(t.svc.bind(md, 'src/c.ts', ARCH)).rejects.toThrow('主题是 md 格式，不能绑定 text 文件 src/c.ts')
+      await expect(t.svc.bind(md, 'src/c.ts', ARCH)).rejects.toThrow('format="text"')
+      expect((await t.board.getDiscussion(md)).repoPath).toBeUndefined()
+      // 空文件：主题是空的 text，摘要是 0 行
+      const empty = await t.newDiscussion('empty')
+      await t.svc.bind(empty, 'empty.txt', ARCH)
+      expect(await textOf(t, empty)).toBe('')
+      expect(await t.topicOf(empty)).toBe('【文本主题】文本文件主题 · 0 行（空文件）')
+
+      // 新建一个文本文件：先绑定不存在的路径（md 主题 → 草稿），再把主题改成 text 写好内容，定论时新建文件（不追加换行）
+      const created = await t.newDiscussion('config', '')
+      const r3 = await t.svc.bind(created, 'settings/b.ini', ARCH)
+      expect(r3.text).toContain('文件还不存在')
+      await t.svc.updateTopic(created, ARCH, { format: 'text', content: '[main]\nenabled = true' }, '起草')
+      expect(repoBindingState(await t.board.getDiscussion(created))).toMatchObject({ draft: true })
+      await t.board.replyDiscussion(created, ARCH, '定论', 'settled')
+      expect(await fileBytes(t, 'settings/b.ini')).toEqual(Buffer.from('[main]\nenabled = true'))
+      expect(t.subjects()[0]).toBe(`chore(discussion): ${created} config`)
+      // 新建的内容同样要过不可见字符检查
+      const bad = await t.newDiscussion('bad', '')
+      await t.svc.bind(bad, 'src/bad.ts', ARCH)
+      await expect(t.svc.updateTopic(bad, ARCH, { format: 'text', content: 'a\0b' }, '写入二进制')).rejects.toThrow('不可见字符')
+      // 已存在的文件，主题内容超过 1MB 同样被拒
+      await expect(t.svc.updateTopic(bad, ARCH, { format: 'text', content: 'a'.repeat(1024 * 1024 + 1) }, '太大')).rejects.toThrow('超过上限 1 MB')
+    },
+    T
+  )
+
+  it(
+    '含不可见字符 / 超过 1MB 的文本文件、图片路径：拒绝绑定；已绑定的文件后来含了不可见字符：不产生新版本并记下原因，改回后恢复',
+    async () => {
+      const t = await setup()
+      await commitBytes(t, {
+        'bin.ts': Buffer.from('export const a = 1\n\u0000'),
+        'ctl.md': Buffer.from('# 文档\n\u0001'),
+        'utf16.txt': Buffer.from([0xff, 0xfe, 0x4e, 0x2d]),
+        'big.ts': Buffer.from(`export const a = '${'x'.repeat(1024 * 1024)}'\n`),
+        'ok.ts': Buffer.from('export const a = 1\n'),
+        'img/logo.png': Buffer.from([137, 80, 78, 71, 0, 1]),
+        'big.png': Buffer.alloc(10 * 1024 * 1024 + 1, 1)
+      })
+      const id = await t.newDiscussion('x')
+      for (const [path, reason] of [
+        ['bin.ts', '文件含不可见字符（含 NUL 字符（二进制文件））'],
+        ['ctl.md', '文件含不可见字符（含控制字符（U+0001））'], // 文档含不可见字符同样不能绑定（D-7）
+        ['utf16.txt', '文件含不可见字符（不是合法的 UTF-8 文本）'],
+        ['big.ts', '文件超过 1 MB（上限 1 MB）']
+      ]) {
+        await expect(t.svc.bind(id, path, ARCH), path).rejects.toThrow(`${path} ${reason}，不能转为讨论`)
+        await expect(t.svc.checkPath(path), path).rejects.toThrow('不能转为讨论')
+      }
+      await expect(t.svc.bind(id, 'img/logo.png', ARCH)).rejects.toThrow('图片不能绑定讨论')
+      await expect(t.svc.checkPath('img/big.png')).rejects.toThrow('图片') // 图片不看大小与内容，一律不能绑定
+      await expect(t.svc.openForFile('bin.ts', '看看这个', ARCH)).rejects.toThrow('不能转为讨论')
+      expect(await t.board.listDiscussions()).toHaveLength(1)
+      // 没超过上限的文件照常
+      expect(await t.svc.checkPath('ok.ts')).toEqual({ path: 'ok.ts', kind: 'text' })
+
+      // 已绑定的文件被任务合并改坏了：不产生新版本，记下原因，主题保留最后一版
+      await t.svc.bind(id, 'ok.ts', ARCH)
+      const v = (await t.board.getDiscussion(id)).questionVersion
+      await commitBytes(t, { 'ok.ts': Buffer.from('export const a = 1\nexport const b = "\u0000"') }, 'merge brings binary')
+      expect(await t.svc.sync()).toBe(1)
+      let d = await t.board.getDiscussion(id)
+      expect(d.questionVersion).toBe(v)
+      expect(await textOf(t, id)).toBe('export const a = 1\n')
+      expect(d.repoTopicProblem).toBe('文件当前不能作为主题显示（含 NUL 字符（二进制文件））')
+      expect(repoBindingState(d)).toMatchObject({ draft: false, topicProblem: '文件当前不能作为主题显示（含 NUL 字符（二进制文件））' })
+      expect(t.logs.join('\n')).toContain('ok.ts 文件当前不能作为主题显示')
+      expect(await t.svc.sync()).toBe(0) // 不反复重试
+      // 文件改回可显示：主题恢复跟随
+      await t.commit({ 'ok.ts': 'export const a = 1\nexport const c = 3\n' }, 'revert')
+      expect(await t.svc.sync()).toBe(1)
+      d = await t.board.getDiscussion(id)
+      expect(d.repoTopicProblem).toBeUndefined()
+      expect(await textOf(t, id)).toBe('export const a = 1\nexport const c = 3\n')
+    },
+    T
+  )
+
+  it(
+    '改路径（git mv + chore(discussion) 提交）、放弃草稿回到文件、解除绑定后保留 text 主题；@ 文件：源码文件在索引里，标题取文件名',
+    async () => {
+      const t = await setup()
+      await commitBytes(t, { 'src/a.ts': Buffer.from('export const a = 1\n'), 'Makefile': Buffer.from('all:\n\techo hi\n'), 'node_modules/pkg/index.js': Buffer.from('x'), '.hidden/x.ts': Buffer.from('x'), 'img/logo.svg': Buffer.from('<svg/>'), 'img/b.avif': Buffer.from([0]) })
+      // @ 文件：没有扩展名的文件也能绑定，标题取文件名；kind 是 text
+      const r = await t.svc.openForFile('Makefile', '加一个 test 目标', ARCH)
+      expect(r).toMatchObject({ created: true, fileExists: true })
+      expect(r.discussion).toMatchObject({ title: 'Makefile', repoPath: 'Makefile', topicFormat: 'text' })
+      expect(await textOf(t, r.discussion.id)).toBe('all:\n\techo hi\n')
+      const r2 = await t.svc.openForFile('src/a.ts', '这里为什么这样写', ARCH)
+      expect(r2.discussion).toMatchObject({ title: 'a', repoPath: 'src/a.ts' })
+      expect(repoDocTitle('src/a.ts', 'export const a = 1')).toBe('a')
+      const id = r2.discussion.id
+
+      // 索引：全部被跟踪、可以绑定的文件；图片、node_modules、以 . 开头的路径段不在
+      expect(await t.svc.files()).toEqual(['Makefile', 'README.md', 'src/a.ts'])
+      const s = await t.svc.searchFiles('a.t')
+      expect(s.files).toEqual([{ path: 'src/a.ts', kind: 'text', discussion: { id, status: 'discussing', title: 'a' } }])
+      expect((await t.svc.searchFiles('Makefile')).files[0]?.kind).toBe('text')
+      expect((await t.svc.searchFiles('logo')).files).toEqual([])
+      // 「新建文档」项：像一个新文件的路径才给
+      expect((await t.svc.searchFiles('src/new.ts')).create).toBe('src/new.ts')
+      expect((await t.svc.searchFiles('src/new')).create).toBe('src/new')
+      expect((await t.svc.searchFiles('newfile')).create).toBeUndefined()
+      expect((await t.svc.searchFiles('arch')).create).toBeUndefined()
+      expect((await t.svc.searchFiles('img/new.png')).create).toBeUndefined()
+      expect((await t.svc.searchFiles('src/a.ts')).create).toBeUndefined()
+
+      // 草稿 → 放弃 → 回到文件；改路径：git mv 并提交
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: 'export const a = 2' }, '草稿')
+      const back = await t.svc.discardDraft(id, ARCH)
+      expect(repoBindingState(back)).toMatchObject({ draft: false })
+      expect(await textOf(t, id)).toBe('export const a = 1\n')
+      await t.svc.updateTopic(id, ARCH, { format: 'text', content: 'export const a = 3' }, '草稿 2')
+      const moved = await t.svc.bind(id, 'lib/a.ts', ARCH)
+      expect(moved.text).toContain('移动到 lib/a.ts')
+      expect(t.subjects()[0]).toBe(`chore(discussion): ${id} 移动到 lib/a.ts`)
+      expect(t.git('show', '--name-status', '--format=', '-M', 'HEAD').trim()).toBe('R100\tsrc/a.ts\tlib/a.ts')
+      expect(await textOf(t, id)).toBe('export const a = 3') // 草稿不受影响
+      // md ↔ text 不能互相改路径
+      await expect(t.svc.bind(id, 'lib/a.md', ARCH)).rejects.toThrow('不能改变文档类型')
+      // 定论写回新路径
+      await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
+      expect(await fileBytes(t, 'lib/a.ts')).toEqual(Buffer.from('export const a = 3'))
+      expect(t.git('status', '--porcelain')).toBe('')
+      // 解除绑定：讨论保留 text 主题，之后不再同步
+      const u = await t.svc.bind(id, null, ARCH)
+      expect(u.text).toContain('已解除')
+      const after = await t.board.getDiscussion(id)
+      expect(after.repoPath).toBeUndefined()
+      expect(after.topicFormat).toBe('text')
+      expect(await textOf(t, id)).toBe('export const a = 3')
+      await t.commit({ 'lib/a.ts': 'changed after unbind' })
+      expect(await t.svc.sync()).toBe(0)
+      expect(await textOf(t, id)).toBe('export const a = 3')
     },
     T
   )

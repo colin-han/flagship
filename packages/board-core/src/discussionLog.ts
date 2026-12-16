@@ -55,8 +55,8 @@ export interface QuestionVersion {
   reason: string
   /** 该版本的问题陈述（主题）全文；html 主题版本为自动摘要 */
   question: string
-  /** 该版本的主题格式（D-73）：缺省 = md */
-  format?: 'md' | 'html'
+  /** 该版本的主题格式（D-73）：缺省 = md；html / text 版本为自动摘要，原文在 history/D-n/v<k>-<时间戳>.topic/ 里 */
+  format?: 'md' | 'html' | 'text'
   /** 该版本的来源（D-74，绑定仓库文件的讨论）：来自仓库提交 / 草稿 / 已入库 */
   source?: TopicSource
 }
