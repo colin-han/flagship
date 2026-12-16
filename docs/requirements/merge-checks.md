@@ -42,7 +42,7 @@ interface MergeChecks {
 
 | | 设置了 `mergeChecks` | 没设置 |
 |---|---|---|
-| reviewer | 写明以本节为准（与仓库 `CLAUDE.md` 冲突时以本节为准）、选档规则、各档的 glob 与命令、默认档、补充说明；在集成目录按顺序执行，任一失败即打回 | 读仓库 `CLAUDE.md` 的「合并前必须通过的检查」；仍然没有就只做合并、不跑检查，并在 `merge_result` 的 `note` 里注明「项目未声明合并前检查，未跑检查」 |
+| reviewer | 写明以本节为准（与仓库 `CLAUDE.md` 冲突时以本节为准）、选档规则、各档的 glob 与命令、默认档、补充说明；在 reviewer 自己 worktree 的临时分支上（TK-514）按顺序执行，任一失败即打回 | 读仓库 `CLAUDE.md` 的「合并前必须通过的检查」；仍然没有就只做合并、不跑检查，并在 `merge_result` 的 `note` 里注明「项目未声明合并前检查，未跑检查」 |
 | worker | 同样的命令与分档，要求提交 `merge_request` 之前在自己的任务分支上先跑一遍 | 按仓库 `CLAUDE.md` 的同一节先跑；没有这一节就按仓库惯例跑 lint 和测试 |
 
 - 用户内容里的 `{{` 照例打散，不会和占位符混淆。
@@ -66,7 +66,7 @@ interface MergeChecks {
 
 - **是否需要**：只看任务上的 `stressCheck` 标记（`task_create` / `task_update` 的参数，仅 architect / task-manager 可设；用户可在任务详情「派单要求」里勾选）。源码与默认配置里**没有**按改动路径自动判断的规则：哪些任务需要压力段属于项目约定，由 architect 记在项目 memory 里，据此建任务时打标记。压力段的分段变了，architect 通知 reviewer 记进它的 memory。
 - **合并时不跑**：reviewer 只跑轻量段。任务合并（`merge_result merged=true`）后，标记了 `stressCheck` 且项目声明了压力段命令时，app 在任务上记 `stressPending`（含合并提交），即进入**待跑清单**。没声明压力段的项目不记。
-- **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在主工作分支顶端用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
+- **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在自己的 worktree 里切到主工作分支最新提交（`git switch --detach`，不占用集成目录，TK-514）用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
 - **结果**：通过 → 清掉覆盖的待跑项。失败 → **不打回、不回滚**，同样清掉覆盖项；新出现的失败用例由 app 建一个 P0、2 级的修复任务（正文含失败用例、截图、输出末尾、覆盖的任务；本身也标记 `stressCheck`，合并后再补跑一次验证）；已在未完成修复任务里的用例算已知失败，只在那个任务上追加进展。每次开始 / 结束都写一条 `stress_check` 时间线事件（覆盖的任务、结果、耗时）。
 - **重启恢复**：正在跑的那一次存在项目数据目录 `stress-run.json`；reviewer 重启后 `stress_run(action="status")` 可查，重新 `start` 沿用编号。
 - **门槛**：待跑清单不为空，或有未收尾的修复任务时，压力段「未清零」：

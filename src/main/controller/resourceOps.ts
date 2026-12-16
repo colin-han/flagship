@@ -48,7 +48,7 @@ export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: Exclus
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
 export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number, ids: readonly string[]): string =>
-  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}，至 ${formatHM(until)}）。正在做的这一个合并可以做完（或 git merge --abort 让集成目录恢复干净），然后结束本轮，不要再处理其他待合并任务` +
+  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}，至 ${formatHM(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
   `${ids.length > 0 ? `（${ids.join('、')} 已由 app 记为合并暂缓）` : ''}；资源回到共享后 app 会通知你继续。`
 
 export const expiryWarnMessage = (taskId: string, def: ResourceDef, until: number): string =>

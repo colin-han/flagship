@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises'
 import { type IntegrationDirtyView, type QuarantineBatch, type QuarantineResult } from '../../shared/integrationDirty'
 import { realGit } from '../artifacts/artifactGit'
 import { collectDirtyDetail, listBatches, quarantineUntracked, restoreBatch, type GitFn } from '../git/integrationDirty'
-import { resolveSessionCwd } from '../git/gitService'
+import { branchCheckedOutAt, resolveSessionCwd } from '../git/gitService'
 import type { AppController } from '../appController'
 import { errMsg, USER } from './constants'
 import type { ProjectContext } from './types'
@@ -23,9 +23,14 @@ export class IntegrationDirtyOps {
     return this.gitOverride ?? this.h.deps.artifactGit?.git ?? realGit(() => this.h.baseEnv)
   }
 
-  /** 集成目录：reviewer 会话的工作目录；项目没有 reviewer 时用仓库目录。 */
+  /**
+   * 集成目录：检出主工作分支的目录（TK-514 起 reviewer 在自己的 worktree 合并，不再是 reviewer 的工作目录）；
+   * 主工作分支没有检出时：旧项目的 reviewer 仍在集成目录（cwd=integration）就用它的目录，否则用仓库目录。
+   */
   private async integrationDir(ctx: ProjectContext): Promise<string> {
-    const reviewer = ctx.cfg.sessions.find((s) => s.role === 'reviewer')
+    const checkedOut = await branchCheckedOutAt(ctx.cfg.repoPath, ctx.cfg.mainBranch).catch(() => undefined)
+    if (checkedOut) return checkedOut
+    const reviewer = ctx.cfg.sessions.find((s) => s.role === 'reviewer' && s.cwd === 'integration')
     return reviewer ? (await resolveSessionCwd(ctx.cfg, reviewer, { worktreeBranch: (role) => this.h.deps.paths.worktreeBranch(ctx.cfg.slug, role) })).dir : ctx.cfg.repoPath
   }
 

@@ -227,6 +227,27 @@ describe('MCP 服务自检', () => {
 describe('reviewer 集成目录不干净', () => {
   const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'idle', { cwd: '/integration', ...extra })
 
+  it('reviewer 在自己的 worktree 合并（TK-514）：集成目录不干净按 integrationDir 判定，reviewer 目录的改动不报', async () => {
+    const dirty = { integ: false, rv: true }
+    const sessions = [session('reviewer', 'idle', { cwd: '/wts/reviewer' })]
+    const h = harness(sessions, {
+      projects: () => [{ slug: 'p', sessions, manuallyStopped: new Set(), anchor: 'p-triage', integrationDir: '/repo' }],
+      gitDirty: (cwd) => Promise.resolve(cwd === '/repo' ? dirty.integ : dirty.rv)
+    })
+    await h.wd.tick()
+    h.clock.t = T0 + 11 * MIN
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 只是 reviewer 目录有改动
+    dirty.integ = true
+    await h.wd.tick()
+    h.clock.t = T0 + 22 * MIN
+    await h.wd.tick()
+    expect(h.reports).toHaveLength(1)
+    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: INTEGRATION_DIRTY_LABEL })
+    expect(h.reports[0].detail).toContain('/repo')
+    expect(h.reports[0].detail).toContain('快进会被暂缓')
+  })
+
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
     const h = harness([reviewer()])
     h.state.dirty = true

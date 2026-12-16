@@ -107,8 +107,8 @@ describe('createProject + worktreeSetup', () => {
     }
     const results = reconcile.mock.calls[0][0] ?? {}
     expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5'])
-    // reviewer 的 integration worktree 也会初始化
-    expect((await fs.readFile(path.join(tmp, 'wts', 'integration', '.setup-marker'), 'utf8')).trim()).toBe('reviewer@demo ci=1')
+    // reviewer 的 worktree（TK-514：reviewer 在自己的 worktree 合并）也会初始化
+    expect((await fs.readFile(path.join(tmp, 'wts', 'reviewer', '.setup-marker'), 'utf8')).trim()).toBe('reviewer@demo ci=1')
     const first = results['architect']
     expect(first?.ok).toBe(true)
     expect(await fs.readFile(first?.logFile ?? '', 'utf8')).toContain('hello-log')
@@ -174,7 +174,9 @@ describe('createProject', () => {
     expect(got?.nextWorkerId).toBe(6)
     expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
-    expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('develop')
+    expect(await git(path.join(tmp, 'wts', 'reviewer'), 'branch', '--show-current')).toBe('demo/reviewer')
+    // 不再为 reviewer 建集成目录：主工作分支没有检出时由 app 直接移动引用（TK-514）
+    expect(await exists(path.join(tmp, 'wts', 'integration'))).toBe(false)
     for (const s of cfg.sessions) {
       const text = await fs.readFile(promptFilePath(paths.projectDir('demo'), s.role), 'utf8')
       expect(text).toContain(`demo-${s.role}`)
@@ -192,10 +194,11 @@ describe('createProject', () => {
     expect(reconcile).toHaveBeenCalledTimes(2)
   })
 
-  it('integration worktree stays strict: a wrong branch there still fails', async () => {
-    await createProject(project(), deps())
+  it('integration worktree stays strict: a wrong branch there still fails（旧配置 reviewer cwd=integration）', async () => {
+    const legacy = (): ProjectConfig => ({ ...project(), sessions: project().sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
+    await createProject(legacy(), deps())
     await git(path.join(tmp, 'wts', 'integration'), 'switch', '-c', 'oops')
-    await expect(createProject(project(), deps())).rejects.toThrow(/integration|develop/)
+    await expect(createProject(legacy(), deps())).rejects.toThrow(/integration|develop/)
   })
 
   it('dev mode uses <slug>-dev/<role> worktree branches so dev and prod never share them', async () => {
@@ -317,7 +320,7 @@ describe('createProject', () => {
       await createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })
       expect(await git(repo, 'rev-parse', 'newbranch')).toBe(await git(repo, 'rev-parse', 'main'))
       expect(await store.get('demo')).toEqual(saved(project('newbranch')))
-      expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe('newbranch')
+      expect(await git(path.join(tmp, 'wts', 'architect'), 'rev-parse', 'HEAD')).toBe(await git(repo, 'rev-parse', 'newbranch'))
       expect(reconcile).toHaveBeenCalledTimes(1)
     })
 

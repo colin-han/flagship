@@ -760,6 +760,20 @@ export class WorkerConfigService {
   }
 
   /**
+   * reviewer 迁到自己的 worktree（TK-514）：配置里 reviewer 仍是 cwd=integration（旧项目）时改为 worktree 并写回 project.json。
+   * 返回迁移后的配置与是否迁移过；worktree 在 reviewer 下次启动时创建（与 worker 相同）。
+   */
+  async migrateReviewerWorktree(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; migrated: boolean }> {
+    if (!cfg.sessions.some((s) => s.role === 'reviewer' && s.cwd === 'integration')) return { cfg, migrated: false }
+    const saved = await this.h.store.update(cfg.slug, (c) => ({
+      ...c,
+      sessions: c.sessions.map((s) => (s.role === 'reviewer' && s.cwd === 'integration' ? { ...s, cwd: 'worktree' as const } : s))
+    }))
+    console.log(`[迁移] 项目 ${cfg.slug}：reviewer 改为在自己的 worktree 合并（TK-514）`)
+    return { cfg: saved, migrated: true }
+  }
+
+  /**
    * 一次性迁移（TK-369）：给每个未归档的已有项目补一个 L 档 worker「W-L-2」，只在启动时跑一次（标记文件 `migrations/add-w-l-2.json`）。
    * 项目已打开（有上下文）时走上下文：同步会话与提示词、通知窗口；未打开时直接改 project.json，下次打开时载入。
    * 新 worker 不拉起（D-40：派单时才唤醒）；worktree 在首次启动时才建。
