@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
-import type { AgentListEntry, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
+import type { AgentListEntry, CwdKind, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
@@ -170,6 +170,8 @@ export class SessionManager extends EventEmitter {
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<{ starting: Promise<void> }> | undefined
   private warnedSharedIntegration = false
+  /** 工作目录被迁移过的角色（TK-514）：对账时工作目录不一致按「需重启」处理 */
+  private readonly relocated = new Set<string>()
   private lastPollError: string | undefined
   private lastWriteError: string | undefined
   private readonly sessionsFile: string
@@ -342,6 +344,19 @@ export class SessionManager extends EventEmitter {
     this.deps = { ...this.deps, project: { ...this.deps.project, sessions: [...this.deps.project.sessions, cfg] } }
     this.sessions.set(cfg.role, { name: this.nameOf(cfg.role), role: cfg.role, model: this.effectiveModel(cfg), cwd: '', status: 'offline' })
     this.emitChange()
+  }
+
+  /**
+   * 会话的工作目录被迁移（TK-514：reviewer 从集成目录迁到自己的 worktree）：下次以新会话启动；
+   * 已存活的会话对账时不报「工作目录不一致」，而是标记需重启（空闲 / 任务边界自动重启到新目录）。
+   */
+  async relocate(role: string, cwd: CwdKind): Promise<void> {
+    const cur = this.configOf(role)
+    if (cur.cwd !== cwd) {
+      this.deps = { ...this.deps, project: { ...this.deps.project, sessions: this.deps.project.sessions.map((s) => (s.role === role ? { ...s, cwd } : s)) } }
+    }
+    this.relocated.add(role)
+    await this.markFreshOnNextStart(role)
   }
 
   /** 修改会话的模型 / Model Provider 配置；运行中的会话保持原样，重启后生效。 */
@@ -619,7 +634,10 @@ export class SessionManager extends EventEmitter {
       try {
         const expected = (await this.resolveCwd(cfg)).dir
         const [a, b] = await Promise.all([realpathOr(expected), realpathOr(entry.cwd)])
-        if (a !== b) problems.push(`已存活会话 ${name} 的工作目录（${entry.cwd}）与配置目录（${expected}）不一致，已保留该会话未做处理，请手动检查或停止后重启`)
+        if (a !== b && this.relocated.has(cfg.role)) {
+          rt.promptStale = true
+          await this.logEvent('session_status', name, `会话 ${name} 的工作目录已迁移到 ${expected}，仍在旧目录 ${entry.cwd} 运行：空闲时自动重启到新目录`).catch(() => undefined)
+        } else if (a !== b) problems.push(`已存活会话 ${name} 的工作目录（${entry.cwd}）与配置目录（${expected}）不一致，已保留该会话未做处理，请手动检查或停止后重启`)
       } catch (e) {
         problems.push(`无法核对会话 ${name} 的工作目录：${errMsg(e)}`)
       }
@@ -807,7 +825,12 @@ export class SessionManager extends EventEmitter {
         return next
       })
       this.lastStarted.set(role, Date.now())
-      await this.logEvent('session_started', name, `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : freshForConfig ? `（新会话：模型 / Model Provider 已改为 ${eff.model} / ${eff.modelProvider}，丢弃旧上下文）` : ''}`)
+      const moved = startFresh && this.relocated.delete(role)
+      await this.logEvent(
+        'session_started',
+        name,
+        `会话 ${name} 已启动${rec.sessionId ? '（恢复）' : moved ? `（新会话：工作目录已迁移到 ${resolved.dir}，丢弃旧上下文）` : freshForConfig ? `（新会话：模型 / Model Provider 已改为 ${eff.model} / ${eff.modelProvider}，丢弃旧上下文）` : ''}`
+      )
     } catch (e) {
       this.startedAt.delete(role)
       rt.status = 'failed'

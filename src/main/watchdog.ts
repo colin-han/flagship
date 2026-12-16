@@ -1,4 +1,5 @@
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
+import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
@@ -41,6 +42,8 @@ export interface WatchdogProject {
   manuallyStopped: ReadonlySet<string>
   /** 项目里 triage 的会话名（项目级问题如 MCP 异常挂在它名下通知） */
   anchor: string
+  /** 集成目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「集成目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
+  integrationDir?: string
 }
 
 export interface WatchdogReport {
@@ -691,9 +694,38 @@ export class Watchdog {
     return reviewTasks.find((x) => x.branch === branch)?.id
   }
 
+  /**
+   * reviewer 在自己的 worktree 里合并（TK-514）时：合并 / 压力段进行中的状态看 reviewer 的工作目录，
+   * 「集成目录不干净」看真正的集成目录（只有 app 的快进会动它）；两者是同一目录（旧项目）时按原逻辑一起判定。
+   */
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
+    const integ = p.integrationDir
+    if (!integ || !reviewer?.cwd || resolve(integ) === resolve(reviewer.cwd)) return this.reviewerProblem(p, now, t, true)
+    const busy = await this.reviewerProblem(p, now, t, false)
+    if (busy) return busy
     const key = `dirty:${p.slug}`
+    if (!(await this.deps.gitDirty(integ))) {
+      this.dirtySince.delete(key)
+      return undefined
+    }
+    const since = this.dirtySince.get(key) ?? now
+    this.dirtySince.set(key, since)
+    if (this.awake(since, now) < t.dirtyMin * MIN) return undefined
+    const files = await this.deps.dirtyDetail?.(p.slug, integ).catch(() => undefined)
+    return {
+      key,
+      session: reviewer.name,
+      label: INTEGRATION_DIRTY_LABEL,
+      detail: `${integ} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（主工作分支的快进会被暂缓，需要用户清理）${files ? `：\n${files}` : ''}`
+    }
+  }
+
+  /** reviewer 工作目录的合并 / 压力段状态；dirtyAlert 时它不干净且不在合并中也报「集成目录不干净」（reviewer 就在集成目录合并的旧项目）。 */
+  private async reviewerProblem(p: WatchdogProject, now: number, t: WatchdogThresholds, dirtyAlert: boolean): Promise<Problem | undefined> {
+    const reviewer = p.sessions.find((s) => s.role === 'reviewer')
+    // 分开判定时用另一个键，免得 reviewer 目录的状态清掉集成目录的计时
+    const key = dirtyAlert ? `dirty:${p.slug}` : `reviewer-dirty:${p.slug}`
     this.mergingProjects.delete(p.slug)
     if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
       this.dirtySince.delete(key)
@@ -747,6 +779,7 @@ export class Watchdog {
       }
     }
     if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    if (!dirtyAlert) return undefined
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)
     if (this.awake(since, now) < t.dirtyMin * MIN) return undefined

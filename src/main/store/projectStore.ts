@@ -40,7 +40,8 @@ export function defaultSessions(): SessionConfig[] {
     { role: 'worker-3', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
     { role: 'worker-4', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official' },
     { role: 'worker-5', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official' },
-    { role: 'reviewer', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official' },
+    // reviewer 在自己的 worktree 合并、验证，通过后由 app 快进主工作分支（TK-514）
+    { role: 'reviewer', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
     { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' }
   ]
 }

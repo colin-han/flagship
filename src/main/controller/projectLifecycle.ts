@@ -315,11 +315,16 @@ export class ProjectLifecycleService {
     const filled = await this.h.workers.fillMissingDefaults(stored)
     const added = filled.added
     progress?.('migrateReleaseBranch（迁移配置）')
-    const cfg = await this.h.updates.migrateReleaseBranch(filled.cfg)
+    const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
+    const cfg = reviewerMoved.cfg
     if (!ctx) {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
     } else for (const session of added) ctx.sessions.addSession(session)
+    // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
+    if (reviewerMoved.migrated) {
+      await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
+    }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
     // 提示词须在对账（可能启动会话）之前写出。
@@ -543,6 +548,8 @@ export class ProjectLifecycleService {
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
+    // 刷新集成目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
+    void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
     // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {

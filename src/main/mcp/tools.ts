@@ -38,7 +38,9 @@ import { registerCrossProjectTools, type CrossProjectApi } from './crossProjectT
 import { registerResourceTools, type ResourceApi } from './resourceTools'
 import { exclusiveClaim, LOCAL_COMPUTE } from '../../shared/resources'
 import type { Scheduler } from '../../shared/types'
-import { DEFER_REASON_LABEL, type DeferReason } from '../project/mergeNotice'
+import { DEFER_REASON_LABEL, staleLandingText, type DeferReason, type PendingLanding } from '../project/mergeNotice'
+import type { LandingResult } from '../git/reviewLanding'
+import { recordMerged } from '../project/mergeRecord'
 import type { StressService } from '../project/stressRuns'
 import { stressGate, stressGateText } from '../../shared/stress'
 import { discussionConclusion } from '../project/discussionTaskSync'
@@ -95,6 +97,8 @@ export interface ToolContext {
   notifyTriage?: (text: string) => void
   /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer；缺省时 merge_defer 不可用 */
   deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => void
+  /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 集成目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
+  landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
   stress?: Pick<StressService, 'start' | 'finish' | 'status'>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
@@ -1245,7 +1249,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_defer',
     {
       description:
-        '暂缓合并（仅 reviewer；TK-422）：集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 集成目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在集成目录合并）时使用。集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
       inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
     },
     ({ taskId, reason, detail }) =>
@@ -1289,18 +1293,37 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_result',
     {
       description:
-        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为已合并（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
+        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。' +
+        'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 集成目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
+        '驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),
+        commit: z.string().optional(),
         conflicts: z.array(z.string()).optional(),
         note: z.string().optional(),
         reason: z.enum(['conflict', 'checks_failed', 'other']).optional(),
         checkOutput: z.string().optional()
       }
     },
-    ({ taskId, merged, conflicts, note, reason, checkOutput }) =>
+    ({ taskId, merged, commit, conflicts, note, reason, checkOutput }) =>
       guarded(async () => {
+        if (merged && commit?.trim()) {
+          // TK-514：reviewer 在自己的 worktree 验证完，由 app 快进主工作分支
+          if (!ctx.landMerge) throw new Error('当前环境不支持由 app 快进（不要传 commit）')
+          const t = await board.getTask(taskId)
+          if (t.status !== 'review') throw new Error(`${taskId} 当前是 ${t.status}，不是待合并（review）状态`)
+          const landing: PendingLanding = { commit: commit.trim(), actor: session, ...(note?.trim() ? { note: note.trim() } : {}) }
+          const r = await ctx.landMerge(taskId, landing)
+          if (r.kind === 'invalid') throw new Error(r.message)
+          if (r.kind === 'stale') throw new Error(staleLandingText(r.main, r.files))
+          if (r.kind === 'blocked') {
+            await board.updateTask(taskId, session, { note: `验证通过，主工作分支快进暂缓：${r.detail}（原因解除后 app 自动快进到 ${landing.commit.slice(0, 7)} 并记录合并结果）` })
+            return `${taskId} 已验证通过，但主工作分支暂时不能快进（${r.detail}）。app 已记为暂缓，原因解除后自动快进并通知负责人；你不需要再调用 merge_result，临时分支保留到快进完成，可以继续处理下一个任务`
+          }
+          const detail = await recordMerged({ board, events }, session, { taskId, mergeCommit: r.commit, ...(note ? { note } : {}) })
+          return `${detail}（主工作分支已快进到 ${r.commit.slice(0, 7)}${r.removed.length > 0 ? `，已删除临时分支 ${r.removed.join('、')}` : ''}）`
+        }
         const rejection: Rejection | undefined = merged
           ? undefined
           : {

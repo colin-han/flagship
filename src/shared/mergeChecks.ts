@@ -167,14 +167,14 @@ const NOT_DECLARED_WORKER =
 
 /**
  * 提示词里的「## 合并前检查（项目设置）」一节（以 `\n` 开头，便于直接拼接）。
- * reviewer：在集成目录按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
+ * reviewer：在自己 worktree 的临时分支上按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
  */
 export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker'): string {
   const head = '\n## 合并前检查（项目设置）\n\n'
   if (!mc) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
   const lead =
     audience === 'reviewer'
-      ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在集成目录按选中的档**按顺序**执行，任一命令失败即打回。'
+      ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'
       : 'reviewer 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
   return `${head}${lead}\n\n${checksBody(mc, audience)}\n`
 }

@@ -363,7 +363,7 @@ export class AppController {
       projects: () =>
         [...this.contexts.values()]
           .filter((ctx) => ctx.activated)
-          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName })),
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName, ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
@@ -672,6 +672,7 @@ export class AppController {
         cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
       },
       deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
+      landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]

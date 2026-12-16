@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildRouting } from '../../../src/shared/routing'
 import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/mcp/mcpServer'
 import type { ToolContext } from '../../../src/main/mcp/tools'
+import type { LandingResult } from '../../../src/main/git/reviewLanding'
+import type { PendingLanding } from '../../../src/main/project/mergeNotice'
 import type { SessionManager } from '../../../src/main/session/sessionManager'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { assembleAnswer, entryFormKey, initialAnswers, parseDiscussionBody, parseForm, QUESTION_FORM_KEY, questionComments } from '@flagship/board-core'
@@ -55,6 +57,9 @@ let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
 let stressCalls: unknown[][]
+/** landMerge 的下一次结果（TK-514）与收到的调用 */
+let landNext: LandingResult
+let landCalls: Array<[string, PendingLanding]>
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -119,6 +124,8 @@ beforeEach(async () => {
   profileSets = []
   deferred = []
   stressCalls = []
+  landCalls = []
+  landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
   port = await freePort()
   server = await startMcpServer({
     port,
@@ -139,6 +146,10 @@ beforeEach(async () => {
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
         deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        landMerge: async (taskId, landing) => {
+          landCalls.push([taskId, landing])
+          return landNext
+        },
         stress: {
           start: async (actor) => {
             stressCalls.push(['start', actor])
@@ -311,6 +322,41 @@ describe('mcp server', () => {
     const res = await call(w, 'task_update', { id: 'TK-1', status: 'released' })
     expect(res.isError).toBe(true)
     expect((await board.getTask('TK-1')).status).toBe('merged')
+  })
+
+  it('merge_result 带 commit（TK-514）：app 快进后记录合并提交；主工作分支前进则拒绝并提示；暂缓时任务留在 review', async () => {
+    const w = await connect('p-worker')
+    const r = await connect('p-reviewer')
+    await call(w, 'task_create', { title: 'x', body: 'b', priority: 'P1' })
+    await call(w, 'task_claim', { id: 'TK-1' })
+    await call(w, 'merge_request', { taskId: 'TK-1' })
+
+    landNext = { kind: 'stale', main: 'abcdef1234', files: ['docs/a.md'] }
+    const stale = await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee' })
+    expect(stale.isError).toBe(true)
+    expect(stale.content[0].text).toContain('主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证')
+    expect(stale.content[0].text).toContain('docs/a.md')
+    expect((await board.getTask('TK-1')).status).toBe('review')
+
+    landNext = { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
+    const blocked = await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee', note: '意见' })
+    expect(blocked.isError).toBeFalsy()
+    expect(blocked.content[0].text).toContain('不需要再调用 merge_result')
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'review' })
+    expect((await board.getTask('TK-1')).body).toContain('验证通过，主工作分支快进暂缓')
+
+    landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
+    const ok = await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee', note: '意见' })
+    expect(ok.content[0].text).toContain('review/TK-1-20260101000000')
+    expect(await board.getTask('TK-1')).toMatchObject({ status: 'merged', mergeCommit: 'f00dfeed', reviewNote: '意见' })
+    expect(landCalls.map(([id, l]) => [id, l.commit, l.actor])).toEqual([
+      ['TK-1', 'c0ffee', 'p-reviewer'],
+      ['TK-1', 'c0ffee', 'p-reviewer'],
+      ['TK-1', 'c0ffee', 'p-reviewer']
+    ])
+    // 已不在 review：不再快进
+    expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee' })).isError).toBe(true)
+    expect(landCalls).toHaveLength(3)
   })
 
   it('单独修改 / 清除 notBefore：task-manager 可以，无关会话不行，非 todo 报错（TK-104）', async () => {

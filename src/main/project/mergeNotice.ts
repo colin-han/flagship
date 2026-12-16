@@ -2,11 +2,13 @@ import { join } from 'node:path'
 import type { Task } from '../../shared/types'
 import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
+import type { LandingResult } from '../git/reviewLanding'
 
 /**
  * 合并流程的 app 通知（D-81 q5，TK-422）：
  * - 合并请求 → 注入 reviewer；合并结果 → 注入任务负责人（worker 与 reviewer 不再互相 SendMessage 通知）；
- * - reviewer 暂缓合并（发布锁 / 文档锁 / 集成目录不干净）→ app 记下原因，条件解除后唤醒并通知 reviewer。
+ * - reviewer 暂缓合并（发布锁 / 文档锁 / 集成目录不干净）→ app 记下原因，条件解除后唤醒并通知 reviewer；
+ * - 主工作分支的快进被挡住（TK-514，reviewer 已在自己的 worktree 验证完）→ app 记下待快进的提交，原因解除后自动快进并记录合并结果。
  */
 
 /** checkOutput 在通知里只保留末尾这么多字符（完整内容在任务的打回原因里）。 */
@@ -37,7 +39,18 @@ export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'me
 export const resumeMergeMessage = (ids: readonly string[]): string => `[flagship-event] 合并暂缓的原因已解除，可以继续合并：${ids.join('、')}（task_list 确认仍是 review 状态再处理）`
 
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
-  `[flagship-event] 集成目录已连续 ${minutes} 分钟不干净（${detail}），reviewer 暂缓合并的任务：${ids.join('、')}。需要有人清理集成目录（或通知用户）后 reviewer 才能继续`
+  `[flagship-event] 集成目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理集成目录（或通知用户）后才能继续`
+
+/** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在临时分支上合入最新主工作分支后重新验证。 */
+export const STALE_LANDING_HINT = '主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证'
+
+export function staleLandingText(main: string, files: readonly string[]): string {
+  const shown = files.slice(0, 20)
+  const list = files.length > 0 ? `；主工作分支新增改动 ${files.length} 个文件：${shown.join(', ')}${files.length > shown.length ? ' 等' : ''}（重新验证按这些改动分档，只多了文档就只跑文档档）` : ''
+  return `${STALE_LANDING_HINT}（当前 ${main.slice(0, 7)}：git merge --no-edit ${main.slice(0, 7)}，重跑检查后用新的 HEAD 再调 merge_result）${list}`
+}
+
+export const staleLandingMessage = (taskId: string, text: string): string => `[flagship-event] ${taskId} 暂缓的快进没有完成：${text}`
 
 export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource'
 
@@ -53,10 +66,21 @@ export const DIRTY_ALERT_MS = 30 * 60_000
 /** 暂缓条件的检查间隔。 */
 export const DEFER_CHECK_MS = 15_000
 
+/** reviewer 验证通过、等待 app 快进主工作分支的合并（TK-514）。 */
+export interface PendingLanding {
+  /** 临时分支验证通过后的 HEAD */
+  commit: string
+  /** merge_result 的 note（审查意见） */
+  note?: string
+  /** 调用 merge_result 的会话（记录合并结果的 actor） */
+  actor: string
+}
+
 interface Deferral {
   reason: DeferReason
   detail?: string
   since: number
+  land?: PendingLanding
 }
 
 export interface MergeDeferDeps {
@@ -74,6 +98,10 @@ export interface MergeDeferDeps {
   notifyArchitect: (key: string, text: string) => void
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
+  /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
+  land?: (commit: string) => Promise<LandingResult>
+  /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
+  onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
 }
 
@@ -86,12 +114,38 @@ export class MergeDeferTracker {
   private timer: unknown
   private running = false
   private dirtyAlerted = false
+  /** 快进串行执行（merge_result 与定时重试不会同时快进同一个提交） */
+  private landing: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: MergeDeferDeps) {}
+
+  private landSerial(commit: string): Promise<LandingResult> {
+    const land = this.deps.land
+    if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
+    const next = this.landing.then(() => land(commit))
+    this.landing = next.catch(() => undefined)
+    return next
+  }
+
+  /**
+   * merge_result 带 commit（TK-514）：立即尝试快进；被锁 / 集成目录挡住时记为暂缓，原因解除后自动重试并记录合并结果。
+   * 返回本次尝试的结果（landed / stale / invalid 由调用方处理；blocked 已记下暂缓）。
+   */
+  async landOrDefer(taskId: string, landing: PendingLanding): Promise<LandingResult> {
+    const r = await this.landSerial(landing.commit)
+    if (r.kind === 'blocked') {
+      const prev = this.entries.get(taskId)
+      this.entries.set(taskId, { reason: r.block, detail: r.detail, since: prev?.reason === r.block ? prev.since : this.deps.now(), land: landing })
+      this.arm()
+    } else this.entries.delete(taskId)
+    return r
+  }
 
   /** reviewer 暂缓任务（merge_defer）；同一任务重复暂缓只更新原因，保留最初时间。 */
   defer(taskId: string, reason: DeferReason, detail?: string): void {
     const prev = this.entries.get(taskId)
+    // 已在等快进的（TK-514）保留待快进的提交：快进只动集成目录的引用，到时照样自动完成
+    if (prev?.land) return
     this.entries.set(taskId, { reason, ...(detail ? { detail } : {}), since: prev?.reason === reason ? prev.since : this.deps.now() })
     this.arm()
   }
@@ -137,8 +191,18 @@ export class MergeDeferTracker {
     let dirtySince = Number.POSITIVE_INFINITY
     let dirtyDetail = ''
     let dirtyChecked: string | undefined | null = null
-    for (const [id, d] of this.entries) {
+    for (const [id, d] of [...this.entries]) {
       let blocked: boolean
+      if (d.land) {
+        blocked = await this.retryLanding(id, d, d.land)
+        if (blocked && d.reason === 'dirty') {
+          dirtyIds.push(id)
+          dirtySince = Math.min(dirtySince, d.since)
+          dirtyDetail = d.detail ?? ''
+        }
+        // 快进的结果已自行处理（记录合并 / 通知 reviewer），不走「原因已解除」通知
+        continue
+      }
       if (d.reason === 'resource') blocked = this.deps.resourceBusy?.() !== undefined
       else if (d.reason === 'release_lock') blocked = await this.deps.exists(join(commonDir, RELEASE_LOCK))
       else if (d.reason === 'artifact_lock') blocked = await this.deps.exists(join(commonDir, ARTIFACT_LOCK))
@@ -162,6 +226,25 @@ export class MergeDeferTracker {
       this.dirtyAlerted = true
       this.deps.notifyArchitect(`merge-dirty:${dirtyIds.join(',')}`, dirtyAlertMessage(dirtyIds, Math.floor((this.deps.now() - dirtySince) / 60_000), dirtyDetail))
     }
+  }
+
+  /** 重试一个暂缓的快进；仍被挡住返回 true（更新原因）。完成 / 失败时移除记录并记录合并结果或通知 reviewer。 */
+  private async retryLanding(id: string, d: Deferral, landing: PendingLanding): Promise<boolean> {
+    const r = await this.landSerial(landing.commit)
+    if (r.kind === 'blocked') {
+      if (r.block !== d.reason) this.entries.set(id, { ...d, reason: r.block, detail: r.detail, since: this.deps.now() })
+      else this.entries.set(id, { ...d, detail: r.detail })
+      return true
+    }
+    this.entries.delete(id)
+    if (r.kind === 'landed') {
+      await this.deps.onLanded?.(id, landing, r.commit)
+      this.deps.log?.(`[合并暂缓] ${id} 已快进主工作分支到 ${r.commit.slice(0, 7)}`)
+    } else {
+      const text = r.kind === 'stale' ? staleLandingText(r.main, r.files) : r.message
+      this.deps.notifyReviewer(`merge-land:${id}:${this.deps.now()}`, staleLandingMessage(id, text))
+    }
+    return false
   }
 
   /** 集成目录不干净的原因；干净返回 undefined。 */

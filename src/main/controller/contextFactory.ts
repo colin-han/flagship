@@ -1,3 +1,5 @@
+import { cleanupReviewBranches, landReviewedCommit, worktreeBranches } from '../git/reviewLanding'
+import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
@@ -294,8 +296,21 @@ export class ContextFactory {
         this.h.injectorFor(ctx, a).enqueueOnce(key, text)
       },
       resourceBusy: () => this.h.resources.service.busyText(),
+      // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
+      land: (commit) =>
+        landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now }),
+      onLanded: async (taskId, landing, commit) => {
+        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
+      },
       log: (m) => console.log(m)
     })
+    ctx.reviewHousekeeping = async () => {
+      const deps = { git: docGit.git, exists: (p: string) => stat(p).then(() => true, () => false), now: Date.now }
+      const { repoPath, mainBranch } = ctx.cfg
+      ctx.integrationDir = (await worktreeBranches(deps, repoPath)).find((w) => w.branch === mainBranch)?.dir
+      const removed = await cleanupReviewBranches(repoPath, mainBranch, deps, { taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined) })
+      if (removed.length > 0) console.log(`[合并] 项目 ${ctx.cfg.slug} 清理遗留的临时分支：${removed.join('、')}`)
+    }
     // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
     const discussionSync = new DiscussionTaskSync({
       board,
