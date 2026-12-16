@@ -57,7 +57,8 @@ export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): Rea
 /** 结论卡片：md 主题里的 `## 结论` 段放在讨论顶部高亮显示；没有结论段不显示。 */
 export function ConclusionCard({ d }: { d: Pick<Discussion, 'body' | 'topicFormat' | 'status'> }): React.JSX.Element | null {
   const humanize = useHumanize()
-  const conclusion = useMemo(() => (d.topicFormat === 'html' ? undefined : conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')), [d.body, d.topicFormat])
+  // html / text 主题没有「## 结论」段（html 在 iframe 里；text 是源代码原文）：都不显示结论卡（TK-37）
+  const conclusion = useMemo(() => (d.topicFormat === 'html' || d.topicFormat === 'text' ? undefined : conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')), [d.body, d.topicFormat])
   if (!conclusion) return null
   return (
     <div className={`discussion-conclusion${d.status === 'settled' ? ' settled' : ''}`} data-testid="discussion-conclusion">

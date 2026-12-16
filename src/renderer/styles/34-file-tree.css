@@ -18,3 +18,6 @@
 .file-tree-row.flat .file-tree-name { flex: 1; min-width: 0; }
 .file-tree-bound { margin-left: auto; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); font-size: 10px; color: var(--text-dim); flex: none; }
 .file-tree-error { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* 文本文件主题（TK-37）：代码视图沿用面板深色，不用 html 主题的白底。 */
+.topic-box.text-topic .topic-body { background: transparent; justify-content: flex-start; }
+.topic-box.text-topic .topic-body .file-code { flex: 1; max-height: 320px; overflow: auto; }
