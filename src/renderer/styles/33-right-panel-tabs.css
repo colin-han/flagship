@@ -1,0 +1,11 @@
+/* 右栏页签（TK-31）：看板 / Git / 文件，页签在右栏顶部一行，收起按钮保持在右侧。 */
+.right-panel-head { justify-content: space-between; align-items: center; gap: 4px; }
+.right-panel-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; overflow: hidden; }
+.right-panel-tab { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: none; border-radius: 6px; background: none; color: var(--text-dim); font-family: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.right-panel-tab:hover { background: var(--bg-hover); color: var(--text); }
+.right-panel-tab.on { background: var(--bg-active); color: var(--text); font-weight: 600; }
+.right-panel-tab:focus-visible { outline: 1px solid var(--accent); }
+.right-panel-tab .badge { margin-left: 2px; }
+.right-panel-page[hidden] { display: none; }
+.git-page-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 2px; }
+.git-page-label { font-weight: 600; }

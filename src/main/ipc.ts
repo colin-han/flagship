@@ -351,6 +351,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
   handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
   handle(IPC.applyRepoProjectSettings, (e) => c.applyRepoProjectSettings(e.sender.id))
+  handle(IPC.acknowledgeIssue, (e, k: unknown) => c.acknowledgeIssue(e.sender.id, parse(z.string().min(1).max(200), k, 'issueKey')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
@@ -448,6 +449,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   // 文件引用与预览（TK-488）
   handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
   handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.repoTree, (e) => c.repoTree(e.sender.id))
   handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
     c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))

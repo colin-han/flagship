@@ -18,6 +18,8 @@ export function MessageMenu({
   moved,
   canMove,
   resendable,
+  issueKey,
+  onAckIssue,
   onReply,
   onClose
 }: {
@@ -26,6 +28,10 @@ export function MessageMenu({
   moved: boolean
   canMove: boolean
   resendable: boolean
+  /** 告警的问题标识（本机看板 TK-28）：有它且是 error / notice 才有「知道了，以后不提醒」 */
+  issueKey?: string
+  /** 点了「知道了」后的界面即时反馈：该行立即改为非告警显示 */
+  onAckIssue?(): void
   onReply(e: FlagshipEvent): void
   onClose(): void
 }): React.JSX.Element {
@@ -58,6 +64,11 @@ export function MessageMenu({
         return monitors.some((m) => m.name === a.name) ? openDetail(monitorRef(a.name)) : select(a.name)
       case 'move':
         return
+      case 'ack-issue':
+        // 「知道了，以后不提醒」（本机看板 TK-28）：主进程记下该 issueKey（之后的重复报告不再 error），本行立即改为非告警显示
+        onAckIssue?.()
+        if (issueKey !== undefined) window.flagship.acknowledgeIssue(issueKey).catch((e: unknown) => reportError(`标记已知晓失败：${errMsg(e)}`))
+        return
     }
   }
   const startMove = (): void => {
@@ -79,7 +90,7 @@ export function MessageMenu({
       if (projects.length === 0) return [{ key: 'none', label: '没有其他已打开的项目', onClick: () => undefined }]
       return projects.map((p) => ({ key: `p:${p.slug}`, label: `→ ${p.name}`, onClick: () => move(p.slug, p.name), testId: 'message-menu-move-target' }))
     }
-    return messageMenuItems({ event, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text }).map((it) => ({
+    return messageMenuItems({ event, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey }).map((it) => ({
       key: it.key,
       label: it.label,
       separator: it.separator,
@@ -88,7 +99,7 @@ export function MessageMenu({
       onClick: () => (it.action.type === 'move' ? startMove() : run(it.action))
     }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, event, moved, canMove, resendable, sessions, monitors])
+  }, [projects, event, moved, canMove, resendable, sessions, monitors, issueKey])
 
   return <PopMenu anchor={anchor} items={items} onClose={onClose} />
 }

@@ -142,6 +142,14 @@ export const isBindableFile = (path: string): boolean => {
   return k === 'md' || k === 'html'
 }
 
+/** 右栏「文件」页的集成目录文件树（TK-32）：`git ls-files` 的结果。 */
+export interface RepoTreeResult {
+  /** 相对集成目录的路径（`/` 分隔，无前导 `./`） */
+  files: string[]
+  /** 超过条目上限被截断 */
+  truncated: boolean
+}
+
 /**
  * 文件引用指向的文件若已绑定讨论（讨论的 repoPath），返回该讨论的 id（TK-489：点击文件时直接打开讨论详情）；否则 undefined。
  * 路径两边都按 normalizeFileRef 归一化后比较（`./docs/x.md` 与 `docs/x.md` 视为同一文件），行号不参与匹配。

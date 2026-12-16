@@ -9,7 +9,7 @@ import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flags
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
-import type { FilePreview } from '../fileRefs'
+import type { FilePreview, RepoTreeResult } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -134,6 +134,8 @@ export interface FlagshipApi {
   fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
   /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
   filePreview(path: string): Promise<FilePreview | null>
+  /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
+  repoTree(): Promise<RepoTreeResult>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
@@ -293,6 +295,8 @@ export interface FlagshipApi {
   saveRepoProjectSettings(): Promise<RepoSettingsSaveResult>
   /** 「从仓库读取」：应用仓库设置文件的可移植字段；返回应用后的配置与未应用的项 */
   applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
+  /** 「知道了」（本机看板 TK-27）：标记某个问题（issueKey）已知晓，之后它的重复报告不再标红，直到问题解除后再次出现 */
+  acknowledgeIssue(issueKey: string): Promise<void>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */

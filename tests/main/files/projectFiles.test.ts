@@ -81,3 +81,64 @@ describe('previewProjectFile', () => {
     expect(await projectFileBaseDir(root, 'docs/a.md')).toMatch(/docs$/)
   })
 })
+
+// ---------- repoTree（TK-32：右栏「文件」页的集成目录文件树） ----------
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { defaultGit, type GitRunner } from '../../../src/main/update/selfUpdate'
+import { REPO_TREE_MAX_ENTRIES, repoTreeEntries } from '../../../src/main/files/projectFiles'
+
+const execFileAsync = promisify(execFile)
+
+describe('repoTreeEntries（注入假 git）', () => {
+  const fake = (out: string): GitRunner => async () => out
+
+  it('ls-files -z 输出解析：NUL 分隔、空段忽略、去前导 ./', async () => {
+    const r = await repoTreeEntries('/repo', fake('./README.md\0docs/guide.md\0\0src/a.ts\0'))
+    expect(r).toEqual({ files: ['README.md', 'docs/guide.md', 'src/a.ts'], truncated: false })
+  })
+
+  it('明确排除 .git / node_modules / .claude/worktrees 段（即使没被忽略）', async () => {
+    const out = ['.git/hooks/x', 'node_modules/vite/index.js', '.claude/worktrees/w-1/src/a.ts', '.claude/settings.json', 'keep.md', 'a/node_modules/b'].join('\0')
+    const r = await repoTreeEntries('/repo', fake(out))
+    expect(r.files).toEqual(['.claude/settings.json', 'keep.md'])
+  })
+
+  it('超过条目上限：截断并标 truncated', async () => {
+    const out = Array.from({ length: REPO_TREE_MAX_ENTRIES + 5 }, (_, i) => `f${i}.md`).join('\0')
+    const r = await repoTreeEntries('/repo', fake(out))
+    expect(r.files).toHaveLength(REPO_TREE_MAX_ENTRIES)
+    expect(r.truncated).toBe(true)
+  })
+
+  it('git 失败向上抛（界面显示错误与重试）', async () => {
+    await expect(repoTreeEntries('/repo', async () => { throw new Error('not a git repository') })).rejects.toThrow('not a git repository')
+  })
+})
+
+describe('repoTreeEntries（真实 git）', () => {
+  it('临时仓库：已跟踪 + 未跟踪未忽略的列出，被忽略的不列，子目录正常', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'pf-tree-'))
+    const repo = join(base, 'repo')
+    await mkdir(join(repo, 'docs'), { recursive: true })
+    await execFileAsync('git', ['init', '-q'], { cwd: repo })
+    await execFileAsync('git', ['config', 'user.email', 't@example.invalid'], { cwd: repo })
+    await execFileAsync('git', ['config', 'user.name', 't'], { cwd: repo })
+    await writeFile(join(repo, 'README.md'), '# 仓库\n')
+    await writeFile(join(repo, 'docs', 'guide.md'), '# 指南\n')
+    await execFileAsync('git', ['add', '.'], { cwd: repo })
+    await execFileAsync('git', ['commit', '-qm', 'init'], { cwd: repo })
+    await writeFile(join(repo, 'untracked.txt'), '新文件\n')
+    await writeFile(join(repo, '.gitignore'), 'ignored.log\n')
+    await writeFile(join(repo, 'ignored.log'), 'x\n')
+    try {
+      const r = await repoTreeEntries(repo, defaultGit)
+      expect(r.truncated).toBe(false)
+      // ls-files 的输出顺序是索引序 + others，不保证全表字典序：比较排序后的结果
+      expect([...r.files].sort()).toEqual(['.gitignore', 'README.md', 'docs/guide.md', 'untracked.txt'])
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
+  }, REAL_PROCESS_TIMEOUT_MS)
+})

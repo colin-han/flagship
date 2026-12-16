@@ -169,3 +169,15 @@ describe('npx 安装的 MCP 服务器与僵尸进程不报长时间运行（TK-2
     expect(longRunning(ps, 1, 10 * MIN, DEFAULT_LONGRUN_EXCLUDE, NOW).map((x) => x.pid)).toEqual([3])
   })
 })
+
+describe('MCP 服务 / 防休眠进程默认排除（本机看板 TK-27）', () => {
+  const run = (command: string): number[] => longRunning([p(1, 0, 'claude'), p(2, 1, command, { elapsedMs: 50 * MIN })], 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.pid)
+  it('npx 形式的 MCP 服务、browser MCP 与 caffeinate 不被报为长时间运行', () => {
+    for (const c of ['npx @playwright/mcp@latest', 'npx @browsermcp/mcp@latest', 'node /x/.npm/_npx/abc/node_modules/@playwright/mcp/cli.js --port 1', 'caffeinate -dis', 'npm exec browser-mcp@latest']) {
+      expect(run(c), c).toEqual([])
+    }
+  })
+  it('普通长命令里只是路径 / 参数带 mcp 字样（不含 mcp@ 等排除子串）的仍会报', () => {
+    for (const c of ['vitest run tests/mcp/foo.test.ts', 'node scripts/check-mcp-config.js']) expect(run(c)).toEqual([2])
+  })
+})

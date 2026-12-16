@@ -271,6 +271,8 @@ describe('窗口与项目绑定', () => {
     await expect(controller.getSessions(1)).resolves.toEqual([])
     await expect(controller.getCurrentProject(1)).resolves.toBeNull()
     await expect(controller.sendUserInput(1, 'hi')).rejects.toThrow('此窗口尚未打开项目')
+    // repoTree（TK-32）同样只对已绑定项目的窗口可用；不接受任何参数
+    await expect(controller.repoTree(1)).rejects.toThrow('此窗口尚未打开项目')
   })
 
   it('两个窗口各开一个项目：当前项目、标题、会话互不串扰', async () => {
@@ -423,7 +425,8 @@ describe('会话异常巡检 (TK-36)', () => {
     return makeController({ settings: { watchdog: tiny }, probeMcp: probe, watchdogNow: clock.now })
   }
   const sleep = async (ms: number): Promise<void> => clock.advance(ms)
-  const errors = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.startsWith('巡检：')).map((e) => e.text)
+  // 巡检告警降级（本机看板 TK-27）：会话 / 环境类是 notice warn，任务一致性提示是 notice info——不再有 error
+  const errors = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => (e.kind === 'error' || e.kind === 'notice') && e.text.startsWith('巡检：')).map((e) => e.text)
 
   it('意外离线（不是界面手动停止）：写巡检 error 事件、左栏会话显示原因、发系统通知；30 分钟内不重复', async () => {
     controller.dispose()
@@ -468,7 +471,7 @@ describe('会话异常巡检 (TK-36)', () => {
       await controller.runWatchdog() // 记下"已合入"的起点（宽限期，TK-153）
       clock.advance(60_000)
       await controller.runWatchdog()
-      await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'error' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
+      await waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.kind === 'notice' && e.text.startsWith('巡检：任务已合入但仍在 review'))).toBe(true))
       await waitFor(async () => expect((await b?.getTask(id))?.body).toContain('flagship-watchdog：watchdog：任务已合入但仍在 review'))
       expect((await b?.getTask(id))?.status).toBe('review')
     })
@@ -976,8 +979,9 @@ describe('task-manager 例行走查 (TK-33)', () => {
 describe('用户输入丢失检测与重发 (TK-31)', () => {
   const MIN = 60_000
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
+  // 未转发输入的告警（本机看板 TK-27）：首次 error，重复经 issueKey 合并为 notice——两种都算"告警出现"
   const alerts = async (): Promise<{ seq: number; inputSeq?: number }[]> =>
-    (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.inputSeq !== undefined)
+    (await controller.listEvents(1)).filter((e) => (e.kind === 'error' || e.kind === 'notice') && e.inputSeq !== undefined)
 
   async function openWithInput(text = '@architect 回顾最初的需求'): Promise<number> {
     await controller.openProject(1, 'alpha')
@@ -2906,7 +2910,7 @@ describe('任务执行时段（TK-103）', () => {
     const id = await setup()
     await controller.checkSchedules(noon)
     await controller.checkSchedules(noon + 9 * MIN)
-    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.text.includes('执行时段已结束仍在执行')).map((e) => e.text)
+    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => (e.kind === 'error' || e.kind === 'notice') && e.text.includes('执行时段已结束仍在执行')).map((e) => e.text)
     expect(await warns()).toEqual([])
     await controller.checkSchedules(noon + 11 * MIN)
     await vi.waitFor(async () => expect(await warns()).toHaveLength(1))

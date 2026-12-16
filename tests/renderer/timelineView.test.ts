@@ -72,6 +72,7 @@ describe('timelineView 过滤（TK-212）', () => {
     expect(categoryOf('merge_result')).toBe('merge')
     expect(categoryOf('session_status')).toBe('session')
     expect(categoryOf('error')).toBe('alert')
+    expect(categoryOf('notice')).toBe('alert') // 本机看板 TK-28：降噪后的提示与告警同一过滤分组
     expect(categoryOf('release')).toBe('other')
   })
 

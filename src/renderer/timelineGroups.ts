@@ -96,6 +96,68 @@ export function errorLabel(e: FlagshipEvent): string {
 /** 同一任务连续被打回这么多次（及以上）才标为 warn。 */
 const REJECT_ALERT_COUNT = 3
 
+/** 「已恢复」标记（本机看板 TK-28）：TK-27 在问题解除时写「…（已恢复）」结尾，兼容「已恢复」开头的历史写法。 */
+export function isRecoveredNotice(e: FlagshipEvent): boolean {
+  return e.kind === 'notice' && (e.text.startsWith('已恢复') || e.text.endsWith('（已恢复）'))
+}
+
+/** 同一 issueKey 的重复提示合并（本机看板 TK-28）：lead seq → 重复事件的 seq；lead seq → 合并进它的重复事件（按 seq 升序）。 */
+export interface NoticeMerge {
+  /** 被合并掉的 repeat 事件 seq → lead 的 seq（渲染时跳过，不再单独成行） */
+  leadBy: ReadonlyMap<number, number>
+  /** lead seq → 合并进它的重复事件；没有重复的 lead 不出现 */
+  repeatsOf: ReadonlyMap<number, FlagshipEvent[]>
+}
+
+/**
+ * 把一组（组内 seq 升序）事件里同一 issueKey 的 notice 合并：首条是 lead，其余合并进它；
+ * 「已恢复」也合并进当前 lead 并收尾该 issueKey——之后再出现另起一行（是问题再次出现，不是同一次的延续）。
+ * 没有 issueKey 的 notice 不参与合并。
+ */
+export function mergeNoticeRepeats(events: readonly FlagshipEvent[]): NoticeMerge {
+  const leadBy = new Map<number, number>()
+  const repeatsOf = new Map<number, FlagshipEvent[]>()
+  const leadOf = new Map<string, FlagshipEvent>()
+  const closed = new Set<string>()
+  for (const e of events) {
+    if (e.kind !== 'notice' || e.issueKey === undefined || e.issueKey === '') continue
+    const lead = closed.has(e.issueKey) ? undefined : leadOf.get(e.issueKey)
+    if (lead === undefined) {
+      leadOf.set(e.issueKey, e)
+      closed.delete(e.issueKey)
+      continue
+    }
+    leadBy.set(e.seq, lead.seq)
+    const list = repeatsOf.get(lead.seq) ?? []
+    list.push(e)
+    repeatsOf.set(lead.seq, list)
+    if (isRecoveredNotice(e)) closed.add(e.issueKey)
+  }
+  return { leadBy, repeatsOf }
+}
+
+/** 持续时长的口语表示：不足 1 分钟不显示；分钟 / 小时 / 天各只取整数部分。 */
+function formatSpan(ms: number): string {
+  const min = Math.floor(ms / 60_000)
+  if (min < 1) return ''
+  if (min < 60) return `持续 ${min} 分钟`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `持续 ${hour} 小时`
+  return `持续 ${Math.floor(hour / 24)} 天`
+}
+
+/**
+ * 合并行的摘要（本机看板 TK-28）：「持续 N 小时 · 第 n 次」——次数取最后一条 repeat 的累计（缺省按条数算），
+ * 时长从 lead 到最后一条 repeat。没有重复（单次出现）返回空串，不显示这一行。
+ */
+export function repeatLabel(lead: FlagshipEvent, repeats: readonly FlagshipEvent[]): string {
+  const last = repeats[repeats.length - 1]
+  if (last === undefined) return ''
+  const count = last.repeat?.count ?? repeats.length + 1
+  const span = formatSpan(Date.parse(last.ts) - Date.parse(lead.ts))
+  return [span, `第 ${count} 次`].filter((p) => p !== '').join(' · ')
+}
+
 const HARMLESS_ERROR = /No job matching/i
 
 /**
@@ -118,6 +180,11 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
     }
   }
   const rejections = new Map<string, number>() // 任务 → 自上次合并成功以来连续被打回的次数
+  // 「已恢复」位置（本机看板 TK-28）：issueKey → 最后一次恢复标记的 seq；之前的同问题 error 不再告警
+  const recoveredAt = new Map<string, number>()
+  for (const e of all) {
+    if (isRecoveredNotice(e) && e.issueKey !== undefined) recoveredAt.set(e.issueKey, Math.max(recoveredAt.get(e.issueKey) ?? 0, e.seq))
+  }
   for (const e of all) {
     if (e.kind === 'merge_result' && e.text.includes('被驳回')) {
       const id = refOf(e, TASK_ID) ?? '?'
@@ -133,6 +200,8 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
       out.set(e.seq, { level: 'warn', category: 'undelivered', detail: `#${e.inputSeq}` })
     } else if (e.kind === 'error') {
       if (HARMLESS_ERROR.test(e.text)) continue
+      // 同一问题之后已「已恢复」（TK-27 写的 notice）：不再告警（本机看板 TK-28）
+      if (e.issueKey !== undefined && (recoveredAt.get(e.issueKey) ?? 0) > e.seq) continue
       out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
     } else if (e.kind === 'task_stall_escalated') {
       // 负责人闲置、催办后仍无进展（TK-308）：警示，但不算错误
@@ -194,12 +263,16 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   let interventions = 0
   let sessions = 0
   let notices = 0
+  let hints = 0
 
   for (const e of events) {
     switch (e.kind) {
       case 'message_to_user':
       case 'post_to_user':
         notices++ // 只可能是被折叠的重复通知
+        break
+      case 'notice':
+        hints++ // 降噪后的提示（本机看板 TK-28）：组头计数，但不是告警
         break
       case 'task_created':
       case 'task_updated':
@@ -264,6 +337,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   if (routed > 0) segments.push(`转发 ×${routed}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
   if (notices > 0) segments.push(`重复通知 ×${notices}（已折叠）`)
+  if (hints > 0) segments.push(`提示 ×${hints}`)
   // 告警来源：按级别与分类聚合，写明具体是什么（错误类别 / 任务号 / 输入编号），不再只写"错误 N"。
   const flagged = events.flatMap((e) => {
     const info = levels.get(e.seq)
