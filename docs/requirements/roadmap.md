@@ -16,7 +16,7 @@ MVP0 已实现并在用自身驱动开发：
 | 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；Model Provider 经 `--settings env` 注入并做启动自检 |
 | MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note`、`guide(topic?)`（低频长流程按需读取，D-83） |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入注入 triage；讨论回复由 app 直接投递给订阅者（D-84 q1，见 discussions.md §3.4） |
-| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏页签「看板（讨论 + 任务）/ Git / 文件」（本机看板 TK-31；Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
+| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏页签「看板（讨论 + 任务）/ Git / 文件」（本机看板 TK-31；Workers 已并入左栏 Worker 组，TK-141）；页签栏与收起按钮固定在右栏顶部，页签快捷键 ⇧⌘B / ⇧⌘G / ⇧⌘F：已在该页签时收起右栏（同 ⌘K），否则展开右栏并切到该页签，输入框 / 终端聚焦时也生效（TK-512，登记在 `src/shared/shortcutRegistry.ts`）+ 详情抽屉 |
 | 交付 | `electron-builder` macOS 打包（架构跟随本机 CPU）、`scripts/install-local.sh` 本地安装 |
 | 质量 | vitest 单测覆盖 main 进程存储/git/会话/MCP 与部分渲染逻辑；ESLint 0 error |
 

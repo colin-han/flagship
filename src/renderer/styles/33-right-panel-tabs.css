@@ -9,3 +9,9 @@
 .right-panel-page[hidden] { display: none; }
 .git-page-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 2px; }
 .git-page-label { font-weight: 600; }
+
+/* 页签栏固定在右栏顶部（TK-512）：右栏内容滚动时页签与收起按钮不被滚出视野；背景不透明，不透出下面滚动的内容 */
+.right-panel-head { position: sticky; top: 0; z-index: 5; background: var(--bg-panel); padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.right-panel-tab { position: relative; }
+/* 按住 ⌘ 时的快捷键提示：盖在页签中央 */
+.kbd-hint.kbd-hint-tab { left: 50%; right: auto; top: 50%; transform: translate(-50%, -50%); }

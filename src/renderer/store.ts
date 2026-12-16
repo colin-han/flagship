@@ -23,6 +23,7 @@ import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
 import { DRAWER_PINNED_KEY, EMPTY_DETAIL_NAV, detailPinTarget, isFocusInDrawer, loadDrawerPinned, pushDetailNav, stepDetailNav, type DetailNav } from './drawerLogic'
+import { loadPanelTabFor, resolvePanelTabShortcut, savePanelTabFor, type PanelTab } from './rightPanelLogic'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
@@ -181,6 +182,11 @@ interface UiState {
   panelsCollapsed: PanelsCollapsed
   /** 收放左栏 / 右栏 / 两边（⌘J / ⌘K / ⇧F12 与栏顶部按钮） */
   togglePanels(action: LayoutShortcut): void
+  /** 右栏当前页签（TK-512）：按项目记忆，没有取过的项目读 localStorage；切换时写回 */
+  rightTabs: Record<string, PanelTab>
+  setRightTab(slug: string, tab: PanelTab): void
+  /** 页签快捷键（⇧⌘B / G / F）：当前页签且右栏展开 → 收起右栏；否则展开右栏并切到该页签 */
+  pressPanelTab(tab: PanelTab): void
   setDraft(id: string, text: string): void
   /** 以最新的图片状态为准修改某输入框的待发送图片（粘贴是异步的，不能用渲染时的快照） */
   patchDetailImages(key: string, fn: (cur: DetailImages) => DetailImages): void
@@ -313,6 +319,7 @@ export const useStore = create<UiState>((set, get) => {
     detailRef: null,
     detailNav: EMPTY_DETAIL_NAV,
     panelsCollapsed: loadPanelsCollapsed({ getItem: (k) => localStorage.getItem(k) }),
+    rightTabs: {},
     detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
@@ -722,6 +729,19 @@ export const useStore = create<UiState>((set, get) => {
       const next = applyLayoutShortcut(get().panelsCollapsed, action)
       set({ panelsCollapsed: next })
       savePanelsCollapsed({ setItem: (k, v) => localStorage.setItem(k, v) }, next)
+    },
+    setRightTab(slug, tab) {
+      set((s) => ({ rightTabs: { ...s.rightTabs, [slug]: tab } }))
+      savePanelTabFor({ setItem: (k, v) => localStorage.setItem(k, v) }, slug, tab)
+    },
+    pressPanelTab(tab) {
+      const s = get()
+      const slug = s.currentSlug
+      if (slug === null) return
+      const current = s.rightTabs[slug] ?? loadPanelTabFor({ getItem: (k) => localStorage.getItem(k) }, slug)
+      const r = resolvePanelTabShortcut({ rightCollapsed: s.panelsCollapsed.right, current }, tab)
+      if (r.tab !== current) s.setRightTab(slug, r.tab)
+      if (r.rightCollapsed !== s.panelsCollapsed.right) s.togglePanels('right')
     },
     markCommentsSeen(taskId, n) {
       const key = seenKey(get().currentSlug, taskId)

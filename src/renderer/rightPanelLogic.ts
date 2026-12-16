@@ -85,6 +85,34 @@ export const PANEL_TABS: readonly { key: PanelTab; label: string }[] = [
   { key: 'git', label: 'Git' },
   { key: 'files', label: '文件' }
 ]
+/** 页签快捷键（TK-512）：⇧⌘B 看板 / ⇧⌘G Git / ⇧⌘F 文件；注册表 id 与按键码一一对应。 */
+export const PANEL_TAB_SHORTCUTS: Record<PanelTab, { id: string; code: string }> = {
+  board: { id: 'panelTabBoard', code: 'KeyB' },
+  git: { id: 'panelTabGit', code: 'KeyG' },
+  files: { id: 'panelTabFiles', code: 'KeyF' }
+}
+
+type TabKeyLike = Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+
+/**
+ * 解析页签快捷键：主修饰键（mac ⌘ / 其他 Ctrl）+ ⇧ + B / G / F；其他返回 null。
+ * 多按了 ⌥、mac 上多按 ⌃ 都不算；用 `code` 判断（与键盘布局、输入法无关）。
+ */
+export function panelTabShortcut(e: TabKeyLike, isMac: boolean): PanelTab | null {
+  if (!(isMac ? e.metaKey : e.ctrlKey) || !e.shiftKey || e.altKey || (isMac && e.ctrlKey)) return null
+  const hit = PANEL_TABS.find((t) => PANEL_TAB_SHORTCUTS[t.key].code === e.code)
+  return hit ? hit.key : null
+}
+
+/**
+ * 页签快捷键的效果：右栏展开且当前就是这个页签 → 收起右栏（同 ⌘K）；
+ * 否则（右栏收起，或当前在别的页签）→ 展开右栏并切到这个页签。
+ */
+export function resolvePanelTabShortcut(state: { rightCollapsed: boolean; current: PanelTab }, target: PanelTab): { rightCollapsed: boolean; tab: PanelTab } {
+  if (!state.rightCollapsed && state.current === target) return { rightCollapsed: true, tab: state.current }
+  return { rightCollapsed: false, tab: target }
+}
+
 const isPanelTab = (v: unknown): v is PanelTab => v === 'board' || v === 'git' || v === 'files'
 
 export const parsePanelTab = (raw: string | null): PanelTab => (isPanelTab(raw) ? raw : 'board')
