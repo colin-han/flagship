@@ -25,7 +25,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - **项目目标**（markdown）。
 - 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
 - 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
-- 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 段显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
+- 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 页显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
 - 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
@@ -112,6 +112,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 **讨论**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
 
 **讨论归档**：已定论满 20 分钟的讨论在右栏自动折叠到"已归档"组（TK-78，TK-439 由 5 分钟延长为 20 分钟），D-1 也不例外（TK-90）；用户可以给讨论打 **Pin**，被 Pin 的讨论不归档并置顶（TK-91）。
+
+**文件浏览**（本机看板 TK-32）：右栏「文件」页显示集成目录的文件树（`git ls-files`：已跟踪 + 未跟踪未忽略；不含 `node_modules`、`.git`、worktree 目录）。点文件在详情面板只读预览，行为与主入口点文件链接完全一致（TK-488）：已绑定讨论的 md / html 直接打开那个讨论，树里行尾带讨论号标记，其他文件是只读预览。目录展开状态按项目记忆，顶部路径筛选不区分大小写；详情面板正在看的文件在树里高亮并自动定位（主入口点了文件链接、或从别处打开了绑定讨论时，切到「文件」页直接看到对应文件）。
 
 **讨论的已读与修改记录**：
 

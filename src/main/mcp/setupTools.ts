@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
+import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../../shared/projectSettingsFile'
 import type { CreateProjectResult } from '../../shared/ipc'
 import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
 
@@ -54,12 +55,22 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
       notes: z.string().optional()
     })
     .strict()
+  // 主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表（TK-23）：结构与限制和仓库的项目设置文件同一套，交给共享的解析器校验
+  const portable = <K extends PortableExtraKey>(key: K): z.ZodType<NonNullable<PortableProjectSettings[K]>> =>
+    z.unknown().transform((v, ctx) => {
+      try {
+        return parsePortableField(key, v)
+      } catch (e) {
+        ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : String(e) })
+        return z.NEVER
+      }
+    })
 
   server.registerTool(
     'setup_settings',
     {
       description: [
-        '修改项目设置（只传要改的字段，部分更新；字符串字段传空串 = 恢复默认，icon / mergeChecks 传 null = 恢复默认）。改之前先用 setup_get 看当前值（用户可能在预览里改过）。校验失败会返回原因：请在对话里说明并追问，不要编造值。字段：',
+        '修改项目设置（只传要改的字段，部分更新；字符串字段传空串 = 恢复默认，icon / mergeChecks 等对象字段传 null = 恢复默认）。改之前先用 setup_get 看当前值（用户可能在预览里改过）。校验失败会返回原因：请在对话里说明并追问，不要编造值。字段：',
         '- name：项目名称。',
         '- mainBranch：主工作分支，所有任务最终合并进它；必须先和用户确认（不存在时创建项目会询问从哪个分支建）。',
         '- goal：项目目标，一两句话（Markdown）。',
@@ -70,7 +81,13 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
         '- worktreeSetup：每个新 worktree 创建后执行一次的初始化命令（bash -lc，相对仓库根或绝对路径）；默认不配置。',
         '- mergeChecks：合并前检查 {commands（默认档，至少一条）, tiers?[{name, when[glob], commands[]}], stress?{commands[]}, notes?}；默认不设置，reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」。',
-        '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。'
+        '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。',
+        '- themeColor：主题色（#rrggbb），字符串传空串 = 自动分配。',
+        '- artifactDir：Artifact 目录（仓库内相对路径），传空串 = 不启用。',
+        '- extraPrompts：附加提示词对象（键为 common / worker / 角色名，值为 markdown），传 null = 清除。',
+        '- autoHibernate：项目空闲自动休眠 {enabled?, idleMin?}，传 null = 默认（开启、10 分钟）。',
+        '- sessions：会话列表（每项 {role, model, modelProvider, cwd, kind?, tier?, profileSlot?, contextLimit?, displayName?}），传 null = 默认会话。',
+        '后五项一般只在仓库里有项目设置文件（.flagship/settings-<主工作分支>.json）时才有值：摘要里标着「来自仓库文件」的设置，除非用户要求，否则不要改动。'
       ].join('\n'),
       inputSchema: {
         name: z.string().optional(),
@@ -83,7 +100,12 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         worktreeRoot: z.string().optional(),
         worktreeSetup: z.string().optional(),
         mergeChecks: mergeChecks.nullable().optional(),
-        modelProfile: z.string().optional()
+        modelProfile: z.string().optional(),
+        themeColor: z.string().optional(),
+        artifactDir: z.string().optional(),
+        extraPrompts: portable('extraPrompts').nullable().optional(),
+        autoHibernate: portable('autoHibernate').nullable().optional(),
+        sessions: portable('sessions').nullable().optional()
       }
     },
     (patch) => run(() => ctx.apply({ op: 'settings', patch }))

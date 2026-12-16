@@ -15,12 +15,18 @@ const REAL_PROCESS_FILES = [
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
   'tests/main/project/preflight.test.ts',
+  // 项目设置保存到 git 仓库（D-6 / TK-21）
+  'tests/main/project/settingsFile.test.ts',
   'tests/scripts/signMac.test.ts',
   // 每日同步远端脚本（D-3 / TK-15）
   'tests/scripts/syncRemote.test.ts',
   // 敏感信息扫描命令行（公开仓库防护）
   'tests/scripts/sensitiveScanCli.test.ts',
   'tests/scripts/resourceCheckCli.test.ts',
+  // 更新守护脚本：超时确认框（TK-30，真实 bash + 假 osascript / pkill）
+  'tests/scripts/updateWatchdog.test.ts',
+  // 项目集成目录文件树：真实 git ls-files 用例（TK-32）
+  'tests/main/files/projectFiles.test.ts',
   // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
   'tests/main/remote/remoteRelay.test.ts',
   // 中继部署脚本（TK-265）

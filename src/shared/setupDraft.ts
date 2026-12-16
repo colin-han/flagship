@@ -3,7 +3,10 @@ import type { ChatState } from './setupChat'
 import { isTaskLevel, type TaskLevel } from './dispatchRules'
 import { normalizeMergeChecks, type MergeChecks } from './mergeChecks'
 import { normalizeIcon, type ProjectIcon } from './projectIcon'
-import { SLUG_RE } from './projectDefaults'
+import { setupSlugOf, SLUG_RE } from './projectDefaults'
+import { DEFAULT_IDLE_MIN, type AutoHibernate } from './hibernate'
+import { normalizeAutoHibernate, parsePortableField, PORTABLE_LABELS, type PortableProjectSettings, type PortableSessionSettings } from './projectSettingsFile'
+import type { ExtraPrompts } from './types'
 
 /**
  * 建项目助手的预览草案（D-96 场景一，TK-472）：助手会话通过专用 MCP 工具写入，用户在预览区逐条编辑；
@@ -34,6 +37,17 @@ export interface SetupDraftSettings {
   mergeChecks?: MergeChecks
   /** 模型 Profile（选填；空 / @default = 全局默认 Profile） */
   modelProfile?: string
+  // 以下五项表单式的新建项目里没有，只来自仓库的项目设置文件（TK-23），或助手按用户要求修改
+  /** 主题色（#rrggbb；空 = 自动分配） */
+  themeColor?: string
+  /** Artifact 目录（仓库内相对路径；空 = 不启用） */
+  artifactDir?: string
+  /** 附加提示词：common / worker / 角色名 → markdown */
+  extraPrompts?: ExtraPrompts
+  /** 项目空闲自动休眠；空 = 默认（开启、10 分钟） */
+  autoHibernate?: AutoHibernate
+  /** 会话列表（可移植字段）；空 = 默认会话 */
+  sessions?: PortableSessionSettings[]
 }
 
 /** 设置的部分更新：字符串传空串 = 恢复默认；icon / mergeChecks 传 null = 恢复默认。 */
@@ -49,6 +63,12 @@ export interface SetupSettingsPatch {
   worktreeSetup?: string
   mergeChecks?: MergeChecks | null
   modelProfile?: string
+  /** 以下五项传 null = 恢复默认 */
+  themeColor?: string
+  artifactDir?: string
+  extraPrompts?: ExtraPrompts | null
+  autoHibernate?: AutoHibernate | null
+  sessions?: PortableSessionSettings[] | null
 }
 
 export interface DraftDiscussion {
@@ -74,6 +94,18 @@ export interface SetupDraft {
   tasks: DraftTask[]
   /** 修改计数（每次操作 +1，界面据此判断是否有更新） */
   rev: number
+  /** 仓库里已有的项目设置文件（TK-23）：主工作分支确认后读取，其可移植设置已作为草案的初始值；界面与给助手的摘要据此标明来源 */
+  repoFile?: SetupRepoFile
+}
+
+/** 仓库的项目设置文件（`.flagship/settings-<主工作分支>.json`）在草案里的记录。 */
+export interface SetupRepoFile {
+  path: string
+  savedAt: string
+  /** 文件里的可移植设置 */
+  settings: PortableProjectSettings
+  /** 没有采用的项及原因（如模型 Profile 本机没有） */
+  skipped: string[]
 }
 
 export const emptyDraft = (settings: Partial<SetupDraftSettings> = {}): SetupDraft => ({
@@ -144,6 +176,26 @@ function applySettingsPatch(target: SetupDraftSettings, patch: SetupSettingsPatc
     if (mc) out.mergeChecks = mc
     else delete out.mergeChecks
   }
+  if (patch.themeColor !== undefined) {
+    if (patch.themeColor.trim() === '') delete out.themeColor
+    else out.themeColor = parsePortableField('themeColor', patch.themeColor.trim())
+  }
+  if (patch.artifactDir !== undefined) {
+    if (patch.artifactDir.trim() === '') delete out.artifactDir
+    else out.artifactDir = parsePortableField('artifactDir', patch.artifactDir.trim())
+  }
+  if (patch.extraPrompts !== undefined) {
+    if (patch.extraPrompts === null) delete out.extraPrompts
+    else out.extraPrompts = parsePortableField('extraPrompts', patch.extraPrompts)
+  }
+  if (patch.autoHibernate !== undefined) {
+    if (patch.autoHibernate === null) delete out.autoHibernate
+    else out.autoHibernate = parsePortableField('autoHibernate', patch.autoHibernate)
+  }
+  if (patch.sessions !== undefined) {
+    if (patch.sessions === null) delete out.sessions
+    else out.sessions = parsePortableField('sessions', patch.sessions)
+  }
   if (/\s/.test(out.mainBranch)) throw new Error('主工作分支名不能含空白')
   if (out.mainBranch.startsWith('-')) throw new Error('主工作分支名不能以 - 开头')
   if (out.releaseBranch !== undefined && (/\s/.test(out.releaseBranch) || out.releaseBranch.startsWith('-'))) throw new Error('发布分支名不能含空白、不能以 - 开头')
@@ -152,6 +204,103 @@ function applySettingsPatch(target: SetupDraftSettings, patch: SetupSettingsPatc
   if (out.worktreeRoot !== undefined && !isAbsPath(out.worktreeRoot)) throw new Error('worktree 根目录必须是绝对路径')
   if (out.worktreeSetup !== undefined && out.worktreeSetup.length > 1000) throw new Error('worktree 初始化命令过长')
   return out
+}
+
+/** 仓库的项目设置文件能写进草案的字段：可移植字段全部（slug / 仓库目录 / worktree 目录 / 主工作分支不在文件里）。 */
+const FILE_KEYS = Object.keys(PORTABLE_LABELS) as (keyof typeof PORTABLE_LABELS)[]
+
+/** 改名称：标识若是按旧名称 / 仓库目录名自动生成的就清掉，让它跟着新名称重新生成；用户填过的保留。 */
+function renamed(s: SetupDraftSettings, name: string): SetupDraftSettings {
+  const out: SetupDraftSettings = { ...s, name }
+  if (s.slug !== undefined && s.slug === setupSlugOf(s.name, s.repoPath ?? '')) delete out.slug
+  return out
+}
+
+/**
+ * 用仓库的项目设置文件预填草案（TK-23）：可移植字段整份来自文件（文件里没有的即恢复默认），slug / 仓库目录 /
+ * worktree 目录 / 主工作分支不动。以下情况不采用该项（保持原值）并记入 skipped：文件引用的模型 Profile 本机没有
+ * （opts.unknownProfile；采用会让创建失败）、图标 / 发布分支 / 自动休眠不合法。
+ */
+export function applyRepoFileToDraft(draft: SetupDraft, file: { path: string; savedAt: string; settings: PortableProjectSettings }, opts: { unknownProfile?: string } = {}): SetupDraft {
+  const fs = file.settings
+  const skipped: string[] = []
+  const settings: SetupDraftSettings = renamed(draft.settings, fs.name)
+  for (const k of FILE_KEYS) if (k !== 'name') delete settings[k]
+  settings.goal = fs.goal
+  if (fs.releaseBranch !== undefined) {
+    if (/\s/.test(fs.releaseBranch) || fs.releaseBranch.startsWith('-')) skipped.push(`发布分支「${fs.releaseBranch}」不合法，未采用`)
+    else settings.releaseBranch = fs.releaseBranch
+  }
+  if (fs.icon !== undefined) {
+    const n = normalizeIcon(fs.icon)
+    if (n.warn || !n.icon) skipped.push('项目图标不合法，未采用')
+    else settings.icon = n.icon
+  }
+  if (fs.themeColor !== undefined) settings.themeColor = fs.themeColor
+  if (fs.artifactDir !== undefined) settings.artifactDir = fs.artifactDir
+  if (fs.worktreeSetup !== undefined) settings.worktreeSetup = fs.worktreeSetup.command // 草案里只有命令；超时等其余设置不带过来
+  if (fs.mergeChecks !== undefined) settings.mergeChecks = fs.mergeChecks
+  if (fs.extraPrompts !== undefined) settings.extraPrompts = fs.extraPrompts
+  if (fs.sessions !== undefined) settings.sessions = fs.sessions
+  if (fs.autoHibernate !== undefined) {
+    const h = normalizeAutoHibernate(fs.autoHibernate)
+    if (h === undefined) skipped.push('自动休眠设置不合法，未采用')
+    else if (Object.keys(h).length > 0) settings.autoHibernate = h
+  }
+  if (fs.modelProfile !== undefined && opts.unknownProfile === undefined) settings.modelProfile = fs.modelProfile
+  else if (opts.unknownProfile !== undefined) {
+    if (draft.settings.modelProfile !== undefined) settings.modelProfile = draft.settings.modelProfile // 不采用：保持原值
+    skipped.push(`模型 Profile「${opts.unknownProfile}」本机没有，未采用`)
+  }
+  return { ...draft, settings, repoFile: { path: file.path, savedAt: file.savedAt, settings: fs, skipped }, rev: draft.rev + 1 }
+}
+
+/** 换了仓库 / 主工作分支后新组合没有设置文件：把预填的字段恢复成预填前的值（base），其余设置沿用草案当前的。 */
+export function restoreRepoFile(draft: SetupDraft, base: SetupDraftSettings): SetupDraft {
+  const settings = renamed(draft.settings, base.name)
+  for (const k of FILE_KEYS) {
+    if (k !== 'name') delete settings[k]
+  }
+  if (base.goal !== undefined) settings.goal = base.goal
+  if (base.releaseBranch !== undefined) settings.releaseBranch = base.releaseBranch
+  if (base.icon !== undefined) settings.icon = base.icon
+  if (base.themeColor !== undefined) settings.themeColor = base.themeColor
+  if (base.artifactDir !== undefined) settings.artifactDir = base.artifactDir
+  if (base.worktreeSetup !== undefined) settings.worktreeSetup = base.worktreeSetup
+  if (base.mergeChecks !== undefined) settings.mergeChecks = base.mergeChecks
+  if (base.extraPrompts !== undefined) settings.extraPrompts = base.extraPrompts
+  if (base.autoHibernate !== undefined) settings.autoHibernate = base.autoHibernate
+  if (base.modelProfile !== undefined) settings.modelProfile = base.modelProfile
+  if (base.sessions !== undefined) settings.sessions = base.sessions
+  const { repoFile: _drop, ...rest } = draft
+  void _drop
+  return { ...rest, settings, rev: draft.rev + 1 }
+}
+
+/** 当前值仍与仓库设置文件一致的字段（界面标「来自仓库文件」，给助手的摘要据此提醒不要改动）；改过的不再标。 */
+export function repoFileFields(draft: SetupDraft | null): Array<keyof typeof PORTABLE_LABELS> {
+  if (!draft?.repoFile) return []
+  const s = draft.settings as unknown as Record<string, unknown>
+  const f = draft.repoFile.settings as unknown as Record<string, unknown>
+  // 草案里的 worktree 初始化只有命令（文件里还可能有超时等）；图标按规整后的值比较
+  const same = (k: keyof typeof PORTABLE_LABELS): boolean => {
+    if (!(k in f)) return false
+    if (k === 'worktreeSetup') return s[k] === ((f[k] as { command?: string } | undefined)?.command ?? undefined)
+    if (k === 'icon') return JSON.stringify(normalizeIcon(s[k] as ProjectIcon).icon ?? null) === JSON.stringify(normalizeIcon(f[k] as ProjectIcon).icon ?? null)
+    return JSON.stringify(s[k] ?? null) === JSON.stringify(f[k] ?? null)
+  }
+  return FILE_KEYS.filter(same)
+}
+
+/** 一个会话的摘要：角色（档位）· 模型 · Model Provider · 运行目录。 */
+export function describeSession(s: PortableSessionSettings): string {
+  const cwd = s.cwd === 'repo' ? '仓库目录' : s.cwd === 'worktree' ? 'worktree' : '集成目录'
+  return [s.role + (s.tier ? `（${s.tier}）` : ''), s.model, s.modelProvider, cwd].join(' · ')
+}
+
+/** 自动休眠设置的摘要。 */
+export function describeAutoHibernate(h: AutoHibernate): string {
+  return h.enabled === false ? '关闭' : `开启，空闲 ${h.idleMin ?? DEFAULT_IDLE_MIN} 分钟`
 }
 
 /** 应用一个操作，返回新草案（不修改入参）；不合法时抛错，草案不变。 */
@@ -244,26 +393,41 @@ export interface SetupAssistantStartResult {
 /** 助手结束的原因：closed = 用户取消；created = 项目已创建（进程意外退出不算结束，见聊天事件 exited） */
 export type SetupAssistantEndReason = 'closed' | 'created'
 
-/** 预览给助手看的摘要（MCP 工具返回值）。 */
+/**
+ * 预览给助手看的摘要（MCP 工具返回值）。仍与仓库项目设置文件一致的设置标着「（来自仓库文件）」，
+ * 末尾说明这些设置除非用户要求否则不要改动（TK-23）。
+ */
 export function draftSummary(d: SetupDraft): string {
   const s = d.settings
+  const from = new Set<string>(repoFileFields(d))
+  const mark = (k: keyof typeof PORTABLE_LABELS): string => (from.has(k) ? '（来自仓库文件）' : '')
   const lines = [
     `仓库目录：${s.repoPath || '（未知）'}`,
-    `项目名称：${s.name || '（未定）'}`,
+    `项目名称：${s.name || '（未定）'}${mark('name')}`,
     `标识（slug）：${s.slug || '（自动按名称 / 仓库目录名生成）'}`,
     `主工作分支：${s.mainBranch || '（未确认）'}`,
-    `发布分支：${s.releaseBranch || '（默认：与主工作分支相同）'}`,
-    `项目目标：${s.goal || '（空）'}`,
-    `项目图标：${s.icon ? (s.icon.kind === 'file' ? `仓库文件 ${s.icon.path}` : `${s.icon.name} ${s.icon.color}`) : '（默认：按名称与标识自动生成）'}`,
+    `发布分支：${s.releaseBranch || '（默认：与主工作分支相同）'}${mark('releaseBranch')}`,
+    `项目目标：${s.goal || '（空）'}${mark('goal')}`,
+    `项目图标：${s.icon ? (s.icon.kind === 'file' ? `仓库文件 ${s.icon.path}` : `${s.icon.name} ${s.icon.color}`) : '（默认：按名称与标识自动生成）'}${mark('icon')}`,
+    `主题色：${s.themeColor || '（默认：自动分配）'}${mark('themeColor')}`,
+    `Artifact 目录：${s.artifactDir || '（默认：不启用）'}${mark('artifactDir')}`,
     `worktree 根目录：${s.worktreeRoot || '（默认：~/.flagship/worktrees/<标识>）'}`,
-    `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}`,
-    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.stress ? '、有压力段' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}`,
-    `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}`,
+    `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}${mark('worktreeSetup')}`,
+    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.stress ? '、有压力段' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}${mark('mergeChecks')}`,
+    `附加提示词：${s.extraPrompts ? Object.keys(s.extraPrompts).join('、') : '（无）'}${mark('extraPrompts')}`,
+    `自动休眠：${s.autoHibernate ? describeAutoHibernate(s.autoHibernate) : '（默认：开启，空闲 10 分钟）'}${mark('autoHibernate')}`,
+    `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}${mark('modelProfile')}`,
+    `会话：${s.sessions ? s.sessions.map(describeSession).join('；') : '（默认会话）'}${mark('sessions')}`,
     `D-1 需求初稿：${d.requirement ? `${d.requirement.length} 字` : '（空）'}`,
     `讨论草案：${d.discussions.length === 0 ? '无' : d.discussions.map((x) => `${x.key}「${x.title}」`).join('、')}`,
     `任务草案：${d.tasks.length === 0 ? '无' : d.tasks.map((x) => `${x.key}「${x.title}」${x.priority} L${x.level}`).join('、')}`
   ]
   const block = draftBlockReason(d)
   lines.push(block ? `还不能创建：${block}` : '可以创建：请用户在右侧预览里检查后点「创建项目」')
+  if (d.repoFile && from.size > 0) {
+    const names = [...from].map((k) => PORTABLE_LABELS[k as keyof typeof PORTABLE_LABELS]).join('、')
+    const notUsed = d.repoFile.skipped.length > 0 ? `没有采用的：${d.repoFile.skipped.join('；')}。` : ''
+    lines.push(`以上标着「来自仓库文件」的设置（${names}）读自仓库的 ${d.repoFile.path}，是这个仓库之前保存过的项目设置：除非用户要求，否则不要改动；用户要求改时照常用 setup_settings 改，并在对话里说明改了什么。${notUsed}`)
+  }
   return lines.join('\n')
 }

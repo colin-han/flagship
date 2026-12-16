@@ -30,6 +30,7 @@ import type { GitDeps } from '../git/gitStatus'
 import type { AppLocation } from '../update/appLocation'
 import type { CodesignRunner } from '../update/signing'
 import type { StartupMarks } from '../startupLog'
+import type { RestoreScene } from './restoreWatchdog'
 import type { GitRunner, SpawnFn, SpawnWatchdog } from '../update/selfUpdate'
 import type { WindowRecord } from '../store/appState'
 import type { RestartGateDeps } from '../restartGate'
@@ -42,6 +43,7 @@ import { SchedulerService } from '../scheduler/schedulerService'
 import { type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorService } from '../monitor/monitorService'
 import { EventLog } from '../store/eventLog'
+import type { IssuesService } from './issues'
 import type { SleepBlocker } from '../sleepGuard'
 import type { GatewayInfo } from '../../shared/smartProfiles'
 
@@ -211,6 +213,8 @@ export interface AppControllerDeps {
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
+  /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */
+  restoreWatchdog?: { timeoutMs?: number; collect?: (stage: string) => RestoreScene | Promise<RestoreScene> }
 }
 
 export interface ProjectContext {
@@ -221,6 +225,8 @@ export interface ProjectContext {
   /** 配置修改（增删改 worker）串行执行 */
   configChain: Promise<unknown>
   events: EventLog
+  /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
+  issues: IssuesService
   board: BoardStore
   /** 计划任务（scheduler）：存储与到点生成任务 */
   schedulers: SchedulerService

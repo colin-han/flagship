@@ -8,6 +8,9 @@ import { PreflightPanel } from './PreflightPanel'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksOfForm } from '../mergeChecksLogic'
 import type { PreflightItem } from '@shared/projectPreflight'
+import { repoSettingsNotice } from '@shared/projectSettingsFile'
+import type { RepoSettingsReadView } from '@shared/ipc'
+import { REPO_PREFILL_LABELS, repoPrefillKey, repoPrefillOf, repoPrefillWarning, restoreRepoPrefill, withDerivedSlug } from '../repoSettingsPrefill'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
@@ -58,6 +61,64 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   const [preflight, setPreflight] = useState<PreflightItem[] | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const rootSeq = useRef(0)
+  // 仓库设置文件预填（D-6 / TK-23）：仓库路径或主工作分支变化后，读仓库里该分支的 .flagship/settings-<分支>.json
+  const [prefill, setPrefill] = useState<{ path: string; savedAt: string; fields: string[]; skipped: string[] } | null>(null)
+  const [prefillWarn, setPrefillWarn] = useState<string | null>(null)
+  /** 最新的表单与 slugTouched（异步读完文件时要读当前值；ref 只在 effect 里更新） */
+  const latest = useRef({ form, slugTouched })
+  useEffect(() => {
+    latest.current = { form, slugTouched }
+  })
+  /** 预填前的表单：清除预填、或换了仓库 / 分支后没有文件时，用它把预填的字段恢复原值 */
+  const prefillBase = useRef<NewProjectFormValues | null>(null)
+  /** 用户点过「清除预填」的「仓库 + 分支」：两者没再变之前不重新预填 */
+  const dismissedKey = useRef<string | null>(null)
+  const prefillSeq = useRef(0)
+  const repoTarget = repoPrefillKey(form)
+
+  const dropPrefill = (): void => {
+    const base = prefillBase.current
+    prefillBase.current = null
+    setPrefill(null)
+    if (base) setForm((f) => withDerivedSlug(restoreRepoPrefill(f, base), latest.current.slugTouched))
+  }
+
+  const clearPrefill = (): void => {
+    dismissedKey.current = repoTarget.key
+    prefillSeq.current++
+    dropPrefill()
+    setPrefillWarn(null)
+  }
+
+  // 输入停顿 300ms 后读一次（分支名是一个字一个字敲的）；过期结果丢弃
+  useEffect(() => {
+    if (dismissedKey.current !== repoTarget.key) dismissedKey.current = null
+    if (dismissedKey.current !== null) return
+    const my = ++prefillSeq.current
+    const judge = async (): Promise<void> => {
+      let view: RepoSettingsReadView
+      try {
+        view = repoTarget.key === '' ? { status: 'missing', path: '' } : await window.flagship.readRepoProjectSettings(repoTarget.repoPath, repoTarget.mainBranch)
+      } catch (e) {
+        view = { status: 'unreadable', path: '', error: errMsg(e) }
+      }
+      if (my !== prefillSeq.current || dismissedKey.current === repoTarget.key) return
+      if (view.status === 'found') {
+        const plan = repoPrefillOf(view.file.settings, view)
+        if (!prefillBase.current) prefillBase.current = latest.current.form
+        setForm((f) => withDerivedSlug({ ...f, ...plan.values }, latest.current.slugTouched))
+        setPrefill({ path: view.path, savedAt: view.file.savedAt, fields: plan.fields.map((k) => REPO_PREFILL_LABELS[k]), skipped: plan.skipped })
+        setPrefillWarn(null)
+        return
+      }
+      // 没有文件：行为与没有这个功能时完全一致；文件坏了 / 读不了：不预填，给一行警告
+      dropPrefill()
+      setPrefillWarn(repoPrefillWarning(view))
+    }
+    const t = setTimeout(() => void judge(), 300)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repoTarget.key])
   // 填了内容还没创建，或正在创建：新版本安装后的自动重启会等待。
   const dirty = submitting || [form.name, form.slug, form.repoPath, form.goal].some((v) => v.trim() !== '')
   const blockingProps = useRestartBlocker('new-project', dirty)
@@ -139,6 +200,23 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   return (
     <form className="new-project" {...blockingProps} onSubmit={(e) => void submit(e)}>
       <h2>新项目</h2>
+      {prefill && (
+        <div className="repo-prefill-note" role="status" data-testid="repo-prefill">
+          <span>
+            {repoSettingsNotice(prefill.path, prefill.savedAt)}
+            {prefill.fields.length > 0 && `；已填：${prefill.fields.join('、')}`}
+            {prefill.skipped.length > 0 && `。${prefill.skipped.join('；')}`}
+          </span>
+          <button type="button" className="btn small" onClick={clearPrefill} disabled={submitting} data-testid="repo-prefill-clear">
+            清除预填，恢复默认
+          </button>
+        </div>
+      )}
+      {prefillWarn && (
+        <div className="repo-prefill-note warn" role="status" data-testid="repo-prefill-warn">
+          <span>{prefillWarn}</span>
+        </div>
+      )}
       <label>
         <span>名称</span>
         <input autoFocus value={form.name} onChange={(e) => setName(e.target.value)} disabled={submitting} placeholder="例如 Flagship" />
