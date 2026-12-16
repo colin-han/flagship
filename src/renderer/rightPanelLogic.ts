@@ -78,6 +78,37 @@ export function savePhaseGroupsFor(storage: Pick<KvStorage, 'setItem'>, slug: st
   }
 }
 
+/** 右栏页签（TK-31）：固定顺序；「文件」页先占位，后续任务接入内容。 */
+export type PanelTab = 'board' | 'git' | 'files'
+export const PANEL_TABS: readonly { key: PanelTab; label: string }[] = [
+  { key: 'board', label: '看板' },
+  { key: 'git', label: 'Git' },
+  { key: 'files', label: '文件' }
+]
+const isPanelTab = (v: unknown): v is PanelTab => v === 'board' || v === 'git' || v === 'files'
+
+export const parsePanelTab = (raw: string | null): PanelTab => (isPanelTab(raw) ? raw : 'board')
+
+/** 旧的全局页签键不设（页签从一开始就按项目存）；存储键与折叠状态同一前缀风格。 */
+export const panelTabKey = (slug: string): string => `flagship.rightPanel.tab:${slug}`
+
+/** 读某项目的当前页签：自己的键 → 「看板」；存储抛错 / 值不合法都回退看板。 */
+export function loadPanelTabFor(storage: Pick<KvStorage, 'getItem'>, slug: string): PanelTab {
+  try {
+    return parsePanelTab(storage.getItem(panelTabKey(slug)))
+  } catch {
+    return 'board'
+  }
+}
+
+export function savePanelTabFor(storage: Pick<KvStorage, 'setItem'>, slug: string, tab: PanelTab): void {
+  try {
+    storage.setItem(panelTabKey(slug), tab)
+  } catch {
+    // 存储不可用时页签仅在本次运行内有效
+  }
+}
+
 /** 合并时间（毫秒）：mergedAt，旧任务没有时退回 updatedAt。 */
 export const mergedTimeOf = (t: Task): number => {
   const ms = Date.parse(t.mergedAt ?? t.updatedAt)

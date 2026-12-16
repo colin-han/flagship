@@ -16,7 +16,7 @@ MVP0 已实现并在用自身驱动开发：
 | 会话 | `claude --bg` 托管四个会话（triage / architect / worker-1 / reviewer），`claude agents --json` 轮询忙闲，`claude attach` + node-pty 挂载终端；Model Provider 经 `--settings env` 注入并做启动自检 |
 | MCP | 本地 HTTP MCP 服务：讨论、任务、合并、`post_to_user`、`project_info`、`session_hello`、`route_note`、`guide(topic?)`（低频长流程按需读取，D-83） |
 | 编排 | 新项目表单 → worktree → 信任预置 → D-1 → 启动会话；triageBridge 把主入口输入注入 triage；讨论回复由 app 直接投递给订阅者（D-84 q1，见 discussions.md §3.4） |
-| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏讨论/任务/Git 三段（Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
+| 界面 | 左栏会话列表、中栏主入口时间线 / 终端、右栏页签「看板（讨论 + 任务）/ Git / 文件」（本机看板 TK-31；Workers 已并入左栏 Worker 组，TK-141）+ 详情抽屉 |
 | 交付 | `electron-builder` macOS 打包（架构跟随本机 CPU）、`scripts/install-local.sh` 本地安装 |
 | 质量 | vitest 单测覆盖 main 进程存储/git/会话/MCP 与部分渲染逻辑；ESLint 0 error |
 
@@ -955,6 +955,9 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-505 M1：DSH 原生插件 packages/dsh-plugin（P-11） | P1 | merged |
 | TK-506 修复 costService 测试依赖真实时钟 | P0 | merged |
 | TK-507 docs: roadmap.md 补 P-11 阶段小结 | P2 | in_progress |
+| TK-30（本机看板）自动更新启动超时先弹确认框：由用户选「回滚到上一版」还是「继续等待」，无人应答才自动回滚 | P0 | merged |
+| TK-31（本机看板）右栏分页（一）：页签骨架——现有讨论 / 任务归为「看板」页，Git 移到独立的「Git」页，「文件」页占位 | P0 | merged |
+| TK-32（本机看板）右栏分页（二）：「文件」页——集成目录文件树，点文件在详情面板预览；md / html 直接打开关联讨论 | P0 | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 
@@ -963,7 +966,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 - `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
 - 已有项目打开时缺少 task-manager 则自动补入配置（TK-64 之后提示词不含名单，其他会话无需重启，TK-115）。
 - **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、集成目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到 `git remote` 列出的全部远端（TK-313；按名字排序逐个推，某个远端失败不影响其他；`--remote` 可重复、只推指定的远端，不存在则发布前报错；`FLAGSHIP_PUSH_REMOTES` 列出每个远端的结果），这是仓库里唯一被授权的 push——不强推、不推 develop；某远端 main 不是祖先时该远端拒绝并报错；推送失败不回滚本地发布，退出码 3 并逐个远端提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
-- **"热加载"的实现方式**（D-2 定）：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"（TK-19）。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安装前在构建目录跑检查，失败不装、不重试；安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚。**重启时机**：任一窗口的任一输入框有未提交内容、或有进行中的提交时不重启，并在输入框上方提示；全部干净后才重启。终端输入属于 claude 会话，不纳入判定。
+- **"热加载"的实现方式**（D-2 定）：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"（TK-19）。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安装前在构建目录跑检查，失败不装、不重试；安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚（TK-30 起先抄启动日志末尾进守护日志，再弹系统确认框让用户选「继续等待」（再等 5 分钟，最多连续 3 次）或「回滚到上一版」（默认，Esc 与无人应答 120 秒同回滚）；弹框期间 `launch-ok` 出现即关框按成功收尾；e2e / 无 osascript / 非图形会话不弹框直接回滚，`update-failed.json` 的 `reason` 区分各路径）。**重启时机**：任一窗口的任一输入框有未提交内容、或有进行中的提交时不重启，并在输入框上方提示；全部干净后才重启。终端输入属于 claude 会话，不纳入判定。
 - **worker 名字与专长**（TK-16）：名字即角色名（会话名 `<slug>-<名字>`），创建后不可改；`SessionConfig.kind='worker'` 标识 worker（旧的 `worker-N` 自动推断）；`taskFilter`（markdown）限定取任务范围，可修改，会话重启后生效。**（taskFilter 已由 [dispatch.md](dispatch.md) / D-32 废弃）**
 - **任务指定执行者**（TK-17）：任务可选字段 `worker`；指定后只有该 worker 能 `task_claim`；由 architect 按专长指定，或由 task-manager 按用户指令指定。**（已由 [dispatch.md](dispatch.md) / D-32 废弃）**
 - **@ 指名**（TK-29）：仍经 triage，不由 app 直接注入目标会话（避免往忙碌终端插字、保留转发记录）。app 解析 `@角色` 后以 `[to: ...]` 标记交给 triage，triage 原样转发、不做判断。

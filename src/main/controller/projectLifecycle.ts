@@ -5,11 +5,14 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
+import { readFromRepo } from '../project/settingsFile'
+import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
+import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
-import type { ApplyFixesRequest, PreflightRequest } from '../../shared/ipc'
+import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
@@ -28,6 +31,8 @@ import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
 import { notifyMergeEvent } from '../project/mergeNotice'
 import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
+import { RestoreWatchdog } from './restoreWatchdog'
+import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
@@ -92,6 +97,31 @@ export class ProjectLifecycleService {
   defaultWorktreeRoot(slug: string): string {
     validateSlug(slug)
     return defaultWorktreeRoot(slug, this.h.deps.paths.isDev)
+  }
+
+  /**
+   * 新建项目预填（D-6 / TK-23）：读仓库里该主工作分支的设置文件（只读；主工作分支没检出时走 git show）。
+   * 文件不存在 / 不合法 / 读取失败都如实返回，不抛错——预填只是锦上添花，不能挡住创建项目。
+   * 文件引用的模型 Profile 本机没有时用 unknownProfile 指出，由界面 / 助手决定不采用（采用会让创建失败）。
+   */
+  async readRepoProjectSettings(repoPath: string, mainBranch: string): Promise<RepoSettingsReadView> {
+    const path = settingsFileName(mainBranch)
+    let text: string | undefined
+    try {
+      text = await readFromRepo(repoPath, mainBranch, this.h.deps.artifactGit ?? realArtifactGitDeps())
+    } catch (e) {
+      return { status: 'unreadable', path, error: e instanceof Error ? e.message : String(e) }
+    }
+    if (text === undefined) return { status: 'missing', path }
+    let file: ProjectSettingsFile
+    try {
+      file = parseProjectSettings(text)
+    } catch (e) {
+      return { status: 'invalid', path, error: e instanceof Error ? e.message : String(e) }
+    }
+    const profile = file.settings.modelProfile
+    const known = profile !== undefined && profile !== USE_DEFAULT && (this.h.deps.settings.modelProfiles?.[profile] !== undefined || this.h.deps.settings.smartProfiles?.[profile] !== undefined)
+    return { status: 'found', path, file, ...(profile !== undefined && !known ? { unknownProfile: profile } : {}) }
   }
 
   /**
@@ -222,7 +252,7 @@ export class ProjectLifecycleService {
    * 在发起调用的窗口中打开项目。项目已在另一个窗口打开时聚焦那个窗口，不在本窗口重复打开。
    * 项目在后台运行（D-57：已启动、没有窗口）时直接挂回本窗口，不重新对账、不重启会话。
    */
-  openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<void> {
+  openProject(windowId: WindowId, slug: string, onStage?: (patch: Partial<LoadingState>) => void, progress?: (label: string) => void): Promise<void> {
     return this.h.windowState.serial(async () => {
       validateSlug(slug)
       if (this.h.bindings.get(windowId) === slug) {
@@ -247,7 +277,7 @@ export class ProjectLifecycleService {
         console.log(`[项目] 后台运行中的项目 ${slug} 已挂回窗口`)
         return
       }
-      const { ctx, added } = await this.loadContext(slug, onStage)
+      const { ctx, added } = await this.loadContext(slug, onStage, progress)
       if (!this.h.deps.host.exists(windowId)) return // 打开过程中窗口已关闭
       this.h.contexts.set(slug, ctx)
       this.bind(windowId, ctx)
@@ -263,30 +293,43 @@ export class ProjectLifecycleService {
   }
 
   /** 载入项目上下文（还没有则新建）：取消归档、补默认会话、迁移配置、写出提示词；不绑定窗口、不激活。 */
-  private async loadContext(slug: string, onStage?: (patch: Partial<LoadingState>) => void): Promise<{ ctx: ProjectContext; added: ProjectConfig['sessions'] }> {
+  private async loadContext(slug: string, onStage?: (patch: Partial<LoadingState>) => void, progress?: (label: string) => void): Promise<{ ctx: ProjectContext; added: ProjectConfig['sessions'] }> {
     let ctx = this.h.contexts.get(slug)
-    let stored = ctx ? ctx.cfg : await this.h.store.get(slug)
+    let stored: ProjectConfig | undefined
+    if (ctx) stored = ctx.cfg
+    else {
+      progress?.('store.get（读项目配置）')
+      stored = await this.h.store.get(slug)
+    }
     if (!stored) throw new Error(`项目 ${slug} 不存在`)
     onStage?.({ stage: 'restoring', projectName: stored.name })
     // 打开已归档的项目即恢复（D-69：先解包数据、重建 worktree；旧式只隐藏的归档只清标记）
     if (stored.archived) {
+      progress?.('restoreNow（归档恢复）')
       await this.restoreNow(stored)
+      progress?.('restoreNow 完成')
       stored = (await this.h.store.get(slug)) ?? stored
     }
     // 旧项目缺少默认会话（如 task-manager）时补入并写回 project.json。
+    progress?.('fillMissingDefaults（补默认会话）')
     const filled = await this.h.workers.fillMissingDefaults(stored)
     const added = filled.added
+    progress?.('migrateReleaseBranch（迁移配置）')
     const cfg = await this.h.updates.migrateReleaseBranch(filled.cfg)
-    if (!ctx) ctx = this.h.contexts_.buildContext(cfg)
-    else for (const session of added) ctx.sessions.addSession(session)
+    if (!ctx) {
+      progress?.('buildContext（构建项目上下文）')
+      ctx = this.h.contexts_.buildContext(cfg)
+    } else for (const session of added) ctx.sessions.addSession(session)
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
     // 提示词须在对账（可能启动会话）之前写出。
+    progress?.('writePromptFiles（写提示词）')
     await writePromptFiles(
       ctx.dir,
       ctx.cfg.sessions.map((s) => s.role),
       this.h.contexts_.promptVarsOf(ctx.cfg)
     )
+    progress?.('loadContext 完成')
     return { ctx, added }
   }
 
@@ -348,24 +391,49 @@ export class ProjectLifecycleService {
     await this.openProject(created, slug)
   }
 
-  /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。 */
+  /** 启动恢复：在给定窗口中打开项目；失败只上报（窗口仍可选择/新建项目）。恢复全程由看门狗看护（TK-24）：卡住时记录现场并上报，不中断恢复。 */
   async restoreProject(windowId: WindowId, slug: string): Promise<void> {
     const known = this.h.contexts.get(slug)?.cfg.name ?? slug
     this.h.loadingScreen.loading.delete(windowId)
     this.h.loadingScreen.setLoading(windowId, { stage: 'starting' }, { stage: 'starting', slug, projectName: known })
+    const startup = this.h.deps.startup
+    const wdCfg = this.h.deps.restoreWatchdog
+    const watchdog = new RestoreWatchdog({
+      slug,
+      collect: wdCfg?.collect ?? (async (stage) => {
+        const cfg = this.h.contexts.get(slug)?.cfg ?? (await this.h.store.get(slug).catch(() => undefined))
+        return collectRestoreScene({ slug, dataDir: this.h.deps.paths.dataDir, ...(cfg?.repoPath ? { repoPath: cfg.repoPath } : {}), stage })
+      }),
+      note: (line) => startup?.note?.(line),
+      report: (detail) => this.h.reportAppError(detail),
+      ...(wdCfg?.timeoutMs !== undefined ? { timeoutMs: wdCfg.timeoutMs } : {})
+    })
+    watchdog.start()
     try {
-      const startup = this.h.deps.startup
       startup?.mark(`${slug}: 开始恢复项目`)
-      await this.openProject(windowId, slug, (patch) => {
-        if (patch.stage) startup?.mark(`${slug}: ${patch.stage}`)
-        this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch })
-      })
+      await this.openProject(
+        windowId,
+        slug,
+        (patch) => {
+          if (patch.stage) {
+            startup?.mark(`${slug}: ${patch.stage}`)
+            watchdog.feed(patch.stage)
+          }
+          this.h.loadingScreen.setLoading(windowId, { stage: 'restoring', ...patch })
+        },
+        (label) => {
+          startup?.mark(`${slug}: ${label}`)
+          watchdog.feed(label)
+        }
+      )
       this.h.loadingScreen.setLoading(windowId, { stage: 'ready' })
       startup?.mark(`${slug}: ready（界面可用）`)
       console.log(`[项目] 已恢复项目 ${slug}`)
     } catch (e) {
       this.h.loadingScreen.setLoading(windowId, { stage: this.h.loadingScreen.loading.get(windowId)?.stage ?? 'starting', error: errMsg(e) })
       this.h.reportAppError(`恢复项目 ${slug} 失败：${errMsg(e)}`)
+    } finally {
+      watchdog.stop()
     }
   }
 

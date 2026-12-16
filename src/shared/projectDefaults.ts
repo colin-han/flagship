@@ -50,24 +50,31 @@ export function setupSlugOf(name: string, repoPath: string, explicit = ''): stri
 /**
  * 用助手草案拼出项目配置（TK-481：覆盖手动表单的全部字段）：名称 / 主工作分支 / 目标 / 发布分支 / 图标 / worktree 初始化 / 合并检查来自草案；
  * worktree 目录与模型 Profile 由调用方按「草案值，没填取默认」解析后传入；默认会话与手动表单一致（会话按角色绑定槽位）。
+ * 主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表只在草案带了的才有（来自仓库的项目设置文件，或助手按用户要求改的，TK-23）：
+ * 用的是草案最终的值；草案里有会话列表时就用它（含各自的槽位），不再按默认会话绑定槽位。
  */
 export function setupProjectConfig(draft: SetupDraft, opts: { repoPath: string; slug: string; worktreeRoot: string; modelProfile: string }, defaults: readonly SessionConfig[]): ProjectConfig {
   const profile = opts.modelProfile.trim()
+  const s = draft.settings
   return {
     slug: opts.slug,
-    name: draft.settings.name.trim(),
+    name: s.name.trim(),
     repoPath: opts.repoPath.trim(),
-    mainBranch: draft.settings.mainBranch.trim(),
-    goal: draft.settings.goal,
-    ...(draft.settings.releaseBranch ? { releaseBranch: draft.settings.releaseBranch } : {}),
-    ...(draft.settings.icon ? { icon: draft.settings.icon } : {}),
+    mainBranch: s.mainBranch.trim(),
+    goal: s.goal,
+    ...(s.releaseBranch ? { releaseBranch: s.releaseBranch } : {}),
+    ...(s.icon ? { icon: s.icon } : {}),
+    ...(s.themeColor ? { themeColor: s.themeColor } : {}),
+    ...(s.artifactDir ? { artifactDir: s.artifactDir } : {}),
     worktreeRoot: opts.worktreeRoot,
-    ...(draft.settings.worktreeSetup ? { worktreeSetup: { command: draft.settings.worktreeSetup } } : {}),
-    ...(draft.settings.mergeChecks ? { mergeChecks: draft.settings.mergeChecks } : {}),
+    ...(s.worktreeSetup ? { worktreeSetup: { command: s.worktreeSetup } } : {}),
+    ...(s.mergeChecks ? { mergeChecks: s.mergeChecks } : {}),
+    ...(s.extraPrompts ? { extraPrompts: s.extraPrompts } : {}),
+    ...(s.autoHibernate ? { autoHibernate: s.autoHibernate } : {}),
     ...(profile ? { modelProfile: profile } : {}),
-    sessions: defaults.map((s) => {
-      const slot = profile ? defaultSlotOfRole(s.role) : undefined
-      return slot ? { ...s, profileSlot: slot } : { ...s }
+    sessions: s.sessions ? s.sessions.map((x) => ({ ...x })) : defaults.map((d) => {
+      const slot = profile ? defaultSlotOfRole(d.role) : undefined
+      return slot ? { ...d, profileSlot: slot } : { ...d }
     })
   }
 }

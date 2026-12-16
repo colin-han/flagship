@@ -39,6 +39,11 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
       if (!e.ref || !/→ failed$/.test(e.text.trim())) return undefined
       return sessionCandidate(e.ref, projectName, e.text)
     }
+    case 'notice': {
+      // 巡检告警降级后（本机看板 TK-27）：warn 级的仍发系统通知（照旧），info 级（任务一致性提示、重复报告）不打扰
+      if (e.level !== 'warn') return undefined
+      // fallthrough：与 error 的巡检告警同一套处理
+    }
     case 'error': {
       // 巡检告警（watchdog）：`巡检：<标签>：<详情>`，ref 是出问题的会话（项目级问题挂在 triage 名下）。
       if (e.text.startsWith(WATCHDOG_PREFIX) && e.ref) {

@@ -7,6 +7,8 @@ export interface StartupMarks {
   mark(label: string): void
   /** 记一段已知耗时（如后台拉起某个会话） */
   span(label: string, ms: number): void
+  /** 追加一行（不更新 Δ 时间线；恢复看门狗的现场记录用，TK-24） */
+  note?(line: string): void
 }
 
 export const STARTUP_LOG_KEEP = 10
@@ -61,6 +63,10 @@ export class StartupLog implements StartupMarks {
     const t = this.now()
     this.write(`+${t - this.opts.t0}ms (Δ${t - this.last}ms) ${label}`)
     this.last = t
+  }
+
+  note(line: string): void {
+    this.write(`+${this.now() - this.opts.t0}ms ${line}`)
   }
 
   span(label: string, ms: number): void {

@@ -57,6 +57,8 @@ export interface ProjectSettingsPatch {
   extraPrompts?: ExtraPrompts | null
   autoHibernate?: AutoHibernate | null
   modelProfile?: string | null
+  /** Artifact 目录（TK-339 / D-64，仓库内相对路径）：null 清除 */
+  artifactDir?: string | null
 }
 export interface ProjectConfig {
   slug: string
@@ -261,6 +263,8 @@ export type EventKind =
   | 'session_env_mismatch'
   | 'release'
   | 'error'
+  /** 降噪后的告警（本机看板 TK-27）：不需要用户立刻处理的提示；level 必填，重复问题带 issueKey + repeat */
+  | 'notice'
   /** agent 操控（TK-356）：写入类请求卡片（ref = C-n），状态随请求实时变化 */
   | 'agent_request'
   /** agent 操控（TK-356）：请求的结果（允许并执行 / 拒绝 / 作废 / 失败） */
@@ -305,6 +309,14 @@ export interface FlagshipEvent {
   replyTo?: ReplyTo
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
+  /** notice 事件的级别（必填于 notice；error 事件没有）：warn = 建议关注，info = 仅记录 */
+  level?: 'warn' | 'info'
+  /** 稳定的问题标识（本机看板 TK-27）：同一问题重复出现时用它合并累计 */
+  issueKey?: string
+  /** 已有任务 / 讨论在处理这个问题（文本里的 TK-n / D-n 未结束，或调用方显式给出） */
+  trackedBy?: string[]
+  /** 同一 issueKey 的重复报告：累计次数与首次出现时间（ISO） */
+  repeat?: { count: number; since: string }
   text: string
 }
 

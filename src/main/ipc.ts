@@ -11,6 +11,7 @@ import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
 import { SEARCH_TABS } from '../shared/search'
+import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { scanSkills, SkillCache } from './skills/scanSkills'
 
@@ -86,9 +87,21 @@ const projectSettingsPatch = z
     mergeChecks: mergeChecksSchema.nullable().optional(),
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
-    modelProfile: z.string().trim().max(100).nullable().optional()
+    modelProfile: z.string().trim().max(100).nullable().optional(),
+    artifactDir: z.string().trim().max(500).nullable().optional()
   })
   .strict()
+/** 一个可移植字段（主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表）：用设置文件的解析规则校验并规整。 */
+function portableField<K extends PortableExtraKey>(key: K): z.ZodType<NonNullable<PortableProjectSettings[K]>> {
+  return z.unknown().transform((v, ctx) => {
+    try {
+      return parsePortableField(key, v)
+    } catch (e) {
+      ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : String(e) })
+      return z.NEVER
+    }
+  })
+}
 const attachmentList = z.array(z.object({ n: z.number().int().min(1), path: z.string().min(1).max(2000), mime: z.string().max(100) }).strict()).max(20)
 // IPC 传来的二进制：Electron 反序列化为 Uint8Array（Buffer 是其子类）。
 const binary = z.custom<Uint8Array>((v) => v instanceof Uint8Array, '必须是二进制数据')
@@ -182,7 +195,13 @@ const draftOp = z.discriminatedUnion('op', [
       worktreeRoot: z.string().max(2000).optional(),
       worktreeSetup: z.string().max(1000).optional(),
       mergeChecks: mergeChecksSchema.nullable().optional(),
-      modelProfile: z.string().max(100).optional()
+      modelProfile: z.string().max(100).optional(),
+      // 来自仓库项目设置文件的可移植设置（TK-23）：结构与限制和设置文件同一套，交给共享的解析器校验
+      themeColor: z.string().max(20).optional(),
+      artifactDir: z.string().max(500).optional(),
+      extraPrompts: portableField('extraPrompts').nullable().optional(),
+      autoHibernate: portableField('autoHibernate').nullable().optional(),
+      sessions: portableField('sessions').nullable().optional()
     })
     .strict() }).strict(),
   z.object({ op: z.literal('requirement'), text: draftText }).strict(),
@@ -244,6 +263,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.setupAssistantCheckTrust, (e, id: unknown) => c.setupAssistants.checkTrust(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.setupAssistantStop, (e, id: unknown) => c.setupAssistants.stop(e.sender.id, parse(setupAssistantId, id, 'id')))
   handle(IPC.projectApplyFixes, (_e, req: unknown) => c.projectApplyFixes(parse(applyFixesRequest, req, 'req')))
+  handle(IPC.readRepoProjectSettings, (_e, p: unknown, b: unknown) => c.readRepoProjectSettings(parse(absPath, p, 'repoPath'), parse(branchName, b, 'mainBranch')))
   handle(IPC.switchProject, (e, slug: unknown) => c.switchProject(e.sender.id, slugArg(slug)))
   handle(IPC.openProject, (e, slug: unknown) => c.openProject(e.sender.id, slugArg(slug)))
   handle(IPC.getOverview, () => c.getOverview())
@@ -328,6 +348,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
+  handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
+  handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
+  handle(IPC.applyRepoProjectSettings, (e) => c.applyRepoProjectSettings(e.sender.id))
+  handle(IPC.acknowledgeIssue, (e, k: unknown) => c.acknowledgeIssue(e.sender.id, parse(z.string().min(1).max(200), k, 'issueKey')))
   handle(IPC.removeWorker, (e, r: unknown) => c.removeWorker(e.sender.id, parse(role, r, 'role')))
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
@@ -425,6 +449,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   // 文件引用与预览（TK-488）
   handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
   handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
+  handle(IPC.repoTree, (e) => c.repoTree(e.sender.id))
   handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
     c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))

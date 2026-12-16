@@ -6,18 +6,22 @@ import type { SetupRuntimeConfig } from './setupRuntime'
 import setupPrompt from '../../../resources/setup/assistant.md?raw'
 import { tokenMatches, writeMcpConfig } from '../mcp/mcpServer'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions, type SetupToolContext } from '../mcp/setupTools'
-import type { CreateProjectResult } from '../../shared/ipc'
+import type { CreateProjectResult, RepoSettingsReadView } from '../../shared/ipc'
+import { settingsFileName } from '../../shared/projectSettingsFile'
 import { applyChatEvent, emptyChat, StreamJsonParser, userInputLine, type ChatEvent, type ChatState } from '../../shared/setupChat'
 import {
   applyDraftOp,
+  applyRepoFileToDraft,
   draftBlockReason,
   emptyDraft,
+  restoreRepoFile,
   seedOfDraft,
   type DraftOp,
   type ProjectSeed,
   type SetupAssistantEndReason,
   type SetupAssistantStartResult,
   type SetupDraft,
+  type SetupDraftSettings,
   type SetupSettingsPatch
 } from '../../shared/setupDraft'
 
@@ -142,6 +146,11 @@ export interface SetupAssistantDeps {
   onTrust?: (windowId: number, id: string, status: SetupTrustStatus) => void
   /** 用当前草案创建项目：与界面按钮走同一条路径（主进程拼配置 → 一次性创建 → 成功后结束助手） */
   create: (windowId: number, id: string, opts: SetupCreateOptions) => Promise<CreateProjectResult>
+  /**
+   * 读仓库里某主工作分支的项目设置文件（TK-23，新建项目预填）：草案的仓库目录 + 主工作分支确定后读一次，
+   * 有文件就用它的可移植设置做草案的初始值。缺省 = 不读。
+   */
+  readRepoSettings?: (repoPath: string, mainBranch: string) => Promise<RepoSettingsReadView>
   newToken?: () => string
   setTimer?: (fn: () => void, ms: number) => Timer
 }
@@ -163,6 +172,10 @@ interface SetupSession {
   pending: string[]
   /** 是否已提示「等待网络确认后启动」（避免每次 send 重复提示；成功拉起后复位） */
   heldForNetwork: boolean
+  /** 最近一次读过项目设置文件的「仓库目录 + 主工作分支」（TK-23）；两者没变就不重复读 */
+  repoFileKey?: string
+  /** 用仓库项目设置文件预填前的草案设置：之后换了仓库 / 分支而没有文件时恢复成它 */
+  repoBase?: SetupDraftSettings
   stderr: string
   ended: boolean
   msgSeq: number
@@ -334,7 +347,46 @@ export class SetupAssistantService {
     if (target && target !== s.repoPath) await this.switchRepo(s, target, source)
     if (s.ended) throw new Error('助手已关闭')
     s.draft = applyDraftOp(s.draft, { op: 'settings', patch: rest })
+    await this.refreshRepoFile(s)
     return s.draft
+  }
+
+  /**
+   * 仓库的项目设置文件（TK-23）：草案的「仓库目录 + 主工作分支」变了就重新判断。有文件且合法时，用它的可移植设置覆盖草案
+   * （作为初始值，助手与用户仍可改）；之后换了仓库 / 分支而没有文件时，恢复成预填前的值。文件不合法 / 读不了只在聊天里提示，
+   * 不阻塞——预填只是锦上添花，不能挡住创建项目。只改服务里的草案：预览区一侧由调用方用返回值，助手一侧由调用方推送。
+   */
+  private async refreshRepoFile(s: SetupSession): Promise<void> {
+    const st = s.draft.settings
+    const repoPath = st.repoPath?.trim() ?? ''
+    const mainBranch = st.mainBranch.trim()
+    const key = repoPath !== '' && mainBranch !== '' ? `${repoPath}\n${mainBranch}` : ''
+    if (key === s.repoFileKey) return
+    s.repoFileKey = key
+    const drop = (): void => {
+      if (!s.draft.repoFile) return
+      s.draft = restoreRepoFile(s.draft, s.repoBase ?? s.draft.settings)
+      s.repoBase = undefined
+    }
+    if (key === '' || !this.deps.readRepoSettings) return drop()
+    let view: RepoSettingsReadView
+    try {
+      view = await this.deps.readRepoSettings(repoPath, mainBranch)
+    } catch (e) {
+      view = { status: 'unreadable', path: settingsFileName(mainBranch), error: e instanceof Error ? e.message : String(e) }
+    }
+    // 读取期间仓库 / 分支又变了：以那一次为准
+    if (s.ended || key !== s.repoFileKey) return
+    if (view.status !== 'found') {
+      drop()
+      if (view.status !== 'missing') {
+        const reason = view.error.replace(/^设置文件不合法：/, '')
+        this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: `仓库的 ${view.path} 无法读取（${reason}），没有用它预填项目设置；不影响创建项目。` })
+      }
+      return
+    }
+    if (!s.draft.repoFile) s.repoBase = s.draft.settings
+    s.draft = applyRepoFileToDraft(s.draft, { path: view.path, savedAt: view.file.savedAt, settings: view.file.settings }, view)
   }
 
   /**
@@ -353,6 +405,10 @@ export class SetupAssistantService {
     s.claudeSessionId = undefined
     const lastUser = [...s.chat.messages].reverse().find((m) => m.role === 'user')?.text
     s.draft = followRepo(s.draft, old, repoPath)
+    if (s.repoBase) s.repoBase = followRepo({ ...s.draft, settings: s.repoBase, discussions: [], tasks: [] }, old, repoPath).settings // 预填前的快照里自动生成的名称 / 标识同样跟着新目录走
+    // 新仓库里该主工作分支有没有项目设置文件要重新判断：先更新草案，交接消息里带的才是最新内容
+    await this.refreshRepoFile(s)
+    if (s.ended) return
     this.deps.onDraft(s.windowId, s.id, s.draft)
     this.emit(s, { t: 'turnEnd' }) // 旧进程可能正忙：清掉「正在思考」
     this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: `已切换到仓库 ${repoPath}（原仓库 ${old}）` })
@@ -499,6 +555,9 @@ export function handoffText(oldRepo: string, newRepo: string, request: string, d
     '',
     '当前预览里的草案（JSON，包含全部设置、D-1 需求初稿、讨论与任务）：',
     JSON.stringify(draft, null, 2),
+    ...(draft.repoFile
+      ? [`预览里标着「来自仓库文件」的项目设置读自新仓库的 ${draft.repoFile.path}（草案 JSON 的 repoFile 字段），是这个仓库之前保存过的项目设置：除非用户要求，否则不要改动。`]
+      : []),
     '',
     `请重新读新仓库（README、目录结构、git 分支、最近提交），用几句话说明你看到了什么。主工作分支「${draft.settings.mainBranch || '（未确认）'}」要在新仓库里重新确认：用 git branch -a 查它是否存在，不存在就告诉用户并请他确认；发布分支同理。需求初稿、讨论和任务如果与新仓库不符，建议用户调整，不要擅自删改用户确认过的内容。`
   ].join('\n')

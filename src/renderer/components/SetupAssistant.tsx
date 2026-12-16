@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { Priority } from '@shared/types'
 import type { DraftOp, SetupAssistantStartResult, SetupDraft, SetupSettingsPatch } from '@shared/setupDraft'
 import { USE_DEFAULT } from '@shared/modelProfiles'
-import { PRIORITIES } from '@shared/setupDraft'
+import { describeAutoHibernate, describeSession, PRIORITIES, repoFileFields } from '@shared/setupDraft'
+import { repoSettingsNotice } from '@shared/projectSettingsFile'
 import { applyChatEvent, emptyChat, SETUP_EXAMPLES, SETUP_INTRO, type ChatState } from '@shared/setupChat'
 import { baseName, setupSlugOf } from '@shared/projectDefaults'
 import { useStore } from '../store'
@@ -314,7 +315,15 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
   const defaultProfileOk = defaultProfile !== undefined && profileNames.includes(defaultProfile)
   const profile = profileChoiceOf(draft?.settings.modelProfile ?? '', profileNames, defaultProfile)
   const st = draft?.settings
-  const hasAdvanced = !!st && (st.slug !== undefined || st.releaseBranch !== undefined || st.modelProfile !== undefined || st.icon !== undefined || st.worktreeRoot !== undefined || st.worktreeSetup !== undefined || st.mergeChecks !== undefined)
+  const hasAdvanced = !!st && (st.slug !== undefined || st.releaseBranch !== undefined || st.modelProfile !== undefined || st.icon !== undefined || st.worktreeRoot !== undefined || st.worktreeSetup !== undefined || st.mergeChecks !== undefined || hasExtraSettings(st))
+  // 仓库项目设置文件（TK-23）：仍与文件一致的字段标「仓库文件」，改过的不再标
+  const fromRepo = new Set<string>(repoFileFields(draft))
+  const tag = (k: string): React.JSX.Element | null =>
+    fromRepo.has(k) ? (
+      <span className="repo-tag" title={`来自仓库的项目设置文件 ${draft?.repoFile?.path ?? ''}`} data-testid="setup-from-repo">
+        仓库文件
+      </span>
+    ) : null
 
   // 默认 worktree 根目录按标识计算，显示在输入框里作为占位
   useEffect(() => {
@@ -385,6 +394,14 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
   return (
     <section className="setup-preview" data-testid="setup-preview">
       <h3>预览</h3>
+      {draft?.repoFile && (
+        <p className="repo-prefill-note" role="status" data-testid="setup-repo-prefill">
+          <span>
+            {repoSettingsNotice(draft.repoFile.path, draft.repoFile.savedAt)}
+            {draft.repoFile.skipped.length > 0 && `。${draft.repoFile.skipped.join('；')}`}
+          </span>
+        </p>
+      )}
       {!draft ? (
         <p className="empty-hint">助手启动中…</p>
       ) : (
@@ -400,7 +417,7 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
               </div>
               {switching && <em className="hint">正在校验并切换仓库…</em>}
             </label>
-            <DraftField label="项目名称" value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => patchSettings({ name })} />
+            <DraftField label="项目名称" tag={tag('name')} value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => patchSettings({ name })} />
             <DraftField
               label="主工作分支（必须确认）"
               value={draft.settings.mainBranch}
@@ -409,17 +426,17 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
               testId="setup-main-branch"
               onCommit={(mainBranch) => patchSettings({ mainBranch })}
             />
-            <DraftField label="项目目标" value={draft.settings.goal} multiline rows={2} disabled={disabled} testId="setup-goal" onCommit={(goal) => patchSettings({ goal })} />
+            <DraftField label="项目目标" tag={tag('goal')} value={draft.settings.goal} multiline rows={2} disabled={disabled} testId="setup-goal" onCommit={(goal) => patchSettings({ goal })} />
             <details className="advanced-step" data-testid="setup-advanced" open={advancedOpen || hasAdvanced} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
               <summary>高级选项（默认值即可，也可以让助手改）</summary>
               <div className="setup-settings">
                 <DraftField label="标识（slug，空 = 按名称自动生成）" value={draft.settings.slug ?? ''} placeholder={slug} disabled={disabled} testId="setup-slug" onCommit={(v) => patchSettings({ slug: v })} />
                 <label>
-                  <span>发布分支（留空 = 与主工作分支相同）</span>
+                  <span>发布分支（留空 = 与主工作分支相同）{tag('releaseBranch')}</span>
                   <ReleaseBranchSelect repoPath={repoPath} value={draft.settings.releaseBranch ?? ''} onChange={(releaseBranch) => void patchSettings({ releaseBranch })} disabled={disabled} />
                 </label>
                 <label>
-                  <span>模型 Profile</span>
+                  <span>模型 Profile{tag('modelProfile')}</span>
                   <select value={profile} onChange={(e) => void patchSettings({ modelProfile: e.target.value })} disabled={disabled || profileNames.length === 0} data-testid="setup-model-profile">
                     <option value={USE_DEFAULT} disabled={!defaultProfileOk}>
                       {defaultProfileOptionText(defaultProfile)}
@@ -437,7 +454,10 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
                   </select>
                 </label>
                 <div className="field">
-                  <span className="field-head">项目图标（选填，不选则自动生成）</span>
+                  <span className="field-head">
+                    项目图标（选填，不选则自动生成）
+                    {tag('icon')}
+                  </span>
                   <IconPicker slug={slug} name={draft.settings.name} repoPath={repoPath} value={draft.settings.icon} onChange={(icon) => void patchSettings({ icon: icon ?? null })} disabled={disabled} />
                 </div>
                 <DraftField label="worktree 根目录（留空 = 默认）" value={draft.settings.worktreeRoot ?? ''} placeholder={defaultRoot} disabled={disabled} testId="setup-worktree-root" onCommit={(v) => patchSettings({ worktreeRoot: v })} />
@@ -445,11 +465,13 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
                   label="worktree 初始化命令（选填）"
                   value={draft.settings.worktreeSetup ?? ''}
                   placeholder="例如 ./scripts/bootstrap.sh"
+                  tag={tag('worktreeSetup')}
                   disabled={disabled}
                   testId="setup-worktree-setup"
                   onCommit={(v) => patchSettings({ worktreeSetup: v })}
                 />
-                <DraftMergeChecks key={JSON.stringify(draft.settings.mergeChecks ?? null)} value={draft.settings.mergeChecks} disabled={disabled} onCommit={(mergeChecks) => patchSettings({ mergeChecks })} />
+                <DraftMergeChecks key={JSON.stringify(draft.settings.mergeChecks ?? null)} value={draft.settings.mergeChecks} disabled={disabled} onCommit={(mergeChecks) => patchSettings({ mergeChecks })} tag={tag('mergeChecks')} />
+                {hasExtraSettings(draft.settings) && <ExtraSettings settings={draft.settings} tag={tag} />}
               </div>
             </details>
           </div>
@@ -507,7 +529,7 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
 }
 
 /** 预览里的单个字段：编辑中保留本地内容，失焦时提交；不在编辑时跟随草案（助手可能改了它） */
-function DraftField(props: { label?: string; bare?: boolean; value: string; onCommit: (v: string) => Promise<boolean>; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string }): React.JSX.Element {
+function DraftField(props: { label?: string; bare?: boolean; value: string; onCommit: (v: string) => Promise<boolean>; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string; tag?: React.JSX.Element | null }): React.JSX.Element {
   const [text, setText] = useState<string | null>(null)
   const shown = text ?? props.value
   const commit = async (): Promise<void> => {
@@ -526,14 +548,48 @@ function DraftField(props: { label?: string; bare?: boolean; value: string; onCo
   if (props.bare) return control
   return (
     <label>
-      <span>{props.label}</span>
+      <span>
+        {props.label}
+        {props.tag}
+      </span>
       {control}
     </label>
   )
 }
 
+/** 草案里有没有「其余项目设置」（主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表）。 */
+function hasExtraSettings(s: SetupDraft['settings'] | undefined): boolean {
+  return !!s && (s.themeColor !== undefined || s.artifactDir !== undefined || s.extraPrompts !== undefined || s.autoHibernate !== undefined || s.sessions !== undefined)
+}
+
+/**
+ * 其余项目设置（TK-23）：只读摘要。这些字段表单式的新建项目里没有，只来自仓库的项目设置文件或助手按用户要求填的；
+ * 要改可以告诉助手，或创建后在项目设置里改。
+ */
+function ExtraSettings({ settings, tag }: { settings: SetupDraft['settings']; tag: (k: string) => React.JSX.Element | null }): React.JSX.Element {
+  const row = (label: string, key: string, content: React.ReactNode): React.JSX.Element => (
+    <div className="setup-extra-row">
+      <span>
+        {label}
+        {tag(key)}
+      </span>
+      <div>{content}</div>
+    </div>
+  )
+  return (
+    <div className="setup-extra-settings" data-testid="setup-extra-settings">
+      <em className="hint">其余项目设置（来自仓库的项目设置文件，或助手按你的要求填的；要改可以告诉助手，或创建后在项目设置里改）</em>
+      {settings.themeColor !== undefined && row('主题色', 'themeColor', <><i className="theme-swatch" style={{ background: settings.themeColor }} />{settings.themeColor}</>)}
+      {settings.artifactDir !== undefined && row('Artifact 目录', 'artifactDir', <code>{settings.artifactDir}</code>)}
+      {settings.extraPrompts !== undefined && row('附加提示词', 'extraPrompts', Object.keys(settings.extraPrompts).join('、'))}
+      {settings.autoHibernate !== undefined && row('自动休眠', 'autoHibernate', describeAutoHibernate(settings.autoHibernate))}
+      {settings.sessions !== undefined && row(`会话（${settings.sessions.length}）`, 'sessions', <ul>{settings.sessions.map((s) => <li key={s.role}>{describeSession(s)}</li>)}</ul>)}
+    </div>
+  )
+}
+
 /** 合并前检查：本地编辑表单，焦点离开时校验并提交（中途不合法不打扰助手 / 草案）；草案里的值变了（助手改了）时由调用方换 key 重置表单 */
-function DraftMergeChecks({ value, disabled, onCommit }: { value: SetupDraft['settings']['mergeChecks']; disabled: boolean; onCommit: (v: NonNullable<SetupDraft['settings']['mergeChecks']> | null) => Promise<boolean> }): React.JSX.Element {
+function DraftMergeChecks({ value, disabled, onCommit, tag }: { value: SetupDraft['settings']['mergeChecks']; disabled: boolean; onCommit: (v: NonNullable<SetupDraft['settings']['mergeChecks']> | null) => Promise<boolean>; tag?: React.JSX.Element | null }): React.JSX.Element {
   const [form, setForm] = useState<MergeChecksForm>(() => mergeChecksFormOf(value))
   const [error, setError] = useState<string | null>(null)
   const commit = (): void => {
@@ -547,7 +603,7 @@ function DraftMergeChecks({ value, disabled, onCommit }: { value: SetupDraft['se
   }
   return (
     <details className="field merge-checks-step" data-testid="setup-merge-checks" onBlur={commit}>
-      <summary className="field-head">合并前检查（选填）</summary>
+      <summary className="field-head">合并前检查（选填）{tag}</summary>
       <em className="hint">reviewer 合并前按这些命令检查，不填则读仓库 CLAUDE.md 的「合并前必须通过的检查」。离开输入框时保存。</em>
       <MergeChecksEditor value={form ?? EMPTY_MERGE_CHECKS_FORM} onChange={setForm} disabled={disabled} />
       {error && <em className="field-error">{error}</em>}

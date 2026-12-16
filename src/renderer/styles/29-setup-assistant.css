@@ -53,3 +53,11 @@
 .setup-trust-card.ok { border-color: var(--green, #3a9d5d); padding: 4px 10px; }
 .setup-trust-card p { margin: 0 0 6px; }
 .setup-trust-card .trust-terminal-wrap { margin-top: 6px; }
+
+/* 预览区的「其余项目设置」（TK-23）：主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表的只读摘要 */
+.setup-preview p.repo-prefill-note { margin: 0; }
+.setup-extra-settings { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.setup-extra-row { display: flex; gap: 8px; }
+.setup-extra-row > span { flex: none; width: 9em; color: var(--text-dim); }
+.setup-extra-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.setup-extra-row ul { margin: 0; padding-left: 16px; }
