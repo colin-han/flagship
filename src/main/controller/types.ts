@@ -259,6 +259,10 @@ export interface ProjectContext {
   agentControl: AgentControlService
   /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
   mergeDefer: MergeDeferTracker
+  /** 集成目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「集成目录不干净」 */
+  integrationDir?: string
+  /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
+  reviewHousekeeping?: () => Promise<void>
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */

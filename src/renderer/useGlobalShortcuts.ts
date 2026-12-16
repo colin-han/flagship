@@ -5,13 +5,14 @@ import { useStore } from './store'
 import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { layoutShortcut } from './layoutLogic'
+import { panelTabShortcut } from './rightPanelLogic'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
 /**
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
- * ⌘J / ⌘K / ⇧F12 收放左栏 / 右栏 / 两边（TK-405）；
+ * ⌘J / ⌘K / ⇧F12 收放左栏 / 右栏 / 两边（TK-405）；⇧⌘B / ⇧⌘G / ⇧⌘F 切换右栏页签（再按一次收起，TK-512）；
  * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 Monitor / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
  * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。成本面板 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
@@ -41,6 +42,16 @@ export function useGlobalShortcuts(): void {
         e.preventDefault()
         e.stopPropagation()
         useStore.getState().togglePanels(layout)
+        return
+      }
+      const panelTab = panelTabShortcut(e, mac)
+      if (panelTab !== null) {
+        // ⇧⌘B / ⇧⌘G / ⇧⌘F（TK-512）：右栏页签；已在该页签则收起右栏，否则展开并切换；输入框与终端聚焦时也生效，不输入字符、不发给 claude
+        const st = useStore.getState()
+        if (st.currentSlug === null) return
+        e.preventDefault()
+        e.stopPropagation()
+        st.pressPanelTab(panelTab)
         return
       }
       const pane = splitFocusDirection(e, mac)

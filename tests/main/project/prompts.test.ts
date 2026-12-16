@@ -616,9 +616,12 @@ describe('message_to_user / question_to_user (TK-30)', () => {
     expect(tm).not.toContain('post_to_user')
   })
 
-  it('reviewer 集成目录异常用 merge_defer 暂缓；task-manager 含糊指令用 question_to_user 问清楚', () => {
-    // D-81 / TK-422：reviewer 暂缓合并改用 merge_defer，app 在原因解除后通知
-    expect(renderPrompt('reviewer', vars)).toContain('`merge_defer(taskId, reason, detail?)`')
+  it('reviewer 在自己的 worktree 合并、锁不挡合并（快进暂缓由 app 处理）；task-manager 含糊指令用 question_to_user 问清楚', () => {
+    // TK-514：合并在 reviewer 自己的 worktree 的临时分支上进行，锁 / 集成目录只影响 app 的快进，reviewer 不再用 merge_defer
+    const rv = renderPrompt('reviewer', vars)
+    expect(rv).toContain('不用 `merge_defer`')
+    expect(rv).toContain('commit=$(git rev-parse HEAD)')
+    expect(rv).toContain('guide(review-landing)')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     expect(tm).toContain('`question_to_user` 问清楚')
   })
@@ -1246,12 +1249,15 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(raw).toContain('请它修规则')
   })
 
-  it('需求一致性意见只在关联讨论或改了需求文件时给；允许项目约定的合并后步骤；暂缓用 merge_defer', () => {
+  it('需求一致性意见只在关联讨论或改了需求文件时给；允许项目约定的合并后步骤；临时分支 + app 快进（TK-514）', () => {
     expect(raw).toContain('只在任务关联了讨论')
     expect(raw).toContain('其余任务跳过')
     expect(raw).toContain('合并后的步骤')
-    expect(raw).toContain('flagship-*.lock')
-    expect(raw).toContain('merge_defer')
+    expect(raw).toContain('git switch -c review/<id>-')
+    expect(raw).toContain('**不检出 `{{mainBranch}}`**')
+    expect(raw).toContain('git branch -D review/<id>-')
+    const landing = guide('review-landing')
+    for (const s of ['主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证', 'git merge --no-edit {{mainBranch}}', '只跑文档档', '不用再调用 merge_result', '绝不推送']) expect(landing, s).toContain(s)
   })
 
   it('压力段（D-89 / TK-438）：合并时不跑；没有待合并请求时用 stress_run 补跑；失败不打回不回滚；合并请求优先', () => {

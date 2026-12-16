@@ -85,13 +85,15 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
   return entries
 }
 
-/** 本项目会话的 worktree 候选目录：worktree 类会话为 `<worktreeRoot>/<role>`，integration 类为 `<worktreeRoot>/integration`。 */
+/**
+ * 本项目会话的 worktree 候选目录：worktree 类会话为 `<worktreeRoot>/<role>`，另加 `<worktreeRoot>/integration`
+ * （app 建的集成目录：旧项目的 reviewer 是 integration 类；TK-514 起 reviewer 迁到自己的 worktree，集成目录仍可能留着）。
+ * 不存在的目录删除时会跳过。
+ */
 export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] {
   const dirs = new Set<string>()
-  for (const s of cfg.sessions) {
-    if (s.cwd === 'worktree') dirs.add(path.join(cfg.worktreeRoot, s.role))
-    else if (s.cwd === 'integration') dirs.add(path.join(cfg.worktreeRoot, 'integration'))
-  }
+  for (const s of cfg.sessions) if (s.cwd === 'worktree') dirs.add(path.join(cfg.worktreeRoot, s.role))
+  dirs.add(path.join(cfg.worktreeRoot, 'integration'))
   return [...dirs]
 }
 

@@ -13,7 +13,7 @@
 
 ## 合并前必须通过的检查
 
-reviewer 合并任务分支前，按顺序在集成目录执行下列命令，任一失败即打回：
+reviewer 在自己的 worktree 里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，集成目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
 
 ```
 volta run yarn install --immutable
@@ -64,9 +64,9 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
 - `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
 - **develop 只会被快进，绝不产生新提交**，分两步：① 发布分支合并 `develop` 得到合并提交 M 后（升版本号与检查之前）立即把 `develop` 快进到 M，发布期间 reviewer 新合并的任务直接建立在 M 之上、不会分叉；② `main` 快进并打 tag 后再把 `develop` 快进到 `main`（带上版本号提交），使 `develop == main`。
-  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即 reviewer 的集成目录）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
+  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即集成目录；reviewer 的 worktree 从不检出 develop）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
   - 前提不满足（发布期间 develop 有新提交 / 集成目录脏或正在合并）就**不动 develop**，只输出提示，脚本仍以 0 退出（发布本身已完成）；界面一键发布的完成提示会显示同步结果与原因。`--no-sync-develop` 跳过这两步。
-  - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），reviewer 看到它会暂缓合并。
+  - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），app 看到它会暂缓把 reviewer 验证过的合并快进到 develop（锁消失后自动快进）。
   - app 正在集成目录写入文档（讨论定论入库 / 改路径，D-74；原 Artifact 写入）时有 `.git/flagship-artifact.lock`（TK-339）：同步前先等它消失（最多 `ARTIFACT_LOCK_WAIT` 秒，默认 60），仍在就不动 develop；app 看到发布锁也会让路。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后，脚本**默认推送到 `git remote` 列出的全部远端**（按名字排序逐个推；本仓库有 `origin` 与 `github`）：每个远端先 `git push <remote> main:main`，再 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。某个远端的 main 不是本地 main 的祖先（被别人更新过）时，**该远端**拒绝、绝不强推，其余远端照常推完。只要有远端失败，整体 `FLAGSHIP_PUSH=failed`（`FLAGSHIP_PUSH_REASON` 逐个列出失败的远端与原因），不回滚本地发布，脚本以**退出码 3** 结束并逐个远端提示重试命令（如 `git push github main v<版本>`）；没有任何远端则跳过。输出行 `FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed` 列出每个远端的结果，界面完成提示按远端分别显示。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送；`--remote <名>` 可重复，只推这些远端，指定的远端不存在则在发布开始前报错退出（`--no-push` 时不检查）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
@@ -88,7 +88,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 ## 定期同步远端（D-3）
 
 - 计划任务 S-1 每天 19:00 派发「同步远端」任务，唯一允许的动作是运行 `scripts/sync-remote.sh`：把 `origin` 上的新提交快进合并到本地 `main` / `develop`（在任意 worktree 里都能运行）。**只拉取、只快进、永不 push**。
-- 这是「除 reviewer 外不修改 develop」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、app 正在写仓库文档即 artifact 锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
+- 这是「develop 只由 app 快进 reviewer 验证过的合并」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、app 正在写仓库文档即 artifact 锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
 - 脚本输出约定：成功 `SYNC_OK updated=<分支列表或 none> skipped=<分支列表>`（退出码 0）；失败 `SYNC_ISSUE=<代码> <说明>`（退出码 2）。
 
 ## 约定

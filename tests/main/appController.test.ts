@@ -1600,6 +1600,43 @@ describe('release branch 项目配置（TK-66）', () => {
   })
 })
 
+describe('reviewer 迁到自己的 worktree（TK-514）', () => {
+  it('打开 reviewer 仍在集成目录的旧项目：配置改为 worktree 并写回，reviewer 以新会话在自己的 worktree 启动', async () => {
+    await seedProject('gamma')
+    const legacy = project('gamma')
+    await new ProjectStore(paths).save({ ...legacy, sessions: legacy.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
+    await controller.openProject(1, 'gamma')
+    const cfg = await new ProjectStore(paths).get('gamma')
+    expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
+    expect(cfg?.sessions.filter((s) => s.role !== 'reviewer').every((s) => s.cwd === 'repo')).toBe(true)
+    expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
+    expect(ensureCalls.some((c) => c.dir === '/wt/reviewer')).toBe(true)
+    const events = await controller.listEvents(1)
+    expect(events.some((e) => e.text.includes('会话 gamma-reviewer 已启动（新会话：工作目录已迁移到 /wt/reviewer'))).toBe(true)
+    const records = JSON.parse(await readFile(join(paths.projectDir('gamma'), 'sessions.json'), 'utf8')) as Record<string, { freshOnNextStart?: boolean }>
+    expect(records['gamma-reviewer']?.freshOnNextStart).toBeUndefined()
+    // 再次打开不重复迁移
+    controller.windowClosed(1)
+    await controller.openProject(2, 'gamma')
+    expect((await controller.listEvents(2)).filter((e) => e.text.includes('工作目录已迁移'))).toHaveLength(1)
+  })
+
+  it('reviewer 已在旧目录运行：对账时不报工作目录不一致，标记需重启（空闲时自动重启到新目录）', async () => {
+    const legacy = project('alpha')
+    await new ProjectStore(paths).save({ ...legacy, sessions: legacy.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
+    controller.dispose()
+    controller = makeController({ settings: { autoRestartStaleSessions: false } })
+    await controller.openProject(1, 'alpha')
+    const events = await controller.listEvents(1)
+    expect(events.some((e) => e.text.includes('不一致'))).toBe(false)
+    expect(events.some((e) => e.text.includes('alpha-reviewer 的工作目录已迁移到 /wt/reviewer'))).toBe(true)
+    const reviewer = (await controller.getSessions(1)).find((s) => s.role === 'reviewer')
+    expect(reviewer).toMatchObject({ cwd: '/repo', promptStale: true })
+    expect(reviewer?.error).toBeUndefined()
+    expect(started.map((s) => s.name)).not.toContain('alpha-reviewer')
+  })
+})
+
 describe('旧项目补齐 task-manager (TK-11)', () => {
   const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
 

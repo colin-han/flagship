@@ -70,7 +70,8 @@ export async function blockedReason(repo: string, mainBranch: string, commonDir:
   return undefined
 }
 
-async function tryAcquire(lock: string, now: number): Promise<boolean> {
+/** 原子创建 artifact 锁（`wx`）；已被占用返回 false（超过 STALE_LOCK_MS 的遗留锁顺带清除，下次再取）。 */
+export async function tryAcquire(lock: string, now: number): Promise<boolean> {
   try {
     const fh = await open(lock, 'wx')
     await fh.writeFile(`${process.pid} ${new Date(now).toISOString()}\n`)

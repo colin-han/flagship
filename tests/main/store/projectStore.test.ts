@@ -153,7 +153,7 @@ describe('projectStore', () => {
       ['worker-3', 'sonnet', 'worktree', 'claude-official'],
       ['worker-4', 'haiku', 'worktree', 'claude-official'],
       ['worker-5', 'haiku', 'worktree', 'claude-official'],
-      ['reviewer', 'sonnet', 'integration', 'claude-official'],
+      ['reviewer', 'sonnet', 'worktree', 'claude-official'],
       ['task-manager', 'haiku', 'repo', 'claude-official']
     ])
     // TK-359：默认落在 ~/.flagship 下，按项目标识分目录，不再放在仓库旁边

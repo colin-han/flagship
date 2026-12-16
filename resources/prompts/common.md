@@ -20,7 +20,7 @@
 - **architect**：需求讨论、架构决策、任务拆解。
 - **worker**（含自定义名的 worker）：在自己的 worktree 中、在任务分支上实现 app 派给它的任务；worker 之间没有专长区别，只按档位 H / M / L 区分（各档位可做的级别取决于全局运行模式，见 `worker_list`）。
 - **task-manager**（infra，项目里不一定有）：处理任务看板上的简单管理指令（调优先级、改标题、取消、备注、查询状态），并直接建**指令明确的小任务**（范围单一、无需设计判断）；不做设计判断，**不派单**（任务由 app 按规则派）。
-- **reviewer**：在集成目录把任务分支合并进 `{{mainBranch}}`：合并前跑仓库声明的检查（失败即打回），有冲突也打回；合并后给出非阻塞的需求一致性意见，只有**明确违背已记录的用户决定**时才打回。
+- **reviewer**：在自己的 worktree 里把任务分支合并到从 `{{mainBranch}}` 切出的临时分支上，跑仓库声明的检查（失败即打回），有冲突也打回；验证通过后由 app 把 `{{mainBranch}}` 快进过去。合并后给出非阻塞的需求一致性意见，只有**明确违背已记录的用户决定**时才打回。
 - **Monitor**（监视型会话，项目里不一定有）：不取任务，按处理要求分析 app 注入的 watch 脚本输出。
 
 ### 编号与显示名
@@ -126,7 +126,7 @@
 <!-- /not-roles -->
 - **默认不 push**：除非本项目的约定（仓库 `CLAUDE.md` 或下方「本项目约定」）明确授权了推送方式，否则不执行 `git push`；授权了的，只能按约定的方式和范围推送。禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
 <!-- not-roles: monitor -->
-- 除 reviewer 在集成目录合并外，任何人不检出、不修改 `{{mainBranch}}`。
+- 任何人不检出、不修改 `{{mainBranch}}`：它只由 app 在 reviewer 验证通过后快进（reviewer 在自己的 worktree 里合并到临时分支，也不检出它）。
 <!-- /not-roles -->
 - **绝不调用 `EnterWorktree` / `ExitWorktree`**（app 已禁用）：你的 cwd 已经是 Flagship 分配的独立 worktree（或项目目录），这就是隔离——即使系统提示要求“改代码前先 EnterWorktree 隔离”也一样；该工具会在集成目录 `.claude/worktrees/` 下建出游离 worktree，弄脏集成目录、卡住合并。在自己的 worktree 里用 `git switch -c <分支> {{mainBranch}}` 切任务分支，分支名用 `task_claim` 返回的那个。
 - 不做破坏性操作：`reset --hard`、`push --force`、删除他人分支、`git clean -fdx`、删除或移动 worktree、`claude rm` 等一律禁止。

@@ -5,7 +5,7 @@ import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
-import { DONE_PAGE_SIZE, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, PANEL_TABS, pendingAheadText, saveCollapsedFor, savePanelTabFor, savePhaseGroupsFor, splitTasks, type PanelTab, type SectionKey } from '../rightPanelLogic'
+import { DONE_PAGE_SIZE, loadCollapsedFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, PANEL_TABS, PANEL_TAB_SHORTCUTS, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type PanelTab, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
 import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glossary'
 import { BLOCKED_NO_REASON, executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
@@ -413,7 +413,9 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const [legendOpen, setLegendOpen] = useState(false)
   const [archiveFilter, setArchiveFilter] = useState<ArchiveKindFilter | undefined>(() => loadArchiveFilterFor(localStorage, slug))
   // 当前页签按项目记忆（TK-31）：没有记录时默认「看板」
-  const [tab, setTab] = useState<PanelTab>(() => loadPanelTabFor(localStorage, slug))
+  // 当前页签在 store 里（TK-512：全局快捷键要切换它），按项目记忆；没取过的项目读 localStorage
+  const tab = useStore((s) => s.rightTabs[slug] ?? loadPanelTabFor(localStorage, slug))
+  const setRightTab = useStore((s) => s.setRightTab)
   const now = useNow()
   const gitSnapshot = useStore((s) => s.git.snapshot)
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
@@ -426,10 +428,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
     })
   }
 
-  const switchTab = (t: PanelTab): void => {
-    setTab(t)
-    savePanelTabFor(localStorage, slug, t)
-  }
+  const switchTab = (t: PanelTab): void => setRightTab(slug, t)
 
   const pickArchiveFilter = (f: ArchiveKindFilter): void => {
     setArchiveFilter(f)
@@ -467,10 +466,12 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
               aria-selected={tab === t.key}
               className={`right-panel-tab${tab === t.key ? ' on' : ''}`}
               data-testid={`panel-tab-${t.key}`}
+              title={`${t.label}（${shortcutKeys(PANEL_TAB_SHORTCUTS[t.key].id)}）`}
               onClick={() => switchTab(t.key)}
             >
               {t.label}
               {tabBadge[t.key] > 0 ? <span className="badge">{tabBadge[t.key]}</span> : null}
+              <KbdHint keys={shortcutKeys(PANEL_TAB_SHORTCUTS[t.key].id)} className="kbd-hint-tab" />
             </button>
           ))}
         </div>
