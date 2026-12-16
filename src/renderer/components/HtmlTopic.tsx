@@ -5,6 +5,7 @@ import type { Discussion } from '@shared/types'
 import { Who } from '../useNames'
 import { topicSourceLabel } from '../repoDocLogic'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
+import { codeLanguageOf } from '../codeLanguage'
 import { CodeView } from './CodeView'
 
 /** html 主题的预览信息（D-73）：当前版本；版本号变化（主题被更新）时重新取。null = 不是 html / 取不到。 */
@@ -254,7 +255,7 @@ export function TextTopicBlock({ d, updatedAt, historyOpen, onToggleHistory }: {
         </time>
       </header>
       <div className="topic-body">
-        {content === undefined ? <div className="hint" data-testid="text-topic-loading">主题加载中…</div> : content === null ? <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div> : <CodeView text={content} testid="text-topic-code" />}
+        {content === undefined ? <div className="hint" data-testid="text-topic-loading">主题加载中…</div> : content === null ? <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div> : <CodeView text={content} testid="text-topic-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
       </div>
     </section>
   )
@@ -300,7 +301,7 @@ export function TextTopicHistory({ d, history, onClose }: { d: Discussion; histo
               v{picked.version}
               {picked.version === current ? '（当前）' : '（修改前）'} 全文
             </div>
-            {content === undefined ? <div className="hint">加载中…</div> : content === null ? <div className="empty-hint">该版本的内容读不到。</div> : <CodeView text={content} testid="text-topic-version-code" />}
+            {content === undefined ? <div className="hint">加载中…</div> : content === null ? <div className="empty-hint">该版本的内容读不到。</div> : <CodeView text={content} testid="text-topic-version-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
           </div>
         </div>
       ) : null}
