@@ -2,6 +2,8 @@
 /* 层级缩进（TK-39）：行首一排缩进参考线按 --depth 画（每级 15px），不靠嵌套 padding 累加；悬停 / 选中时加深。 */
 .file-tree-tab { display: flex; flex-direction: column; min-height: 0; }
 .file-tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+/* 展开所有 / 收起所有的图标按钮（TK-45）：正方形小按钮，只装一个 14px 图标。 */
+.file-tree-toolbar .btn.icon { flex: none; padding: 3px 5px; line-height: 1; display: inline-flex; align-items: center; }
 .file-tree-filter { flex: 1; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
 .file-tree-filter:focus-visible { outline: 1px solid var(--accent); }
 .file-tree-filter-info { padding: 4px 10px; font-size: 11px; color: var(--text-dim); }

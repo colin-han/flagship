@@ -96,8 +96,8 @@ export interface ToolContext {
   deliverToSession?: (role: string, key: string, text: string) => void
   /** 向 triage 注入一条 app 反馈（TK-300：转交纠错经验；走 triage 的待投递队列） */
   notifyTriage?: (text: string) => void
-  /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer；缺省时 merge_defer 不可用 */
-  deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => void
+  /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer。返回引导文字 = 新流程（reviewer 在自己的 worktree 合并，TK-46）不需要暂缓——文字直接作为工具结果返回给 reviewer，不记录暂缓；undefined = 已按旧流程记录。缺省时 merge_defer 不可用 */
+  deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => string | undefined
   /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 集成目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
@@ -1270,7 +1270,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_defer',
     {
       description:
-        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 集成目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在集成目录合并）时使用。集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 集成目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在集成目录合并）时使用——新流程（reviewer 的 cwd 是自己的 worktree）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
       inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
     },
     ({ taskId, reason, detail }) =>
@@ -1279,7 +1279,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (!ctx.deferMerge) throw new Error('当前环境不支持 merge_defer')
         const t = await board.getTask(taskId)
         if (t.status !== 'review') throw new Error(`${taskId} 当前是 ${t.status}，不是待合并（review）状态`)
-        ctx.deferMerge(taskId, reason, detail?.trim() || undefined)
+        const guided = ctx.deferMerge(taskId, reason, detail?.trim() || undefined)
+        if (guided !== undefined) return guided // 新流程（reviewer 在自己的 worktree 合并）：不记录暂缓，直接给引导（TK-46）
         await board.updateTask(taskId, session, { note: `合并暂缓：${DEFER_REASON_LABEL[reason]}${detail?.trim() ? `（${detail.trim()}）` : ''}` })
         return `已记录 ${taskId} 合并暂缓（${DEFER_REASON_LABEL[reason]}）；原因解除后 app 会通知你继续合并`
       })

@@ -48,6 +48,7 @@ sequenceDiagram
 
 - **reviewer worktree**：会话配置 `cwd: 'worktree'`，与 worker 同级（`<worktreeRoot>/reviewer`），由 app 在 reviewer 启动时创建（首次创建停在停靠分支 `<slug>/reviewer`，第一次合并后起空闲时保持 detached）；`yarn install` 等初始化与 worker 相同。它**从不检出主工作分支**，所以发布脚本「develop 在某个 worktree 检出」的判断仍只命中集成目录。
 - **迁移**：打开 reviewer 仍为 `cwd: 'integration'` 的旧项目时，app 把配置改为 `worktree` 并写回 `project.json`；reviewer 下次以**新会话**在新目录启动（已在旧目录运行的会话对账时不报「工作目录不一致」，标记需重启，空闲 / 任务边界自动重启）。
+- **旧项目迁移后一律新会话（TK-46，本机看板）**：reviewer 与 triage / Monitor 一样，**任何启动都是新会话**（不带 `--resume`）——它不认领任务，工作靠看板 `task_list(status="review")` 就够；迁移、提示词升级后带着旧对话历史被「恢复」，会按旧流程（在集成目录合并、不在主工作分支就暂缓）办事，某个旧项目迁移后曾因此空转。新流程下 reviewer 误调 `merge_defer` 时 app 不记录暂缓、直接在工具结果里返回新流程的合并引导（`git switch -c review/<任务号>-<时间戳> <主工作分支>` 后合并即可），不会出现「解除 → 再暂缓」的反复注入。
 - **临时分支** `review/TK-n-<yyyymmddHHMMSS>`：从主工作分支最新提交切出；提交信息保持 git 默认的 `Merge branch '<任务分支>' into review/…`。**只在本地，永不推送。**
 - **快进由 app 做**（`merge_result` 带 `commit`）：app 先取 `flagship-artifact.lock`（与文档入库互斥），再确认没有 `flagship-release.lock`，然后检查主工作分支是否是该提交的祖先：是 → 在集成目录 `git merge --ff-only <commit>`（主工作分支检出在那里，不能用 `update-ref`；没有任何目录检出时才用带旧值保护的 `update-ref`），记录 `mergeCommit`，删除已合入的临时分支并把检出它的 reviewer worktree 切回 detached；否 → 拒绝并列出主工作分支新增改动的文件，reviewer 在同一临时分支 `git merge <主工作分支>` 后按新增改动**分档**重新验证（只多了文档就只跑文档档）。
 - **不合并的结果**（冲突、检查失败、违背用户决定、钩子拦下）：reviewer `merge --abort`，`git switch --detach` + `git branch -D` 丢弃临时分支，`merge_result(merged=false, …)`。集成目录全程不受影响。

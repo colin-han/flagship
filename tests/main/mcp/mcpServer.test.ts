@@ -56,6 +56,8 @@ let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
+/** 非 null 时 deferMerge 返回这段引导文字（TK-46 新流程），且不记录暂缓 */
+let deferGuide: string | null = null
 let stressCalls: unknown[][]
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
@@ -123,6 +125,7 @@ beforeEach(async () => {
   triageNotices = []
   profileSets = []
   deferred = []
+  deferGuide = null
   stressCalls = []
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
@@ -145,7 +148,11 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
-        deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        deferMerge: (taskId, reason, detail) => {
+          if (deferGuide !== null) return deferGuide // 新流程（TK-46）：返回引导文字，不记录暂缓
+          deferred.push({ taskId, reason, ...(detail ? { detail } : {}) })
+          return undefined
+        },
         landMerge: async (taskId, landing) => {
           landCalls.push([taskId, landing])
           return landNext
@@ -756,6 +763,21 @@ describe('mcp server', () => {
     expect(ok.isError).toBeFalsy()
     expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+  })
+
+  it('merge_defer 新流程引导（TK-46）：reviewer 的 cwd 是 worktree 时返回引导文字，不记录暂缓、不改任务', async () => {
+    const w = await connect('p-worker')
+    const t = await call(w, 'task_create', { title: '待合并二', body: 'x', priority: 'P1' })
+    const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    await call(w, 'merge_request', { taskId: id })
+    deferGuide = '新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：……git switch -c review/<任务号>-<时间戳> main……'
+    const r = await connect('p-reviewer')
+    const guided = await call(r, 'merge_defer', { taskId: id, reason: 'dirty' })
+    expect(guided.isError).toBeFalsy()
+    expect(guided.content[0].text).toContain('git switch -c review/')
+    expect(deferred).toEqual([]) // 没进暂缓跟踪：不会出现「解除 → 再暂缓」的空转
+    expect((await board.getTask(id)).body).not.toContain('合并暂缓') // 没写任务留言
   })
 
   it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {
