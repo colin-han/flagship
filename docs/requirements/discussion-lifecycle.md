@@ -34,7 +34,7 @@ stateDiagram-v2
 | `question_to_user(title, body, questions?)` | 新建 needs-user 讨论，选择题另起提问评论 |
 | `discussion_create(title, body, needsUser, questions?, repoPath?)` | 新建讨论，可绑定文件 |
 | `discussion_reply(id, body, status?, questions?)` | 回复 / 提问 / 改状态 |
-| `discussion_update_topic(id, reason, content? / files?)` | 更新主题（md / html），保留版本 |
+| `discussion_update_topic(id, reason, content? / files?)` | 更新主题（md / html / text），保留版本 |
 | `discussion_bind(id, repoPath \| null)` | 绑定 / 改路径 / 解绑文件 |
 | `discussion_get` / `discussion_list(status?, bound?)` | 读取 / 列出 |
 | `discussion_subscribe(id)` | 订阅：之后用户的回复直接投递给自己 |

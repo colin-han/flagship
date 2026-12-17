@@ -72,6 +72,7 @@ const api: FlagshipApi = {
   discussionBind: (id, path) => ipcRenderer.invoke(IPC.discussionBind, id, path),
   discussionDiscardDraft: (id) => ipcRenderer.invoke(IPC.discussionDiscardDraft, id),
   discussionRepoVersion: (id) => ipcRenderer.invoke(IPC.discussionRepoVersion, id),
+  discussionTextTopic: (id, version) => ipcRenderer.invoke(IPC.discussionTextTopic, id, version),
   sendUserInput: (text, attachments, replyToSeq) => ipcRenderer.invoke(IPC.sendUserInput, text, attachments, replyToSeq),
   saveAttachment: (data, mime) => ipcRenderer.invoke(IPC.saveAttachment, data, mime),
   readAttachment: (path) => ipcRenderer.invoke(IPC.readAttachment, path),

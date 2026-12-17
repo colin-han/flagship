@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion } from '@shared/types'
-import { bindingBadges, bindPathProblem, canCompareWithRepo, topicSourceLabel } from '../../src/renderer/repoDocLogic'
+import { bindHint, bindingBadges, bindPathProblem, canCompareWithRepo, repoKindLabel, topicSourceLabel } from '../../src/renderer/repoDocLogic'
 import { fileCandidates } from '../../src/renderer/mentionLogic'
 
 const d = (over: Partial<Discussion>): Discussion => ({ id: 'D-1', title: 't', status: 'discussing', createdBy: 'u', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', body: '', ...over }) as Discussion
@@ -31,5 +31,25 @@ describe('repoDocLogic（D-74）', () => {
     expect(c.map((x) => x.kind)).toEqual(['file', 'file', 'file'])
     expect(c[0].summary).toContain('D-2')
     expect(c[2].display).toBe('新建文档 docs/new.md')
+  })
+})
+
+describe('绑定状态与文案（TK-37：text 主题）', () => {
+  it('bindingBadges 带上「文件当前不能作为主题显示」（topicProblem）', () => {
+    const base = { repoPath: 'src/a.ts', repoBase: 'x', repoSeen: 'x' }
+    expect(bindingBadges({ ...base, repoDraft: true })).toEqual([{ key: 'draft', text: '草稿，未入库' }])
+    expect(bindingBadges({ ...base, repoTopicProblem: '文件含不可见字符' })).toEqual([{ key: 'topicProblem', text: '文件当前不能作为主题显示' }])
+  })
+
+  it('repoKindLabel：md / html → 文档，text → 文本', () => {
+    expect(repoKindLabel('docs/a.md')).toBe('文档')
+    expect(repoKindLabel('docs/b.html')).toBe('文档')
+    expect(repoKindLabel('src/a.ts')).toBe('文本')
+    expect(repoKindLabel('pkg.png')).toBeUndefined()
+  })
+
+  it('bindHint：绑定提示不再写死 md', () => {
+    expect(bindHint()).toContain('文件')
+    expect(bindHint()).not.toContain('md 文件')
   })
 })

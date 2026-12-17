@@ -149,15 +149,20 @@ export class SessionIoService {
     await this.h.requireBound(windowId).repoDocs.discardDraft(id, USER)
   }
 
-  /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 给全文，html 给预览地址；没有绑定 / 文件不在返回 null。 */
-  async discussionRepoVersion(windowId: WindowId, id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null> {
+  /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 给全文，text 给原文，html 给预览地址；没有绑定 / 文件不在返回 null。 */
+  async discussionRepoVersion(windowId: WindowId, id: string): Promise<{ kind: 'md'; content: string } | { kind: 'text'; content: string } | { kind: 'html'; url: string } | null> {
     const ctx = this.h.requireBound(windowId)
     const v = await ctx.repoDocs.repoVersion(id)
     if (!v) return null
-    return v.kind === 'md' ? v : { kind: 'html', url: artifactUrl(ctx.cfg.slug, repoPreviewDocId(id), v.main) }
+    return v.kind === 'html' ? { kind: 'html', url: artifactUrl(ctx.cfg.slug, repoPreviewDocId(id), v.main) } : v
   }
 
-  /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪的 md / html 文件，按路径模糊匹配。 */
+  /** text 主题（本机看板 D-7）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；该版本不是 text 格式 / 副本不存在返回 null。 */
+  async discussionTextTopic(windowId: WindowId, id: string, version?: number): Promise<string | null> {
+    return (await this.h.requireBound(windowId).board.textTopic(id, version)) ?? null
+  }
+
+  /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的文件（md / html 与其余文本文件），按路径模糊匹配。 */
   async repoFileSearch(windowId: WindowId, query: string): Promise<RepoFileSearch> {
     return this.h.requireBound(windowId).repoDocs.searchFiles(query)
   }

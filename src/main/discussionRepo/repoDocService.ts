@@ -2,9 +2,11 @@ import { lstat, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'no
 import { dirname, join } from 'node:path'
 import {
   fuzzyPathScore,
+  looksLikeNewFilePath,
   normalizeRepoPath,
   repoBaseName,
   repoBindingState,
+  repoCommitPrefix,
   repoDirOf,
   repoDocKind,
   repoDocTitle,
@@ -14,10 +16,11 @@ import {
 } from '../../shared/discussionRepo'
 import { USER_AUTHOR } from '@flagship/board-core'
 import type { Discussion, ProjectConfig } from '../../shared/types'
+import { FILE_PREVIEW_MAX_BYTES, invisibleCharsReason, stripBom } from '../../shared/fileRefs'
 import { commitPaths, gitMove, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { BoardStore } from '../store/boardStore'
+import type { BoardStore, CurrentTopic } from '../store/boardStore'
 import { topicMainOfDir, type TopicFile, type TopicFileInput } from '../store/discussionTopic'
-import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, symlinkProblem, worktreeBlocked, type RepoFileState } from './repoGit'
+import { lastCommitOf, listRepoDocs, readRepoBytes, readRepoHtml, readRepoText, repoFileState, symlinkProblem, textFileProblem, worktreeBlocked, type RepoFileState } from './repoGit'
 
 /**
  * 讨论入库（D-74，docs/requirements/discussion-repo.md）：讨论绑定仓库里的一个文件。
@@ -25,6 +28,11 @@ import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, 
  * - agent 改主题只存本机并标记草稿，**定论时**由 app 在集成目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
  * - 改路径由 app `git mv` 并提交；解除绑定后讨论保留当时的主题。
  * 文件版本以主工作分支的提交为准，内容从集成目录（`repoPath`，检出主工作分支）读写；写入沿用 Artifact 的锁（artifactGit）。
+ *
+ * md / html 是文档；其余文本文件（代码、配置……，kind = text，本机看板 D-7 / TK-36）走同一套流程，区别只有：
+ * - 主题是文件原文（text 格式，一字不改），定论时不要求 `## 结论` 段，原文原样写回文件（不追加换行）；
+ * - 提交信息用 `chore(discussion): …`（文档是 `docs(discussion): …`）；
+ * - 文件超过 1MB 或含不可见字符时不能绑定；已绑定的文件后来变成这样时不产生新版本，只记下原因（`repoTopicProblem`）。
  */
 
 export const REPO_POLL_MS = 5000
@@ -48,7 +56,7 @@ export interface RepoDocDeps {
   pollMs?: number
 }
 
-export type TopicInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] }
+export type TopicInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'text'; content: string }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const exists = (p: string): Promise<boolean> =>
@@ -76,6 +84,7 @@ function clearRepoFields(doc: Discussion): void {
   delete doc.repoBase
   delete doc.repoSeen
   delete doc.repoConflict
+  delete doc.repoTopicProblem
   delete doc.topicSource
 }
 
@@ -130,12 +139,20 @@ export class RepoDocService {
 
   // ---------- 路径校验 ----------
 
-  /** 校验绑定路径（规则 + 符号链接 + 一份文件只能绑定一个讨论）；selfId = 正在改路径的讨论（不算冲突）。 */
+  /**
+   * 校验绑定路径（规则 + 符号链接 + 一份文件只能绑定一个讨论 + 文本文件的内容）；selfId = 正在改路径的讨论（不算冲突）。
+   * 绑定、改路径、discussion_create(repoPath)、主入口 @ 文件都经过这里。
+   */
   async checkPath(raw: string, selfId?: string): Promise<{ path: string; kind: RepoDocKind }> {
     const norm = normalizeRepoPath(raw)
     if ('error' in norm) throw new Error(norm.error)
     const problem = await symlinkProblem(this.repo, norm.path)
     if (problem) throw new Error(problem)
+    {
+      // 含不可见字符的文件（任何类型）不能作为主题；文本文件另加 1MB 上限。文件不存在 = 新建，定论时按同样的规则校验主题内容
+      const content = await textFileProblem(this.repo, this.branch, norm.path, this.d.git, norm.kind === 'text' ? FILE_PREVIEW_MAX_BYTES : undefined)
+      if (content) throw new Error(`${norm.path} ${content}，不能转为讨论`)
+    }
     const other = await this.boundTo(norm.path)
     if (other && other.id !== selfId) throw new Error(`${norm.path} 已绑定讨论 ${other.id}《${other.title}》：一份文件只对应一个讨论，请在 ${other.id} 里继续`)
     return norm
@@ -182,6 +199,40 @@ export class RepoDocService {
       await this.d.board.updateTopic(id, opts.actor, { format: 'md', content }, text, { source, silent: opts.silent, allowEmpty: true, patch })
       return true
     }
+    if (kind === 'text') {
+      const data = await readRepoBytes(this.repo, path)
+      // 读完再确认版本没变（读的过程中又有合并则下次再镜像）
+      if ((await this.state(path, kind)).hash !== st.hash) return false
+      const cur: CurrentTopic = await this.d.board.currentTopic(id)
+      const markSeen = (extra: (doc: Discussion) => void): Promise<Discussion> =>
+        this.d.board.patchDiscussion(id, (doc) => {
+          opts.patch(doc)
+          extra(doc)
+          doc.repoSeen = st.hash
+        })
+      if (cur.format === 'text' && cur.content === data.toString('utf8')) {
+        await markSeen((doc) => void (doc.topicSource = source))
+        return true
+      }
+      // 文件变成了不能作为主题的样子（含不可见字符 / 超过 1MB，比如任务合并带进来的）：不产生新版本，主题保留最后一版，记下原因
+      const problem = data.length > FILE_PREVIEW_MAX_BYTES ? `文件超过 ${FILE_PREVIEW_MAX_BYTES / 1024 / 1024} MB` : invisibleCharsReason(data)
+      if (problem) {
+        const reasonText = `文件当前不能作为主题显示（${problem}）`
+        this.d.log?.(`[讨论入库] ${id} 的 ${path} ${reasonText}：主题保留最后一版`)
+        await markSeen((doc) => void (doc.repoTopicProblem = reasonText))
+        return true
+      }
+      await this.d.board.updateTopic(id, opts.actor, { format: 'text', content: data.toString('utf8') }, text, {
+        source,
+        silent: opts.silent,
+        patch: (doc) => {
+          opts.patch(doc)
+          doc.repoSeen = st.hash
+          delete doc.repoTopicProblem
+        }
+      })
+      return true
+    }
     const loaded = await readRepoHtml(this.repo, path, st)
     if ((await this.state(path, kind)).hash !== st.hash) return false
     await this.d.board.updateTopic(id, opts.actor, { format: 'html', loaded }, text, { source, silent: opts.silent, patch })
@@ -198,8 +249,10 @@ export class RepoDocService {
     if (st.hash === (d.repoSeen ?? '')) return false
     // 文件已不在：主题保留最后一版；草稿期间文件变了：只记下新版本（界面提示「仓库里的文件已有更新」）
     if (!st.exists || d.repoDraft) {
+      // 草稿期间主题显示草稿、文件已不在时主题显示最后一版：都不是「文件作为主题」，之前记下的「不能作为主题显示」不再适用
       await this.d.board.patchDiscussion(d.id, (doc) => {
         doc.repoSeen = st.hash
+        delete doc.repoTopicProblem
       })
       return true
     }
@@ -279,7 +332,10 @@ export class RepoDocService {
     const st = await this.state(path, kind)
     const topic = await this.d.board.currentTopic(d.id)
     const empty = topic.format === 'md' && topic.content.trim() === ''
-    if (!empty && topic.format !== kind) throw new Error(`讨论 ${d.id} 的主题是 ${topic.format} 格式，不能绑定 ${kind} 文件 ${path}；请换一个扩展名相符的路径，或先把主题改成 ${kind} 格式`)
+    if (!empty && topic.format !== kind) {
+      const how = kind === 'text' ? `文本文件的主题就是文件原文：请用 discussion_update_topic(format="text") 把主题改成 text 格式后再绑定；新建讨论时 body 留空即可直接绑定` : `请换一个扩展名相符的路径，或先把主题改成 ${kind} 格式`
+      throw new Error(`讨论 ${d.id} 的主题是 ${topic.format} 格式，不能绑定 ${kind} 文件 ${path}；${how}`)
+    }
     if (!st.exists) {
       // 文件不存在：现有主题（可以为空）成为草稿，定论时新建文件
       await this.d.board.patchDiscussion(
@@ -317,8 +373,9 @@ export class RepoDocService {
       return `已绑定 ${path}：主题显示文件内容，没有草稿`
     }
     // 文件存在、讨论已有主题：内容相同则直接跟随文件，否则现有主题成为草稿
-    if (topic.format === 'md' && !(await worktreeBlocked(this.repo, this.branch, [path], this.d.git))) {
-      const file = (await readRepoText(this.repo, path)).replace(/\r\n/g, '\n').trim()
+    if ((topic.format === 'md' || topic.format === 'text') && !(await worktreeBlocked(this.repo, this.branch, [path], this.d.git))) {
+      // md 比 trim 后的内容；text 比原文（不 trim，CRLF 与末尾换行都要一样）
+      const file = topic.format === 'text' ? (await readRepoBytes(this.repo, path)).toString('utf8') : (await readRepoText(this.repo, path)).replace(/\r\n/g, '\n').trim()
       if (file === topic.content) {
         const commit = await lastCommitOf(this.repo, this.branch, [path], this.d.git)
         await this.d.board.patchDiscussion(
@@ -392,11 +449,11 @@ export class RepoDocService {
         await mkdir(dirname(join(repo, newDir)), { recursive: true })
         await gitMove(repo, repoDirOf(old), newDir, this.d.git)
         if (repoBaseName(old) !== repoBaseName(path)) await gitMove(repo, `${newDir}/${repoBaseName(old)}`, path, this.d.git)
-        return commitPaths(repo, [repoDirOf(old), newDir], `docs(discussion): ${d.id} 移动到 ${path}`, this.d.git)
+        return commitPaths(repo, [repoDirOf(old), newDir], `${repoCommitPrefix(kind)}(discussion): ${d.id} 移动到 ${path}`, this.d.git)
       }
       await mkdir(dirname(join(repo, path)), { recursive: true })
       await gitMove(repo, old, path, this.d.git)
-      return commitPaths(repo, [old, path], `docs(discussion): ${d.id} 移动到 ${path}`, this.d.git)
+      return commitPaths(repo, [old, path], `${repoCommitPrefix(kind)}(discussion): ${d.id} 移动到 ${path}`, this.d.git)
     })
     const stNew = await this.state(path, kind)
     await this.d.board.patchDiscussion(
@@ -430,9 +487,10 @@ export class RepoDocService {
       const base = d.repoConflict ?? (d.repoDraft ? (d.repoBase ?? '') : (d.repoSeen ?? ''))
       const reopened = d.status === 'settled'
       const patch = (doc: Discussion): void => enterDraft(doc, base)
-      if (d.repoConflict !== undefined && input.format === 'md') {
+      if (d.repoConflict !== undefined && (input.format === 'md' || input.format === 'text')) {
+        // md 比 trim 后的内容；text 比原文（不做 trim）
         const cur = await this.d.board.currentTopic(id)
-        if (cur.format === 'md' && cur.content === input.content.replace(/\r\n/g, '\n').trim()) {
+        if (cur.format === input.format && cur.content === (input.format === 'text' ? input.content : input.content.replace(/\r\n/g, '\n').trim())) {
           // 草稿已经包含了文件里的修改：只确认合并，不产生新版本
           const discussion = await this.d.board.patchDiscussion(id, patch, { touch: true })
           this.d.onChange()
@@ -526,6 +584,9 @@ export class RepoDocService {
         let mainData: Buffer | string
         if (topic.format === 'md') {
           mainData = `${topic.content}\n`
+        } else if (topic.format === 'text') {
+          // 文本文件：原文原样写回，不追加换行（主题更新时已经校验过大小与不可见字符）
+          mainData = topic.content
         } else {
           const main = await topicMainOfDir(topic.dir)
           if (!main) throw new Error(`定论失败：讨论 ${id} 的 html 主题缺少主文件`)
@@ -557,7 +618,7 @@ export class RepoDocService {
             await unlink(join(repo, ...rel.split('/'))).catch(() => undefined)
             commitList.push(rel)
           }
-          commit = await commitPaths(repo, commitList, `docs(discussion): ${id} ${title}`, this.d.git)
+          commit = await commitPaths(repo, commitList, `${repoCommitPrefix(kind)}(discussion): ${id} ${title}`, this.d.git)
         } catch (e) {
           await this.rollback(written, created, removals)
           throw new Error(`定论失败，草稿没有入库：写入或提交 ${path} 出错：${errText(e)}。讨论状态未变、草稿保留`, { cause: e })
@@ -591,8 +652,8 @@ export class RepoDocService {
 
   // ---------- 仓库版本（界面「与仓库文件对比」） ----------
 
-  /** 绑定文件在集成目录里的位置：md 返回全文；html 返回资源目录与主文件名（预览协议用）。文件不在返回 undefined。 */
-  async repoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; dir: string; main: string } | undefined> {
+  /** 绑定文件在集成目录里的当前版本（界面「与仓库文件对比」）：md 返回全文；text 返回原文（BOM 去掉，与预览一致）；html 返回资源目录与主文件名（预览协议用）。文件不在返回 undefined。 */
+  async repoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'text'; content: string } | { kind: 'html'; dir: string; main: string } | undefined> {
     const d = await this.d.board.getDiscussion(id)
     const path = d.repoPath
     const kind = path ? repoDocKind(path) : undefined
@@ -600,18 +661,19 @@ export class RepoDocService {
     const abs = join(this.repo, ...path.split('/'))
     if (!(await lstat(abs).catch(() => undefined))?.isFile()) return undefined
     if (kind === 'md') return { kind, content: await readFile(abs, 'utf8') }
+    if (kind === 'text') return { kind, content: stripBom(await readFile(abs, 'utf8')) }
     return { kind, dir: dirname(abs), main: repoBaseName(path) }
   }
 
   // ---------- @ 文件 ----------
 
-  /** 主工作分支上被 git 跟踪的 md / html 文件（缓存；主工作分支前进后失效）。 */
+  /** 主工作分支上被 git 跟踪、可以绑定讨论的文件：md / html 文档与其余全部文本文件（缓存；主工作分支前进后失效）。 */
   async files(): Promise<string[]> {
     this.index ??= await listRepoDocs(this.repo, this.d.git)
     return this.index
   }
 
-  /** @ 文件补全：按路径模糊匹配；已绑定讨论的带上 D-n 与状态；输入像合法路径但文件不存在时给出「新建文档」项。 */
+  /** @ 文件补全：按路径模糊匹配；已绑定讨论的带上 D-n 与状态；输入像一个新文件的路径（looksLikeNewFilePath）但文件不存在时给出「新建文档」项。 */
   async searchFiles(query: string, limit = 30): Promise<RepoFileSearch> {
     const q = query.trim()
     const all = await this.files()
@@ -626,7 +688,7 @@ export class RepoDocService {
       return { path, kind: repoDocKind(path) as RepoDocKind, ...(x ? { discussion: { id: x.id, status: x.status, title: x.title } } : {}) }
     })
     const norm = normalizeRepoPath(q)
-    const create = !('error' in norm) && !all.includes(norm.path) && !bound.has(norm.path) ? norm.path : undefined
+    const create = looksLikeNewFilePath(q) && !('error' in norm) && !all.includes(norm.path) && !bound.has(norm.path) ? norm.path : undefined
     return { files, ...(create ? { create } : {}) }
   }
 
@@ -642,10 +704,11 @@ export class RepoDocService {
       if (existing) return { discussion: existing, created: false, fileExists: !repoBindingState(existing)?.missing }
       const { path, kind } = await this.checkPath(norm.path)
       const st = await this.state(path, kind)
-      let title = repoBaseName(path).replace(/\.[^.]+$/, '')
+      // 标题：文档取 md 第一个一级标题 / html <title>；文本文件（代码、配置）取文件名（去扩展名）
+      let title = repoDocTitle(path, '')
       // 文件在集成目录里但还没提交到主工作分支：标题照样取文档标题，主题要等它提交后才能显示
       const uncommitted = !st.exists && (await exists(join(this.repo, ...path.split('/'))))
-      if (st.exists || uncommitted) {
+      if (kind !== 'text' && (st.exists || uncommitted)) {
         const text = await readRepoText(this.repo, path).catch(() => undefined)
         if (text !== undefined) title = repoDocTitle(path, text)
       }

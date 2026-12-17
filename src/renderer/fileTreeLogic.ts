@@ -17,6 +17,82 @@ export interface FileTreeNode {
 /** 名字排序：不区分大小写、数字按数值（`2-` 排在 `10-` 前）。 */
 export const naturalNameCompare = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'accent', numeric: true })
 
+/** 渲染用的树节点（本机看板 TK-39）：合并开时目录行可能是「单目录链」。 */
+export interface CompactNode {
+  /** 显示名：合并链行是链上各目录名用 ` › ` 连接；否则同 FileTreeNode.name */
+  label: string
+  /** 合并行 = 链的最末目录路径；其余同 FileTreeNode.path（data-path 与展开状态都用它） */
+  path: string
+  dir: boolean
+  /** 合并链上各目录的路径（首 → 末）；未合并不带 */
+  chain?: string[]
+  /** 链最末目录的内容；文件为空数组 */
+  children: CompactNode[]
+}
+
+/**
+ * 单目录合并（本机看板 TK-39，像 VS Code 的 compact folders）：目录里只有一个子目录、没有直接放文件时，
+ * 把它和那个子目录合成一行（递归，`src/main/controller` 合成 `src › main › controller`）。
+ * 展开状态仍按链的最末目录路径记录（沿用现有存储）；关闭开关时原样返回（不带链）。
+ */
+export function compactSingleDirs(tree: FileTreeNode[], enabled: boolean): CompactNode[] {
+  const walk = (node: FileTreeNode): CompactNode => {
+    const children = node.children.map(walk)
+    if (enabled && node.dir && children.length === 1 && children[0].dir) {
+      const only = children[0]
+      return {
+        label: `${node.name} › ${only.label}`,
+        path: only.path,
+        dir: true,
+        chain: [node.path, ...(only.chain ?? [only.path])],
+        children: only.children
+      }
+    }
+    return { label: node.name, path: node.path, dir: node.dir, children }
+  }
+  return tree.map(walk)
+}
+
+/** 文件树里一行可见行：缩进深度（0 起）与它是否处于顶层（目录默认展开规则用）。 */
+export interface FileTreeRow {
+  node: CompactNode
+  depth: number
+  topLevel: boolean
+}
+
+/** 树 → 可见行（展开后的扁平列表，渲染与缩进参考线按 depth 画，不靠 DOM 嵌套）。入参需已合并。 */
+export function flattenTree(nodes: readonly CompactNode[], topLevel: boolean, expanded: Record<string, boolean>): FileTreeRow[] {
+  const out: FileTreeRow[] = []
+  const walk = (list: readonly CompactNode[], atTop: boolean, depth: number): void => {
+    for (const n of list) {
+      out.push({ node: n, depth, topLevel: atTop })
+      if (n.dir && isDirExpanded(n.path, atTop, expanded)) walk(n.children, false, depth + 1)
+    }
+  }
+  walk(nodes, topLevel, 0)
+  return out
+}
+
+/** 「合并单目录」开关的存储键（整个 app 通用，不按项目）。 */
+export const compactStorageKey = 'flagship.fileTree.compact'
+
+/** 读开关（缺省开）；值不是 '0' 都按开处理。 */
+export function loadCompactEnabled(storage: Pick<KvStorage, 'getItem'>): boolean {
+  try {
+    return storage.getItem(compactStorageKey) !== '0'
+  } catch {
+    return true
+  }
+}
+
+export function saveCompactEnabled(storage: Pick<KvStorage, 'setItem'>, enabled: boolean): void {
+  try {
+    storage.setItem(compactStorageKey, enabled ? '1' : '0')
+  } catch {
+    // 存储不可用时仅在本次运行内有效
+  }
+}
+
 /** 路径列表 → 树：目录在前、文件在后，同类按名字自然排序；不修改入参。 */
 export function buildFileTree(files: readonly string[]): FileTreeNode[] {
   const root: FileTreeNode = { name: '', path: '', dir: true, children: [] }

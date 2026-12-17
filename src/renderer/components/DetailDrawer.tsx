@@ -16,7 +16,7 @@ import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
 import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
-import { HtmlTopicBlock, HtmlTopicHistory, useTopicInfo } from './HtmlTopic'
+import { HtmlTopicBlock, HtmlTopicHistory, TextTopicBlock, TextTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
 import { PopMenu, type PopMenuItem } from './PopMenu'
 import { canCompareWithRepo } from '../repoDocLogic'
@@ -161,7 +161,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const version = d.questionVersion ?? 1
   const histKey = `${d.id}:${version}`
   useEffect(() => {
-    if (d.topicFormat !== 'html' || version <= 1) return
+    if ((d.topicFormat !== 'html' && d.topicFormat !== 'text') || version <= 1) return
     let alive = true
     window.flagship
       .discussionQuestionHistory(d.id)
@@ -178,8 +178,15 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       <>
         {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} /> : <div className="hint">主题加载中…</div>}
       </>
+    ) : d.topicFormat === 'text' ? (
+      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} />
     ) : null
-  const historyNode = historyOpen && d.topicFormat === 'html' ? <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} /> : null
+  const historyNode =
+    historyOpen && d.topicFormat === 'html' ? (
+      <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
+    ) : historyOpen && d.topicFormat === 'text' ? (
+      <TextTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
+    ) : null
   const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
@@ -289,7 +296,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           body={d.body}
           status={d.status}
           questionVersion={d.questionVersion ?? 1}
-          htmlTopic={d.topicFormat === 'html'}
+          htmlTopic={d.topicFormat === 'html' || d.topicFormat === 'text'}
           topicSlot={
             <>
               {pinnedTopic ? null : htmlTopicNode}
