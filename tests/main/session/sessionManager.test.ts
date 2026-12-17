@@ -329,6 +329,29 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('TK-516：等待网络确认的休眠会话不因唤醒刷屏', () => {
+    const spec = (model: string) => ({ model, modelProvider: 'claude-official' })
+    const profiles = { 'Claude Official': { plan: spec('opus'), triage: spec('haiku'), reviewer: spec('sonnet'), 'worker-high': spec('opus'), 'worker-middle': spec('sonnet'), 'worker-low': spec('haiku') } }
+    const smartProject = { ...project, modelProfile: '@default', sessions: [{ role: 'triage', model: 'glm-4.7', cwd: 'repo' as const, modelProvider: 'glm', profileSlot: 'triage' as const }] }
+    let confirmed: Record<string, string> = {}
+    const defaults = () => ({ profile: '智能 Profile', smart: { profiles: { '智能 Profile': { kind: 'smart' as const, gateways: [{ ip: '10.8.0.1', profile: 'Claude Official' }] } }, confirmed } })
+
+    it('等待网络确认时连续唤醒 100 次：不写事件、不启动；确认后由 releaseNetworkHold 拉起', async () => {
+      confirmed = {}
+      const m = make({ modelProfiles: () => profiles, project: smartProject, modelDefaults: defaults })
+      await m.reconcile() // app 启动对账：未确认网络的智能 Profile 挡下 triage，保持 dormant 并标记 networkHold
+      expect(m.list().find((s) => s.role === 'triage')?.status).toBe('dormant')
+      const before = (await events.list()).length
+      for (let i = 0; i < 100; i++) await m.wake('triage')
+      expect(starts).toHaveLength(0)
+      expect((await events.list()).length).toBe(before)
+      confirmed = { '智能 Profile': 'Claude Official' }
+      expect(await m.releaseNetworkHold('triage')).toBe(true)
+      expect(starts).toHaveLength(1)
+      m.stopPolling()
+    })
+  })
+
   it('dev mode: worktree branch comes from AppPaths; shared integration dir is warned about', async () => {
     const devPaths = resolveAppPaths({ appDataDir: tmp, isPackaged: false })
     const devEvents = new EventLog(devPaths.projectDir('flagship'))
@@ -663,6 +686,22 @@ describe('SessionManager', () => {
       expect(texts.some((t) => t.includes('自动唤醒'))).toBe(true)
       await m.wake('triage') // 已不是休眠：不会再启动
       expect(starts).toHaveLength(1)
+      m.stopPolling()
+    })
+
+    it('TK-516：启动仍被挡（状态仍是休眠）时，60 秒内同一会话只写一条唤醒事件，超过 60 秒再写', async () => {
+      const m = await idleThenGone(60)
+      expect(statusOf(m)).toBe('dormant')
+      const doStart = vi.spyOn(m as unknown as { doStart: (role: string, force: boolean) => Promise<void> }, 'doStart').mockResolvedValue(undefined)
+      const wakeEvents = async (): Promise<number> => (await events.list()).filter((e) => e.text.includes('自动唤醒')).length
+      await m.wake('triage')
+      await m.wake('triage')
+      await m.wake('triage')
+      expect(await wakeEvents()).toBe(1)
+      expect(doStart).toHaveBeenCalledTimes(3) // 启动仍照常尝试，只是事件节流
+      vi.setSystemTime(Date.now() + 61_000)
+      await m.wake('triage')
+      expect(await wakeEvents()).toBe(2)
       m.stopPolling()
     })
 
