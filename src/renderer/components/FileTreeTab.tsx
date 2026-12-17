@@ -2,9 +2,30 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fileRefOf, isBindableFile, normalizeFileRef } from '@shared/fileRefs'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
+import { useIntegrationDir } from '../integrationDir'
 import { buildFileTree, compactSingleDirs, fileTreeTarget, filterFiles, flattenTree, isActiveFile, isDirExpanded, loadCompactEnabled, loadExpandedFor, saveCompactEnabled, saveExpandedFor, type CompactNode } from '../fileTreeLogic'
 
 const STALE_MS = 30_000
+
+/**
+ * 文件页顶部的一行小字：正在浏览的是哪个目录、哪个分支（本机看板 TK-47）。
+ * 文件树看的是集成目录（检出主工作分支的目录），不一定是项目的仓库目录 repoPath——两者不一致时一眼能看出来。
+ */
+export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): React.JSX.Element {
+  const slug = useStore((s) => s.currentSlug) ?? ''
+  const info = useIntegrationDir(slug, refreshToken)
+  if (info === undefined) return <div className="file-tree-location file-tree-location-pending" data-testid="file-tree-location" />
+  const label = info.exists ? `主工作分支 ${info.branch}` : `主工作分支 ${info.branch} · 集成目录尚未创建`
+  const differs = info.dir !== info.repoPath
+  return (
+    <div className="file-tree-location" data-testid="file-tree-location" title={`${label}\n${info.dir}${differs ? `\n（项目的仓库目录是 ${info.repoPath}，文件页不浏览它）` : ''}`}>
+      <span className="file-tree-location-branch" data-testid="file-tree-location-branch">
+        {label}
+      </span>
+      <span className="file-tree-location-dir">{info.dir}</span>
+    </div>
+  )
+}
 
 /** 右栏「文件」页（TK-32）：集成目录文件树，点文件在详情面板预览；md / html 已绑定讨论的直接打开该讨论。 */
 export function FileTreeTab({ visible }: { visible: boolean }): React.JSX.Element {
@@ -230,6 +251,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
           {loading ? '刷新中…' : '刷新'}
         </button>
       </div>
+      <FileTreeLocation refreshToken={files} />
       {error !== null ? (
         <div className="file-tree-error" data-testid="file-tree-error">
           <div className="git-error">{error}</div>

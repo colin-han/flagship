@@ -4,10 +4,13 @@ import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, Sessi
 
 import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
+import { realpath } from 'node:fs/promises'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
 import type { FilePreview, RepoTreeResult } from '../../shared/fileRefs'
+import type { IntegrationDirInfo } from '../../shared/integrationDir'
+import { integrationLocationOfCtx, projectFileRoot } from './integration'
 import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
 import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
@@ -168,16 +171,31 @@ export class SessionIoService {
   }
 
   // ---------- 文件引用与预览（TK-488，只读，限定在项目集成目录内） ----------
+  // 这里的根目录都是集成目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./integration.ts
 
-  /** 批量检查哪些相对路径是集成目录里真实存在的文件。 */
-  async fileRefsCheck(windowId: WindowId, paths: string[]): Promise<Record<string, boolean>> {
-    return checkProjectFiles(this.h.requireBound(windowId).cfg.repoPath, paths)
+  /**
+   * 集成目录的信息（界面据此显示正在浏览的目录与分支、识别文件引用的根目录）：主工作分支已经检出时是它所在的 worktree，
+   * 还没有检出时是它应该在的位置（此时 exists = false）。界面不自己拼这个路径。
+   */
+  async integrationDirInfo(windowId: WindowId): Promise<IntegrationDirInfo> {
+    const ctx = this.h.requireBound(windowId)
+    const loc = await integrationLocationOfCtx(ctx)
+    // 仓库目录也给真实路径：界面用它判断「是不是同一个目录」（dir 是真实路径， macOS 上 /tmp 与 /private/var 这类符号链接要归一）
+    const repoPath = await realpath(ctx.cfg.repoPath).catch(() => ctx.cfg.repoPath)
+    return { slug: ctx.cfg.slug, dir: loc.dir, branch: loc.branch, exists: loc.exists, repoPath }
   }
 
-  /** 文件预览；带上绑定了该文件的讨论（D-74）。 */
+  /** 批量检查哪些相对路径是集成目录里真实存在的文件；集成目录还没创建时都不存在（这里只返回真假，原因看文件树 / 预览）。 */
+  async fileRefsCheck(windowId: WindowId, paths: string[]): Promise<Record<string, boolean>> {
+    const ctx = this.h.requireBound(windowId)
+    const root = await projectFileRoot(ctx).catch(() => undefined)
+    return root === undefined ? Object.fromEntries(paths.map((p) => [p, false])) : checkProjectFiles(root, paths)
+  }
+
+  /** 文件预览；带上绑定了该文件的讨论（D-74）。集成目录还没创建时抛错说明原因。 */
   async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
     const ctx = this.h.requireBound(windowId)
-    const root = ctx.cfg.repoPath
+    const root = await projectFileRoot(ctx)
     const p = await previewProjectFile(root, path, {
       lastCommit: async (rel) => {
         const out = (await defaultGit(root, ['log', '-1', '--format=%h%x1f%s%x1f%cI', '--', rel])).trim()
@@ -193,13 +211,14 @@ export class SessionIoService {
 
   /** 右栏「文件」页：集成目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。 */
   async repoTree(windowId: WindowId): Promise<RepoTreeResult> {
-    const root = this.h.requireBound(windowId).cfg.repoPath
+    const root = await projectFileRoot(this.h.requireBound(windowId))
     return repoTreeEntries(root, timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS))
   }
 
   /** 在系统文件管理器中显示该文件。 */
   async fileReveal(windowId: WindowId, path: string): Promise<void> {
-    const f = await resolveProjectFile(this.h.requireBound(windowId).cfg.repoPath, path)
+    const ctx = this.h.requireBound(windowId)
+    const f = await resolveProjectFile((await integrationLocationOfCtx(ctx)).dir, path)
     if (!f) throw new Error('文件不存在')
     this.h.deps.host.revealPath?.(f.real)
   }
@@ -208,7 +227,7 @@ export class SessionIoService {
   async projectFileBaseDir(slug: string, docId: string): Promise<string | undefined> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx || !docId.startsWith('file:')) return undefined
-    return projectFileBaseDir(ctx.cfg.repoPath, docId.slice('file:'.length))
+    return projectFileBaseDir((await integrationLocationOfCtx(ctx)).dir, docId.slice('file:'.length))
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {
