@@ -293,6 +293,7 @@ export class AppController {
       git: deps.update?.git,
       spawn: deps.update?.spawn,
       spawnWatchdog: deps.update?.spawnWatchdog,
+      scriptDir: deps.update?.scriptDir,
       canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
       hotEnabled: () => this.deps.settings.hotUpdate !== false && deps.host.reloadRenderers !== undefined,
@@ -1016,6 +1017,7 @@ export class AppController {
   cli(...a: Parameters<ClaudeRuntimeService['cli']>): ReturnType<ClaudeRuntimeService['cli']> { return this.claudeRuntime.cli(...a) }
   projectIconData(...a: Parameters<ProjectIconService['projectIconData']>): ReturnType<ProjectIconService['projectIconData']> { return this.projectIcons.projectIconData(...a) }
   crossProjectThreads(slug: string): Promise<XThread[]> { return this.crossProject.threadsOf(slug) }
+  iconRootDir(...a: Parameters<ProjectIconService['iconRootDir']>): ReturnType<ProjectIconService['iconRootDir']> { return this.projectIcons.iconRootDir(...a) }
   previewIconFile(...a: Parameters<ProjectIconService['previewIconFile']>): ReturnType<ProjectIconService['previewIconFile']> { return this.projectIcons.previewIconFile(...a) }
   listIconCandidates(...a: Parameters<ProjectIconService['listIconCandidates']>): ReturnType<ProjectIconService['listIconCandidates']> { return this.projectIcons.listIconCandidates(...a) }
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }

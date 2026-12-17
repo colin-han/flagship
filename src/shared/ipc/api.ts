@@ -175,12 +175,15 @@ export interface FlagshipApi {
   projectIconData(slug: string): Promise<IconDataResult>
   /** 与本项目有关的跨项目话题（界面展示用，只读） */
   crossProjectThreads(slug: string): Promise<XThread[]>
-  /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
-  previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
-  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */
-  listIconCandidates(repoPath: string): Promise<string[]>
-  /** 文件选择对话框（默认目录为仓库根目录）；选中的文件必须在仓库内。取消返回 undefined */
-  pickIconFile(repoPath: string): Promise<{ path: string } | { error: string } | undefined>
+  /**
+   * 预览仓库里的某个图片文件（选择器 / 项目设置页）。slug 是已有项目且 repoPath 是它的仓库目录时，在它的集成目录里找；
+   * 项目还不存在（新建项目表单 / 建项目助手，slug 可为空串）时在 repoPath 里找。
+   */
+  previewIconFile(slug: string, repoPath: string, path: string): Promise<IconDataResult>
+  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个）；目录口径同 previewIconFile */
+  listIconCandidates(slug: string, repoPath: string): Promise<string[]>
+  /** 文件选择对话框（默认目录同 previewIconFile 的目录口径）；选中的文件必须在仓库内。取消返回 undefined */
+  pickIconFile(slug: string, repoPath: string): Promise<{ path: string } | { error: string } | undefined>
   /** 打开（或聚焦）成本面板独立窗口 */
   openCostWindow(): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */

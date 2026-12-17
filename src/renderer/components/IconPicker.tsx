@@ -25,19 +25,24 @@ function FileTab({ slug, name, repoPath, value, onChange, disabled }: Props): Re
   const [problem, setProblem] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<string[]>([])
   const noRepo = repoPath.trim() === ''
-  const status = useFileIconData(isFileIcon(value) && !noRepo ? { repoPath, path: value.path } : undefined)
+  const status = useFileIconData(isFileIcon(value) && !noRepo ? { slug, repoPath, path: value.path } : undefined)
 
   useEffect(() => {
     if (noRepo) return
     let alive = true
     window.flagship
-      .listIconCandidates(repoPath)
+      .listIconCandidates(slug, repoPath)
       .then((list) => alive && setCandidates(list))
-      .catch(() => alive && setCandidates([]))
+      .catch((e: unknown) => {
+        // 读不了（如已有项目的集成目录还没创建）：说清楚原因，不只是没有候选
+        if (!alive) return
+        setCandidates([])
+        setProblem(errText(e))
+      })
     return () => {
       alive = false
     }
-  }, [repoPath, noRepo])
+  }, [slug, repoPath, noRepo])
 
   const apply = (raw: string): void => {
     setText(raw)
@@ -58,7 +63,7 @@ function FileTab({ slug, name, repoPath, value, onChange, disabled }: Props): Re
   const pick = async (): Promise<void> => {
     setProblem(null)
     try {
-      const r = await window.flagship.pickIconFile(repoPath)
+      const r = await window.flagship.pickIconFile(slug, repoPath)
       if (!r) return
       if ('error' in r) setProblem(r.error)
       else apply(r.path)

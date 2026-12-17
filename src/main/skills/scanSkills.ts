@@ -6,14 +6,20 @@ import type { SkillEntry } from '../../shared/skills'
 
 /**
  * 扫描主入口 `/` 可用的 skill（TK-337，D-63）。只读文件，不执行任何东西；单个文件解析失败跳过并记日志。
- * - 项目级（仓库根）：`.claude/skills/<名>/SKILL.md`、`.claude/commands/` 下的 .md（子目录映射为 `dir:name`）、`.agents/skills/<名>/SKILL.md`；
+ * - 项目级（主工作分支的 worktree，即集成目录）：`.claude/skills/<名>/SKILL.md`、`.claude/commands/` 下的 .md（子目录映射为 `dir:name`）、`.agents/skills/<名>/SKILL.md`；
  * - 用户级：`~/.claude/skills`、`~/.claude/commands`、`~/.agents/skills`，规则同上；
  * - 插件：`~/.claude/settings.json` 的 enabledPlugins + `~/.claude/plugins/installed_plugins.json` 的安装路径，扫描其 `skills/<名>/SKILL.md` 与 `commands/` 下的 .md，名字 `插件名:skill`；Flagship 给会话禁用的插件不列出。
  * 同名优先级：项目 > 用户；同级同名 `.claude` 优先于 `.agents`。插件带前缀，不与前两类冲突。
  */
 
 export interface ScanDeps {
+  /** 项目的仓库目录：只用来匹配 Claude Code 登记的项目级插件安装（`projectPath`），不在这里读工作区文件 */
   repoPath: string
+  /**
+   * 扫描项目级 skill 的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48）：项目级 skill 是主工作分支上的文件，
+   * 仓库目录检出的可能是别的分支。不给 = 用 repoPath（项目创建等还没有集成目录的场合）；null = 集成目录还没创建，不扫项目级。
+   */
+  projectDir?: string | null
   /** 默认 os.homedir() */
   home?: string
   /** Flagship 禁用的插件全名（`name@marketplace`，settings.disabledSessionPlugins 的生效值） */
@@ -117,10 +123,9 @@ export async function scanSkills(deps: ScanDeps): Promise<SkillEntry[]> {
     for (const s of list) if (!byName.has(s.name)) byName.set(s.name, s)
   }
   // 先加的优先：项目（.claude 在前）> 用户（.claude 在前）
-  for (const [base, label] of [
-    [deps.repoPath, '项目'],
-    [home, '用户']
-  ] as const) {
+  const projectDir = deps.projectDir === undefined ? deps.repoPath : deps.projectDir
+  const bases: Array<readonly [string, string]> = [...(projectDir === null ? [] : [[projectDir, '项目'] as const]), [home, '用户'] as const]
+  for (const [base, label] of bases) {
     add(await skillDirs(join(base, '.claude', 'skills'), label, '', log))
     add(await commandFiles(join(base, '.claude', 'commands'), label, '', log))
     add(await skillDirs(join(base, '.agents', 'skills'), label, '', log))
@@ -135,7 +140,7 @@ export async function scanSkills(deps: ScanDeps): Promise<SkillEntry[]> {
   return [...local, ...plugins.filter((s) => !seen.has(s.name)).sort((a, b) => a.name.localeCompare(b.name))]
 }
 
-/** 扫描结果缓存（约 30 秒，按仓库路径）；now 可注入。 */
+/** 扫描结果缓存（约 30 秒，按调用方给的键）；now 可注入。 */
 export class SkillCache {
   private readonly cache = new Map<string, { at: number; value: SkillEntry[] }>()
   constructor(

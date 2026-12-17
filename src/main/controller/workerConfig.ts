@@ -21,6 +21,8 @@ import { isKnownProfile, resolveProfile } from '../session/modelProvider'
 import { normalizeArtifactDir } from '../../shared/artifacts'
 import { diffProjectSettings, parseProjectSettings, serializeProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
 import { readFromRepo, saveToRepo } from '../project/settingsFile'
+import { integrationLocationOfCtx } from './integration'
+import { integrationDirMissing } from '../../shared/integrationDir'
 import { realArtifactGitDeps, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from '../../shared/ipc/project'
 
@@ -417,9 +419,26 @@ export class WorkerConfigService {
     return { sha256: createHash('sha256').update(text).digest('hex').slice(0, 12), bytes: Buffer.byteLength(text, 'utf8') }
   }
 
+  /**
+   * 设置文件所在的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
+   * 仓库目录检出的可能是别的分支，读写都不能碰它。集成目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
+   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「集成目录尚未创建」。
+   */
+  private async settingsRepoDir(ctx: ProjectContext): Promise<string> {
+    const loc = await integrationLocationOfCtx(ctx)
+    return loc.exists ? loc.dir : ctx.cfg.repoPath
+  }
+
+  /** 「保存到仓库」写入的目录：必须是已经存在的集成目录，否则直接说明原因（不写仓库目录）。 */
+  private async settingsRepoDirForWrite(ctx: ProjectContext): Promise<string> {
+    const loc = await integrationLocationOfCtx(ctx)
+    if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
+    return loc.dir
+  }
+
   /** 读取仓库里的设置文件并解析；文件不存在返回 undefined，不合法抛错。 */
   private async readRepoSettings(ctx: ProjectContext): Promise<ProjectSettingsFile | undefined> {
-    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    const text = await readFromRepo(await this.settingsRepoDir(ctx), ctx.cfg.mainBranch, this.artifactGitOps())
     if (text === undefined) return undefined
     return parseProjectSettings(text)
   }
@@ -427,7 +446,7 @@ export class WorkerConfigService {
   /** 「读取仓库文件并与本地比较」（界面「保存到仓库 / 从仓库读取」按钮的状态展示）。 */
   async compareRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsCompareView> {
     const ctx = this.h.requireBound(windowId)
-    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    const text = await readFromRepo(await this.settingsRepoDir(ctx), ctx.cfg.mainBranch, this.artifactGitOps())
     if (text === undefined) return { status: 'missing' }
     const digest = this.digestOf(text)
     let file: ProjectSettingsFile
@@ -445,7 +464,7 @@ export class WorkerConfigService {
   async saveRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsSaveResult> {
     const ctx = this.h.requireBound(windowId)
     const text = serializeProjectSettings(ctx.cfg)
-    const r = await saveToRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, text, this.artifactGitOps())
+    const r = await saveToRepo(await this.settingsRepoDirForWrite(ctx), ctx.cfg.mainBranch, text, this.artifactGitOps())
     return { commit: r.commit ?? null }
   }
 

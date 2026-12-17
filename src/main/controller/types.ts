@@ -122,6 +122,8 @@ export interface UpdateDeps {
   git?: GitRunner
   spawn?: SpawnFn
   spawnWatchdog?: SpawnWatchdog
+  /** 更新脚本所在的目录（缺省：app 自身项目的集成目录；测试注入） */
+  scriptDir?: (project: ProjectConfig) => Promise<string>
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
   /** 启动时判定的运行位置 */
