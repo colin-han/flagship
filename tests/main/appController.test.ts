@@ -1297,7 +1297,8 @@ describe('新版本提示与自动更新 (A1)', () => {
       settings: { selfProject: 'alpha', ...settings },
       restartCountdownMs: COUNTDOWN,
       restartClock: clock,
-      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
+      // 更新脚本从集成目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
+      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), scriptDir: () => Promise.resolve('/repo'), ...update }
     })
   }
   const gateKinds = (): string[] => broadcasts.filter((b) => b.channel === IPC_PUSH.restartGate).map((b) => (b.args[0] as { gate: { kind: string } }).gate.kind)

@@ -14,6 +14,8 @@ import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { scanSkills, SkillCache } from './skills/scanSkills'
+import { integrationLocationOf } from './git/integrationDir'
+import { defaultGit } from './update/selfUpdate'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
 
@@ -331,14 +333,17 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.openCostWindow, () => c.openCostWindow())
   handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
   handle(IPC.crossProjectThreads, (_e, slug: unknown) => c.crossProjectThreads(slugArg(slug)))
-  handle(IPC.previewIconFile, (_e, repo: unknown, p: unknown) => c.previewIconFile(parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
-  handle(IPC.listIconCandidates, (_e, repo: unknown) => c.listIconCandidates(parse(absPath, repo, 'repoPath')))
-  handle(IPC.pickIconFile, async (e, repo: unknown) => {
+  // 图标文件（TK-99）：已有项目（slug 对得上）在它的集成目录里找，项目还不存在时按界面给的仓库目录（本机看板 TK-48）
+  const iconSlug = z.string().max(64)
+  handle(IPC.previewIconFile, (_e, slug: unknown, repo: unknown, p: unknown) => c.previewIconFile(parse(iconSlug, slug, 'slug'), parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
+  handle(IPC.listIconCandidates, (_e, slug: unknown, repo: unknown) => c.listIconCandidates(parse(iconSlug, slug, 'slug'), parse(absPath, repo, 'repoPath')))
+  handle(IPC.pickIconFile, async (e, slug: unknown, repo: unknown) => {
+    const s = parse(iconSlug, slug, 'slug')
     const repoPath = parse(absPath, repo, 'repoPath')
     const win = BrowserWindow.fromWebContents(e.sender)
-    const opts: Electron.OpenDialogOptions = { defaultPath: repoPath, properties: ['openFile'], filters: [{ name: '图片', extensions: ICON_FILE_EXTS as string[] }] }
+    const opts: Electron.OpenDialogOptions = { defaultPath: await c.iconRootDir(s, repoPath), properties: ['openFile'], filters: [{ name: '图片', extensions: ICON_FILE_EXTS as string[] }] }
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
-    return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(repoPath, r.filePaths[0])
+    return r.canceled || !r.filePaths[0] ? undefined : c.relativizeIconFile(s, repoPath, r.filePaths[0])
   })
   handle(IPC.openTaskInProject, (_e, p: unknown, t: unknown) => c.openTaskInProject(parse(costSlug, p, 'project'), parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.costRealtime, (_e, q: unknown) => c.costRealtime(parse(costRealtimeQuery, q, 'query')))
@@ -385,11 +390,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.remoteRevoke, (_e, id: unknown) => c.remote.revoke(parse(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), id, 'id')))
   handle(IPC.remotePageHash, () => c.remote.pageHash())
   // 主入口 `/` 的 skill 列表（TK-337）：只读扫描，缓存约 30 秒
-  const skillCache = new SkillCache((repoPath) => scanSkills({ repoPath, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) }))
-  handle(IPC.listSkills, async (_e, slug: unknown) => {
-    const p = await c.store.get(slugArg(slug))
-    return p ? skillCache.list(p.repoPath) : []
+  // 缓存按项目（slug）：每次重新扫描都重新解析集成目录的位置（本机看板 TK-48）
+  const skillCache = new SkillCache(async (slug) => {
+    const p = await c.store.get(slug)
+    if (!p) return []
+    // 项目级 skill 是主工作分支上的文件：在集成目录（检出主工作分支的目录）里扫，不读仓库目录的工作区；
+    // 集成目录还没创建时只有用户级与插件的
+    const loc = await integrationLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
+    return scanSkills({ repoPath: p.repoPath, projectDir: loc.exists ? loc.dir : null, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) })
   })
+  handle(IPC.listSkills, async (_e, slug: unknown) => skillCache.list(slugArg(slug)))
   // 智能 Profile 的网络确认（TK-333）
   handle(IPC.networkState, () => c.smartNetwork.view())
   handle(IPC.openLocalNetworkSettings, () => c.smartNetwork.openLocalNetworkSettings())

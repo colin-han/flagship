@@ -96,6 +96,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - Node 包管理统一用 `volta run yarn`。
 - 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
+- **仓库目录与集成目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**集成目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用集成目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。
