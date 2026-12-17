@@ -53,6 +53,7 @@ export const IPC = {
   fileRefsCheck: 'flagship:fileRefsCheck',
   filePreview: 'flagship:filePreview',
   repoTree: 'flagship:repoTree',
+  integrationDirInfo: 'flagship:integrationDirInfo',
   fileReveal: 'flagship:fileReveal',
   sendToFilePreview: 'flagship:sendToFilePreview',
   discussionBind: 'flagship:discussionBind',

@@ -7,6 +7,7 @@ import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../discussionTopic'
+import type { IntegrationDirInfo } from '../integrationDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { RepoFileSearch } from '../discussionRepo'
 import type { FilePreview, RepoTreeResult } from '../fileRefs'
@@ -136,6 +137,11 @@ export interface FlagshipApi {
   filePreview(path: string): Promise<FilePreview | null>
   /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
   repoTree(): Promise<RepoTreeResult>
+  /**
+   * 文件页正在浏览的目录：集成目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
+   * 集成目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。集成目录还没创建时 exists = false。
+   */
+  integrationDirInfo(): Promise<IntegrationDirInfo>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
