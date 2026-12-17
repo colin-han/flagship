@@ -6,7 +6,7 @@ import { hibernateEnabled, MAX_IDLE_MIN } from '@shared/hibernate'
 import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
 import { defaultSlotOfRole } from '@shared/workerIdentity'
-import type { PreflightFixId, PreflightItem, PreflightLevel } from '@shared/projectPreflight'
+import { HEAD_BASE, type PreflightFixId, type PreflightItem, type PreflightLevel } from '@shared/projectPreflight'
 import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
 export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
@@ -186,13 +186,33 @@ function sortKeys(o: ExtraPrompts | undefined): Array<[string, string | undefine
 
 export type FormOutcome =
   | { kind: 'done' }
-  | { kind: 'confirmBranch'; branch: string }
+  | { kind: 'confirmBranch'; branch: string; branches: string[]; suggested?: string }
   | { kind: 'error'; message: string }
+
+/** 「主工作分支不存在」确认框的状态（TK-519）：可选基线分支与默认选中项。 */
+export interface BranchConfirm {
+  branch: string
+  branches: string[]
+  suggested?: string
+}
+
+/**
+ * 确认框里默认选中的基线：建议基线 → 列表第一个 → 仓库没有本地分支时从当前 HEAD 提交创建（HEAD）。
+ * 选项列表：本地分支；没有本地分支时只有 HEAD。
+ */
+export function defaultBaseOf(c: BranchConfirm): string {
+  return c.suggested ?? c.branches[0] ?? HEAD_BASE
+}
+export function baseChoicesOf(c: BranchConfirm): { value: string; label: string }[] {
+  return c.branches.length > 0 ? c.branches.map((b) => ({ value: b, label: b })) : [{ value: HEAD_BASE, label: '当前 HEAD 提交' }]
+}
 
 /** 把 createProject 的结构化结果映射为表单状态：主分支缺失时进入确认区，其余失败显示错误。 */
 export function nextFormState(result: CreateProjectResult): FormOutcome {
   if (result.ok) return { kind: 'done' }
-  if (result.code === 'BRANCH_MISSING' && result.branch) return { kind: 'confirmBranch', branch: result.branch }
+  if (result.code === 'BRANCH_MISSING' && result.branch) {
+    return { kind: 'confirmBranch', branch: result.branch, branches: result.baseBranches ?? [], ...(result.suggestedBase !== undefined ? { suggested: result.suggestedBase } : {}) }
+  }
   return { kind: 'error', message: result.message }
 }
 
