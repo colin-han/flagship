@@ -8,7 +8,7 @@ type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { 
 
 /**
  * 项目归档 / 恢复弹窗（D-69，TK-372）：
- * - 归档：先调 archivePreview，列出 worktree（会话、分支、大小）、醒目标出会被丢弃的未提交改动、预计释放空间与压缩包位置；
+ * - 归档：先调 archivePreview，列出 worktree（会话、分支、大小）、醒目标出会打包保存的未提交改动、预计释放空间与压缩包位置；
  *   预检失败（如目标卷空间不足）时禁用确认并说明原因；确认后按后端推送的进度显示阶段与当前项，完成后显示结果；
  * - 恢复：显示归档时间、释放空间与压缩包路径，确认后同样显示进度与结果（跳过的 worktree 及原因、保留的压缩包路径）。
  */
@@ -115,7 +115,7 @@ function ArchiveView({ slug }: { slug: string }): React.JSX.Element {
           <>
             {groups.dirty.length > 0 ? (
               <div className="archive-warn" role="alert" data-testid="archive-dirty-warning">
-                <strong>以下 worktree 有未提交的改动，归档后会被丢弃：</strong>
+                <strong>以下 worktree 有未提交的改动，这些未提交的改动会打包保存，恢复时放回：</strong>
                 <ul>
                   {groups.dirty.map((w) => (
                     <li key={w.session}>
@@ -261,6 +261,12 @@ function RestoreView({ slug }: { slug: string }): React.JSX.Element {
             <dd className="mono">{info.value.archivePath}</dd>
             <dt>worktree</dt>
             <dd>{info.value.worktreeCount} 个（恢复时按原路径、原分支重建）</dd>
+            {(info.value.saved ?? []).length > 0 ? (
+              <>
+                <dt>打包保存的改动</dt>
+                <dd>{(info.value.saved ?? []).map((d) => `${d.label} ${d.files} 个文件`).join('、')}（恢复时放回）</dd>
+              </>
+            ) : null}
             {info.value.discarded.length > 0 ? (
               <>
                 <dt>当时丢弃的改动</dt>

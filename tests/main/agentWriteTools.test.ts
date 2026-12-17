@@ -416,7 +416,7 @@ describe('close / archive / restart_all', () => {
     // D-69：确认弹窗的「之后」带预检摘要
     const after = String(((await e.svc.get(idOf(r.text))) as AgentRequest).ops[0]?.after)
     expect(after).toContain('删除 1 个 worktree')
-    expect(after).toContain('丢弃未提交改动：W-1（W-H-1） 3 个文件')
+    expect(after).toContain('未提交改动打包保存（恢复时放回）：W-1（W-H-1） 3 个文件')
     expect(after).toContain('预计释放 2.0 GB')
     expect((await e.call('flagship_project_archive', { reason: R })).text).toContain('已经归档')
     const un = await e.call('flagship_project_archive', { archived: false, reason: R })

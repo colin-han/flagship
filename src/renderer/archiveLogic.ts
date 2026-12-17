@@ -35,6 +35,7 @@ export function restoreResultLines(r: UnarchiveResult): string[] {
   lines.push(`重建 ${created} 个 worktree${reused > 0 ? `，复用已存在的 ${reused} 个` : ''}`)
   for (const w of r.worktrees) {
     if (w.status === 'skipped') lines.push(`跳过 ${w.label}（${w.path}）：${w.reason ?? '未知原因'}`)
+    if (w.changes === 'kept') lines.push(`${w.label} 的未提交改动没能放回（${w.changesReason ?? '未知原因'}），已保留在：${w.keptAt ?? '（保留也失败了，改动仍在压缩包里）'}`)
     if (w.setupError) lines.push(`${w.label} 的 worktree 初始化失败：${w.setupError}`)
   }
   lines.push(`压缩包已保留为：${r.restoredArchivePath}（可自行删除）`)
