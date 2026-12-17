@@ -21,6 +21,9 @@ export interface PopMenuItem {
 /**
  * 通用的小菜单（浮在最上层，position: fixed，不参与布局）：点外面 / Esc / 滚动 / 缩放关闭；
  * 打开后焦点落在第一项，↑ ↓ 在菜单项间循环移动，Home / End 跳首尾（TK-301）。
+ * 「滚动关闭」监听的是 wheel（本机看板 TK-53）：scroll 事件区分不了用户滚动与程序性滚动
+ * （贴底 / 滚动锚定 / 内容增减后的 scrollTop clamp 都会发 scroll），时间线右键菜单会被
+ * 看板数据渲染引起的布局塌缩关掉；wheel 只来自真实的滚轮 / 触控板输入。
  */
 export function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: number }; items: PopMenuItem[]; onClose(): void }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -54,12 +57,12 @@ export function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: nu
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     window.addEventListener('resize', onClose)
-    document.addEventListener('scroll', onClose, true)
+    document.addEventListener('wheel', onClose, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', onClose)
-      document.removeEventListener('scroll', onClose, true)
+      document.removeEventListener('wheel', onClose, true)
     }
   }, [onClose])
   return (
