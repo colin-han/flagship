@@ -9,6 +9,7 @@ import { WorktreeSetupService } from '../../../src/main/git/worktreeSetup'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
 import { promptFilePath } from '../../../src/main/project/prompts'
 import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
+import { applyFixes, type PreflightDeps } from '../../../src/main/project/preflight'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
@@ -199,6 +200,26 @@ describe('createProject', () => {
     await createProject(legacy(), deps())
     await git(path.join(tmp, 'wts', 'integration'), 'switch', '-c', 'oops')
     await expect(createProject(legacy(), deps())).rejects.toThrow(/integration|develop/)
+  })
+
+  it('预检补全后创建项目（仓库目录检出 main、主工作分支是 develop）：补全提交在 develop 上；创建结束时仓库目录没有改动，集成目录干净、检出主工作分支（本机看板 TK-50）', async () => {
+    const head = await git(repo, 'rev-parse', 'HEAD')
+    const preflightDeps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true }) }
+    await applyFixes({ repoPath: repo, mainBranch: 'develop', worktreeRoot: path.join(tmp, 'wts') }, ['gitignore', 'claudeMd'], { name: 'Demo' }, preflightDeps)
+    const integration = path.join(tmp, 'wts', 'integration')
+    // 有会话用集成目录：创建流程复用预检时建好的那个 worktree，不再另建
+    const cfg: ProjectConfig = { ...project(), sessions: project().sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) }
+    await createProject(cfg, deps())
+    expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
+    expect(await exists(path.join(tmp, 'wts', 'architect'))).toBe(false) // architect 用集成目录，不再有自己的 worktree
+    expect(await git(integration, 'branch', '--show-current')).toBe('develop')
+    expect(await git(integration, 'status', '--porcelain')).toBe('')
+    expect(await git(integration, 'rev-list', '--count', 'main..develop')).toBe('1')
+    // 仓库目录：还在 main 上，历史与工作区都没变
+    expect(await git(repo, 'branch', '--show-current')).toBe('main')
+    expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+    expect(await git(repo, 'status', '--porcelain')).toBe('')
+    expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
   })
 
   it('dev mode uses <slug>-dev/<role> worktree branches so dev and prod never share them', async () => {

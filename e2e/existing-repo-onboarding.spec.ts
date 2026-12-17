@@ -97,8 +97,15 @@ interface Case {
   shot: string
 }
 
-/** 完整流程：填表 → 预检 → 一键补全 → 创建 → 会话启动 → 列表 / 总览 → 建任务。 */
-async function onboard(c: Case): Promise<void> {
+/** 项目的集成目录（主工作分支的 worktree）：仓库目录检出的是别的分支时，预检补全落在这里（本机看板 TK-50）。 */
+async function integrationOf(page: Page, slug: string): Promise<{ dir: string; git: (...args: string[]) => string }> {
+  const root: string = await page.evaluate((s) => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot(s), slug)
+  const dir = join(root, 'integration')
+  return { dir, git: (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim() }
+}
+
+/** 完整流程：填表 → 预检 → 一键补全 → 创建 → 会话启动 → 列表 / 总览 → 建任务。返回承载项目的窗口。 */
+async function onboard(c: Case): Promise<Page> {
   const page = await openNewProjectForm(cur().window)
   await page.locator('input[placeholder="例如 Flagship"]').fill(c.name)
   await page.locator('input[placeholder="/path/to/repo"]').fill(c.repo)
@@ -163,6 +170,7 @@ async function onboard(c: Case): Promise<void> {
   expect(created).toContain('已创建任务 TK-1')
   await expect(page.locator('.task-item', { hasText: title })).toBeVisible({ timeout: 20_000 })
   await page.screenshot({ path: screenshotPath(`${c.shot}-5-task`), fullPage: true })
+  return page
 }
 
 /** 点「去信任」，等内置终端出现 claude 的信任提示，输入答案并回车（1 = 接受，其他 = 拒绝）。 */
@@ -222,26 +230,43 @@ async function createTaskViaMcp(slug: string, title: string): Promise<string> {
 test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补建 develop 与文件后创建，全程无手工修复', async () => {
   const { dir, git } = makeRepo('plain-repo', () => undefined)
   const head = git('rev-parse', 'HEAD')
-  await onboard({ name: 'Plain', slug: 'plain', repo: dir, mainBranch: 'develop', problems: ['主工作分支 develop 不存在', '.gitignore', '根目录没有 CLAUDE.md'], declineFirst: true, shot: '60-plain' })
-  // 补全的 .gitignore / CLAUDE.md 自动提交（TK-403），develop 从提交后的 HEAD 切出
-  expect(git('rev-list', '--count', `${head}..HEAD`)).toBe('1')
-  expect(git('rev-parse', 'develop')).toBe(git('rev-parse', 'HEAD'))
-  expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(true)
-  expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('.env.local')
+  const page = await onboard({ name: 'Plain', slug: 'plain', repo: dir, mainBranch: 'develop', problems: ['主工作分支 develop 不存在', '.gitignore', '根目录没有 CLAUDE.md'], declineFirst: true, shot: '60-plain' })
+  // 仓库目录检出的是 main、主工作分支是 develop：补全的 .gitignore / CLAUDE.md 自动提交在 develop 上（TK-403、本机看板 TK-50），
+  // develop = main + 这次提交；创建流程结束后仓库目录没有留下任何改动（还在 main 上、HEAD 没动、没有多出文件）
+  expect(git('symbolic-ref', '--short', 'HEAD')).toBe('main')
+  expect(git('rev-parse', 'HEAD')).toBe(head)
+  expect(git('status', '--porcelain')).toBe('')
+  expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
+  expect(existsSync(join(dir, '.gitignore'))).toBe(false)
+  expect(git('rev-list', '--count', `${head}..develop`)).toBe('1')
+  expect(git('show', '--name-only', '--format=', 'develop')).toBe('.gitignore\nCLAUDE.md')
+  // 补全在集成目录（develop 的 worktree）里进行：创建流程结束后它仍然干净、检出主工作分支
+  const integ = await integrationOf(page, 'plain')
+  expect(integ.git('branch', '--show-current')).toBe('develop')
+  expect(integ.git('status', '--porcelain')).toBe('')
+  expect(readFileSync(join(integ.dir, '.gitignore'), 'utf8')).toContain('.env.local')
+  expect(existsSync(join(integ.dir, 'CLAUDE.md'))).toBe(true)
 })
 
 test('已有 develop，.gitignore 缺少条目：补全 .gitignore 后创建', async () => {
-  const { dir } = makeRepo('develop-repo', (git, d) => {
+  const { dir, git } = makeRepo('develop-repo', (git, d) => {
     writeFileSync(join(d, '.gitignore'), 'node_modules\n')
     writeFileSync(join(d, 'CLAUDE.md'), '# 约定\n')
     git('add', '.gitignore', 'CLAUDE.md')
     git('commit', '-q', '-m', 'docs')
     git('branch', 'develop')
   })
-  await onboard({ name: 'Devy', slug: 'devy', repo: dir, mainBranch: 'develop', problems: ['.gitignore 缺少 .env.local'], shot: '61-develop' })
-  const ignore = readFileSync(join(dir, '.gitignore'), 'utf8')
+  const head = git('rev-parse', 'HEAD')
+  const page = await onboard({ name: 'Devy', slug: 'devy', repo: dir, mainBranch: 'develop', problems: ['.gitignore 缺少 .env.local'], shot: '61-develop' })
+  // 补全提交落在 develop 上：集成目录里的 .gitignore 两个条目都有；仓库目录（main）里的原样未动
+  const integ = await integrationOf(page, 'devy')
+  const ignore = readFileSync(join(integ.dir, '.gitignore'), 'utf8')
   expect(ignore).toContain('node_modules')
   expect(ignore).toContain('.env.local')
+  expect(integ.git('branch', '--show-current')).toBe('develop')
+  expect(integ.git('status', '--porcelain')).toBe('')
+  expect(git('rev-parse', 'HEAD')).toBe(head)
+  expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('node_modules\n')
 })
 
 test('有未提交改动的仓库：预检给出警告但不阻止，创建后改动原样保留', async () => {
