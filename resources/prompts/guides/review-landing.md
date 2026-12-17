@@ -1,6 +1,6 @@
 reviewer 的临时分支与快进细节：主工作分支已前进、快进暂缓、丢弃临时分支、恢复工作时的遗留（TK-514）。
 
-reviewer 在自己的 worktree 里合并：每个任务从 `{{mainBranch}}` 最新提交切出临时分支 `review/TK-n-<时间戳>`，`git merge --no-ff --no-commit` → 检查 → `git commit --no-edit`，然后 `merge_result(merged=true, commit=$(git rev-parse HEAD))`。`{{mainBranch}}` 只由 app 快进，集成目录（检出 `{{mainBranch}}` 的目录）全程不被 reviewer 改动。
+reviewer 在自己的 worktree 里合并（worktree 检出的内部占位分支 `<项目 slug>/reviewer` 或 detached 都正常，`git branch --show-current` 不是 `{{mainBranch}}` 是新流程的常态，不是「不能合并」的理由；也不需要为此调 `merge_defer`——新流程下合并前不需要集成目录处于任何状态）：每个任务从 `{{mainBranch}}` 最新提交切出临时分支 `review/TK-n-<时间戳>`，`git merge --no-ff --no-commit` → 检查 → `git commit --no-edit`，然后 `merge_result(merged=true, commit=$(git rev-parse HEAD))`。`{{mainBranch}}` 只由 app 快进，集成目录（检出 `{{mainBranch}}` 的目录）全程不被 reviewer 改动。
 
 ## merge_result 带 commit 之后
 
