@@ -1014,16 +1014,15 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
 
   it('重新发送：沿用原编号再次注入 triage，写 input_resent 事件；重发后仍无转发则再次告警', async () => {
     const seq = await openWithInput()
-    await controller.checkUndelivered(Date.now() + 3 * MIN)
-    await waitFor(() => expect(triageWrites().length).toBe(1))
-    await controller.resendInput(1, seq)
+    await controller.resendInput(1, seq) // 手动重发过的输入不再自动重发（TK-517），直接按告警流程走
     await waitFor(() => expect(triageWrites().length).toBe(2))
     expect(triageWrites()[1]).toContain(`[input #${seq}] [to: alpha-architect]`) // @ 指名同样保留
     expect((await controller.listEvents(1)).some((e) => e.kind === 'input_resent' && e.inputSeq === seq)).toBe(true)
     await controller.checkUndelivered(Date.now() + MIN) // 重发后重新计时：还没到 2 分钟
-    expect(await alerts()).toHaveLength(1)
+    expect(await alerts()).toHaveLength(0)
     await controller.checkUndelivered(Date.now() + 3 * MIN)
-    expect(await alerts()).toHaveLength(2)
+    expect(await alerts()).toHaveLength(1)
+    expect(triageWrites()).toHaveLength(2)
   })
 
   it('防重：已有转发记录的输入不允许重发；找不到输入时报错', async () => {
@@ -4148,7 +4147,9 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     // 刚补送、triage 还没来得及转发：不告警；2 分钟后仍无转发才告警
     await controller.checkUndelivered(Date.now() + 30_000)
     expect(await alerts()).toEqual([])
-    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await controller.checkUndelivered(Date.now() + 3 * MIN) // 先自动重发一次（TK-517）
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 6 * MIN)
     expect((await alerts()).length).toBe(3)
   })
 
@@ -4205,8 +4206,30 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     await triageReady()
     await waitFor(() => expect(triageWrites()).toHaveLength(1))
     expect(await alerts()).toEqual([])
-    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲却没转发：先自动重发一次（TK-517），不告警
+    expect(await alerts()).toEqual([])
+    await waitFor(() => expect(triageWrites()).toHaveLength(2))
+    await controller.checkUndelivered(Date.now() + 6 * MIN) // 重发后仍没转发才告警
     expect((await alerts()).length).toBe(1)
+  })
+
+  it('自动重发（TK-517）：triage 空闲却始终没转发 → 自动重发一次、写 input_resent；只重发一次，之后仍无转发才告警', async () => {
+    await boot()
+    await controller.sendUserInput(1, '怎样启动 demo？')
+    await triageReady()
+    await waitFor(() => expect(triageWrites()).toHaveLength(1))
+    const seq = (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq as number
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    await waitFor(() => expect(triageWrites()).toHaveLength(2))
+    expect(triageWrites()[1]).toContain(`[input #${seq}]`)
+    const resent = (await controller.listEvents(1)).filter((e) => e.kind === 'input_resent' && e.inputSeq === seq)
+    expect(resent).toHaveLength(1)
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + MIN) // 重发（事件时间为真实当前时刻）后重新计时，未满 2 分钟
+    expect(await alerts()).toEqual([])
+    await controller.checkUndelivered(Date.now() + 3 * MIN)
+    expect(await alerts()).toHaveLength(1)
+    expect(triageWrites()).toHaveLength(2) // 不再重发第二次
   })
 })
 
