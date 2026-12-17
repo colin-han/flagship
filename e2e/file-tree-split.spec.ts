@@ -32,7 +32,12 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   const { window } = app
   const repoPath = app.env.repoPath
   const git = (args: string[], cwd = repoPath): void => {
-    execFileSync('git', args, { cwd, stdio: 'ignore' })
+    try {
+      execFileSync('git', args, { cwd, stdio: ['ignore', 'ignore', 'pipe'] })
+    } catch (e) {
+      const err = e as { stderr?: string; message: string }
+      throw new Error(`git ${args.join(' ')} 失败：${err.stderr ?? err.message}`, { cause: e })
+    }
   }
   // 主工作分支 feature/x：先只有一个分支（没有检出），项目建好后集成目录还不存在
   git(['branch', 'feature/x'])
@@ -41,22 +46,27 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   const worktreeRoot: string = await window.evaluate(() => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot('split'))
   const integration = join(worktreeRoot, 'integration')
 
-  // 集成目录尚未创建：文件树不报路径错误，直接说明原因；顶部的小字也标出「尚未创建」
+  // 文件页只看集成目录：TK-49 起 triage / task-manager 的工作目录是集成目录，创建项目时 app 就把它建出来（从主工作分支检出）
   await window.getByTestId('panel-tab-files').click()
+  const tree = window.getByTestId('file-tree')
+  await expect(tree).toBeVisible({ timeout: 30_000 })
+  await expect(window.getByTestId('file-tree-location-branch')).toHaveText('主工作分支 feature/x')
+
+  // 制造「集成目录尚未创建」：移除集成目录 worktree，文件树不报路径错误，直接说明原因；顶部的小字也标出「尚未创建」
+  git(['worktree', 'remove', '--force', integration])
+  await window.getByTestId('file-tree-refresh').click()
   await expect(window.getByTestId('file-tree-error')).toContainText('集成目录尚未创建', { timeout: 30_000 })
   await expect(window.getByTestId('file-tree-location-branch')).toContainText('主工作分支 feature/x · 集成目录尚未创建')
   await window.screenshot({ path: screenshotPath('file-tree-split-missing') })
 
-  // 把主工作分支检出到另一个 worktree：feature/x 上有 v6/a.md，README.md 的内容与 main 上不同；main 上另有 only-main.txt
+  // 重新检出主工作分支：feature/x 上有 v6/a.md，README.md 的内容与 main 上不同；main 上另有 only-main.txt
   git(['worktree', 'add', '-q', integration, 'feature/x'])
   mkdirSync(join(integration, 'v6'), { recursive: true })
   writeFileSync(join(integration, 'v6', 'a.md'), '# v6\n\n只在主工作分支上\n')
   writeFileSync(join(integration, 'README.md'), '# e2e 测试仓库\n\n主工作分支 feature/x 上的版本\n')
   writeFileSync(join(repoPath, 'only-main.txt'), 'only on main\n')
-  await window.getByTestId('file-tree-retry').click()
+  await window.getByTestId('file-tree-refresh').click()
 
-  // 文件树列出的是集成目录（feature/x）的文件
-  const tree = window.getByTestId('file-tree')
   await expect(tree).toBeVisible({ timeout: 30_000 })
   await expect(window.locator('[data-path="v6"]')).toBeVisible()
   // 一级目录默认展开：v6/a.md 直接可见

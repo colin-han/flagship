@@ -53,6 +53,8 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
   const [compact, setCompact] = useState(() => loadCompactEnabled(localStorage))
   const fetchedAt = useRef(0)
   const loadingRef = useRef(false)
+  // 每次拉取（无论成败）都递增：作为集成目录信息的 refreshToken，让位置小字不落后于文件列表（TK-52：拉取失败时 files 引用不变，位置信息不再刷新）
+  const [loadSeq, setLoadSeq] = useState(0)
   const containerRef = useRef<HTMLDivElement | null>(null)
   // 分批渲染（本机看板 TK-45）：一次性渲染上万行会明显卡顿（19000 行实测约 5.1s），先渲染首批、滚动到底再续；
   // 改变树的动作（load / setAll / toggleCompact）里显式 reset 回首批，自动定位时 extendTo 按需扩容
@@ -78,6 +80,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
     } finally {
       loadingRef.current = false
       setLoading(false)
+      setLoadSeq((n) => n + 1)
     }
   }, [rowLimit])
 
@@ -331,7 +334,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
           {loading ? '刷新中…' : '刷新'}
         </button>
       </div>
-      <FileTreeLocation refreshToken={files} />
+      <FileTreeLocation refreshToken={loadSeq} />
       {error !== null ? (
         <div className="file-tree-error" data-testid="file-tree-error">
           <div className="git-error">{error}</div>
