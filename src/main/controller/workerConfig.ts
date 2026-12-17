@@ -792,6 +792,15 @@ export class WorkerConfigService {
     return { cfg: saved, migrated: true }
   }
 
+  /** 旧项目迁移（TK-49，本机看板）：triage / task-manager 仍是 `cwd: 'repo'` 时改为 `integration` 并写回 project.json；调用方对迁移过的角色做 relocate。 */
+  async migrateRepoSessionsToIntegration(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; roles: string[] }> {
+    const { cfg: changed, roles } = migrateDefaultSessionsToIntegration(cfg)
+    if (roles.length === 0) return { cfg, roles }
+    const saved = await this.h.store.update(cfg.slug, () => changed)
+    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为集成目录（TK-49）`)
+    return { cfg: saved, roles }
+  }
+
   /**
    * 一次性迁移（TK-369）：给每个未归档的已有项目补一个 L 档 worker「W-L-2」，只在启动时跑一次（标记文件 `migrations/add-w-l-2.json`）。
    * 项目已打开（有上下文）时走上下文：同步会话与提示词、通知窗口；未打开时直接改 project.json，下次打开时载入。
@@ -841,3 +850,19 @@ export class WorkerConfigService {
       .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
 }
+
+/**
+ * triage / task-manager 的默认工作目录从仓库目录改为集成目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
+ * 改为 `integration`。纯函数（不写盘）；一次性、幂等——已经是 integration 或被用户自定义成别的值的角色不动。
+ * 集成目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
+ */
+export function migrateDefaultSessionsToIntegration(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
+  const targets = cfg.sessions.filter((s) => (s.role === 'triage' || s.role === 'task-manager') && s.cwd === 'repo')
+  if (targets.length === 0) return { cfg, roles: [] }
+  const names = new Set(targets.map((t) => t.role))
+  return {
+    cfg: { ...cfg, sessions: cfg.sessions.map((s) => (names.has(s.role) ? { ...s, cwd: 'integration' as const } : s)) },
+    roles: targets.map((t) => t.role)
+  }
+}
+

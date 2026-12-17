@@ -106,9 +106,12 @@ describe('createProject + worktreeSetup', () => {
       expect((await fs.readFile(marker, 'utf8')).trim()).toBe(`${role}@demo ci=1`)
     }
     const results = reconcile.mock.calls[0][0] ?? {}
-    expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5'])
+    // triage / task-manager 的工作目录是集成目录（TK-49）：集成目录 worktree 也会创建并初始化；
+    // 两个会话共用同一个目录，初始化只在首次创建（triage）时跑一次，task-manager 复用、不重跑
+    expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'triage', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5'])
     // reviewer 的 worktree（TK-514：reviewer 在自己的 worktree 合并）也会初始化
     expect((await fs.readFile(path.join(tmp, 'wts', 'reviewer', '.setup-marker'), 'utf8')).trim()).toBe('reviewer@demo ci=1')
+    expect((await fs.readFile(path.join(tmp, 'wts', 'integration', '.setup-marker'), 'utf8')).trim()).toBe('triage@demo ci=1')
     const first = results['architect']
     expect(first?.ok).toBe(true)
     expect(await fs.readFile(first?.logFile ?? '', 'utf8')).toContain('hello-log')
@@ -175,8 +178,9 @@ describe('createProject', () => {
     expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
     expect(await git(path.join(tmp, 'wts', 'reviewer'), 'branch', '--show-current')).toBe('demo/reviewer')
-    // 不再为 reviewer 建集成目录：主工作分支没有检出时由 app 直接移动引用（TK-514）
-    expect(await exists(path.join(tmp, 'wts', 'integration'))).toBe(false)
+    // 集成目录（TK-49）：triage / task-manager 的工作目录是它，创建项目时就从主工作分支建出（检出主工作分支）
+    expect(await exists(path.join(tmp, 'wts', 'integration'))).toBe(true)
+    expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe(cfg.mainBranch)
     for (const s of cfg.sessions) {
       const text = await fs.readFile(promptFilePath(paths.projectDir('demo'), s.role), 'utf8')
       expect(text).toContain(`demo-${s.role}`)
