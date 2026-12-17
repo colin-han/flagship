@@ -1053,4 +1053,8 @@ export class AppController {
     this.setupAssistants.windowClosed(a[0])
     return this.lifecycle.windowClosed(...a)
   }
+
+  migrateWindowBinding(...a: Parameters<ProjectLifecycleService['migrateWindowBinding']>): ReturnType<ProjectLifecycleService['migrateWindowBinding']> {
+    return this.lifecycle.migrateWindowBinding(...a)
+  }
 }

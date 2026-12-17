@@ -490,6 +490,27 @@ export class ProjectLifecycleService {
   }
 
   /**
+   * webContents 身份变化（页面重载 / 渲染进程崩溃重建，TK-51）后的绑定自愈：把旧编号的窗口绑定迁移到新编号，
+   * 并向渲染层重新推送项目状态（渲染层初始化时的首查可能发生在迁移之前而拿到空，靠这条推送恢复界面）。
+   * 旧编号没有绑定时不动；干预状态等其余按窗口编号记录的资源不做迁移（一次性丢失，可接受）。
+   */
+  migrateWindowBinding(oldId: WindowId, newId: WindowId): void {
+    if (oldId === newId) return
+    const slug = this.h.bindings.get(oldId)
+    if (slug === undefined) return
+    this.h.bindings.delete(oldId)
+    this.h.bindings.set(newId, slug)
+    const ctx = this.h.contexts.get(slug)
+    if (ctx) {
+      this.h.deps.host.onWindowProject(newId, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, ctx.sessions.list())
+    }
+    this.broadcastRunning()
+    this.h.windowState.saveState()
+  }
+
+  /**
    * 窗口关闭：只解除绑定与窗口相关的资源（干预、正在看的终端、成本订阅等）；
    * 项目本身不停用，没有其他窗口时在后台继续运行（D-57）。停止项目走「停止项目并关闭窗口」/ 关闭项目。
    */

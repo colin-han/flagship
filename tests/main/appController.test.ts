@@ -348,6 +348,22 @@ describe('窗口与项目绑定', () => {
     expect(sentTo(2, IPC_PUSH.projectChanged)).toHaveLength(0)
   })
 
+  it('webContents 身份变化后的绑定自愈（TK-51）：绑定迁到新编号并重新推送项目状态', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.migrateWindowBinding(1, 9)
+    expect((await controller.getCurrentProject(9))?.slug).toBe('alpha')
+    await expect(controller.getCurrentProject(1)).resolves.toBeNull() // 旧编号的绑定已删
+    expect(sentTo(9, IPC_PUSH.projectChanged)).toHaveLength(1) // 迁移补发的推送（打开项目的推送发给了旧编号）
+    expect(sentTo(9, IPC_PUSH.sessions)).toHaveLength(1)
+    // 旧编号没有绑定：迁移是无操作
+    controller.migrateWindowBinding(7, 8)
+    await expect(controller.getCurrentProject(8)).resolves.toBeNull()
+    expect(sentTo(8, IPC_PUSH.projectChanged)).toHaveLength(0)
+    // 新旧编号相同（页面就绪但身份未变）：不动
+    controller.migrateWindowBinding(9, 9)
+    expect((await controller.getCurrentProject(9))?.slug).toBe('alpha')
+  })
+
   describe('切换项目 switchProject（TK-253）', () => {
     it('已在另一个窗口打开 → 聚焦那个窗口，当前窗口保持原项目，不新开窗口', async () => {
       await controller.openProject(1, 'alpha')
