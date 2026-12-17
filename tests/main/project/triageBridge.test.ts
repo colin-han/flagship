@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TriageBridge, sanitizeInput, wrapInput } from '../../../src/main/project/triageBridge'
+import { STARTUP_HOLD_MAX_MS, TriageBridge, sanitizeInput, wrapInput } from '../../../src/main/project/triageBridge'
 import type { SessionStatus } from '../../../src/shared/types'
 
 function setup(initial: SessionStatus | undefined = 'idle') {
@@ -310,5 +310,62 @@ describe('TriageBridge：排队消息落盘与恢复（TK-296）', () => {
     expect(bridge.writtenAt(7)).toBe(1000)
     tick(11 * 60_000)
     expect(bridge.writtenAt(7)).toBeUndefined()
+  })
+})
+
+describe('TriageBridge：冷启动窗口内的输入不丢（TK-517）', () => {
+  function coldSetup() {
+    let status: SessionStatus | undefined = 'starting'
+    let t = 1_000_000
+    const writes: string[] = []
+    const bridge = new TriageBridge({ write: (_n, text) => void writes.push(text), triageName: 'flagship-triage', getStatus: () => status, now: () => t })
+    return {
+      bridge,
+      writes,
+      set: (s: SessionStatus | undefined) => {
+        status = s
+        bridge.flush() // 状态变化 / 轮询都会触发 flush
+      },
+      advance: (ms: number) => {
+        t += ms
+        bridge.flush()
+      }
+    }
+  }
+
+  it('starting → busy 后输入先排队，triage 回到 idle（启动提示处理完）才写出', () => {
+    const c = coldSetup()
+    c.set('starting')
+    c.set('busy')
+    c.advance(3000) // 复现序列：busy 后约 3 秒用户输入到达
+    c.bridge.userInput('怎样启动 demo？', 7)
+    expect(c.writes).toEqual([])
+    expect(c.bridge.queuedSeqs().has(7)).toBe(true)
+    c.set('idle')
+    expect(c.writes).toHaveLength(1)
+    expect(unwrap(c.writes[0])).toBe('[input #7]\n怎样启动 demo？')
+  })
+
+  it('dormant → busy 同样保持；超过上限仍 busy 就照常写出，不会永远排队', () => {
+    const c = coldSetup()
+    c.set('dormant')
+    c.set('busy')
+    c.bridge.userInput('你好', 1)
+    c.advance(STARTUP_HOLD_MAX_MS - 1000)
+    expect(c.writes).toEqual([])
+    c.advance(2000)
+    expect(c.writes).toHaveLength(1)
+  })
+
+  it('不是冷启动的 busy（waiting → busy、一开始就 busy）立即写出，行为不变', () => {
+    const c = coldSetup()
+    c.set('idle')
+    c.set('waiting')
+    c.set('busy')
+    c.bridge.userInput('a', 1)
+    expect(c.writes).toHaveLength(1)
+    const d = setup('busy')
+    d.bridge.userInput('b', 2)
+    expect(d.writes).toHaveLength(1)
   })
 })

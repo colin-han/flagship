@@ -454,11 +454,15 @@ export class UserInputService {
         if (!ctx.activated) continue
         try {
           const queued = ctx.bridge.queuedSeqs()
-          for (const e of findUndelivered(await ctx.events.list(), now)) {
+          const events = await ctx.events.list()
+          for (const e of findUndelivered(events, now)) {
             // 仍在 triage 的待投递队列里（限额 / 休眠 / 离线期间，TK-296），或刚写给 triage 还没来得及转发：不算未送达
             if (queued.has(e.seq)) continue
             const writtenAt = ctx.bridge.writtenAt(e.seq)
             if (writtenAt !== undefined && now - writtenAt < UNDELIVERED_MS) continue
+            // 自动重投一次（TK-517）：triage 已回到 idle 却始终没有转发（输入被冷启动窗口吞掉等），先静默重发再等一个周期；
+            // 用户已经手动重发过、或这次重发后仍没转发，才告警。triage 还在忙（busy / waiting）时不重发，避免它处理完后收到重复输入。
+            if (await this.autoResend(ctx, e, events)) continue
             // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 讨论在处理 → 保持 error（本机看板 TK-27）；
             // 同一输入的重复检查经 issueKey 合并为 notice，不再标红
             await ctx.issues.report({
@@ -475,6 +479,16 @@ export class UserInputService {
     } finally {
       this.checkingUndelivered = false
     }
+  }
+
+  /** 自动重投一次（TK-517）：triage 当前空闲、且该输入还没有任何重发记录（自动 / 手动都算，input_resent 事件即记录）。 */
+  private async autoResend(ctx: ProjectContext, input: FlagshipEvent, events: readonly FlagshipEvent[]): Promise<boolean> {
+    if (ctx.sessions.list().find((r) => r.name === ctx.triageName)?.status !== 'idle') return false
+    if (events.some((e) => e.kind === 'input_resent' && e.inputSeq === input.seq)) return false
+    // input_resent 事件重置未送达计时：再等一个 UNDELIVERED_MS 仍没转发才告警
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'input_resent', inputSeq: input.seq, text: `用户输入 #${input.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发，自动重发一次` })
+    await this.reinject(ctx, input)
+    return true
   }
 
   /** 重新发送一条没有被转发的用户输入：沿用原编号再次注入 triage；已有转发记录的不允许重发。 */
