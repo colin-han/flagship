@@ -143,9 +143,19 @@ test('贴底状态下右键，期间新事件到达：菜单不被关闭、仍�
 
   // 贴底状态下直接右键（不预先往上滚——修复后菜单打开期间程序触发的贴底滚动被暂停）
   const errRow = group.locator('.event.ev-error', { hasText: '环境自检不一致' })
-  await errRow.click({ button: 'right' })
   const ackItem = win2.locator('[data-testid="message-menu-ack-issue"]')
-  await expect(ackItem).toBeVisible()
+  // 负载下右键可能落空（本机看板 TK-53）：从展开分组到右键之间看板事件仍在陆续渲染，点击点与行错位时
+  // 菜单开在别的行上（没有「知道了」项）。轮询重试右键直到菜单出现。
+  await expect
+    .poll(
+      async () => {
+        if (await ackItem.isVisible().catch(() => false)) return true
+        await errRow.click({ button: 'right' })
+        return await ackItem.isVisible().catch(() => false)
+      },
+      { timeout: 20_000 }
+    )
+    .toBe(true)
   const relBefore = await menuOffsetFromRow(win2, errRow)
 
   // 菜单打开期间发送一条消息（焦点移回输入框后按 Enter，全程无 mousedown）：
