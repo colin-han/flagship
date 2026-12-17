@@ -105,6 +105,23 @@ test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对�
   expect(cfg.goal).toBe('在聊天里建的演示项目')
   await expect.poll(() => existsSync(join(app.env.dataDir, 'setup', id))).toBe(false)
   await page.screenshot({ path: screenshotPath('152-setup-assistant-created'), fullPage: true })
+
+  // 创建对话留档（TK-520）：项目目录里有 setup-chat.json（只含可见文本与工具名）；主入口时间线最顶部有折叠的「项目创建对话」卡片
+  const chatFile = join(app.env.dataDir, 'projects', 'chat-demo', 'setup-chat.json')
+  await expect.poll(() => existsSync(chatFile)).toBe(true) // 创建流程收尾时才写（窗口切到新项目之后）
+  const saved = JSON.parse(readFileSync(chatFile, 'utf8')) as { slug: string; messages: { role: string; text: string }[] }
+  expect(saved.slug).toBe('chat-demo')
+  expect(saved.messages.some((m) => m.role === 'user' && m.text.includes('第二行'))).toBe(true)
+  expect(saved.messages.some((m) => m.role === 'tool')).toBe(true)
+  const card = page.getByTestId('setup-chat-card')
+  await expect(card).toBeVisible()
+  await expect(card.getByTestId('setup-chat-card-toggle')).toContainText('项目创建对话 · ')
+  await expect(card.getByTestId('setup-chat-card-body')).toHaveCount(0) // 默认折叠
+  expect(await page.getByTestId('timeline').evaluate((el) => (el.firstElementChild as HTMLElement | null)?.getAttribute('data-testid'))).toBe('setup-chat-card') // 在最顶部
+  await card.getByTestId('setup-chat-card-toggle').click()
+  await expect(card.getByTestId('setup-chat-card-msg-user').filter({ hasText: '第二行' })).toBeVisible()
+  await expect(card.getByTestId('setup-chat-card-msg-assistant').first()).toContainText('已在右侧预览里拟好')
+  await page.screenshot({ path: screenshotPath('153-setup-chat-card'), fullPage: true })
 })
 
 test('建项目助手：随时切到手动表单并带上仓库；取消即清理助手', async () => {

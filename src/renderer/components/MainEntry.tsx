@@ -1,6 +1,7 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
 import { Who, useHumanize, useMentionDisplay } from '../useNames'
 import { OnboardingCard, useCardDismissed } from './OnboardingCard'
+import { SetupChatCard } from './SetupChatCard'
 import { START_EXAMPLES, showStartCard } from '../onboardingLogic'
 import { useTypingPing } from '../useTypingPing'
 import { isWorker } from '@shared/roles'
@@ -1068,6 +1069,7 @@ export function MainEntry(): React.JSX.Element {
           }
         }}
       >
+        {slug !== '' ? <SetupChatCard key={slug} slug={slug} /> : null}
         {!boardLoaded ? (
           <div className="skeleton-list" aria-label="加载中" data-testid="timeline-skeleton">
             {[0, 1, 2, 3, 4].map((i) => (

@@ -30,7 +30,7 @@ export type ChatEvent =
   | { t: 'delta'; id: string; text: string }
   /** 整条文本（没有收到流式文本时的兜底） */
   | { t: 'assistantText'; id: string; text: string }
-  | { t: 'status'; text: string | null }
+  | { t: 'status'; text: string | null; /** 这次状态来自一次工具调用（id 用于去重：流式与整条消息各报一次）；只用于留档，界面不显示 */ tool?: { id: string; name: string } }
   /** 系统提示（如「已切换到仓库 …」，TK-481）：显示在聊天里，不是任何一方说的话，也不开始新一轮 */
   | { t: 'notice'; id: string; text: string }
   /** 本轮结束；error = 本轮失败的说明 */
@@ -96,6 +96,13 @@ export const userInputLine = (text: string): string => `${JSON.stringify({ type:
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+
+/** tool_use 块 → status 事件（带工具名与 id，供创建对话留档） */
+function toolEvent(b: Json): ChatEvent {
+  const name = str(b['name']) ?? ''
+  const id = str(b['id'])
+  return { t: 'status', text: toolStatus(name), ...(id ? { tool: { id, name } } : {}) }
+}
 
 /**
  * 解析 stream-json 输出（逐行）：带 `--include-partial-messages` 时用流式文本，没有流式文本的消息用整条兜底。
@@ -164,7 +171,7 @@ export class StreamJsonParser {
       case 'content_block_start': {
         const b = e['content_block']
         if (!isObj(b)) return []
-        if (b['type'] === 'tool_use') return [{ t: 'status', text: toolStatus(str(b['name']) ?? '') }]
+        if (b['type'] === 'tool_use') return [toolEvent(b)]
         if (b['type'] === 'thinking') return [{ t: 'status', text: '正在思考…' }]
         return []
       }
@@ -189,7 +196,7 @@ export class StreamJsonParser {
     const out: ChatEvent[] = [...this.ensureStart(id)]
     for (const b of content) {
       if (!isObj(b)) continue
-      if (b['type'] === 'tool_use') out.push({ t: 'status', text: toolStatus(str(b['name']) ?? '') })
+      if (b['type'] === 'tool_use') out.push(toolEvent(b))
       else if (b['type'] === 'text' && !this.streamed.has(id)) {
         const t = str(b['text']) ?? ''
         if (t) out.push({ t: 'assistantText', id, text: t })
@@ -205,3 +212,60 @@ export const SETUP_INTRO =
 
 /** 开场介绍下的可点击示例 */
 export const SETUP_EXAMPLES = ['先帮我看看这个仓库是做什么的', '主工作分支用 main，按默认设置直接创建', '帮我拆出第一批任务']
+
+
+// ---- 创建对话留档（TK-520） ----
+
+/** 留档里的一行：用户 / 助手的可见文本，系统提示，或一次工具调用（只记工具名，不记参数和输出） */
+export interface SetupChatLogEntry {
+  role: 'user' | 'assistant' | 'system' | 'tool'
+  text: string
+  /** epoch ms */
+  at: number
+}
+
+/** 项目目录里的 `setup-chat.json`：用 setup 助手创建项目时当初的对话，主入口时间线顶部的「项目创建对话」卡片读它。 */
+export interface SetupChatLog {
+  slug: string
+  /** 项目创建时间（epoch ms） */
+  createdAt: number
+  messages: SetupChatLogEntry[]
+}
+
+/** 工具名去掉 MCP 前缀，留档只记这一行摘要。 */
+export const toolLogName = (name: string): string => name.replace(/^mcp__flagship__/, '')
+
+/**
+ * 把聊天消息与工具调用按发生顺序合成留档（纯函数）。
+ * tools 的 after = 该工具调用发生时聊天里已有的消息条数：工具排在第 after 条消息之后。
+ * 空文本消息丢掉；消息没有记录时间时用 fallbackAt。
+ */
+export function buildSetupChatLog(
+  o: { slug: string; createdAt: number; fallbackAt?: number },
+  messages: readonly ChatMessage[],
+  times: ReadonlyMap<string, number>,
+  tools: readonly { name: string; at: number; after: number }[]
+): SetupChatLog {
+  const out: SetupChatLogEntry[] = []
+  const flushTools = (count: number): void => {
+    for (const t of tools) if (t.after === count) out.push({ role: 'tool', text: toolLogName(t.name), at: t.at })
+  }
+  flushTools(0)
+  messages.forEach((m, i) => {
+    if (m.text.trim() !== '') out.push({ role: m.role, text: m.text, at: times.get(m.id) ?? o.fallbackAt ?? o.createdAt })
+    flushTools(i + 1)
+  })
+  return { slug: o.slug, createdAt: o.createdAt, messages: out }
+}
+
+/** 读到的留档是否合法（文件被改坏时不显示卡片）。 */
+export function parseSetupChatLog(raw: unknown): SetupChatLog | null {
+  if (!isObj(raw) || typeof raw['slug'] !== 'string' || typeof raw['createdAt'] !== 'number' || !Array.isArray(raw['messages'])) return null
+  const messages: SetupChatLogEntry[] = []
+  for (const m of raw['messages']) {
+    if (!isObj(m)) continue
+    const role = m['role']
+    if ((role === 'user' || role === 'assistant' || role === 'system' || role === 'tool') && typeof m['text'] === 'string' && typeof m['at'] === 'number') messages.push({ role, text: m['text'], at: m['at'] })
+  }
+  return messages.length > 0 ? { slug: raw['slug'], createdAt: raw['createdAt'], messages } : null
+}

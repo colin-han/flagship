@@ -39,3 +39,4 @@
 @import './styles/32-resources.css'; /* 资源与独占锁界面 */
 @import './styles/33-right-panel-tabs.css'; /* 右栏页签：看板 / Git / 文件 */
 @import './styles/34-file-tree.css'; /* 右栏「文件」页：集成目录文件树 */
+@import './styles/35-setup-chat-card.css'; /* 主入口顶部的项目创建对话卡片 */

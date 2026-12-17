@@ -335,6 +335,8 @@ export interface FlagshipApi {
   networkState(): Promise<NetworkStateView>
   /** 主入口 `/` 的可用 skill 列表（TK-337）：项目级 / 用户级 / .agents / 启用的插件；结果在 main 缓存约 30 秒 */
   listSkills(slug: string): Promise<SkillEntry[]>
+  /** 用 setup 助手创建的项目当初的创建对话（TK-520）；没有留档返回 null */
+  readSetupChat(slug: string): Promise<import('../setupChat').SetupChatLog | null>
   /** 回答 onCloseWindowRequest：handled=true 表示渲染进程已处理（窗口不关）；false 则主进程关闭窗口 */
   windowCloseReply(handled: boolean): Promise<void>
   /** 打开系统设置的「本地网络」隐私页（TK-334） */
