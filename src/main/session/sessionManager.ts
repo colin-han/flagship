@@ -118,6 +118,8 @@ export const VERIFY_GRACE_MS = 30_000
 const VERIFY_POLL_MS = 1000
 /** 守护进程按空闲回收 bg 会话（约 60 分钟）：会话在空闲 ≥ 此时长后从列表里消失，判为休眠而非离线 */
 const DORMANT_IDLE_MS = 50 * 60_000
+/** 同一会话「自动唤醒」时间线事件的最短间隔（TK-516）：启动被挡时反复唤醒不刷屏 */
+const WAKE_LOG_THROTTLE_MS = 60_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
 const ACTIVE: ReadonlySet<SessionStatus> = new Set(['busy', 'idle', 'waiting'])
 
@@ -941,6 +943,8 @@ export class SessionManager extends EventEmitter {
 
   /** 因等待网络确认而被挡住 / 暂停、确认后需要拉起的会话（TK-333）：启动被挡下，或暂停时正在运行 */
   private readonly holdResume = new Set<string>()
+  /** 各角色最近一次写入「自动唤醒」事件的时间（TK-516 节流） */
+  private readonly wakeLoggedAt = new Map<string, number>()
 
   /**
    * 网络变化，暂停使用智能 Profile 的会话（TK-333）：停止方式同休眠（保留会话记录，之后 --resume 恢复），标记 networkHold。
@@ -999,8 +1003,17 @@ export class SessionManager extends EventEmitter {
   wake(role: string): Promise<void> {
     this.runtimeOf(role)
     return this.serial(role, async () => {
-      if (this.runtimeOf(role).status !== 'dormant') return
-      await this.logEvent('session_status', this.runtimeOf(role).name, `会话 ${this.runtimeOf(role).name} 有工作要处理，自动唤醒（休眠 → 恢复）`).catch(() => undefined)
+      const rt = this.runtimeOf(role)
+      if (rt.status !== 'dormant') return
+      // 等待网络确认（TK-516）：启动必然被挡，不写唤醒事件、不尝试启动；确认后 releaseNetworkHold 拉起，排队的消息随之送达
+      if (rt.networkHold !== undefined) return
+      // 同一会话的自动唤醒事件节流（TK-516）：启动仍被挡时，60 秒内不重复写
+      const now = Date.now()
+      const last = this.wakeLoggedAt.get(role)
+      if (last === undefined || now - last >= WAKE_LOG_THROTTLE_MS) {
+        this.wakeLoggedAt.set(role, now)
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 有工作要处理，自动唤醒（休眠 → 恢复）`).catch(() => undefined)
+      }
       await this.doStart(role, false)
     })
   }
