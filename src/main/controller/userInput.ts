@@ -109,7 +109,7 @@ export class UserInputService {
     const viaTriage = (): void => ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
     // 追问直达（D-96 M4）：回复 agent 的消息且没有别的 @ / 配置对象 / skill 时，直接投递给被回复消息的发送者，Haiku / Jev 两种模式都不再分诊
     const direct = replyDirectRecipient(ctx, text, o)
-    if (direct !== undefined) return this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
+    if (direct !== undefined) return void this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
     const settings = this.h.deps.settings
     const key = this.h.settingsOps.readSecrets()[JEV_KEY_NAME]
     if ((settings.triageRouter ?? DEFAULT_TRIAGE_ROUTER) !== 'jev' || !key) return viaTriage()
@@ -123,10 +123,10 @@ export class UserInputService {
   }
 
   /** app 直接把输入投递给某会话（不经 triage）：唤醒、排队注入，并记一条 routed 事件（时间线上显示「→ 收件人」）。 */
-  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, summary: string): void {
+  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, summary: string): Promise<void> {
     this.h.wakeSession(ctx, name)
     this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n${withReplyPrefix(`用户消息：${cleanControl(text)}${attachmentSection(attachments)}`, replyTo)}`)
-    ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: ${summary}`, inputSeq: seq }).catch((e: unknown) => console.error('[直达投递] 写入 routed 事件失败：', errMsg(e)))
+    return ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: ${summary}`, inputSeq: seq }).then(() => undefined, (e: unknown) => console.error('[直达投递] 写入 routed 事件失败：', errMsg(e)))
   }
 
   private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {
@@ -498,7 +498,7 @@ export class UserInputService {
     let any = false
     for (const e of findTriageUnforwarded(events, { now, idleSince, writtenAt: (seq) => (queued.has(seq) ? undefined : ctx.bridge.writtenAt(seq)) })) {
       try {
-        this.deliverDirect(ctx, architect, e.text, e.seq, e.attachments ?? [], e.replyTo, 'triage 未转发，app 兜底转交')
+        await this.deliverDirect(ctx, architect, e.text, e.seq, e.attachments ?? [], e.replyTo, 'triage 未转发，app 兜底转交')
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `triage 未转发输入 #${e.seq}，app 已兜底转给 architect（${architect}）`, inputSeq: e.seq })
         any = true
       } catch (err) {

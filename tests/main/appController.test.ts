@@ -4148,8 +4148,10 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     // 刚补送、triage 还没来得及转发：不告警；2 分钟后仍无转发才告警
     await controller.checkUndelivered(Date.now() + 30_000)
     expect(await alerts()).toEqual([])
-    await controller.checkUndelivered(Date.now() + 3 * MIN)
-    expect((await alerts()).length).toBe(3)
+    await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲满宽限期仍没转发：由 app 兜底转给 architect（TK-518），不告警
+    expect(await alerts()).toEqual([])
+    const events = await controller.listEvents(1)
+    expect(events.filter((e) => e.kind === 'routed' && e.text.includes('alpha-architect')).map((e) => e.inputSeq)).toHaveLength(3)
   })
 
   it('B 运行中 + 限额：刚写给 triage 还没转发的输入被「吃掉」，休眠时重新入队，重置后补送；已转发的不重发', async () => {
