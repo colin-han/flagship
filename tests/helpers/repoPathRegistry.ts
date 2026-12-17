@@ -65,7 +65,14 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/update/release.ts': { count: 14, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象' },
 
   // ---------- 例外：项目创建 / 预检 / 建项目助手 ----------
-  'src/main/project/preflight.ts': { count: 21, category: 'exception-create', reason: '预检与修复（git init、初始提交、写 .gitignore / CLAUDE.md 并只提交这两个文件、建分支）都在用户指定的仓库目录；修复落在仓库目录当前检出的分支，另案处理（本机看板 TK-50）' },
+  'src/main/project/preflight.ts': {
+    count: 24,
+    category: 'mixed',
+    reason:
+      '预检与补全（本机看板 TK-50）。exception-create：全新仓库的 git init -b <主工作分支>、空的初始提交、仓库还没有任何提交时的初始提交，在仓库目录（集成目录还没建）；仓库目录检出主工作分支时补全也在仓库目录。' +
+      'integration：仓库目录检出的是别的分支时，补全 .gitignore / CLAUDE.md 在集成目录（主工作分支的 worktree，没有就从主工作分支建）里写文件、提交，仓库目录只用来解析集成目录。' +
+      'git-objects：各项检查（有没有提交、分支列表、当前分支）与建分支只走 git 对象'
+  },
   'src/main/project/createProject.ts': { count: 8, category: 'exception-create', reason: '建项目：校验仓库与分支、信任检查、建主工作分支、建 worktree' },
   'src/main/project/setupAssistant.ts': { count: 37, category: 'exception-create', reason: '建项目助手：s.repoPath 是助手当前选中的仓库（项目还不存在）' },
   'src/main/project/trustTerminal.ts': { count: 0, category: 'exception-create', reason: '在用户指定的仓库目录开终端跑 claude 接受信任' },
