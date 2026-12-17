@@ -163,6 +163,7 @@ const api: FlagshipApi = {
   networkState: () => ipcRenderer.invoke(IPC.networkState),
   windowCloseReply: (handled) => ipcRenderer.invoke(IPC.windowCloseReply, handled),
   listSkills: (slug) => ipcRenderer.invoke(IPC.listSkills, slug),
+  readSetupChat: (slug) => ipcRenderer.invoke(IPC.readSetupChat, slug),
   openLocalNetworkSettings: () => ipcRenderer.invoke(IPC.openLocalNetworkSettings),
   networkConfirm: (smart, staticProfile) => ipcRenderer.invoke(IPC.networkConfirm, smart, staticProfile),
   networkCancel: () => ipcRenderer.invoke(IPC.networkCancel),

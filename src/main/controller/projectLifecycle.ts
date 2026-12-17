@@ -4,6 +4,7 @@ import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '.
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
+import { persistSetupChat } from '../project/setupChatLog'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { readFromRepo } from '../project/settingsFile'
 import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
@@ -16,6 +17,7 @@ import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
+import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import type { SetupCreateOptions } from '../mcp/setupTools'
@@ -178,12 +180,15 @@ export class ProjectLifecycleService {
       const setupId = opts?.setupAssistantId
       try {
         let seed: ProjectSeed | undefined
+        let chatLog: SetupChatLog | undefined
         if (setupId !== undefined) {
           if (windowId === undefined) throw new Error('建项目助手只能从窗口里创建项目')
           const s = this.h.setupAssistants.seedFor(windowId, setupId)
           if (s.repoPath !== cfg.repoPath) throw new Error('仓库与建项目助手所用的不一致')
           seed = s.seed
           cfg = { ...cfg, setupAssistantSession: s.sessionName }
+          // 点创建时用户看到的对话（创建过程中窗口切换会结束助手会话，所以先取快照）；成功后才写盘
+          chatLog = this.h.setupAssistants.exportChatLog(windowId, setupId, cfg.slug, Date.now())
         }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
@@ -198,6 +203,8 @@ export class ProjectLifecycleService {
           // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
           sessionsFor: () => ({
             reconcile: async (setupResults) => {
+              // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
+              if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
               this.h.contexts.set(cfg.slug, ctx)
               if (windowId !== undefined) this.bind(windowId, ctx)
               else {
