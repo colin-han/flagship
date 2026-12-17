@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -22,7 +22,7 @@ interface SyncEnv {
   advanceRemote: (branch: string, message: string) => void
   /** 在本地 repo 的 develop 上提交一个新文件（制造本地领先 / 分叉） */
   commitLocal: (name: string, message: string) => void
-  sync: (args?: string[]) => { code: number; out: string; err: string }
+  sync: (args?: string[], extraEnv?: Record<string, string>) => { code: number; out: string; err: string }
   dispose: () => void
 }
 
@@ -60,8 +60,8 @@ function createSyncEnv(): SyncEnv {
     git(repo, 'add', name)
     git(repo, 'commit', '-q', '-m', message)
   }
-  const sync = (args: string[] = []): { code: number; out: string; err: string } => {
-    const r = spawnSync('bash', [SCRIPT, ...args], { cwd: repo, encoding: 'utf8' })
+  const sync = (args: string[] = [], extraEnv: Record<string, string> = {}): { code: number; out: string; err: string } => {
+    const r = spawnSync('bash', [SCRIPT, ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, ...extraEnv } })
     return { code: r.status ?? -1, out: r.stdout, err: r.stderr }
   }
   return { root, repo, remote, git, sha: (ref) => git(repo, 'rev-parse', ref), advanceRemote, commitLocal, sync, dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) }
@@ -181,5 +181,116 @@ describe('sync-remote.sh', () => {
     expect(r.code).toBe(2)
     expect(marker(r.out, 'SYNC_ISSUE')).toContain('fetch-failed')
     expect(env.sha('develop')).toBe(before)
+  })
+})
+
+/** 假 git 包装（本机看板 TK-44）：git fetch 第 N 次调用按 FAKE_FETCH_FAIL_ON 失败并输出预设 stderr，其余命令转交真 git。 */
+function createFakeGit(root: string, { failOn, stderr }: { failOn: number[]; stderr: string }): { pathEnv: { PATH: string; FAKE_FETCH_COUNT: string; FAKE_FETCH_FAIL_ON: string; FAKE_FETCH_STDERR: string; FAKE_REAL_GIT: string }; calls: () => number } {
+  const bin = join(root, 'fake-bin')
+  const count = join(root, 'fetch-calls')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(count, '0')
+  // 真 git 的绝对路径：此时还没前置假 git 的 PATH，command -v 拿到的就是真 git
+  const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const realBin = join(root, 'real-git')
+  writeFileSync(realBin, `#!/bin/sh\nexec "${real}" "$@"\n`)
+  chmodSync(realBin, 0o755)
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/usr/bin/env bash\nif [ "$1" = "fetch" ]; then\n  n=$(cat "$FAKE_FETCH_COUNT" 2>/dev/null || echo 0)\n  n=$((n+1))\n  echo "$n" > "$FAKE_FETCH_COUNT"\n  case ",\${FAKE_FETCH_FAIL_ON:-}," in *",$n,"*) printf '%s\\n' "$FAKE_FETCH_STDERR" >&2; exit 1 ;; esac\nfi\nexec "$FAKE_REAL_GIT" "$@"\n`
+  )
+  chmodSync(join(bin, 'git'), 0o755)
+  return {
+    pathEnv: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_FETCH_COUNT: count, FAKE_FETCH_FAIL_ON: failOn.join(','), FAKE_FETCH_STDERR: stderr, FAKE_REAL_GIT: realBin },
+    calls: () => Number(readFileSync(count, 'utf8').trim() || '0')
+  }
+}
+
+describe('fetch 失败的分类 / 重试 / 脱敏（本机看板 TK-44）', () => {
+  it(
+    '认证类报错：SYNC_ISSUE=fetch-auth 附脱敏报错，不重试（fetch 恰好 1 次）',
+    () => {
+      env = createSyncEnv()
+      const before = env.sha('develop')
+      const fake = createFakeGit(env.root, { failOn: [1, 2], stderr: 'git@github.com: Permission denied (publickey).' })
+      const r = env.sync([], fake.pathEnv)
+      expect(r.code).toBe(2)
+      expect(marker(r.out, 'SYNC_ISSUE')).toContain('fetch-auth')
+      expect(r.out).toContain('认证失败')
+      expect(r.out).toContain('Permission denied (publickey)')
+      expect(fake.calls()).toBe(1) // 认证失败不重试
+      expect(env.sha('develop')).toBe(before)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '网络类报错、重试成功：SYNC_OK 且带 RETRIED=1，分支照常快进，fetch 恰好 2 次',
+    () => {
+      env = createSyncEnv()
+      env.advanceRemote('main', 'remote-main')
+      const before = env.sha('main')
+      const fake = createFakeGit(env.root, { failOn: [1], stderr: 'fatal: Could not resolve host: example.invalid' })
+      const r = env.sync([], fake.pathEnv)
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'SYNC_OK')).toContain('updated=main')
+      expect(r.out.split('\n')).toContain('RETRIED=1')
+      expect(fake.calls()).toBe(2)
+      expect(env.sha('main')).not.toBe(before) // 重试成功后照常快进
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '网络类报错、重试仍失败：SYNC_ISSUE=fetch-network，fetch 恰好 2 次',
+    () => {
+      env = createSyncEnv()
+      const before = env.sha('develop')
+      const fake = createFakeGit(env.root, { failOn: [1, 2], stderr: 'fatal: Failed to connect to example.invalid port 443: Operation timed out' })
+      const r = env.sync([], fake.pathEnv)
+      expect(r.code).toBe(2)
+      expect(marker(r.out, 'SYNC_ISSUE')).toContain('fetch-network')
+      expect(r.out).toContain('Operation timed out')
+      expect(fake.calls()).toBe(2)
+      expect(env.sha('develop')).toBe(before)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '其他报错：SYNC_ISSUE=fetch-failed 附原文，不重试',
+    () => {
+      env = createSyncEnv()
+      const fake = createFakeGit(env.root, { failOn: [1], stderr: 'fatal: something weird happened here' })
+      const r = env.sync([], fake.pathEnv)
+      expect(r.code).toBe(2)
+      expect(marker(r.out, 'SYNC_ISSUE')).toContain('fetch-failed')
+      expect(r.out).toContain('something weird happened here')
+      expect(fake.calls()).toBe(1)
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it(
+    '报错里带 URL 用户名密码：输出不出现密码，整段替换为 ***',
+    () => {
+      env = createSyncEnv()
+      const fake = createFakeGit(env.root, { failOn: [1], stderr: "fatal: repository 'https://user:secret123@host.example.invalid/repo.git/' not found" })
+      const r = env.sync([], fake.pathEnv)
+      expect(r.code).toBe(2)
+      expect(r.out).not.toContain('secret123')
+      expect(r.out).toContain('https://***@host.example.invalid')
+    },
+    REAL_PROCESS_TIMEOUT_MS
+  )
+
+  it('REMOTE_URL 在成功与失败时都输出（脱敏后的远端地址）', () => {
+    env = createSyncEnv()
+    const ok = env.sync()
+    expect(ok.code).toBe(0)
+    expect(/^REMOTE_URL=.+$/m.test(ok.out)).toBe(true)
+    const bad = env.sync(['--remote', 'nonexistent-remote'])
+    expect(bad.code).toBe(2)
+    expect(/^REMOTE_URL=/m.test(bad.out)).toBe(true)
   })
 })
