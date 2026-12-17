@@ -584,6 +584,11 @@ describe('setup_* MCP 工具', () => {
       h.setCreateResult({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x' })
       const missing = await call('setup_create', {})
       expect(missing.content[0].text).toMatch(/develop 不存在.*createMainBranchFrom/)
+      // 带候选分支与建议基线（TK-519）：助手问用户时列出可选分支，不再默认 main
+      h.setCreateResult({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x', baseBranches: ['master', 'trunk'], suggestedBase: 'master' })
+      const withBases = await call('setup_create', {})
+      expect(withBases.content[0].text).toContain('master、trunk，建议从 master 创建')
+      expect(withBases.content[0].text).not.toContain('从 main')
       // 创建时发现仓库未信任（TK-490）：明确说明等待用户确认、不要自行重试
       h.setCreateResult({ ok: false, message: '仓库 /repo/demo 尚未被 Claude Code 信任' })
       const untrusted = await call('setup_create', {})

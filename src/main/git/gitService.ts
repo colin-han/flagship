@@ -4,7 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
-import { branchMissingMessage, noCommitsMessage, notRepoMessage } from '../../shared/projectPreflight'
+import { baseMissingMessage, branchMissingMessage, HEAD_BASE, noCommitsMessage, notRepoMessage, suggestBaseBranch, type BaseBranchOptions } from '../../shared/projectPreflight'
 
 const execFileAsync = promisify(execFile)
 
@@ -13,11 +13,14 @@ export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING'
 export class GitSetupError extends Error {
   readonly code?: GitSetupErrorCode
   readonly branch?: string
-  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string } = {}) {
+  /** BRANCH_MISSING 时的基线候选（TK-519） */
+  readonly bases?: BaseBranchOptions
+  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string; bases?: BaseBranchOptions } = {}) {
     super(message)
     this.name = 'GitSetupError'
     this.code = extra.code
     this.branch = extra.branch
+    this.bases = extra.bases
   }
 }
 
@@ -51,6 +54,15 @@ async function branchExists(repoPath: string, branch: string): Promise<boolean> 
   }
 }
 
+/** 本地分支列表与建议基线（TK-519 / 用户 #22191）：develop → main → master → 当前分支。 */
+export async function baseBranchOptions(repoPath: string): Promise<BaseBranchOptions> {
+  const out = await git(repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).catch(() => '')
+  const branches = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const current = (await git(repoPath, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')).trim() || undefined
+  const suggested = suggestBaseBranch({ branches, current })
+  return { branches, ...(suggested !== undefined ? { suggested } : {}) }
+}
+
 export async function assertRepoAndBranch(repoPath: string, branch: string): Promise<void> {
   try {
     await git(repoPath, ['rev-parse', '--git-dir'])
@@ -63,14 +75,16 @@ export async function assertRepoAndBranch(repoPath: string, branch: string): Pro
     throw new GitSetupError(noCommitsMessage(repoPath), { code: 'NO_COMMITS', branch })
   }
   if (!(await branchExists(repoPath, branch))) {
-    throw new GitSetupError(branchMissingMessage(repoPath, branch), { code: 'BRANCH_MISSING', branch })
+    throw new GitSetupError(branchMissingMessage(repoPath, branch), { code: 'BRANCH_MISSING', branch, bases: await baseBranchOptions(repoPath) })
   }
 }
 
 /** 从 `from` 创建分支 `branch`：只建分支，不检出、不改工作目录。 */
 export async function createBranch(repoPath: string, branch: string, from: string): Promise<void> {
-  if (!(await branchExists(repoPath, from))) {
-    throw new GitSetupError(`无法创建分支 ${branch}：基线分支 ${from} 不存在`, { code: 'BASE_MISSING', branch: from })
+  // HEAD = 从当前 HEAD 提交创建（仓库没有本地分支、游离 HEAD 时的选择，TK-519）；其余必须是已有的本地分支
+  const baseOk = from === HEAD_BASE ? await git(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false) : await branchExists(repoPath, from)
+  if (!baseOk) {
+    throw new GitSetupError(baseMissingMessage(branch, from, (await baseBranchOptions(repoPath)).branches), { code: 'BASE_MISSING', branch: from })
   }
   try {
     await git(repoPath, ['branch', '--', branch, from])

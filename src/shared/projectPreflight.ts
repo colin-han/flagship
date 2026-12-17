@@ -82,6 +82,40 @@ export const COMPLETION_COMMIT_MESSAGE = 'chore: 补全 .gitignore / CLAUDE.md�
 export function noCommitsMessage(repoPath: string): string {
   return `仓库 ${repoPath} 还没有任何提交。建议：先提交一次（例如 git commit --allow-empty -m init）`
 }
+/** 主工作分支不存在、需要新建时，「从哪个分支创建」的候选（TK-519）。 */
+export interface BaseBranchOptions {
+  /** 本地分支列表 */
+  branches: string[]
+  /** 建议基线；没有本地分支（游离 HEAD）时为 undefined，此时从当前 HEAD 提交创建（{@link HEAD_BASE}） */
+  suggested?: string
+}
+
+/** 「当前 HEAD 提交」作基线：仓库没有任何本地分支（游离 HEAD）时的唯一选择。 */
+export const HEAD_BASE = 'HEAD'
+
+/**
+ * 建议基线（用户 #22191）：依次取 develop → main → master 里第一个存在的本地分支；都不存在时退回当前 HEAD 所在分支；
+ * 游离 HEAD 但有其他分支时取列表第一个；一个分支都没有返回 undefined（从当前 HEAD 提交创建）。不再参考 origin/HEAD。
+ */
+export function suggestBaseBranch(o: { branches: readonly string[]; current?: string }): string | undefined {
+  const have = new Set(o.branches)
+  for (const c of ['develop', 'main', 'master']) if (have.has(c)) return c
+  if (o.current !== undefined && have.has(o.current)) return o.current
+  return o.branches[0]
+}
+
+/** setup 助手问用户「从哪个分支创建主工作分支」的话术（带可选分支与建议基线，TK-519）。 */
+export function baseBranchAsk(branches: readonly string[] | undefined, suggested: string | undefined): string {
+  if (!branches || branches.length === 0) return `仓库没有本地分支，可从当前 HEAD 提交创建（createMainBranchFrom=${HEAD_BASE}）。请问用户是否创建？`
+  return `仓库的本地分支：${branches.join('、')}${suggested !== undefined ? `，建议从 ${suggested} 创建` : ''}。请问用户从哪个分支创建（可改选其他分支）？`
+}
+
+/** 基线分支不存在时的可操作提示（列出可选分支）。 */
+export function baseMissingMessage(branch: string, base: string, branches: readonly string[]): string {
+  const hint = branches.length > 0 ? `可选：${branches.join('、')}` : '仓库没有本地分支，可从当前 HEAD 提交创建'
+  return `无法创建分支 ${branch}：基线分支 ${base} 不存在，${hint}`
+}
+
 export function branchMissingMessage(repoPath: string, branch: string): string {
   return `仓库 ${repoPath} 中不存在分支 ${branch}。建议：从当前分支创建它，或改选一个已有分支`
 }
