@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fileRefOf, isBindableFile, normalizeFileRef } from '@shared/fileRefs'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { buildFileTree, compactSingleDirs, fileTreeTarget, filterFiles, flattenTree, isActiveFile, isDirExpanded, loadCompactEnabled, loadExpandedFor, saveCompactEnabled, saveExpandedFor, type CompactNode } from '../fileTreeLogic'
+import { buildFileTree, compactSingleDirs, fileTreeTarget, filterFiles, flattenTree, isActiveFile, isDirExpanded, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor, type AllDefault, type CompactNode } from '../fileTreeLogic'
 
 const STALE_MS = 30_000
+/** 分批渲染（本机看板 TK-45）：全部展开后行数可能上万（19000 行一次性渲染实测约 5.1s，明显卡顿），先渲染前 500 行，滚动到底再续。 */
+const INITIAL_ROWS = 500
+const ROW_BATCH = 500
 
 /** 右栏「文件」页（TK-32）：集成目录文件树，点文件在详情面板预览；md / html 已绑定讨论的直接打开该讨论。 */
 export function FileTreeTab({ visible }: { visible: boolean }): React.JSX.Element {
@@ -23,11 +26,20 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
   const [query, setQuery] = useState('')
   // 目录展开状态按项目记忆（TK-436 同做法）；一级目录默认展开、其余折叠，覆盖表为空时按默认
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => loadExpandedFor(localStorage, slug))
+  // 「全部展开 / 全部收起」的整体默认值（本机看板 TK-45）：按项目记忆，覆盖表叠加在它上面
+  const [allDefault, setAllDefault] = useState<AllDefault | undefined>(() => loadAllDefault(localStorage, slug))
   // 「合并单目录」开关（本机看板 TK-39）：默认开，整个 app 记住
   const [compact, setCompact] = useState(() => loadCompactEnabled(localStorage))
   const fetchedAt = useRef(0)
   const loadingRef = useRef(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  // 分批渲染（本机看板 TK-45）：一次性渲染上万行会明显卡顿（19000 行实测约 5.1s），先渲染首批、滚动到底再续；
+  // 改变树的动作（load / setAll / toggleCompact）里显式 reset 回首批，自动定位时 extendTo 按需扩容
+  const rowLimit = useRowLimit()
+  // 树与可见行：目录在前文件在后、合并单目录后展开截到 rowLimit.limit（缩进 / 参考线按 depth 画，不靠 DOM 嵌套）
+  const tree = useMemo(() => compactSingleDirs(buildFileTree(files ?? []), compact), [files, compact])
+  const rows = useMemo(() => flattenTree(tree, true, expanded, allDefault), [tree, expanded, allDefault])
+  const visibleRows = rows.slice(0, rowLimit.limit)
 
   const load = useCallback(async (): Promise<void> => {
     if (loadingRef.current) return
@@ -38,6 +50,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
       const r = await window.flagship.repoTree()
       setFiles(r.files)
       setTruncated(r.truncated)
+      rowLimit.reset() // 文件列表刷新：分批渲染回到首批（TK-45）
       fetchedAt.current = Date.now()
     } catch (e) {
       setError(errMsg(e))
@@ -45,13 +58,33 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
       loadingRef.current = false
       setLoading(false)
     }
-  }, [])
+  }, [rowLimit])
 
   // 第一次切到「文件」页才拉取；之后每次切来，距上次超过 30 秒自动刷新一次
   useEffect(() => {
     if (visible && (files === undefined || Date.now() - fetchedAt.current > STALE_MS)) void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在页签可见性变化时触发
   }, [visible])
+
+  // 分批渲染的滚动续载（本机看板 TK-45）：实际滚动容器是 .right-panel（树自身 overflow:auto 时是 .file-tree），
+  // 用捕获阶段的 scroll 监听统一覆盖；接近底部时续一批
+  useEffect(() => {
+    const onScrollCapture = (e: Event): void => {
+      const target = e.target
+      const tree = containerRef.current
+      if (!(target instanceof Element) || tree === null || !target.contains(tree)) return
+      // 树自身有溢出（overflow:auto 生效）时由它自己滚；否则滚动发生在祖先容器（.right-panel）
+      if (tree.scrollHeight > tree.clientHeight + 1) {
+        if (tree.scrollTop + tree.clientHeight >= tree.scrollHeight - 80) rowLimit.extendBy(ROW_BATCH, rows.length)
+        return
+      }
+      const panel = tree.closest('.right-panel')
+      const scroller = panel instanceof HTMLElement ? panel : tree
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 80) rowLimit.extendBy(ROW_BATCH, rows.length)
+    }
+    document.addEventListener('scroll', onScrollCapture, true)
+    return () => document.removeEventListener('scroll', onScrollCapture, true)
+  }, [rowLimit, rows.length])
 
   // 详情面板当前打开的文件变化：自动展开上级目录并滚动到可见（主入口点了文件链接、或从别处打开了绑定讨论时）。
   // 合并单目录后上级目录可能是某条链的中间一级：链上没有文件，目标文件的直接父目录一定是某行的 path（普通目录或链末），
@@ -72,8 +105,18 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
         setExpanded(next)
         saveExpandedFor(localStorage, slug, next)
       }
-      const row = containerRef.current?.querySelector(`[data-path="${CSS.escape(targetPath)}"]`)
-      row?.scrollIntoView({ block: 'center' })
+      // 目标行可能落在分批渲染未渲染的部分（TK-45）：扩容把它和上下文放出来，下一帧再滚动
+      const scrollToTarget = (): void => {
+        const row = containerRef.current?.querySelector(`[data-path="${CSS.escape(targetPath)}"]`)
+        row?.scrollIntoView({ block: 'center' })
+      }
+      const idx = rows.findIndex((r) => r.node.path === targetPath)
+      if (idx >= INITIAL_ROWS) {
+        rowLimit.extendTo(idx + 200)
+        requestAnimationFrame(scrollToTarget)
+        return
+      }
+      scrollToTarget()
     })
     return () => cancelAnimationFrame(raf)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 目标文件或页签可见性变化时触发
@@ -85,13 +128,28 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
     saveExpandedFor(localStorage, slug, next)
   }
 
+  // 全部展开 / 全部收起（本机看板 TK-45）：只写整体默认值并清空覆盖表（不把几千个目录路径逐个写进存储），
+  // 之后单点某个目录产生的新覆盖叠加在整体默认值上，互不影响。收起后列表滚回顶部。
+  const setAll = (v: AllDefault): void => {
+    setAllDefault(v)
+    saveAllDefault(localStorage, slug, v)
+    setExpanded({})
+    saveExpandedFor(localStorage, slug, {})
+    rowLimit.reset() // 分批渲染回到首批
+    if (v === 'closed') {
+      const panel = containerRef.current?.closest('.right-panel')
+      const scroller = panel instanceof HTMLElement ? panel : containerRef.current
+      scroller?.scrollTo({ top: 0 })
+    }
+  }
+
   const toggleCompact = (): void => {
     const next = !compact
     setCompact(next)
     saveCompactEnabled(localStorage, next)
+    rowLimit.reset() // 树结构变化（合并链 ↔ 逐级）：分批渲染回到首批（TK-45）
   }
 
-  const tree = useMemo(() => compactSingleDirs(buildFileTree(files ?? []), compact), [files, compact])
   const queryTrimmed = query.trim()
   const matches = useMemo(() => filterFiles(files ?? [], queryTrimmed), [files, queryTrimmed])
   // 绑定了讨论的文件（路径 → 讨论）：行尾显示讨论号标记
@@ -107,13 +165,13 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
 
   const openFile = (path: string): void => openDetail(fileRefOf(path))
 
-  // 展开后的可见行：缩进 / 参考线按 depth 画（不靠 DOM 嵌套），行顺序与展开状态一致
-  const rows = useMemo(() => flattenTree(tree, true, expanded), [tree, expanded])
+  // 「全部展开 / 收起」按钮可用性：加载中 / 出错 / 空仓库 / 筛选平铺时都不可用（筛选下列表不是树，操作无意义）
+  const allButtonsDisabled = loading || error !== null || files === undefined || files.length === 0 || queryTrimmed !== ''
 
   const renderRow = ({ node: n, depth, topLevel }: { node: CompactNode; depth: number; topLevel: boolean }): React.JSX.Element => {
     const indent = { '--d': depth } as React.CSSProperties
     if (n.dir) {
-      const open = isDirExpanded(n.path, topLevel, expanded)
+      const open = isDirExpanded(n.path, topLevel, expanded, allDefault)
       return (
         <button
           key={n.path}
@@ -218,6 +276,28 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
         />
         <button
           type="button"
+          className="btn small icon"
+          disabled={allButtonsDisabled}
+          title="展开所有文件夹"
+          aria-label="展开所有文件夹"
+          data-testid="file-tree-expand-all"
+          onClick={() => setAll('open')}
+        >
+          <ExpandAllIcon />
+        </button>
+        <button
+          type="button"
+          className="btn small icon"
+          disabled={allButtonsDisabled}
+          title="收起所有文件夹"
+          aria-label="收起所有文件夹"
+          data-testid="file-tree-collapse-all"
+          onClick={() => setAll('closed')}
+        >
+          <CollapseAllIcon />
+        </button>
+        <button
+          type="button"
           className="btn small"
           aria-pressed={compact}
           title="把只有一层子目录的目录链合成一行（src › main › controller）"
@@ -277,10 +357,49 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
         <>
           {truncated ? <div className="file-tree-filter-info">文件太多，只显示前 20000 个</div> : null}
           <div className="file-tree" role="tree" aria-label="集成目录文件树" ref={containerRef} onKeyDown={onTreeKeyDown} data-testid="file-tree">
-            {rows.map(renderRow)}
+            {visibleRows.map(renderRow)}
+            {rows.length > visibleRows.length ? (
+              <div className="file-tree-filter-info" data-testid="file-tree-more">
+                还有 {rows.length - visibleRows.length} 项未显示，滚动到底部继续加载
+              </div>
+            ) : null}
           </div>
         </>
       )}
     </div>
   )
 }
+
+/**
+ * 分批渲染的行数上限（本机看板 TK-45）：一次性渲染上万行会明显卡顿（19000 行实测约 5.1s），
+ * 先渲染前 INITIAL_ROWS 行、滚动到底再续 ROW_BATCH 行。树内容变化不会自动重置——由改变树的动作
+ * 显式调 reset（setAll / load / toggleCompact），避免在 effect 里同步 setState 造成级联渲染。
+ */
+function useRowLimit(): { limit: number; reset(): void; extendTo(index: number): void; extendBy(batch: number, total: number): void } {
+  const [limit, setLimit] = useState(INITIAL_ROWS)
+  return useMemo(
+    () => ({
+      limit,
+      reset: (): void => setLimit(INITIAL_ROWS),
+      extendTo: (index: number): void => setLimit((cur) => Math.max(cur, index)),
+      extendBy: (batch: number, total: number): void => setLimit((cur) => Math.min(cur + batch, total))
+    }),
+    [limit]
+  )
+}
+
+/** 「展开所有文件夹」图标（上下 chevron 向外，本机看板 TK-45）。 */
+const ExpandAllIcon = (): React.JSX.Element => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5.5 5.5 8 3l2.5 2.5" />
+    <path d="M5.5 10.5 8 13l2.5-2.5" />
+  </svg>
+)
+
+/** 「收起所有文件夹」图标（上下 chevron 向内，本机看板 TK-45）。 */
+const CollapseAllIcon = (): React.JSX.Element => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5.5 3 8 5.5l2.5-2.5" />
+    <path d="M5.5 13 8 10.5l2.5 2.5" />
+  </svg>
+)
