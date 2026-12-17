@@ -1609,7 +1609,9 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
-    expect(cfg?.sessions.filter((s) => s.role !== 'reviewer').every((s) => s.cwd === 'repo')).toBe(true)
+    // triage / task-manager 同时被迁到集成目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
+    expect(cfg?.sessions.filter((s) => ['triage', 'task-manager'].includes(s.role)).every((s) => s.cwd === 'integration')).toBe(true)
+    expect(cfg?.sessions.filter((s) => ['architect', 'worker-1'].includes(s.role)).every((s) => s.cwd === 'repo')).toBe(true)
     expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
     expect(ensureCalls.some((c) => c.dir === '/wt/reviewer')).toBe(true)
     const events = await controller.listEvents(1)
@@ -1619,7 +1621,8 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
     // 再次打开不重复迁移
     controller.windowClosed(1)
     await controller.openProject(2, 'gamma')
-    expect((await controller.listEvents(2)).filter((e) => e.text.includes('工作目录已迁移'))).toHaveLength(1)
+    // reviewer + triage + task-manager 各一条，第二次打开不再迁移
+    expect((await controller.listEvents(2)).filter((e) => e.text.includes('工作目录已迁移'))).toHaveLength(3)
   })
 
   it('reviewer 已在旧目录运行：对账时不报工作目录不一致，标记需重启（空闲时自动重启到新目录）', async () => {
@@ -1651,7 +1654,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.map((s) => s.role)).toEqual([...legacyRoles, 'task-manager'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'integration', modelProvider: 'claude-official' })
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
@@ -2706,8 +2709,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.rerunWorktreeSetup(1, 'w-2')).toEqual({ ok: true })
     expect(calls).toHaveLength(2)
     expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBeUndefined()
+    // triage 现在的工作目录是集成目录（TK-49）：可以重跑初始化
+    expect(await controller.rerunWorktreeSetup(1, 'triage')).toEqual({ ok: true })
     // 使用仓库目录的会话没有 worktree 可初始化
-    await expect(controller.rerunWorktreeSetup(1, 'triage')).rejects.toThrow('没有 worktree')
+    await expect(controller.rerunWorktreeSetup(1, 'architect')).rejects.toThrow('没有 worktree')
   })
 
   it('updateProjectSettings：改名称 / 目标 / 初始化命令并持久化，null 清除命令；非法命令被拒绝', async () => {

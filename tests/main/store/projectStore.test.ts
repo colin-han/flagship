@@ -146,7 +146,7 @@ describe('projectStore', () => {
 
   it('defaultSessions 与 defaultWorktreeRoot', () => {
     expect(defaultSessions().map((s) => [s.role, s.model, s.cwd, s.modelProvider])).toEqual([
-      ['triage', 'haiku', 'repo', 'claude-official'],
+      ['triage', 'haiku', 'integration', 'claude-official'],
       ['architect', 'opus', 'worktree', 'claude-official'],
       ['worker-1', 'opus', 'worktree', 'claude-official'],
       ['worker-2', 'sonnet', 'worktree', 'claude-official'],
@@ -154,7 +154,7 @@ describe('projectStore', () => {
       ['worker-4', 'haiku', 'worktree', 'claude-official'],
       ['worker-5', 'haiku', 'worktree', 'claude-official'],
       ['reviewer', 'sonnet', 'worktree', 'claude-official'],
-      ['task-manager', 'haiku', 'repo', 'claude-official']
+      ['task-manager', 'haiku', 'integration', 'claude-official']
     ])
     // TK-359：默认落在 ~/.flagship 下，按项目标识分目录，不再放在仓库旁边
     expect(defaultWorktreeRoot('flagship', false, '/Users/x')).toBe('/Users/x/.flagship/worktrees/flagship')
