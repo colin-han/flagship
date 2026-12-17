@@ -804,7 +804,7 @@ export class ProjectLifecycleService {
         const ops = this.archiveOps(cfg, 'archive')
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
-          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目归档：压缩包写入 ${ops.archiveDir}，删除全部 worktree（未提交改动丢弃）` })
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目归档：压缩包写入 ${ops.archiveDir}，删除全部 worktree（未提交改动打包进压缩包，恢复时放回）` })
           .catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
         const r = await archiveProjectData(cfg, ops)
         await this.setArchivedFlag(slug, true)
@@ -851,7 +851,10 @@ export class ProjectLifecycleService {
     })
     await this.setArchivedFlag(cfg.slug, false)
     const skipped = r.worktrees.filter((w) => w.status === 'skipped')
-    const text = `项目已从归档恢复（归档于 ${info.archivedAt}，当时释放约 ${formatBytes(info.freedBytes)}）：重建 ${r.worktrees.filter((w) => w.status === 'created').length} 个 worktree${skipped.length > 0 ? `，跳过 ${skipped.map((w) => `${w.label}（${w.reason ?? ''}）`).join('、')}` : ''}；压缩包保留为 ${r.restoredArchivePath}`
+    const kept = r.worktrees.filter((w) => w.changes === 'kept')
+    const applied = r.worktrees.filter((w) => w.changes === 'applied')
+    const keptText = kept.length > 0 ? `；未提交改动没能放回，已保留：${kept.map((w) => `${w.label}（${w.keptAt ?? '保留失败'}：${w.changesReason ?? ''}）`).join('、')}` : ''
+    const text = `项目已从归档恢复（归档于 ${info.archivedAt}，当时释放约 ${formatBytes(info.freedBytes)}）：重建 ${r.worktrees.filter((w) => w.status === 'created').length} 个 worktree${skipped.length > 0 ? `，跳过 ${skipped.map((w) => `${w.label}（${w.reason ?? ''}）`).join('、')}` : ''}${applied.length > 0 ? `；已放回未提交改动：${applied.map((w) => w.label).join('、')}` : ''}${keptText}；压缩包保留为 ${r.restoredArchivePath}`
     await new EventLog(ops.projectDir).append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text }).catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
     console.log(`[项目] ${cfg.slug}：${text}`)
     return { slug: cfg.slug, ...r }

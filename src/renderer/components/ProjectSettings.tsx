@@ -302,7 +302,7 @@ export function ProjectSettings(): React.JSX.Element | null {
 
           {section === 'danger' ? (
             <DangerZone testId="project-danger-zone">
-              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会丢弃），可随时恢复。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
+              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存，恢复时放回），可随时恢复。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
               <div className="row actions">
                 <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
                   关闭项目
