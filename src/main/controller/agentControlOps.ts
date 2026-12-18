@@ -62,7 +62,7 @@ export interface AgentWriteDeps {
 }
 
 /** AppController 里装配写入依赖需要的成员 */
-export type AgentWriteHost = Pick<AppController, 'workers' | 'lifecycle' | 'settingsOps' | 'store' | 'deps' | 'agentVault'>
+export type AgentWriteHost = Pick<AppController, 'archiveRequests' | 'workers' | 'lifecycle' | 'settingsOps' | 'store' | 'deps' | 'agentVault'>
 
 export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): AgentWriteDeps {
   const label = (role: string): string => {
@@ -113,7 +113,10 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
         await h.lifecycle.stopProjectAndClose(undefined, ctx.cfg.slug, { skipConfirm: true })
       },
       archivePreview: () => h.lifecycle.archivePreview(ctx.cfg.slug),
+      archiveViaRequest: () => ctx.cfg.sessions.some((s) => s.role === 'architect'),
       setArchived: async (archived) => {
+        // 有 architect 的项目先走归档前沟通（§11）：建归档请求与讨论，定论后弹确认框；没有 architect 才直接归档
+        if (archived && (await h.archiveRequests.start(undefined, ctx.cfg.slug)).kind === 'request') return
         await h.lifecycle.setProjectArchived(undefined, ctx.cfg.slug, archived, { skipConfirm: true })
       },
       roster: () => ctx.sessions.list().map((r) => r.name).sort(),

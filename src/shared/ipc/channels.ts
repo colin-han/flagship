@@ -28,6 +28,12 @@ export const IPC = {
   archiveProject: 'flagship:archiveProject',
   unarchiveProject: 'flagship:unarchiveProject',
   restoreAndOpenProject: 'flagship:restoreAndOpenProject',
+  archiveRequestStart: 'flagship:archiveRequestStart',
+  archiveRequestCancel: 'flagship:archiveRequestCancel',
+  archivePlanView: 'flagship:archivePlanView',
+  archiveRequestConfirm: 'flagship:archiveRequestConfirm',
+  listArchiveRequests: 'flagship:listArchiveRequests',
+  takeArchiveConfirm: 'flagship:takeArchiveConfirm',
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',
@@ -230,6 +236,10 @@ export const IPC_PUSH = {
   projectsChanged: 'flagship:push:projectsChanged',
   /** 项目归档 / 恢复的进度（D-69）：阶段 + 当前项 */
   archiveProgress: 'flagship:push:archiveProgress',
+  /** 进行中的归档请求变化（归档前沟通 §11）：总览卡片 / 侧栏显示「归档沟通中 / 待确认」 */
+  archiveRequests: 'flagship:push:archiveRequests',
+  /** 归档清单已定论：弹确认框（overview=true 时只由总览窗口弹） */
+  archiveConfirm: 'flagship:push:archiveConfirm',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
   /** 手机远程（TK-267）状态变化：设置页刷新 */

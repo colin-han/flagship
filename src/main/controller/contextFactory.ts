@@ -54,7 +54,7 @@ import { workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -269,6 +269,8 @@ export class ContextFactory {
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
     // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
     board.onDiscussionClosed = async ({ id, reason, actor, taskIds }) => {
+      // 归档准备讨论被关闭（不是 app 取消时关的）：取消对应的归档请求（§11）
+      await this.h.archiveRequests.onDiscussionClosed(ctx.cfg.slug, id, actor, reason).catch((e: unknown) => console.error('[归档请求] 处理讨论关闭失败：', e instanceof Error ? e.message : String(e)))
       const a = ctx.sessionNames['architect']
       if (!a || actor === a) return
       this.h.wakeSession(ctx, a)
@@ -324,6 +326,8 @@ export class ContextFactory {
     // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
     board.afterSettle = async (d, _actor, reply) => {
       await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
+      // 归档准备讨论定论（§11）：有清单 → 弹确认框；没有 → 提醒 architect 补交
+      await this.h.archiveRequests.onDiscussionSettled(ctx.cfg.slug, d.id)
     }
     ctx.stress = new StressService({
       dir,

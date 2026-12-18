@@ -108,6 +108,8 @@ export interface MiscDeps {
   setArchived: (archived: boolean) => Promise<void>
   /** 归档预检（D-69）：确认弹窗里展示 worktree 数、会打包保存的未提交改动、预计释放空间；缺省不展示 */
   archivePreview?: () => Promise<ArchivePreview>
+  /** 项目有 architect：归档走归档前沟通（§11），先建归档请求与讨论，不直接归档 */
+  archiveViaRequest?: () => boolean
   // 重启
   roster: () => string[]
   restartAll: (opts: { fresh?: boolean; onlyIdle?: boolean }, actor: string) => Promise<string>
@@ -221,7 +223,12 @@ export async function planProjectArchive(deps: MiscDeps, archived: boolean): Pro
   const p = deps.project()
   // D-69：归档会删除全部 worktree（未提交改动打包保存）、打包数据目录；预检失败（如空间不足）直接拒绝提交
   const preview = archived && deps.archivePreview ? archivePreviewSummary(await deps.archivePreview()) : undefined
-  const after = archived ? `已归档（先关闭项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}` : '未归档（解包数据、按原分支重建 worktree；不自动打开）'
+  const viaRequest = archived && deps.archiveViaRequest?.() === true
+  const after = viaRequest
+    ? `发起归档请求（不会立即归档）：app 在本项目建「归档准备」讨论，由 architect 与用户确认打包 / 清理清单，讨论定论后弹确认框，用户确认才归档${preview ? `；预检：${preview}` : ''}`
+    : archived
+      ? `已归档（先关闭项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}`
+      : '未归档（解包数据、按原分支重建 worktree；不自动打开）'
   return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'archived', fieldLabel: '归档', before: st.archived ? '已归档' : '未归档', after, warn: archived }]
 }
 
