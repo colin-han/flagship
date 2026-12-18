@@ -64,4 +64,14 @@ describe('spawnScript（真实进程，TK-120）', () => {
     await until(() => !alive(childPid), 5000)
     expect(alive(childPid)).toBe(false)
   }, REAL_PROCESS_TIMEOUT_MS)
+
+  it('cwd 不存在：onExit 带「cwd 不存在：<路径>」原因（TK-525）', async () => {
+    const script = join(dir, 'watch.sh')
+    await writeFile(script, 'echo hi\n')
+    const missing = join(dir, 'gone-worktree')
+    const proc = spawnScript({ scriptPath: script, cwd: missing, env: process.env })
+    const r = await new Promise<{ code: number | null; signal: string | null; error?: string }>((resolve) => proc.onExit((code, signal, error) => resolve({ code, signal, error })))
+    expect(r.code).toBeNull()
+    expect(r.error).toBe(`cwd 不存在：${missing}`)
+  }, REAL_PROCESS_TIMEOUT_MS)
 })
