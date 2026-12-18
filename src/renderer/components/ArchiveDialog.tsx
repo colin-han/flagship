@@ -10,7 +10,7 @@ type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { 
  * 项目归档 / 恢复弹窗（D-69，TK-372）：
  * - 归档：先调 archivePreview，列出 worktree（会话、分支、大小）、醒目标出会打包保存的未提交改动、预计释放空间与压缩包位置；
  *   预检失败（如目标卷空间不足）时禁用确认并说明原因；确认后按后端推送的进度显示阶段与当前项，完成后显示结果；
- * - 恢复：显示归档时间、释放空间与压缩包路径，确认后同样显示进度与结果（跳过的 worktree 及原因、保留的压缩包路径）。
+ * - 恢复：显示归档时间、释放空间与压缩包路径，确认后同样显示进度与结果（跳过的 worktree 及原因、保留的压缩包路径）；恢复成功后自动打开项目（TK-523）。
  */
 export function ArchiveDialog(): React.JSX.Element | null {
   const dialog = useStore((s) => s.archiveDialog)
@@ -222,7 +222,6 @@ function RestoreView({ slug }: { slug: string }): React.JSX.Element {
               <li key={l}>{l}</li>
             ))}
           </ul>
-          <p className="hint">项目没有自动打开，从项目切换菜单里打开即可。</p>
           <div className="row actions">
             <button type="button" className="btn primary" onClick={finish}>
               完成
@@ -238,7 +237,8 @@ function RestoreView({ slug }: { slug: string }): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      setDone(restoreResultLines(await window.flagship.unarchiveProject(slug)))
+      // 恢复成功后自动打开项目（TK-523）：总览窗口里聚焦 / 新开项目窗口，主窗口（侧栏）里在本窗口切换
+      setDone(restoreResultLines(await window.flagship.restoreAndOpenProject(slug, window.location.hash === '#overview' ? 'reopen' : 'switch')))
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -281,6 +281,9 @@ function RestoreView({ slug }: { slug: string }): React.JSX.Element {
             ) : null}
           </dl>
         ) : null}
+        <p className="hint" data-testid="restore-open-hint">
+          恢复后会打开项目，团队继续执行。
+        </p>
         {info.state === 'ready' && !info.value ? <p className="hint">这是旧式归档（没有压缩包），恢复只会取消归档标记。</p> : null}
         {busy ? (
           <p className="hint" role="status" data-testid="restore-progress">

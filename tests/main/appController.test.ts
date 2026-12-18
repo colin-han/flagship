@@ -1,5 +1,5 @@
 import { existsSync, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2058,6 +2058,56 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect((await controller.getCurrentProject(1))?.archived).toBeUndefined()
     const events = await controller.listEvents(1)
     expect(events.some((e) => e.text.startsWith('项目已从归档恢复'))).toBe(true)
+  })
+
+  it('总览（TK-523）：已归档项目带轻量字段（归档时间、压缩包大小）出现在 archived，不进 projects、不影响其他项目的统计；恢复后回到 projects', async () => {
+    controller.dispose()
+    controller = makeController({ archiveIo: fakeArchiveIo() })
+    await controller.openProject(1, 'alpha')
+    const before = await controller.getOverview()
+    expect(before.archived).toEqual([])
+    await controller.setProjectArchived(1, 'alpha', true)
+    const snap = await controller.getOverview()
+    expect(snap.projects.map((p) => p.slug)).not.toContain('alpha')
+    expect(snap.projects.map((p) => p.slug)).toContain('beta') // 其他项目不受影响
+    expect(snap.archived).toHaveLength(1)
+    const info = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'archive.json'), 'utf8')) as { archivePath: string; archivedAt: string }
+    expect(snap.archived?.[0]).toEqual({ slug: 'alpha', name: expect.any(String), archivedAt: info.archivedAt, archiveBytes: (await stat(info.archivePath)).size })
+    await controller.unarchiveProject('alpha')
+    const after = await controller.getOverview()
+    expect(after.archived).toEqual([])
+    expect(after.projects.map((p) => p.slug)).toContain('alpha')
+  })
+
+  it('旧式归档（没有 archive.json）在总览里只带名称', async () => {
+    await new ProjectStore(paths).update('alpha', (c) => ({ ...c, archived: true }))
+    expect((await controller.getOverview()).archived).toEqual([{ slug: 'alpha', name: expect.any(String) }])
+  })
+
+  it('恢复并打开（TK-523）：恢复成功后打开项目（reopen 新开窗口 / switch 在本窗口切换）；恢复失败不打开、项目保持已归档', async () => {
+    controller.dispose()
+    controller = makeController({ archiveIo: fakeArchiveIo() })
+    await controller.openProject(1, 'alpha')
+    await controller.setProjectArchived(1, 'alpha', true)
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    const r = await controller.restoreAndOpen(1, 'alpha', 'switch')
+    expect(r).toMatchObject({ opened: true })
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+
+    // 总览入口：窗口都关了 → 新开窗口打开
+    await controller.setProjectArchived(1, 'alpha', true)
+    const r2 = await controller.restoreAndOpen(99, 'alpha', 'reopen')
+    expect(r2).toMatchObject({ opened: true })
+    expect(controller.windowsOf('alpha').length).toBe(1)
+
+    // 恢复失败（压缩包丢了）：抛出原因，不打开，仍是已归档
+    await controller.setProjectArchived(1, 'alpha', true)
+    const archivePath = (JSON.parse(await readFile(join(paths.projectDir('alpha'), 'archive.json'), 'utf8')) as { archivePath: string }).archivePath
+    await rm(archivePath)
+    await expect(controller.restoreAndOpen(1, 'alpha', 'switch')).rejects.toThrow('压缩包不存在')
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBe(true)
   })
 
   it('旧式归档（没有 archive.json）：取消归档只清标记', async () => {

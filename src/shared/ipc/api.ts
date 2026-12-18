@@ -65,6 +65,8 @@ export interface FlagshipApi {
   archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
   unarchiveProject(slug: string): Promise<UnarchiveResult>
+  /** 恢复并打开（TK-523）：reopen = 聚焦已有窗口或新开窗口（总览）；switch = 在发起窗口里切换（侧栏） */
+  restoreAndOpenProject(slug: string, openAs: 'reopen' | 'switch'): Promise<UnarchiveResult>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */

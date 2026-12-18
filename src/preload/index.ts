@@ -37,6 +37,7 @@ const api: FlagshipApi = {
   archiveInfo: (slug) => ipcRenderer.invoke(IPC.archiveInfo, slug),
   archiveProject: (slug) => ipcRenderer.invoke(IPC.archiveProject, slug),
   unarchiveProject: (slug) => ipcRenderer.invoke(IPC.unarchiveProject, slug),
+  restoreAndOpenProject: (slug, openAs) => ipcRenderer.invoke(IPC.restoreAndOpenProject, slug, openAs),
   deleteProject: (slug, confirmName, opts) => ipcRenderer.invoke(IPC.deleteProject, slug, confirmName, opts),
   getSessions: () => ipcRenderer.invoke(IPC.getSessions),
   sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),

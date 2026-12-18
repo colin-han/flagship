@@ -73,3 +73,37 @@ test('总览窗口：卡片上点「归档」→ 确认弹窗 → 归档，workt
   const projects = await overview.evaluate(() => window.flagship.listProjects())
   expect(projects.find((p) => p.slug === 'sigma')?.archived).toBe(true)
 })
+
+test('总览「已归档」分组：显示刚归档的项目 → 点「恢复」并确认 → 项目自动打开，回到运行中卡片，worktree 目录重新出现（TK-523）', async () => {
+  const archivedPaths = (await app.window.evaluate(() => window.flagship.archiveInfo('sigma')))?.worktreeCount ?? 0
+  expect(archivedPaths).toBeGreaterThan(0)
+  await expect(overview.locator('[data-testid="overview-archived"]')).toContainText('已归档')
+  // 默认折叠：展开后才看到该行
+  await expect(overview.locator('[data-testid="overview-archived-sigma"]')).toHaveCount(0)
+  await overview.locator('[data-testid="overview-archived-toggle"]').click()
+  const row = overview.locator('[data-testid="overview-archived-sigma"]')
+  await expect(row).toContainText('Sigma')
+  await expect(row).toContainText('归档于')
+  await expect(row).toContainText('压缩包')
+  await overview.screenshot({ path: screenshotPath('182-overview-archived-group') })
+
+  await row.locator('[data-testid="overview-archived-restore-sigma"]').click()
+  const dialog = overview.locator('[data-testid="restore-dialog"]')
+  await expect(dialog).toBeVisible()
+  await expect(overview.locator('[data-testid="restore-open-hint"]')).toContainText('恢复后会打开项目')
+  await expect(overview.locator('[data-testid="overview-archived-restore-sigma"]')).toBeDisabled() // 弹窗期间不能重复点
+  // 恢复完成后会打开项目窗口（总览是过渡窗口，可能随之自动关闭），所以点确认后改看主进程状态
+  await overview.locator('[data-testid="restore-confirm"]').click()
+  await expect
+    .poll(async () => (await app.window.evaluate(() => window.flagship.listProjects())).find((p) => p.slug === 'sigma')?.archived, { timeout: 90_000 })
+    .toBeFalsy()
+  await expect
+    .poll(() => app.electronApp.windows().some((w) => !w.url().endsWith('#overview') && w !== app.window), { timeout: 60_000 })
+    .toBe(true)
+  const opened = app.electronApp.windows().find((w) => !w.url().endsWith('#overview') && w !== app.window)
+  if (!opened) throw new Error('恢复后没有打开项目窗口')
+  await expect(opened.locator('[data-testid="project-switch"]')).toContainText('Sigma', { timeout: 60_000 })
+  const preview = await app.window.evaluate(() => window.flagship.archivePreview('sigma'))
+  expect(preview.worktrees.some((w) => w.exists)).toBe(true) // worktree 目录重新出现
+  await opened.screenshot({ path: screenshotPath('183-overview-restore-opened') })
+})
