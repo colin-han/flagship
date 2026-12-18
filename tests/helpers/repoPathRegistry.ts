@@ -11,7 +11,7 @@
  * - 不是（只是 git 对象、路径字符串、讨论的绑定路径、发布或项目创建的例外）→ 在这里登记或更新个数，并在理由里写清楚它做什么。
  * 改动讨论绑定字段等同名代码时个数也会变：核对后更新数字即可。
  */
-export type RepoPathCategory = 'integration' | 'git-objects' | 'exception-release' | 'exception-create' | 'binding' | 'label' | 'deferred' | 'mixed'
+export type RepoPathCategory = 'integration' | 'git-objects' | 'exception-release' | 'exception-create' | 'exception-archive' | 'binding' | 'label' | 'deferred' | 'mixed'
 
 export interface RepoPathEntry {
   /** 文件里名为 repoPath 的标识符个数 */
@@ -26,6 +26,7 @@ export const REPO_PATH_CATEGORIES: Record<RepoPathCategory, string> = {
   'git-objects': '只走 git 对象或仓库级管理（rev-parse / log / refs / worktree 登记），不读不写仓库目录的工作区',
   'exception-release': '例外：发布',
   'exception-create': '例外：项目创建 / 预检 / 建项目助手（项目还不存在、集成目录还没建，只能在用户指定的仓库目录操作）',
+  'exception-archive': '例外：归档前沟通的清单（docs/requirements/project-archive.md §11）——只对 architect 提交、用户在确认框里按真实路径逐项确认的路径打包 / 清理 / 放回；仓库目录只是白名单区域之一',
   binding: '讨论的绑定路径字段（相对路径字符串），与目录无关',
   label: '只作路径字符串、缓存键或提示文字，不读仓库目录的文件',
   deferred: '已知问题，另案处理',
@@ -48,18 +49,20 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/IconPicker.tsx': { count: 12, category: 'integration', reason: '仓库目录只是表单字段：连同 slug 交给主进程（previewIconFile / listIconCandidates / pickIconFile），已有项目由主进程去集成目录里找' },
 
   // ---------- 只走 git 对象 / 仓库级管理 ----------
-  'src/main/git/gitService.ts': { count: 22, category: 'git-objects', reason: 'assertRepoAndBranch / createBranch / ensureWorktree / resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写工作区文件' },
+  'src/main/git/gitService.ts': { count: 28, category: 'git-objects', reason: 'assertRepoAndBranch / baseBranchOptions / createBranch / ensureWorktree / resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写工作区文件' },
+  'src/main/monitor/ensureCwd.ts': { count: 1, category: 'git-objects', reason: 'Monitor 脚本的工作目录被删后重建 worktree（TK-525）：仓库目录只作 ensureWorktree 的仓库参数；目录本身由 resolveSessionCwd 给出（集成类会话 = 集成目录）' },
   'src/main/git/gitStatus.ts': { count: 3, category: 'git-objects', reason: 'branchVsRemote / diffOf：rev-parse、rev-list、log；另读公共 git 目录下 FETCH_HEAD 的修改时间' },
   'src/main/git/taskChanges.ts': { count: 6, category: 'git-objects', reason: '任务改动摘要：diff --numstat、rev-list、rev-parse' },
   'src/main/git/worktreeSetup.ts': { count: 3, category: 'git-objects', reason: 'ensureWorktree 的仓库参数与传给会话的环境变量字符串；钩子在各自 worktree 里执行' },
-  'src/main/git/projectArchive.ts': { count: 26, category: 'git-objects', reason: '归档 / 恢复：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录' },
+  'src/main/git/projectArchive.ts': { count: 26, category: 'git-objects', reason: '归档 / 恢复：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录；未提交改动的保存与放回只在各 worktree（含集成目录）里进行' },
+  'src/main/git/archivePlan.ts': { count: 2, category: 'exception-archive', reason: '归档清单的白名单校验（§11）：仓库目录是白名单区域之一与相对路径的基准；只对清单里的路径做存在性检查（lstat / realpath）与 check-ignore / ls-files，打包、清理、放回都只针对用户在确认框里确认过的真实路径' },
   'src/main/git/projectCleanup.ts': { count: 14, category: 'git-objects', reason: '删除项目：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
   'src/main/git/reviewLanding.ts': { count: 0, category: 'git-objects', reason: '快进主工作分支：自己找主工作分支所在的 worktree' },
   'src/main/controller/releaseGit.ts': { count: 11, category: 'git-objects', reason: '比较分支、fetch、列分支、Git 快照、任务改动摘要：只走 git 对象；fetch 只更新远端跟踪引用' },
   'src/main/controller/contextFactory.ts': { count: 7, category: 'git-objects', reason: 'landReviewedCommit / cleanupReviewBranches / StressService 的 --git-common-dir 与 refs/heads、mergeDefer 取公共 git 目录；另有一处只是 setupEnv 的环境变量字符串' },
   'src/main/controller/restoreDiagnostics.ts': { count: 5, category: 'git-objects', reason: '恢复现场诊断：只读 <仓库目录>/.git 下的锁文件（git 目录元数据）' },
   'src/main/controller/patrol.ts': { count: 1, category: 'git-objects', reason: '集成目录还没创建时只剩根仓库的 git 对象检查（log / rev-parse / merge-base / cat-file）；嵌套子仓库到集成目录里找' },
-  'src/main/session/sessionManager.ts': { count: 2, category: 'deferred', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；ensureTrusted(project.repoPath) 是 cwd = repo 的会话自己的工作目录——默认会话配置里 triage / task-manager 用 repo，另案处理（本机看板 TK-49）' },
+  'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是集成目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
 
   // ---------- 例外：发布 ----------
   'src/main/update/release.ts': { count: 14, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象' },
@@ -79,7 +82,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/mcp/setupTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/mcp/agentTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/agentControl/miscTools.ts': { count: 5, category: 'exception-create', reason: '建项目助手的工具入参与它展示的仓库路径' },
-  'src/main/controller/projectLifecycle.ts': { count: 25, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；另有 collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）' },
+  'src/main/controller/projectLifecycle.ts': { count: 29, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）；archivePlanScope 里 4 处是路径字符串（白名单范围与 Claude Code 会话记录目录的键），见 archivePlan.ts' },
   'src/main/appController.ts': { count: 9, category: 'mixed', reason: '例外（建项目助手的依赖接线：checkRepo / checkTrust / readRepoSettings / onStarted）；commitOf 只走 git 对象' },
   'src/renderer/components/NewProject.tsx': { count: 3, category: 'exception-create', reason: '新建项目表单' },
   'src/renderer/components/NewProjectForm.tsx': { count: 12, category: 'exception-create', reason: '新建项目表单：仓库路径字段、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },

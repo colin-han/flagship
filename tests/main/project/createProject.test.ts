@@ -10,6 +10,7 @@ import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/m
 import { promptFilePath } from '../../../src/main/project/prompts'
 import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
 import { applyFixes, type PreflightDeps } from '../../../src/main/project/preflight'
+import type { PreflightFixId } from '../../../src/shared/projectPreflight'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
@@ -224,6 +225,58 @@ describe('createProject', () => {
     expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
     expect(await git(repo, 'status', '--porcelain')).toBe('')
     expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
+  })
+
+  describe('TK-519 与 TK-50 叠加：主工作分支还不存在、仓库目录检出的是别的分支', () => {
+    const preflightDeps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true }) }
+    const files: PreflightFixId[] = ['gitignore', 'claudeMd']
+    /** architect 用集成目录的配置（主工作分支 feature/y） */
+    const cfgOf = (): ProjectConfig => ({ ...project('feature/y'), sessions: project('feature/y').sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) })
+    const req = (): { repoPath: string; mainBranch: string; worktreeRoot: string } => ({ repoPath: repo, mainBranch: 'feature/y', worktreeRoot: path.join(tmp, 'wts') })
+    /** 集成目录：检出主工作分支 feature/y，里面有补全提交（相对基线 trunk 多一个提交），工作区干净；仓库目录（main）没有被动过 */
+    const landed = async (head: string): Promise<void> => {
+      const integration = path.join(tmp, 'wts', 'integration')
+      expect(await git(integration, 'branch', '--show-current')).toBe('feature/y')
+      expect(await git(integration, 'rev-list', '--count', 'trunk..feature/y')).toBe('1')
+      expect(await git(integration, 'show', '--name-only', '--format=', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
+      expect(await git(integration, 'status', '--porcelain')).toBe('')
+      expect(await exists(path.join(integration, 'CLAUDE.md'))).toBe(true)
+      expect(await git(repo, 'branch', '--show-current')).toBe('main')
+      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await git(repo, 'status', '--porcelain')).toBe('')
+      expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
+    }
+
+    it('先预检补全、再创建项目：主工作分支按用户选的基线创建，补全落在集成目录；创建时复用这个集成目录', async () => {
+      const head = await git(repo, 'rev-parse', 'HEAD')
+      await git(repo, 'branch', 'trunk')
+      // 预检面板把用户选的基线传给补全：主工作分支 feature/y 作为前提从 trunk 创建
+      const done = await applyFixes(req(), files, { name: 'Demo', base: 'trunk' }, preflightDeps)
+      expect(done[0]).toBe('已从 trunk 创建分支 feature/y')
+      await landed(head)
+      // 用户确认「从 trunk 创建」后点创建：分支已存在，不再报 BRANCH_MISSING
+      await createProject(cfgOf(), deps(), { createMainBranchFrom: 'trunk' })
+      expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
+      await landed(head)
+    })
+
+    it('先创建项目、再预检补全：创建时给出基线候选，主工作分支按所选基线建出、集成目录随之创建，之后的补全落在它上面', async () => {
+      const head = await git(repo, 'rev-parse', 'HEAD')
+      await git(repo, 'branch', 'trunk')
+      // 主工作分支不存在：界面据此让用户选「从哪个分支创建」
+      await expect(createProject(cfgOf(), deps())).rejects.toMatchObject({ code: 'BRANCH_MISSING', branch: 'feature/y', bases: { branches: expect.arrayContaining(['main', 'develop', 'trunk']), suggested: 'develop' } })
+      expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+      await createProject(cfgOf(), deps(), { createMainBranchFrom: 'trunk' })
+      // 创建流程结束时：集成目录已从 feature/y 建出（还没有 CLAUDE.md），仓库目录没有留下改动
+      const integration = path.join(tmp, 'wts', 'integration')
+      expect(await git(integration, 'branch', '--show-current')).toBe('feature/y')
+      expect(await exists(path.join(integration, 'CLAUDE.md'))).toBe(false)
+      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await git(repo, 'status', '--porcelain')).toBe('')
+      // 之后在预检里补全：提交落在集成目录的主工作分支上
+      await applyFixes(req(), files, { name: 'Demo' }, preflightDeps)
+      await landed(head)
+    })
   })
 
   it('dev mode uses <slug>-dev/<role> worktree branches so dev and prod never share them', async () => {
