@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { gitSync } from './helpers/git'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -31,16 +31,9 @@ test.afterAll(async () => {
 test('文件页：主工作分支检出在别的 worktree 时只看集成目录；集成目录尚未创建时有明确提示', async () => {
   const { window } = app
   const repoPath = app.env.repoPath
-  const git = (args: string[], cwd = repoPath): void => {
-    try {
-      execFileSync('git', args, { cwd, stdio: ['ignore', 'ignore', 'pipe'] })
-    } catch (e) {
-      const err = e as { stderr?: string; message: string }
-      throw new Error(`git ${args.join(' ')} 失败：${err.stderr ?? err.message}`, { cause: e })
-    }
-  }
+  const git = async (args: string[], cwd = repoPath): Promise<string> => gitSync(cwd, args)
   // 主工作分支 feature/x：先只有一个分支（没有检出），项目建好后集成目录还不存在
-  git(['branch', 'feature/x'])
+  await git(['branch', 'feature/x'])
   await createProjectViaUi(window, { name: 'split', repoPath, mainBranch: 'feature/x' })
   await expect(window.getByTestId('project-switch')).toContainText('split', { timeout: 30_000 })
   const worktreeRoot: string = await window.evaluate(() => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot('split'))
@@ -53,14 +46,14 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   await expect(window.getByTestId('file-tree-location-branch')).toHaveText('主工作分支 feature/x')
 
   // 制造「集成目录尚未创建」：移除集成目录 worktree，文件树不报路径错误，直接说明原因；顶部的小字也标出「尚未创建」
-  git(['worktree', 'remove', '--force', integration])
+  await git(['worktree', 'remove', '--force', integration])
   await window.getByTestId('file-tree-refresh').click()
   await expect(window.getByTestId('file-tree-error')).toContainText('集成目录尚未创建', { timeout: 30_000 })
   await expect(window.getByTestId('file-tree-location-branch')).toContainText('主工作分支 feature/x · 集成目录尚未创建')
   await window.screenshot({ path: screenshotPath('file-tree-split-missing') })
 
   // 重新检出主工作分支：feature/x 上有 v6/a.md，README.md 的内容与 main 上不同；main 上另有 only-main.txt
-  git(['worktree', 'add', '-q', integration, 'feature/x'])
+  await git(['worktree', 'add', '-q', integration, 'feature/x'])
   mkdirSync(join(integration, 'v6'), { recursive: true })
   writeFileSync(join(integration, 'v6', 'a.md'), '# v6\n\n只在主工作分支上\n')
   writeFileSync(join(integration, 'README.md'), '# e2e 测试仓库\n\n主工作分支 feature/x 上的版本\n')
@@ -92,13 +85,11 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
 test('不同目录布局：项目设置「保存到仓库」提交在主工作分支；图标只在集成目录里找（本机看板 TK-48）', async () => {
   const { window } = app
   const repoPath = app.env.repoPath
-  const git = (args: string[], cwd = repoPath): string => {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  }
+  const git = async (args: string[], cwd = repoPath): Promise<string> => gitSync(cwd, args)
   const worktreeRoot: string = await window.evaluate(() => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot('split'))
   const integration = join(worktreeRoot, 'integration')
-  const mainHead = git(['rev-parse', 'HEAD']).trim()
-  const mainStatus = git(['status', '--porcelain'])
+  const mainHead = await git(['rev-parse', 'HEAD'])
+  const mainStatus = await git(['status', '--porcelain'])
   // 图标：logo 只在主工作分支的 worktree（集成目录）里有；仓库目录（main）里另有一个只在 main 上的 logo
   mkdirSync(join(integration, 'resources'), { recursive: true })
   writeFileSync(join(integration, 'resources', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#4a6"/></svg>\n')
@@ -112,12 +103,12 @@ test('不同目录布局：项目设置「保存到仓库」提交在主工作�
   await form.getByTestId('project-nav-repo').click()
   await form.getByTestId('repo-settings-save').click()
   await expect(form.getByTestId('repo-settings-save-result')).toContainText('已保存到仓库，提交', { timeout: 30_000 })
-  expect(git(['branch', '--show-current'], integration).trim()).toBe('feature/x')
-  expect(git(['log', '-1', '--format=%s'], integration).trim()).toBe('chore(flagship): 更新项目设置（feature/x）')
+  expect(await git(['branch', '--show-current'], integration)).toBe('feature/x')
+  expect(await git(['log', '-1', '--format=%s'], integration)).toBe('chore(flagship): 更新项目设置（feature/x）')
   expect(existsSync(join(integration, '.flagship', 'settings-feature_x.json'))).toBe(true)
-  expect(git(['rev-parse', 'HEAD']).trim()).toBe(mainHead)
+  expect(await git(['rev-parse', 'HEAD'])).toBe(mainHead)
   // 仓库目录的工作区只多了本用例自己放进去的那个 logo，别无变化
-  expect(git(['status', '--porcelain']).trim().split('\n').sort()).toEqual([...mainStatus.trim().split('\n').filter((l) => l !== ''), '?? only-main-logo.svg'].sort())
+  expect((await git(['status', '--porcelain'])).split('\n').sort()).toEqual([...mainStatus.split('\n').filter((l) => l !== ''), '?? only-main-logo.svg'].sort())
   expect(existsSync(join(repoPath, '.flagship'))).toBe(false)
 
   // 图标「仓库文件」页签：常见图标候选来自集成目录——有 resources/logo.svg，没有只在 main 上的那个；点它能在集成目录里读到并预览

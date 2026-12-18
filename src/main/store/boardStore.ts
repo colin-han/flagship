@@ -568,14 +568,19 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   async listDiscussions(status?: DiscussionStatus): Promise<Discussion[]> {
     const files = await this.listFiles(this.discussionsDir, 'D')
-    const all = await Promise.all(
-      files.map(async (f) => {
-        const { meta, body } = parseDoc<DiscussionMeta>(
-          await readFile(join(this.discussionsDir, f), 'utf8')
-        )
-        return withPending({ ...meta, body } as Discussion)
-      })
-    )
+    const all = (
+      await Promise.all(
+        files.map(async (f) => {
+          try {
+            const { meta, body } = parseDoc<DiscussionMeta>(await readFile(join(this.discussionsDir, f), 'utf8'))
+            if (typeof meta.id !== 'string' || meta.id === '' || typeof meta.title !== 'string') return undefined // 半截文件：跳过（TK-54）
+            return withPending({ ...meta, body } as Discussion)
+          } catch {
+            return undefined
+          }
+        })
+      )
+    ).filter((d) => d !== undefined)
     return all
       .filter((d) => status === undefined || d.status === status)
       .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
@@ -1378,12 +1383,20 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   async listTasks(status?: TaskStatus): Promise<Task[]> {
     const files = await this.listFiles(this.tasksDir, 'TK')
-    const all = await Promise.all(
-      files.map(async (f) => {
-        const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta>(await readFile(join(this.tasksDir, f), 'utf8'))
-        return toTask(meta, body)
-      })
-    )
+    const all = (
+      await Promise.all(
+        files.map(async (f) => {
+          try {
+            const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta>(await readFile(join(this.tasksDir, f), 'utf8'))
+            // 半截文件（外部写入恰好被读到 truncate 后的中间态）：缺关键字段就跳过，绝不按默认状态建任务——否则会被派单引擎立刻派掉（TK-54）
+            if (typeof meta.id !== 'string' || meta.id === '' || typeof meta.title !== 'string') return undefined
+            return toTask(meta, body)
+          } catch {
+            return undefined // YAML 损坏同理：这次列表先不显示，等写入方写完整后自然出现
+          }
+        })
+      )
+    ).filter((t) => t !== undefined)
     return all
       .filter((t) => status === undefined || t.status === status)
       .sort((a, b) => Number(a.id.slice(3)) - Number(b.id.slice(3)))
