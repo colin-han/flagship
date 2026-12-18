@@ -6,6 +6,8 @@ import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LA
 import { isProjectHibernated } from '@shared/hibernate'
 import { isHotRenderer, versionLabel } from '@shared/version'
 import { useStore } from '../store'
+import { SidebarArchiveBanner } from './ArchiveRequestBadge'
+import { useActiveArchiveRequest } from '../archiveRequests'
 import { sessionConfigOf } from '../workerForm'
 import { effectiveProviderOf, modelDefaultsOf, type ProviderContext } from '../sessionProvider'
 import { useNetworkState } from '../useNetworkState'
@@ -771,6 +773,7 @@ export function Sidebar(): React.JSX.Element {
   const openRestartDialog = useStore((s) => s.openRestartDialog)
   const closeProject = useStore((s) => s.closeProject)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
+  const archiveRequest = useActiveArchiveRequest(currentSlug ?? undefined)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
   const [showArchived, setShowArchived] = useState(loadShowArchived)
   const archivedCount = projects.filter(isArchived).length
@@ -913,6 +916,7 @@ export function Sidebar(): React.JSX.Element {
         />
       ) : null}
       <RestartProgressBar />
+      <SidebarArchiveBanner slug={currentSlug} />
       {projectMenu ? (
         <PopMenu
           anchor={projectMenu}
@@ -923,7 +927,7 @@ export function Sidebar(): React.JSX.Element {
               ? [
                   { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
                   { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
-                  { label: '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
+                  { label: archiveRequest ? '继续归档…' : '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]
               : [])

@@ -2,7 +2,9 @@ import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../s
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
 import type { DiscussionReads } from '@flagship/board-core'
-import { buildOverviewProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
+import { buildOverviewProject, type OverviewArchivedProject, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
+import { promises as fs } from 'node:fs'
+import { readArchiveInfo } from '../git/projectArchive'
 import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import { validateSlug } from '../store/projectStore'
@@ -58,10 +60,14 @@ export class OverviewService {
 
   async snapshot(): Promise<OverviewSnapshot> {
     const projects: OverviewProject[] = []
+    const archived: OverviewArchivedProject[] = []
     const waits = this.h.taskCycle.allWaits()
     const background = new Set(this.h.backgroundProjects())
     for (const cfg of await this.h.store.list()) {
-      if (cfg.archived) continue
+      if (cfg.archived) {
+        archived.push(await this.archivedEntry(cfg.slug, cfg.name))
+        continue
+      }
       const ctx = this.h.contexts.get(cfg.slug)
       let discussions: Discussion[] = []
       let phases: Phase[] = []
@@ -112,7 +118,24 @@ export class OverviewService {
       )
     }
     void this.h.quota.usage.refresh() // 节流读取；读到新数字后 onChange 会再推送 overviewChanged
-    return { projects, quota: this.h.quota.usage.get() }
+    archived.sort((a, b) => a.name.localeCompare(b.name))
+    return { projects, archived, quota: this.h.quota.usage.get() }
+  }
+
+  /** 已归档项目的轻量信息（TK-523）：归档时间与压缩包大小取自 archive.json；读不到（旧式归档、压缩包被移走）就缺省。 */
+  private async archivedEntry(slug: string, name: string): Promise<OverviewArchivedProject> {
+    const entry: OverviewArchivedProject = { slug, name }
+    try {
+      const info = await readArchiveInfo(this.h.deps.paths.projectDir(slug))
+      if (info) {
+        entry.archivedAt = info.archivedAt
+        entry.archiveBytes = (await fs.stat(info.archivePath).catch(() => undefined))?.size
+        if (entry.archiveBytes === undefined) delete entry.archiveBytes
+      }
+    } catch (e) {
+      console.error(`[总览] 读取已归档项目 ${slug} 的归档记录失败：`, errMsg(e))
+    }
+    return entry
   }
 
   /**

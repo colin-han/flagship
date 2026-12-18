@@ -8,6 +8,7 @@ import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, Discussio
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
+import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
 import type { FilePreview, RepoTreeResult } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
@@ -65,6 +66,20 @@ export interface FlagshipApi {
   archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
   unarchiveProject(slug: string): Promise<UnarchiveResult>
+  /** 恢复并打开（TK-523）：reopen = 聚焦已有窗口或新开窗口（总览）；switch = 在发起窗口里切换（侧栏） */
+  restoreAndOpenProject(slug: string, openAs: 'reopen' | 'switch'): Promise<UnarchiveResult>
+  /** 点「归档」（归档前沟通 §11）：没有 architect → direct（走原来的预检 + 确认）；否则新建或返回进行中的归档请求 */
+  archiveRequestStart(slug: string): Promise<ArchiveStartResult>
+  /** 取消归档请求：讨论关闭并写明原因 */
+  archiveRequestCancel(id: string): Promise<void>
+  /** 确认框数据：预检 + 清单各项大小 + 预计压缩包大小与释放空间 */
+  archivePlanView(id: string): Promise<ArchivePlanView>
+  /** 确认按清单归档 */
+  archiveRequestConfirm(id: string): Promise<ArchiveResult | { cancelled: true }>
+  /** 进行中的归档请求 */
+  listArchiveRequests(): Promise<ArchiveRequest[]>
+  /** 总览窗口取走待弹的确认框（发起窗口已关闭时）；没有为 null */
+  takeArchiveConfirm(): Promise<ArchiveConfirmPush | null>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
@@ -488,6 +503,10 @@ export interface FlagshipApi {
   onProjectsChanged(cb: () => void): Unsubscribe
   /** 归档 / 恢复进度（D-69） */
   onArchiveProgress(cb: (p: ArchiveProgress) => void): Unsubscribe
+  /** 进行中的归档请求变化（§11） */
+  onArchiveRequests(cb: (list: ArchiveRequest[]) => void): Unsubscribe
+  /** 归档清单已定论，弹确认框（§11） */
+  onArchiveConfirm(cb: (p: ArchiveConfirmPush) => void): Unsubscribe
   /** 跨项目总览有变化（TK-211） */
   onOverviewChanged(cb: () => void): Unsubscribe
 }

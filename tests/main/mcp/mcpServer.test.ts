@@ -56,6 +56,7 @@ let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
+let archivePlans: Array<[string, unknown, unknown]> = []
 let stressCalls: unknown[][]
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
@@ -123,6 +124,7 @@ beforeEach(async () => {
   triageNotices = []
   profileSets = []
   deferred = []
+  archivePlans = []
   stressCalls = []
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
@@ -146,6 +148,10 @@ beforeEach(async () => {
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
         deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        submitArchivePlan: async (id, include, cleanup) => {
+          archivePlans.push([id, include, cleanup])
+          return `已保存归档请求 ${id} 的清单`
+        },
         landMerge: async (taskId, landing) => {
           landCalls.push([taskId, landing])
           return landNext
@@ -756,6 +762,18 @@ describe('mcp server', () => {
     expect(ok.isError).toBeFalsy()
     expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+  })
+
+  it('archive_plan_set（归档前沟通）：仅 architect；参数原样交给 submitArchivePlan', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'archive_plan_set', { requestId: 'AR-1', include: [], cleanup: [] })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect')
+    const a = await connect('p-architect')
+    const ok = await call(a, 'archive_plan_set', { requestId: ' AR-1 ', include: [{ path: '/repo/logs', reason: '运行日志' }], cleanup: [{ path: '/repo/.cache', reason: '缓存' }] })
+    expect(ok.isError).toBeFalsy()
+    expect(ok.content[0].text).toContain('AR-1')
+    expect(archivePlans).toEqual([['AR-1', [{ path: '/repo/logs', reason: '运行日志' }], [{ path: '/repo/.cache', reason: '缓存' }]]])
   })
 
   it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {

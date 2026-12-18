@@ -71,10 +71,29 @@ export interface ArchiveManifestWorktree {
   savedChanges?: ArchiveSavedChanges
 }
 
+/** 归档前沟通（§11）里额外打包的一项：原绝对路径 → 压缩包内 `extra/` 下的相对路径。 */
+export interface ArchiveExtra {
+  /** 原绝对路径（恢复时放回这里） */
+  path: string
+  /** 压缩包内的相对路径（`extra/<序号>-<名字>`） */
+  archived: string
+  kind: 'file' | 'dir'
+  reason: string
+}
+
+/** 压缩包里额外打包项所在的顶层目录；恢复时不当作项目数据放回。 */
+export const EXTRA_ROOT = 'extra'
+
+/** 额外打包项在压缩包里的相对路径：`extra/<序号>-<名字>`（名字里的非法字符换成 -）。 */
+export function extraArchivedPath(index: number, original: string): string {
+  const base = original.split(/[\\/]/).filter((s) => s !== '').pop() ?? 'item'
+  return `${EXTRA_ROOT}/${index}-${base.replace(/[^A-Za-z0-9._-]/g, '-')}`
+}
+
 /** 压缩包内的清单（manifest.json）。 */
 export interface ArchiveManifest {
-  /** 1：未提交改动直接丢弃；2（TK-521）：未提交改动随包保存（worktrees[].savedChanges） */
-  version: 1 | 2
+  /** 1：未提交改动直接丢弃；2（TK-521）：未提交改动随包保存（worktrees[].savedChanges）；3（§11）：多了 extras / cleaned */
+  version: 1 | 2 | 3
   slug: string
   archivedAt: string
   appVersion: string
@@ -83,6 +102,10 @@ export interface ArchiveManifest {
   worktrees: ArchiveManifestWorktree[]
   /** 打包的文件数（不含 manifest.json 自身） */
   files: number
+  /** 额外打包的路径（version 3 起；旧版缺省） */
+  extras?: ArchiveExtra[]
+  /** 归档时要清理（删除）的路径（version 3 起，只作记录，恢复时不重建） */
+  cleanup?: Array<{ path: string; reason: string }>
 }
 
 /** 归档后项目数据目录里的 archive.json（界面展示用，不必解包）。 */
@@ -96,8 +119,12 @@ export interface ArchiveInfo {
   discarded: Array<{ label: string; files: number }>
   /** 随包保存的未提交改动（TK-521 起）：worktree 标签 → 文件数 */
   saved?: Array<{ label: string; files: number }>
-  /** 删除失败的 worktree（数据都已在压缩包里，恢复时复用已存在的目录） */
+  /** 删除失败的 worktree / 清理项（数据都已在压缩包里，恢复时复用已存在的目录） */
   failed: Array<{ path: string; reason: string }>
+  /** 额外打包的路径数（归档前沟通，§11） */
+  extras?: number
+  /** 已清理（删除）的路径 */
+  cleaned?: string[]
 }
 
 export interface ArchiveResult {
@@ -108,6 +135,19 @@ export interface ArchiveResult {
   failed: Array<{ path: string; reason: string }>
   /** 关闭项目时未能停止的会话 */
   unstopped: string[]
+  /** 额外打包的路径数（§11） */
+  extras?: number
+  /** 已清理的路径（§11） */
+  cleaned?: string[]
+}
+
+/** 恢复时一个额外打包项的结果：restored = 已放回（已存在的文件不覆盖）；failed = 没能放回。 */
+export interface UnarchiveExtraResult {
+  path: string
+  status: 'restored' | 'failed'
+  /** 因已存在而没有覆盖的文件数 */
+  skippedExisting?: number
+  reason?: string
 }
 
 /** 恢复时一个 worktree 的结果。 */
@@ -130,10 +170,15 @@ export interface UnarchiveResult {
   /** 改名后的压缩包（*.restored.tar.gz） */
   restoredArchivePath: string
   worktrees: UnarchiveWorktreeResult[]
+  /** 额外打包项的恢复结果（§11；没有额外项时缺省） */
+  extras?: UnarchiveExtraResult[]
+  /** 恢复后是否已打开项目（TK-523，经「恢复并打开」入口才有）；打开失败时为 false 并带 openError */
+  opened?: boolean
+  openError?: string
 }
 
 /** 进度推送：阶段 + 当前项。 */
-export type ArchivePhase = 'closing' | 'scanning' | 'saving-changes' | 'packing' | 'verifying' | 'removing-worktrees' | 'cleaning' | 'extracting' | 'restoring-data' | 'restoring-worktrees' | 'setup' | 'done'
+export type ArchivePhase = 'closing' | 'scanning' | 'saving-changes' | 'collecting-extras' | 'packing' | 'verifying' | 'cleaning-extra' | 'removing-worktrees' | 'cleaning' | 'extracting' | 'restoring-data' | 'restoring-worktrees' | 'setup' | 'restoring-extras' | 'done'
 
 export interface ArchiveProgress {
   slug: string
@@ -146,14 +191,17 @@ export const ARCHIVE_PHASE_LABEL: Record<ArchivePhase, string> = {
   closing: '关闭项目',
   scanning: '检查 worktree',
   'saving-changes': '保存未提交改动',
+  'collecting-extras': '收集额外打包项',
   packing: '打包数据目录',
   verifying: '校验压缩包',
+  'cleaning-extra': '清理指定路径',
   'removing-worktrees': '删除 worktree',
   cleaning: '清理数据目录',
   extracting: '解包',
   'restoring-data': '还原数据',
   'restoring-worktrees': '重建 worktree',
   setup: '初始化 worktree',
+  'restoring-extras': '放回额外打包项',
   done: '完成'
 }
 

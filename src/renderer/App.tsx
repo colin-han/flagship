@@ -20,6 +20,7 @@ import { AgentConfirmDialog } from './components/AgentConfirmDialog'
 import { DeleteProjectDialog } from './components/DeleteProjectDialog'
 import { QuarantineDialog } from './components/QuarantineDialog'
 import { ArchiveDialog } from './components/ArchiveDialog'
+import { useArchiveRequests } from './archiveRequests'
 import { LoginPrompt } from './components/LoginPrompt'
 import { StrayDialog } from './components/StrayDialog'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
@@ -109,6 +110,9 @@ export function App(): React.JSX.Element {
   useEffect(() => init(), [init])
   const initResources = useResources((s) => s.init)
   useEffect(() => initResources(), [initResources])
+  // 归档前沟通（§11）：进行中的归档请求与「确认框可以弹出」推送
+  const initArchiveRequests = useArchiveRequests((s) => s.init)
+  useEffect(() => initArchiveRequests(), [initArchiveRequests])
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)

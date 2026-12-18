@@ -107,8 +107,20 @@ export interface OverviewProject {
   jobs?: OverviewJobs
 }
 
+/** 已归档的项目（TK-523）：只带轻量字段，不参与运行中 / 已关闭的统计。 */
+export interface OverviewArchivedProject {
+  slug: string
+  name: string
+  /** 归档时间（ISO，来自 archive.json；旧式归档没有） */
+  archivedAt?: string
+  /** 压缩包大小（字节；压缩包不存在 / 旧式归档没有） */
+  archiveBytes?: number
+}
+
 export interface OverviewSnapshot {
   projects: OverviewProject[]
+  /** 已归档的项目（按名称排序）；缺省视为没有 */
+  archived?: OverviewArchivedProject[]
   /** Claude 5 小时 / 周额度（TK-266）；取不到数字时带说明（额度未接入 / 已触顶 / 失败原因） */
   quota: QuotaUsage
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
+import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewArchivedProject, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@flagship/board-core'
 import type { MonitorView } from '@shared/monitor'
 import { QUOTA_HOW_TO, quotaFallbackText, quotaWindowText, type QuotaUsage, type QuotaWindow } from '@shared/quotaUsage'
@@ -10,9 +10,12 @@ import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
 import { ArchiveDialog } from '../components/ArchiveDialog'
+import { ArchiveButton } from '../components/ArchiveRequestBadge'
+import { useArchiveRequests } from '../archiveRequests'
 import { useStore } from '../store'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
+import { archivedRowMeta } from '../archiveLogic'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
 
 const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '已关闭' }
@@ -20,6 +23,23 @@ const STATE_LABEL: Record<OverviewProject['state'], string> = { running: '运行
 const PENDING_SHOWN = 5
 
 const since = (iso: string, now: number): string => formatWait(now - Date.parse(iso))
+
+/** 「已归档」分组的展开状态（TK-523）：默认折叠，记住用户的选择。 */
+const ARCHIVED_GROUP_KEY = 'flagship.overview.archivedExpanded'
+function loadArchivedExpanded(): boolean {
+  try {
+    return localStorage.getItem(ARCHIVED_GROUP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+function saveArchivedExpanded(expanded: boolean): void {
+  try {
+    localStorage.setItem(ARCHIVED_GROUP_KEY, expanded ? '1' : '0')
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
 
 /** 「已关闭」分组的展开状态（TK-437）：默认折叠，记住用户的选择；存储不可用时仅本次运行有效。 */
 const CLOSED_GROUP_KEY = 'flagship.overview.closedExpanded'
@@ -70,6 +90,10 @@ export function OverviewApp(): React.JSX.Element {
       .catch((e: unknown) => my === seq.current && setError(e instanceof Error ? e.message : String(e)))
   }, [])
 
+  // 归档前沟通（§11）：进行中的归档请求（卡片上「继续归档」）与「确认框可以弹出」推送
+  const initArchiveRequests = useArchiveRequests((s) => s.init)
+  useEffect(() => initArchiveRequests(), [initArchiveRequests])
+
   useEffect(() => {
     load()
     const loadProjects = (): void => {
@@ -114,6 +138,20 @@ export function OverviewApp(): React.JSX.Element {
       return !v
     })
   }, [])
+  const archivedList = snapshot?.archived ?? []
+  const [archivedExpanded, setArchivedExpanded] = useState(loadArchivedExpanded)
+  const toggleArchived = useCallback((): void => {
+    setArchivedExpanded((v) => {
+      saveArchivedExpanded(!v)
+      return !v
+    })
+  }, [])
+  /** 恢复（TK-523）：打开恢复确认弹窗；确认后先恢复再自动打开项目 */
+  const restore = useCallback((slug: string): void => {
+    void useStore.getState().refreshProjects()
+    useStore.getState().openArchiveDialog(slug, 'restore')
+  }, [])
+  const restoring = useStore((s) => s.archiveDialog?.slug ?? null)
   const cards = new Map(
     list.map((p) => [
       p.slug,
@@ -138,9 +176,44 @@ export function OverviewApp(): React.JSX.Element {
         {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
         {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
         <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
+        {archivedList.length > 0 ? <ArchivedGroup projects={archivedList} configs={projects} expanded={archivedExpanded} busySlug={restoring} onToggle={toggleArchived} onRestore={restore} /> : null}
         {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} onArchive={archive} /> : null}
       </div>
     </div>
+  )
+}
+
+/**
+ * 已归档的项目（TK-523）：列表末尾的折叠分组（默认折叠，样式同「已关闭」），每行：图标、名称、归档时间与压缩包大小、「恢复」按钮。
+ * 点「恢复」打开恢复确认弹窗，确认后恢复并自动打开项目；弹窗打开 / 恢复进行期间按钮忙碌、不可重复点。
+ */
+function ArchivedGroup({ projects, configs, expanded, busySlug, onToggle, onRestore }: { projects: readonly OverviewArchivedProject[]; configs: readonly ProjectConfig[]; expanded: boolean; busySlug: string | null; onToggle(): void; onRestore(slug: string): void }): React.JSX.Element {
+  return (
+    <section className="overview-closed overview-archived" data-testid="overview-archived">
+      <button type="button" className="overview-closed-title" aria-expanded={expanded} onClick={onToggle} data-testid="overview-archived-toggle">
+        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> 已归档 <span className="count">{projects.length}</span>
+      </button>
+      {expanded ? (
+        <div className="overview-closed-list">
+          {projects.map((p) => {
+            const config = configs.find((c) => c.slug === p.slug)
+            const busy = busySlug === p.slug
+            return (
+              <div key={p.slug} className="overview-closed-item" data-testid={`overview-archived-${p.slug}`}>
+                <span className="overview-closed-row overview-archived-row">
+                  {config ? <ProjectIconView project={config} size={20} /> : null}
+                  <span className="overview-closed-name">{p.name}</span>
+                  <span className="overview-archived-meta">{archivedRowMeta(p)}</span>
+                </span>
+                <button type="button" className="btn small overview-card-archive" disabled={busySlug !== null} onClick={() => onRestore(p.slug)} data-testid={`overview-archived-restore-${p.slug}`} title="恢复：解包数据、重建 worktree，并自动打开项目继续执行">
+                  {busy ? '正在恢复…' : '恢复'}
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      ) : null}
+    </section>
   )
 }
 
@@ -163,9 +236,7 @@ function ClosedGroup({ projects, configs, expanded, onToggle, onOpen, onArchive 
                   {config ? <ProjectIconView project={config} size={20} /> : null}
                   <span className="overview-closed-name">{p.name}</span>
                 </button>
-                <button type="button" className="btn small overview-card-archive" onClick={() => onArchive(p.slug)} data-testid={`overview-closed-archive-${p.slug}`} title="归档：打包数据并删除各 worktree 以释放磁盘空间，可随时恢复">
-                  归档
-                </button>
+                <ArchiveButton slug={p.slug} className="btn small overview-card-archive" onClick={() => onArchive(p.slug)} testId={`overview-closed-archive-${p.slug}`} title="归档：打包数据并删除各 worktree 以释放磁盘空间，可随时恢复" />
               </div>
             )
           })}
@@ -345,9 +416,14 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
             {busy ? '正在关闭…' : '彻底关闭'}
           </button>
         ) : null}
-        <button type="button" className={`btn small overview-card-archive${p.state === 'background' ? '' : ' push'}`} disabled={busy} onClick={onArchive} data-testid={`overview-card-archive-${p.slug}`} title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复">
-          归档
-        </button>
+        <ArchiveButton
+          slug={p.slug}
+          className={`btn small overview-card-archive${p.state === 'background' ? '' : ' push'}`}
+          disabled={busy}
+          onClick={onArchive}
+          testId={`overview-card-archive-${p.slug}`}
+          title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
+        />
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
       {p.needsUser.length > 0 ? (
