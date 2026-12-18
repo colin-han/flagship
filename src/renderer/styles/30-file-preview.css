@@ -11,3 +11,21 @@
 .file-code-no { flex: none; width: 3.5em; padding-right: 8px; text-align: right; opacity: 0.5; user-select: none; }
 .file-image { max-width: 100%; }
 .markdown a.ref-link code { color: inherit; }
+
+/* 语法着色（TK-38）：highlight.js 的 token 类名走 CSS 变量；深色为默认，浅色跟随系统（app 现在只有深色，浅色切换开后自动生效）。 */
+.file-code { --code-kw: #c678dd; --code-str: #98c379; --code-num: #d19a66; --code-com: #7f8794; --code-fn: #61afef; --code-type: #e5c07b; --code-var: #e06c75; --code-meta: #61afef; --code-section: #e5c07b; --code-del: #e06c75; }
+@media (prefers-color-scheme: light) {
+  .file-code { --code-kw: #8959a8; --code-str: #718c00; --code-num: #c5761b; --code-com: #8e908c; --code-fn: #4271ae; --code-type: #b06518; --code-var: #c82829; --code-meta: #4271ae; --code-section: #b06518; --code-del: #c82829; }
+}
+.file-code code span.hljs-keyword, .file-code code span.hljs-selector-tag, .file-code code span.hljs-doctag, .file-code code span.hljs-literal { color: var(--code-kw); }
+.file-code code span.hljs-string, .file-code code span.hljs-regexp, .file-code code span.hljs-addition { color: var(--code-str); }
+.file-code code span.hljs-number, .file-code code span.hljs-symbol, .file-code code span.hljs-bullet, .file-code code span.hljs-link { color: var(--code-num); }
+.file-code code span.hljs-comment, .file-code code span.hljs-quote { color: var(--code-com); font-style: italic; }
+.file-code code span.hljs-title, .file-code code span.hljs-function { color: var(--code-fn); }
+.file-code code span.hljs-type, .file-code code span.hljs-built_in, .file-code code span.hljs-class { color: var(--code-type); }
+.file-code code span.hljs-name, .file-code code span.hljs-attr, .file-code code span.hljs-attribute, .file-code code span.hljs-variable, .file-code code span.hljs-template-variable, .file-code code span.hljs-params { color: var(--code-var); }
+.file-code code span.hljs-meta { color: var(--code-meta); }
+.file-code code span.hljs-section, .file-code code span.hljs-selector-id, .file-code code span.hljs-selector-class { color: var(--code-section); }
+.file-code code span.hljs-deletion { color: var(--code-del); }
+.file-code code span.hljs-emphasis { font-style: italic; }
+.file-code code span.hljs-strong { font-weight: 600; }

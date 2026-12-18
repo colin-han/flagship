@@ -11,6 +11,14 @@ export const TOPIC_MAIN_FLOW = 'index.html'
 export const TOPIC_MAIN_SLIDE = 'index.slide.html'
 export const TOPIC_MAIN_FILES: readonly string[] = [TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE]
 
+/**
+ * text 主题（本机看板 D-7，本机看板 TK-36）：主题是一份文本文件的原文（代码、配置……），像 html 一样按目录存放——topic/ 里只有一个 `index.txt`。
+ * 内容一字不改（不 trim、不转换换行、保留文件末尾有没有换行），md 主题的存放方式放不下一份源代码。
+ */
+export const TOPIC_MAIN_TEXT = 'index.txt'
+/** text 主题的上限 1 MB（与文件预览的文本上限相同：更大的文件不预览、也不能绑定讨论）。 */
+export const TOPIC_TEXT_MAX_BYTES = 1024 * 1024
+
 export type TopicLayout = 'fixed-16:9' | 'flow'
 
 /** 主文件名对应的布局：`*.slide.html` 固定 16:9，其余流式。 */
@@ -81,4 +89,19 @@ export function topicSummary(html: string): string {
   const chars = Array.from(text)
   const body = chars.length > TOPIC_SUMMARY_CHARS ? `${chars.slice(0, TOPIC_SUMMARY_CHARS).join('')}…` : text
   return `【html 主题】${title}${body ? `\n\n${body}` : ''}`.trim()
+}
+
+/** 文本文件的行数：以换行分隔；末尾的换行不另算一行，空文件为 0 行。 */
+export function textLineCount(content: string): number {
+  if (content === '') return 0
+  return content.split('\n').length - (content.endsWith('\n') ? 1 : 0)
+}
+
+/**
+ * text 主题在讨论正文主题位置的自动摘要：`【文本主题】文本文件主题 · N 行`。
+ * 以「【文本主题】」开头：任何情况下都不会在行首出现 markdown 标题而干扰 `## 讨论记录` 的切分（原文里可能有）。
+ */
+export function textTopicSummary(content: string): string {
+  const lines = textLineCount(content)
+  return `【文本主题】文本文件主题 · ${lines} 行${lines === 0 ? '（空文件）' : ''}`
 }

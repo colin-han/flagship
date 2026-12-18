@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fuzzyPathScore, looksLikeRepoPath, normalizeRepoPath, repoBindingState, repoDocTitle, repoStateText, topicMainForRepoPath } from '../../src/shared/discussionRepo'
+import { fuzzyPathScore, looksLikeNewFilePath, looksLikeRepoPath, normalizeRepoPath, repoBindingState, repoDocKind, repoDocTitle, repoStateText, topicMainForRepoPath } from '../../src/shared/discussionRepo'
 
 describe('讨论绑定仓库文件：路径规则（D-74 §2.2）', () => {
   it('规范化合法路径，识别文档类型', () => {
@@ -7,6 +7,18 @@ describe('讨论绑定仓库文件：路径规则（D-74 §2.2）', () => {
     expect(normalizeRepoPath('docs\\b.markdown')).toEqual({ path: 'docs/b.markdown', kind: 'md' })
     expect(normalizeRepoPath('slides/intro.slide.html')).toEqual({ path: 'slides/intro.slide.html', kind: 'html' })
     expect(normalizeRepoPath('x.HTM')).toEqual({ path: 'x.HTM', kind: 'html' })
+  })
+
+  it('其余文本文件（D-7）：代码、配置、没有扩展名的文件都可以绑定，类型是 text；图片与旧的 Artifact 讨论记录文件不能', () => {
+    expect(normalizeRepoPath('src/main/index.ts')).toEqual({ path: 'src/main/index.ts', kind: 'text' })
+    expect(normalizeRepoPath('package.json')).toEqual({ path: 'package.json', kind: 'text' })
+    expect(normalizeRepoPath('Makefile')).toEqual({ path: 'Makefile', kind: 'text' })
+    expect(normalizeRepoPath('docs/a.txt')).toEqual({ path: 'docs/a.txt', kind: 'text' })
+    expect(normalizeRepoPath('x.svg')).toEqual({ error: '图片不能绑定讨论：x.svg' })
+    expect(repoDocKind('docs/a.md')).toBe('md')
+    expect(repoDocKind('docs/a.html')).toBe('html')
+    expect(repoDocKind('src/a.ts')).toBe('text')
+    for (const ext of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif']) expect(repoDocKind(`img/a.${ext.toUpperCase()}`)).toBeUndefined()
   })
 
   it.each([
@@ -18,9 +30,9 @@ describe('讨论绑定仓库文件：路径规则（D-74 §2.2）', () => {
     ['docs/.hidden/a.md', '以 . 开头'],
     ['.git/a.md', '以 . 开头'],
     ['node_modules/pkg/README.md', 'node_modules'],
-    ['docs/a.txt', '只能绑定'],
-    ['docs/a.discussion.json', '只能绑定'],
-    ['docs/a', '只能绑定']
+    ['docs/a.PNG', '图片'],
+    ['img/photo.jpeg', '图片'],
+    ['docs/a.discussion.json', '不能绑定']
   ])('拒绝 %s', (raw, reason) => {
     const r = normalizeRepoPath(raw)
     expect('error' in r && r.error).toContain(reason)
@@ -33,6 +45,22 @@ describe('讨论绑定仓库文件：路径规则（D-74 §2.2）', () => {
     expect(repoDocTitle('docs/plan.md', '前言\n# 计划 #\n')).toBe('计划')
     expect(repoDocTitle('docs/plan.md', '没有标题')).toBe('plan')
     expect(repoDocTitle('docs/p.html', '<title> 周报 </title>')).toBe('周报')
+    // 文本文件：一律用文件名（去扩展名），不从内容里找标题
+    expect(repoDocTitle('src/main/index.ts', '# 不是标题\nexport {}')).toBe('index')
+    expect(repoDocTitle('Makefile', 'all:')).toBe('Makefile')
+  })
+
+  it('「新建文档」项只对像一个新文件路径的输入给出（带目录，或文件名带扩展名）', () => {
+    expect(looksLikeNewFilePath('docs/x')).toBe(true)
+    expect(looksLikeNewFilePath('notes.md')).toBe(true)
+    expect(looksLikeNewFilePath('./a/b/c.ts')).toBe(true)
+    // 任意文本文件都能绑定之后，@ 一个会话名 / 讨论号不应该冒出「新建文档 arch」
+    expect(looksLikeNewFilePath('arch')).toBe(false)
+    expect(looksLikeNewFilePath('worker-1')).toBe(false)
+    expect(looksLikeNewFilePath('D-1')).toBe(false)
+    expect(looksLikeNewFilePath('Makefile')).toBe(false)
+    expect(looksLikeNewFilePath('docs/a.png')).toBe(false)
+    expect(looksLikeNewFilePath('')).toBe(false)
   })
 })
 
@@ -51,6 +79,15 @@ describe('绑定状态（由 frontmatter 字段计算）', () => {
     expect(repoBindingState({ repoPath: 'a.md', repoSeen: '' })).toMatchObject({ missing: true })
     expect(repoBindingState({ repoPath: 'a.md', repoDraft: true, repoBase: 'h1', repoSeen: '' })).toMatchObject({ draft: true, missing: true })
     expect(repoStateText({ path: 'a.md', draft: true, fileChanged: true, missing: false })).toBe('草稿，未入库；仓库里的文件已有更新')
+    // 文本文件当前不能作为主题显示（含不可见字符 / 超过 1MB）
+    expect(repoBindingState({ repoPath: 'a.ts', repoSeen: 'h2', repoTopicProblem: '文件当前不能作为主题显示（x）' })).toEqual({
+      path: 'a.ts',
+      draft: false,
+      fileChanged: false,
+      missing: false,
+      topicProblem: '文件当前不能作为主题显示（x）'
+    })
+    expect(repoStateText({ path: 'a.ts', draft: false, fileChanged: false, missing: false, topicProblem: 'p' })).toBe('文件当前不能作为主题显示')
   })
 })
 

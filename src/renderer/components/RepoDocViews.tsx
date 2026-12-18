@@ -3,20 +3,22 @@ import type { Discussion } from '@shared/types'
 import { diffRows } from '@flagship/board-core'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { bindPathProblem, bindingBadges, canCompareWithRepo, topicTextOf } from '../repoDocLogic'
+import { bindHint, bindPathProblem, bindingBadges, canCompareWithRepo, repoKindLabel, topicTextOf } from '../repoDocLogic'
 import { PopMenu, type PopMenuItem } from './PopMenu'
 import { DiffRowView } from './DiscussionLog'
-import { TopicFrame, useTopicInfo } from './HtmlTopic'
+import { TopicFrame, useTextTopic, useTopicInfo } from './HtmlTopic'
 
 /**
  * 讨论入库（D-74）的界面：讨论详情里的绑定条
- * （路径、状态标记、与仓库文件对比、绑定 / 改路径 / 解除 / 放弃草稿）。规格见 docs/requirements/discussion-repo.md §6。
+ * （路径、类型标记、状态标记、与仓库文件对比、绑定 / 改路径 / 解除 / 放弃草稿）。规格见 docs/requirements/discussion-repo.md §6。
  */
 
-/** 与仓库文件对比：md 逐行差异（仓库 → 草稿），html 两版并排。 */
+/** 与仓库文件对比：md / text 逐行差异（仓库 → 草稿），html 两版并排。 */
 export function RepoCompare({ d, onClose }: { d: Discussion; onClose(): void }): React.JSX.Element {
   const html = d.topicFormat === 'html'
+  const text = d.topicFormat === 'text'
   const draftInfo = useTopicInfo(d)
+  const draftText = useTextTopic(d)
   const [repo, setRepo] = useState<{ key: string; value: Awaited<ReturnType<typeof window.flagship.discussionRepoVersion>>; error?: string } | null>(null)
   const key = `${d.id}:${d.questionVersion ?? 1}:${d.repoSeen ?? ''}`
   useEffect(() => {
@@ -30,7 +32,11 @@ export function RepoCompare({ d, onClose }: { d: Discussion; onClose(): void }):
     }
   }, [d.id, key])
   const cur = repo?.key === key ? repo : null
-  const rows = useMemo(() => (cur?.value?.kind === 'md' ? diffRows(cur.value.content, topicTextOf(d)) : []), [cur, d])
+  const rows = useMemo(() => {
+    if (cur?.value?.kind === 'md' && !html) return diffRows(cur.value.content, topicTextOf(d))
+    if (cur?.value?.kind === 'text' && text && typeof draftText === 'string') return diffRows(cur.value.content, draftText)
+    return []
+  }, [cur, d, html, text, draftText])
   return (
     <div className="repo-compare" data-testid="repo-compare">
       <div className="qhistory-head">
@@ -53,6 +59,22 @@ export function RepoCompare({ d, onClose }: { d: Discussion; onClose(): void }):
             ))}
           </div>
         </>
+      ) : null}
+      {cur?.value?.kind === 'text' && text ? (
+        typeof draftText === 'string' ? (
+          <>
+            <div className="qdiff-legend">
+              <ins className="qdiff-add">草稿新增</ins> <del className="qdiff-del">仓库里的内容被改掉</del> · 仓库文件 → 当前草稿
+            </div>
+            <div className="qdiff" data-testid="repo-compare-diff-text">
+              {rows.map((row, k) => (
+                <DiffRowView key={k} row={row} />
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="hint">草稿加载中…</div>
+        )
       ) : null}
       {cur?.value?.kind === 'html' && html ? (
         <div className="topic-compare" data-testid="repo-compare-html">
@@ -158,6 +180,7 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d:
             <button type="button" className="repo-path mono" data-testid="repo-path" title="点击复制路径" onClick={copyPath}>
               📄 {d.repoPath}
             </button>
+            {d.repoPath !== undefined && repoKindLabel(d.repoPath) ? <span className="tag doc-badge doc-badge-kind" data-testid="repo-kind">{repoKindLabel(d.repoPath)}</span> : null}
             {copied ? <span className="hint">已复制</span> : null}
             {badges.map((b) => (
               <span key={b.key} className={`tag doc-badge doc-badge-${b.key}`} data-testid={`repo-badge-${b.key}`}>
@@ -174,7 +197,7 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d:
         ) : banner ? (
           <PendingButton banner={banner} />
         ) : (
-          <span className="hint repo-bind-hint" data-testid="repo-bind-hint">把讨论主题与仓库里的 md 文件同步</span>
+          <span className="hint repo-bind-hint" data-testid="repo-bind-hint">{bindHint()}</span>
         )}
         <button ref={menuBtn} type="button" className="btn small" data-testid="repo-menu-btn" aria-haspopup="menu" disabled={busy} onClick={openMenu}>
           {bound ? '文档 ▾' : '绑定仓库文件…'}
@@ -190,7 +213,7 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d:
             submitPath()
           }}
         >
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="相对仓库根目录，如 docs/design/plan.md" data-testid="repo-path-input" autoFocus disabled={busy} aria-label={pending.kind === 'bind' ? '绑定的仓库文件路径' : '新路径'} />
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="相对仓库根目录，如 docs/design/plan.md 或 src/index.ts" data-testid="repo-path-input" autoFocus disabled={busy} aria-label={pending.kind === 'bind' ? '绑定的仓库文件路径' : '新路径'} />
           <button type="submit" className="btn small primary" data-testid="repo-path-ok" disabled={busy}>
             {pending.kind === 'bind' ? '绑定' : '改路径'}
           </button>

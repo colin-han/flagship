@@ -1,20 +1,21 @@
 import type { Discussion } from '@shared/types'
 import { parseDiscussionBody } from '@flagship/board-core'
-import { repoBindingState, repoStateText, type RepoBindingState, type TopicSource } from '@shared/discussionRepo'
+import { repoBindingState, repoDocKind, repoStateText, type RepoBindingState, type TopicSource } from '@shared/discussionRepo'
 
 /**
  * 讨论入库（D-74）的界面逻辑：讨论详情里的绑定状态与版本来源。
  * 规格见 docs/requirements/discussion-repo.md §6。
  */
 
-/** 状态标记（讨论详情标题下）：草稿，未入库 / 仓库里的文件已有更新 / 文件已不在；没有特别状态为空数组。 */
-export function bindingBadges(d: Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen'>): Array<{ key: 'draft' | 'fileChanged' | 'missing'; text: string }> {
+/** 状态标记（讨论详情标题下）：草稿，未入库 / 仓库里的文件已有更新 / 文件已不在 / 文件当前不能作为主题显示；没有特别状态为空数组。 */
+export function bindingBadges(d: Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen' | 'repoTopicProblem'>): Array<{ key: 'draft' | 'fileChanged' | 'missing' | 'topicProblem'; text: string }> {
   const s = repoBindingState(d)
   if (!s) return []
   return [
     ...(s.draft ? [{ key: 'draft' as const, text: '草稿，未入库' }] : []),
     ...(s.fileChanged ? [{ key: 'fileChanged' as const, text: '仓库里的文件已有更新' }] : []),
-    ...(s.missing ? [{ key: 'missing' as const, text: '文件已不在' }] : [])
+    ...(s.missing ? [{ key: 'missing' as const, text: '文件已不在' }] : []),
+    ...(s.topicProblem ? [{ key: 'topicProblem' as const, text: '文件当前不能作为主题显示' }] : [])
   ]
 }
 
@@ -45,3 +46,13 @@ export function bindPathProblem(input: string, current: string | undefined): str
   if (current !== undefined && t.replace(/\\/g, '/') === current) return '路径没有变化'
   return null
 }
+
+/** 绑定路径旁的类型标记（TK-37）：md / html → 文档，文本 → 文本；图片不能绑定（undefined 不显示）。 */
+export function repoKindLabel(path: string): '文档' | '文本' | undefined {
+  const k = repoDocKind(path)
+  if (k === undefined) return undefined
+  return k === 'text' ? '文本' : '文档'
+}
+
+/** 绑定条的提示文案（TK-37 起文本文件也能绑定，不再写死 md）。 */
+export const bindHint = (): string => '把讨论主题与仓库里的文件同步（md / html / 文本；定论时写回文件）'

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { kindOfFile } from '../../shared/artifacts'
+import { invisibleCharsReason } from '../../shared/fileRefs'
 import { normalizeRepoPath, repoBaseName, repoDirOf, topicMainForRepoPath, type RepoDocKind } from '../../shared/discussionRepo'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_MAX_FILES, TOPIC_TOTAL_MAX_BYTES, type TopicFile } from '../store/discussionTopic'
@@ -137,6 +138,30 @@ export async function symlinkProblem(repo: string, path: string): Promise<string
   return undefined
 }
 
+/** 从集成目录读文件的原始字节（text 主题镜像用；调用前须确认 worktreeBlocked 通过）。 */
+export async function readRepoBytes(repo: string, path: string): Promise<Buffer> {
+  return readFile(join(repo, ...path.split('/')))
+}
+
+/**
+ * 绑定一个已存在的文件前的内容检查（本机看板 D-7 / TK-36）：文件以主工作分支上的版本为准，内容从集成目录读——
+ * 读不到集成目录里的这个文件时不检查（镜像时还会再检查一次）。
+ * - 含不可见字符的文件（md / html 主文件 / 其余文本文件都算）不能绑定：它不能预览，也不能作为主题显示；
+ * - sizeLimit：给了时大小取 blob 的字节数，超过直接拒绝、不读内容（文本文件的上限 1MB；md / html 没有这一条，行为不变）。
+ * 返回不能绑定的原因（「文件超过 1MB…」/「文件含不可见字符…」），可以绑定返回 undefined。
+ */
+export async function textFileProblem(repo: string, branch: string, path: string, deps: ArtifactGitDeps, sizeLimit?: number): Promise<string | undefined> {
+  if (sizeLimit !== undefined) {
+    const blob = (await deps.git(repo, ['rev-parse', '--verify', '-q', `${branch}:${path}`])).stdout.trim()
+    const size = Number((await deps.git(repo, ['cat-file', '-s', blob])).stdout.trim())
+    if (size > sizeLimit) return `文件超过 ${sizeLimit / 1024 / 1024} MB（上限 ${sizeLimit / 1024 / 1024} MB）`
+  }
+  const data = await readFile(join(repo, ...path.split('/'))).catch(() => undefined)
+  if (!data) return undefined
+  const reason = invisibleCharsReason(data)
+  return reason ? `文件含不可见字符（${reason}）` : undefined
+}
+
 /** 从集成目录读 md 文件全文（调用前须确认 worktreeBlocked 通过）。 */
 export async function readRepoText(repo: string, path: string): Promise<string> {
   return readFile(join(repo, ...path.split('/')), 'utf8')
@@ -159,9 +184,12 @@ export async function readRepoHtml(repo: string, path: string, state: RepoFileSt
   return out
 }
 
-/** 主工作分支上被 git 跟踪的 md / html 文件（集成目录的索引；路径规则不合法的滤掉）。 */
+/**
+ * 主工作分支上被 git 跟踪、可以绑定讨论的文件（集成目录的索引，D-74 §4 / 本机看板 D-7）：md / html 文档与其余全部文本文件，
+ * 图片和路径规则不合法的（以 . 开头的路径段、node_modules 之内……）滤掉。
+ */
 export async function listRepoDocs(repo: string, deps: ArtifactGitDeps): Promise<string[]> {
-  const r = await deps.git(repo, ['ls-files', '-z', '--', '*.md', '*.markdown', '*.html', '*.htm'])
+  const r = await deps.git(repo, ['ls-files', '-z'])
   if (!ok(r)) throw new Error(`git ls-files 失败：${r.stderr.trim()}`)
   return r.stdout
     .split('\0')
