@@ -10,6 +10,8 @@ import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
 import { ArchiveDialog } from '../components/ArchiveDialog'
+import { ArchiveButton } from '../components/ArchiveRequestBadge'
+import { useArchiveRequests } from '../archiveRequests'
 import { useStore } from '../store'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
@@ -87,6 +89,10 @@ export function OverviewApp(): React.JSX.Element {
       })
       .catch((e: unknown) => my === seq.current && setError(e instanceof Error ? e.message : String(e)))
   }, [])
+
+  // 归档前沟通（§11）：进行中的归档请求（卡片上「继续归档」）与「确认框可以弹出」推送
+  const initArchiveRequests = useArchiveRequests((s) => s.init)
+  useEffect(() => initArchiveRequests(), [initArchiveRequests])
 
   useEffect(() => {
     load()
@@ -230,9 +236,7 @@ function ClosedGroup({ projects, configs, expanded, onToggle, onOpen, onArchive 
                   {config ? <ProjectIconView project={config} size={20} /> : null}
                   <span className="overview-closed-name">{p.name}</span>
                 </button>
-                <button type="button" className="btn small overview-card-archive" onClick={() => onArchive(p.slug)} data-testid={`overview-closed-archive-${p.slug}`} title="归档：打包数据并删除各 worktree 以释放磁盘空间，可随时恢复">
-                  归档
-                </button>
+                <ArchiveButton slug={p.slug} className="btn small overview-card-archive" onClick={() => onArchive(p.slug)} testId={`overview-closed-archive-${p.slug}`} title="归档：打包数据并删除各 worktree 以释放磁盘空间，可随时恢复" />
               </div>
             )
           })}
@@ -412,9 +416,14 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
             {busy ? '正在关闭…' : '彻底关闭'}
           </button>
         ) : null}
-        <button type="button" className={`btn small overview-card-archive${p.state === 'background' ? '' : ' push'}`} disabled={busy} onClick={onArchive} data-testid={`overview-card-archive-${p.slug}`} title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复">
-          归档
-        </button>
+        <ArchiveButton
+          slug={p.slug}
+          className={`btn small overview-card-archive${p.state === 'background' ? '' : ' push'}`}
+          disabled={busy}
+          onClick={onArchive}
+          testId={`overview-card-archive-${p.slug}`}
+          title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
+        />
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
       {p.needsUser.length > 0 ? (

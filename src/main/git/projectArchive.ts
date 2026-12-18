@@ -4,11 +4,15 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
+import type { ResolvedPlan } from './archivePlan'
 import {
   archiveFileName,
   detachedRefName,
+  EXTRA_ROOT,
+  extraArchivedPath,
   restoredName,
   savedChangesDir,
+  type ArchiveExtra,
   type ArchiveInfo,
   type ArchiveManifest,
   type ArchiveManifestWorktree,
@@ -16,6 +20,7 @@ import {
   type ArchiveSavedChanges,
   type ArchivePreview,
   type ArchiveWorktreeInfo,
+  type UnarchiveExtraResult,
   type UnarchiveWorktreeResult
 } from '../../shared/projectArchive'
 
@@ -23,7 +28,9 @@ import {
  * 项目归档：释放磁盘空间（D-69，docs/requirements/project-archive.md）。
  * - 归档：把各 worktree 的未提交改动存进数据目录的 worktrees/<会话名>/（TK-521）→ 写清单 → 打包项目数据目录（tar.gz，先写 .partial，校验后改名）→ 删除各会话的 worktree
  *   → 数据目录只留 project.json 与 archive.json。打包或校验失败时什么都不删。
- * - 恢复：解包、校验 → 放回数据（不覆盖 project.json）→ 按清单在原路径、原分支重建 worktree 并放回未提交改动（失败则保留 patch，不让恢复失败）→ 删 archive.json，压缩包改名 *.restored.tar.gz。
+ * - 归档前沟通（§11）给了清单时：额外打包项复制到数据目录的 extra/ 下一起打包（清单 version 3 记原路径），校验通过后先删清理项、再删 worktree。
+ * - 恢复：解包、校验 → 放回数据（不覆盖 project.json）→ 按清单在原路径、原分支重建 worktree 并放回未提交改动（失败则保留 patch，不让恢复失败）
+ *   → 额外打包项放回原路径（已存在的文件不覆盖，失败只报告）→ 删 archive.json，压缩包改名 *.restored.tar.gz。
  * 主仓库目录、分支、提交与 ~/.claude/projects/ 会话记录一律不动；detached 且不在任何分支上的提交先建保护 ref。
  * 调用方负责：归档前关闭项目、标记 / 清除 archived、串行化同一项目的归档 / 恢复。
  */
@@ -291,15 +298,32 @@ async function saveWorktreeChanges(wtDir: string, session: string, projectDir: s
   return saved.patch || saved.files.length > 0 ? saved : undefined
 }
 
-/** 生成清单（纯函数）。 */
+/** 生成清单（纯函数）。version 3（§11）：多了额外打包项与清理项。 */
 export function buildManifest(
   cfg: Pick<ProjectConfig, 'slug' | 'repoPath' | 'mainBranch'>,
   worktrees: ArchiveManifestWorktree[],
   files: number,
   at: Date,
-  appVersion: string
+  appVersion: string,
+  plan: { extras: ArchiveExtra[]; cleanup: Array<{ path: string; reason: string }> } = { extras: [], cleanup: [] }
 ): ArchiveManifest {
-  return { version: 2, slug: cfg.slug, archivedAt: at.toISOString(), appVersion, repoPath: cfg.repoPath, mainBranch: cfg.mainBranch, worktrees, files }
+  return { version: 3, slug: cfg.slug, archivedAt: at.toISOString(), appVersion, repoPath: cfg.repoPath, mainBranch: cfg.mainBranch, worktrees, files, extras: plan.extras, cleanup: plan.cleanup }
+}
+
+/** 把额外打包项复制进数据目录的 extra/ 下（随数据一起打包）。 */
+async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string, progress: (phase: ArchivePhase, item?: string) => void): Promise<ArchiveExtra[]> {
+  const extras: ArchiveExtra[] = []
+  if (!plan || plan.include.length === 0) return extras
+  progress('collecting-extras')
+  for (const [i, it] of plan.include.entries()) {
+    progress('collecting-extras', it.path)
+    const archived = extraArchivedPath(i, it.path)
+    const dest = path.join(projectDir, archived)
+    await fs.mkdir(path.dirname(dest), { recursive: true })
+    await fs.cp(it.path, dest, { recursive: true, verbatimSymlinks: true })
+    extras.push({ path: it.path, archived, kind: it.kind, reason: it.reason })
+  }
+  return extras
 }
 
 export interface ArchiveDataResult {
@@ -312,7 +336,7 @@ export interface ArchiveDataResult {
  * 归档（调用方须已关闭项目）。打包或校验失败：删除 partial 与清单、撤销本次建的保护 ref，worktree 与数据都不动，抛错。
  * 个别 worktree 删除失败：继续删其余的，失败项记入 archive.json 的 failed。
  */
-export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): Promise<ArchiveDataResult> {
+export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, plan?: ResolvedPlan): Promise<ArchiveDataResult> {
   const tar = ops.tar ?? systemTar
   const dirBytes = ops.dirBytes ?? duBytes
   const at = (ops.now ?? (() => new Date()))()
@@ -344,6 +368,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): P
 
   const manifestPath = path.join(ops.projectDir, MANIFEST_FILE)
   const savedRoot = path.join(ops.projectDir, SAVED_CHANGES_ROOT)
+  const extraRoot = path.join(ops.projectDir, EXTRA_ROOT)
   await fs.mkdir(ops.archiveDir, { recursive: true })
   const finalPath = path.join(ops.archiveDir, archiveFileName(cfg.slug, at))
   const partial = path.join(ops.archiveDir, `.${path.basename(finalPath)}.partial`)
@@ -351,6 +376,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): P
     await fs.rm(partial, { force: true }).catch(() => undefined)
     await fs.rm(manifestPath, { force: true }).catch(() => undefined)
     await fs.rm(savedRoot, { recursive: true, force: true }).catch(() => undefined)
+    await fs.rm(extraRoot, { recursive: true, force: true }).catch(() => undefined)
     for (const ref of createdRefs) await git(cfg.repoPath, ['update-ref', '-d', ref]).catch(() => undefined)
   }
   let manifest: ArchiveManifest
@@ -364,8 +390,10 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): P
       const sc = await saveWorktreeChanges(w.path, w.session, ops.projectDir)
       if (sc) w.savedChanges = sc
     }
+    // 归档前沟通的额外打包项（§11）：复制失败同样按打包失败处理
+    const extras = await collectExtras(plan, ops.projectDir, progress)
     files = await countFiles(ops.projectDir)
-    manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion)
+    manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion, { extras, cleanup: (plan?.cleanup ?? []).map((c) => ({ path: c.path, reason: c.reason })) })
     await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     progress('packing', finalPath)
     await tar.create(ops.projectDir, partial)
@@ -380,9 +408,20 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): P
   }
 
   // 从这里开始数据都已在压缩包里：删除失败只记录，不中断
+  // 先删清理项（§11，app 已按白名单校验过：被忽略的路径 / 已打包的会话记录），再删 worktree
+  const failed: ArchiveInfo['failed'] = []
+  const cleaned: string[] = []
+  for (const c of plan?.cleanup ?? []) {
+    progress('cleaning-extra', c.path)
+    try {
+      await fs.rm(c.path, { recursive: true, force: true })
+      cleaned.push(c.path)
+    } catch (e) {
+      failed.push({ path: c.path, reason: errText(e) })
+    }
+  }
   const remove = ops.removeWorktree ?? ((repo: string, dir: string) => git(repo, ['worktree', 'remove', '--force', '--force', dir]).then(() => undefined))
   const removed: string[] = []
-  const failed: ArchiveInfo['failed'] = []
   for (const w of worktrees) {
     progress('removing-worktrees', w.path)
     try {
@@ -407,7 +446,9 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps): P
     worktreeCount: worktrees.length,
     discarded: [],
     saved: worktrees.filter((w) => w.savedChanges).map((w) => ({ label: w.label, files: w.dirtyFiles })),
-    failed
+    failed,
+    ...((manifest.extras ?? []).length > 0 ? { extras: (manifest.extras ?? []).length } : {}),
+    ...(cleaned.length > 0 ? { cleaned } : {})
   }
   await fs.writeFile(path.join(ops.projectDir, ARCHIVE_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`)
   progress('done')
@@ -436,6 +477,35 @@ export interface RestoreOps {
 export interface RestoreDataResult {
   restoredArchivePath: string
   worktrees: UnarchiveWorktreeResult[]
+  extras?: UnarchiveExtraResult[]
+}
+
+/** 统计 src 下（递归）在 dest 里已存在的文件数（恢复额外项时不覆盖它们）。 */
+async function countExisting(src: string, dest: string): Promise<number> {
+  const st = await fs.lstat(src)
+  if (!st.isDirectory()) return (await exists(dest)) ? 1 : 0
+  let n = 0
+  for (const d of await fs.readdir(src)) n += await countExisting(path.join(src, d), path.join(dest, d))
+  return n
+}
+
+/** 把额外打包项放回原路径（§11）：已存在的文件不覆盖；失败只报告，不让恢复失败。 */
+async function restoreExtras(tmp: string, extras: readonly ArchiveExtra[]): Promise<UnarchiveExtraResult[]> {
+  const out: UnarchiveExtraResult[] = []
+  for (const x of extras) {
+    try {
+      const src = path.resolve(tmp, x.archived)
+      if (!src.startsWith(`${path.resolve(tmp, EXTRA_ROOT)}${path.sep}`)) throw new Error(`压缩包内路径越界：${x.archived}`)
+      if (!path.isAbsolute(x.path)) throw new Error('原路径不是绝对路径')
+      const skippedExisting = await countExisting(src, x.path)
+      await fs.mkdir(path.dirname(x.path), { recursive: true })
+      await fs.cp(src, x.path, { recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true })
+      out.push({ path: x.path, status: 'restored', ...(skippedExisting > 0 ? { skippedExisting } : {}) })
+    } catch (e) {
+      out.push({ path: x.path, status: 'failed', reason: errText(e) })
+    }
+  }
+  return out
 }
 
 async function commitExists(repoPath: string, rev: string): Promise<boolean> {
@@ -552,13 +622,13 @@ export async function restoreProjectData(cfg: ProjectConfig, ops: RestoreOps): P
     } catch (e) {
       throw new Error(`压缩包里的清单 ${MANIFEST_FILE} 无法读取：${errText(e)}`, { cause: e })
     }
-    if ((manifest.version !== 1 && manifest.version !== 2) || manifest.slug !== cfg.slug) throw new Error(`清单不匹配：version ${String(manifest.version)}、slug ${manifest.slug}（期望 ${cfg.slug}）`)
+    if ((manifest.version !== 1 && manifest.version !== 2 && manifest.version !== 3) || manifest.slug !== cfg.slug) throw new Error(`清单不匹配：version ${String(manifest.version)}、slug ${manifest.slug}（期望 ${cfg.slug}）`)
     const files = await countFiles(tmp)
     if (files !== manifest.files) throw new Error(`解包后的文件数 ${files} 与清单记录的 ${manifest.files} 不一致`)
 
     progress('restoring-data')
     for (const d of await fs.readdir(tmp)) {
-      if (d === MANIFEST_FILE || d === PROJECT_FILE || d === ARCHIVE_INFO_FILE || d === SAVED_CHANGES_ROOT) continue
+      if (d === MANIFEST_FILE || d === PROJECT_FILE || d === ARCHIVE_INFO_FILE || d === SAVED_CHANGES_ROOT || d === EXTRA_ROOT) continue
       const dest = path.join(ops.projectDir, d)
       await fs.rm(dest, { recursive: true, force: true })
       await fs.cp(path.join(tmp, d), dest, { recursive: true, verbatimSymlinks: true })
@@ -585,11 +655,19 @@ export async function restoreProjectData(cfg: ProjectConfig, ops: RestoreOps): P
       results.push(item)
     }
 
+    // 额外打包项放回原路径（§11）：在 worktree 重建之后（有的项在 worktree 里）
+    const extras = manifest.extras ?? []
+    let extraResults: UnarchiveExtraResult[] | undefined
+    if (extras.length > 0) {
+      progress('restoring-extras')
+      extraResults = await restoreExtras(tmp, extras)
+    }
+
     await fs.rm(path.join(ops.projectDir, ARCHIVE_INFO_FILE), { force: true })
     const restoredArchivePath = restoredName(info.archivePath)
     await fs.rename(info.archivePath, restoredArchivePath)
     progress('done')
-    return { restoredArchivePath, worktrees: results }
+    return { restoredArchivePath, worktrees: results, ...(extraResults ? { extras: extraResults } : {}) }
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined)
   }

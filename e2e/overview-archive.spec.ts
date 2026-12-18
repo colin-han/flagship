@@ -3,9 +3,10 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { settleArchivePlan } from './helpers/archive'
 
 /**
- * 总览窗口的「归档」按钮（TK-521）：点项目卡片上的「归档」→ 与侧栏入口相同的确认弹窗（预检，未提交改动「打包保存」）
+ * 总览窗口的「归档」按钮（TK-521）：点项目卡片上的「归档」→ 归档请求（§11：模拟 architect 提交清单并定论）→ 清单确认框（未提交改动列在打包清单里）
  * → 确认 → 项目被归档（从总览消失）、worktree 目录删除；不打开 / 切换项目主窗口。
  */
 
@@ -55,11 +56,16 @@ test('总览窗口：卡片上点「归档」→ 确认弹窗 → 归档，workt
   await expect(overview.locator('[data-testid="overview-project-sigma"]')).toBeVisible({ timeout: 30_000 })
 
   await overview.locator('[data-testid="overview-card-archive-sigma"]').click()
-  const dialog = overview.locator('[data-testid="archive-dialog"]')
-  await expect(dialog).toBeVisible()
+  await expect(overview.locator('[data-testid="archive-request-dialog"]')).toBeVisible({ timeout: 60_000 })
+  // 有进行中的请求：卡片上显示状态徽标，按钮变成「继续归档」
+  await expect(overview.locator('[data-testid="archive-request-badge-sigma"]')).toContainText('归档沟通中')
+  await expect(overview.locator('[data-testid="overview-card-archive-sigma"]')).toContainText('继续归档')
+  await settleArchivePlan(app, 'sigma')
+  // 确认框在发起窗口（总览）弹出
+  const dialog = overview.locator('[data-testid="archive-plan-dialog"]')
+  await expect(dialog).toBeVisible({ timeout: 60_000 })
   await expect(dialog).toContainText('Sigma')
-  const warning = overview.locator('[data-testid="archive-dirty-warning"]')
-  await expect(warning).toContainText('打包保存', { timeout: 30_000 })
+  await expect(overview.locator('[data-testid="archive-plan-include"]')).toContainText('的未提交改动', { timeout: 30_000 })
   await expect(overview.locator('[data-testid="archive-path"]')).toContainText('.tar.gz')
   await overview.screenshot({ path: screenshotPath('180-overview-archive-confirm') })
 

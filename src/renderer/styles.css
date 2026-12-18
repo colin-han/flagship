@@ -40,3 +40,4 @@
 @import './styles/33-right-panel-tabs.css'; /* 右栏页签：看板 / Git / 文件 */
 @import './styles/34-file-tree.css'; /* 右栏「文件」页：集成目录文件树 */
 @import './styles/35-setup-chat-card.css'; /* 主入口顶部的项目创建对话卡片 */
+@import './styles/36-archive-request.css'; /* 归档前沟通：状态徽标、侧栏提示、清单确认框 */
