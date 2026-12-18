@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRequest } from '../../src/shared/agentControl'
 import { AGENT_REQUESTS_FILE, AgentControlService } from '../../src/main/agentControl/agentControlService'
-import { SecretVault, type MiscDeps, type WorkerAddInput } from '../../src/main/agentControl/miscTools'
+import { planProjectArchive, SecretVault, type MiscDeps, type WorkerAddInput } from '../../src/main/agentControl/miscTools'
 import type { ProjectUpdateInput } from '../../src/main/agentControl/projectUpdate'
 import { agentToolHandler, type AgentWriteDeps } from '../../src/main/controller/agentControlOps'
 import { registerAgentTools } from '../../src/main/mcp/agentTools'
@@ -416,7 +416,7 @@ describe('close / archive / restart_all', () => {
     // D-69：确认弹窗的「之后」带预检摘要
     const after = String(((await e.svc.get(idOf(r.text))) as AgentRequest).ops[0]?.after)
     expect(after).toContain('删除 1 个 worktree')
-    expect(after).toContain('丢弃未提交改动：W-1（W-H-1） 3 个文件')
+    expect(after).toContain('未提交改动打包保存（恢复时放回）：W-1（W-H-1） 3 个文件')
     expect(after).toContain('预计释放 2.0 GB')
     expect((await e.call('flagship_project_archive', { reason: R })).text).toContain('已经归档')
     const un = await e.call('flagship_project_archive', { archived: false, reason: R })
@@ -563,5 +563,16 @@ describe('SecretVault', () => {
     const id2 = v.put('y')
     t = 3000
     expect(v.take(id2)).toBeUndefined()
+  })
+})
+
+describe('flagship_project_archive：归档前沟通（§11）', () => {
+  it('有 architect 的项目：确认弹窗写明只发起归档请求、不会立即归档；没有 architect 照旧', async () => {
+    const base = { project: () => ({ slug: 'alpha', name: 'Alpha' }) as ProjectConfig, isClosedOrArchived: () => ({ closed: false, archived: false }) }
+    const via = await planProjectArchive({ ...base, archiveViaRequest: () => true } as unknown as MiscDeps, true)
+    expect(via[0].after).toContain('发起归档请求（不会立即归档）')
+    expect(via[0].after).toContain('用户确认才归档')
+    const direct = await planProjectArchive({ ...base, archiveViaRequest: () => false } as unknown as MiscDeps, true)
+    expect(direct[0].after).toContain('已归档（先关闭项目')
   })
 })

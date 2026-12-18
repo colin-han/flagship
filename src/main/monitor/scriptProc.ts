@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 /** watch 脚本子进程的最小接口（便于测试注入）。 */
@@ -6,7 +7,8 @@ export interface ScriptProc {
   readonly pid: number | undefined
   onLine(cb: (line: string) => void): void
   onStderr(cb: (line: string) => void): void
-  onExit(cb: (code: number | null, signal: string | null) => void): void
+  /** `error`：spawn 本身失败（cwd 不存在、bash 不存在等）时的真实原因；此时 code / signal 均为 null */
+  onExit(cb: (code: number | null, signal: string | null, error?: string) => void): void
   /** 向整个进程组发信号（脚本及其子进程） */
   kill(signal: NodeJS.Signals): void
 }
@@ -32,10 +34,12 @@ export function spawnScript(req: ScriptSpawnRequest): ScriptProc {
     onLine: (cb) => lines(child.stdout, cb),
     onStderr: (cb) => lines(child.stderr, cb),
     onExit: (cb) => {
-      child.once('exit', cb)
-      // spawn 本身失败（如 bash 不存在）：只有 error 事件，没有 exit
-      child.once('error', () => {
-        if (!exited) cb(null, null)
+      child.once('exit', (code, signal) => cb(code, signal))
+      // spawn 本身失败（cwd 不存在、bash 不存在等）：只有 error 事件，没有 exit。
+      // cwd 不存在时 Node 报的也是 `spawn bash ENOENT`，容易误认成 bash 缺失，这里单独点明。
+      child.once('error', (e) => {
+        if (exited) return
+        cb(null, null, !existsSync(req.cwd) ? `cwd 不存在：${req.cwd}` : e.message)
       })
     },
     kill: (signal) => {

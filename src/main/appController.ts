@@ -80,6 +80,10 @@ import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
+import { ArchiveRequestService } from './controller/archiveRequests'
+import { ArchiveRequestStore } from './project/archiveRequestStore'
+import { duBytes } from './git/projectArchive'
+import type { ArchiveConfirmPush } from '../shared/archiveRequest'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
 import { stressGate, stressGateText } from '../shared/stress'
@@ -100,6 +104,10 @@ export class AppController {
   readonly claudeRuntime: ClaudeRuntimeService
   readonly projectIcons: ProjectIconService
   readonly lifecycle: ProjectLifecycleService
+  /** 归档前沟通（用户 12-18，#22339）：归档请求 AR-n 的状态流转与确认框 */
+  readonly archiveRequests: ArchiveRequestService
+  /** 发起窗口已关闭时等总览窗口来取的确认框（总览刚打开、还没订阅推送时用） */
+  private pendingOverviewConfirm: ArchiveConfirmPush | undefined
   /** agent 写入密钥的值只在这里的内存里短暂停留（TK-358） */
   readonly agentVault = new SecretVault()
   readonly windowState: WindowStateService
@@ -201,6 +209,53 @@ export class AppController {
     this.settingsOps = new SettingsService(this)
     this.smartNetwork = new SmartNetworkService(this)
     this.overview = new OverviewService(this)
+    this.archiveRequests = new ArchiveRequestService({
+      store: new ArchiveRequestStore(deps.paths.dataDir),
+      getProject: (slug) => this.store.get(slug),
+      projectHandle: async (slug, opts) => {
+        let ctx = this.contexts.get(slug)
+        // 项目已关闭：在后台拉起（architect 要参与讨论）
+        if (!ctx?.activated && opts?.start) {
+          await this.lifecycle.startInBackground(slug)
+          ctx = this.contexts.get(slug)
+        }
+        if (!ctx) return undefined
+        const c = ctx
+        return {
+          name: c.cfg.name,
+          ...(c.sessionNames['architect'] ? { architect: c.sessionNames['architect'] } : {}),
+          board: c.board,
+          notifyArchitect: (key, text) => {
+            const a = c.sessionNames['architect']
+            if (!a) return
+            this.wakeSession(c, a)
+            this.injectorFor(c, a).enqueueOnce(key, text)
+          },
+          event: async (text, ref) => {
+            await c.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ...(ref ? { ref } : {}), text })
+          }
+        }
+      },
+      preview: (slug) => this.lifecycle.archivePreview(slug),
+      planScope: (slug) => this.lifecycle.archivePlanScope(slug),
+      dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
+      archive: (windowId, slug, plan) => this.lifecycle.archiveProject(windowId, slug, { plan }),
+      windowExists: (id) => deps.host.exists(id),
+      sendConfirm: (windowId, push) => {
+        deps.host.send(windowId, IPC_PUSH.archiveConfirm, push)
+        deps.host.focus(windowId)
+      },
+      confirmInOverview: (push) => {
+        this.pendingOverviewConfirm = push
+        deps.host.openOverviewWindow?.()
+        deps.host.broadcast(IPC_PUSH.archiveConfirm, push)
+      },
+      notify: (o) => deps.host.notify(o),
+      broadcast: (active) => {
+        deps.host.broadcast(IPC_PUSH.archiveRequests, active)
+        this.overview.changed()
+      }
+    })
     this.backgroundIdle = new BackgroundIdleCloser({
       backgroundSlugs: () => this.backgroundProjects(),
       inspect: async (slug) => {
@@ -683,6 +738,7 @@ export class AppController {
         ctx.mergeDefer.defer(taskId, reason, detail)
         return undefined
       },
+      submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
       deliverToSession: (role, key, text) => {
@@ -1043,10 +1099,17 @@ export class AppController {
   stopProjectAndClose(...a: Parameters<ProjectLifecycleService['stopProjectAndClose']>): ReturnType<ProjectLifecycleService['stopProjectAndClose']> { return this.lifecycle.stopProjectAndClose(...a) }
   reopenProject(...a: Parameters<ProjectLifecycleService['reopenProject']>): ReturnType<ProjectLifecycleService['reopenProject']> { return this.lifecycle.reopenProject(...a) }
   startInBackground(...a: Parameters<ProjectLifecycleService['startInBackground']>): ReturnType<ProjectLifecycleService['startInBackground']> { return this.lifecycle.startInBackground(...a) }
+  /** 总览窗口取走待弹的确认框（发起窗口已关闭时，归档前沟通 §11）；取过即清空。 */
+  takeOverviewArchiveConfirm(): ArchiveConfirmPush | null {
+    const p = this.pendingOverviewConfirm ?? null
+    this.pendingOverviewConfirm = undefined
+    return p
+  }
   archiveInfo(...a: Parameters<ProjectLifecycleService['archiveInfo']>): ReturnType<ProjectLifecycleService['archiveInfo']> { return this.lifecycle.archiveInfo(...a) }
   archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
   archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }
   unarchiveProject(...a: Parameters<ProjectLifecycleService['unarchiveProject']>): ReturnType<ProjectLifecycleService['unarchiveProject']> { return this.lifecycle.unarchiveProject(...a) }
+  restoreAndOpen(...a: Parameters<ProjectLifecycleService['restoreAndOpen']>): ReturnType<ProjectLifecycleService['restoreAndOpen']> { return this.lifecycle.restoreAndOpen(...a) }
   setProjectArchived(...a: Parameters<ProjectLifecycleService['setProjectArchived']>): ReturnType<ProjectLifecycleService['setProjectArchived']> { return this.lifecycle.setProjectArchived(...a) }
   deleteProject(...a: Parameters<ProjectLifecycleService['deleteProject']>): ReturnType<ProjectLifecycleService['deleteProject']> { return this.lifecycle.deleteProject(...a) }
   restoreProject(...a: Parameters<ProjectLifecycleService['restoreProject']>): ReturnType<ProjectLifecycleService['restoreProject']> { return this.lifecycle.restoreProject(...a) }

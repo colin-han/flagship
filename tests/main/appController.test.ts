@@ -1,5 +1,5 @@
 import { existsSync, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2078,6 +2078,56 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect((await controller.getCurrentProject(1))?.archived).toBeUndefined()
     const events = await controller.listEvents(1)
     expect(events.some((e) => e.text.startsWith('项目已从归档恢复'))).toBe(true)
+  })
+
+  it('总览（TK-523）：已归档项目带轻量字段（归档时间、压缩包大小）出现在 archived，不进 projects、不影响其他项目的统计；恢复后回到 projects', async () => {
+    controller.dispose()
+    controller = makeController({ archiveIo: fakeArchiveIo() })
+    await controller.openProject(1, 'alpha')
+    const before = await controller.getOverview()
+    expect(before.archived).toEqual([])
+    await controller.setProjectArchived(1, 'alpha', true)
+    const snap = await controller.getOverview()
+    expect(snap.projects.map((p) => p.slug)).not.toContain('alpha')
+    expect(snap.projects.map((p) => p.slug)).toContain('beta') // 其他项目不受影响
+    expect(snap.archived).toHaveLength(1)
+    const info = JSON.parse(await readFile(join(paths.projectDir('alpha'), 'archive.json'), 'utf8')) as { archivePath: string; archivedAt: string }
+    expect(snap.archived?.[0]).toEqual({ slug: 'alpha', name: expect.any(String), archivedAt: info.archivedAt, archiveBytes: (await stat(info.archivePath)).size })
+    await controller.unarchiveProject('alpha')
+    const after = await controller.getOverview()
+    expect(after.archived).toEqual([])
+    expect(after.projects.map((p) => p.slug)).toContain('alpha')
+  })
+
+  it('旧式归档（没有 archive.json）在总览里只带名称', async () => {
+    await new ProjectStore(paths).update('alpha', (c) => ({ ...c, archived: true }))
+    expect((await controller.getOverview()).archived).toEqual([{ slug: 'alpha', name: expect.any(String) }])
+  })
+
+  it('恢复并打开（TK-523）：恢复成功后打开项目（reopen 新开窗口 / switch 在本窗口切换）；恢复失败不打开、项目保持已归档', async () => {
+    controller.dispose()
+    controller = makeController({ archiveIo: fakeArchiveIo() })
+    await controller.openProject(1, 'alpha')
+    await controller.setProjectArchived(1, 'alpha', true)
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    const r = await controller.restoreAndOpen(1, 'alpha', 'switch')
+    expect(r).toMatchObject({ opened: true })
+    expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBeUndefined()
+
+    // 总览入口：窗口都关了 → 新开窗口打开
+    await controller.setProjectArchived(1, 'alpha', true)
+    const r2 = await controller.restoreAndOpen(99, 'alpha', 'reopen')
+    expect(r2).toMatchObject({ opened: true })
+    expect(controller.windowsOf('alpha').length).toBe(1)
+
+    // 恢复失败（压缩包丢了）：抛出原因，不打开，仍是已归档
+    await controller.setProjectArchived(1, 'alpha', true)
+    const archivePath = (JSON.parse(await readFile(join(paths.projectDir('alpha'), 'archive.json'), 'utf8')) as { archivePath: string }).archivePath
+    await rm(archivePath)
+    await expect(controller.restoreAndOpen(1, 'alpha', 'switch')).rejects.toThrow('压缩包不存在')
+    expect(await controller.getCurrentProject(1)).toBeNull()
+    expect((await new ProjectStore(paths).get('alpha'))?.archived).toBe(true)
   })
 
   it('旧式归档（没有 archive.json）：取消归档只清标记', async () => {
@@ -4170,8 +4220,10 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     // 刚补送、triage 还没来得及转发：不告警；2 分钟后仍无转发才告警
     await controller.checkUndelivered(Date.now() + 30_000)
     expect(await alerts()).toEqual([])
-    await controller.checkUndelivered(Date.now() + 3 * MIN)
-    expect((await alerts()).length).toBe(3)
+    await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲满宽限期仍没转发：由 app 兜底转给 architect（TK-518），不告警
+    expect(await alerts()).toEqual([])
+    const events = await controller.listEvents(1)
+    expect(events.filter((e) => e.kind === 'routed' && e.text.includes('alpha-architect')).map((e) => e.inputSeq)).toHaveLength(3)
   })
 
   it('B 运行中 + 限额：刚写给 triage 还没转发的输入被「吃掉」，休眠时重新入队，重置后补送；已转发的不重发', async () => {
@@ -4229,6 +4281,84 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     expect(await alerts()).toEqual([])
     await controller.checkUndelivered(Date.now() + 3 * MIN)
     expect((await alerts()).length).toBe(1)
+  })
+
+  describe('triage 回合结束仍未转发 → app 兜底转给 architect（TK-518）', () => {
+    const GRACE = 30_000
+    const architectWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
+    const routedOf = async (seq: number): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed' && e.inputSeq === seq).map((e) => e.text)
+    const fallbackNotes = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'session_status' && e.text.includes('兜底')).map((e) => e.text)
+
+    /** 发一条普通输入（不 @、不回复），triage 空闲时写出；返回输入编号。 */
+    async function sendPlain(text = '怎样启动 demo？'): Promise<number> {
+      await boot()
+      await controller.sendUserInput(1, text)
+      await triageReady()
+      await waitFor(() => expect(triageWrites()).toHaveLength(1))
+      return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq as number
+    }
+
+    it('idle 满宽限期仍无转发记录 → 投递给 architect、记 routed 与兜底事件，不再告警；同一输入只兜底一次', async () => {
+      const seq = await sendPlain()
+      await watchTerminal('bg-alpha-architect')
+      ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
+      const t0 = Date.now()
+      await controller.checkUndelivered(t0 + 5_000) // 第一次观察到 idle，开始计宽限期
+      expect(await fallbackNotes()).toEqual([])
+      await controller.checkUndelivered(t0 + 5_000 + GRACE - 1_000) // 宽限期内不兜底
+      expect(await fallbackNotes()).toEqual([])
+      await controller.checkUndelivered(t0 + 5_000 + GRACE)
+      expect(await fallbackNotes()).toHaveLength(1)
+      expect(await routedOf(seq)).toEqual([expect.stringContaining('alpha-architect')])
+      await waitFor(() => expect(architectWrites().some((w) => w.includes(`[input #${seq}]`) && w.includes('用户消息：怎样启动 demo？'))).toBe(true))
+      await controller.checkUndelivered(t0 + 10 * MIN)
+      await controller.checkUndelivered(t0 + 11 * MIN)
+      expect(await fallbackNotes()).toHaveLength(1)
+      expect(await routedOf(seq)).toHaveLength(1)
+      expect(await alerts()).toEqual([])
+      expect(triageWrites()).toHaveLength(1) // 不再重发给 triage
+    })
+
+    it('宽限期内 triage 补了 route_note，或用 inputSeq 回复了用户 → 不兜底', async () => {
+      const seq = await sendPlain()
+      const ctx = ctxOf()
+      const t0 = Date.now()
+      await controller.checkUndelivered(t0 + 5_000)
+      await ctx.events.append({ actor: 'alpha-triage', kind: 'message_to_user', text: '直接回答', inputSeq: seq })
+      await controller.checkUndelivered(t0 + 5_000 + 2 * GRACE)
+      expect(await fallbackNotes()).toEqual([])
+      expect(await routedOf(seq)).toEqual([])
+      expect(architectWrites()).toEqual([])
+    })
+
+    it('没有 architect：不兜底，输入留给未送达告警', async () => {
+      await sendPlain()
+      const ctx = ctxOf()
+      const names = ctx.sessionNames as Record<string, string | undefined>
+      const saved = names['architect']
+      delete names['architect']
+      try {
+        const t0 = Date.now()
+        await controller.checkUndelivered(t0 + 5_000)
+        await controller.checkUndelivered(t0 + 5_000 + GRACE)
+        await controller.checkUndelivered(t0 + 3 * MIN)
+        expect(await fallbackNotes()).toEqual([])
+        expect((await alerts()).length).toBe(1)
+      } finally {
+        if (saved !== undefined) names['architect'] = saved
+      }
+    })
+
+    it('显式 @ 指名的输入不兜底（仍走原来的转发与告警）', async () => {
+      await boot()
+      await controller.sendUserInput(1, '@architect 看一下')
+      await triageReady()
+      await waitFor(() => expect(triageWrites()).toHaveLength(1))
+      const t0 = Date.now()
+      await controller.checkUndelivered(t0 + 5_000)
+      await controller.checkUndelivered(t0 + 5_000 + 2 * GRACE)
+      expect(await fallbackNotes()).toEqual([])
+    })
   })
 })
 

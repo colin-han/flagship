@@ -13,7 +13,8 @@ import type { RepoSettingsReadView } from '@shared/ipc'
 import { REPO_PREFILL_LABELS, repoPrefillKey, repoPrefillOf, repoPrefillWarning, restoreRepoPrefill, withDerivedSlug } from '../repoSettingsPrefill'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
-import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type BranchConfirm, type NewProjectFormValues } from '../newProjectLogic'
+import { BaseBranchConfirm } from './BaseBranchConfirm'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -57,7 +58,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   const [preview, setPreview] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
+  const [confirmBranch, setConfirmBranch] = useState<BranchConfirm | null>(null)
   const [preflight, setPreflight] = useState<PreflightItem[] | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const rootSeq = useRef(0)
@@ -171,7 +172,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   const mergeChecksInvalid = form.mergeChecks ? !mergeChecksOfForm(form.mergeChecks).ok : false
   const advancedHasError = slugInvalid || slugEmpty || (rootTouched && form.worktreeRoot.trim() === '') || profile === '' || mergeChecksInvalid
 
-  const run = async (createBranch: boolean): Promise<void> => {
+  const run = async (base?: string): Promise<void> => {
     if (!ready || submitting) return
     setSubmitting(true)
     setError(null)
@@ -180,10 +181,10 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
       // 成功后由 onProjectChanged 推送切换到新项目并关闭表单。
       const result = await window.flagship.createProject(
         buildProjectConfig(formValues, defaults),
-        createBranch ? { createMainBranchFrom: 'main' } : undefined
+        base ? { createMainBranchFrom: base } : undefined
       )
       const next = nextFormState(result)
-      if (next.kind === 'confirmBranch') setConfirmBranch(next.branch)
+      if (next.kind === 'confirmBranch') setConfirmBranch({ branch: next.branch, branches: next.branches, ...(next.suggested !== undefined ? { suggested: next.suggested } : {}) })
       else if (next.kind === 'error') setError(next.message)
     } catch (err) {
       setError(errMsg(err))
@@ -194,7 +195,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
 
   const submit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    await run(false)
+    await run()
   }
 
   return (
@@ -346,21 +347,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           <MergeChecksEditor value={form.mergeChecks ?? EMPTY_MERGE_CHECKS_FORM} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={submitting} />
         </details>
       </details>
-      {confirmBranch && (
-        <div className="form-error" role="alertdialog">
-          <p>
-            主工作分支 <code>{confirmBranch}</code> 不存在。是否从 <code>main</code> 创建该分支？
-          </p>
-          <div className="row actions">
-            <button type="button" className="btn primary" onClick={() => void run(true)} disabled={submitting}>
-              创建分支并继续
-            </button>
-            <button type="button" className="btn" onClick={() => setConfirmBranch(null)} disabled={submitting}>
-              取消
-            </button>
-          </div>
-        </div>
-      )}
+      {confirmBranch && <BaseBranchConfirm confirm={confirmBranch} submitting={submitting} onConfirm={(base) => void run(base)} onCancel={() => setConfirmBranch(null)} />}
       {error && (
         <div className="form-error" role="alert">
           {error}

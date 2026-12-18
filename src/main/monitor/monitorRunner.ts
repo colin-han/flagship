@@ -167,16 +167,16 @@ export class MonitorRunner {
       run.stderr.push(line)
       if (run.stderr.length > STDERR_KEEP) run.stderr.shift()
     })
-    proc.onExit((code, signal) => {
+    proc.onExit((code, signal, error) => {
       if (run.gen !== gen) return
-      this.onExit(name, run, code, signal)
+      this.onExit(name, run, code, signal, error)
     })
   }
 
-  private onExit(name: string, run: Run, code: number | null, signal: string | null): void {
+  private onExit(name: string, run: Run, code: number | null, signal: string | null, error?: string): void {
     const ranMs = run.startedAt === undefined ? 0 : this.now() - run.startedAt
     run.proc = undefined
-    const why = signal ? `被信号 ${signal} 终止` : `退出码 ${code ?? '未知'}`
+    const why = error ? `启动失败：${error}` : signal ? `被信号 ${signal} 终止` : `退出码 ${code ?? '未知'}`
     const tail = run.stderr.length > 0 ? `；stderr：${run.stderr.join(' ⏎ ').slice(-300)}` : ''
     run.failures = ranMs >= STABLE_RUN_MS ? 0 : run.failures + 1
     this.failed(name, run, `脚本${why}（运行 ${Math.round(ranMs / 1000)}s）${tail}`)

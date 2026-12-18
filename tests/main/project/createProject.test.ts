@@ -349,6 +349,22 @@ describe('createProject', () => {
       expect(reconcile).toHaveBeenCalledTimes(1)
     })
 
+    it('基线不是 main：从所选分支创建，项目正常创建（TK-519）', async () => {
+      await git(repo, 'branch', '-m', 'main', 'master')
+      await git(repo, 'switch', 'master')
+      await createProject(project('feature/demo'), deps(), { createMainBranchFrom: 'master' })
+      expect(await git(repo, 'rev-parse', 'feature/demo')).toBe(await git(repo, 'rev-parse', 'master'))
+      expect(await store.get('demo')).toEqual(saved(project('feature/demo')))
+    })
+
+    it('BRANCH_MISSING 带基线候选，界面据此选「从哪个分支创建」（TK-519）', async () => {
+      await git(repo, 'branch', '-m', 'main', 'master')
+      await expect(createProject(project('feature/demo'), deps())).rejects.toMatchObject({
+        code: 'BRANCH_MISSING',
+        bases: { suggested: expect.any(String), branches: expect.arrayContaining(['master']) }
+      })
+    })
+
     it('main missing too: errors and creates nothing', async () => {
       await git(repo, 'branch', '-m', 'main', 'trunk')
       await expect(createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })).rejects.toThrow(/main/)
