@@ -492,9 +492,9 @@ __metadata:
   dependencies:
     "@flagship/board-core": "workspace:*"
   peerDependencies:
-    "@deepseek-ai/dsh-llm": 0.3.0-rc.1
-    "@deepseek-ai/dsh-storage-domain": 0.3.0-rc.1
-    "@deepseek-ai/dsh-tools": 0.3.0-rc.1
+    "@deepseek-ai/dsh-llm": 0.2.3-alpha.4 || 0.3.0-rc.1
+    "@deepseek-ai/dsh-storage-domain": 0.2.3-alpha.4 || 0.3.0-rc.1
+    "@deepseek-ai/dsh-tools": 0.2.3-alpha.4 || 0.3.0-rc.1
     zod: ^4.6.6
   peerDependenciesMeta:
     "@deepseek-ai/dsh-llm":

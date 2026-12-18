@@ -1,0 +1,5 @@
+# DSH bundle：由 DSH「Plugins」页 / `dsh plugin` 安装后，这段 patch 叠到 profile 上，把插件入口挂进去。
+# name 写包名，由 DSH 从 profile 的 node_modules 解析（走 package.json 的 exports["."] → lib/index.js）。
+- insert:
+    - id: flagship-dsh-plugin
+      name: '@flagship/dsh-plugin'
