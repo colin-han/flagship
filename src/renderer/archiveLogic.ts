@@ -1,3 +1,4 @@
+import type { OverviewArchivedProject } from '@shared/overview'
 import { ARCHIVE_PHASE_LABEL, formatBytes, type ArchiveInfo, type ArchiveProgress, type ArchiveResult, type ArchiveWorktreeInfo, type UnarchiveResult } from '@shared/projectArchive'
 
 /** 进度文案：`阶段 · 当前项`；当前项缺省只显示阶段。 */
@@ -39,6 +40,8 @@ export function restoreResultLines(r: UnarchiveResult): string[] {
     if (w.setupError) lines.push(`${w.label} 的 worktree 初始化失败：${w.setupError}`)
   }
   lines.push(`压缩包已保留为：${r.restoredArchivePath}（可自行删除）`)
+  if (r.opened === true) lines.push('项目已打开，团队继续执行')
+  if (r.opened === false) lines.push(`项目已恢复，但自动打开失败：${r.openError ?? '未知原因'}（可从项目切换菜单手动打开）`)
   return lines
 }
 
@@ -47,4 +50,15 @@ export function archiveInfoText(info: Pick<ArchiveInfo, 'archivedAt' | 'freedByt
   const t = new Date(info.archivedAt)
   const when = Number.isNaN(t.getTime()) ? info.archivedAt : t.toLocaleString()
   return `归档于 ${when}，释放约 ${formatBytes(info.freedBytes)}`
+}
+
+/** 总览「已归档」分组里一行的说明：归档时间与压缩包大小（有就显示）。 */
+export function archivedRowMeta(p: Pick<OverviewArchivedProject, 'archivedAt' | 'archiveBytes'>): string {
+  const parts: string[] = []
+  if (p.archivedAt) {
+    const t = new Date(p.archivedAt)
+    parts.push(`归档于 ${Number.isNaN(t.getTime()) ? p.archivedAt : t.toLocaleString()}`)
+  }
+  if (p.archiveBytes !== undefined) parts.push(`压缩包 ${formatBytes(p.archiveBytes)}`)
+  return parts.join(' · ')
 }

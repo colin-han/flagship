@@ -130,6 +130,9 @@ export interface UnarchiveResult {
   /** 改名后的压缩包（*.restored.tar.gz） */
   restoredArchivePath: string
   worktrees: UnarchiveWorktreeResult[]
+  /** 恢复后是否已打开项目（TK-523，经「恢复并打开」入口才有）；打开失败时为 false 并带 openError */
+  opened?: boolean
+  openError?: string
 }
 
 /** 进度推送：阶段 + 当前项。 */

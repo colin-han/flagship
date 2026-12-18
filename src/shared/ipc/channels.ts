@@ -27,6 +27,7 @@ export const IPC = {
   archiveInfo: 'flagship:archiveInfo',
   archiveProject: 'flagship:archiveProject',
   unarchiveProject: 'flagship:unarchiveProject',
+  restoreAndOpenProject: 'flagship:restoreAndOpenProject',
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',

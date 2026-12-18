@@ -109,6 +109,8 @@
 .overview-closed-item { display: flex; align-items: center; gap: 6px; }
 .overview-closed-item .overview-closed-row { flex: 1; width: auto; }
 .overview-card-archive { flex: none; }
+.overview-archived-row { cursor: default; }
+.overview-archived-meta { margin-left: auto; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
 .overview-card-archive.push { margin-left: auto; }
 .overview-closed-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: none; border-radius: 4px; padding: 3px 6px; cursor: pointer; color: var(--text-dim); text-align: left; min-width: 0; }
 .overview-closed-row:hover { background: var(--bg-active); color: var(--text); }

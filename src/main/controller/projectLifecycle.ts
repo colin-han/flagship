@@ -834,6 +834,23 @@ export class ProjectLifecycleService {
     }
   }
 
+  /**
+   * 恢复并打开（TK-523）：先恢复（解包数据、重建 worktree、放回未提交改动），成功后打开项目让团队继续执行；
+   * 恢复失败抛出原因、不打开（项目保持已归档）。openAs：'reopen' 聚焦已有窗口或新开窗口（总览入口）；'switch' 在发起窗口里切换（侧栏入口）。
+   * 恢复成功但打开失败时不抛错：结果带 opened:false 与 openError（项目已恢复，可手动打开）。
+   */
+  async restoreAndOpen(windowId: WindowId, slug: string, openAs: 'reopen' | 'switch'): Promise<UnarchiveResult> {
+    const r = await this.unarchiveProject(slug)
+    try {
+      if (openAs === 'switch') await this.switchProject(windowId, slug)
+      else await this.reopenProject(slug)
+      return { ...r, opened: true }
+    } catch (e) {
+      console.error(`[项目] 恢复 ${slug} 后打开失败：`, errMsg(e))
+      return { ...r, opened: false, openError: errMsg(e) }
+    }
+  }
+
   /** 恢复的本体（调用方已在 windowState.serial 内）；旧式归档（没有 archive.json）只清标记。 */
   private async restoreNow(cfg: ProjectConfig): Promise<UnarchiveResult> {
     const ops = this.archiveOps(cfg, 'unarchive')
