@@ -90,7 +90,7 @@ test('归档项目：预检确认弹窗 → 归档；列表默认隐藏，"显�
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
 })
 
-test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会被丢弃；取消不做任何事', async () => {
+test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会打包保存；取消不做任何事', async () => {
   const page = app.window
   // 找一个存在的 worktree，往里放一个未提交文件
   const preview = await page.evaluate(() => window.flagship.archivePreview('omega'))
@@ -100,7 +100,7 @@ test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会被�
   writeFileSync(join(target.path, 'e2e-uncommitted.txt'), 'dirty\n')
   await projectMenu('project-archive')
   const warning = page.locator('[data-testid="archive-dirty-warning"]')
-  await expect(warning).toContainText('会被丢弃', { timeout: 30_000 })
+  await expect(warning).toContainText('打包保存', { timeout: 30_000 })
   await expect(warning).toContainText(target.label)
   await expect(page.locator(`[data-testid="archive-wt-${target.role}"]`)).toHaveClass(/archive-dirty/)
   await page.screenshot({ path: screenshotPath('45-project-archive-dirty'), fullPage: true })

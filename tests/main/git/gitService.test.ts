@@ -9,6 +9,7 @@ import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import {
   GitSetupError,
   assertRepoAndBranch,
+  baseBranchOptions,
   branchCheckedOutAt,
   createBranch,
   ensureWorktree,
@@ -180,5 +181,52 @@ describe('createBranch', () => {
   })
   it('assertRepoAndBranch reports BRANCH_MISSING with the branch', async () => {
     await expect(assertRepoAndBranch(repo, 'nope')).rejects.toMatchObject({ code: 'BRANCH_MISSING', branch: 'nope' })
+  })
+})
+
+describe('基线分支候选（TK-519）', () => {
+  it('BRANCH_MISSING 带本地分支与建议基线（develop 和 main 都有取 develop）', async () => {
+    const err = await assertRepoAndBranch(repo, 'feature/demo').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(GitSetupError)
+    expect((err as GitSetupError).bases).toEqual({ branches: ['develop', 'main'], suggested: 'develop' })
+  })
+
+  it('只有 master：建议 master；用 master 作基线创建，新分支指向 master 的提交', async () => {
+    await git(repo, 'branch', '-m', 'main', 'master')
+    await git(repo, 'branch', '-D', 'develop')
+    expect(await baseBranchOptions(repo)).toEqual({ branches: ['master'], suggested: 'master' })
+    await createBranch(repo, 'feature/demo', 'master')
+    expect(await git(repo, 'rev-parse', 'feature/demo')).toBe(await git(repo, 'rev-parse', 'master'))
+  })
+
+  it('只有 develop：建议 develop', async () => {
+    await git(repo, 'switch', 'develop')
+    await git(repo, 'branch', '-D', 'main')
+    expect(await baseBranchOptions(repo)).toEqual({ branches: ['develop'], suggested: 'develop' })
+  })
+
+  it('develop / main / master 都没有：退回当前分支；不参考 origin/HEAD', async () => {
+    await git(repo, 'switch', '-c', 'work')
+    await git(repo, 'branch', '-D', 'main', 'develop')
+    await git(repo, 'branch', 'trunk')
+    await git(repo, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+    await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+    expect(await baseBranchOptions(repo)).toEqual({ branches: ['trunk', 'work'], suggested: 'work' })
+  })
+
+  it('没有任何本地分支（游离 HEAD）：候选为空，可用 HEAD 作基线创建', async () => {
+    await git(repo, 'checkout', '--detach')
+    await git(repo, 'branch', '-D', 'main', 'develop')
+    expect(await baseBranchOptions(repo)).toEqual({ branches: [] })
+    await createBranch(repo, 'feature/demo', 'HEAD')
+    expect(await git(repo, 'rev-parse', 'feature/demo')).toBe(await git(repo, 'rev-parse', 'HEAD'))
+  })
+
+  it('基线不存在：BASE_MISSING 提示列出可选分支，什么也不创建', async () => {
+    await git(repo, 'branch', '-m', 'main', 'master')
+    const err = await createBranch(repo, 'feature/demo', 'main').catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: 'BASE_MISSING' })
+    expect((err as Error).message).toMatch(/基线分支 main 不存在，可选：.*master/)
+    expect(await git(repo, 'branch', '--list', 'feature/demo')).toBe('')
   })
 })

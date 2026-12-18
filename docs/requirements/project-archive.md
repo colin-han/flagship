@@ -2,7 +2,7 @@
 
 ## 1. 目标
 
-归档项目时尽量释放磁盘空间，同时**不丢失无法恢复的数据**；以后恢复（unarchive）时，项目回到归档那一刻的状态（未提交的改动除外，见 §2）。
+归档项目时尽量释放磁盘空间，同时**不丢失无法恢复的数据**；以后恢复（unarchive）时，项目回到归档那一刻的状态（含各 worktree 的未提交改动，见 §2 q1）。
 
 TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归档完全取代旧归档**（D-69 q5），界面上的「归档 / 取消归档」入口和 `flagship_project_archive`（R2）工具都改走本流程。
 
@@ -12,7 +12,7 @@ TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归�
 
 | # | 问题 | 决定 |
 |---|---|---|
-| q1 | worktree 里有未提交的改动 | **直接丢弃**。预检时列出哪些 worktree 有未提交改动（文件数），用户在确认弹窗里能看到「这些改动会被丢弃」 |
+| q1 | worktree 里有未提交的改动 | **打包保存，恢复时放回**（用户 12-17，#22247，取代 D-69 原决定「直接丢弃」）。预检时列出哪些 worktree 有未提交改动（文件数），确认弹窗写「这些未提交的改动会打包保存，恢复时放回」。已跟踪文件的改动存成 `git diff --binary HEAD` 的 patch；未跟踪且未被 .gitignore 忽略的文件按原相对路径原样打包；被忽略的文件（`node_modules`、构建产物等）不保存 |
 | q2 | Claude Code 会话记录（`~/.claude/projects/`） | **不动**，留在原处。恢复时 worktree 重建在**原路径**，`--resume` 和成本统计继续可用 |
 | q3 | 已合并的任务分支 | **保留**，不删任何分支 |
 | q4 | 压缩包存放位置 | `<数据目录>/archives/`，设置页可以改（新增应用设置 `archiveDir`，空 = 默认） |
@@ -30,13 +30,14 @@ TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归�
 ```mermaid
 flowchart TD
     A[用户点「归档」/ agent 调 flagship_project_archive 并获允许] --> B[预检 archivePreview]
-    B --> C{确认弹窗：worktree 列表、有未提交改动的会被丢弃、预计释放空间、压缩包位置}
+    B --> C{确认弹窗：worktree 列表、有未提交改动的会打包保存、预计释放空间、压缩包位置}
     C -->|取消| Z[不做任何事]
     C -->|确认| D[关闭项目：停全部会话 / Monitor 脚本 / scheduler 触发]
-    D --> E[写清单 manifest.json：每个 worktree 的会话、路径、分支、HEAD]
+    D --> D2[有未提交改动的 worktree：patch + 未跟踪文件存进数据目录 worktrees/会话名/]
+    D2 --> E[写清单 manifest.json：每个 worktree 的会话、路径、分支、HEAD、savedChanges]
     E --> F[打包项目数据目录 → archives/slug-时间戳.tar.gz]
     F --> G[校验：重新列出压缩包内容，与清单里的文件列表、条数一致]
-    G -->|失败| X[删除不完整的压缩包，项目保持「已关闭、未归档」，报错]
+    G -->|失败（含保存改动失败）| X[删除不完整的压缩包与 worktrees/，项目保持「已关闭、未归档」，报错]
     G -->|通过| H[逐个删除 worktree 目录]
     H --> I[删除已打包的数据文件，只保留 project.json 与 archive.json]
     I --> J[project.json 标记 archived，时间线 / 日志记录：释放空间、压缩包路径、失败项]
@@ -54,12 +55,13 @@ flowchart TD
 
 ### 4.2 压缩包内容
 
+- `worktrees/<会话名>/`（TK-521，只有存在未提交改动的 worktree 才有）：`changes.patch`（`git diff --binary HEAD`，含暂存与未暂存的已跟踪文件改动；没有则无此文件）与 `files/`（未跟踪、未被忽略的文件，按它们在 worktree 里的相对路径存放）；这个目录只在归档期间存在于数据目录里，打包后随其余数据一起被清理，恢复时也不当作项目数据放回；
 - 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），排除 `*.lock`；
 - `manifest.json`：
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "slug": "flagship",
   "archivedAt": "2026-12-01T10:00:00.000Z",
   "appVersion": "0.3.64",
@@ -67,11 +69,14 @@ flowchart TD
   "mainBranch": "develop",
   "worktrees": [
     { "session": "flagship-w-1", "label": "W-1（W-H-1）", "path": "/Users/…/flagship-worktrees/w-1",
-      "branch": "task/TK-365-…", "head": "abc123…", "detachedRef": null, "dirtyFiles": 0 }
+      "branch": "task/TK-365-…", "head": "abc123…", "detachedRef": null, "dirtyFiles": 3,
+      "savedChanges": { "patch": "worktrees/flagship-w-1/changes.patch", "filesDir": "worktrees/flagship-w-1/files", "files": ["notes/todo.md"] } }
   ],
   "files": 1234
 }
 ```
+
+`version` 为 2（TK-521 起）；1 是旧版（未提交改动直接丢弃，没有 `savedChanges`），**恢复时两个版本都接受**。`savedChanges` 缺省表示该 worktree 当时没有未提交改动（或旧版）。
 
 格式用 `tar.gz`（系统 `tar`，macOS 自带 bsdtar）。先写到 `<archiveDir>/.<名>.partial`，校验通过后改名为正式名，避免留下看似完整的半成品。
 
@@ -86,7 +91,7 @@ flowchart TD
 
 ### 4.4 失败处理
 
-- 打包或校验失败：删除 partial 文件，不删任何 worktree 或数据，项目保持已关闭、未归档，界面提示原因；
+- 打包或校验失败（含保存未提交改动失败）：删除 partial 文件与 `worktrees/`，不删任何 worktree 或数据，项目保持已关闭、未归档，界面提示原因；
 - 删除 worktree 时个别失败（如文件被占用）：继续删其余的，失败项记入 `archive.json` 的 `failed` 与时间线，项目仍标记为已归档（数据都已在压缩包里）；恢复时对已存在的 worktree 目录走复用逻辑（`ensureWorktree` 的 reused）；
 - 整个过程串行执行（与删除项目共用 `windowState.serial`），同一项目不能同时归档 / 恢复。
 
@@ -98,20 +103,22 @@ flowchart TD
     B --> C[解包到临时目录，校验 manifest.json]
     C --> D[把数据文件放回 projects/slug/，不覆盖 project.json]
     D --> E[按清单逐个重建 worktree：原路径、原分支；detached 的用 refs/flagship-archive 检出]
-    E --> F[对新建的 worktree 跑项目的 worktreeSetup 钩子]
+    E --> E2[有 savedChanges 的：git apply patch，再把未跟踪文件放回原位]
+    E2 --> F[对新建的 worktree 跑项目的 worktreeSetup 钩子]
     F --> G[清除 archived 标记，删除 archive.json；压缩包改名为 *.restored.tar.gz 保留]
     G --> H[项目回到「已关闭」，用户打开时会话按需启动]
 ```
 
 - 分支已不存在（被人删掉）：从清单里的 HEAD 提交建同名分支；HEAD 提交也不存在时跳过该 worktree，记入结果，会话下次启动时按常规逻辑新建 worktree；
 - 原路径已被别的东西占用（非该仓库的 worktree）：跳过并报告，不覆盖；
+- **放回未提交改动**（TK-521）：在新建的 worktree 上先 `git apply` patch，再把未跟踪文件复制回原相对路径（已存在的文件不覆盖）。任何一步失败都**不让恢复整体失败**：patch 与文件原样保留在数据目录 `restored-changes/<会话名>/`，恢复结果与「项目已从归档恢复」事件里写明位置和原因；worktree 目录已存在（复用）或没能重建时同样保留，不覆盖现有文件；
 - 恢复成功后压缩包**不删**，改名为 `*.restored.tar.gz`，由用户自己清理（界面在恢复完成提示里给出路径）；
 - 恢复后不自动打开项目，与旧的取消归档行为一致。
 
 ## 6. 接口
 
 - IPC：`project:archivePreview(slug)` → 预检结果；`project:archive(slug)` → 归档结果（释放空间、压缩包路径、失败项）；`project:unarchive(slug)` → 恢复结果。长操作期间推送进度事件（阶段 + 当前项），界面显示进度；
-- `flagship_project_archive(archived, reason)`（R2）：确认弹窗里展示预检摘要（worktree 数、会被丢弃的未提交改动、预计释放空间），允许后执行同一流程；
+- `flagship_project_archive(archived, reason)`（R2）：确认弹窗里展示预检摘要（worktree 数、会打包保存的未提交改动、预计释放空间），允许后执行同一流程；
 - 应用设置 `archiveDir`（可选，绝对路径；空 = `<数据目录>/archives/`），设置页可选目录。
 
 ## 7. 任务拆分
@@ -128,3 +135,8 @@ flowchart TD
 - IPC：`archivePreview` / `archiveProject` / `unarchiveProject`，进度推送 `archiveProgress`（`{ slug, op, phase, item? }`）。
 - 应用设置 `archiveDir`（绝对路径）；`resolveArchiveDir` 空 = `<数据目录>/archives/`。设置页 UI 由界面任务做。
 - agent 工具 `flagship_project_archive`：确认弹窗「之后」一栏带预检摘要（`archivePreviewSummary`）；预检失败（如空间不足）时拒绝提交。
+
+## 9. 总览窗口入口与未提交改动保存（TK-521）
+
+- 总览窗口（独立窗口）的每个项目卡片、以及「已关闭」分组里的每一行都有「归档」按钮（已归档的项目不在总览里）；点击打开与侧栏入口相同的 `ArchiveDialog`（预检 → 确认 → 进度 → 结果），不打开 / 切换项目主窗口；运行中的项目由归档流程先停止全部会话（确认弹窗文案不变）。
+- 未提交改动保存见 §2 q1、§4.2、§5；`ArchiveInfo` 新增 `saved`（保存了改动的 worktree 与文件数），`discarded` 只在旧归档里有值；进度阶段新增「保存未提交改动」（`saving-changes`）。

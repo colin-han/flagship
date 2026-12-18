@@ -64,7 +64,10 @@ export interface CreateProjectOptions {
   /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批讨论 / 任务，成功后结束助手会话 */
   setupAssistantId?: string
 }
-export type CreateProjectResult = { ok: true } | { ok: false; code?: string; branch?: string; message: string }
+export type CreateProjectResult =
+  | { ok: true }
+  /** BRANCH_MISSING 时带 baseBranches / suggestedBase（TK-519）：确认框据此让用户选「从哪个分支创建」 */
+  | { ok: false; code?: string; branch?: string; message: string; baseBranches?: string[]; suggestedBase?: string }
 
 /** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
 export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'wake'

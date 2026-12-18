@@ -9,6 +9,7 @@ import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
+import { readSetupChat } from './project/setupChatLog'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
 import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
@@ -390,6 +391,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     const p = await c.store.get(slugArg(slug))
     return p ? skillCache.list(p.repoPath) : []
   })
+  // 创建对话留档（TK-520）：项目数据目录里的 setup-chat.json，没有返回 null
+  handle(IPC.readSetupChat, (_e, slug: unknown) => readSetupChat(c.deps.paths.projectDir(parse(slugParam, slug, 'slug'))))
   // 智能 Profile 的网络确认（TK-333）
   handle(IPC.networkState, () => c.smartNetwork.view())
   handle(IPC.openLocalNetworkSettings, () => c.smartNetwork.openLocalNetworkSettings())

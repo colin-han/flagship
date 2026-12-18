@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
-import { buildRouting, findUndelivered, routeBadges, UNDELIVERED_MS, UNDELIVERED_WINDOW_MS, type Route } from '../../src/shared/routing'
+import { buildRouting, findTriageUnforwarded, findUndelivered, routeBadges, TRIAGE_FALLBACK_GRACE_MS, UNDELIVERED_MS, UNDELIVERED_WINDOW_MS, type Route } from '../../src/shared/routing'
 
 const T0 = Date.parse('2026-02-01T12:00:00Z')
 const at = (ms: number): string => new Date(T0 + ms).toISOString()
@@ -131,5 +131,61 @@ describe('findUndelivered：直接投递到讨论 / 任务的消息（TK-230）'
     reset()
     const events = [ev('user_input', 0, { targetRef: 'D-3' }), ev('user_input', 0, { targetRef: 'P-2', mentions: ['p-architect'] })]
     expect(findUndelivered(events, T0 + UNDELIVERED_MS).map((e) => e.seq)).toEqual([2])
+  })
+})
+
+describe('findTriageUnforwarded（TK-518）', () => {
+  const G = TRIAGE_FALLBACK_GRACE_MS
+  const written = (offset: number) => (): number | undefined => T0 + offset
+  const base = (extra: Partial<FlagshipEvent> = {}): FlagshipEvent[] => {
+    reset()
+    return [ev('user_input', 0, extra)]
+  }
+  const run = (events: FlagshipEvent[], o: { now: number; idleSince: number; writtenAt?: (seq: number) => number | undefined }): number[] =>
+    findTriageUnforwarded(events, { writtenAt: written(1_000), ...o }).map((e) => e.seq)
+
+  it('写给 triage 与 triage idle 都满宽限期、没有任何处理记录 → 兜底', () => {
+    const events = base()
+    expect(run(events, { now: T0 + 1_000 + G, idleSince: T0 + 1_000 })).toEqual([1])
+  })
+
+  it('triage 回到 idle 未满宽限期（idleSince 太近）→ 不兜底；输入写出未满宽限期 → 不兜底', () => {
+    const events = base()
+    expect(run(events, { now: T0 + 60_000, idleSince: T0 + 60_000 - G + 1 })).toEqual([])
+    expect(run(events, { now: T0 + 1_000 + G - 1, idleSince: T0 })).toEqual([])
+  })
+
+  it('没写给 triage（排队中 / 直接投递，writtenAt 为 undefined）→ 不兜底', () => {
+    expect(run(base(), { now: T0 + 10 * MIN, idleSince: T0, writtenAt: () => undefined })).toEqual([])
+  })
+
+  it('已有 routed / 用 inputSeq 回复用户 / 建讨论 / 移走 → 算已处理；重发与告警不算', () => {
+    for (const kind of ['routed', 'message_to_user', 'question_to_user', 'discussion_created', 'task_created', 'input_moved'] as const) {
+      const events = base()
+      events.push(ev(kind, 5_000, { inputSeq: 1 }))
+      expect(run(events, { now: T0 + 10 * MIN, idleSince: T0 }), kind).toEqual([])
+    }
+    const events = base()
+    events.push(ev('input_resent', 5_000, { inputSeq: 1 }), ev('error', 6_000, { inputSeq: 1 }))
+    expect(run(events, { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([1])
+  })
+
+  it('兜底事件（带 inputSeq）落账后不再兜底第二次', () => {
+    const events = base()
+    events.push(ev('session_status', 40_000, { inputSeq: 1 }))
+    expect(run(events, { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
+  })
+
+  it('@ 指名 / 调整对象 / 直接投递到讨论或任务的输入不兜底；超出窗口的历史输入不兜底', () => {
+    expect(run(base({ mentions: ['alpha-worker-1'] }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
+    expect(run(base({ configTargets: [{ kind: 'monitor', name: 'm' }] }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
+    expect(run(base({ targetRef: 'D-1' }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
+    expect(run(base(), { now: T0 + UNDELIVERED_WINDOW_MS + 1, idleSince: T0 })).toEqual([])
+  })
+
+  it('多条输入各自判断：只兜底没处理的那些', () => {
+    reset()
+    const events = [ev('user_input', 0), ev('user_input', 1_000), ev('routed', 2_000, { inputSeq: 1 })]
+    expect(run(events, { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([2])
   })
 })

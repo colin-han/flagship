@@ -153,6 +153,7 @@ export const IPC = {
   networkState: 'flagship:networkState',
   openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
   listSkills: 'flagship:listSkills',
+  readSetupChat: 'flagship:readSetupChat',
   windowCloseReply: 'flagship:windowCloseReply',
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',

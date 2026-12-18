@@ -8,7 +8,7 @@ import { tokenMatches, writeMcpConfig } from '../mcp/mcpServer'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions, type SetupToolContext } from '../mcp/setupTools'
 import type { CreateProjectResult, RepoSettingsReadView } from '../../shared/ipc'
 import { settingsFileName } from '../../shared/projectSettingsFile'
-import { applyChatEvent, emptyChat, StreamJsonParser, userInputLine, type ChatEvent, type ChatState } from '../../shared/setupChat'
+import { applyChatEvent, buildSetupChatLog, emptyChat, StreamJsonParser, userInputLine, type ChatEvent, type ChatState, type SetupChatLog } from '../../shared/setupChat'
 import {
   applyDraftOp,
   applyRepoFileToDraft,
@@ -153,6 +153,8 @@ export interface SetupAssistantDeps {
   readRepoSettings?: (repoPath: string, mainBranch: string) => Promise<RepoSettingsReadView>
   newToken?: () => string
   setTimer?: (fn: () => void, ms: number) => Timer
+  /** 当前时间（epoch ms，默认 Date.now）：创建对话留档给消息打时间戳，测试注入 */
+  now?: () => number
 }
 
 interface SetupSession {
@@ -179,6 +181,9 @@ interface SetupSession {
   stderr: string
   ended: boolean
   msgSeq: number
+  /** 创建对话留档（TK-520）：消息 id → 首次出现的时间；工具调用（只记名字）按发生顺序 */
+  msgTimes: Map<string, number>
+  toolLog: { id: string; name: string; at: number; after: number }[]
 }
 
 /**
@@ -213,7 +218,9 @@ export class SetupAssistantService {
       heldForNetwork: false,
       stderr: '',
       ended: false,
-      msgSeq: 0
+      msgSeq: 0,
+      msgTimes: new Map(),
+      toolLog: []
     }
     this.sessions.set(id, s)
     try {
@@ -327,6 +334,13 @@ export class SetupAssistantService {
     return this.sessions.size
   }
 
+  /** 创建成功时导出对话留档（TK-520）：只含可见文本与工具名摘要；会话已结束 / 不属于该窗口返回 undefined。须在 {@link created} 之前调用。 */
+  exportChatLog(windowId: number, id: string, slug: string, createdAt: number): SetupChatLog | undefined {
+    const s = this.own(windowId, id)
+    if (!s) return undefined
+    return buildSetupChatLog({ slug, createdAt }, s.chat.messages, s.msgTimes, s.toolLog)
+  }
+
   /** 当前聊天记录（测试用） */
   chatOf(id: string): ChatState | undefined {
     return this.sessions.get(id)?.chat
@@ -425,6 +439,9 @@ export class SetupAssistantService {
 
   private emit(s: SetupSession, ev: ChatEvent): void {
     s.chat = applyChatEvent(s.chat, ev)
+    const at = (this.deps.now ?? Date.now)()
+    for (const m of s.chat.messages) if (!s.msgTimes.has(m.id)) s.msgTimes.set(m.id, at)
+    if (ev.t === 'status' && ev.tool && !s.toolLog.some((t) => t.id === ev.tool?.id)) s.toolLog.push({ id: ev.tool.id, name: ev.tool.name, at, after: s.chat.messages.length })
     this.deps.onChat(s.windowId, s.id, ev)
   }
 

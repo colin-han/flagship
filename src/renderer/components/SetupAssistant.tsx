@@ -8,7 +8,8 @@ import { applyChatEvent, emptyChat, SETUP_EXAMPLES, SETUP_INTRO, type ChatState 
 import { baseName, setupSlugOf } from '@shared/projectDefaults'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf } from '../newProjectLogic'
+import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf, type BranchConfirm } from '../newProjectLogic'
+import { BaseBranchConfirm } from './BaseBranchConfirm'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from '../mergeChecksLogic'
 import { IconPicker } from './IconPicker'
 import { MergeChecksEditor } from './MergeChecksEditor'
@@ -303,7 +304,7 @@ interface PreviewProps {
 
 function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
-  const [confirmBranch, setConfirmBranch] = useState<string | null>(null)
+  const [confirmBranch, setConfirmBranch] = useState<BranchConfirm | null>(null)
   const [switching, setSwitching] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [defaultRoot, setDefaultRoot] = useState('')
@@ -372,16 +373,16 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
 
   const block = submitting ? null : (trustBlock ?? setupCreateBlock(draft, slug))
 
-  const create = async (createBranch: boolean): Promise<void> => {
+  const create = async (base?: string): Promise<void> => {
     if (!draft || !session || block || submitting) return
     setSubmitting(true)
     setError(null)
     setConfirmBranch(null)
     try {
       // 主进程按草案拼配置并创建（与助手的 setup_create 同一条路径）；成功后由 onProjectChanged 推送切换到新项目
-      const result = await window.flagship.setupAssistantCreate(session.id, createBranch ? { createMainBranchFrom: 'main' } : {})
+      const result = await window.flagship.setupAssistantCreate(session.id, base ? { createMainBranchFrom: base } : {})
       const next = nextFormState(result)
-      if (next.kind === 'confirmBranch') setConfirmBranch(next.branch)
+      if (next.kind === 'confirmBranch') setConfirmBranch({ branch: next.branch, branches: next.branches, ...(next.suggested !== undefined ? { suggested: next.suggested } : {}) })
       else if (next.kind === 'error') setError(next.message)
     } catch (e) {
       setError(errMsg(e))
@@ -495,28 +496,14 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
           ))}
         </div>
       )}
-      {confirmBranch && (
-        <div className="form-error" role="alertdialog">
-          <p>
-            主工作分支 <code>{confirmBranch}</code> 不存在。是否从 <code>main</code> 创建该分支？
-          </p>
-          <div className="row actions">
-            <button type="button" className="btn primary" onClick={() => void create(true)} disabled={submitting}>
-              创建分支并继续
-            </button>
-            <button type="button" className="btn" onClick={() => setConfirmBranch(null)} disabled={submitting}>
-              取消
-            </button>
-          </div>
-        </div>
-      )}
+      {confirmBranch && <BaseBranchConfirm confirm={confirmBranch} submitting={submitting} onConfirm={(base) => void create(base)} onCancel={() => setConfirmBranch(null)} />}
       {error && (
         <div className="form-error" role="alert">
           {error}
         </div>
       )}
       <div className="row actions">
-        <button type="button" className="btn primary" disabled={block !== null || submitting} title={block ?? undefined} onClick={() => void create(false)} data-testid="setup-create">
+        <button type="button" className="btn primary" disabled={block !== null || submitting} title={block ?? undefined} onClick={() => void create()} data-testid="setup-create">
           {submitting ? '创建中…（校验仓库并启动会话）' : '创建项目'}
         </button>
         <button type="button" className="btn" onClick={onCancel} disabled={submitting} data-testid="setup-cancel">

@@ -9,6 +9,8 @@ import { stalledForMs } from '../attention'
 import { TASK_STATUS_LABEL, monitorRef, workerRef } from '../components/labels'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { NetworkConfirmDialog } from '../components/NetworkConfirmDialog'
+import { ArchiveDialog } from '../components/ArchiveDialog'
+import { useStore } from '../store'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { assignMasonryColumns, masonryColumnCount } from './masonryLogic'
@@ -98,6 +100,12 @@ export function OverviewApp(): React.JSX.Element {
       .finally(() => setBusySlug(null))
   }, [])
 
+  /** 归档（TK-521）：复用主窗口的归档确认弹窗（预检 → 确认 → 归档），不打开 / 切换项目主窗口 */
+  const archive = useCallback((slug: string): void => {
+    void useStore.getState().refreshProjects() // 弹窗标题要用项目名
+    useStore.getState().openArchiveDialog(slug, 'archive')
+  }, [])
+
   const { open: list, closed } = snapshot ? splitOverview(snapshot.projects) : { open: [], closed: [] }
   const [closedExpanded, setClosedExpanded] = useState(loadClosedExpanded)
   const toggleClosed = useCallback((): void => {
@@ -109,7 +117,7 @@ export function OverviewApp(): React.JSX.Element {
   const cards = new Map(
     list.map((p) => [
       p.slug,
-      <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} onOpenProject={() => reopen(p.slug)} busy={busySlug === p.slug} onStop={() => stop(p.slug)} />
+      <ProjectBlock key={p.slug} p={p} now={now} config={projects.find((c) => c.slug === p.slug)} onJump={(ref) => jump(p.slug, ref)} onOpenProject={() => reopen(p.slug)} busy={busySlug === p.slug} onStop={() => stop(p.slug)} onArchive={() => archive(p.slug)} />
     ])
   )
   const background = list.filter((p) => p.state === 'background')
@@ -119,6 +127,7 @@ export function OverviewApp(): React.JSX.Element {
       <div className="overview" data-testid="overview">
         {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
         <NetworkConfirmDialog />
+        <ArchiveDialog />
         <div className="overview-head">
           <h2>跨项目总览</h2>
         </div>
@@ -129,7 +138,7 @@ export function OverviewApp(): React.JSX.Element {
         {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
         {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
         <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
-        {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} /> : null}
+        {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} onArchive={archive} /> : null}
       </div>
     </div>
   )
@@ -138,7 +147,7 @@ export function OverviewApp(): React.JSX.Element {
 /**
  * 已关闭的项目（TK-437）：列表末尾的折叠分组，展开后每个项目只显示图标与项目名一行，点击打开项目；不显示任何详情。
  */
-function ClosedGroup({ projects, configs, expanded, onToggle, onOpen }: { projects: readonly OverviewProject[]; configs: readonly ProjectConfig[]; expanded: boolean; onToggle(): void; onOpen(slug: string): void }): React.JSX.Element {
+function ClosedGroup({ projects, configs, expanded, onToggle, onOpen, onArchive }: { projects: readonly OverviewProject[]; configs: readonly ProjectConfig[]; expanded: boolean; onToggle(): void; onOpen(slug: string): void; onArchive(slug: string): void }): React.JSX.Element {
   return (
     <section className="overview-closed" data-testid="overview-closed">
       <button type="button" className="overview-closed-title" aria-expanded={expanded} onClick={onToggle} data-testid="overview-closed-toggle">
@@ -149,10 +158,15 @@ function ClosedGroup({ projects, configs, expanded, onToggle, onOpen }: { projec
           {projects.map((p) => {
             const config = configs.find((c) => c.slug === p.slug)
             return (
-              <button key={p.slug} type="button" className="overview-closed-row" onClick={() => onOpen(p.slug)} data-testid={`overview-closed-${p.slug}`} title={`打开 ${p.name}`}>
-                {config ? <ProjectIconView project={config} size={20} /> : null}
-                <span className="overview-closed-name">{p.name}</span>
-              </button>
+              <div key={p.slug} className="overview-closed-item">
+                <button type="button" className="overview-closed-row" onClick={() => onOpen(p.slug)} data-testid={`overview-closed-${p.slug}`} title={`打开 ${p.name}`}>
+                  {config ? <ProjectIconView project={config} size={20} /> : null}
+                  <span className="overview-closed-name">{p.name}</span>
+                </button>
+                <button type="button" className="btn small overview-card-archive" onClick={() => onArchive(p.slug)} data-testid={`overview-closed-archive-${p.slug}`} title="归档：打包数据并删除各 worktree 以释放磁盘空间，可随时恢复">
+                  归档
+                </button>
+              </div>
             )
           })}
         </div>
@@ -311,7 +325,7 @@ const nextRunText = (iso: string, now: number): string => {
   return ms <= 0 ? '即将触发' : `${formatWait(ms)}后`
 }
 
-function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void; onOpenProject(): void; busy: boolean; onStop(): void }): React.JSX.Element {
+function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onArchive }: { p: OverviewProject; now: number; config: Parameters<typeof ProjectIconView>[0]['project'] | undefined; onJump(ref: string): void; onOpenProject(): void; busy: boolean; onStop(): void; onArchive(): void }): React.JSX.Element {
   const stalled = p.active.flatMap((t) => {
     const ms = stalledForMs(t, now)
     return ms === undefined ? [] : [{ t, ms }]
@@ -331,6 +345,9 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop }: {
             {busy ? '正在关闭…' : '彻底关闭'}
           </button>
         ) : null}
+        <button type="button" className={`btn small overview-card-archive${p.state === 'background' ? '' : ' push'}`} disabled={busy} onClick={onArchive} data-testid={`overview-card-archive-${p.slug}`} title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复">
+          归档
+        </button>
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
       {p.needsUser.length > 0 ? (
