@@ -6,12 +6,12 @@ class FakeProc implements ScriptProc {
   pid = 4242
   signals: string[] = []
   private lineCbs: ((l: string) => void)[] = []
-  private exitCbs: ((c: number | null, s: string | null) => void)[] = []
+  private exitCbs: ((c: number | null, s: string | null, e?: string) => void)[] = []
   onLine(cb: (l: string) => void): void {
     this.lineCbs.push(cb)
   }
   onStderr(): void {}
-  onExit(cb: (c: number | null, s: string | null) => void): void {
+  onExit(cb: (c: number | null, s: string | null, e?: string) => void): void {
     this.exitCbs.push(cb)
   }
   kill(signal: NodeJS.Signals): void {
@@ -20,8 +20,8 @@ class FakeProc implements ScriptProc {
   emit(...lines: string[]): void {
     for (const l of lines) for (const cb of this.lineCbs) cb(l)
   }
-  exit(code: number | null = 1, signal: string | null = null): void {
-    for (const cb of this.exitCbs) cb(code, signal)
+  exit(code: number | null = 1, signal: string | null = null, error?: string): void {
+    for (const cb of this.exitCbs) cb(code, signal, error)
   }
 }
 
@@ -237,5 +237,47 @@ describe('MonitorRunner 退避重启与停住（TK-120）', () => {
     h.runner.stopAll()
     expect(h.procs[1].signals).toContain('SIGTERM')
     expect(h.runner.isRunning('w')).toBe(false)
+  })
+})
+
+describe('MonitorRunner 启动失败原因（TK-525）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('spawn 抛错（如工作目录重建失败）：失败原因带具体错误，进入退避并按时重试', async () => {
+    const events: string[] = []
+    let calls = 0
+    const runner = new MonitorRunner({
+      spawn: async () => {
+        calls++
+        throw new Error('重建工作目录 /tmp/demo-worktrees/w 失败：branch missing')
+      },
+      config: async () => ({ debounceSec: 30, minIntervalSec: 120, maxBatchLines: 500, label: 'M-1（日志）', instructionsVersion: 1 }),
+      canInject: () => true,
+      inject: () => undefined,
+      event: (_n, text) => void events.push(text),
+      alert: () => undefined
+    })
+    await runner.start('w')
+    expect(runner.status('w').state).toBe('backoff')
+    expect(runner.status('w').lastError).toBe('启动脚本失败：重建工作目录 /tmp/demo-worktrees/w 失败：branch missing')
+    expect(events.at(-1)).toContain('branch missing')
+    await advance(RESTART_BACKOFF_MS[0] + 500)
+    expect(calls).toBe(2)
+  })
+
+  it('脚本 spawn 的 error 事件原因写进失败原因，不再显示「退出码 未知」', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    h.procs[0].exit(null, null, 'cwd 不存在：/tmp/demo-worktrees/w')
+    const err = h.runner.status('w').lastError ?? ''
+    expect(err).toContain('启动失败：cwd 不存在：/tmp/demo-worktrees/w')
+    expect(err).not.toContain('未知')
+    expect(h.runner.status('w').state).toBe('backoff')
   })
 })

@@ -38,6 +38,7 @@ import { StaleRestarter } from '../staleRestart'
 import { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
+import { ensureMonitorCwd } from '../monitor/ensureCwd'
 import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorRunner } from '../monitor/monitorRunner'
 import { MonitorService } from '../monitor/monitorService'
@@ -389,7 +390,11 @@ export class ContextFactory {
       spawn: async (name): Promise<ScriptProc | undefined> => {
         const cfg = ctx.cfg.sessions.find((s) => s.role === name)
         if (!cfg) return undefined // 会话已不在配置里
-        const cwd = (await this.h.gitOps().resolveSessionCwd(ctx.cfg, cfg, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const git = this.h.gitOps()
+        const resolved = await git.resolveSessionCwd(ctx.cfg, cfg, this.h.worktreeBranchOpts(ctx.cfg.slug))
+        // 工作目录被外部删除时先按原分支重建（TK-525）；重建失败抛出，由 MonitorRunner 记为「启动脚本失败」并退避
+        await ensureMonitorCwd({ cfg: ctx.cfg, session: cfg, resolved, git, setup: this.h.setup, log: (m) => console.warn(m) })
+        const cwd = resolved.dir
         const req: ScriptSpawnRequest = {
           scriptPath: store.scriptPath(name),
           cwd,
