@@ -7,7 +7,7 @@ import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { IssuesService } from './issues'
-import { DiscussionTaskSync, discussionConclusion } from '../project/discussionTaskSync'
+import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../project/discussionTaskSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -321,8 +321,9 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
-    board.afterSettle = async (d) => {
-      await discussionSync.onSettled(d, await discussionConclusion(board, d))
+    // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
+    board.afterSettle = async (d, _actor, reply) => {
+      await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
     }
     ctx.stress = new StressService({
       dir,

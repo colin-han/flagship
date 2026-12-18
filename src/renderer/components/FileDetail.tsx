@@ -1,39 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isBindableFile, parseFileRef, type FilePreview } from '@shared/fileRefs'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
+import { canComposePreview, previewHint } from '../filePreviewLogic'
+import { codeLanguageOf } from '../codeLanguage'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { useFocusRequest } from '../useFocusRequest'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { useStore } from '../store'
 import { useTypingPing } from '../useTypingPing'
 import { AttachmentStrip } from './Attachments'
+import { CodeView } from './CodeView'
 import { TopicFrame } from './HtmlTopic'
 import { Markdown } from './Markdown'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 
-/** 文件预览详情（TK-488）：只读预览集成目录里的文件，底部输入框发起 / 续写与该文件关联的讨论。 */
+/** 文件预览详情（TK-488 / TK-37）：只读预览集成目录里的文件（md / html / 图片 / 纯文本），底部输入框发起 / 续写与该文件关联的讨论。 */
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 const formatSize = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
-
-function CodeView({ text, line }: { text: string; line: number | undefined }): React.JSX.Element {
-  const lines = useMemo(() => text.split('\n'), [text])
-  const hitRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    hitRef.current?.scrollIntoView?.({ block: 'center' })
-  }, [line, text])
-  return (
-    <div className="file-code" data-testid="file-code">
-      {lines.map((l, i) => (
-        <div key={i} ref={line === i + 1 ? hitRef : undefined} className={`file-code-line${line === i + 1 ? ' hit' : ''}`} data-line={i + 1} data-testid={line === i + 1 ? 'file-code-hit' : undefined}>
-          <span className="file-code-no">{i + 1}</span>
-          <code>{l === '' ? ' ' : l}</code>
-        </div>
-      ))}
-    </div>
-  )
-}
 
 export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element {
   const parsed = parseFileRef(fileRef)
@@ -104,24 +89,24 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
         return preview.htmlUrl ? (
           <TopicFrame info={{ url: preview.htmlUrl, main: path.split('/').pop() ?? path, layout: 'flow', version: 1 }} title={path} style={{ height: 480 }} testid="file-html-frame" />
         ) : (
-          <CodeView text={preview.text ?? ''} line={line} />
+          <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
         )
       case 'image':
         return <img className="file-image" src={preview.imageUrl} alt={path} data-testid="file-image" />
       case 'binary':
-        return <div className="empty-hint" data-testid="file-info-only">二进制文件，不提供预览。</div>
+        // 含不可见字符（本机看板 D-7）：不显示内容，原因原样展示；输入框也不显示（见 canCompose）
+        return <div className="empty-hint" data-testid="file-info-only">{preview.reason ?? '文件含不可见字符，不能预览。'}</div>
       case 'toolarge':
-        return <div className="empty-hint" data-testid="file-info-only">文件超过 1MB，不提供预览。</div>
+        return <div className="empty-hint" data-testid="file-info-only">{preview.reason ?? '文件超过 1MB，不提供预览。'}</div>
       default:
-        return <CodeView text={preview.text ?? ''} line={line} />
+        return <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
     }
   })()
 
-  const hint = bound
-    ? '回复该文件关联的讨论（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）'
-    : bindable
-      ? '输入后将新建绑定该文件的讨论（Enter 发送，Shift+Enter 换行）'
-      : '输入后将新建一个引用该文件的讨论（该类型文件不能绑定，Enter 发送，Shift+Enter 换行）'
+  // 底部输入框：含不可见字符与超过上限的文件不显示（D-7）；已绑定的讨论链接在 meta 区仍然可见
+  const canCompose = preview !== null && preview !== undefined && canComposePreview(preview)
+
+  const hint = previewHint(bound !== undefined, bindable)
 
   return (
     <>
@@ -143,7 +128,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
         ) : null}
       </div>
       <div className="drawer-scroll file-body" data-slug={slug}>{body}</div>
-      {preview ? (
+      {preview !== null && preview !== undefined && canCompose ? (
         <div className="drawer-reply" data-testid="file-reply">
           <AttachmentStrip images={att.images} onRemove={att.remove} />
           <div className="composer-field">

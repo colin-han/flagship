@@ -168,9 +168,15 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
     .map((x) => x.c)
 }
 
+/** 补全条目的类型标签（TK-37）：md / html 文档，其余文本文件。 */
+const fileKindLabel = (kind: string): string => (kind === 'md' || kind === 'html' ? '文档' : '文本')
+
+/** 「新建」项的文案（TK-37）：md / html 是「新建文档」，其余路径是「新建文件」。 */
+export const newFileCandidateLabel = (path: string): string => (/\.(md|markdown|html|htm)$/i.test(path) ? `新建文档 ${path}` : `新建文件 ${path}`)
+
 /**
  * 文件候选（D-74 §4）：来自主进程的文件索引搜索，已按匹配度排好序，不再在渲染端过滤。
- * 已绑定讨论的文件显示 `D-n` 与讨论状态；输入像合法路径但文件不存在时末尾给「新建文档 <路径>」。
+ * 条目带类型标签（文档 / 文本，TK-37）；已绑定讨论的文件显示 `D-n` 与讨论状态；输入像合法路径但文件不存在时末尾给「新建文档 / 新建文件 <路径>」。
  */
 export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[] {
   if (!search) return []
@@ -182,9 +188,9 @@ export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[
     title: f.path,
     display: f.path,
     ref: f.path,
-    ...(f.discussion ? { summary: `${f.discussion.id} · ${DISCUSSION_STATUS_LABEL[f.discussion.status]}` } : {})
+    summary: [fileKindLabel(f.kind), ...(f.discussion ? [`${f.discussion.id} · ${DISCUSSION_STATUS_LABEL[f.discussion.status]}`] : [])].join(' · ')
   }))
-  if (search.create) out.push({ kind: 'file', role: search.create, name: search.create, status: 'offline', title: '新建文档', display: `新建文档 ${search.create}`, ref: search.create, summary: '创建讨论并绑定该文件' })
+  if (search.create) out.push({ kind: 'file', role: search.create, name: search.create, status: 'offline', title: newFileCandidateLabel(search.create), display: newFileCandidateLabel(search.create), ref: search.create, summary: '创建讨论并绑定该文件' })
   return out
 }
 

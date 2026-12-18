@@ -175,11 +175,16 @@ export class WorkspaceBoard {
 
   /**
    * 用户在 tab 里定论：主题还没有结论段时，先把用户写的结论追加到主题末尾（`## 结论`），再定论。
-   * 主题已有结论段时 conclusion 可以为空。
+   * 主题已有结论段时 conclusion 可以为空。text 主题不追加（原文里不能有结论段）：用户写的结论放进定论那条回复。
    */
   async settleByUser(id: string, conclusion: string, note: string): Promise<PluginDiscussion> {
     const d = await this.storage.getDiscussion(id)
     const text = conclusion.trim()
+    if (d.topicFormat === 'text') {
+      // text 主题是文件原文（Flagship 的文本文件讨论，本机看板 D-7），不能往里写结论段：结论就是定论这条回复
+      const body = [text, note.trim()].filter(Boolean).join('\n\n') || '定论。'
+      return (await this.reply(id, USER_AUTHOR, body, 'settled')).discussion
+    }
     if (markdownConclusion(d) === undefined) {
       if (text === '') throw new Error('定论前要写结论：主题里还没有「结论」段')
       const topic = splitDiscussionBody(d.body)?.question ?? ''

@@ -28,11 +28,13 @@ export interface DiscussionTaskSyncDeps {
 
 /**
  * 讨论当前主题里的结论段：md 取 `## 结论` 段；html 读主文件取 `<h2>结论</h2>` 之后的文字。没有或为空返回 undefined。
+ * text 主题（本机看板 D-7 / TK-36）没有结论段（主题是文件原文，定论不要求 `## 结论`）：恒为 undefined，定论那条回复就是结论（见 textConclusion）。
  */
 export async function discussionConclusion(
   board: { topicInfo(id: string): Promise<{ dir: string; main: string } | undefined> },
   d: Pick<Discussion, 'id' | 'body' | 'topicFormat'>
 ): Promise<string | undefined> {
+  if (d.topicFormat === 'text') return undefined
   if (d.topicFormat !== 'html') return markdownConclusion(d)
   const info = await board.topicInfo(d.id)
   if (!info) return undefined
@@ -41,6 +43,13 @@ export async function discussionConclusion(
 }
 
 export type SyncKind = 'reply' | 'settled'
+
+/** text 主题的讨论定论（本机看板 D-7）：主题里没有结论段，结论就是定论那条回复；只改状态定论（没有回复）时为 undefined。 */
+export function textConclusion(d: Pick<Discussion, 'topicFormat'>, reply: string): string | undefined {
+  if (d.topicFormat !== 'text') return undefined
+  const text = reply.trim()
+  return text === '' ? undefined : `定论回复：${text}`
+}
 
 let counter = 0
 const nextKey = (kind: SyncKind, discussionId: string, taskId: string): string => `discussion-sync:${kind}:${discussionId}:${taskId}:${++counter}`
@@ -64,8 +73,9 @@ export class DiscussionTaskSync {
   }
 
   /** 讨论进入 settled：conclusion 为主题里的结论段（没有则 undefined）。返回同步到的任务号。 */
-  onSettled(d: Pick<Discussion, 'id' | 'title'>, conclusion: string | undefined): Promise<string[]> {
-    return this.sync('settled', d, settledSyncNote(d, conclusion))
+  onSettled(d: Pick<Discussion, 'id' | 'title' | 'topicFormat'>, conclusion: string | undefined): Promise<string[]> {
+    const note = conclusion ? settledSyncNote(d, conclusion) : d.topicFormat === 'text' ? `${d.id} 已定论（文本主题不带「结论」段，详见讨论记录）` : settledSyncNote(d, undefined)
+    return this.sync('settled', d, note)
   }
 
   private async sync(kind: SyncKind, d: Pick<Discussion, 'id' | 'title'>, note: string): Promise<string[]> {

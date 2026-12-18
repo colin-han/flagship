@@ -1,17 +1,23 @@
 /* 右栏「文件」页（TK-32）：集成目录文件树、路径筛选、绑定讨论标记。 */
+/* 层级缩进（TK-39）：行首一排缩进参考线按 --depth 画（每级 15px），不靠嵌套 padding 累加；悬停 / 选中时加深。 */
 .file-tree-tab { display: flex; flex-direction: column; min-height: 0; }
 .file-tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
 .file-tree-filter { flex: 1; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
 .file-tree-filter:focus-visible { outline: 1px solid var(--accent); }
 .file-tree-filter-info { padding: 4px 10px; font-size: 11px; color: var(--text-dim); }
 .file-tree { overflow: auto; padding: 0 4px 8px; min-height: 0; }
-.file-tree-row { display: flex; align-items: center; gap: 4px; width: 100%; padding: 3px 8px; border: none; border-radius: 6px; background: none; color: inherit; font-family: inherit; font-size: 12px; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; }
+.file-tree-row { display: flex; align-items: stretch; gap: 0; width: 100%; padding: 3px 8px 3px 2px; border: none; border-radius: 6px; background: none; color: inherit; font-family: inherit; font-size: 12px; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; }
 .file-tree-row:hover { background: var(--bg-hover); }
 .file-tree-row:focus-visible { outline: 1px solid var(--accent); }
 .file-tree-row.active { background: var(--bg-active); font-weight: 600; }
-.file-tree-row .caret { width: 1em; flex: none; color: var(--text-dim); }
+.file-tree-guides { flex: none; align-self: stretch; width: calc(var(--d, 0) * 15px); color: var(--border); background-image: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 15px); background-position: 7px 0; }
+.file-tree-row:hover .file-tree-guides, .file-tree-row.active .file-tree-guides { color: var(--text-dim); }
+.file-tree-row .caret { width: 1em; flex: none; color: var(--text-dim); margin-left: 2px; }
 .file-tree-row .caret-gap { width: 1em; flex: none; }
-.file-tree-row .file-tree-name { overflow: hidden; text-overflow: ellipsis; }
+.file-tree-row .file-tree-name { overflow: hidden; text-overflow: ellipsis; padding-left: 4px; }
 .file-tree-row.flat .file-tree-name { flex: 1; min-width: 0; }
 .file-tree-bound { margin-left: auto; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); font-size: 10px; color: var(--text-dim); flex: none; }
 .file-tree-error { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* 文本文件主题（TK-37）：代码视图沿用面板深色，不用 html 主题的白底。 */
+.topic-box.text-topic .topic-body { background: transparent; justify-content: flex-start; }
+.topic-box.text-topic .topic-body .file-code { flex: 1; max-height: 320px; overflow: auto; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absPathRegex, boundDiscussionOf, extractFileCandidates, fileRefOf, isBindableFile, normalizeFileRef, parseFileRef, previewKindByExt } from '../../src/shared/fileRefs'
+import { absPathRegex, boundDiscussionOf, extractFileCandidates, fileRefOf, invisibleCharsReason, isBindableFile, isImageFile, normalizeFileRef, parseFileRef, previewKindByExt, stripBom } from '../../src/shared/fileRefs'
 
 const ROOT = '/repo/demo'
 
@@ -70,9 +70,62 @@ describe('previewKindByExt / isBindableFile', () => {
     expect(previewKindByExt('a.png')).toBe('image')
     expect(previewKindByExt('a.ts')).toBe('text')
     expect(previewKindByExt('Makefile')).toBe('text')
+    // 图片新格式（D-7）；扩展名只看最后一段，不区分大小写
+    expect(previewKindByExt('a.bmp')).toBe('image')
+    expect(previewKindByExt('a.AVIF')).toBe('image')
+    expect(previewKindByExt('x.png.ts')).toBe('text')
+    expect(previewKindByExt('img.png/README')).toBe('text')
+    expect(previewKindByExt('.gitignore')).toBe('text')
+    expect(isImageFile('a.jpg')).toBe(true)
+    expect(isImageFile('a.json')).toBe(false)
+  })
+
+  it('能绑定讨论的文件（D-74 / D-7）：md / html 与其余文本文件；图片不能', () => {
     expect(isBindableFile('a.md')).toBe(true)
     expect(isBindableFile('a.htm')).toBe(true)
-    expect(isBindableFile('a.ts')).toBe(false)
+    expect(isBindableFile('a.ts')).toBe(true)
+    expect(isBindableFile('package.json')).toBe(true)
+    expect(isBindableFile('Makefile')).toBe(true)
+    for (const p of ['a.png', 'a.JPG', 'a.webp', 'a.svg', 'a.ico', 'a.bmp', 'a.avif']) expect(isBindableFile(p), p).toBe(false)
+  })
+})
+
+describe('不可见字符检查（D-7）', () => {
+  const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
+  it('正常的 UTF-8 文本、中文、emoji、制表 / 换行 / 回车 / 换页都不算', () => {
+    expect(invisibleCharsReason(bytes('const a = 1\n'))).toBeUndefined()
+    expect(invisibleCharsReason(bytes('\t缩进\r\n下一行\f换页'))).toBeUndefined()
+    expect(invisibleCharsReason(bytes('中文 😀 家庭 👨‍👩‍👧 零宽空格\u200b 连字 \u200d'))).toBeUndefined()
+    expect(invisibleCharsReason(bytes(''))).toBeUndefined()
+    // 文件开头的 BOM 不算
+    expect(invisibleCharsReason(new Uint8Array([0xef, 0xbb, 0xbf, ...bytes('BOM 后面的内容')]))).toBeUndefined()
+  })
+  it('NUL、其余 C0 控制字符、DEL 与 C1 控制字符、非法 UTF-8 都算，并给出原因', () => {
+    expect(invisibleCharsReason(bytes('a\0b'))).toBe('含 NUL 字符（二进制文件）')
+    expect(invisibleCharsReason(bytes('a\u0001b'))).toBe('含控制字符（U+0001）')
+    expect(invisibleCharsReason(bytes('a\u000bb'))).toBe('含控制字符（U+000B）') // 垂直制表符不在放行之列
+    expect(invisibleCharsReason(bytes('a\u001fb'))).toBe('含控制字符（U+001F）')
+    expect(invisibleCharsReason(bytes('a\u007fb'))).toBe('含控制字符（U+007F）')
+    expect(invisibleCharsReason(bytes('a\u0085b'))).toBe('含控制字符（U+0085）')
+    expect(invisibleCharsReason(bytes('a\u009fb'))).toBe('含控制字符（U+009F）')
+    expect(invisibleCharsReason(new Uint8Array([0x61, 0xc3, 0x28]))).toBe('不是合法的 UTF-8 文本') // 截断的 多字节序列
+    // UTF-16 LE（带 BOM）：ASCII 文本里有 NUL → 按 NUL 报；只有中文时没有 NUL → 按非法 UTF-8 报
+    expect(invisibleCharsReason(new Uint8Array([0x61, 0xff, 0xfe, 0x41, 0x00]))).toBe('含 NUL 字符（二进制文件）')
+    expect(invisibleCharsReason(new Uint8Array([0xff, 0xfe, 0x4e, 0x2d]))).toBe('不是合法的 UTF-8 文本')
+    // 有 NUL 时即使前面还有别的控制字符，也按 NUL 报（更像二进制文件）
+    expect(invisibleCharsReason(new Uint8Array([0x61, 0x01, 0x02, 0x00, 0x62]))).toBe('含 NUL 字符（二进制文件）')
+    expect(invisibleCharsReason(new Uint8Array([0xc0, 0x80]))).toBe('不是合法的 UTF-8 文本') // 过长的 NUL
+    expect(invisibleCharsReason(new Uint8Array([0xed, 0xa0, 0x80]))).toBe('不是合法的 UTF-8 文本') // 代理项
+  })
+  it('整个文件都检查：NUL 不在开头的 8KB 里也能发现', () => {
+    const data = new TextEncoder().encode('a'.repeat(9000))
+    expect(invisibleCharsReason(new Uint8Array([...data, 0x00, 0x61]))).toBe('含 NUL 字符（二进制文件）')
+    expect(invisibleCharsReason(new Uint8Array([...data, 0xc3, 0x28]))).toBe('不是合法的 UTF-8 文本')
+  })
+  it('stripBom 只去掉开头的 BOM', () => {
+    expect(stripBom('\ufeff# 标题')).toBe('# 标题')
+    expect(stripBom('a\ufeffb')).toBe('a\ufeffb')
+    expect(stripBom('')).toBe('')
   })
 })
 
@@ -97,5 +150,18 @@ describe('boundDiscussionOf（TK-489：点击已绑定讨论的文件直接打�
   it('不是文件引用的 ref（讨论、任务等）→ undefined', () => {
     expect(boundDiscussionOf('D-1', ds)).toBeUndefined()
     expect(boundDiscussionOf('TK-3', ds)).toBeUndefined()
+  })
+})
+
+describe('normalizeFileRef 的 anyName（D-7：调用方明确给了路径时，没有扩展名的文件也算）', () => {
+  it('默认只认带扩展名的路径与常见文件名；anyName 时任何文件名都认，其余规则（..、空白、特殊字符、绝对路径）不变', () => {
+    expect(normalizeFileRef('scripts/deploy')).toBeNull()
+    expect(normalizeFileRef('scripts/deploy', undefined, { anyName: true })).toEqual({ path: 'scripts/deploy' })
+    expect(normalizeFileRef('scripts/deploy:3', undefined, { anyName: true })).toEqual({ path: 'scripts/deploy', line: 3 })
+    expect(normalizeFileRef('Makefile', undefined, { anyName: true })).toEqual({ path: 'Makefile' })
+    expect(normalizeFileRef('../etc/passwd', undefined, { anyName: true })).toBeNull()
+    expect(normalizeFileRef('/etc/passwd', undefined, { anyName: true })).toBeNull()
+    expect(normalizeFileRef('a b/c', undefined, { anyName: true })).toBeNull()
+    expect(normalizeFileRef(`x;rm -rf`, undefined, { anyName: true })).toBeNull()
   })
 })

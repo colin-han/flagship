@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
-import { applyMention, decorateMentions, mentionToken, serializeMentions, tokenBeforeCaret, tokenTable, removeMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
+import { applyMention, decorateMentions, fileCandidates, mentionToken, serializeMentions, tokenBeforeCaret, tokenTable, removeMention, filterCandidates, mentionTrigger, toCandidates, type MentionCandidate } from '../../src/renderer/mentionLogic'
 
 const c = (role: string): MentionCandidate => ({ kind: 'session', role, name: `p-${role}`, status: 'idle' })
 
@@ -157,5 +157,30 @@ describe('标签：插入 / 序列化 / 整体删除 / 时间线显示（TK-294�
   it('时间线：@编号 显示成加粗的 @显示名 (编号)，查不到或无显示名的保持原样', () => {
     const d = (id: string): string | undefined => ({ 'W-1': 'W-H-1', 'M-1': '日志 (lupin)' })[id]
     expect(decorateMentions('@W-1 看下 @m-1，@W-9 @W-1x', d)).toBe('**@W-H-1 (W-1)** 看下 **@日志 \\(lupin\\) (M-1)**，@W-9 @W-1x')
+  })
+})
+
+describe('fileCandidates：文件补全项区分类型（TK-37）', () => {
+  const search = {
+    files: [
+      { path: 'docs/plan.md', kind: 'md' as const },
+      { path: 'src/index.ts', kind: 'text' as const, discussion: { id: 'D-6', status: 'discussing' as const, title: 't' } }
+    ],
+    create: 'src/new.ts'
+  }
+  it('条目 summary 标出「文档 / 文本」；已绑定的带讨论号', () => {
+    const list = fileCandidates(search)
+    expect(list).toHaveLength(3)
+    expect(list[0]?.summary).toBe('文档')
+    expect(list[1]?.summary).toBe('文本 · D-6 · 讨论中')
+  })
+  it('新建项文案：md / html 是「新建文档」，其余路径是「新建文件」', () => {
+    const list = fileCandidates(search)
+    expect(list[2]?.display).toBe('新建文件 src/new.ts')
+    const mdCreate = fileCandidates({ files: [], create: 'docs/new.md' })
+    expect(mdCreate[0]?.display).toBe('新建文档 docs/new.md')
+  })
+  it('没有搜索结果时为空', () => {
+    expect(fileCandidates(null)).toEqual([])
   })
 })

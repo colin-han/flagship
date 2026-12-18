@@ -58,6 +58,7 @@ export const IPC = {
   discussionBind: 'flagship:discussionBind',
   discussionDiscardDraft: 'flagship:discussionDiscardDraft',
   discussionRepoVersion: 'flagship:discussionRepoVersion',
+  discussionTextTopic: 'flagship:discussionTextTopic',
   saveAttachment: 'flagship:saveAttachment',
   readAttachment: 'flagship:readAttachment',
   userTyping: 'flagship:userTyping',
