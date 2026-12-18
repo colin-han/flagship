@@ -134,6 +134,38 @@ export function findUndelivered(
   })
 }
 
+/** triage 回合结束后给它补调用转发 / 回复工具的宽限期（TK-518）。 */
+export const TRIAGE_FALLBACK_GRACE_MS = 30_000
+
+/** 不算「对输入 #n 的处理」的事件：输入本身、重发记录、未送达告警。 */
+const NOT_HANDLING: ReadonlySet<string> = new Set(['user_input', 'input_resent', 'error'])
+
+/**
+ * 写给 triage、triage 回合结束后仍没转发的用户输入（TK-518，app 据此兜底转给 architect）：
+ * 满足全部条件才算——输入写给 triage（writtenAt 有值，仍在排队的由调用方让它返回 undefined）已满宽限期、triage 已连续 idle 满宽限期，
+ * 且没有任何关联 inputSeq 的处理记录（routed / input_moved / message_to_user / question_to_user / 讨论 / 任务等，重发与告警不算）；
+ * 带 @ 指名 / 调整对象的输入（triage 只照 [to: …] 原样转发，不在此兜底）、直接投递到讨论 / 任务的消息、更早的历史不算。入参需已按 seq 升序。
+ */
+export function findTriageUnforwarded(
+  events: readonly FlagshipEvent[],
+  o: { now: number; idleSince: number; writtenAt: (seq: number) => number | undefined; graceMs?: number; windowMs?: number }
+): FlagshipEvent[] {
+  const grace = o.graceMs ?? TRIAGE_FALLBACK_GRACE_MS
+  if (o.now - o.idleSince < grace) return []
+  const handled = new Set<number>()
+  for (const e of events) if (e.inputSeq !== undefined && !NOT_HANDLING.has(e.kind)) handled.add(e.inputSeq)
+  const windowMs = o.windowMs ?? UNDELIVERED_WINDOW_MS
+  return events.filter((e) => {
+    if (e.kind !== 'user_input' || handled.has(e.seq)) return false
+    if ((e.mentions?.length ?? 0) > 0 || (e.configTargets?.length ?? 0) > 0) return false
+    if (e.targetRef !== undefined) return false
+    const sent = Date.parse(e.ts)
+    if (Number.isNaN(sent) || o.now - sent > windowMs) return false
+    const w = o.writtenAt(e.seq)
+    return w !== undefined && o.now - w >= grace
+  })
+}
+
 /** 角标状态：pending = 用户 @ 指名、等 triage 转发确认（淡色）；confirmed = 已有关联的转发记录（实色）；undelivered = 超时仍未转发（橙色）。 */
 export type BadgeState = 'pending' | 'confirmed' | 'undelivered'
 

@@ -3,9 +3,11 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { settleArchivePlan } from './helpers/archive'
 
 /**
  * 项目的关闭、归档与删除（TK-209 / E1）：⚙ 项目菜单 → 关闭 / 归档 / 删除；切换菜单的"显示已归档"开关。
+ * 项目有 architect：归档先走归档前沟通（§11），用 e2e/helpers/archive.ts 模拟 architect 提交空清单并定论，再在清单确认框里确认。
  */
 
 let app: AppInstance
@@ -50,11 +52,13 @@ test('关闭项目：回到未打开项目，从切换菜单重新打开', async
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Omega')
 })
 
-test('归档项目：预检确认弹窗 → 归档；列表默认隐藏，"显示已归档"可见；点击打开恢复弹窗并恢复', async () => {
+test('归档项目：归档请求 → 清单定论 → 确认弹窗 → 归档；列表默认隐藏，"显示已归档"可见；点击打开恢复弹窗并恢复', async () => {
   const page = app.window
   await projectMenu('project-archive')
-  const dialog = page.locator('[data-testid="archive-dialog"]')
-  await expect(dialog).toBeVisible()
+  await expect(page.locator('[data-testid="archive-request-dialog"]')).toBeVisible({ timeout: 60_000 })
+  await settleArchivePlan(app, 'omega')
+  const dialog = page.locator('[data-testid="archive-plan-dialog"]')
+  await expect(dialog).toBeVisible({ timeout: 60_000 })
   // 预检结果：压缩包位置、预计释放空间
   await expect(page.locator('[data-testid="archive-path"]')).toContainText('.tar.gz', { timeout: 30_000 })
   await expect(page.locator('[data-testid="archive-freed"]')).toBeVisible()
@@ -90,7 +94,7 @@ test('归档项目：预检确认弹窗 → 归档；列表默认隐藏，"显�
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
 })
 
-test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会被丢弃；取消不做任何事', async () => {
+test('清单确认框：有未提交改动的 worktree 列在打包清单里（恢复时放回）；放弃归档不做任何事', async () => {
   const page = app.window
   // 找一个存在的 worktree，往里放一个未提交文件
   const preview = await page.evaluate(() => window.flagship.archivePreview('omega'))
@@ -99,13 +103,15 @@ test('归档弹窗：有未提交改动的 worktree 醒目标出并提示会被�
   if (!target) return
   writeFileSync(join(target.path, 'e2e-uncommitted.txt'), 'dirty\n')
   await projectMenu('project-archive')
-  const warning = page.locator('[data-testid="archive-dirty-warning"]')
-  await expect(warning).toContainText('会被丢弃', { timeout: 30_000 })
-  await expect(warning).toContainText(target.label)
-  await expect(page.locator(`[data-testid="archive-wt-${target.role}"]`)).toHaveClass(/archive-dirty/)
+  await expect(page.locator('[data-testid="archive-request-dialog"]')).toBeVisible({ timeout: 60_000 })
+  await settleArchivePlan(app, 'omega')
+  const include = page.locator('[data-testid="archive-plan-include"]')
+  await expect(include).toContainText(`${target.label} 的未提交改动`, { timeout: 30_000 })
+  await expect(include).toContainText('恢复时放回')
   await page.screenshot({ path: screenshotPath('45-project-archive-dirty'), fullPage: true })
-  await page.locator('[data-testid="archive-cancel"]').click()
-  await expect(page.locator('[data-testid="archive-dialog"]')).toHaveCount(0)
+  await page.locator('[data-testid="archive-request-cancel"]').click()
+  await expect(page.locator('[data-testid="archive-plan-dialog"]')).toHaveCount(0)
+  expect(await page.evaluate(() => window.flagship.listArchiveRequests())).toEqual([])
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Omega')
   rmSync(join(target.path, 'e2e-uncommitted.txt'), { force: true })
 })

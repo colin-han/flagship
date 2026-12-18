@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendIgnoreEntries,
+  baseBranchAsk,
+  baseMissingMessage,
   evaluatePreflight,
   hasBlockingError,
   missingIgnoreEntries,
+  suggestBaseBranch,
   wantedIgnoreEntries,
   type PreflightFacts,
   type PreflightInput
@@ -143,5 +146,29 @@ describe('.gitignore 工具', () => {
   it('wantedIgnoreEntries', () => {
     expect(wantedIgnoreEntries()).toEqual(['.env.local'])
     expect(wantedIgnoreEntries('.wt/')).toEqual(['.env.local', '.wt/'])
+  })
+})
+
+describe('suggestBaseBranch（TK-519，用户 #22191：develop → main → master）', () => {
+  it('develop 和 main 都有 → develop；只有 main 和 master → main；只有 master → master', () => {
+    expect(suggestBaseBranch({ branches: ['feature/demo', 'main', 'master', 'develop'], current: 'main' })).toBe('develop')
+    expect(suggestBaseBranch({ branches: ['master', 'main', 'feature/demo'], current: 'master' })).toBe('main')
+    expect(suggestBaseBranch({ branches: ['master', 'feature/demo'] })).toBe('master')
+  })
+  it('三者都没有 → 当前分支；游离 HEAD 但有别的分支 → 列表第一个；一个分支都没有 → undefined', () => {
+    expect(suggestBaseBranch({ branches: ['feature/demo', 'zeta'], current: 'zeta' })).toBe('zeta')
+    expect(suggestBaseBranch({ branches: ['feature/demo', 'zeta'] })).toBe('feature/demo')
+    expect(suggestBaseBranch({ branches: [] })).toBeUndefined()
+  })
+})
+
+describe('基线分支提示文案（TK-519）', () => {
+  it('BASE_MISSING 提示列出可选分支；没有本地分支时提示从 HEAD 创建', () => {
+    expect(baseMissingMessage('feature/demo', 'main', ['master', 'develop'])).toBe('无法创建分支 feature/demo：基线分支 main 不存在，可选：master、develop')
+    expect(baseMissingMessage('feature/demo', 'main', [])).toContain('当前 HEAD 提交')
+  })
+  it('setup 助手话术带可选分支与建议基线', () => {
+    expect(baseBranchAsk(['master', 'develop'], 'master')).toContain('master、develop，建议从 master 创建')
+    expect(baseBranchAsk([], undefined)).toContain('createMainBranchFrom=HEAD')
   })
 })

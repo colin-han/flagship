@@ -45,6 +45,7 @@ import { recordMerged } from '../project/mergeRecord'
 import type { StressService } from '../project/stressRuns'
 import { stressGate, stressGateText } from '../../shared/stress'
 import { discussionConclusion } from '../project/discussionTaskSync'
+import type { ArchivePlanItem } from '../../shared/archiveRequest'
 
 export interface ToolContext {
   project: ProjectConfig
@@ -98,6 +99,8 @@ export interface ToolContext {
   notifyTriage?: (text: string) => void
   /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer。返回引导文字 = 新流程（reviewer 在自己的 worktree 合并，TK-46）不需要暂缓——文字直接作为工具结果返回给 reviewer，不记录暂缓；undefined = 已按旧流程记录。缺省时 merge_defer 不可用 */
   deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => string | undefined
+  /** 归档前沟通（§11）：architect 提交归档请求 AR-n 的最终清单；缺省时 archive_plan_set 不可用 */
+  submitArchivePlan?: (requestId: string, include: ArchivePlanItem[], cleanup: ArchivePlanItem[]) => Promise<string>
   /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 集成目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
@@ -1283,6 +1286,25 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (guided !== undefined) return guided // 新流程（reviewer 在自己的 worktree 合并）：不记录暂缓，直接给引导（TK-46）
         await board.updateTask(taskId, session, { note: `合并暂缓：${DEFER_REASON_LABEL[reason]}${detail?.trim() ? `（${detail.trim()}）` : ''}` })
         return `已记录 ${taskId} 合并暂缓（${DEFER_REASON_LABEL[reason]}）；原因解除后 app 会通知你继续合并`
+      })
+  )
+
+  server.registerTool(
+    'archive_plan_set',
+    {
+      description:
+        '提交归档清单（仅 architect；归档前沟通，用户 12-18）：收到「归档请求 AR-n」后，先 guide(topic="archive") 读步骤，在 app 建的「归档准备」讨论里和用户确认后调用。include = 额外打包的路径，cleanup = 归档时删除的路径；每项 {path, reason}，path 用绝对路径（相对路径按主仓库解析，~/ 按 home）。app 按白名单校验，任一项不合格整份拒绝并列出原因：可打包 = 本项目仓库与各 worktree 内任意路径（含被忽略的日志、test-results/ 等）、本项目各会话的 Claude Code 会话记录目录；可清理 = 仓库 / worktree 内被 .gitignore 忽略且不含已跟踪文件的路径、本项目会话记录（必须同时在 include 里）；绝不允许清理已跟踪文件、.git、主仓库目录本身、worktree 根目录（默认就删）、仓库外路径。默认的数据目录、未提交改动、全部 worktree 不用列。没有额外项就传两个空数组。可以重复提交（以最后一次为准）；讨论定论（settled）后 app 弹确认框，讨论已定论时提交会立即弹框',
+      inputSchema: {
+        requestId: z.string(),
+        include: z.array(z.object({ path: z.string(), reason: z.string() })),
+        cleanup: z.array(z.object({ path: z.string(), reason: z.string() }))
+      }
+    },
+    ({ requestId, include, cleanup }) =>
+      guarded(async () => {
+        if (callerRole() !== 'architect') throw new Error('只有 architect 可以提交归档清单')
+        if (!ctx.submitArchivePlan) throw new Error('当前环境不支持 archive_plan_set')
+        return ctx.submitArchivePlan(requestId.trim(), include, cleanup)
       })
   )
 

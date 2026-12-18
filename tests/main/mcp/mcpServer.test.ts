@@ -58,6 +58,7 @@ let profileSets: Array<Record<string, { model: string; modelProvider?: string }>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
 /** 非 null 时 deferMerge 返回这段引导文字（TK-46 新流程），且不记录暂缓 */
 let deferGuide: string | null = null
+let archivePlans: Array<[string, unknown, unknown]> = []
 let stressCalls: unknown[][]
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
@@ -126,6 +127,7 @@ beforeEach(async () => {
   profileSets = []
   deferred = []
   deferGuide = null
+  archivePlans = []
   stressCalls = []
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
@@ -152,6 +154,10 @@ beforeEach(async () => {
           if (deferGuide !== null) return deferGuide // 新流程（TK-46）：返回引导文字，不记录暂缓
           deferred.push({ taskId, reason, ...(detail ? { detail } : {}) })
           return undefined
+        },
+        submitArchivePlan: async (id, include, cleanup) => {
+          archivePlans.push([id, include, cleanup])
+          return `已保存归档请求 ${id} 的清单`
         },
         landMerge: async (taskId, landing) => {
           landCalls.push([taskId, landing])
@@ -778,6 +784,18 @@ describe('mcp server', () => {
     expect(guided.content[0].text).toContain('git switch -c review/')
     expect(deferred).toEqual([]) // 没进暂缓跟踪：不会出现「解除 → 再暂缓」的空转
     expect((await board.getTask(id)).body).not.toContain('合并暂缓') // 没写任务留言
+  })
+
+  it('archive_plan_set（归档前沟通）：仅 architect；参数原样交给 submitArchivePlan', async () => {
+    const w = await connect('p-worker')
+    const denied = await call(w, 'archive_plan_set', { requestId: 'AR-1', include: [], cleanup: [] })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('只有 architect')
+    const a = await connect('p-architect')
+    const ok = await call(a, 'archive_plan_set', { requestId: ' AR-1 ', include: [{ path: '/repo/logs', reason: '运行日志' }], cleanup: [{ path: '/repo/.cache', reason: '缓存' }] })
+    expect(ok.isError).toBeFalsy()
+    expect(ok.content[0].text).toContain('AR-1')
+    expect(archivePlans).toEqual([['AR-1', [{ path: '/repo/logs', reason: '运行日志' }], [{ path: '/repo/.cache', reason: '缓存' }]]])
   })
 
   it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {

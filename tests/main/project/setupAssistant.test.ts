@@ -333,6 +333,48 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
   })
 })
 
+describe('创建对话留档（TK-520）', () => {
+  const toolTurn = (msgId: string, toolId: string, toolName: string, text: string): unknown[] => [
+    { type: 'stream_event', event: { type: 'message_start', message: { id: msgId } } },
+    { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', id: toolId, name: toolName } } },
+    { type: 'assistant', message: { id: msgId, content: [{ type: 'tool_use', id: toolId, name: toolName, input: { secret: 'S3CR3T' } }, { type: 'text', text }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'sess-1' }
+  ]
+
+  it('导出只含可见文本（不含开场指令）与工具名摘要（不含参数）；流式与整条各报一次的工具只记一次；带时间戳', async () => {
+    let t = 1_000
+    const h = harness({ now: () => t })
+    const { id } = await h.svc.start(1, '/repo/demo')
+    t = 2_000
+    h.procs[0].emit(...reply('m1', '这是一个演示仓库。'))
+    t = 3_000
+    h.svc.send(1, id, '主工作分支用 main')
+    t = 4_000
+    h.procs[0].emit(...toolTurn('m2', 'tu1', 'mcp__flagship__setup_settings', '已更新预览。'))
+    const log = h.svc.exportChatLog(1, id, 'demo', 5_000)
+    expect(log).toEqual({
+      slug: 'demo',
+      createdAt: 5_000,
+      messages: [
+        { role: 'assistant', text: '这是一个演示仓库。', at: 2_000 },
+        { role: 'user', text: '主工作分支用 main', at: 3_000 },
+        { role: 'assistant', text: '已更新预览。', at: 4_000 },
+        { role: 'tool', text: 'setup_settings', at: 4_000 }
+      ]
+    })
+    expect(JSON.stringify(log)).not.toContain('S3CR3T')
+    expect(JSON.stringify(log)).not.toContain(SETUP_INITIAL_PROMPT)
+  })
+
+  it('会话已结束或不属于该窗口：不导出', async () => {
+    const h = harness()
+    const { id } = await h.svc.start(1, '/repo/demo')
+    expect(h.svc.exportChatLog(2, id, 'demo', 1)).toBeUndefined()
+    h.svc.stop(1, id)
+    expect(h.svc.exportChatLog(1, id, 'demo', 1)).toBeUndefined()
+  })
+})
+
 describe('助手参数与会话文件', () => {
   let tmp: string | undefined
   afterEach(async () => {
@@ -584,6 +626,11 @@ describe('setup_* MCP 工具', () => {
       h.setCreateResult({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x' })
       const missing = await call('setup_create', {})
       expect(missing.content[0].text).toMatch(/develop 不存在.*createMainBranchFrom/)
+      // 带候选分支与建议基线（TK-519）：助手问用户时列出可选分支，不再默认 main
+      h.setCreateResult({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x', baseBranches: ['master', 'trunk'], suggestedBase: 'master' })
+      const withBases = await call('setup_create', {})
+      expect(withBases.content[0].text).toContain('master、trunk，建议从 master 创建')
+      expect(withBases.content[0].text).not.toContain('从 main')
       // 创建时发现仓库未信任（TK-490）：明确说明等待用户确认、不要自行重试
       h.setCreateResult({ ok: false, message: '仓库 /repo/demo 尚未被 Claude Code 信任' })
       const untrusted = await call('setup_create', {})

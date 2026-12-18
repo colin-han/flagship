@@ -9,6 +9,7 @@ import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
+import { readSetupChat } from './project/setupChatLog'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
 import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
@@ -278,6 +279,14 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.archiveInfo, (_e, slug: unknown) => c.archiveInfo(slugArg(slug)))
   handle(IPC.archiveProject, (e, slug: unknown) => c.archiveProject(e.sender.id, slugArg(slug)))
   handle(IPC.unarchiveProject, (_e, slug: unknown) => c.unarchiveProject(slugArg(slug)))
+  handle(IPC.restoreAndOpenProject, (e, slug: unknown, openAs: unknown) => c.restoreAndOpen(e.sender.id, slugArg(slug), parse(z.enum(['reopen', 'switch']), openAs, 'openAs')))
+  const archiveRequestId = z.string().regex(/^AR-\d+$/)
+  handle(IPC.archiveRequestStart, (e, slug: unknown) => c.archiveRequests.start(e.sender.id, slugArg(slug)))
+  handle(IPC.archiveRequestCancel, (_e, id: unknown) => c.archiveRequests.cancel(parse(archiveRequestId, id, 'id')))
+  handle(IPC.archivePlanView, (_e, id: unknown) => c.archiveRequests.planView(parse(archiveRequestId, id, 'id')))
+  handle(IPC.archiveRequestConfirm, (e, id: unknown) => c.archiveRequests.confirm(e.sender.id, parse(archiveRequestId, id, 'id')))
+  handle(IPC.listArchiveRequests, () => c.archiveRequests.listActive())
+  handle(IPC.takeArchiveConfirm, () => c.takeOverviewArchiveConfirm())
   handle(IPC.setProjectArchived, (e, slug: unknown, archived: unknown) => c.setProjectArchived(e.sender.id, slugArg(slug), parse(z.boolean(), archived, 'archived')))
   handle(IPC.deleteProject, (e, slug: unknown, confirmName: unknown, opts: unknown) =>
     c.deleteProject(e.sender.id, slugArg(slug), parse(z.string().max(200), confirmName, 'confirmName'), parse(z.object({ worktrees: z.boolean(), branches: z.boolean() }).strict(), opts, 'opts'))
@@ -400,6 +409,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     return scanSkills({ repoPath: p.repoPath, projectDir: loc.exists ? loc.dir : null, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) })
   })
   handle(IPC.listSkills, async (_e, slug: unknown) => skillCache.list(slugArg(slug)))
+  // 创建对话留档（TK-520）：项目数据目录里的 setup-chat.json，没有返回 null
+  handle(IPC.readSetupChat, (_e, slug: unknown) => readSetupChat(c.deps.paths.projectDir(parse(slugParam, slug, 'slug'))))
   // 智能 Profile 的网络确认（TK-333）
   handle(IPC.networkState, () => c.smartNetwork.view())
   handle(IPC.openLocalNetworkSettings, () => c.smartNetwork.openLocalNetworkSettings())

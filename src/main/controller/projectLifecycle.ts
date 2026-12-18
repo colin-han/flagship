@@ -1,9 +1,13 @@
 import { promises as fs } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { encodeProjectDir } from '../session/contextUsage'
 import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
 import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
+import { persistSetupChat } from '../project/setupChatLog'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { readFromRepo } from '../project/settingsFile'
 import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
@@ -16,6 +20,7 @@ import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
+import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import type { SetupCreateOptions } from '../mcp/setupTools'
@@ -23,7 +28,8 @@ import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './const
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 import { cleanupProject } from '../git/projectCleanup'
-import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData, type ArchiveOps } from '../git/projectArchive'
+import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
+import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
@@ -178,12 +184,15 @@ export class ProjectLifecycleService {
       const setupId = opts?.setupAssistantId
       try {
         let seed: ProjectSeed | undefined
+        let chatLog: SetupChatLog | undefined
         if (setupId !== undefined) {
           if (windowId === undefined) throw new Error('建项目助手只能从窗口里创建项目')
           const s = this.h.setupAssistants.seedFor(windowId, setupId)
           if (s.repoPath !== cfg.repoPath) throw new Error('仓库与建项目助手所用的不一致')
           seed = s.seed
           cfg = { ...cfg, setupAssistantSession: s.sessionName }
+          // 点创建时用户看到的对话（创建过程中窗口切换会结束助手会话，所以先取快照）；成功后才写盘
+          chatLog = this.h.setupAssistants.exportChatLog(windowId, setupId, cfg.slug, Date.now())
         }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
@@ -198,6 +207,8 @@ export class ProjectLifecycleService {
           // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
           sessionsFor: () => ({
             reconcile: async (setupResults) => {
+              // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
+              if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
               this.h.contexts.set(cfg.slug, ctx)
               if (windowId !== undefined) this.bind(windowId, ctx)
               else {
@@ -218,7 +229,7 @@ export class ProjectLifecycleService {
         return { ok: true }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
-        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message }
+        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message, ...(e.bases ? { baseBranches: e.bases.branches, ...(e.bases.suggested !== undefined ? { suggestedBase: e.bases.suggested } : {}) } : {}) }
         // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
         console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
         return { ok: false, message }
@@ -797,6 +808,19 @@ export class ProjectLifecycleService {
     return (await readArchiveInfo(this.h.deps.paths.projectDir(slug))) ?? null
   }
 
+  /** 归档清单校验的范围（§11）：主仓库、本项目存在的 worktree、各会话的 Claude Code 会话记录目录。 */
+  async archivePlanScope(slug: string): Promise<{ repoPath: string; worktreeDirs: string[]; claudeDirs: string[] }> {
+    validateSlug(slug)
+    const cfg = await this.h.store.get(slug)
+    if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+    const worktreeDirs: string[] = []
+    for (const { dir } of sessionWorktreeDirs(cfg)) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
+    // 会话记录按 cwd 编码：repo 类会话用主仓库，其余用各自的 worktree
+    const cwds = new Set([cfg.repoPath, ...sessionWorktreeDirs(cfg).map((d) => d.dir)])
+    const projectsDir = join(homedir(), '.claude', 'projects')
+    return { repoPath: cfg.repoPath, worktreeDirs, claudeDirs: [...cwds].map((c) => join(projectsDir, encodeProjectDir(c))) }
+  }
+
   /** 归档预检（只读）：worktree、未提交改动、大小、压缩包位置与剩余空间（空间不足抛错）。 */
   async archivePreview(slug: string): Promise<ArchivePreview> {
     validateSlug(slug)
@@ -810,7 +834,7 @@ export class ProjectLifecycleService {
    * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 关闭项目 → 打包数据目录 → 删除 worktree → 标记 archived。
    * 整个过程在 windowState.serial 内串行（与打开 / 关闭 / 删除项目互斥）。打包失败时项目保持「已关闭、未归档」并抛错。
    */
-  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean } = {}): Promise<ArchiveResult | { cancelled: true }> {
+  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan } = {}): Promise<ArchiveResult | { cancelled: true }> {
     validateSlug(slug)
     if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { cancelled: true }
     try {
@@ -823,13 +847,26 @@ export class ProjectLifecycleService {
         const ops = this.archiveOps(cfg, 'archive')
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
-          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目归档：压缩包写入 ${ops.archiveDir}，删除全部 worktree（未提交改动丢弃）` })
+          .append({
+            actor: APP_EVENT_ACTOR,
+            kind: 'session_status',
+            text: `项目归档：压缩包写入 ${ops.archiveDir}，删除全部 worktree（未提交改动打包进压缩包，恢复时放回）${opts.plan ? `；按归档清单额外打包 ${opts.plan.include.length} 项、清理 ${opts.plan.cleanup.length} 项` : ''}`
+          })
           .catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
-        const r = await archiveProjectData(cfg, ops)
+        const r = await archiveProjectData(cfg, ops, opts.plan)
         await this.setArchivedFlag(slug, true)
         const failedText = r.info.failed.length > 0 ? `；删除失败：${r.info.failed.map((f) => `${f.path}（${f.reason}）`).join('、')}` : ''
         console.log(`[项目] 已归档项目 ${slug}：压缩包 ${r.info.archivePath}，删除 ${r.removed.length} 个 worktree，释放约 ${formatBytes(r.info.freedBytes)}${failedText}`)
-        return { slug, archivePath: r.info.archivePath, freedBytes: r.info.freedBytes, removed: r.removed, failed: r.info.failed, unstopped }
+        return {
+          slug,
+          archivePath: r.info.archivePath,
+          freedBytes: r.info.freedBytes,
+          removed: r.removed,
+          failed: r.info.failed,
+          unstopped,
+          ...(r.info.extras ? { extras: r.info.extras } : {}),
+          ...(r.info.cleaned ? { cleaned: r.info.cleaned } : {})
+        }
       })
     } finally {
       this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
@@ -853,6 +890,23 @@ export class ProjectLifecycleService {
     }
   }
 
+  /**
+   * 恢复并打开（TK-523）：先恢复（解包数据、重建 worktree、放回未提交改动），成功后打开项目让团队继续执行；
+   * 恢复失败抛出原因、不打开（项目保持已归档）。openAs：'reopen' 聚焦已有窗口或新开窗口（总览入口）；'switch' 在发起窗口里切换（侧栏入口）。
+   * 恢复成功但打开失败时不抛错：结果带 opened:false 与 openError（项目已恢复，可手动打开）。
+   */
+  async restoreAndOpen(windowId: WindowId, slug: string, openAs: 'reopen' | 'switch'): Promise<UnarchiveResult> {
+    const r = await this.unarchiveProject(slug)
+    try {
+      if (openAs === 'switch') await this.switchProject(windowId, slug)
+      else await this.reopenProject(slug)
+      return { ...r, opened: true }
+    } catch (e) {
+      console.error(`[项目] 恢复 ${slug} 后打开失败：`, errMsg(e))
+      return { ...r, opened: false, openError: errMsg(e) }
+    }
+  }
+
   /** 恢复的本体（调用方已在 windowState.serial 内）；旧式归档（没有 archive.json）只清标记。 */
   private async restoreNow(cfg: ProjectConfig): Promise<UnarchiveResult> {
     const ops = this.archiveOps(cfg, 'unarchive')
@@ -870,7 +924,12 @@ export class ProjectLifecycleService {
     })
     await this.setArchivedFlag(cfg.slug, false)
     const skipped = r.worktrees.filter((w) => w.status === 'skipped')
-    const text = `项目已从归档恢复（归档于 ${info.archivedAt}，当时释放约 ${formatBytes(info.freedBytes)}）：重建 ${r.worktrees.filter((w) => w.status === 'created').length} 个 worktree${skipped.length > 0 ? `，跳过 ${skipped.map((w) => `${w.label}（${w.reason ?? ''}）`).join('、')}` : ''}；压缩包保留为 ${r.restoredArchivePath}`
+    const kept = r.worktrees.filter((w) => w.changes === 'kept')
+    const applied = r.worktrees.filter((w) => w.changes === 'applied')
+    const keptText = kept.length > 0 ? `；未提交改动没能放回，已保留：${kept.map((w) => `${w.label}（${w.keptAt ?? '保留失败'}：${w.changesReason ?? ''}）`).join('、')}` : ''
+    const extraFailed = (r.extras ?? []).filter((x) => x.status === 'failed')
+    const extraText = (r.extras ?? []).length > 0 ? `；额外打包项放回 ${(r.extras ?? []).length - extraFailed.length} 项${extraFailed.length > 0 ? `，失败：${extraFailed.map((x) => `${x.path}（${x.reason ?? ''}）`).join('、')}` : ''}` : ''
+    const text = `项目已从归档恢复（归档于 ${info.archivedAt}，当时释放约 ${formatBytes(info.freedBytes)}）：重建 ${r.worktrees.filter((w) => w.status === 'created').length} 个 worktree${skipped.length > 0 ? `，跳过 ${skipped.map((w) => `${w.label}（${w.reason ?? ''}）`).join('、')}` : ''}${applied.length > 0 ? `；已放回未提交改动：${applied.map((w) => w.label).join('、')}` : ''}${keptText}${extraText}；压缩包保留为 ${r.restoredArchivePath}`
     await new EventLog(ops.projectDir).append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text }).catch((e: unknown) => console.error('[归档] 写入事件失败：', errMsg(e)))
     console.log(`[项目] ${cfg.slug}：${text}`)
     return { slug: cfg.slug, ...r }

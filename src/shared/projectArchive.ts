@@ -17,7 +17,7 @@ export interface ArchiveWorktreeInfo {
   branch?: string
   /** HEAD 提交 */
   head?: string
-  /** 未提交改动文件数（`git status --porcelain` 行数），归档时会被丢弃 */
+  /** 未提交改动文件数（`git status --porcelain` 行数），归档时打包保存（TK-521） */
   dirtyFiles: number
   /** 目录大小（字节）；计算失败 / 不存在为 0 */
   bytes: number
@@ -40,6 +40,21 @@ export interface ArchivePreview {
   freeBytes: number
 }
 
+/** 归档时保存下来的未提交改动（TK-521；路径都是压缩包内的相对路径）。 */
+export interface ArchiveSavedChanges {
+  /** 已跟踪文件的改动：`git diff --binary HEAD` 的 patch；没有已跟踪文件的改动时缺省 */
+  patch?: string
+  /** 未跟踪、未被忽略的文件所在目录（其下按原相对路径存放）；没有这类文件时缺省 */
+  filesDir?: string
+  /** 未跟踪文件在 worktree 里的相对路径 */
+  files: string[]
+}
+
+/** 压缩包内保存某个 worktree 未提交改动的目录：`worktrees/<会话名>`（会话名里的非法字符换成 -）。 */
+export function savedChangesDir(session: string): string {
+  return `worktrees/${session.replace(/[^A-Za-z0-9._-]/g, '-')}`
+}
+
 /** 清单里的一个 worktree（manifest.json）。 */
 export interface ArchiveManifestWorktree {
   role: string
@@ -52,11 +67,33 @@ export interface ArchiveManifestWorktree {
   /** detached 且提交不在任何分支上时建的保护 ref（refs/flagship-archive/<slug>/<会话名>） */
   detachedRef: string | null
   dirtyFiles: number
+  /** 保存下来的未提交改动（清单 version 2 起；没有改动 / 旧版清单缺省） */
+  savedChanges?: ArchiveSavedChanges
+}
+
+/** 归档前沟通（§11）里额外打包的一项：原绝对路径 → 压缩包内 `extra/` 下的相对路径。 */
+export interface ArchiveExtra {
+  /** 原绝对路径（恢复时放回这里） */
+  path: string
+  /** 压缩包内的相对路径（`extra/<序号>-<名字>`） */
+  archived: string
+  kind: 'file' | 'dir'
+  reason: string
+}
+
+/** 压缩包里额外打包项所在的顶层目录；恢复时不当作项目数据放回。 */
+export const EXTRA_ROOT = 'extra'
+
+/** 额外打包项在压缩包里的相对路径：`extra/<序号>-<名字>`（名字里的非法字符换成 -）。 */
+export function extraArchivedPath(index: number, original: string): string {
+  const base = original.split(/[\\/]/).filter((s) => s !== '').pop() ?? 'item'
+  return `${EXTRA_ROOT}/${index}-${base.replace(/[^A-Za-z0-9._-]/g, '-')}`
 }
 
 /** 压缩包内的清单（manifest.json）。 */
 export interface ArchiveManifest {
-  version: 1
+  /** 1：未提交改动直接丢弃；2（TK-521）：未提交改动随包保存（worktrees[].savedChanges）；3（§11）：多了 extras / cleaned */
+  version: 1 | 2 | 3
   slug: string
   archivedAt: string
   appVersion: string
@@ -65,6 +102,10 @@ export interface ArchiveManifest {
   worktrees: ArchiveManifestWorktree[]
   /** 打包的文件数（不含 manifest.json 自身） */
   files: number
+  /** 额外打包的路径（version 3 起；旧版缺省） */
+  extras?: ArchiveExtra[]
+  /** 归档时要清理（删除）的路径（version 3 起，只作记录，恢复时不重建） */
+  cleanup?: Array<{ path: string; reason: string }>
 }
 
 /** 归档后项目数据目录里的 archive.json（界面展示用，不必解包）。 */
@@ -74,10 +115,16 @@ export interface ArchiveInfo {
   /** 释放的空间（字节，估算：删除的 worktree + 数据目录 − 压缩包） */
   freedBytes: number
   worktreeCount: number
-  /** 被丢弃的未提交改动：worktree 标签 → 文件数 */
+  /** 被丢弃的未提交改动（TK-521 之前的归档）：worktree 标签 → 文件数 */
   discarded: Array<{ label: string; files: number }>
-  /** 删除失败的 worktree（数据都已在压缩包里，恢复时复用已存在的目录） */
+  /** 随包保存的未提交改动（TK-521 起）：worktree 标签 → 文件数 */
+  saved?: Array<{ label: string; files: number }>
+  /** 删除失败的 worktree / 清理项（数据都已在压缩包里，恢复时复用已存在的目录） */
   failed: Array<{ path: string; reason: string }>
+  /** 额外打包的路径数（归档前沟通，§11） */
+  extras?: number
+  /** 已清理（删除）的路径 */
+  cleaned?: string[]
 }
 
 export interface ArchiveResult {
@@ -88,6 +135,19 @@ export interface ArchiveResult {
   failed: Array<{ path: string; reason: string }>
   /** 关闭项目时未能停止的会话 */
   unstopped: string[]
+  /** 额外打包的路径数（§11） */
+  extras?: number
+  /** 已清理的路径（§11） */
+  cleaned?: string[]
+}
+
+/** 恢复时一个额外打包项的结果：restored = 已放回（已存在的文件不覆盖）；failed = 没能放回。 */
+export interface UnarchiveExtraResult {
+  path: string
+  status: 'restored' | 'failed'
+  /** 因已存在而没有覆盖的文件数 */
+  skippedExisting?: number
+  reason?: string
 }
 
 /** 恢复时一个 worktree 的结果。 */
@@ -98,6 +158,11 @@ export interface UnarchiveWorktreeResult {
   reason?: string
   /** worktreeSetup 钩子失败的原因 */
   setupError?: string
+  /** 未提交改动的恢复情况（TK-521）：applied = 已放回；kept = 没能放回，patch / 文件保留在 keptAt */
+  changes?: 'applied' | 'kept'
+  /** changes 为 kept 时：保留的目录（绝对路径）与原因 */
+  keptAt?: string
+  changesReason?: string
 }
 
 export interface UnarchiveResult {
@@ -105,10 +170,15 @@ export interface UnarchiveResult {
   /** 改名后的压缩包（*.restored.tar.gz） */
   restoredArchivePath: string
   worktrees: UnarchiveWorktreeResult[]
+  /** 额外打包项的恢复结果（§11；没有额外项时缺省） */
+  extras?: UnarchiveExtraResult[]
+  /** 恢复后是否已打开项目（TK-523，经「恢复并打开」入口才有）；打开失败时为 false 并带 openError */
+  opened?: boolean
+  openError?: string
 }
 
 /** 进度推送：阶段 + 当前项。 */
-export type ArchivePhase = 'closing' | 'scanning' | 'packing' | 'verifying' | 'removing-worktrees' | 'cleaning' | 'extracting' | 'restoring-data' | 'restoring-worktrees' | 'setup' | 'done'
+export type ArchivePhase = 'closing' | 'scanning' | 'saving-changes' | 'collecting-extras' | 'packing' | 'verifying' | 'cleaning-extra' | 'removing-worktrees' | 'cleaning' | 'extracting' | 'restoring-data' | 'restoring-worktrees' | 'setup' | 'restoring-extras' | 'done'
 
 export interface ArchiveProgress {
   slug: string
@@ -120,14 +190,18 @@ export interface ArchiveProgress {
 export const ARCHIVE_PHASE_LABEL: Record<ArchivePhase, string> = {
   closing: '关闭项目',
   scanning: '检查 worktree',
+  'saving-changes': '保存未提交改动',
+  'collecting-extras': '收集额外打包项',
   packing: '打包数据目录',
   verifying: '校验压缩包',
+  'cleaning-extra': '清理指定路径',
   'removing-worktrees': '删除 worktree',
   cleaning: '清理数据目录',
   extracting: '解包',
   'restoring-data': '还原数据',
   'restoring-worktrees': '重建 worktree',
   setup: '初始化 worktree',
+  'restoring-extras': '放回额外打包项',
   done: '完成'
 }
 
@@ -144,13 +218,13 @@ export function formatBytes(n: number): string {
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
 }
 
-/** 预检摘要（agent 确认弹窗 / 日志用）：worktree 数、会被丢弃的未提交改动、预计释放空间、压缩包位置。 */
+/** 预检摘要（agent 确认弹窗 / 日志用）：worktree 数、会打包保存的未提交改动、预计释放空间、压缩包位置。 */
 export function archivePreviewSummary(p: ArchivePreview): string {
   const existing = p.worktrees.filter((w) => w.exists)
   const dirty = existing.filter((w) => w.dirtyFiles > 0)
   const parts = [
     `删除 ${existing.length} 个 worktree`,
-    dirty.length > 0 ? `丢弃未提交改动：${dirty.map((w) => `${w.label} ${w.dirtyFiles} 个文件`).join('、')}` : '没有未提交改动',
+    dirty.length > 0 ? `未提交改动打包保存（恢复时放回）：${dirty.map((w) => `${w.label} ${w.dirtyFiles} 个文件`).join('、')}` : '没有未提交改动',
     `预计释放 ${formatBytes(p.estimatedFreedBytes)}`,
     `压缩包 ${p.archivePath}`
   ]

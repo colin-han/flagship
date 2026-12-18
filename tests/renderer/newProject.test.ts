@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
 import { fillMissingIdentities } from '../../src/shared/workerIdentity'
 import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
-import { applyStartupIntent, buildProjectConfig, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { applyStartupIntent, baseChoicesOf, buildProjectConfig, defaultBaseOf, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
@@ -229,8 +229,24 @@ describe('nextFormState', () => {
   it('BRANCH_MISSING -> confirmBranch with the branch name', () => {
     expect(nextFormState({ ok: false, code: 'BRANCH_MISSING', branch: 'develop', message: 'x' })).toEqual({
       kind: 'confirmBranch',
-      branch: 'develop'
+      branch: 'develop',
+      branches: []
     })
+  })
+  it('BRANCH_MISSING 带基线候选与建议基线（TK-519）', () => {
+    expect(nextFormState({ ok: false, code: 'BRANCH_MISSING', branch: 'feature/demo', message: 'x', baseBranches: ['master', 'develop'], suggestedBase: 'master' })).toEqual({
+      kind: 'confirmBranch',
+      branch: 'feature/demo',
+      branches: ['master', 'develop'],
+      suggested: 'master'
+    })
+  })
+  it('确认框默认基线与选项（TK-519）：建议基线 → 第一个分支 → 没有分支时从 HEAD', () => {
+    expect(defaultBaseOf({ branch: 'b', branches: ['master', 'develop'], suggested: 'develop' })).toBe('develop')
+    expect(defaultBaseOf({ branch: 'b', branches: ['master', 'develop'] })).toBe('master')
+    expect(defaultBaseOf({ branch: 'b', branches: [] })).toBe('HEAD')
+    expect(baseChoicesOf({ branch: 'b', branches: ['master'] })).toEqual([{ value: 'master', label: 'master' }])
+    expect(baseChoicesOf({ branch: 'b', branches: [] })).toEqual([{ value: 'HEAD', label: '当前 HEAD 提交' }])
   })
   it('BRANCH_MISSING without branch falls back to a plain error', () => {
     expect(nextFormState({ ok: false, code: 'BRANCH_MISSING', message: 'm' })).toEqual({ kind: 'error', message: 'm' })

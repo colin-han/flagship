@@ -1,0 +1,26 @@
+/* 归档前沟通（docs/requirements/project-archive.md §11）：状态徽标、侧栏提示、确认框里的清单表 */
+.archive-request-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+  color: var(--text-dim, inherit);
+  white-space: nowrap;
+}
+.archive-request-badge.status-confirming { background: var(--accent, #3b82f6); color: #fff; }
+.sidebar-archive-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.sidebar-archive-banner.status-confirming { outline: 1px solid var(--accent, #3b82f6); }
+.archive-plan-dialog h4 { margin: 10px 0 4px; font-size: 12px; }
+.archive-plan-dialog .archive-path-cell { word-break: break-all; }
+.archive-plan-dialog { max-height: 86vh; overflow-y: auto; }
+.archive-plan-dialog .archive-table td:last-child, .archive-plan-dialog .archive-table th:last-child { white-space: nowrap; }
