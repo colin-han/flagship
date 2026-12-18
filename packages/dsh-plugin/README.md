@@ -7,9 +7,13 @@ Flagship 讨论组件的 [DeepSeek Harness（DSH）](https://www.npmjs.com/packa
 - **接管 `ask_user_question`**：提问变成讨论里的一条提问评论，用户在讨论 tab 里作答，答案送回会话。
 - **右侧栏 tab「讨论」**：列表、详情、填写提问表单、回复、定论 / 关闭。
 
-已验证版本：`@deepseek-ai/dsh@0.3.0-rc.1`（Web profile，node 24）。DSH 还在 rc 阶段，换版本前先按 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 重新验证。
+已验证版本（Web profile）：`@deepseek-ai/dsh@0.2.3-alpha.4` 与 `0.3.0-rc.1`。DSH 还在预览阶段，换版本前先按 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 重新验证。DSH Desktop 没有单独实测，按同版本的 Web profile 验证。
 
 ## 安装
+
+插件是一个 DSH **bundle**：`package.json` 的 `dsh.bundle.patch` 指向包里的 `cordis.patch.yml`，DSH 的插件管理（Web / Desktop 侧栏的 **Plugins** 页、`dsh plugin` 命令）只接受这种形式的包。
+
+### 推荐：从 Plugins 页 / `dsh plugin` 安装
 
 1. 构建：在仓库根目录执行
 
@@ -20,6 +24,41 @@ Flagship 讨论组件的 [DeepSeek Harness（DSH）](https://www.npmjs.com/packa
 
    `board-core` 会打进产物里。DSH 的运行时包（`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-storage-domain`、`@deepseek-ai/dsh-llm`）和 `zod` 不打包，运行时从 DSH 的安装目录解析。
 
+2. 从本地目录安装，二选一：
+
+   - **Plugins 页**（Web 与 Desktop 相同）：Plugins → **Add plugin**，按页面提示填本地目录 `~/projects/demo/flagship/packages/dsh-plugin`（换成你的仓库路径）。
+   - **命令行**：`dsh plugin` 把参数原样转给 pnpm，在 profile 目录里执行（需要 `pnpm` 在 `PATH` 上）：
+
+     ```bash
+     dsh plugin --profile web add ~/projects/demo/flagship/packages/dsh-plugin
+     ```
+
+   安装成功后，包会作为依赖写进 profile 的 `package.json`，并出现在 `dsh.profile.bundles` 里（bundle 被选中），patch 里的插件入口 `flagship-dsh-plugin` 随之生效。没开 HMR 时重启 DSH 才会加载，开了 HMR 则立即生效。右侧栏的起始页里出现「讨论」，就是装好了。
+
+3. 更新：重新构建后，在 Plugins 页重新安装，或再跑一遍 `dsh plugin --profile web add <目录>`；然后重启 DSH。
+
+### 版本要求
+
+`engines.dsh` 与 `peerDependencies` 声明的 DSH 版本是 `0.2.3-alpha.4 || 0.3.0-rc.1`。DSH 安装前会检查它，版本不符时拒绝安装：
+
+```
+installation rejected: Plugin @flagship/dsh-plugin@0.0.0 is incompatible with dsh <你的版本>: requirements {"engines.dsh":"…"}
+```
+
+处理办法：
+
+- 优先换成已验证的 DSH 版本；
+- 确认要在别的版本上试，可以按提示给这个插件的**精确版本**授权豁免（风险自负，换 DSH 版本后需要重新授权）：
+
+  ```bash
+  dsh plugin --profile web allow-version @flagship/dsh-plugin@<插件版本> --dsh-version <你的 DSH 版本> --accept-risk
+  ```
+
+### 备选：用 `--patch` 手工加载
+
+不经过插件管理，直接用 patch 把入口挂上去（适合开发调试）：
+
+1. 构建同上。
 2. 放到 DSH 安装目录**里面**，保证 Node 能沿目录向上找到 DSH 的 `node_modules`。例如 DSH 装在 `<dsh-prefix>`（`<dsh-prefix>/node_modules/@deepseek-ai/dsh`）：
 
    ```bash
@@ -27,7 +66,7 @@ Flagship 讨论组件的 [DeepSeek Harness（DSH）](https://www.npmjs.com/packa
    cp -R package.json lib <dsh-prefix>/plugin/flagship-dsh-plugin/
    ```
 
-3. 用 `--patch` 加载插件。`name` 写入口文件的**绝对路径**；写包目录会报 `ERR_UNSUPPORTED_DIR_IMPORT`：
+3. 用 `--patch` 加载。`name` 写入口文件的**绝对路径**；写包目录会报 `ERR_UNSUPPORTED_DIR_IMPORT`：
 
    ```yaml
    # <your>.patch.yml
@@ -42,7 +81,9 @@ Flagship 讨论组件的 [DeepSeek Harness（DSH）](https://www.npmjs.com/packa
 
    浏览器端的 tab 由 `package.json` 里的 `dsh.client` 声明和 `./client` 导出加载，不需要额外配置。
 
-4. **打开 timed 提问（建议）**：Web profile 默认装的是阻塞版 `ask_user_question`。它没有超时，也就没有「迟到回复」。要用 timed 模式，就得给 agent preset（如 `preset-standard`）里的 `tool-ask-user` 配 `mode: timed`。这个配置嵌在 preset 的 `config.plugins` 里，patch 只能把整块 preset 配置换掉。做法见 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 的 patch 一节：先导出默认配置，复制 preset 那一块，再加上 `mode: timed`。不打开也能用：用户在等待期间作答照常送回；会话因为别的原因中止后再答，就只记进讨论。
+### 打开 timed 提问（建议）
+
+Web profile 默认装的是阻塞版 `ask_user_question`。它没有超时，也就没有「迟到回复」。要用 timed 模式，就得给 agent preset（如 `preset-standard`）里的 `tool-ask-user` 配 `mode: timed`。这个配置嵌在 preset 的 `config.plugins` 里，patch 只能把整块 preset 配置换掉。做法见 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 的 patch 一节：先导出默认配置，复制 preset 那一块，再加上 `mode: timed`。不打开也能用：用户在等待期间作答照常送回；会话因为别的原因中止后再答，就只记进讨论。
 
 ## 怎么用
 
