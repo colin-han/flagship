@@ -46,7 +46,7 @@
 #   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）、FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed（每个远端的结果，有推送时才输出）。
 # 发布前预检本机 C 工具链（cc 能否编译链接空程序，install 要重编原生模块）；失败立即退出并给出提示。
 #   FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1 跳过，FLAGSHIP_RELEASE_CC 指定编译器。
-# 同名发布分支 release/v<版本> 是上次失败的遗留（未合入 main、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
+# 同名发布分支 release/v<版本> 是上次失败的遗留（没有 tag v<版本>即该版本未发布过、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
 # 测试用：RELEASE_CHECK_COMMANDS 可覆盖检查命令（每行一条，在临时 worktree 中依次执行）。
 set -euo pipefail
 
@@ -213,7 +213,7 @@ console.log(next.join("."))
 RELEASE_BRANCH="release/v$NEW"
 TAG="v$NEW"
 if g rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
-  die "tag $TAG 已存在"
+  die "tag $TAG 已存在（该版本已发布过），请确认版本号；不自动处理"
 fi
 
 # 本机 C 工具链预检（TK-161）：install 的 postinstall 会重编原生模块（node-pty），链接不了就别白等 install。
@@ -229,19 +229,18 @@ if [ "${FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK:-}" != "1" ]; then
   rm -rf "$PF_DIR"
 fi
 
-# 上次失败遗留的同名发布分支（TK-161）：未合入 main 且没被 worktree 检出时改名留档（release/vX-failed-<时间戳>）再重新发布；
-# 只保留最近 3 个 -failed- 分支。已合入 main（版本其实发布过）或被 worktree 检出时报错退出。
+# 上次失败遗留的同名发布分支（TK-161；本机看板 TK-58）：发布与否只认 tag——tag v<版本> 不存在（该版本没发布过）
+# 且没被 worktree 检出时，改名留档（release/vX-failed-<时间戳>）后重新发布，只保留最近 3 个 -failed- 分支；
+# tag 已存在（该版本发布过，本地 tag 在前面已拦、远端 tag 已参与版本基准）或分支被 worktree 检出时报错退出。
+# 「分支是 main 的祖先」不说明版本发布过：失败遗留的分支可能恰好指向了当时 main 的位置。
 if [ "$DRY_RUN" != 1 ] && g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
-  if g merge-base --is-ancestor "refs/heads/$RELEASE_BRANCH" "$OLD_MAIN"; then
-    die "分支 $RELEASE_BRANCH 已合入 main（该版本似乎已发布过），请确认版本号；不自动处理"
-  fi
   if g worktree list --porcelain | grep -qx "branch refs/heads/$RELEASE_BRANCH"; then
     die "分支 $RELEASE_BRANCH 已在某个 worktree 检出，请先处理（git worktree list 查看）"
   fi
   FAILED_BRANCH="$RELEASE_BRANCH-failed-$(date +%Y%m%d%H%M%S)"
   g rev-parse --verify --quiet "refs/heads/$FAILED_BRANCH" >/dev/null && FAILED_BRANCH="$FAILED_BRANCH-$$"
   g branch -m "$RELEASE_BRANCH" "$FAILED_BRANCH"
-  info "分支 $RELEASE_BRANCH 是上次失败的发布遗留，已改名为 $FAILED_BRANCH 留档，重新发布"
+  info "分支 $RELEASE_BRANCH 是上次失败遗留的发布分支（没有 tag ${TAG}，该版本未发布过），已改名为 $FAILED_BRANCH 留档，继续发布"
   g for-each-ref --format='%(refname:short)' 'refs/heads/release/v*-failed-*' \
     | awk '{ n = $0; sub(/.*-failed-/, "", n); print n, $0 }' | sort -r | awk 'NR > 3 { print $2 }' \
     | while read -r old; do if g branch -D "$old" >/dev/null 2>&1; then info "已清理更早的失败发布分支 $old"; fi; done
@@ -343,7 +342,14 @@ merge_or_die() {
     {
       echo "[release] 错误：合入 $what 时冲突，冲突文件："
       echo "$conflicts" | sed 's/^/  - /'
-      echo "[release] 请先在 develop 上解决（同步各 remote 到 develop 的任务就是做这个的），再重新发布；main 未改动。"
+      if [ "$what" = "develop" ]; then
+        base_ref="main"
+        if [ "${#REMOTE_MAINS[@]}" -gt 0 ]; then base_ref="refs/remotes/${REMOTE_MAINS[0]}/main"; fi
+        ahead="$(g rev-list --count "develop..$base_ref")"
+        echo "[release] 本地 develop 与 main 已分叉（$base_ref 有 $ahead 个 develop 没有的提交）：请让 architect 建一个「把 $base_ref 合入 develop」的任务（即同步各 remote 到 develop），合并后再重新发布；main 未改动。"
+      else
+        echo "[release] 请先在 develop 上解决（同步各 remote 到 develop 的任务就是做这个的），再重新发布；main 未改动。"
+      fi
     } >&2
     exit 1
   fi
