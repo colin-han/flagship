@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { archiveProjectData, buildManifest, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, systemTar, type ArchiveOps } from '../../../src/main/git/projectArchive'
-import { archiveFileName, archivePreviewSummary, detachedRefName, formatBytes, restoredName } from '../../../src/shared/projectArchive'
+import { archiveFileName, archivePreviewSummary, detachedRefName, extraArchivedPath, formatBytes, restoredName } from '../../../src/shared/projectArchive'
+import type { ResolvedPlan } from '../../../src/main/git/archivePlan'
 
 // 真实（临时）git 仓库 + 系统 tar：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
@@ -106,7 +107,7 @@ describe('纯函数', () => {
   })
   it('buildManifest：版本、时间、仓库、worktree、文件数', () => {
     const m = buildManifest({ slug: 'demo', repoPath: '/r', mainBranch: 'develop' }, [], 3, AT, '1.2.3')
-    expect(m).toEqual({ version: 2, slug: 'demo', archivedAt: AT.toISOString(), appVersion: '1.2.3', repoPath: '/r', mainBranch: 'develop', worktrees: [], files: 3 })
+    expect(m).toEqual({ version: 3, slug: 'demo', archivedAt: AT.toISOString(), appVersion: '1.2.3', repoPath: '/r', mainBranch: 'develop', worktrees: [], files: 3, extras: [], cleanup: [] })
   })
   it('sessionWorktreeDirs：worktree 类按角色，integration 合并为一个，repo 类不算', () => {
     const cfg = { worktreeRoot: '/w', sessions: [...project().sessions, { role: 'reviewer', model: 's', cwd: 'integration' as const, modelProvider: 'x' }, { role: 'r2', model: 's', cwd: 'integration' as const, modelProvider: 'x' }] }
@@ -147,7 +148,7 @@ describe('未提交改动随包保存（TK-521）', () => {
     const r = await archiveProjectData(project(), ops())
     const w1 = r.manifest.worktrees.find((w) => w.role === 'worker-1')
     const w2 = r.manifest.worktrees.find((w) => w.role === 'worker-2')
-    expect(r.manifest.version).toBe(2)
+    expect(r.manifest.version).toBe(3)
     expect(w1?.savedChanges).toEqual({
       patch: 'worktrees/demo-worker-1/changes.patch',
       filesDir: 'worktrees/demo-worker-1/files',
@@ -220,6 +221,113 @@ describe('未提交改动随包保存（TK-521）', () => {
     expect(existsSync(wt1())).toBe(true)
     expect(await fs.readFile(path.join(wt1(), 'dirty.txt'), 'utf8')).toBe('wip\n')
     expect(existsSync(path.join(projectDir, 'manifest.json'))).toBe(false)
+  })
+})
+
+describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () => {
+  const wt1 = (): string => path.join(wtRoot, 'worker-1')
+  let claudeDir: string
+  let plan: () => ResolvedPlan
+
+  beforeEach(async () => {
+    // 仓库里被忽略的运行日志与缓存、worktree 里的测试产物、会话记录目录（都用合成数据）
+    await fs.writeFile(path.join(repo, '.git', 'info', 'exclude'), 'logs/\n.cache/\ntest-results/\n')
+    await fs.mkdir(path.join(repo, 'logs'))
+    await fs.writeFile(path.join(repo, 'logs', 'run.log'), 'run\n')
+    await fs.mkdir(path.join(repo, '.cache'))
+    await fs.writeFile(path.join(repo, '.cache', 'blob'), 'cache')
+    await fs.mkdir(path.join(wt1(), 'test-results'))
+    await fs.writeFile(path.join(wt1(), 'test-results', 'r.json'), '{}\n')
+    claudeDir = path.join(tmp, 'home', '.claude', 'projects', '-repo')
+    await fs.mkdir(claudeDir, { recursive: true })
+    await fs.writeFile(path.join(claudeDir, 's1.jsonl'), '{"a":1}\n')
+    plan = () => ({
+      include: [
+        { path: path.join(repo, 'logs'), reason: '运行日志', kind: 'dir' },
+        { path: path.join(wt1(), 'test-results'), reason: '测试产物', kind: 'dir' },
+        { path: claudeDir, reason: '会话记录', kind: 'dir' }
+      ],
+      cleanup: [
+        { path: path.join(repo, '.cache'), reason: '缓存', kind: 'dir' },
+        { path: path.join(repo, 'logs'), reason: '已打包', kind: 'dir' },
+        { path: claudeDir, reason: '已打包', kind: 'dir' }
+      ]
+    })
+  })
+
+  it('extraArchivedPath：extra/<序号>-<名字>，非法字符换成 -', () => {
+    expect(extraArchivedPath(0, '/repo/logs')).toBe('extra/0-logs')
+    expect(extraArchivedPath(2, '/a/b c/run log.txt')).toBe('extra/2-run-log.txt')
+  })
+
+  it('额外项打包到 extra/、清单 version 3 记原路径；清理项与 worktree 删除；恢复时放回原路径，已存在的文件不覆盖', async () => {
+    const r = await archiveProjectData(project(), ops(), plan())
+    expect(r.manifest.version).toBe(3)
+    expect(r.manifest.extras).toEqual([
+      { path: path.join(repo, 'logs'), archived: 'extra/0-logs', kind: 'dir', reason: '运行日志' },
+      { path: path.join(wt1(), 'test-results'), archived: 'extra/1-test-results', kind: 'dir', reason: '测试产物' },
+      { path: claudeDir, archived: 'extra/2--repo', kind: 'dir', reason: '会话记录' }
+    ])
+    expect(r.manifest.cleanup?.map((c) => c.path)).toEqual([path.join(repo, '.cache'), path.join(repo, 'logs'), claudeDir])
+    const entries = await listTar(r.info.archivePath)
+    expect(entries).toEqual(expect.arrayContaining(['extra/0-logs/run.log', 'extra/1-test-results/r.json', 'extra/2--repo/s1.jsonl']))
+    expect(r.info.extras).toBe(3)
+    expect(r.info.cleaned).toEqual([path.join(repo, '.cache'), path.join(repo, 'logs'), claudeDir])
+    for (const p of [path.join(repo, '.cache'), path.join(repo, 'logs'), claudeDir, wt1()]) expect(existsSync(p), p).toBe(false)
+    expect(existsSync(path.join(projectDir, 'extra'))).toBe(false) // 打包后随数据一起清理
+    expect(await fs.readFile(path.join(repo, 'README.md'), 'utf8')).toBe('hi\n') // 主仓库已跟踪文件不动
+
+    // 恢复前原路径上已经有同名文件：不覆盖
+    await fs.mkdir(path.join(repo, 'logs'))
+    await fs.writeFile(path.join(repo, 'logs', 'run.log'), 'newer\n')
+    const u = await restoreProjectData(project(), { projectDir })
+    expect(u.extras).toEqual([
+      { path: path.join(repo, 'logs'), status: 'restored', skippedExisting: 1 },
+      { path: path.join(wt1(), 'test-results'), status: 'restored' },
+      { path: claudeDir, status: 'restored' }
+    ])
+    expect(await fs.readFile(path.join(repo, 'logs', 'run.log'), 'utf8')).toBe('newer\n')
+    expect(await fs.readFile(path.join(wt1(), 'test-results', 'r.json'), 'utf8')).toBe('{}\n') // worktree 重建后放回
+    expect(await fs.readFile(path.join(claudeDir, 's1.jsonl'), 'utf8')).toBe('{"a":1}\n')
+    expect(existsSync(path.join(projectDir, 'extra'))).toBe(false) // extra/ 不当作项目数据放回
+  })
+
+  it('额外项复制失败：按打包失败处理，worktree、清理项与数据都不动', async () => {
+    const bad = plan()
+    bad.include.push({ path: path.join(repo, 'gone'), reason: '已被删', kind: 'dir' })
+    await expect(archiveProjectData(project(), ops(), bad)).rejects.toThrow('打包项目数据失败')
+    for (const p of [path.join(repo, '.cache'), path.join(repo, 'logs'), claudeDir, wt1()]) expect(existsSync(p), p).toBe(true)
+    expect(existsSync(path.join(projectDir, 'extra'))).toBe(false)
+    expect(existsSync(path.join(projectDir, 'manifest.json'))).toBe(false)
+  })
+
+  it('放回失败只报告，不让恢复失败', async () => {
+    const r = await archiveProjectData(project(), ops(), plan())
+    // 原路径的父目录被一个普通文件占住：放不回去
+    await fs.rm(claudeDir, { recursive: true, force: true })
+    await fs.rm(path.dirname(claudeDir), { recursive: true, force: true })
+    await fs.writeFile(path.dirname(claudeDir), 'not a dir')
+    const u = await restoreProjectData(project(), { projectDir })
+    expect(u.extras?.find((x) => x.path === claudeDir)).toMatchObject({ status: 'failed' })
+    expect(u.extras?.filter((x) => x.status === 'restored')).toHaveLength(2)
+    expect(existsSync(restoredName(r.info.archivePath))).toBe(true)
+  })
+
+  it('旧版本（version 2，没有 extras）的压缩包仍能恢复', async () => {
+    const r = await archiveProjectData(project(), ops())
+    const x = path.join(tmp, 'v2')
+    await fs.mkdir(x)
+    await systemTar.extract(r.info.archivePath, x)
+    const manifest = JSON.parse(await fs.readFile(path.join(x, 'manifest.json'), 'utf8')) as Record<string, unknown>
+    manifest.version = 2
+    delete manifest.extras
+    delete manifest.cleanup
+    await fs.writeFile(path.join(x, 'manifest.json'), JSON.stringify(manifest))
+    await fs.rm(r.info.archivePath)
+    await systemTar.create(x, r.info.archivePath)
+    const u = await restoreProjectData(project(), { projectDir })
+    expect(u.worktrees.map((w) => w.status)).toEqual(['created', 'created'])
+    expect(u.extras).toBeUndefined()
   })
 })
 

@@ -1,10 +1,15 @@
 import type { OverviewArchivedProject } from '@shared/overview'
-import type { ArchiveRequest } from '@shared/archiveRequest'
+import type { ArchiveConfirmPush, ArchiveRequest } from '@shared/archiveRequest'
 import { ARCHIVE_PHASE_LABEL, formatBytes, type ArchiveInfo, type ArchiveProgress, type ArchiveResult, type ArchiveWorktreeInfo, type UnarchiveResult } from '@shared/projectArchive'
 
 /** 归档按钮的文字：有进行中的归档请求（§11）时是「继续归档」。 */
 export function archiveButtonText(req: Pick<ArchiveRequest, 'status'> | undefined): string {
   return req ? '继续归档' : '归档'
+}
+
+/** 收到「确认框可以弹出」（§11）：overview=true 只由总览窗口弹（发起窗口已关闭）；否则是主进程只发给发起窗口的，直接弹。 */
+export function shouldPopConfirm(push: Pick<ArchiveConfirmPush, 'overview'>, overviewWindow: boolean): boolean {
+  return push.overview === true ? overviewWindow : true
 }
 
 /** 进度文案：`阶段 · 当前项`；当前项缺省只显示阶段。 */

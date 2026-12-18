@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { activeRequestOf, type ArchiveConfirmPush, type ArchiveRequest } from '@shared/archiveRequest'
 import { useStore } from './store'
+import { shouldPopConfirm } from './archiveLogic'
 
 /**
  * 进行中的归档请求（归档前沟通，docs/requirements/project-archive.md §11）：
@@ -13,11 +14,6 @@ interface ArchiveRequestsState {
 }
 
 const isOverviewWindow = (): boolean => window.location.hash === '#overview'
-
-/** 收到「确认框可以弹出」：overview=true 只由总览窗口弹（发起窗口已关闭）；否则是主进程只发给发起窗口的。 */
-export function shouldPopConfirm(push: Pick<ArchiveConfirmPush, 'overview'>, overviewWindow: boolean): boolean {
-  return push.overview === true ? overviewWindow : true
-}
 
 function pop(push: ArchiveConfirmPush): void {
   void useStore.getState().refreshProjects() // 弹窗标题要用项目名

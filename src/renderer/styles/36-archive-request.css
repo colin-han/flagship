@@ -22,3 +22,5 @@
 .sidebar-archive-banner.status-confirming { outline: 1px solid var(--accent, #3b82f6); }
 .archive-plan-dialog h4 { margin: 10px 0 4px; font-size: 12px; }
 .archive-plan-dialog .archive-path-cell { word-break: break-all; }
+.archive-plan-dialog { max-height: 86vh; overflow-y: auto; }
+.archive-plan-dialog .archive-table td:last-child, .archive-plan-dialog .archive-table th:last-child { white-space: nowrap; }

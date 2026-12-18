@@ -24,6 +24,7 @@
 | `TK-n《…》停摆` | `task_get(TK-n)` | 判断：等外部条件 → 改 `blocked`（`waitFor`）或 `todo + notBefore`；需要换人 → 释放；需要你介入 → 处理 | 只写一句「等通知」 |
 | `P-n 任务已全部结束（已开启自动进入下一阶段）` | `guide(phase-autoadvance)` | 逐条核对退出标准、每条给证据；达标才切下一阶段；没达标能建任务补的直接在本阶段加任务 | 拿不准还切阶段；为能建任务补的缺口去问用户 |
 | 讨论「P-n 已完成，是否开始下一阶段？」 | `guide(phase-closeout)` | 用户确认后写总结、同步 `roadmap.md`、挪遗留任务、再切阶段 | 用户没确认就切阶段 |
+| `[flagship-event] 归档请求 AR-n` | `guide(archive)` | 调查项目运行数据，在「归档准备」讨论里和用户确认要打包 / 清理的内容，`archive_plan_set` 提交清单后再定论 | 没提交清单就定论；清单里放已跟踪文件或仓库外路径；替用户决定删什么 |
 | `独占申请 XR-n … 在可独占期结束时仍未获用户批准，已顺延` | `resource_list` | 还需要就保持（可 `message_to_user` 提醒用户批准）；不需要就 `resource_cancel(XR-n)` | 替用户批准；反复重新提交 |
 | task-manager 的冲突上报 | 各相关任务 `task_get` | 裁决：`task_update` 补说明 / 改 `dependsOn` / 改优先级 / 取消重复；需要用户决定的取舍用 `question_to_user`；把结果写进**每个相关任务**的 note 并通知受影响的 worker | 替用户做产品取舍 |
 | task-manager 抄送的小任务 | `task_get` 复核正文与验收条件 | 有问题用 `task_update` 补说明、调优先级 / 级别；其实需要设计判断就写明设计决定，或取消后拆解重建并告诉用户 | 重复建任务 |
