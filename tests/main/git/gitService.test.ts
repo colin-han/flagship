@@ -77,6 +77,39 @@ describe('branchCheckedOutAt', () => {
   })
 })
 
+/** 往 develop 上加一个被跟踪的 README.md（用底层命令，不切换主工作区检出的分支）。 */
+async function addReadmeToDevelop(): Promise<void> {
+  const file = path.join(tmp, 'README.md')
+  await fs.writeFile(file, 'hello\n')
+  const blob = await git(repo, 'hash-object', '-w', file)
+  await git(repo, 'update-index', '--add', '--cacheinfo', `100644,${blob},README.md`)
+  const tree = await git(repo, 'write-tree')
+  const commit = await git(repo, 'commit-tree', tree, '-p', 'develop', '-m', 'add README')
+  await git(repo, 'update-ref', 'refs/heads/develop', commit)
+  await git(repo, 'read-tree', '--empty')
+}
+
+/**
+ * 构造「没建完的 worktree」（本机看板 TK-66）：上一次 git worktree add 写完 .git 指针文件、检出文件之后、登记完成之前中断——
+ * 登记目录里没有 gitdir 文件，所以 git worktree list 里没有它。files：目录里的文件（相对路径 → 内容；以 / 结尾表示空目录）。
+ */
+async function makeUnfinishedWorktree(name: string, files: Record<string, string>): Promise<string> {
+  const wt = path.join(tmp, 'wts', name)
+  const admin = path.join(repo, '.git', 'worktrees', name)
+  await fs.mkdir(admin, { recursive: true })
+  await fs.writeFile(path.join(admin, 'HEAD'), 'ref: refs/heads/develop\n')
+  await fs.writeFile(path.join(admin, 'commondir'), '../..\n')
+  await fs.mkdir(wt, { recursive: true })
+  await fs.writeFile(path.join(wt, '.git'), `gitdir: ${admin}\n`)
+  for (const [rel, content] of Object.entries(files)) {
+    const target = path.join(wt, rel.replace(/\/$/, ''))
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    if (rel.endsWith('/')) await fs.mkdir(target, { recursive: true })
+    else await fs.writeFile(target, content)
+  }
+  return wt
+}
+
 describe('ensureWorktree', () => {
   it('creates worktree with new branch from base, then reuses it', async () => {
     const wt = path.join(tmp, 'wts', 'architect')
@@ -101,6 +134,76 @@ describe('ensureWorktree', () => {
     expect(results.every((r) => r === 'created' || r === 'reused')).toBe(true)
     expect(results.some((r) => r === 'created')).toBe(true)
     expect(await branchCheckedOutAt(repo, 'develop')).toBe(await fs.realpath(wt))
+  })
+  it('没建完的 worktree：目录里只有目标分支的文件 → 清掉残留并重建（本机看板 TK-66）', async () => {
+    await addReadmeToDevelop()
+    const wt = await makeUnfinishedWorktree('integration', { 'README.md': 'hello\n' })
+    expect(await git(repo, 'worktree', 'list', '--porcelain')).not.toContain('integration')
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
+    expect(await git(wt, 'status', '--porcelain')).toBe('')
+    // 登记目录重新建完整了
+    expect(await fs.readFile(path.join(repo, '.git', 'worktrees', 'integration', 'gitdir'), 'utf8')).toContain('integration')
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('reused')
+  })
+  it('没建完的 worktree：目标分支还不存在、要从基线新建时同样清理（本机看板 TK-66）', async () => {
+    await addReadmeToDevelop()
+    const wt = await makeUnfinishedWorktree('fresh', { 'README.md': 'hello\n' })
+    expect(await ensureWorktree(repo, wt, { branch: 'flagship/fresh', createFrom: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('flagship/fresh')
+  })
+  it('没建完的 worktree：仓库目录经符号链接传入时也认得出来——指针文件里是真实路径，两边都按真实路径比较（本机看板 TK-66）', async () => {
+    await addReadmeToDevelop()
+    // 残留的指针文件指向真实路径下的登记目录（git 写的就是这个）；调用方拿到的仓库目录却经过一层符号链接
+    const wt = await makeUnfinishedWorktree('linked', { 'README.md': 'hello\n' })
+    const link = path.join(tmp, 'repo-link')
+    await fs.symlink(repo, link)
+    expect(link).not.toBe(repo)
+    expect(await ensureWorktree(link, wt, { branch: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
+  })
+  it('没建完的 worktree：目录里有目标分支之外的文件或空目录 → 不删，报错点名（本机看板 TK-66）', async () => {
+    await addReadmeToDevelop()
+    const wt = await makeUnfinishedWorktree('keepme', { 'README.md': 'hello\n', 'notes/我的笔记.txt': '别删\n' })
+    await expect(ensureWorktree(repo, wt, { branch: 'develop' })).rejects.toThrow(/没建完的 worktree.*我的笔记\.txt/)
+    // 空目录不是 git 检出来的，同样不替用户删
+    const empty = await makeUnfinishedWorktree('hasempty', { 'README.md': 'hello\n', 'scratch/': '' })
+    await expect(ensureWorktree(repo, empty, { branch: 'develop' })).rejects.toThrow(/没建完的 worktree.*scratch\//)
+    for (const [dir, rel, want] of [
+      [wt, 'notes/我的笔记.txt', '别删\n'],
+      [wt, 'README.md', 'hello\n'],
+      [empty, 'README.md', 'hello\n']
+    ] as const) {
+      expect(await fs.readFile(path.join(dir, rel), 'utf8')).toBe(want)
+    }
+    expect(await git(repo, 'worktree', 'list', '--porcelain')).not.toContain('keepme')
+    expect(await fs.stat(path.join(repo, '.git', 'worktrees', 'keepme')).then(() => true)).toBe(true)
+  })
+  it('不是「没建完」的目录一律不动：.git 是目录、指向别的仓库、或登记目录属于别的 worktree（本机看板 TK-66）', async () => {
+    // 1) 嵌套的独立仓库
+    const nested = path.join(tmp, 'wts', 'nested')
+    await fs.mkdir(nested, { recursive: true })
+    await git(nested, 'init', '-q', '-b', 'main')
+    // 2) 指针文件指向别的仓库的登记目录
+    const other = path.join(tmp, 'other-repo')
+    await fs.mkdir(other, { recursive: true })
+    await git(other, 'init', '-q', '-b', 'main')
+    const stray = path.join(tmp, 'wts', 'stray')
+    await fs.mkdir(stray, { recursive: true })
+    await fs.writeFile(path.join(stray, '.git'), `gitdir: ${path.join(other, '.git', 'worktrees', 'x')}\n`)
+    // 3) 登记目录仍登记着别的路径（一个正常使用的 worktree）：不能把它当残留删掉
+    const live = path.join(tmp, 'wts', 'live')
+    expect(await ensureWorktree(repo, live, { branch: 'develop' })).toBe('created')
+    const mirror = path.join(tmp, 'wts', 'mirror')
+    await fs.mkdir(mirror, { recursive: true })
+    await fs.writeFile(path.join(mirror, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'live')}\n`)
+    for (const dir of [nested, stray, mirror]) {
+      await expect(ensureWorktree(repo, dir, { branch: 'develop' })).rejects.toThrow(/已存在，但不是仓库 .* 的 worktree/)
+      expect(await fs.stat(dir).then(() => true)).toBe(true)
+    }
+    expect(await fs.stat(path.join(nested, '.git')).then((s) => s.isDirectory())).toBe(true)
+    expect(await git(live, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
+    expect(await fs.readFile(path.join(live, '.git'), 'utf8')).toContain('worktrees/live')
   })
   it('path occupied by non-worktree throws and creates no branch', async () => {
     const wt = path.join(tmp, 'wts', 'architect')
