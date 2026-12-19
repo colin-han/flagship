@@ -9,6 +9,7 @@ import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { IssuesService } from './issues'
 import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../project/discussionTaskSync'
+import { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -339,6 +340,15 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
+    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，记录与叫醒走任务事件（projectLifecycle 的推送监听）
+    ctx.taskDiscussionSync = new TaskDiscussionSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      architect: () => ctx.sessionNames['architect'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
     // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
     board.afterSettle = async (d, _actor, reply) => {
       await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
