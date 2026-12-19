@@ -131,11 +131,13 @@ async function onboard(c: Case): Promise<Page> {
   await expect(panel).toContainText('仓库已被 Claude Code 信任', { timeout: 20_000 })
   await expect(panel.locator('[data-testid="trust-start"]')).toHaveCount(0)
 
-  // 一键补全（有可补全项时）：补全后按钮消失（没有可补全项）
+  // 一键补全（有可补全项时）：等补全真正完成（TK-65）。按钮在补全中改名为「补全中…」，按名字等 count 0
+  // 会在点击后立刻通过（TK-65 失败根因）：创建项目会在补全还在建 worktree 时并发跑，撞出 already exists。
   const apply = panel.getByRole('button', { name: '应用所选补全' })
   if ((await apply.count()) > 0) {
     await apply.click()
-    await expect(apply).toHaveCount(0, { timeout: 20_000 })
+    await expect(panel).toHaveAttribute('data-applying', 'true', { timeout: 20_000 })
+    await expect(panel).toHaveAttribute('data-applying', 'false', { timeout: 20_000 })
   }
   await expect(panel.locator('.preflight-item.error')).toHaveCount(0, { timeout: 20_000 })
   const create = page.getByRole('button', { name: '创建项目' })

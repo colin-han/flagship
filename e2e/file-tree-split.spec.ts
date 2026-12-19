@@ -53,7 +53,16 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   await window.screenshot({ path: screenshotPath('file-tree-split-missing') })
 
   // 重新检出主工作分支：feature/x 上有 v6/a.md，README.md 的内容与 main 上不同；main 上另有 only-main.txt
-  await git(['worktree', 'add', '-q', integration, 'feature/x'])
+  // TK-49 后 triage / task-manager 的工作目录就是集成目录：创建项目的会话启动队列还没走完时，这里的删除会在
+  // 0.6 秒左右被启动流程重建（doStart → ensureWorktree，压力段负载下窗口更长）。所以 add 撞「already exists」
+  // 时（压力段 #17 的失败，本机看板 TK-66），app 重建的正是 feature/x 的检出——确认分支后继续即可。
+  try {
+    await git(['worktree', 'add', '-q', integration, 'feature/x'])
+  } catch {
+    await expect
+      .poll(async () => git(['branch', '--show-current'], integration).catch(() => ''), { timeout: 30_000 })
+      .toBe('feature/x')
+  }
   mkdirSync(join(integration, 'v6'), { recursive: true })
   writeFileSync(join(integration, 'v6', 'a.md'), '# v6\n\n只在主工作分支上\n')
   writeFileSync(join(integration, 'README.md'), '# e2e 测试仓库\n\n主工作分支 feature/x 上的版本\n')

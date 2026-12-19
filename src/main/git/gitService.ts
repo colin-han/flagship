@@ -116,6 +116,8 @@ export async function branchCheckedOutAt(repoPath: string, branch: string): Prom
  * 确保 `dir` 是仓库 `repoPath` 的 worktree：不存在则按 `branch`（必要时从 `createFrom` 新建）创建。
  * 已存在时：`requireBranch`（默认 true）要求其检出的正是 `branch`；为 false 时只要求是本仓库的
  * worktree（任意分支）——agent 会在自己的 worktree 里切到任务分支，重启/对账不能因此失败。
+ * 并发安全（TK-65）：多个调用方（补全 / 创建项目 / 会话启动）可能同时确保同一目录，创建撞车时
+ * 重验一次，对方已建好且满足要求则按复用成功返回。
  */
 export async function ensureWorktree(
   repoPath: string,
@@ -149,12 +151,44 @@ export async function ensureWorktree(
   } else {
     throw new GitSetupError(`分支 ${branch} 不存在，且未指定基线分支，无法创建 worktree ${dir}`)
   }
-  try {
-    await git(repoPath, args)
-  } catch (e) {
-    throw new GitSetupError(`创建 worktree ${dir}（分支 ${branch}）失败：${errText(e)}`)
+  // 并发的 worktree add 有两类瞬时冲突（TK-65）：git 的 index.lock（谁先写入谁持锁）与
+  // 「路径已存在 / 分支已被其他 worktree 占用」（对方正把本目录建成 worktree）。短暂等待后重试 + 重验：
+  // 对方建完且满足要求就按复用成功；分支被检出在**别的**目录是与并发无关的永久冲突，立即失败。
+  let last: unknown
+  for (let attempt = 0; attempt <= WORKTREE_ADD_RETRIES; attempt++) {
+    try {
+      await git(repoPath, args)
+      return 'created'
+    } catch (e) {
+      last = e
+      if (await worktreeSatisfies(repoPath, dir, branch, requireBranch)) return 'reused'
+      const at = await branchCheckedOutAt(repoPath, branch).catch(() => undefined)
+      if (at !== undefined && !(await sameDir(at, dir))) break // 永久冲突
+      if (attempt < WORKTREE_ADD_RETRIES) await new Promise<void>((r) => setTimeout(r, WORKTREE_ADD_RETRY_MS))
+    }
   }
-  return 'created'
+  throw new GitSetupError(`创建 worktree ${dir}（分支 ${branch}）失败：${errText(last)}`)
+}
+
+/** dir 现在是否已是仓库 repoPath 的 worktree 且满足 branch / requireBranch 要求（ensureWorktree 竞态重验用）。 */
+async function worktreeSatisfies(repoPath: string, dir: string, branch: string, requireBranch: boolean): Promise<boolean> {
+  try {
+    await fs.stat(dir)
+    const real = await realpathOr(dir)
+    const entry = (await listWorktrees(repoPath)).find((w) => w.dir === real)
+    return entry !== undefined && (!requireBranch || entry.branch === branch)
+  } catch {
+    return false
+  }
+}
+
+/** 并发 worktree add 的瞬时冲突（锁 / 路径已被对方建好 / 分支被对方检出）重试次数与间隔（TK-65）。 */
+const WORKTREE_ADD_RETRIES = 15
+const WORKTREE_ADD_RETRY_MS = 100
+
+/** 两个目录是否同一个（各自能解析真实路径就解析，解析不了按原样比较）。 */
+async function sameDir(a: string, b: string): Promise<boolean> {
+  return (await realpathOr(a)) === (await realpathOr(b))
 }
 
 /** `opts.worktreeBranch`：worktree 类会话的分支名（由 AppPaths.worktreeBranch 提供，区分 dev/prod）；默认 `<slug>/<role>`。 */
