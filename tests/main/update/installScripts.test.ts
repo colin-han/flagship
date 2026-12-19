@@ -27,10 +27,12 @@ function setup(): { repo: string; bin: string; log: string } {
   writeFileSync(join(repo, 'a.txt'), 'a')
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
-  // 假 volta：volta run yarn <args> → 记录；dist:release 造出 dist/Flagship.app，build 造出 out/renderer/index.html
+  // 假 volta：volta run yarn <args> → 记录；dist:release 造出 dist/Flagship.app，build 造出 out/renderer/index.html。
+  // volta run node …（TK-71）：临时仓库没有 package.json pin、本机也没有默认 runtime，模拟真实 volta 的失败——
+  // 退出非 0（install-local.sh 的 seed_electron_checksums 靠 `|| return 0` 兜住），且不往 yarn 日志里写。
   writeFileSync(
     join(bin, 'volta'),
-    `#!/bin/sh\necho "$3 $4" >> "${log}"\ncase "$3" in\n dist:release) mkdir -p dist/Flagship.app/Contents ;;\n build) mkdir -p out/renderer && echo x > out/renderer/index.html ;;\nesac\n`
+    `#!/bin/sh\nif [ "$2" = "node" ]; then echo "volta: Node is not available (stub)" >&2; exit 126; fi\necho "$3 $4" >> "${log}"\ncase "$3" in\n dist:release) mkdir -p dist/Flagship.app/Contents ;;\n build) mkdir -p out/renderer && echo x > out/renderer/index.html ;;\nesac\n`
   )
   chmodSync(join(bin, 'volta'), 0o755)
   return { repo, bin, log }

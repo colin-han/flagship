@@ -60,6 +60,9 @@ phase_done() { echo "[install] 耗时：$1 $((SECONDS - T_PHASE)) 秒"; T_PHASE=
 
 # Volta 不是必需：装了就用 `volta run yarn`（锁定 package.json 里的 node / yarn 版本），没装就直接用 PATH 里的 yarn。
 if command -v volta >/dev/null 2>&1; then YARN="volta run yarn"; else YARN="yarn"; fi
+# node 同理（本机看板 TK-71）：agent 会话带着 volta 的递归保护变量 _VOLTA_TOOL_RECURSION，裸 `node` 会报
+# 「Node is not available」，必须走 `volta run node`（按当前目录项目的 pin 选版本）。没有 volta 时才用 PATH 里的 node。
+if command -v volta >/dev/null 2>&1; then NODE="volta run node"; else NODE="node"; fi
 cd "$WORKTREE"
 $YARN install --immutable
 phase_done "install"
@@ -80,7 +83,7 @@ fi
 # 缓存里没有 zip 时什么都不做（仍走在线下载，行为不变）。
 seed_electron_checksums() {
   local ver arch cache zip file
-  ver="$(node -p "require('./node_modules/electron/package.json').version" 2>/dev/null)" || return 0
+  ver="$($NODE -p "require('./node_modules/electron/package.json').version" 2>/dev/null)" || return 0
   case "$(uname -m)" in arm64) arch=arm64 ;; x86_64) arch=x64 ;; *) return 0 ;; esac
   cache="${ELECTRON_CACHE:-$HOME/Library/Caches/electron}"
   file="electron-v$ver-darwin-$arch.zip"

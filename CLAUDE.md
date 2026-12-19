@@ -72,6 +72,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 版本号遵循 semver，默认 patch。
 - **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`），热更新同样设 `FLAGSHIP_HOT_SKIP_CHECKS=1` 跳过检查；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
 - bash 脚本须兼容 macOS 自带 bash 3.2：`set -u` 下可能为空的数组一律用 `${ARR[@]+"${ARR[@]}"}` 展开。
+- agent 会话（经 volta 拉起）里裸 `node` 不可用：会话环境带着 volta 的递归保护变量 `_VOLTA_TOOL_RECURSION`，此时 `node` 解析不到项目 pin、本机又没有默认 runtime，报「Node is not available」。`scripts/` 下的 shell 脚本执行 node 一律用 `NODE_CMD`（有 volta 时 `volta run node`，否则 `node`），与 `YARN_CMD`（`volta run yarn`）同一写法，不要直接写裸 `node` 调用。
 - 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）；界面从热更新加载时带「· 热更新」标记。
 
 ### 热更新（只改前端的发布，D-24 / TK-181）
