@@ -24,12 +24,23 @@
 .tier-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .tier-levels { font-variant-numeric: tabular-nums; opacity: 0.8; }
 .tier-H { color: var(--accent); border-color: var(--accent); }
-.quota-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
+/* 限额徽标（TK-224）现在是按钮（TK-64）：点开「额度已恢复，立即解除」菜单 */
+.quota-badge { margin-left: 4px; padding: 0 4px; background: none; font: inherit; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: pointer; vertical-align: 1px; white-space: nowrap; }
 .network-hold-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--orange); border-radius: 3px; color: var(--orange); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; white-space: nowrap; }
 .model-badge { margin-left: 4px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .model-mismatch { color: var(--orange); margin-left: 3px; cursor: help; }
 .ctx-text { flex: none; }
 .row-subtext { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 会话行第二行（TK-64）：flex 布局——空间不足时先截断模型文本，末尾的徽标（档位 / 网络 / 限额）不缩、不被裁掉。
+   此前整行 nowrap + overflow: hidden 会把排在最后的限额徽标整体裁没：徽标现在是手动解除限额的入口（点了弹菜单），必须可见可点。
+   monitor / scheduler 行的 .row-subtext 是纯文本，保持原布局。 */
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext { display: flex; align-items: baseline; }
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .row-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .tier-tag,
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .network-hold-badge,
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .quota-badge,
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .model-badge,
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .model-mismatch { flex: none; }
 .ctx-text { flex: none; font-size: 11px; color: var(--text-dim); }
 .ctx-text.warn { color: var(--orange); }
 .ctx-text.danger { color: var(--red); font-weight: 600; }

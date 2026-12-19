@@ -295,6 +295,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.sessionAction, (e, r: unknown, a: unknown) =>
     c.sessionAction(e.sender.id, parse(role, r, 'role'), parse(sessionAction, a, 'action'))
   )
+  handle(IPC.quotaResume, (e, r: unknown) => c.quotaResume(e.sender.id, parse(role, r, 'role')))
   handle(IPC.ptySnapshot, (e, n: unknown) => c.ptySnapshot(e.sender.id, parse(name, n, 'name')))
   handle(IPC.setIntervention, (e, n: unknown) => c.setIntervention(e.sender.id, parse(name.nullable(), n, 'name')))
   handle(IPC.ptyWrite, (e, n: unknown, d: unknown) => c.ptyWrite(e.sender.id, parse(name, n, 'name'), parse(ptyData, d, 'data')))

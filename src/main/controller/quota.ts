@@ -8,7 +8,7 @@ import { QuotaUsageService } from '../quotaUsage'
 import { writeFileAtomic } from '../store/atomicFile'
 import { resolveProfile } from '../session/modelProvider'
 import { createApiErrorReader } from '../session/contextUsage'
-import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { APP_EVENT_ACTOR, USER, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
@@ -126,5 +126,23 @@ export class QuotaService {
   waitText(ctx: ProjectContext, role: string, now: number = Date.now()): string | undefined {
     const l = this.limitOf(ctx, role)
     return l ? quotaWaitText(l, now) : undefined
+  }
+
+  /**
+   * 用户在限额徽标上点「额度已恢复，立即解除」（本机看板 TK-64）：额度提前恢复时手动解除，
+   * 行为与到点自动恢复完全一致——复用 QuotaEngine.resume(profile)（清状态与定时器、持久化、
+   * 清全部相关会话的徽标、唤醒休眠会话与登记过的待唤醒会话、给有进行中任务的 worker 注入「继续 TK-n」）。
+   * 账号按该会话当前所属的 profile 解析；该账号当前没有限额时不做任何事并返回 false。
+   * 时间线写一条说明（谁手动解除了哪个账号的限额）；写事件失败不影响解除本身。
+   */
+  async manualResume(ctx: ProjectContext, role: string): Promise<boolean> {
+    const profile = this.profileKey(ctx, role)
+    const label = profile === 'official' ? '官方 Claude 账号' : `profile ${profile}`
+    if (!this.engine.limitOf(profile)) return false
+    await this.engine.resume(profile)
+    await ctx.events
+      .append({ actor: USER, kind: 'notice', level: 'info', text: `用户手动解除 ${label} 的限额（点徽标「额度已恢复，立即解除」，对同一账号下的全部会话生效）` })
+      .catch((e: unknown) => console.error('[限额] 写入手动解除事件失败：', errMsg(e)))
+    return true
   }
 }

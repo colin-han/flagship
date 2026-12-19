@@ -109,6 +109,8 @@ export interface FlagshipApi {
   setupAssistantCheckTrust(id: string): Promise<{ trusted: boolean; detail?: string }>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
+  /** 限额徽标「额度已恢复，立即解除」（TK-64）：手动解除当前项目该会话所属账号的限额（等同到点自动恢复）；该账号没有限额时返回 false */
+  quotaResume(role: string): Promise<boolean>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
   ptyWrite(name: string, data: string): Promise<void>
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
