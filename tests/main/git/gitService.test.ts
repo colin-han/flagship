@@ -205,6 +205,27 @@ describe('ensureWorktree', () => {
     expect(await git(live, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
     expect(await fs.readFile(path.join(live, '.git'), 'utf8')).toContain('worktrees/live')
   })
+  it('已登记但目录缺失的残留：清掉登记并重建，之后再调用返回 reused（TK-72）', async () => {
+    // 并发的 git worktree add 里输家的登记可能留下来（目录被回滚），之后每次 add 都被
+    // missing but already registered 拒绝。ensureWorktree 要自愈。
+    const wt = path.join(tmp, 'wts', 'stale-reg')
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('created')
+    await fs.rm(wt, { recursive: true, force: true }) // 不注销，直接删目录：git 认为登记 prunable
+    await expect(git(repo, 'worktree', 'add', wt, 'develop')).rejects.toThrow(/already registered/)
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('created')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
+    expect(await git(repo, 'worktree', 'list', '--porcelain')).not.toContain('prunable')
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('reused')
+  })
+  it('已登记但目录缺失：登记已被别处重建为健康 worktree 时不动登记、按复用成功（TK-72）', async () => {
+    const wt = path.join(tmp, 'wts', 'stale-live')
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('created')
+    await fs.rm(wt, { recursive: true, force: true })
+    await git(repo, 'worktree', 'prune')
+    await git(repo, 'worktree', 'add', wt, 'develop') // 对方重建：健康登记 + 目录在
+    expect(await ensureWorktree(repo, wt, { branch: 'develop' })).toBe('reused')
+    expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
+  })
   it('path occupied by non-worktree throws and creates no branch', async () => {
     const wt = path.join(tmp, 'wts', 'architect')
     await fs.mkdir(wt, { recursive: true })
