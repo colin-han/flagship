@@ -79,8 +79,8 @@ describe('解析链：项目 → @default → 智能 Profile → 已确认的静
   })
 
   it('项目直接引用智能 Profile：按已确认的网络解析到静态 Profile', () => {
-    expect(resolveSessionRuntime(session(), opts('自动', { 自动: '家里' }))).toEqual({ model: 'glm-5.3', modelProvider: 'proxy', viaSmart: '自动' })
-    expect(resolveSessionRuntime(session(), opts('自动', { 自动: '公司' }))).toEqual({ model: 'opus', modelProvider: 'claude-official', viaSmart: '自动' })
+    expect(resolveSessionRuntime(session(), opts('自动', { 自动: '家里' }))).toEqual({ model: 'glm-5.3', modelProvider: 'proxy', viaSmart: '自动', contextLimit: 400_000 })
+    expect(resolveSessionRuntime(session(), opts('自动', { 自动: '公司' }))).toEqual({ model: 'opus', modelProvider: 'claude-official', viaSmart: '自动', contextLimit: 400_000 })
   })
 
   it('@default 指向智能 Profile：同样解析', () => {

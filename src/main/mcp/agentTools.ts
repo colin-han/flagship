@@ -85,11 +85,11 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     SESSION_UPDATE_TOOL,
     {
       description:
-        '修改本项目某个会话的设置（R1，需用户在界面确认后由 app 执行；仅 architect）：displayName 显示名（只有 W-n 会话有）、contextLimit context 上限（tokens，null = 清除）、disabled 临时禁用 / 启用 worker（until = 自动恢复时间 ISO，可选）、model / modelProvider、profileSlot（Profile 槽位绑定，null = 写死模型）、tier（worker 档位）。只传要改的字段；与当前值相同的忽略。立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。session 为 W-n、显示名、角色名或会话名',
+        '修改本项目某个会话的设置（R1，需用户在界面确认后由 app 执行；仅 architect）：displayName 显示名（只有 W-n 会话有）、contextLimit context 上限（tokens；绑定槽位的会话不传 = 跟随槽位，传 null = 清除会话设置回到跟随槽位）、disabled 临时禁用 / 启用 worker（until = 自动恢复时间 ISO，可选）、model / modelProvider、profileSlot（Profile 槽位绑定，null = 写死模型）、tier（worker 档位）。只传要改的字段；与当前值相同的忽略。立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。session 为 W-n、显示名、角色名或会话名',
       inputSchema: {
         session: z.string().min(1),
         displayName: z.string().optional(),
-        contextLimit: z.number().int().positive().nullable().optional(),
+        contextLimit: z.number().int().positive().nullable().optional().describe('context 上限（tokens）；不传 = 跟随槽位，传 null = 清除会话设置回到跟随槽位'),
         disabled: z.boolean().optional(),
         until: z.string().optional(),
         model: z.string().min(1).optional(),
@@ -170,13 +170,13 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     WORKER_ADD_TOOL,
     {
-      description: `新增 worker（R1）。${COMMON}model / modelProvider 必填（绑定 profileSlot 时由槽位决定，但仍需给回退值）；name 缺省自动命名。`,
+      description: `新增 worker（R1）。${COMMON}model / modelProvider 必填（绑定 profileSlot 时由槽位决定，但仍需给回退值）；name 缺省自动命名；contextLimit 不传 = 跟随槽位（槽位缺省 400k）。`,
       inputSchema: {
         model: z.string().min(1),
         modelProvider: z.string().min(1),
         name: z.string().optional(),
         tier: z.enum(['H', 'M', 'L']).optional(),
-        contextLimit: z.number().int().positive().optional(),
+        contextLimit: z.number().int().positive().optional().describe('context 上限（tokens）；不传 = 跟随槽位（槽位缺省 400k）'),
         profileSlot: z.enum(MODEL_SLOTS).optional(),
         reason: reasonParam,
         project: projectParam

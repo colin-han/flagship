@@ -24,9 +24,25 @@ describe('resolveSessionRuntime（TK-278 / TK-288）', () => {
     expect(resolve({ model: 'haiku', modelProvider: 'glm' }, undefined)).toEqual({ model: 'haiku', modelProvider: 'glm' })
   })
 
-  it('绑定槽位：模型与 modelProvider 都取槽位，不再看会话自身的 model / modelProvider', () => {
-    expect(resolve({ profileSlot: 'worker-high' as never, model: 'haiku', modelProvider: 'claude-official' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'glm' })
-    expect(resolve({ profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'claude-official' })
+  it('绑定槽位：模型与 modelProvider 都取槽位，不再看会话自身的 model / modelProvider；槽位没设 contextLimit 时带出缺省 400k（TK-59）', () => {
+    expect(resolve({ profileSlot: 'worker-high' as never, model: 'haiku', modelProvider: 'claude-official' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'glm', contextLimit: 400_000 })
+    expect(resolve({ profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }, '性能组')).toEqual({ model: 'opus', modelProvider: 'claude-official', contextLimit: 400_000 })
+  })
+
+  it('槽位的 contextLimit（TK-59）：按槽位带出（0 = 不限，配置值原样）；回退时不带（回退的会话按不限处理）', () => {
+    const withLimits = {
+      性能组: {
+        ...PROFILES.性能组,
+        'worker-middle': { model: 'sonnet', modelProvider: 'claude-official', contextLimit: 600_000 },
+        'worker-low': { model: 'haiku', modelProvider: 'claude-official', contextLimit: 0 }
+      }
+    } as never
+    const run = (slot: string): ReturnType<typeof resolveSessionRuntime> =>
+      resolveSessionRuntime({ profileSlot: slot as never, model: 'x', modelProvider: 'x' }, { profiles: withLimits, projectProfile: '性能组', modelProviderExists: exists, defaultModel: 'sonnet' })
+    expect(run('worker-middle').contextLimit).toBe(600_000)
+    expect(run('worker-low').contextLimit).toBe(0)
+    expect(run('worker-high').contextLimit).toBe(400_000) // 槽位没写：缺省 400k
+    expect(resolve({ profileSlot: 'plan' as never, model: 'haiku', modelProvider: 'glm' }, undefined).contextLimit).toBeUndefined() // 回退：不带
   })
 
   it('回退：项目未引用 / 引用不存在 / 槽位缺模型 → 默认模型 + claude-official，带说明', () => {
@@ -116,6 +132,22 @@ describe('normalizeModelProfiles（写入校验）', () => {
     expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus' } } as never })).toThrow(/plan.modelProvider 必填/)
     expect(() => normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: ' ' } } })).toThrow(/必填/)
   })
+
+  it('槽位 contextLimit（TK-59）：0 / 400000 / 省略通过；50000 / 1500000 / 1.5 / "400k" 报带路径的错误', () => {
+    const withLimit = (limit: unknown): ReturnType<typeof normalizeModelProfiles> =>
+      normalizeModelProfiles({ 组: { ...full(), plan: { model: 'opus', modelProvider: 'glm', ...(limit !== undefined ? { contextLimit: limit } : {}) } } })
+    expect(withLimit(undefined)['组']!.plan).toEqual({ model: 'opus', modelProvider: 'glm' }) // 省略：不写进结果（= 缺省 400k）
+    expect(withLimit(0)['组']!.plan).toEqual({ model: 'opus', modelProvider: 'glm', contextLimit: 0 })
+    expect(withLimit(400_000)['组']!.plan).toEqual({ model: 'opus', modelProvider: 'glm', contextLimit: 400_000 })
+    for (const bad of [50_000, 1_500_000, 1.5, '400k']) {
+      try {
+        withLimit(bad)
+        expect.unreachable(`contextLimit ${String(bad)} 应该报错`)
+      } catch (e) {
+        expect((e as Error).message).toContain('组.plan.contextLimit')
+      }
+    }
+  })
 })
 
 describe('默认 Model Provider / 默认 Profile（TK-332）', () => {
@@ -128,14 +160,14 @@ describe('默认 Model Provider / 默认 Profile（TK-332）', () => {
   const exists_ = exists
 
   it('槽位 provider 为 @default：解析为默认 provider；缺省默认 claude-official', () => {
-    expect(run('甲组', { provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm' })
-    expect(run('甲组', undefined)).toEqual({ model: 'sonnet', modelProvider: 'claude-official' })
-    expect(run('乙组', { provider: 'claude-official' })).toEqual({ model: 'haiku', modelProvider: 'glm' }) // 显式 provider 不受默认影响
+    expect(run('甲组', { provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm', contextLimit: 400_000 })
+    expect(run('甲组', undefined)).toEqual({ model: 'sonnet', modelProvider: 'claude-official', contextLimit: 400_000 })
+    expect(run('乙组', { provider: 'claude-official' })).toEqual({ model: 'haiku', modelProvider: 'glm', contextLimit: 400_000 }) // 显式 provider 不受默认影响
   })
 
   it('项目引用 @default：解析为默认 Profile；与槽位 @default 可叠加', () => {
-    expect(run(USE_DEFAULT, { profile: '乙组' })).toEqual({ model: 'haiku', modelProvider: 'glm' })
-    expect(run(USE_DEFAULT, { profile: '甲组', provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm' })
+    expect(run(USE_DEFAULT, { profile: '乙组' })).toEqual({ model: 'haiku', modelProvider: 'glm', contextLimit: 400_000 })
+    expect(run(USE_DEFAULT, { profile: '甲组', provider: 'glm' })).toEqual({ model: 'sonnet', modelProvider: 'glm', contextLimit: 400_000 })
   })
 
   it('默认值缺失 / 不存在：回退到默认模型 + claude-official，并说明原因', () => {

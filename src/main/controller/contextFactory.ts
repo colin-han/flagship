@@ -27,6 +27,7 @@ import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { setupEnv } from '../git/worktreeSetup'
 import { resolveProfile } from '../session/modelProvider'
+import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
 import { SessionManager } from '../session/sessionManager'
 import { classifyEvent, needsUserCandidate } from '../notifier'
@@ -155,6 +156,8 @@ export class ContextFactory {
       // 默认 Profile / provider（TK-332）与智能 Profile 的当前确认（TK-333）
       modelDefaults: () => this.h.smartNetwork.defaults(),
       defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
+      // context 窗口（TK-59）：槽位 context 上限与模型窗口取小用
+      contextWindow: () => ({ ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }),
       modelProviderExists: (name) => {
         try {
           return resolveProfile(name) !== undefined

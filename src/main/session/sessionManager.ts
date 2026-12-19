@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
+import { effectiveContextLimit, type EffectiveContextLimit } from '../../shared/contextLimit'
+import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type ContextWindows } from './contextUsage'
 import type { AgentListEntry, CwdKind, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
@@ -100,6 +102,8 @@ export interface SessionManagerDeps {
   modelDefaults?: () => ModelDefaults
   /** app 默认模型（settings.defaultModel，缺省 sonnet）：Profile 无法解析时绑定槽位的会话回退到它 + claude-official */
   defaultModel?: () => string
+  /** context 窗口（settings.contextWindow，已与默认值合并，每次启动时读取）；缺省用默认值。槽位 context 上限与模型窗口取小用（TK-59） */
+  contextWindow?: () => ContextWindows
 }
 
 export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | 'unset'> }
@@ -385,9 +389,43 @@ export class SessionManager extends EventEmitter {
   }
 
   /** 按项目引用的 Profile 解析会话的有效模型 / modelProvider（TK-278 / TK-288）；智能 Profile 未确认时带 awaitingNetwork（TK-333）。 */
-  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; fallback?: string; awaitingNetwork?: string } {
+  private resolveRuntime(cfg: SessionConfig): { model: string; modelProvider: string; contextLimit?: number; fallback?: string; awaitingNetwork?: string } {
     if (!this.deps.modelProfiles) return { model: cfg.model, modelProvider: cfg.modelProvider }
     return resolveSessionRuntime(cfg, { profiles: this.deps.modelProfiles(), projectProfile: this.deps.project.modelProfile, modelProviderExists: this.deps.modelProviderExists ?? (() => true), defaultModel: this.deps.defaultModel?.() ?? 'sonnet', defaults: this.deps.modelDefaults?.() ?? {} })
+  }
+
+  /** 会话的 Model Provider 是否官方（没有指向第三方 base URL）；解析不了时按名字判断。 */
+  private isOfficialProvider(provider: string): boolean {
+    try {
+      const p = resolveProfile(provider)
+      if (p) return p.set['ANTHROPIC_BASE_URL'] === undefined
+    } catch {
+      // 缺少 secret 等：退回按名字判断
+    }
+    return provider === 'claude-official'
+  }
+
+  /**
+   * 会话的有效 context 上限（TK-59 / D-9）：绑定槽位的会话，会话显式设置优先，否则用槽位的（缺省 400k，0 = 不限）；
+   * 写死模型的会话没设 = 不限（同现状）。结果再与模型窗口取小（窗口按有效模型与 provider 推断）。
+   * 未启用 Profile 解析（缺 deps）时槽位按不存在处理：只看会话自己的设置。
+   */
+  effectiveContextLimitOf(cfg: SessionConfig): EffectiveContextLimit {
+    const eff = this.resolveRuntime(cfg)
+    const windows = this.deps.contextWindow?.() ?? DEFAULT_CONTEXT_WINDOWS
+    const window = resolveContextLimit({ configured: eff.model, officialProfile: this.isOfficialProvider(eff.modelProvider) }, windows).limit
+    return effectiveContextLimit({
+      slotBound: cfg.profileSlot !== undefined && eff.fallback === undefined,
+      sessionLimit: cfg.contextLimit,
+      ...(eff.contextLimit !== undefined ? { slotLimit: eff.contextLimit } : {}),
+      modelWindow: window
+    })
+  }
+
+  /** 某角色的有效 context 上限（TK-59，MCP 工具显示用）；角色不存在返回 undefined。 */
+  effectiveContextLimitOfRole(role: string): EffectiveContextLimit | undefined {
+    const cfg = this.deps.project.sessions.find((s) => s.role === role)
+    return cfg ? this.effectiveContextLimitOf(cfg) : undefined
   }
 
   /** 模型 / Model Provider 改动后调用（TK-218）：置位 freshOnNextStart，并让运行中的会话显示"需重启"（走空闲 / 任务边界自动重启）。 */
@@ -803,6 +841,8 @@ export class SessionManager extends EventEmitter {
         return next
       })
       const mcpConfigPath = await this.deps.writeMcpConfig(name, rec.token)
+      // 有效 context 上限（TK-59）：会话设置 > 槽位（缺省 400k）→ 与模型窗口取小；不限（undefined）时不注入，同现状
+      const effLimit = this.effectiveContextLimitOf(cfg)
       const spec: StartSpec = {
         name,
         model: eff.model,
@@ -815,7 +855,7 @@ export class SessionManager extends EventEmitter {
         sessionEnv: this.deps.sessionEnv,
         followUserStatusLine: this.deps.followUserStatusLine?.() === true,
         ...(this.deps.disabledPlugins ? { disabledPlugins: this.deps.disabledPlugins() } : {}),
-        ...(cfg.contextLimit !== undefined ? { contextLimit: cfg.contextLimit } : {})
+        ...(effLimit.limit !== undefined ? { contextLimit: effLimit.limit } : {})
       }
       const promptVersion = await this.deps.promptVersionFor?.(role).catch(() => undefined)
       // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。

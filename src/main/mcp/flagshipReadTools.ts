@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { DEFAULT_SLOT_CONTEXT_LIMIT, type EffectiveContextLimit } from '../../shared/contextLimit'
 import type { AppSettings, ProjectConfig, SessionConfig } from '../../shared/types'
 import { sessionLabel } from '../../shared/workerIdentity'
 
@@ -40,8 +41,8 @@ export interface FlagshipReadSource {
   settings: () => AppSettings
   /** 密钥库里的全部变量（变量名 → 值）。只用来判断「已设置」与兜底擦除，值绝不会出现在工具结果里 */
   secrets: () => Record<string, string>
-  /** 会话的有效模型 / Model Provider（按项目引用的 Profile 解析后的结果；等待网络确认时模型为 undefined） */
-  effective: (role: string) => { model: string | undefined; modelProvider: string | undefined }
+  /** 会话的有效模型 / Model Provider（按项目引用的 Profile 解析后的结果；等待网络确认时模型为 undefined）与有效 context 上限（TK-59） */
+  effective: (role: string) => { model: string | undefined; modelProvider: string | undefined; contextLimit?: EffectiveContextLimit }
   /** 日志（缺省 console.log）：每次调用一行，不含参数里的内容 */
   log?: (msg: string) => void
 }
@@ -113,7 +114,7 @@ export function appSettingsView(s: AppSettings): Record<string, unknown> {
   return out
 }
 
-/** Model Provider / Profile / 默认值 / 智能 Profile。密钥变量只给「已设置 / 未设置」。 */
+/** Model Provider / Profile / 默认值 / 智能 Profile。密钥变量只给「已设置 / 未设置」。Profile 槽位带 contextLimit（缺省 400k 已应用，0 = 不限，TK-59）。 */
 export function modelListView(s: AppSettings, secrets: Record<string, string>, projectProfile: string | undefined): Record<string, unknown> {
   const providers = [
     { name: 'claude-official', builtin: true, note: '内置：官方订阅 / 直连，清掉改写鉴权、端点、模型的变量' },
@@ -127,9 +128,15 @@ export function modelListView(s: AppSettings, secrets: Record<string, string>, p
         secrets: p.secretKeys.map((k) => ({ name: k, status: secretStatus(secrets[k] !== undefined && secrets[k] !== '') }))
       }))
   ]
+  const profiles = Object.fromEntries(
+    Object.entries(s.modelProfiles ?? {}).map(([name, slots]) => [
+      name,
+      Object.fromEntries(Object.entries(slots).map(([slot, spec]) => [slot, { ...spec, contextLimit: spec.contextLimit ?? DEFAULT_SLOT_CONTEXT_LIMIT }]))
+    ])
+  )
   return {
     modelProviders: providers,
-    modelProfiles: s.modelProfiles ?? {},
+    modelProfiles: profiles,
     smartProfiles: s.smartProfiles ?? {},
     defaultModelProvider: s.defaultModelProvider ?? null,
     defaultModelProfile: s.defaultModelProfile ?? null,
@@ -137,8 +144,9 @@ export function modelListView(s: AppSettings, secrets: Record<string, string>, p
   }
 }
 
-/** 会话配置（含按 Profile 解析后的有效模型）。 */
-export function sessionConfigView(cfg: SessionConfig, effective: { model: string | undefined; modelProvider: string | undefined }, name: string): Record<string, unknown> {
+/** 会话配置（含按 Profile 解析后的有效模型与有效 context 上限）。 */
+export function sessionConfigView(cfg: SessionConfig, effective: { model: string | undefined; modelProvider: string | undefined; contextLimit?: EffectiveContextLimit }, name: string): Record<string, unknown> {
+  const effLimit = effective.contextLimit
   return {
     role: cfg.role,
     session: name,
@@ -153,7 +161,13 @@ export function sessionConfigView(cfg: SessionConfig, effective: { model: string
     effectiveModel: effective.model ?? '（智能 Profile 等待网络确认）',
     effectiveModelProvider: effective.modelProvider ?? null,
     tier: cfg.tier ?? null,
-    contextLimit: cfg.contextLimit ?? null,
+    // 有效 context 上限（TK-59）：limit 为 null = 不限；source：slot = 跟随槽位 / session = 会话设置 / none = 不限；
+    // beforeWindow 是被模型窗口截断前的值（只有被截断时非 null）
+    contextLimit: effLimit?.limit ?? null,
+    contextLimitSource: effLimit?.source ?? 'none',
+    contextLimitBeforeWindow: effLimit?.beforeWindow ?? null,
+    // 会话自己的显式设置（null = 未设置，跟随槽位）
+    sessionContextLimit: cfg.contextLimit ?? null,
     disabled: cfg.disabled ?? null
   }
 }
@@ -206,7 +220,7 @@ export function registerFlagshipReadTools(server: McpServer, ctx: FlagshipReadCo
   server.registerTool(
     'flagship_session_config_get',
     {
-      description: '（只读，免确认）读取调用者所在项目的会话配置：角色、模型、Model Provider、Profile 槽位及按 Profile 解析后的有效模型、worker 档位、context 上限、禁用状态、显示名与编号。role 可选，只看某个会话。只能读本项目。所有会话可用',
+      description: '（只读，免确认）读取调用者所在项目的会话配置：角色、模型、Model Provider、Profile 槽位及按 Profile 解析后的有效模型、worker 档位、context 上限（有效上限 + 来源：槽位 / 会话设置 / 不限，被模型窗口截断前另给 contextLimitBeforeWindow）、禁用状态、显示名与编号。role 可选，只看某个会话。只能读本项目。所有会话可用',
       inputSchema: { role: z.string().optional().describe('角色名（如 architect、worker-1）；缺省 = 全部会话') }
     },
     ({ role }) =>

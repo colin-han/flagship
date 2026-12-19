@@ -1,9 +1,11 @@
 import { usesGlmModels, withGlmContextWindows } from '../../shared/glmProfile'
-import { DEFAULT_MODEL_PROVIDER, USE_DEFAULT, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
+import { DEFAULT_MODEL_PROVIDER, effectiveSlotProvider, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
+import { CONTEXT_LIMIT_MAX, formatLimit } from '../../shared/contextLimit'
 import { IPC_PUSH, type ConnectionResult, type CoserProfileInfo, type SettingsView } from '../../shared/ipc'
 import type { SettingsPatch } from '../../shared/types'
 import { normalizeRecentCustomModels, pushRecentCustomModel } from '../../shared/modelName'
 import { configureProfiles, customProfiles, profileNames, resolveProfile, validateCustomProfile, BUILTIN_PROFILES } from '../session/modelProvider'
+import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/contextUsage'
 import { listCoserProfiles, readCoserProfile } from '../session/coserImport'
 import { testConnection } from '../session/connectionTest'
 import { SecretStore } from '../session/secretStore'
@@ -89,6 +91,7 @@ export class SettingsService {
   updateSettings(patch: SettingsPatch): Promise<SettingsView> {
     const run = async (): Promise<SettingsView> => {
       this.validateDefaults(patch)
+      if (patch.modelProfiles) this.checkSlotContextLimits(patch.modelProfiles)
       let prevModelProfiles: ModelProfiles | undefined
       // 变化前的默认值与智能 Profile（TK-332 / TK-333）：对比前后有效配置用
       const prevDefaults: ModelDefaults = { ...this.h.smartNetwork.defaults(), smart: { profiles: structuredClone(this.h.deps.settings.smartProfiles ?? {}), confirmed: { ...this.h.smartNetwork.gate.confirmedMap() } } }
@@ -138,6 +141,32 @@ export class SettingsService {
       await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text }).catch((e: unknown) => console.error('[运行模式] 写入事件失败：', errMsg(e)))
     }
     void this.h.taskCycle.checkDispatch()
+  }
+
+  /**
+   * 保存 Profile 前校验槽位的 context 上限（TK-59）：超过该槽位模型的窗口（按该槽位 provider 解析后的模型推断）就拒绝；
+   * 0 = 不限，跳过。patch.modelProfiles 在界面与 agent 两个入口都是保存后的完整集合，直接整体校验。
+   * 运行时不在这里拦：模型窗口推断变小只会把实际上限截到窗口（sessionManager 的有效上限），不让会话启动失败。
+   */
+  private checkSlotContextLimits(profiles: ModelProfiles): void {
+    const windows = { ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }
+    const defaults = this.h.smartNetwork.defaults()
+    for (const [name, slots] of Object.entries(profiles)) {
+      for (const slot of Object.keys(slots) as ModelSlot[]) {
+        const spec: ModelSlotSpec = slots[slot]
+        if (spec.contextLimit === undefined || spec.contextLimit <= 0) continue
+        const provider = effectiveSlotProvider(spec.modelProvider, defaults)
+        let official = true
+        try {
+          const p = resolveProfile(provider)
+          if (p) official = p.set['ANTHROPIC_BASE_URL'] === undefined
+        } catch {
+          official = provider === 'claude-official'
+        }
+        const window = Math.min(CONTEXT_LIMIT_MAX, resolveContextLimit({ configured: spec.model, officialProfile: official }, windows).limit)
+        if (spec.contextLimit > window) throw new Error(`Profile ${name} 的槽位 ${slot} 的 context 上限超过模型窗口，最多可设 ${formatLimit(window)}`)
+      }
+    }
   }
 
   /**
