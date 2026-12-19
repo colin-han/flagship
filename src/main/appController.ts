@@ -857,6 +857,13 @@ export class AppController {
 
   /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
   remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
+
+  /** 用户点限额徽标「额度已恢复，立即解除」（TK-64）：解除当前项目该角色所属账号的限额；该账号没有限额时返回 false。 */
+  quotaResume(windowId: WindowId, role: string): Promise<boolean> {
+    const ctx = this.requireBound(windowId)
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    return this.quota.manualResume(ctx, role)
+  }
   openOverviewWindow(...a: Parameters<WindowStateService['openOverviewWindow']>): ReturnType<WindowStateService['openOverviewWindow']> { return this.windowState.openOverviewWindow(...a) }
   openNewProjectWindow(...a: Parameters<WindowStateService['openNewProjectWindow']>): ReturnType<WindowStateService['openNewProjectWindow']> { return this.windowState.openNewProjectWindow(...a) }
   setOverviewWindowGeometry(...a: Parameters<WindowStateService['setOverviewWindowGeometry']>): ReturnType<WindowStateService['setOverviewWindowGeometry']> { return this.windowState.setOverviewWindowGeometry(...a) }

@@ -37,6 +37,8 @@ export const IPC = {
   deleteProject: 'flagship:deleteProject',
   getSessions: 'flagship:getSessions',
   sessionAction: 'flagship:sessionAction',
+  /** 限额徽标「额度已恢复，立即解除」（TK-64）：手动解除当前项目某会话所属账号的限额 */
+  quotaResume: 'flagship:quotaResume',
   ptySnapshot: 'flagship:ptySnapshot',
   ptyWrite: 'flagship:ptyWrite',
   setIntervention: 'flagship:setIntervention',

@@ -241,6 +241,7 @@ describe('派单与徽标', () => {
     const c = quotaChip({ profile: 'official', kind: '5h', resetAt: T0 + HOUR, text: 'raw' }, T0)!
     expect(c.text).toContain('限额中')
     expect(c.title).toContain('raw')
+    expect(c.title.endsWith('额度已提前恢复时可手动解除（点徽标操作）')).toBe(true) // TK-64
     expect(quotaChip(undefined, T0)).toBeUndefined()
   })
 })
