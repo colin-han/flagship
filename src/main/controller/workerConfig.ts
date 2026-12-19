@@ -37,7 +37,10 @@ const modelProviderExists = (name: string): boolean => {
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 
 import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/contextUsage'
-import { contextLimitProblem } from '../../shared/contextLimit'
+import { contextLimitProblem, formatLimit } from '../../shared/contextLimit'
+
+/** 解析结果里的 context 上限的时间线写法：0 / undefined = 不限，其余紧凑 token 数。 */
+const limitText = (v: number | undefined): string => (v === undefined || v <= 0 ? '不限' : formatLimit(v))
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../../shared/restartPlan'
 import { defaultSessions, REQUIRED_DEFAULT_ROLES } from '../store/projectStore'
 import { USER, APP_EVENT_ACTOR, ALIVE, errMsg } from './constants'
@@ -125,7 +128,7 @@ export class WorkerConfigService {
     return this.h.smartNetwork.defaults()
   }
 
-  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
+  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型 / modelProvider / context 上限变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
   async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; defaults?: ModelDefaults }, what: string): Promise<string[]> {
     const changed: string[] = []
     const profiles = this.h.deps.settings.modelProfiles
@@ -134,7 +137,7 @@ export class WorkerConfigService {
       const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile, prev.defaults ?? this.currentDefaults())
       const b = this.effOf(ctx, s, profiles, ctx.cfg.modelProfile)
       if (a.awaitingNetwork !== undefined && b.awaitingNetwork !== undefined) continue // 两边都在等网络确认：确认后由智能 Profile 流程处理
-      if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider) continue
+      if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider && a.contextLimit === b.contextLimit) continue
       const rt = ctx.sessions.list().find((r) => r.role === s.role)
       // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
       if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
@@ -146,7 +149,7 @@ export class WorkerConfigService {
           text:
             b.awaitingNetwork !== undefined
               ? `${rt.name} ${what}：改用智能 Profile ${b.awaitingNetwork}，确认当前网络后按新配置启动`
-              : `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}，当前任务完成后自动应用并重启`
+              : `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}${a.contextLimit !== b.contextLimit ? `，context 上限 ${limitText(a.contextLimit)} → ${limitText(b.contextLimit)}` : ''}，当前任务完成后自动应用并重启`
         })
         .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
       changed.push(rt.name)

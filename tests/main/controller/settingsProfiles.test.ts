@@ -160,3 +160,32 @@ describe('用过的自定义模型（TK-217）', () => {
     expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8')).recentCustomModels).toEqual([])
   })
 })
+
+describe('保存 Profile 时校验槽位 context 上限（TK-59）', () => {
+  const slots = (patch: Record<string, { model: string; modelProvider: string; contextLimit?: number }> = {}): Record<string, { model: string; modelProvider: string; contextLimit?: number }> =>
+    Object.fromEntries(['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'].map((s) => [s, patch[s] ?? { model: 'sonnet', modelProvider: 'claude-official' }]))
+  /** updateSettings 保存 Profile 会通知运行中的项目；这些用例没有运行中的项目 */
+  const svcWithProfiles = (): SettingsService => {
+    const host = {
+      deps: { paths: { dataDir: dir, mcpPort: 0 }, secretCipher: fakeCipher(), settings, host: { broadcast: () => undefined } },
+      sleepGuard: { refresh: async () => undefined },
+      store: { list: async () => projects },
+      smartNetwork: { defaults: () => ({}), gate: { confirmedMap: () => ({}) }, refresh: async () => undefined },
+      applyModelProfilesChange: async () => undefined,
+      contexts: new Map()
+    } as unknown as SettingsServiceHost
+    return new SettingsService(host)
+  }
+
+  it('槽位上限超过该槽位模型的窗口被拒绝（带槽位路径）；窗口内的值与 0 通过', async () => {
+    const s = svcWithProfiles()
+    // glm-4.7 非官方模型：默认窗口 200k，400k 超过
+    await expect(s.updateSettings({ modelProfiles: { 组: slots({ plan: { model: 'glm-4.7', modelProvider: 'claude-official', contextLimit: 400_000 } }) } })).rejects.toThrow(/槽位 plan 的 context 上限超过模型窗口/)
+    await expect(s.updateSettings({ modelProfiles: { 组: slots({ plan: { model: 'glm-4.7', modelProvider: 'claude-official', contextLimit: 200_000 } }) } })).resolves.toBeDefined()
+    // 官方模型 sonnet 窗口 1M：400k 与 0（不限）都可以
+    await s.updateSettings({ modelProfiles: { 组: slots({ plan: { model: 'sonnet', modelProvider: 'claude-official', contextLimit: 400_000 }, 'worker-low': { model: 'sonnet', modelProvider: 'claude-official', contextLimit: 0 } }) } })
+    const saved = (await s.getSettings()).settings.modelProfiles?.['组']
+    expect(saved?.plan).toEqual({ model: 'sonnet', modelProvider: 'claude-official', contextLimit: 400_000 })
+    expect(saved?.['worker-low']).toEqual({ model: 'sonnet', modelProvider: 'claude-official', contextLimit: 0 })
+  })
+})

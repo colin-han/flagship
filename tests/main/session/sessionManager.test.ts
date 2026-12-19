@@ -304,6 +304,47 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('有效 context 上限（TK-59）：启动注入会话设置 > 槽位（缺省 400k，0 不限）→ 与模型窗口取小', () => {
+    const spec = (contextLimit?: number) => ({ model: 'sonnet', modelProvider: 'claude-official', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    const profiles = { P: { plan: spec(), triage: spec(), reviewer: spec(), 'worker-high': spec(), 'worker-middle': spec(), 'worker-low': spec() } }
+    const sess = (extra: Partial<ProjectConfig['sessions'][number]> = {}): ProjectConfig => ({
+      ...project,
+      modelProfile: 'P',
+      sessions: [{ role: 'triage', model: 'x', cwd: 'repo' as const, modelProvider: 'x', profileSlot: 'triage' as const, ...extra }]
+    })
+
+    it('槽位省略 contextLimit：注入缺省 400000；槽位写 600000：注入 600000', async () => {
+      await make({ modelProfiles: () => profiles, project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBe(400_000)
+      starts = []
+      const withLimit = { ...profiles, P: { ...profiles.P, triage: spec(600_000) } }
+      await make({ modelProfiles: () => withLimit, project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBe(600_000)
+    })
+
+    it('槽位写 0（不限）不注入；会话自己设了 contextLimit 以会话的为准', async () => {
+      await make({ modelProfiles: () => ({ ...profiles, P: { ...profiles.P, triage: spec(0) } }), project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBeUndefined()
+      starts = []
+      await make({ modelProfiles: () => ({ ...profiles, P: { ...profiles.P, triage: spec(600_000) } }), project: sess({ contextLimit: 200_000 }) }).start('triage')
+      expect(starts[0].contextLimit).toBe(200_000)
+    })
+
+    it('写死模型且没设上限的会话不注入（同现状）；设了注入会话的', async () => {
+      await make().start('triage') // 无 Profile 解析、无 contextLimit 配置
+      expect(starts[0].contextLimit).toBeUndefined()
+      starts = []
+      await make({ project: sess({ profileSlot: undefined, model: 'opus', modelProvider: 'claude-official', contextLimit: 300_000 }) }).start('triage')
+      expect(starts[0].contextLimit).toBe(300_000)
+    })
+
+    it('被模型窗口截断：小窗口模型上注入截到窗口的值', async () => {
+      const windows = { ...profiles, P: { ...profiles.P, triage: { model: 'glm-5.3', modelProvider: 'claude-official' } } }
+      await make({ modelProfiles: () => windows, project: sess() }).start('triage') // glm-5.3 非官方模型：默认窗口 200k，槽位 400k 被截断
+      expect(starts[0].contextLimit).toBe(200_000)
+    })
+  })
+
   describe('TK-352：智能 Profile 未确认网络时的占位模型不能当作“配置”', () => {
     const spec = (model: string) => ({ model, modelProvider: 'claude-official' })
     const profiles = { 'Claude Official': { plan: spec('opus'), triage: spec('haiku'), reviewer: spec('sonnet'), 'worker-high': spec('opus'), 'worker-middle': spec('sonnet'), 'worker-low': spec('haiku') } }

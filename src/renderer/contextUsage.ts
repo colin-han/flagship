@@ -38,7 +38,8 @@ const LIMIT_SOURCE_TEXT: Record<NonNullable<SessionRuntime['contextLimitSource']
   official: '官方模型默认 1M',
   'extended-suffix': '第三方模型，配置带 [1m]',
   default: '默认值',
-  config: '会话配置'
+  config: '会话配置',
+  slot: '槽位'
 }
 
 /** 会话的 context 展示；没有读到占用（或上限不合法）返回 undefined。 */
@@ -46,10 +47,12 @@ export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLi
   const { contextTokens: tokens, contextLimit: limit } = s
   if (tokens === undefined || limit === undefined || limit <= 0) return undefined
   const pct = contextPercent(tokens, limit)
-  const configured = s.contextLimitSource === 'config'
+  // 会话 / 槽位配置了上限（TK-59）：显示「上限 X（来源）/ 模型窗口 Y」
+  const configured = s.contextLimitSource === 'config' || s.contextLimitSource === 'slot'
+  const sourceLabel = s.contextLimitSource === 'slot' ? '槽位' : '配置'
   const over = configured && tokens > limit
   const source = configured
-    ? `\n上限 ${formatTokens(limit)}（配置）/ 模型窗口 ${s.contextModelWindow ? formatTokens(s.contextModelWindow) : '未知'}`
+    ? `\n上限 ${formatTokens(limit)}（${sourceLabel}）/ 模型窗口 ${s.contextModelWindow ? formatTokens(s.contextModelWindow) : '未知'}`
     : s.contextLimitSource
       ? `\n上限来源：${LIMIT_SOURCE_TEXT[s.contextLimitSource]}`
       : ''

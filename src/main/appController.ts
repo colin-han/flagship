@@ -670,7 +670,7 @@ export class AppController {
         backgroundSlugs: () => new Set(this.backgroundProjects()),
         settings: () => this.deps.settings,
         secrets: () => this.settingsOps.readSecrets(),
-        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role) })
+        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role), contextLimit: ctx.sessions.effectiveContextLimitOfRole(role) })
       },
       session,
       sessionNames: ctx.sessionNames,

@@ -104,8 +104,8 @@ export function planAppSettingsUpdate(deps: SettingsDeps, input: Record<string, 
 export interface ModelUpsertInput {
   /** Provider 名 → 定义（null = 删除）；set 只放非敏感值（含 ANTHROPIC_BASE_URL），token 类变量只登记在 secretKeys（值用 flagship_secret_set 写） */
   providers?: Record<string, { set?: Record<string, string>; clear?: string[]; secretKeys?: string[] } | null>
-  /** Profile 名 → 6 个槽位（null = 删除） */
-  profiles?: Record<string, Record<string, { model: string; modelProvider: string }> | null>
+  /** Profile 名 → 6 个槽位（null = 删除）；槽位可带 contextLimit（省略 = 缺省 400k，0 = 不限，TK-59） */
+  profiles?: Record<string, Record<string, { model: string; modelProvider: string; contextLimit?: number }> | null>
   smartProfiles?: Record<string, unknown>
   defaultModelProvider?: string | null
   defaultModelProfile?: string | null
