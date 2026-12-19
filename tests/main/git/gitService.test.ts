@@ -94,6 +94,14 @@ describe('ensureWorktree', () => {
     const wt = path.join(tmp, 'wts', 'm')
     await expect(ensureWorktree(repo, wt, { branch: 'main' })).rejects.toThrow(GitSetupError)
   })
+  it('并发确保同一目录：全部成功，不撞 already exists（TK-65）', async () => {
+    const wt = path.join(tmp, 'wts', 'race')
+    // 多个调用方（补全 / 创建项目 / 会话启动）同时确保同一集成目录：输家重验后按复用成功，而不是报错
+    const results = await Promise.all(Array.from({ length: 6 }, () => ensureWorktree(repo, wt, { branch: 'develop' })))
+    expect(results.every((r) => r === 'created' || r === 'reused')).toBe(true)
+    expect(results.some((r) => r === 'created')).toBe(true)
+    expect(await branchCheckedOutAt(repo, 'develop')).toBe(await fs.realpath(wt))
+  })
   it('path occupied by non-worktree throws and creates no branch', async () => {
     const wt = path.join(tmp, 'wts', 'architect')
     await fs.mkdir(wt, { recursive: true })

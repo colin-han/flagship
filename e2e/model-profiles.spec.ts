@@ -184,3 +184,48 @@ test('会话配置的 context 上限：绑定槽位首项「跟随槽位」；�
   await expect(drawer.getByTestId('context-limit-select')).toHaveValue('__slot__')
   await page.keyboard.press('Escape')
 })
+
+test('槽位 context 上限：缺省 400k；改 600k / 不限 / 自定义保存后保持；低于 100k 保存显示主进程错误（TK-60）', async () => {
+  const page = app.window
+  // 上一个用例可能留下打开的设置页：先关掉
+  if ((await page.locator('.settings-panel').count()) > 0) await page.getByRole('button', { name: '返回' }).click()
+  await openSettings()
+  await page.locator('.settings-nav-item', { hasText: '模型' }).click()
+  await page.locator('[data-testid="models-tab-profile"]').click()
+  const card = page.locator('[data-testid="model-profile-性能组"]')
+  // 旧数据没写 contextLimit：展示列显示缺省 400k（不是空 / 不限）
+  await expect(card.locator('tr[data-slot="worker-middle"] td').nth(4)).toContainText('400k')
+  await card.getByRole('button', { name: '编辑' }).click()
+  const editor = page.locator('[data-testid="model-profile-editor"]')
+  const mid = editor.locator('tr[data-slot="worker-middle"]')
+  const midLimit = mid.getByRole('combobox', { name: 'context 上限' })
+  await expect(midLimit).toHaveValue('400000') // 编辑态缺省也是 400k
+  await midLimit.selectOption('600000')
+  await editor.locator('tr[data-slot="worker-low"]').getByRole('combobox', { name: 'context 上限' }).selectOption('不限')
+  const high = editor.locator('tr[data-slot="worker-high"]')
+  await high.getByRole('combobox', { name: 'context 上限' }).selectOption('自定义…')
+  await high.getByLabel('自定义上限（k tokens）').fill('500')
+  await editor.getByRole('button', { name: '保存' }).click()
+  await expect(page.locator('[data-testid="model-profiles-msg"]')).toContainText('已保存 性能组')
+  // settings.json 里分别是 600000 / 0 / 500000
+  const settings = JSON.parse(readFileSync(join(app.env.dataDir, 'settings.json'), 'utf8')) as { modelProfiles: Record<string, Record<string, { contextLimit?: number }>> }
+  expect(settings.modelProfiles['性能组']['worker-middle'].contextLimit).toBe(600000)
+  expect(settings.modelProfiles['性能组']['worker-low'].contextLimit).toBe(0)
+  expect(settings.modelProfiles['性能组']['worker-high'].contextLimit).toBe(500000)
+  // 重新打开（编辑器已收起，展示列）显示保存后的值
+  await expect(card.locator('tr[data-slot="worker-middle"] td').nth(4)).toContainText('600k')
+  await expect(card.locator('tr[data-slot="worker-low"] td').nth(4)).toContainText('不限')
+  await expect(card.locator('tr[data-slot="worker-high"] td').nth(4)).toContainText('500k')
+  await page.screenshot({ path: screenshotPath('66-profile-context-limits') })
+  // 低于 100k 的自定义值：界面不重复校验，保存被主进程拒绝，错误显示出来且不崩溃
+  await card.getByRole('button', { name: '编辑' }).click()
+  const midRow = page.locator('[data-testid="model-profile-editor"] tr[data-slot="worker-middle"]')
+  await midRow.getByRole('combobox', { name: 'context 上限' }).selectOption('自定义…')
+  await midRow.getByLabel('自定义上限（k tokens）').fill('50')
+  await page.locator('[data-testid="model-profile-editor"]').getByRole('button', { name: '保存' }).click()
+  const msg = page.locator('[data-testid="model-profiles-msg"]')
+  await expect(msg).not.toContainText('已保存 性能组')
+  await expect(msg).toContainText('contextLimit')
+  await page.screenshot({ path: screenshotPath('66b-profile-context-limit-error') })
+  await page.getByRole('button', { name: '返回' }).click()
+})
