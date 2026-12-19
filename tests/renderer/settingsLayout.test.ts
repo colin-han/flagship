@@ -46,10 +46,11 @@ describe('搜索过滤', () => {
     expect(visibleSections(ids)).toEqual(['tasks'])
   })
 
-  it('“字号”→ 终端字号；“端口”→ MCP 端口；“GLM”→ Model Provider 与 context 价格', () => {
+  it('“字号”→ 终端字号；“端口”→ MCP 端口；“GLM”→ Model Provider 与 context 价格；“模型窗口”→ 同一条', () => {
     expect(labelsOf('字号')).toEqual(['终端字号'])
     expect(labelsOf('端口')).toEqual(['MCP 端口'])
-    expect(labelsOf('GLM')).toEqual(['Model Provider', 'context 上限与价格'])
+    expect(labelsOf('GLM')).toEqual(['Model Provider', '模型窗口、context 上限与价格'])
+    expect(labelsOf('模型窗口')).toContain('模型窗口、context 上限与价格') // D-9：改名后两个说法都能搜到
   })
 
   it('也能按设置键名搜索，忽略大小写，多个词需同时满足', () => {
