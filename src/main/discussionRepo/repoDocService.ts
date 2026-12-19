@@ -15,9 +15,11 @@ import {
   type RepoFileSearch
 } from '../../shared/discussionRepo'
 import { USER_AUTHOR } from '@flagship/board-core'
-import type { Discussion, ProjectConfig } from '../../shared/types'
+import type { Discussion } from '../../shared/types'
 import { FILE_PREVIEW_MAX_BYTES, invisibleCharsReason, stripBom } from '../../shared/fileRefs'
 import { commitPaths, gitMove, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
+import { gitFnRunner, integrationLocationOf, type IntegrationCfg, type IntegrationLocation } from '../git/integrationDir'
+import { integrationDirMissing } from '../../shared/integrationDir'
 import type { BoardStore, CurrentTopic } from '../store/boardStore'
 import { topicMainOfDir, type TopicFile, type TopicFileInput } from '../store/discussionTopic'
 import { lastCommitOf, listRepoDocs, readRepoBytes, readRepoHtml, readRepoText, repoFileState, symlinkProblem, textFileProblem, worktreeBlocked, type RepoFileState } from './repoGit'
@@ -27,7 +29,10 @@ import { lastCommitOf, listRepoDocs, readRepoBytes, readRepoHtml, readRepoText, 
  * - 没有草稿时主题跟随文件：app 发现文件版本变化就把内容镜像成讨论的一个新主题版本（来源写提交号），数据目录里因此始终留有最后一版；
  * - agent 改主题只存本机并标记草稿，**定论时**由 app 在集成目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
  * - 改路径由 app `git mv` 并提交；解除绑定后讨论保留当时的主题。
- * 文件版本以主工作分支的提交为准，内容从集成目录（`repoPath`，检出主工作分支）读写；写入沿用 Artifact 的锁（artifactGit）。
+ * 文件版本以主工作分支的提交为准，内容从**集成目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
+ * 集成目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
+ * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/integrationDir.ts），主工作分支换了位置下一次操作就跟过去。
+ * 集成目录还没创建时：读文件 / 绑定 / 入库的操作报「集成目录尚未创建」，轮询只记日志。
  *
  * md / html 是文档；其余文本文件（代码、配置……，kind = text，本机看板 D-7 / TK-36）走同一套流程，区别只有：
  * - 主题是文件原文（text 格式，一字不改），定论时不要求 `## 结论` 段，原文原样写回文件（不追加换行）；
@@ -44,7 +49,8 @@ export const SEEN_PENDING = 'pending'
 export const REPO_ACTOR = 'flagship'
 
 export interface RepoDocDeps {
-  cfg: () => Pick<ProjectConfig, 'repoPath' | 'mainBranch'>
+  /** worktreeRoot 可省略：省略时主工作分支没有检出的项目直接用仓库目录（老项目 / 测试） */
+  cfg: () => IntegrationCfg
   board: BoardStore
   git: ArtifactGitDeps
   now: () => number
@@ -104,14 +110,32 @@ export class RepoDocService {
   private refSig: string | undefined
   private commonDir: string | undefined
   private index: string[] | undefined
+  /** 上次建立索引时的集成目录 */
+  private indexRepo: string | undefined
   private retryAt: number | undefined
   /** 有没有已绑定的讨论（没有时轮询什么都不做，不起 git 进程） */
   private hasBound = false
+  /** 本次操作解析出的集成目录（串行操作入口、files / repoVersion 开始时刷新） */
+  private loc: IntegrationLocation | undefined
 
   constructor(private readonly d: RepoDocDeps) {}
 
+  /** 重新解析集成目录（每个操作开始时调用，不缓存到下一次）。 */
+  private async locate(): Promise<IntegrationLocation> {
+    this.loc = await integrationLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
+    return this.loc
+  }
+
+  /** 集成目录；还没创建时抛错说明原因（不报路径错误）。调用前须先 locate()（串行操作里由 serial 代劳）。 */
   private get repo(): string {
-    return this.d.cfg().repoPath
+    if (!this.loc?.exists) throw new Error(integrationDirMissing({ dir: this.loc?.dir ?? this.d.cfg().repoPath, branch: this.branch }))
+    return this.loc.dir
+  }
+
+  /** 串行操作之外的调用方（files / repoVersion / checkPath）用：解析后取集成目录。 */
+  private async locateRepo(): Promise<string> {
+    await this.locate()
+    return this.repo
   }
   private get branch(): string {
     return this.d.cfg().mainBranch
@@ -119,7 +143,11 @@ export class RepoDocService {
 
   /** 串行执行（同一讨论的绑定 / 镜像 / 入库不交错） */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn)
+    const run = async (): Promise<T> => {
+      await this.locate()
+      return fn()
+    }
+    const next = this.chain.then(run, run)
     this.chain = next.catch(() => undefined)
     return next
   }
@@ -144,6 +172,11 @@ export class RepoDocService {
    * 绑定、改路径、discussion_create(repoPath)、主入口 @ 文件都经过这里。
    */
   async checkPath(raw: string, selfId?: string): Promise<{ path: string; kind: RepoDocKind }> {
+    return this.serial(() => this.checkPathIn(raw, selfId))
+  }
+
+  /** checkPath 的本体：在串行操作内部调用（已经解析过集成目录）。 */
+  private async checkPathIn(raw: string, selfId?: string): Promise<{ path: string; kind: RepoDocKind }> {
     const norm = normalizeRepoPath(raw)
     if ('error' in norm) throw new Error(norm.error)
     const problem = await symlinkProblem(this.repo, norm.path)
@@ -276,6 +309,11 @@ export class RepoDocService {
       this.retryAt = undefined
       const bound = (await this.d.board.listDiscussions()).filter((x) => x.repoPath)
       this.hasBound = bound.length > 0
+      // 集成目录还没创建（项目刚建、worktree 还没建）：现在没有文件可跟，等它出现后的下一次主工作分支变化再检查
+      if (!this.loc?.exists) {
+        this.d.log?.(`[讨论入库] ${integrationDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
+        return 0
+      }
       let n = 0
       for (const x of bound) {
         try {
@@ -315,7 +353,7 @@ export class RepoDocService {
         await this.d.board.patchDiscussion(id, clearRepoFields, { touch: true })
         text = `已解除 ${id} 与 ${d.repoPath} 的绑定：文件留在仓库，讨论保留当前主题，不再同步`
       } else {
-        const { path, kind } = await this.checkPath(rawPath, id)
+        const { path, kind } = await this.checkPathIn(rawPath, id)
         this.hasBound = true
         if (!d.repoPath) text = await this.bindFresh(d, path, kind, actor)
         else if (d.repoPath === path) throw new Error(`讨论 ${id} 已经绑定 ${path}`)
@@ -658,7 +696,8 @@ export class RepoDocService {
     const path = d.repoPath
     const kind = path ? repoDocKind(path) : undefined
     if (!path || !kind) return undefined
-    const abs = join(this.repo, ...path.split('/'))
+    const repo = await this.locateRepo()
+    const abs = join(repo, ...path.split('/'))
     if (!(await lstat(abs).catch(() => undefined))?.isFile()) return undefined
     if (kind === 'md') return { kind, content: await readFile(abs, 'utf8') }
     if (kind === 'text') return { kind, content: stripBom(await readFile(abs, 'utf8')) }
@@ -667,9 +706,13 @@ export class RepoDocService {
 
   // ---------- @ 文件 ----------
 
-  /** 主工作分支上被 git 跟踪、可以绑定讨论的文件：md / html 文档与其余全部文本文件（缓存；主工作分支前进后失效）。 */
+  /** 主工作分支上被 git 跟踪、可以绑定讨论的文件：md / html 文档与其余全部文本文件（缓存；主工作分支前进或集成目录换位置后失效）。索引取自集成目录的 `git ls-files`（本机看板 TK-47）。 */
   async files(): Promise<string[]> {
-    this.index ??= await listRepoDocs(this.repo, this.d.git)
+    // 集成目录换了位置（主工作分支被检出到别的 worktree）后缓存作废：与上次解析结果不同就重读
+    const repo = await this.locateRepo()
+    if (this.indexRepo !== repo) this.index = undefined
+    this.indexRepo = repo
+    this.index ??= await listRepoDocs(repo, this.d.git)
     return this.index
   }
 
@@ -702,7 +745,7 @@ export class RepoDocService {
     return this.serial(async () => {
       const existing = await this.boundTo(norm.path)
       if (existing) return { discussion: existing, created: false, fileExists: !repoBindingState(existing)?.missing }
-      const { path, kind } = await this.checkPath(norm.path)
+      const { path, kind } = await this.checkPathIn(norm.path)
       const st = await this.state(path, kind)
       // 标题：文档取 md 第一个一级标题 / html <title>；文本文件（代码、配置）取文件名（去扩展名）
       let title = repoDocTitle(path, '')
@@ -758,10 +801,10 @@ export class RepoDocService {
     this.pollTimer = undefined
   }
 
-  /** 主工作分支引用文件的签名（mtime + 大小）：提交、合并、快进、切换分支都会改变它。 */
+  /** 主工作分支引用文件的签名（mtime + 大小）：提交、合并、快进、切换分支都会改变它。公共 git 目录是整个仓库共用的，从仓库目录读（不依赖集成目录存在）。 */
   private async refSignature(): Promise<string> {
     if (this.commonDir === undefined) {
-      const r = await this.d.git.git(this.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+      const r = await this.d.git.git(this.d.cfg().repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
       if (r.code !== 0) throw new Error(r.stderr.trim())
       this.commonDir = r.stdout.trim()
     }

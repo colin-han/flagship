@@ -284,7 +284,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
 
       const r = env.release(['--no-push'])
       expect(r.code).toBe(0)
-      expect(r.out).toContain('上次失败的发布遗留')
+      expect(r.out).toContain('上次失败遗留的发布分支')
       expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.1"')
       const failed = branches('release/*-failed-*')
       expect(failed).toHaveLength(3)
@@ -301,18 +301,75 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
   )
 
   it(
-    '同名分支已合入 main 或被 worktree 检出：报错退出，不改名、不动 main',
+    '遗留分支是 main 的祖先但没有 tag（TK-58 误判场景）：视为失败遗留，改名留档后照常发布',
     () => {
       env = createReleaseEnv({ withRemote: false })
       const mainBefore = env.sha('main')
-      env.git(env.repo, 'branch', 'release/v0.1.1', 'main') // 已合入 main（就是 main 本身）
-      const merged = env.release(['--no-push'])
-      expect(merged.code).not.toBe(0)
-      expect(merged.err).toContain('已合入 main')
+      // 遗留分支恰好指向 main（上一次发布失败后 main 又前进、遗留分支成了 main 的祖先）
+      env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
+      const r = env.release(['--no-push'])
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('上次失败遗留的发布分支')
+      expect(r.out).toContain('没有 tag v0.1.1')
+      const failed = branches('release/*-failed-*')
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain('release/v0.1.1-failed-')
+      expect(env.sha(failed[0])).toBe(mainBefore)
+      // 照常发布：main 前进到 v0.1.1 并打了 tag
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.1"')
+      expect(env.git(env.repo, 'tag', '-l', 'v0.1.1')).toBe('v0.1.1')
+    },
+    T
+  )
+
+  it(
+    '同名分支对应的版本已有 tag（该版本已发布过）：版本基准跳过它发下一版，遗留分支与本次发布无关、原样保留',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      // v0.1.1 发布过（tag 在 main 上），当时的发布分支 release/v0.1.1 遗留下来
+      env.git(env.repo, 'tag', 'v0.1.1', 'main')
+      env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
+      const r = env.release(['--no-push'])
+      // 发布与否只认 tag：新版本基准把 v0.1.1 算进去，发的是 0.1.2，走到 213 行 tag 检查的是 v0.1.2（防御性兜底，正常到不了）
+      expect(r.code).toBe(0)
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.2"')
+      expect(env.git(env.repo, 'tag', '-l', 'v0.1.2')).toBe('v0.1.2')
+      // 遗留分支与本次发布同名不同版本：不改名、不报错，原样保留
       expect(branches('release/v0.1.1')).toEqual(['release/v0.1.1'])
       expect(branches('release/*-failed-*')).toEqual([])
+    },
+    T
+  )
 
-      env.git(env.repo, 'branch', '-D', 'release/v0.1.1')
+  it(
+    '合入 develop 冲突：提示包含冲突文件、与 main 的分叉提交数和下一步；不改名场景之外 main 未动',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      // main 与 develop 各改 README.md 同一行 → 合入 develop 必然冲突
+      env.git(env.repo, 'checkout', '-q', 'main')
+      writeFileSync(join(env.repo, 'README.md'), 'from main\n')
+      env.git(env.repo, 'add', 'README.md')
+      env.git(env.repo, 'commit', '-q', '-m', 'main readme')
+      env.git(env.repo, 'checkout', '-q', 'develop')
+      env.commitFile('README.md', 'from develop')
+      expect(env.git(env.repo, 'rev-list', '--count', 'develop..main')).toBe('1')
+      const mainBefore = env.sha('main')
+      const r = env.release(['--no-push'])
+      expect(r.code).not.toBe(0)
+      expect(r.out + r.err).toContain('冲突文件：')
+      expect(r.out + r.err).toContain('README.md')
+      expect(r.out + r.err).toContain('本地 develop 与 main 已分叉（main 有 1 个 develop 没有的提交）')
+      expect(r.out + r.err).toContain('把 main 合入 develop')
+      expect(env.sha('main')).toBe(mainBefore)
+    },
+    T
+  )
+
+  it(
+    '遗留分支被 worktree 检出：报错退出，不改名、不动 main',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const mainBefore = env.sha('main')
       env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
       env.git(env.repo, 'checkout', '-q', 'release/v0.1.1')
       env.commitFile('leftover.txt', 'leftover')
@@ -450,7 +507,7 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
   )
 
   it(
-    '合入远端有冲突：失败退出、main / develop / tag 都不动，提示先在 develop 上解决',
+    '合入远端有冲突：失败退出、main / develop / tag 都不动，提示 develop 与 main 的分叉和下一步',
     () => {
       env = createReleaseEnv({ withRemote: true })
       env.git(env.repo, 'push', '-q', 'origin', 'main:main')
@@ -462,7 +519,10 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
       expect(r.code).not.toBe(0)
       expect(r.err).toContain('冲突')
       expect(r.err).toContain('feature.txt')
-      expect(r.err).toContain('先在 develop 上解决')
+      // 有远端时分叉基准是远端 main，提示可操作的下一步（同步各 remote 到 develop）
+      expect(r.err).toContain('本地 develop 与 main 已分叉')
+      expect(r.err).toContain('refs/remotes/origin/main')
+      expect(r.err).toContain('同步各 remote 到 develop')
       expect(env.sha('main')).toBe(mainBefore)
       expect(env.sha('develop')).toBe(developBefore)
       expect(env.git(env.repo, 'tag', '--list', 'v0.1.3')).toBe('')

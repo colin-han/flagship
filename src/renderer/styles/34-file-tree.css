@@ -2,9 +2,16 @@
 /* 层级缩进（TK-39）：行首一排缩进参考线按 --depth 画（每级 15px），不靠嵌套 padding 累加；悬停 / 选中时加深。 */
 .file-tree-tab { display: flex; flex-direction: column; min-height: 0; }
 .file-tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+/* 展开所有 / 收起所有的图标按钮（TK-45）：正方形小按钮，只装一个 14px 图标。 */
+.file-tree-toolbar .btn.icon { flex: none; padding: 3px 5px; line-height: 1; display: inline-flex; align-items: center; }
 .file-tree-filter { flex: 1; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
 .file-tree-filter:focus-visible { outline: 1px solid var(--accent); }
 .file-tree-filter-info { padding: 4px 10px; font-size: 11px; color: var(--text-dim); }
+/* 正在浏览的目录与分支（本机看板 TK-47）：工具栏下的一行小字，路径过长时截断，完整路径看悬停提示。 */
+.file-tree-location { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 0 10px 6px; font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.file-tree-location-pending { display: none; }
+.file-tree-location-branch { flex: none; }
+.file-tree-location-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono, ui-monospace, monospace); }
 .file-tree { overflow: auto; padding: 0 4px 8px; min-height: 0; }
 .file-tree-row { display: flex; align-items: stretch; gap: 0; width: 100%; padding: 3px 8px 3px 2px; border: none; border-radius: 6px; background: none; color: inherit; font-family: inherit; font-size: 12px; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; }
 .file-tree-row:hover { background: var(--bg-hover); }

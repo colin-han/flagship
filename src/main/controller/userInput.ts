@@ -25,6 +25,7 @@ import { createJevClient, explicitKind, JEV_MODEL, type JevFetch } from '../proj
 import { buildAgentEntries } from '../project/agents'
 import { cleanControl } from '../project/triageBridge'
 import { routeWithJev } from '../project/jevTriage'
+import { projectFileRoot } from './integration'
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
@@ -278,11 +279,13 @@ export class UserInputService {
    */
   async sendToFilePreview(windowId: WindowId, path: string, line: number | undefined, text: string, attachments: Attachment[] = []): Promise<string> {
     const ctx = this.h.requireBound(windowId)
-    const file = await resolveProjectFile(ctx.cfg.repoPath, path)
+    // 文件在集成目录（检出主工作分支的目录，本机看板 TK-47）里，不在仓库目录 repoPath；集成目录还没创建时直接说明原因
+    const root = await projectFileRoot(ctx)
+    const file = await resolveProjectFile(root, path)
     if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
     const image = previewKindByExt(file.path) === 'image'
     if (!image) {
-      const preview = await previewProjectFile(ctx.cfg.repoPath, file.path, { lastCommit: async () => undefined })
+      const preview = await previewProjectFile(root, file.path, { lastCommit: async () => undefined })
       if (preview?.kind === 'binary' || preview?.kind === 'toolarge') throw new Error(`该文件不能转为讨论：${preview.reason ?? '文件不能预览'}`)
     }
     if (isBindableFile(file.path)) return ((await this.sendToFiles(windowId, [file.path], text, attachments))[0]) as string

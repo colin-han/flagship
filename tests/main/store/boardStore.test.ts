@@ -969,3 +969,25 @@ describe('任务分配 D-32 / D-40：派单 / 收回 / 升级难度 / 迁移', (
     expect(await board.migrateDispatch()).toBe(0)
   })
 })
+
+describe('看板文件读取对半截文件的防御（TK-54）', () => {
+  it('任务 md 写到一半（无闭合 frontmatter / 缺 id）被读到：跳过该文件、不按默认状态建任务、其它任务不受影响；写完整后出现', async () => {
+    const good = await board.createTask({ title: '完整任务', body: '', priority: 'P1', createdBy: 't' })
+    // 模拟外部写入（e2e 播种 / 用户手放）恰好被读到 truncate 后的半截：只有 frontmatter 开头，status 解析不出来
+    await writeFile(join(dir, 'tasks', 'TK-99-half.md'), '---\nid: "TK-99"\nti')
+    const all = await board.listTasks()
+    expect(all.map((t) => t.id)).toEqual([good.id]) // 半截的没有以 todo 混进来（否则会被派单引擎立刻派掉）
+    expect(all.every((t) => t.status !== 'todo' || t.id === good.id)).toBe(true)
+    // 写完整后自然出现
+    await writeFile(join(dir, 'tasks', 'TK-99-half.md'), '---\nid: "TK-99"\ntitle: "补全的任务"\nstatus: "todo"\npriority: "P1"\ncreatedBy: "t"\ncreatedAt: "2026-01-01T00:00:00.000Z"\nupdatedAt: "2026-01-01T00:00:00.000Z"\n---\n\n正文\n')
+    const after = await board.listTasks()
+    expect(after.map((t) => t.id).sort()).toEqual([good.id, 'TK-99'].sort())
+  })
+
+  it('讨论 md 写到一半：同样跳过，不抛错、不炸整个列表', async () => {
+    const good = await board.createDiscussion({ title: '完整讨论', body: '', createdBy: 't', needsUser: false })
+    await writeFile(join(dir, 'discussions', 'D-99-half.md'), '---\nid: "D-99"\ntit')
+    const all = await board.listDiscussions()
+    expect(all.map((d) => d.id)).toEqual([good.id])
+  })
+})

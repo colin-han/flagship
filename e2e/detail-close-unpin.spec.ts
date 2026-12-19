@@ -46,6 +46,9 @@ test('创建项目 Unpin，打开第一条讨论（浮动）', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Unpin', repoPath: app.env.repoPath })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Unpin')
+  // 看板数据（讨论列表）在项目配置就位之后才推送到位；负载下讨论还没到就按 ⌘1 会打空（编号目标为空，什么也不做），
+  // drawer 永远不出现，后面三个用例连锁超时（本机看板 TK-53）。等第一条讨论渲染出来再按（与 detail-pin 等左栏会话行同理）。
+  await expect(page.locator('.discussion-item').first()).toBeVisible({ timeout: 30_000 })
   await page.keyboard.press('Meta+1')
   await expect(drawer(page)).toContainText('第一条讨论')
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'false')

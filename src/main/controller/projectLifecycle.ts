@@ -327,7 +327,8 @@ export class ProjectLifecycleService {
     const added = filled.added
     progress?.('migrateReleaseBranch（迁移配置）')
     const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
-    const cfg = reviewerMoved.cfg
+    const cwdMoved = await this.h.workers.migrateRepoSessionsToIntegration(reviewerMoved.cfg)
+    const cfg = cwdMoved.cfg
     if (!ctx) {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
@@ -335,6 +336,10 @@ export class ProjectLifecycleService {
     // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
+    }
+    // triage / task-manager 的工作目录从仓库目录改为集成目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
+    for (const role of cwdMoved.roles) {
+      await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
     }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
@@ -496,6 +501,27 @@ export class ProjectLifecycleService {
     }
     // 窗口原来的项目不释放：没有其他窗口时转入后台继续运行（D-57）
     if (previous !== undefined && previous !== slug) console.log(`[项目] 窗口改开 ${slug}，项目 ${previous} 转入后台运行`)
+    this.broadcastRunning()
+    this.h.windowState.saveState()
+  }
+
+  /**
+   * webContents 身份变化（页面重载 / 渲染进程崩溃重建，TK-51）后的绑定自愈：把旧编号的窗口绑定迁移到新编号，
+   * 并向渲染层重新推送项目状态（渲染层初始化时的首查可能发生在迁移之前而拿到空，靠这条推送恢复界面）。
+   * 旧编号没有绑定时不动；干预状态等其余按窗口编号记录的资源不做迁移（一次性丢失，可接受）。
+   */
+  migrateWindowBinding(oldId: WindowId, newId: WindowId): void {
+    if (oldId === newId) return
+    const slug = this.h.bindings.get(oldId)
+    if (slug === undefined) return
+    this.h.bindings.delete(oldId)
+    this.h.bindings.set(newId, slug)
+    const ctx = this.h.contexts.get(slug)
+    if (ctx) {
+      this.h.deps.host.onWindowProject(newId, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, ctx.sessions.list())
+    }
     this.broadcastRunning()
     this.h.windowState.saveState()
   }

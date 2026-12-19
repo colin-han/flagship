@@ -16,12 +16,30 @@ import {
   type PreflightItem,
   type PreflightProviderProbe
 } from '../../shared/projectPreflight'
-import { createBranch } from '../git/gitService'
+import { createBranch, ensureWorktree } from '../git/gitService'
+import { integrationLocationOf } from '../git/integrationDir'
 
 const run = promisify(execFile)
 
 async function git(cwd: string, args: string[]): Promise<string> {
   return (await run('git', args, { cwd })).stdout
+}
+
+/** 把 git 的失败变成一句话（不吞 stderr）。 */
+function failText(e: unknown): string {
+  const err = e as { stderr?: string; message?: string }
+  return (err.stderr ?? err.message ?? String(e)).trim()
+}
+
+/**
+ * 补全 .gitignore / CLAUDE.md 该看哪个目录（本机看板 TK-50）：补全的提交落在**主工作分支**上，所以这两个文件有没有、内容如何，
+ * 以主工作分支的检出为准——仓库目录检出主工作分支时就是仓库根；主工作分支检出在别的 worktree（集成目录）时是那个目录。
+ * 集成目录还没创建时仍看仓库根（主工作分支还不存在时将从仓库目录的当前分支创建，跟踪的文件相同）。
+ */
+async function filesDirOf(root: string, input: PreflightInput, currentBranch: string | undefined): Promise<string> {
+  if (!currentBranch || currentBranch === (input.mainBranch.trim() || 'main')) return root
+  const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
+  return loc.exists ? loc.dir : root
 }
 
 /** 提交失败的统一错误：git 没配置身份时给出修复提示（不吞 stderr）。 */
@@ -145,8 +163,9 @@ export async function collectFacts(input: PreflightInput, deps: PreflightDeps): 
   base.dirtyCount = status.split('\n').filter((l) => l.trim() !== '').length
   base.branches = branches.split('\n').map((l) => l.trim()).filter(Boolean)
   if (current.trim()) base.currentBranch = current.trim()
-  base.hasClaudeMd = await exists(path.join(root, 'CLAUDE.md'))
-  base.gitignoreText = await fs.readFile(path.join(root, '.gitignore'), 'utf8').catch(() => undefined)
+  const filesDir = await filesDirOf(root, input, base.currentBranch)
+  base.hasClaudeMd = await exists(path.join(filesDir, 'CLAUDE.md'))
+  base.gitignoreText = await fs.readFile(path.join(filesDir, '.gitignore'), 'utf8').catch(() => undefined)
   const rel = relativeInside(repoReal, await fs.realpath(input.worktreeRoot).catch(() => path.resolve(input.worktreeRoot)))
   if (rel) base.worktreeRootInRepo = rel
   return base
@@ -192,6 +211,12 @@ export interface FixOptions {
  * `.gitignore` / CLAUDE.md 写入后自动提交（只提交这两个文件，TK-403）。返回逐项结果（给界面显示）。
  * 分支基线 / 改动内容全部在这里重新计算，不信任界面传来的路径。
  * 本批含初始化仓库 / 初始提交时，做完后重新评估预检，把此时才出现的补全项（.gitignore、CLAUDE.md、分支）按默认勾选一并执行（最多一轮）。
+ *
+ * 改动落点（本机看板 TK-50）：提交一律落在**主工作分支**上。
+ * - 仓库目录检出的就是主工作分支（含刚 `git init -b <主工作分支>` 的新仓库）：在仓库目录里写文件、提交，和以前一样。
+ * - 仓库目录检出的是别的分支：写文件、提交在集成目录（检出主工作分支的目录，`<worktreeRoot>/integration`）里进行；集成目录还没创建就从主工作分支建 worktree，
+ *   主工作分支还不存在就先从基线建分支。建不出来时这一批补全失败并说明原因，**不退回仓库目录**。
+ * - 例外：仓库里还没有任何提交时，空的初始提交只能落在仓库目录当前所在的分支上（没有提交就建不出别的分支）；之后的补全按上面的规则走集成目录。
  */
 export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[], opts: FixOptions, deps: PreflightDeps): Promise<string[]> {
   const wanted = new Set(fixes)
@@ -223,36 +248,67 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   }
   const root = (await git(input.repoPath, ['rev-parse', '--show-toplevel'])).trim()
   const base = opts.base?.trim() || (facts.currentBranch && facts.branches.includes(facts.currentBranch) ? facts.currentBranch : facts.branches[0])
+  const main = input.mainBranch.trim() || 'main'
 
-  // 先写文件并提交，再创建分支：从当前分支切出的主工作分支 / 发布分支也包含这次提交
+  // 补全落在哪个目录（本机看板 TK-50）：仓库目录检出主工作分支时就在仓库目录；否则提交会落到仓库目录当前检出的分支上，
+  // 所以改到集成目录（检出主工作分支的目录）里写文件、提交，仓库目录的工作区与当前分支不动
+  let fixDir = root
+  let viaIntegration = false
+  if (facts.currentBranch !== main && (wanted.has('gitignore') || wanted.has('claudeMd'))) {
+    // 主工作分支还不存在：没有它建不出 worktree，先按 createMainBranch 的规则从基线建分支（只建分支，不检出）
+    if (!facts.branches.includes(main)) {
+      if (!base) throw new Error('没有可作为基线的分支，请先提交一次')
+      await createBranch(input.repoPath, main, base)
+      done.push(`已从 ${base} 创建分支 ${main}`)
+    }
+    try {
+      const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
+      // 集成目录还没创建 → 从主工作分支建 worktree；已存在但不是主工作分支的 worktree → 同样报错（ensureWorktree 校验）
+      if (!loc.exists || !loc.checkedOut) await ensureWorktree(input.repoPath, loc.dir, { branch: main })
+      fixDir = loc.dir
+    } catch (e) {
+      throw new Error(`无法准备集成目录（主工作分支 ${main} 的 worktree），没有补全 .gitignore / CLAUDE.md，仓库目录 ${root} 没有改动：${failText(e)}`, { cause: e })
+    }
+    viaIntegration = true
+  }
+  // 写之前按补全目录里的实际情况重新判断（主工作分支上可能已经有这些文件；已有就不写，与仓库目录里补全时一样）
+  const gitignoreText = await fs.readFile(path.join(fixDir, '.gitignore'), 'utf8').catch(() => undefined)
+  const hasClaudeMd = await exists(path.join(fixDir, 'CLAUDE.md'))
+
+  // 先写文件并提交，再创建分支：发布分支也从含这次提交的分支切出
   const written: Array<{ file: string; line: string }> = []
   const skippedCommit: string[] = []
   const write = async (file: string, line: string, content: string, flag: 'w' | 'wx'): Promise<void> => {
     // 文件原本就有未提交的改动（用户自己的）：照常追加内容，但不替用户提交
-    const dirty = (await git(root, ['status', '--porcelain', '--', file]).catch(() => '')).trim() !== ''
-    await fs.writeFile(path.join(root, file), content, { encoding: 'utf8', flag })
+    const dirty = (await git(fixDir, ['status', '--porcelain', '--', file]).catch(() => '')).trim() !== ''
+    await fs.writeFile(path.join(fixDir, file), content, { encoding: 'utf8', flag })
     if (dirty) skippedCommit.push(file)
     written.push({ file, line })
     if (dirty) done.push(`${line}（${file} 原本就有未提交的改动，未自动提交，请自行检查后提交）`)
   }
   if (wanted.has('gitignore')) {
-    const missing = missingIgnoreEntries(facts.gitignoreText, wantedIgnoreEntries(facts.worktreeRootInRepo))
-    if (missing.length > 0) await write('.gitignore', `已更新 .gitignore：${missing.join('、')}`, appendIgnoreEntries(facts.gitignoreText, missing), 'w')
+    const missing = missingIgnoreEntries(gitignoreText, wantedIgnoreEntries(facts.worktreeRootInRepo))
+    if (missing.length > 0) await write('.gitignore', `已更新 .gitignore：${missing.join('、')}`, appendIgnoreEntries(gitignoreText, missing), 'w')
   }
-  if (wanted.has('claudeMd') && !facts.hasClaudeMd) await write('CLAUDE.md', '已生成 CLAUDE.md 最小模板（请补充内容）', claudeMdTemplate(opts.name), 'wx')
+  if (wanted.has('claudeMd') && !hasClaudeMd) await write('CLAUDE.md', '已生成 CLAUDE.md 最小模板（请补充内容）', claudeMdTemplate(opts.name), 'wx')
   const toCommit = written.map((w) => w.file).filter((f) => !skippedCommit.includes(f))
   if (toCommit.length > 0) {
-    const sha = await commitFiles(root, toCommit)
-    for (const w of written) if (toCommit.includes(w.file)) done.push(`${w.line}（已提交 ${sha}）`)
+    const sha = await commitFiles(fixDir, toCommit)
+    // 在集成目录里提交：说明提交落在主工作分支上
+    const where = viaIntegration ? `，在主工作分支 ${main} 上` : ''
+    for (const w of written) if (toCommit.includes(w.file)) done.push(`${w.line}（已提交 ${sha}${where}）`)
   }
 
+  // 新建分支的基线：补全提交落在集成目录（主工作分支）时，发布分支从主工作分支切出才包含这次提交；其余情形仍是用户选的 / 预检建议的基线
+  const branchBase = viaIntegration && toCommit.length > 0 ? main : base
+  const branches = (await git(input.repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])).split('\n').map((l) => l.trim()).filter(Boolean)
   for (const id of ['createMainBranch', 'createReleaseBranch'] as const) {
     if (!wanted.has(id)) continue
     const branch = id === 'createMainBranch' ? input.mainBranch : (input.releaseBranch?.trim() ?? '')
-    if (!branch || facts.branches.includes(branch)) continue
-    if (!base) throw new Error('没有可作为基线的分支，请先提交一次')
-    await createBranch(input.repoPath, branch, base)
-    done.push(`已从 ${base} 创建分支 ${branch}`)
+    if (!branch || branches.includes(branch)) continue
+    if (!branchBase) throw new Error('没有可作为基线的分支，请先提交一次')
+    await createBranch(input.repoPath, branch, branchBase)
+    done.push(`已从 ${branchBase} 创建分支 ${branch}`)
   }
   return done
 }

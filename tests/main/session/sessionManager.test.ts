@@ -955,6 +955,59 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('reviewer 迁到独立 worktree 后以新会话启动（TK-46 / TK-514）', () => {
+    const reviewerSpec = (): StartSpec | undefined => starts.filter((x) => x.name === 'flagship-reviewer').at(-1)
+    /** reviewer 带着旧流程的对话历史并已休眠（迁移前的状态） */
+    const seedDormantReviewer = async (): Promise<void> => {
+      await seedRecords('flagship-reviewer')
+      const recs = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string; restState?: string }>
+      recs['flagship-reviewer'].sessionId = 'old-reviewer-sess'
+      recs['flagship-reviewer'].restState = 'dormant'
+      await writeFile(sessionsFile(), JSON.stringify(recs))
+    }
+
+    it('迁移（relocate）后被合并请求唤醒：以新会话启动（不带 --resume），工作目录是自己的 worktree', async () => {
+      await seedDormantReviewer()
+      const m = make()
+      await m.reconcile() // 打开项目：休眠的 reviewer 保持原状
+      expect(m.list().find((s) => s.role === 'reviewer')?.status).toBe('dormant')
+      await m.relocate('reviewer', 'worktree') // projectLifecycle 在 migrateReviewerWorktree 成功后调用
+      await m.wake('reviewer')
+      const spec = reviewerSpec()
+      expect(spec).toBeDefined()
+      expect(spec?.resumeSessionId).toBeUndefined()
+      expect(spec?.cwd).toBe('/wt/reviewer')
+      m.stopPolling()
+    })
+
+    it('变体：relocate 之后、唤醒之前 app 重启（新建 SessionManager），结论相同', async () => {
+      await seedDormantReviewer()
+      const m1 = make()
+      await m1.reconcile()
+      await m1.relocate('reviewer', 'worktree')
+      const m2 = make() // app 重启：新实例从 sessions.json 读回标记
+      await m2.reconcile()
+      await m2.wake('reviewer')
+      expect(reviewerSpec()?.resumeSessionId).toBeUndefined()
+      expect(reviewerSpec()?.cwd).toBe('/wt/reviewer')
+      m2.stopPolling()
+    })
+
+    it('reviewer 的任何启动都是新会话（提示词变更 / 手动重启同样不恢复历史）；worker 仍按现有规则', async () => {
+      await seedRecords('flagship-reviewer', 'flagship-worker-1')
+      const recs = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+      recs['flagship-reviewer'].sessionId = 'old-reviewer-sess'
+      recs['flagship-worker-1'].sessionId = 'old-worker-sess'
+      await writeFile(sessionsFile(), JSON.stringify(recs))
+      const m = make()
+      await m.start('reviewer')
+      await m.start('worker-1')
+      expect(reviewerSpec()?.resumeSessionId).toBeUndefined()
+      expect(starts.find((x) => x.name === 'flagship-worker-1')?.resumeSessionId).toBe('old-worker-sess')
+      m.stopPolling()
+    })
+  })
+
   describe('提示词版本检测 (TK-55)', () => {
     let current: string | undefined
     const stale = (m: SessionManager, role: string): boolean | undefined => m.list().find((s) => s.role === role)?.promptStale
