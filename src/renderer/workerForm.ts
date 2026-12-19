@@ -39,6 +39,8 @@ export function modelChoiceOf(model: string, recentCustomModels?: readonly strin
 /** context 上限下拉：不限 / 常用档位 / 自定义（TK-95）。 */
 export const LIMIT_NONE = '__none__'
 export const LIMIT_CUSTOM = '__custom__'
+/** 槽位哨兵（本机看板 TK-61）：绑定槽位的会话选它 = 不设会话自己的上限，跟随 Profile 槽位的上限（缺省 400k）。 */
+export const LIMIT_SLOT = '__slot__'
 
 /** 已有上限对应的下拉选项；非常用档位落在"自定义"（输入框以 k 为单位）。 */
 export function contextLimitChoiceOf(limit: number | undefined): { choice: string; customK: string } {

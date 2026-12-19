@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { gitSync } from './helpers/git'
 import { screenshotPath } from './helpers/env'
@@ -14,6 +14,23 @@ import { screenshotPath } from './helpers/env'
  */
 
 let app: AppInstance
+
+/**
+ * 等项目的团队启动结束。创建项目后界面先就绪，各会话在后台逐个启动（开头有约 3 秒的在线会话确认，这时它们都还是 offline）；
+ * 工作目录是集成目录的会话（triage / task-manager，本机看板 TK-49）启动时会确保目录存在，缺了就 git worktree add 建回来。
+ * 用例在那之前移除集成目录，就会和 app 的重建抢同一个目录（压力段 #17 的失败，本机看板 TK-66）：用例侧的 add 可能报
+ * already exists 或 update_ref 失败，两个 add 也可能都失败、把目录留在「建了一半、没登记」的状态。所以等到没有会话处于
+ * offline（还没轮到启动）或 starting（正在启动）再移除。
+ */
+async function waitTeamStarted(window: Page): Promise<void> {
+  const unsettled = (): Promise<number> =>
+    window.evaluate(() =>
+      (globalThis as unknown as { flagship: { getSessions(): Promise<Array<{ status: string }>> } }).flagship
+        .getSessions()
+        .then((sessions) => sessions.filter((s) => s.status === 'offline' || s.status === 'starting').length)
+    )
+  await expect.poll(unsettled, { timeout: 60_000 }).toBe(0)
+}
 
 test.beforeAll(async () => {
   app = await launchApp()
@@ -45,7 +62,9 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   await expect(tree).toBeVisible({ timeout: 30_000 })
   await expect(window.getByTestId('file-tree-location-branch')).toHaveText('主工作分支 feature/x')
 
-  // 制造「集成目录尚未创建」：移除集成目录 worktree，文件树不报路径错误，直接说明原因；顶部的小字也标出「尚未创建」
+  // 制造「集成目录尚未创建」：移除集成目录 worktree，文件树不报路径错误，直接说明原因；顶部的小字也标出「尚未创建」。
+  // 先等团队启动结束：否则还在启动的集成目录会话会把刚移除的目录建回来，和下面的 remove / add 抢同一个目录（见 waitTeamStarted）
+  await waitTeamStarted(window)
   await git(['worktree', 'remove', '--force', integration])
   await window.getByTestId('file-tree-refresh').click()
   await expect(window.getByTestId('file-tree-error')).toContainText('集成目录尚未创建', { timeout: 30_000 })
@@ -53,7 +72,15 @@ test('文件页：主工作分支检出在别的 worktree 时只看集成目录�
   await window.screenshot({ path: screenshotPath('file-tree-split-missing') })
 
   // 重新检出主工作分支：feature/x 上有 v6/a.md，README.md 的内容与 main 上不同；main 上另有 only-main.txt
-  await git(['worktree', 'add', '-q', integration, 'feature/x'])
+  // 兜底：上面已经等团队启动结束，正常不会再有 app 侧的并发重建；万一目录仍被重建（比如某个会话此时重启，
+  // doStart → ensureWorktree），add 会报 already exists / update_ref 失败——app 重建的正是 feature/x 的检出，确认分支后继续。
+  try {
+    await git(['worktree', 'add', '-q', integration, 'feature/x'])
+  } catch {
+    await expect
+      .poll(async () => git(['branch', '--show-current'], integration).catch(() => ''), { timeout: 30_000 })
+      .toBe('feature/x')
+  }
   mkdirSync(join(integration, 'v6'), { recursive: true })
   writeFileSync(join(integration, 'v6', 'a.md'), '# v6\n\n只在主工作分支上\n')
   writeFileSync(join(integration, 'README.md'), '# e2e 测试仓库\n\n主工作分支 feature/x 上的版本\n')

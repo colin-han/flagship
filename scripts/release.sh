@@ -96,6 +96,10 @@ fi
 
 # Volta 不是必需：装了就用 `volta run yarn`，没装就用 PATH 里的 yarn。
 if command -v volta >/dev/null 2>&1; then YARN_CMD="volta run yarn"; else YARN_CMD="yarn"; fi
+# node 同理（本机看板 TK-71）：agent 会话是经 volta 拉起的，环境里带着 volta 的递归保护变量
+# _VOLTA_TOOL_RECURSION，此时裸 `node` 解析不到项目 pin、本机又没有默认 runtime，会报「Node is not available」；
+# 必须走 `volta run node`（按当前目录项目的 pin 选版本，本仓库 pin node 22.16.0）。没有 volta 时才用 PATH 里的 node。
+if command -v volta >/dev/null 2>&1; then NODE_CMD="volta run node"; else NODE_CMD="node"; fi
 DEFAULT_CHECKS="$YARN_CMD install --immutable
 $YARN_CMD lint
 $YARN_CMD typecheck
@@ -127,7 +131,7 @@ fi
 
 # 读取某个提交上 package.json 的版本号（失败时返回非 0）
 pkg_version_at() {
-  g show "$1:package.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=JSON.parse(s).version;if(typeof v!=="string")throw new Error("version 不是字符串");console.log(v)}catch(e){console.error(e.message);process.exit(1)}})'
+  g show "$1:package.json" | $NODE_CMD -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=JSON.parse(s).version;if(typeof v!=="string")throw new Error("version 不是字符串");console.log(v)}catch(e){console.error(e.message);process.exit(1)}})'
 }
 CURRENT="$(pkg_version_at main)" || die "无法读取 main 上 package.json 的版本号"
 
@@ -168,11 +172,11 @@ else
   SCAN_ARGS=(--commits "$DEVELOP_SHA" --not "$OLD_MAIN")
 fi
 info "敏感信息检查（即将发布的提交）"
-node "$SCAN" --repo "$REPO_ROOT" "${SCAN_ARGS[@]}" || die "敏感信息检查未通过：即将发布的提交里有命中敏感词清单的内容，已中止发布（main、develop、远端均未改动）。请在 develop 上修正后再发布"
+$NODE_CMD "$SCAN" --repo "$REPO_ROOT" "${SCAN_ARGS[@]}" || die "敏感信息检查未通过：即将发布的提交里有命中敏感词清单的内容，已中止发布（main、develop、远端均未改动）。请在 develop 上修正后再发布"
 
 # 版本基准 = 本地 main、各远端 main 的 package.json 版本与本地、各远端所有 v* tag 里的最大 semver；
 # 在基准上算 patch / minor / major，显式 x.y.z 必须大于基准。
-BASE_INFO="$( { printf '%s\n' "$VERSION_SOURCES"; g tag -l 'v*' | sed 's/^v\(.*\)$/tag:v\1 \1/'; } | node -e '
+BASE_INFO="$( { printf '%s\n' "$VERSION_SOURCES"; g tag -l 'v*' | sed 's/^v\(.*\)$/tag:v\1 \1/'; } | $NODE_CMD -e '
 const lines = require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean)
 const re = /^(\d+)\.(\d+)\.(\d+)$/
 const cmp = (x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
@@ -190,7 +194,7 @@ console.log(best.join(".") + " " + from)
 BASE="${BASE_INFO%% *}"
 BASE_FROM="${BASE_INFO#* }"
 
-NEW="$(node -e '
+NEW="$($NODE_CMD -e '
 const [cur, bump] = process.argv.slice(1)
 const re = /^(\d+)\.(\d+)\.(\d+)$/
 const m = re.exec(cur)
@@ -368,8 +372,8 @@ info "合并 develop 到 $RELEASE_BRANCH"
 merge_or_die "develop" --no-ff develop
 
 # 合入远端后发布分支上的版本号不能超过将要发布的版本（远端与 develop 的 package.json 版本不一致时的兜底）
-MERGED_VERSION="$(git -C "$WORKTREE" show HEAD:package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')" || die "无法读取合入后 package.json 的版本号"
-if ! node -e 'const re=/^(\d+)\.(\d+)\.(\d+)$/;const a=re.exec(process.argv[1]),b=re.exec(process.argv[2]);if(!a||!b)process.exit(1);const x=a.slice(1).map(Number),y=b.slice(1).map(Number);process.exit((x[0]-y[0]||x[1]-y[1]||x[2]-y[2])<0?0:1)' "$MERGED_VERSION" "$NEW"; then
+MERGED_VERSION="$(git -C "$WORKTREE" show HEAD:package.json | $NODE_CMD -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')" || die "无法读取合入后 package.json 的版本号"
+if ! $NODE_CMD -e 'const re=/^(\d+)\.(\d+)\.(\d+)$/;const a=re.exec(process.argv[1]),b=re.exec(process.argv[2]);if(!a||!b)process.exit(1);const x=a.slice(1).map(Number),y=b.slice(1).map(Number);process.exit((x[0]-y[0]||x[1]-y[1]||x[2]-y[2])<0?0:1)' "$MERGED_VERSION" "$NEW"; then
   die "合入后发布分支的 package.json 版本 ${MERGED_VERSION} 不小于将发布的 ${NEW}，请核对远端 main 与 develop 的版本号"
 fi
 
@@ -385,7 +389,7 @@ sync_develop "$(w rev-parse HEAD)" "合并提交"
 
 # --- 4. 升版本号（只改 version 字段，不重排格式） ---
 info "更新 package.json 版本号 → $NEW"
-(cd "$WORKTREE" && node -e '
+(cd "$WORKTREE" && $NODE_CMD -e '
 const fs = require("fs")
 const v = process.argv[1]
 const s = fs.readFileSync("package.json", "utf8")

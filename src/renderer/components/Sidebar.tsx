@@ -168,6 +168,9 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const tierManual = useStore((s) => sessionConfigOf(s.projects.find((p) => p.slug === s.currentSlug), session.role)?.tier !== undefined)
   const nowMs = useNow()
   const quotaInfo = quotaChip(session.quota, nowMs)
+  // 限额徽标菜单（TK-64）：额度提前恢复时手动解除
+  const [quotaMenu, setQuotaMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeQuotaMenu = useCallback(() => setQuotaMenu(null), [])
   const modelInfo = modelView(session, modelProvider === undefined ? undefined : profileInfoOf(modelProvider, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
@@ -349,9 +352,19 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               </span>
             ) : null}
             {quotaInfo ? (
-              <span className="quota-badge" title={quotaInfo.title} data-testid="quota-badge">
+              <button
+                type="button"
+                className="quota-badge"
+                title={quotaInfo.title}
+                data-testid="quota-badge"
+                onClick={(e) => {
+                  e.stopPropagation() // 不触发选中会话
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setQuotaMenu({ x: r.left, y: r.bottom })
+                }}
+              >
                 {quotaInfo.text}
-              </span>
+              </button>
             ) : null}
             {modelInfo.badge ? (
               <span className="model-badge" title={modelInfo.title} data-testid="model-badge">
@@ -370,6 +383,28 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
         <div className="ctx-bar" aria-hidden>
           <i className={ctx.level} style={{ width: `${ctx.barPercent}%` }} />
         </div>
+      ) : null}
+      {quotaMenu ? (
+        <PopMenu
+          anchor={quotaMenu}
+          items={[
+            {
+              label: '额度已恢复，立即解除',
+              testId: 'quota-resume',
+              hint: '对同一账号下的全部会话生效',
+              onClick: () => {
+                window.flagship
+                  .quotaResume(session.role)
+                  .then((ok) => {
+                    // 徽标只在有限额时显示，正常走不到这里；直接调接口或状态刚变化时给出提示，不静默
+                    if (!ok) reportError('该会话所属账号当前没有限额')
+                  })
+                  .catch((err: unknown) => reportError(`解除限额失败：${err instanceof Error ? err.message : String(err)}`))
+              }
+            }
+          ]}
+          onClose={closeQuotaMenu}
+        />
       ) : null}
       <button
         type="button"

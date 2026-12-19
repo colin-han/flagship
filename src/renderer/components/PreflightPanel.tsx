@@ -101,7 +101,7 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
     })
 
   return (
-    <div className="preflight" data-testid="preflight">
+    <div className="preflight" data-testid="preflight" data-applying={applying ? 'true' : 'false'}>
       <div className="field-head">
         <span>预检{loading ? '（检查中…）' : ''}</span>
         <button type="button" className="btn small" onClick={() => void run()} disabled={disabled || loading || applying}>

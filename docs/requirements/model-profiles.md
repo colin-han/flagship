@@ -32,6 +32,8 @@
     model: string
     /** 该槽位使用的 modelProvider（环境变量组名），必填（用户 2026-11-23 补充：绑定槽位的会话不再自选 provider；新建默认 claude-official） */
     modelProvider: string
+    /** 槽位的 context 上限（TK-59 / D-9）：省略 = 缺省 400k；0 = 不限；其余为 100k–1M 的整数 token 数（见下文「槽位的 context 上限」） */
+    contextLimit?: number
   }
   ```
 
@@ -67,6 +69,7 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 
 - **不再回退到会话自带的 model / modelProvider**（用户 2026-11-23 补充：绑定槽位时这些字段对用户隐藏）。
 - 无法解析（项目未引用 profile / 引用的 profile 不存在 / 槽位缺模型 / 槽位引用的 provider 已删除）时：会话表单显示黄色提示（写明回退到「默认模型 + claude-official」，并带「去项目设置引用 Profile」入口）；运行时写时间线日志；左栏会话行显示 ⚠，悬停说明回退结果。
+- **context 上限随槽位解析**（TK-59）：槽位解析成功时带出该槽位的 `contextLimit`（省略 = 缺省 400k，0 = 不限）；回退的会话不带槽位上限（按不限处理，只看会话自己的设置）。有效上限的完整规则见下文「槽位的 context 上限」。
 
 ## 切换生效（D-51 q3 选 A + 补充）
 
@@ -75,17 +78,35 @@ profileSlot 解析成功（项目引用的 profile 存在 且 槽位有模型 �
 - **运行中的会话**沿用现有单会话改模型/改 modelProvider 的机制：界面提示"配置已变更"，**当前执行中的任务完成后自动应用新配置并重启**，不提供手动一键重启按钮。
 - 写死模型的会话不受任何影响。
 
+## 槽位的 context 上限（TK-59 / D-9）
+
+触发自动压缩的 context 上限（环境变量 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`，会话启动时注入）设在 **Model Profile 的槽位**上（用户 2026-12-19 选定），每个槽位一个，跟着 Profile 切换；**缺省 400k**。旧的 settings.json 不用迁移。
+
+- **数据**：`ModelSlotSpec.contextLimit`——省略 = 缺省 400k（`DEFAULT_SLOT_CONTEXT_LIMIT`）；`0` = 不限；其余为 100k–1M 的整数 token 数。
+- **有效上限**（共享函数 `effectiveContextLimit`，`src/shared/contextLimit.ts`）：
+  - 绑定槽位的会话：会话自己设了 `contextLimit`（正数）→ 用会话的；否则用槽位的（缺省 400k，`0` = 不限）。
+  - 写死模型的会话：会话没设 = 不限（同现状）。
+  - 结果再与模型窗口取小（窗口按现有的 `resolveContextLimit` 推断）；被截断时给出截断前的值，供界面显示。
+  - 函数同时给出**来源**（`session` 会话设置 / `slot` 槽位 / `none` 不限）。
+- **生效时机**：会话启动时注入，重启会话后生效；改了槽位上限后，引用该 Profile 且该槽位上限变了的会话按「切换生效」同一规则标记需重启（`resolveSessionRuntime` 与智能 Profile 网络切换的比较都把 `contextLimit` 算进去）。
+- **保存校验**：保存 Profile 时每个槽位的上限不超过该槽位模型的窗口（按该槽位 provider 解析后的模型算），超了报「槽位 X 的 context 上限超过模型窗口」；运行时模型窗口推断变小**不**让会话启动失败，只把实际上限截到窗口。
+- **占用监控**：左栏占用百分比、「已自动压缩」事件都用有效上限（上限来源多一个 `slot`）。
+- **MCP**：`flagship_model_list` 的槽位带 `contextLimit`（省略显示缺省 400k）；`flagship_session_config_get` 显示有效上限、来源与截断前的值；`flagship_session_update` / `flagship_worker_add` 的 `contextLimit`：不传 = 跟随槽位，传 `null` = 清除会话设置回到跟随槽位。
+
 ## 界面
 
-1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（必填，下拉列出全局 Model Provider，无空选项；新建 Profile 的槽位默认 `claude-official`）。
+1. **设置页——模型 Profile 管理**：组列表；新建 / 编辑 / 删除 / 复制组；每组 6 个槽位各两个选择器——**模型**（复用现有模型选择组件：预设别名 + 自定义 id，自定义 id 记入"用过的自定义模型"）与 **Model Provider**（必填，下拉列出全局 Model Provider，无空选项；新建 Profile 的槽位默认 `claude-official`）；另有每个槽位的 **context 上限**选择器（不限 / 200k / 400k / 600k / 自定义，缺省 400k，TK-59；提示「触达时自动压缩；不超过该槽位模型的窗口；改后相关会话需重启」，界面由 TK-60 实现）。
 2. **项目设置 / 新建项目表单**：项目设置里选择引用的 profile（可空 = 不使用）。**新建项目（TK-298）**：表单不再逐个选会话模型，只有一个**必选**的模型 Profile 下拉（默认 `Claude Official`，不存在则第一个；一个 Profile 都没有时提示先去设置页创建并禁用「创建」）；新项目的会话全部绑定槽位（architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 → worker-high，worker-2 / 3 → worker-middle，worker-4 → worker-low），显示名自动为 W-H-1 / W-M-1 / W-M-2 / W-L-1；写死的 model / modelProvider 保持默认值，只作槽位无法解析时的回退，界面不展示。想单独改某个会话的模型，建好后到会话设置里改。
-3. **会话表单（新建 / 编辑，含 Monitor）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
+3. **会话表单（新建 / 编辑，含 Monitor）**：模型配置二选一——「跟随 Profile 槽位」（下拉 6 槽位）或「写死模型」。**选「跟随 Profile 槽位」时只显示槽位选择，隐藏模型、自定义模型和 Model Provider；选「写死模型」时才显示模型和 Model Provider**（用户 2026-11-23 补充）。context 上限两种方式都保留；绑定槽位的会话多了「跟随槽位（当前 400k）」选项（不传 = 跟随槽位，传 null = 清除会话设置回到跟随槽位，TK-59；界面由 TK-61 实现）。绑定 worker 槽位时显示对应档位标签（如 worker-high = H 档）。
+
+4. **左栏占用悬停**：配置了有效上限（会话 / 槽位）的会话写明上限值与来源，如「上限 400k（槽位 worker-high）」「上限 200k（槽位 worker-low 设 400k，模型窗口 200k）」「上限 400k（会话设置）」（TK-59；界面由 TK-61 实现）。
 
 ## 不做什么
 
 - 不改动 `modelProvider`（环境变量组）机制本身——槽位只是**引用**它。
 - 不为 Monitor 增加专用槽位。
-- 不做按 profile 自动调 contextLimit / 成本预估（后续如有需要另立需求）。
+- 不做按 profile 自动调成本预估（后续如有需要另立需求）。
+- 不做全局 context 上限默认值，也不做按模型前缀的设置（D-9 落选方案）；context 上限只按「槽位 → 会话覆盖」两层解析。
 
 ## 改名：env profile → Model Provider（D-53 / TK-285）
 

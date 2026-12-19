@@ -9,6 +9,7 @@ import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { IssuesService } from './issues'
 import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../project/discussionTaskSync'
+import { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -27,6 +28,7 @@ import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { setupEnv } from '../git/worktreeSetup'
 import { resolveProfile } from '../session/modelProvider'
+import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
 import { SessionManager } from '../session/sessionManager'
 import { classifyEvent, needsUserCandidate } from '../notifier'
@@ -155,6 +157,8 @@ export class ContextFactory {
       // 默认 Profile / provider（TK-332）与智能 Profile 的当前确认（TK-333）
       modelDefaults: () => this.h.smartNetwork.defaults(),
       defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
+      // context 窗口（TK-59）：槽位 context 上限与模型窗口取小用
+      contextWindow: () => ({ ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }),
       modelProviderExists: (name) => {
         try {
           return resolveProfile(name) !== undefined
@@ -339,6 +343,15 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
+    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，记录与叫醒走任务事件（projectLifecycle 的推送监听）
+    ctx.taskDiscussionSync = new TaskDiscussionSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      architect: () => ctx.sessionNames['architect'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
     // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
     board.afterSettle = async (d, _actor, reply) => {
       await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))

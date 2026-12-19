@@ -1,19 +1,21 @@
 import { useState } from 'react'
 import type { ModelProfiles, ModelSlot, ModelSlotSpec } from '@shared/modelProfiles'
 import { DEFAULT_MODEL_PROVIDER, DEFAULT_SLOT_PROVIDER, MODEL_SLOTS, SLOT_LABEL, SLOT_TIER, USE_DEFAULT } from '@shared/modelProfiles'
+import { formatLimit, slotContextLimitOf } from '@shared/contextLimit'
 import { DEFAULT_RUN_MODE, tierLevelsText, type RunMode } from '@shared/dispatchRules'
 import type { SettingsView } from '@shared/ipc'
 import { errMsg } from '../newProjectLogic'
 import { useModelProviders } from '../components/WorkerConfigForm'
-import { CUSTOM_MODEL, MODEL_PRESETS, modelChoiceOf, resolveModel } from '../workerForm'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, modelChoiceOf, resolveContextLimitChoice, resolveModel } from '../workerForm'
 import { PopMenu } from './PopMenu'
 import { CardState } from './settingsParts'
 import { SmartProfilesSection } from './SmartProfilesSection'
 
 /**
- * 设置页——模型 Profile 管理（TK-278，TK-327 重排）：每个 Profile 一张卡片，6 个槽位用表格展示（槽位 | 用于 | 模型 | Provider），
- * 标题行显示被哪些项目引用；编辑时直接在表格里选模型与 provider；复制 / 删除在卡片的操作菜单里。
+ * 设置页——模型 Profile 管理（TK-278，TK-327 重排）：每个 Profile 一张卡片，6 个槽位用表格展示（槽位 | 用于 | 模型 | Provider | context 上限），
+ * 标题行显示被哪些项目引用；编辑时直接在表格里选模型、provider 与 context 上限；复制 / 删除在卡片的操作菜单里。
  * 卡内保存，立即写入 settings.json（不经底部保存栏），引用它的项目里绑定槽位的运行中会话在当前任务完成后自动应用并重启。
+ * 槽位 context 上限（本机看板 TK-60 / D-9）：缺省 400k，触达时自动压缩；保存时主进程校验不超过该槽位模型的窗口。
  */
 
 type Slots = Record<ModelSlot, ModelSlotSpec>
@@ -28,6 +30,12 @@ const slotsOf = (src: Partial<Slots> | undefined): Slots =>
   Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { ...(src?.[slot] ?? { model: 'sonnet', modelProvider: DEFAULT_SLOT_PROVIDER }) }])) as Slots
 
 const usageLine = (users: readonly string[]): string => (users.length > 0 ? `被项目 ${users.join('、')} 引用` : '未被项目引用')
+
+/** 槽位 context 上限的展示文本：0 = 不限，其余 200000 → 200k（缺省 400k 已应用）。 */
+const limitText = (spec: ModelSlotSpec): string => {
+  const l = slotContextLimitOf(spec)
+  return l === 0 ? '不限' : formatLimit(l)
+}
 
 /** worker-* 槽位按当前运行模式补充可做级别，如「（1–2 级）」。 */
 const slotLevels = (slot: ModelSlot, mode: RunMode): string => {
@@ -77,7 +85,16 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
     setBusy(true)
     setMsg(null)
     try {
-      const next: ModelProfiles = { ...profiles, [name]: Object.fromEntries(MODEL_SLOTS.map((slot) => [slot, { model: editing.slots[slot].model.trim(), modelProvider: editing.slots[slot].modelProvider }])) as Slots }
+      const next: ModelProfiles = {
+        ...profiles,
+        [name]: Object.fromEntries(
+          MODEL_SLOTS.map((slot) => {
+            const s = editing.slots[slot]
+            // contextLimit：用户动过选择器后总有值（0 = 不限）；没动过保持省略 = 缺省 400k
+            return [slot, { model: s.model.trim(), modelProvider: s.modelProvider, ...(s.contextLimit !== undefined ? { contextLimit: s.contextLimit } : {}) }]
+          })
+        ) as Slots
+      }
       await window.flagship.updateSettings({ modelProfiles: next })
       setMsg({ ok: true, text: `已保存 ${name}${editing.original !== null && (usage[name] ?? []).length > 0 ? '（引用它的项目里，运行中的会话在当前任务完成后自动应用）' : ''}` })
       setEditing(null)
@@ -180,6 +197,7 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
               <th>用于</th>
               <th>模型</th>
               <th>Provider</th>
+              <th>context 上限</th>
             </tr>
           </thead>
           <tbody>
@@ -203,17 +221,22 @@ export function ModelProfilesSection({ view }: { view: SettingsView }): React.JS
                         {modelProviderNames.length > 0 && edit.slots[slot].modelProvider !== USE_DEFAULT && !modelProviderNames.includes(edit.slots[slot].modelProvider) ? <option value={edit.slots[slot].modelProvider}>{edit.slots[slot].modelProvider}（已删除）</option> : null}
                       </select>
                     </td>
+                    <td>
+                      <ContextLimitPicker spec={edit.slots[slot]} disabled={busy} onChange={(limit) => setEditing({ ...edit, slots: { ...edit.slots, [slot]: { ...edit.slots[slot], contextLimit: limit } } })} />
+                    </td>
                   </>
                 ) : (
                   <>
                     <td className="mono">{slots[slot].model}</td>
                     <td className="mono">{providerText(slots[slot].modelProvider)}</td>
+                    <td className="mono">{limitText(slots[slot])}</td>
                   </>
                 )}
               </tr>
             ))}
           </tbody>
         </table>
+        <p className="hint">context 上限：触达时自动压缩；不超过该槽位模型的窗口；改后相关会话需重启。</p>
         {edit ? (
           <div className="card-actions">
             <CardState dirty={dirty} />
@@ -361,6 +384,55 @@ function ModelPicker({ spec, recent, disabled, onChange }: { spec: ModelSlotSpec
           onChange={(e) => {
             setCustom(e.target.value)
             if (e.target.value.trim() !== '') onChange(e.target.value)
+          }}
+          disabled={disabled}
+        />
+      ) : null}
+    </span>
+  )
+}
+
+/**
+ * 槽位的 context 上限（本机看板 TK-60 / D-9）：不限 / 200k / 400k / 600k / 自定义（k tokens）。
+ * 旧 Profile 没写 contextLimit 的槽位显示缺省 400k。自定义输入非法时标红且不上传；低于 100k 等
+ * 范围问题不在界面重复校验，保存时由主进程拒绝并把错误显示在卡片里。
+ */
+function ContextLimitPicker({ spec, disabled, onChange }: { spec: ModelSlotSpec; disabled: boolean; onChange(limit: number): void }): React.JSX.Element {
+  const init = contextLimitChoiceOf(slotContextLimitOf(spec))
+  const [choice, setChoice] = useState(init.choice)
+  const [customK, setCustomK] = useState(init.customK)
+  const invalid = choice === LIMIT_CUSTOM && resolveContextLimitChoice(choice, customK) === null
+  return (
+    <span className="model-picker">
+      <select
+        value={choice}
+        onChange={(e) => {
+          setChoice(e.target.value)
+          if (e.target.value === LIMIT_NONE) onChange(0)
+          else if (e.target.value !== LIMIT_CUSTOM) onChange(Number(e.target.value))
+        }}
+        disabled={disabled}
+        aria-label="context 上限"
+      >
+        <option value={LIMIT_NONE}>不限</option>
+        {[200_000, 400_000, 600_000].map((n) => (
+          <option key={n} value={String(n)}>
+            {n / 1000}k
+          </option>
+        ))}
+        <option value={LIMIT_CUSTOM}>自定义…</option>
+      </select>
+      {choice === LIMIT_CUSTOM ? (
+        <input
+          className="mono"
+          value={customK}
+          placeholder="如 300"
+          aria-invalid={invalid}
+          aria-label="自定义上限（k tokens）"
+          onChange={(e) => {
+            setCustomK(e.target.value)
+            const v = resolveContextLimitChoice(LIMIT_CUSTOM, e.target.value)
+            if (v !== null && v !== undefined) onChange(v)
           }}
           disabled={disabled}
         />

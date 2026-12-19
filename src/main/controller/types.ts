@@ -15,6 +15,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
+import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
@@ -275,6 +276,8 @@ export interface ProjectContext {
   stress: StressService
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
+  /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */
+  taskDiscussionSync?: TaskDiscussionSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }

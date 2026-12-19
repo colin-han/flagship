@@ -3973,6 +3973,19 @@ describe('模型 Profile（TK-278）', () => {
     expect(JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8'))['modelProfiles']['性能组']['plan']).toEqual({ model: 'opus', modelProvider: 'claude-official' })
   })
 
+  it('槽位 contextLimit（TK-59）：保存时超过该槽位模型的窗口被拒绝；上限变化时绑定槽位的运行中会话标记重启并写事件', async () => {
+    await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '性能组' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    // worker-middle 的模型 glm-5.3-flash 窗口 200k：400k 拒绝
+    await expect(controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-5.3-flash', modelProvider: 'claude-official', contextLimit: 400_000 } } } })).rejects.toThrow(/worker-middle 的 context 上限超过模型窗口/)
+    // 150k 合法：模型与 provider 没变，只有上限变了 → 仍标记重启并写事件
+    await controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-5.3-flash', modelProvider: 'claude-official', contextLimit: 150_000 } } } })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('alpha-worker-1 引用的模型 Profile 内容已变更') && e.text.includes('context 上限 400k → 150k'))).toBe(true)
+    expect((await cfgOf())?.sessions.find((s) => s.role === 'worker-1')?.profileSlot).toBe('worker-middle')
+  })
+
   it('项目引用 + 会话绑定槽位：运行中会话标记重启并写事件；重启后用槽位模型；写死模型不受影响', async () => {
     await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
     await controller.openProject(1, 'alpha')

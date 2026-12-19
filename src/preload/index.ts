@@ -47,6 +47,7 @@ const api: FlagshipApi = {
   deleteProject: (slug, confirmName, opts) => ipcRenderer.invoke(IPC.deleteProject, slug, confirmName, opts),
   getSessions: () => ipcRenderer.invoke(IPC.getSessions),
   sessionAction: (role, action) => ipcRenderer.invoke(IPC.sessionAction, role, action),
+  quotaResume: (role) => ipcRenderer.invoke(IPC.quotaResume, role),
   ptySnapshot: (name) => ipcRenderer.invoke(IPC.ptySnapshot, name),
   ptyWrite: (name, data) => ipcRenderer.invoke(IPC.ptyWrite, name, data),
   setIntervention: (name) => ipcRenderer.invoke(IPC.setIntervention, name),
