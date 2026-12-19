@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance, openSettingsViaPush } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
@@ -115,4 +117,70 @@ test('项目设置引用 Profile；会话绑定槽位；切换 Profile 后运行
   await page.getByRole('menuitem', { name: '设置…' }).click()
   await expect(page.locator('[data-testid="detail-drawer"]')).toContainText('模型haiku')
   await page.screenshot({ path: screenshotPath('63-profile-switch-effect') })
+})
+
+test('会话配置的 context 上限：绑定槽位首项「跟随槽位」；选 600k 再选回跟随；写死模型首项「不限」（TK-61）', async () => {
+  const page = app.window
+  // 上一个用例可能留下打开的设置页：先关掉
+  if ((await page.locator('.settings-panel').count()) > 0) await page.getByRole('button', { name: '返回' }).click()
+  // worker-1 绑定了性能组的 worker-middle 槽位（性能组槽位没设过上限：跟随值是缺省 400k）
+  const openConfig = async (): Promise<void> => {
+    const row = page.locator('.session-row').filter({ has: page.locator('[data-role="worker-1"]') }).first()
+    await row.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '设置…' }).click()
+    await page.locator('[data-testid="detail-drawer"]').getByRole('tab', { name: '模型与运行' }).click()
+  }
+  await openConfig()
+  let drawer = page.locator('[data-testid="detail-drawer"]')
+  let limit = drawer.getByTestId('context-limit-select')
+  // 首项「跟随槽位」：会话没有自己的显式设置时停在它上面；括号里是槽位当前上限（缺省 400k）
+  const slotOption = limit.locator('option').first()
+  await expect(slotOption).toHaveAttribute('value', '__slot__')
+  await expect(slotOption).toContainText('跟随槽位（当前 400k）')
+  await expect(limit).toHaveValue('__slot__')
+  await page.screenshot({ path: screenshotPath('67-session-follow-slot') })
+  await page.keyboard.press('Escape')
+
+  // 选 600k 保存 → project.json 里写入会话自己的 contextLimit
+  await openConfig()
+  drawer = page.locator('[data-testid="detail-drawer"]')
+  limit = drawer.getByTestId('context-limit-select')
+  await limit.selectOption('600000')
+  await drawer.getByRole('button', { name: '保存配置' }).click()
+  await expect(drawer.getByTestId('save-state')).toContainText('已保存')
+  await page.keyboard.press('Escape')
+  const project = JSON.parse(readFileSync(join(app.env.dataDir, 'projects', 'kappa', 'project.json'), 'utf8')) as { sessions: { role: string; contextLimit?: number }[] }
+  expect(project.sessions.find((s) => s.role === 'worker-1')?.contextLimit).toBe(600000)
+  // 重开显示 600k
+  await openConfig()
+  drawer = page.locator('[data-testid="detail-drawer"]')
+  await expect(drawer.getByTestId('context-limit-select')).toHaveValue('600000')
+  await page.keyboard.press('Escape')
+
+  // 选回「跟随槽位」保存 → 会话自己的 contextLimit 被清掉，重新打开停在「跟随槽位」
+  await openConfig()
+  drawer = page.locator('[data-testid="detail-drawer"]')
+  limit = drawer.getByTestId('context-limit-select')
+  await expect(limit.locator('option').first()).toContainText('跟随槽位（当前 400k）')
+  await limit.selectOption('__slot__')
+  await drawer.getByRole('button', { name: '保存配置' }).click()
+  await expect(drawer.getByTestId('save-state')).toContainText('已保存')
+  await page.keyboard.press('Escape')
+  const project2 = JSON.parse(readFileSync(join(app.env.dataDir, 'projects', 'kappa', 'project.json'), 'utf8')) as { sessions: { role: string; contextLimit?: number }[] }
+  expect(project2.sessions.find((s) => s.role === 'worker-1')?.contextLimit).toBeUndefined()
+  await openConfig()
+  drawer = page.locator('[data-testid="detail-drawer"]')
+  await expect(drawer.getByTestId('context-limit-select')).toHaveValue('__slot__')
+
+  // 写死模型：首项是「不限」，没有「跟随槽位」项；切换时当前值跟着变，不悬空
+  await drawer.getByText('写死模型').click()
+  const fixedLimit = drawer.getByTestId('context-limit-select')
+  await expect(fixedLimit.locator('option').first()).toHaveAttribute('value', '__none__')
+  await expect(fixedLimit.locator('option').first()).toContainText('不限')
+  await expect(fixedLimit).toHaveValue('__none__')
+  await page.screenshot({ path: screenshotPath('67b-session-fixed-none') })
+  // 切回跟随槽位：首项恢复「跟随槽位」且当前值回到它（会话已无自己的设置）
+  await drawer.getByText('跟随 Profile 槽位').click()
+  await expect(drawer.getByTestId('context-limit-select')).toHaveValue('__slot__')
+  await page.keyboard.press('Escape')
 })

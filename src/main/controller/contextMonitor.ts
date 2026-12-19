@@ -89,12 +89,19 @@ export class ContextMonitorService {
           read: this.contextReader,
           windows,
           officialProfile: (s) => this.isOfficialProfile(ctx, s.role),
-          // 有效 context 上限（TK-59）：会话显式设置 > 槽位（缺省 400k，0 = 不限），已与模型窗口取小
+          // 有效 context 上限（TK-59）：会话显式设置 > 槽位（缺省 400k，0 = 不限），已与模型窗口取小；
+          // 槽位名与截断前的原始上限一并带出（TK-61，左栏来源文案用）
           configuredLimit: (s) => {
             const cfg = ctx.cfg.sessions.find((x) => x.role === s.role)
             if (!cfg) return undefined
             const eff = ctx.sessions.effectiveContextLimitOf(cfg)
-            return eff.source === 'none' || eff.limit === undefined ? undefined : { limit: eff.limit, source: eff.source === 'slot' ? 'slot' : 'session' }
+            if (eff.source === 'none' || eff.limit === undefined) return undefined
+            return {
+              limit: eff.limit,
+              source: eff.source === 'slot' ? 'slot' : 'session',
+              ...(eff.source === 'slot' && cfg.profileSlot !== undefined ? { slot: cfg.profileSlot } : {}),
+              ...(eff.beforeWindow !== undefined ? { raw: eff.beforeWindow } : {})
+            }
           },
           set: (name, info) => ctx.sessions.setContext(name, info)
         }).tick()
