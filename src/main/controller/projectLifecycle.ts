@@ -35,6 +35,7 @@ import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
 import { notifyMergeEvent } from '../project/mergeNotice'
+import { finishKindOfEvent } from '../project/taskDiscussionSync'
 import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 import { RestoreWatchdog } from './restoreWatchdog'
@@ -599,6 +600,8 @@ export class ProjectLifecycleService {
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
+      // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
         ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
@@ -634,6 +637,18 @@ export class ProjectLifecycleService {
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
     })
+  }
+
+  /** 任务合并 / 标记完成 → 关联讨论（本机看板 D-10 / TK-62）：写记录、叫醒 Architect。失败只记日志，不影响任务本身。 */
+  private async syncFinishedTask(ctx: ProjectContext, e: FlagshipEvent): Promise<void> {
+    const sync = ctx.taskDiscussionSync
+    const kind = finishKindOfEvent(e)
+    if (!sync || !kind || !e.ref) return
+    try {
+      await sync.onFinished(await ctx.board.getTask(e.ref), kind)
+    } catch (err) {
+      console.error(`[任务同步] ${e.ref}（${kind === 'merged' ? '已合并' : '已标记完成'}）同步到关联讨论失败：`, errMsg(err))
+    }
   }
 
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */

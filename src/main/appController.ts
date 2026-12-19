@@ -741,6 +741,12 @@ export class AppController {
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
+      // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
+      discussionGate: (taskId, action) => {
+        const sync = ctx.taskDiscussionSync
+        if (!sync) return Promise.resolve()
+        return ctx.board.getTask(taskId).then((t) => sync.assertAssigneeReplied(t, action))
+      },
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return
