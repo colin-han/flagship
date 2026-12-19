@@ -43,16 +43,18 @@ const LIMIT_SOURCE_TEXT: Record<NonNullable<SessionRuntime['contextLimitSource']
 }
 
 /** 会话的 context 展示；没有读到占用（或上限不合法）返回 undefined。 */
-export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextLimitSource' | 'contextModelWindow' | 'contextAt'>): ContextView | undefined {
+export function contextView(s: Pick<SessionRuntime, 'contextTokens' | 'contextLimit' | 'contextLimitSource' | 'contextModelWindow' | 'contextLimitSlot' | 'contextLimitBeforeWindow' | 'contextAt'>): ContextView | undefined {
   const { contextTokens: tokens, contextLimit: limit } = s
   if (tokens === undefined || limit === undefined || limit <= 0) return undefined
   const pct = contextPercent(tokens, limit)
-  // 会话 / 槽位配置了上限（TK-59）：显示「上限 X（来源）/ 模型窗口 Y」
+  // 会话 / 槽位配置了上限（TK-59）：写明来源（TK-61）——
+  // 「上限 400k（槽位 worker-high）」「上限 200k（槽位 worker-low 设 400k，模型窗口 200k）」「上限 400k（会话设置）」
   const configured = s.contextLimitSource === 'config' || s.contextLimitSource === 'slot'
-  const sourceLabel = s.contextLimitSource === 'slot' ? '槽位' : '配置'
   const over = configured && tokens > limit
   const source = configured
-    ? `\n上限 ${formatTokens(limit)}（${sourceLabel}）/ 模型窗口 ${s.contextModelWindow ? formatTokens(s.contextModelWindow) : '未知'}`
+    ? s.contextLimitBeforeWindow !== undefined && s.contextModelWindow !== undefined
+      ? `\n上限 ${formatTokens(limit)}（${s.contextLimitSource === 'slot' ? `槽位 ${s.contextLimitSlot ?? ''} 设` : '会话设置'} ${formatTokens(s.contextLimitBeforeWindow)}，模型窗口 ${formatTokens(s.contextModelWindow)}）`
+      : `\n上限 ${formatTokens(limit)}（${s.contextLimitSource === 'slot' ? `槽位 ${s.contextLimitSlot ?? ''}` : '会话设置'}）`
     : s.contextLimitSource
       ? `\n上限来源：${LIMIT_SOURCE_TEXT[s.contextLimitSource]}`
       : ''
