@@ -121,6 +121,8 @@ export async function branchCheckedOutAt(repoPath: string, branch: string): Prom
  * 没建完的 worktree（本机看板 TK-66）：上一次 `git worktree add` 中途失败（并发的两个 add 互相覆盖 `.git` 指针文件后
  * 抢同一个 index.lock，可能两边都失败）会留下「目录在、但没登记」的残留，之后每次都报「已存在，但不是 worktree」。
  * 这种残留自动清掉重建；目录里只要有目标分支之外的文件就不动，照旧报错。
+ * 反向残留（TK-72）：并发 add 的输家可能留下「已登记、目录缺失」的登记（git 之后每次 add 都报
+ * missing but already registered），重试中确认同一状态持续后在自动清掉那条登记、重建目录。
  */
 export async function ensureWorktree(
   repoPath: string,
@@ -169,7 +171,11 @@ export async function ensureWorktree(
   // 并发的 worktree add 有两类瞬时冲突（TK-65）：git 的 index.lock（谁先写入谁持锁）与
   // 「路径已存在 / 分支已被其他 worktree 占用」（对方正把本目录建成 worktree）。短暂等待后重试 + 重验：
   // 对方建完且满足要求就按复用成功；分支被检出在**别的**目录是与并发无关的永久冲突，立即失败。
+  // 「已登记但目录缺失」的残留（TK-72）：并发 add 里输家的登记可能留下来（目录被回滚），git 之后的
+  // 每次 add 都以 missing but already registered 拒绝。同一状态连续两次重试还在（排除对方刚登记、
+  // 还没建出目录的窗口）才清掉那条登记再重建，避免误删对方正在进行中的登记。
   let last: unknown
+  let staleRegisteredSeen = 0
   for (let attempt = 0; attempt <= WORKTREE_ADD_RETRIES; attempt++) {
     try {
       await git(repoPath, args)
@@ -179,10 +185,55 @@ export async function ensureWorktree(
       if (await worktreeSatisfies(repoPath, dir, branch, requireBranch)) return 'reused'
       const at = await branchCheckedOutAt(repoPath, branch).catch(() => undefined)
       if (at !== undefined && !(await sameDir(at, dir))) break // 永久冲突
+      if (await registeredMissingWorktree(repoPath, dir)) {
+        staleRegisteredSeen++
+        if (staleRegisteredSeen >= 2) {
+          staleRegisteredSeen = 0
+          const admin = await registeredMissingAdminDir(repoPath, dir)
+          if (admin !== undefined) await fs.rm(admin, { recursive: true, force: true }).catch(() => undefined)
+        }
+      } else {
+        staleRegisteredSeen = 0
+      }
       if (attempt < WORKTREE_ADD_RETRIES) await new Promise<void>((r) => setTimeout(r, WORKTREE_ADD_RETRY_MS))
     }
   }
   throw new GitSetupError(`创建 worktree ${dir}（分支 ${branch}）失败：${errText(last)}`)
+}
+
+/**
+ * dir 是否处于「已登记但工作目录缺失」的残留（TK-72）：`git worktree list` 里有指向 dir 的登记、
+ * 而 dir 不存在（git 标记为 prunable，之后的 add 一律被 missing but already registered 拒绝）。
+ */
+async function registeredMissingWorktree(repoPath: string, dir: string): Promise<boolean> {
+  if (await fs.stat(dir).then(() => true, () => false)) return false
+  return (await registeredMissingAdminDir(repoPath, dir)) !== undefined
+}
+
+/**
+ * 「已登记但目录缺失」残留的登记目录（`.git/worktrees/<名字>`，TK-72）：登记的 gitdir 文件指向
+ * `<dir>/.git`、而 dir 不存在。指向别的路径、登记不完整（没有 gitdir 文件）都不是，返回 undefined。
+ * dir 不存在时两边都按「父目录的真实路径 + 目录名」比对，吸收 macOS /tmp → /private/tmp 的别名。
+ */
+async function registeredMissingAdminDir(repoPath: string, dir: string): Promise<string | undefined> {
+  try {
+    if (await fs.stat(dir).then(() => true, () => false)) return undefined
+    const worktreesDir = path.resolve(await realpathOr(repoPath), (await git(repoPath, ['rev-parse', '--git-common-dir'])).trim(), 'worktrees')
+    const expected = path.join(await realpathOr(path.dirname(dir)), path.basename(dir))
+    for (const name of await fs.readdir(worktreesDir).catch(() => [])) {
+      const adminDir = path.join(worktreesDir, name)
+      const gitdirFile = path.join(adminDir, 'gitdir')
+      if (!(await fs.stat(gitdirFile).then((s) => s.isFile(), () => false))) continue
+      const registered = (await fs.readFile(gitdirFile, 'utf8')).trim()
+      if (!registered.endsWith('/.git')) continue
+      const registeredDir = registered.slice(0, -'/'.length - '.git'.length)
+      const registeredReal = path.join(await realpathOr(path.dirname(registeredDir)), path.basename(registeredDir))
+      if (registeredReal === expected) return adminDir
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 /** dir 现在是否已是仓库 repoPath 的 worktree 且满足 branch / requireBranch 要求（ensureWorktree 竞态重验用）。 */

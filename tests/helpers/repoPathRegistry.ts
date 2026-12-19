@@ -49,7 +49,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/IconPicker.tsx': { count: 12, category: 'integration', reason: '仓库目录只是表单字段：连同 slug 交给主进程（previewIconFile / listIconCandidates / pickIconFile），已有项目由主进程去集成目录里找' },
 
   // ---------- 只走 git 对象 / 仓库级管理 ----------
-  'src/main/git/gitService.ts': { count: 39, category: 'git-objects', reason: 'assertRepoAndBranch / baseBranchOptions / createBranch / ensureWorktree（含 TK-65 竞态重验与并发重试；含本机看板 TK-66 清理没建完的 worktree：rev-parse --git-common-dir 定位登记目录、ls-tree 取分支文件名，再核对的是目标 worktree 目录里的文件）/ resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写仓库目录的工作区文件' },
+  'src/main/git/gitService.ts': { count: 46, category: 'git-objects', reason: 'assertRepoAndBranch / baseBranchOptions / createBranch / ensureWorktree（含 TK-65 竞态重验与并发重试；含本机看板 TK-66 清理没建完的 worktree、TK-72 清理已登记但目录缺失的残留：rev-parse --git-common-dir 定位登记目录、worktree list / ls-tree 等仓库级操作）/ resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写仓库目录的工作区文件' },
   'src/main/monitor/ensureCwd.ts': { count: 1, category: 'git-objects', reason: 'Monitor 脚本的工作目录被删后重建 worktree（TK-525）：仓库目录只作 ensureWorktree 的仓库参数；目录本身由 resolveSessionCwd 给出（集成类会话 = 集成目录）' },
   'src/main/git/gitStatus.ts': { count: 3, category: 'git-objects', reason: 'branchVsRemote / diffOf：rev-parse、rev-list、log；另读公共 git 目录下 FETCH_HEAD 的修改时间' },
   'src/main/git/taskChanges.ts': { count: 6, category: 'git-objects', reason: '任务改动摘要：diff --numstat、rev-list、rev-parse' },
