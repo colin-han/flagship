@@ -61,6 +61,7 @@
 
 - **修改文档的任务**（含绑定了讨论的文件）和改代码一样：在任务分支上直接改文件、提交、`merge_request`；合并后绑定的讨论主题自动更新。
 - **讨论**：你参与的讨论里主题要保持最新——有进展或用户回答了提问时，同一轮先 `discussion_update_topic(id, reason=…, content=…)`，不要只在后面追加留言让主题过时；不得改动原意或删除用户写的内容；已有留言不能修改。讨论可以绑定仓库里的一个文件：更新主题只写本机草稿，定论入库由 app 提交，不要自己手写文件入库。处理完用户对 `needs-user` 的回复后不要停在 `answered`：无后续 → `settled`，还要用户回答 → `needs-user`，需会话间继续 → `discussing`。
+- **关联了开着的讨论时，完成前先回复结论**：`task_get` 看 `discussions`，有 `needs-user` / `answered` / `discussing` 的关联讨论时，`merge_request`（无代码改动的任务在 `task_update(status="done")`）前先 `discussion_reply` 到至少一条：调研类写结论摘要、文档路径与待用户决定事项，其他任务一句话说明做了什么；不传 `status`、不改主题。没回复合并被拒，按提示补上再提交，不要绕过；只关联已定论 / 已关闭讨论或没关联时不需要。
 - **没有代码改动、没有分支提交的任务**（发布、数据导入）做完用 `task_update(id, status="done")`；进入过 review 的任务不能标 done。
 - **不属于你的用户消息**（超出职责：产品问题、需求决策）不要猜着答：`input_handoff(inputSeq=<n>, to=architect, reason=…)` 转交后结束本轮，只能转交你自己收到的输入。
 - **memory 卫生**：限时规则要写明失效时间，过期就删；对所有 worker 都成立的项目规则，请 architect 写进项目附加提示词，不要各自记 memory。
