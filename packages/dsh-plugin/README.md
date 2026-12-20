@@ -7,7 +7,9 @@ Flagship 讨论组件的 [DeepSeek Harness（DSH）](https://www.npmjs.com/packa
 - **接管 `ask_user_question`**：提问变成讨论里的一条提问评论，用户在讨论 tab 里作答，答案送回会话。
 - **右侧栏 tab「讨论」**：列表、详情、填写提问表单、回复、定论 / 关闭。
 
-已验证版本（Web profile）：`@deepseek-ai/dsh@0.2.3-alpha.4` 与 `0.3.0-rc.1`。DSH 还在预览阶段，换版本前先按 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 重新验证。DSH Desktop 没有单独实测，按同版本的 Web profile 验证。
+已验证版本（Web profile）：`@deepseek-ai/dsh@0.2.3-alpha.4` 与 `0.3.0-rc.1`。DSH 还在预览阶段，换版本前先按 [dsh-spike.md](../../docs/requirements/dsh-spike.md) 重新验证。
+
+DSH Desktop `0.2.3-alpha.4` 已由用户实测：能从 Plugins 页安装本插件，「讨论」tab 可用（经 IPC 桥的 fetch 能读到数据）。写操作与 SSE 推送等在 Desktop 上的逐项验证见下文「限制」。
 
 ## 安装
 
@@ -139,7 +141,7 @@ Web profile 默认装的是阻塞版 `ask_user_question`。它没有超时，也
 
 ## 限制
 
-- **DSH Desktop 未实测**：只验证了 Web profile。Desktop 是外面套一层 Electron，浏览器端插件走同一套 client-modules。按 DSH webserver 的文档，Electron 从 `file://` 加载界面，fetch 经 IPC 桥带上凭据转发给 Host，所以这条路由按理也能用。但 tab 用的是相对路径 fetch 和 `EventSource`，经桥转发后是否可用没有实测。
+- **DSH Desktop 仅部分实测**：在 `0.2.3-alpha.4` 上已验证安装与「讨论」tab 可用（即经 IPC 桥的 fetch 能读到数据）。以下还没有在 Desktop 上逐项验证：写操作（作答、回复、定论）、SSE 推送、`ask_user_question` 接管。
 - **只支持 md 主题**：不支持 html 主题、附图、绑定仓库文件（因此没有「文档」类，只有「确认」与「讨论」）。这些是 Flagship 专属的参数。
 - tab 把主题和留言**按纯文本显示**，不渲染 markdown。
 - **还没有任务和阶段的工具**（M2 / M3）；提问续在哪个讨论按上面的规则选，不看任务关联。
