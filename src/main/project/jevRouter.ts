@@ -104,7 +104,7 @@ export function buildQuestions(roster: readonly RosterEntry[]): JevQuestions {
     is_board_question: {
       type: 'noul',
       instructions:
-        'The user_message asks about, or asks to change, something that exists only on the task board (task status, owner, progress notes, priority, title, discussion status) and can be answered from board records alone, without investigating product behavior or code.'
+        'The user_message asks about, or asks to change, something that exists only on the task board (task status, owner, progress notes, priority, title, discussion status) and can be answered from board records alone, without investigating product behavior or code. Git push/merge/release, services, configuration and .gitignore are not board questions.'
     }
   }
 }

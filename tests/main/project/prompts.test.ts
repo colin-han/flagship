@@ -1198,11 +1198,22 @@ describe('triage 提示词（D-84 / TK-427）', () => {
   it('路由判定表：任务看板对象 → task-manager（含小改动与重启），其余与拿不准 → architect；不改投', () => {
     expect(raw).toContain('用户问的 / 要改的对象在任务看板上吗')
     expect(raw).toContain('task-manager（没有时给 architect）')
-    expect(raw).toContain('指令明确的小改动')
+    expect(raw).toContain('白名单')
+    expect(raw).toContain('排除项，一律 architect')
+    expect(raw).toContain('git 推送、合并、发布')
+    expect(raw).toContain('改 `.gitignore`')
     expect(raw).toContain('重启会话')
     expect(raw).toContain('拿不准')
     expect(raw).toContain('持续监视（Monitor）')
     expect(raw).toContain('不改投')
+  })
+
+  it('铁律补充（D-113）：[to:] 不抄送、元指令转 architect、重发照转、route_note 不给自己记', () => {
+    expect(raw).toContain('原话里有「建任务」之类也不抄送 task-manager')
+    expect(raw).toContain('关于 Flagship 自身、关于 triage 规则的指令同样要转发')
+    expect(raw).toContain('你不执行，也不自己 `memory_append`')
+    expect(raw).toContain('重发照常转发')
+    expect(raw).toContain('不给自己记')
   })
 
   it('用户直接问 triage 本人：message_to_user 回答并 route_note；转交反馈写 memory_append', () => {
