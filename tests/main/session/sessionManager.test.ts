@@ -304,6 +304,47 @@ describe('SessionManager', () => {
     })
   })
 
+  describe('有效 context 上限（TK-59）：启动注入会话设置 > 槽位（缺省 400k，0 不限）→ 与模型窗口取小', () => {
+    const spec = (contextLimit?: number) => ({ model: 'sonnet', modelProvider: 'claude-official', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    const profiles = { P: { plan: spec(), triage: spec(), reviewer: spec(), 'worker-high': spec(), 'worker-middle': spec(), 'worker-low': spec() } }
+    const sess = (extra: Partial<ProjectConfig['sessions'][number]> = {}): ProjectConfig => ({
+      ...project,
+      modelProfile: 'P',
+      sessions: [{ role: 'triage', model: 'x', cwd: 'repo' as const, modelProvider: 'x', profileSlot: 'triage' as const, ...extra }]
+    })
+
+    it('槽位省略 contextLimit：注入缺省 400000；槽位写 600000：注入 600000', async () => {
+      await make({ modelProfiles: () => profiles, project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBe(400_000)
+      starts = []
+      const withLimit = { ...profiles, P: { ...profiles.P, triage: spec(600_000) } }
+      await make({ modelProfiles: () => withLimit, project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBe(600_000)
+    })
+
+    it('槽位写 0（不限）不注入；会话自己设了 contextLimit 以会话的为准', async () => {
+      await make({ modelProfiles: () => ({ ...profiles, P: { ...profiles.P, triage: spec(0) } }), project: sess() }).start('triage')
+      expect(starts[0].contextLimit).toBeUndefined()
+      starts = []
+      await make({ modelProfiles: () => ({ ...profiles, P: { ...profiles.P, triage: spec(600_000) } }), project: sess({ contextLimit: 200_000 }) }).start('triage')
+      expect(starts[0].contextLimit).toBe(200_000)
+    })
+
+    it('写死模型且没设上限的会话不注入（同现状）；设了注入会话的', async () => {
+      await make().start('triage') // 无 Profile 解析、无 contextLimit 配置
+      expect(starts[0].contextLimit).toBeUndefined()
+      starts = []
+      await make({ project: sess({ profileSlot: undefined, model: 'opus', modelProvider: 'claude-official', contextLimit: 300_000 }) }).start('triage')
+      expect(starts[0].contextLimit).toBe(300_000)
+    })
+
+    it('被模型窗口截断：小窗口模型上注入截到窗口的值', async () => {
+      const windows = { ...profiles, P: { ...profiles.P, triage: { model: 'glm-5.3', modelProvider: 'claude-official' } } }
+      await make({ modelProfiles: () => windows, project: sess() }).start('triage') // glm-5.3 非官方模型：默认窗口 200k，槽位 400k 被截断
+      expect(starts[0].contextLimit).toBe(200_000)
+    })
+  })
+
   describe('TK-352：智能 Profile 未确认网络时的占位模型不能当作“配置”', () => {
     const spec = (model: string) => ({ model, modelProvider: 'claude-official' })
     const profiles = { 'Claude Official': { plan: spec('opus'), triage: spec('haiku'), reviewer: spec('sonnet'), 'worker-high': spec('opus'), 'worker-middle': spec('sonnet'), 'worker-low': spec('haiku') } }
@@ -952,6 +993,59 @@ describe('SessionManager', () => {
         await m.restart('worker-1')
         expect(worker()?.resumeSessionId).toBe('old-worker')
       })
+    })
+  })
+
+  describe('reviewer 迁到独立 worktree 后以新会话启动（TK-46 / TK-514）', () => {
+    const reviewerSpec = (): StartSpec | undefined => starts.filter((x) => x.name === 'flagship-reviewer').at(-1)
+    /** reviewer 带着旧流程的对话历史并已休眠（迁移前的状态） */
+    const seedDormantReviewer = async (): Promise<void> => {
+      await seedRecords('flagship-reviewer')
+      const recs = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string; restState?: string }>
+      recs['flagship-reviewer'].sessionId = 'old-reviewer-sess'
+      recs['flagship-reviewer'].restState = 'dormant'
+      await writeFile(sessionsFile(), JSON.stringify(recs))
+    }
+
+    it('迁移（relocate）后被合并请求唤醒：以新会话启动（不带 --resume），工作目录是自己的 worktree', async () => {
+      await seedDormantReviewer()
+      const m = make()
+      await m.reconcile() // 打开项目：休眠的 reviewer 保持原状
+      expect(m.list().find((s) => s.role === 'reviewer')?.status).toBe('dormant')
+      await m.relocate('reviewer', 'worktree') // projectLifecycle 在 migrateReviewerWorktree 成功后调用
+      await m.wake('reviewer')
+      const spec = reviewerSpec()
+      expect(spec).toBeDefined()
+      expect(spec?.resumeSessionId).toBeUndefined()
+      expect(spec?.cwd).toBe('/wt/reviewer')
+      m.stopPolling()
+    })
+
+    it('变体：relocate 之后、唤醒之前 app 重启（新建 SessionManager），结论相同', async () => {
+      await seedDormantReviewer()
+      const m1 = make()
+      await m1.reconcile()
+      await m1.relocate('reviewer', 'worktree')
+      const m2 = make() // app 重启：新实例从 sessions.json 读回标记
+      await m2.reconcile()
+      await m2.wake('reviewer')
+      expect(reviewerSpec()?.resumeSessionId).toBeUndefined()
+      expect(reviewerSpec()?.cwd).toBe('/wt/reviewer')
+      m2.stopPolling()
+    })
+
+    it('reviewer 的任何启动都是新会话（提示词变更 / 手动重启同样不恢复历史）；worker 仍按现有规则', async () => {
+      await seedRecords('flagship-reviewer', 'flagship-worker-1')
+      const recs = JSON.parse(await readFile(sessionsFile(), 'utf8')) as Record<string, { sessionId?: string }>
+      recs['flagship-reviewer'].sessionId = 'old-reviewer-sess'
+      recs['flagship-worker-1'].sessionId = 'old-worker-sess'
+      await writeFile(sessionsFile(), JSON.stringify(recs))
+      const m = make()
+      await m.start('reviewer')
+      await m.start('worker-1')
+      expect(reviewerSpec()?.resumeSessionId).toBeUndefined()
+      expect(starts.find((x) => x.name === 'flagship-worker-1')?.resumeSessionId).toBe('old-worker-sess')
+      m.stopPolling()
     })
   })
 

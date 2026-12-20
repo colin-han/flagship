@@ -5,6 +5,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyFixes, checkSetupRepo, checkSetupTrust, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
+import type { PreflightFixId } from '../../../src/shared/projectPreflight'
 import { GitSetupError, assertRepoAndBranch } from '../../../src/main/git/gitService'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 
@@ -15,6 +16,7 @@ let tmp: string
 let repo: string
 const deps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true, providers: [{ name: 'claude-official', ok: true }] }) }
 const input = () => ({ repoPath: repo, mainBranch: 'develop', worktreeRoot: path.join(repo, '.wt') })
+const exists = async (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false)
 
 beforeEach(async () => {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'flagship-preflight-')))
@@ -75,32 +77,41 @@ describe('预检与补全（真实 git）', () => {
   )
 
   it(
-    '没有 develop、没有 CLAUDE.md、.gitignore 不完整：列出三项，补全后全部通过，补全的文件自动提交',
+    '没有 develop（仓库目录检出 main）、没有 CLAUDE.md、.gitignore 不完整：列出三项；补全时先建 develop，补全提交落在 develop 上、main 不变（本机看板 TK-50）',
     async () => {
       await fs.writeFile(path.join(repo, '.gitignore'), 'node_modules')
       await git(repo, 'add', '.gitignore')
       await git(repo, 'commit', '-m', 'init')
       const head = await git(repo, 'rev-parse', 'HEAD')
-      const before = await runPreflight(input(), deps)
+      // worktree 根目录放在仓库外面
+      const req = { ...input(), worktreeRoot: path.join(tmp, 'wts') }
+      const before = await runPreflight(req, deps)
       expect(before.filter((i) => i.fix).map((i) => i.fix?.id).sort()).toEqual(['claudeMd', 'createMainBranch', 'gitignore'])
       expect(before.find((i) => i.id === 'mainBranch')?.level).toBe('error')
 
-      const done = await applyFixes(input(), ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)
+      const done = await applyFixes(req, ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)
       expect(done).toHaveLength(3)
-      const after = await runPreflight(input(), deps)
-      // 补全的文件已自动提交，工作区干净：预检全部通过
+      const after = await runPreflight(req, deps)
+      // 补全的文件已自动提交在 develop 上，集成目录干净：预检全部通过
       expect(after.filter((i) => i.level !== 'ok')).toEqual([])
-      expect(await fs.readFile(path.join(repo, '.gitignore'), 'utf8')).toBe('node_modules\n.env.local\n.wt/\n')
-      expect(await fs.readFile(path.join(repo, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
-      // 自动提交一次（同时含两个文件），develop 从提交后的 HEAD 切出，也包含这次提交
-      expect(await git(repo, 'rev-list', '--count', `${head}..HEAD`)).toBe('1')
-      expect((await git(repo, 'show', '--name-only', '--format=%s', 'HEAD')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
-      expect(await git(repo, 'rev-parse', 'develop')).toBe(await git(repo, 'rev-parse', 'HEAD'))
-      expect(done.join('；')).toMatch(/已提交 [0-9a-f]{7,}/)
+      const wt = path.join(tmp, 'wts', 'integration')
+      expect(await fs.readFile(path.join(wt, '.gitignore'), 'utf8')).toBe('node_modules\n.env.local\n')
+      expect(await fs.readFile(path.join(wt, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
+      // 自动提交一次（同时含两个文件），落在 develop 上：develop = main + 这次提交
+      expect(await git(repo, 'rev-list', '--count', `${head}..develop`)).toBe('1')
+      expect((await git(repo, 'show', '--name-only', '--format=%s', 'develop')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
+      expect(done.join('；')).toMatch(/已提交 [0-9a-f]{7,}，在主工作分支 develop 上/)
+      // 仓库目录还在 main 上，历史与工作区都没变（补全的文件只出现在集成目录）
+      expect(await git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await git(repo, 'status', '--porcelain')).toBe('')
+      expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
+      expect(await git(wt, 'symbolic-ref', '--short', 'HEAD')).toBe('develop')
+      expect(await git(wt, 'status', '--porcelain')).toBe('')
       // 幂等：再次补全不改动、不产生多余提交
-      const total = await git(repo, 'rev-list', '--count', 'HEAD')
-      expect(await applyFixes(input(), ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)).toEqual([])
-      expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe(total)
+      expect(await applyFixes(req, ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)).toEqual([])
+      expect(await git(repo, 'rev-list', '--count', `${head}..develop`)).toBe('1')
+      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
     },
     REAL_PROCESS_TIMEOUT_MS
   )
@@ -235,15 +246,23 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      '空仓库（没有提交）：预检给 initialCommit 修复，补一个空提交后不再报错',
+      '空仓库（没有提交）：预检给 initialCommit 修复，补一个空提交后不再报错；初始提交在仓库目录所在的分支上，补全提交在主工作分支上',
       async () => {
         identity()
-        const items = await runPreflight(input(), deps)
+        const req = { ...input(), worktreeRoot: path.join(tmp, 'wts') }
+        const items = await runPreflight(req, deps)
         expect(items.find((i) => i.id === 'commits')).toMatchObject({ level: 'error', fix: { id: 'initialCommit' } })
-        await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)
-        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2') // 空的初始提交 + 补全提交
-        expect(await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)).toEqual([])
-        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2')
+        await applyFixes(req, ['initialCommit'], { name: 'X' }, deps)
+        // 还没有任何提交时建不出别的分支：空的初始提交只能落在仓库目录当前所在的分支 main 上；之后的补全落在 develop（本机看板 TK-50）
+        expect(await git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1') // 只有空的初始提交
+        expect(await git(repo, 'ls-tree', '--name-only', 'HEAD')).toBe('')
+        expect(await git(repo, 'status', '--porcelain')).toBe('')
+        expect(await git(repo, 'rev-list', '--count', 'develop')).toBe('2') // 空的初始提交 + 补全提交
+        expect((await runPreflight(req, deps)).filter((i) => i.level === 'error')).toEqual([])
+        expect(await applyFixes(req, ['initialCommit'], { name: 'X' }, deps)).toEqual([])
+        expect(await git(repo, 'rev-list', '--count', 'develop')).toBe('2')
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
       },
       REAL_PROCESS_TIMEOUT_MS
     )
@@ -295,9 +314,10 @@ describe('预检与补全（真实 git）', () => {
       async () => {
         identity()
         await applyFixes(input(), ['initialCommit'], { name: 'X' }, deps)
-        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('2')
-        expect(await git(repo, 'ls-tree', '--name-only', 'HEAD')).toBe('.gitignore\nCLAUDE.md')
-        expect(await git(repo, 'rev-parse', 'develop')).toBe(await git(repo, 'rev-parse', 'HEAD'))
+        // 初始提交在仓库目录所在的分支上，补全提交在主工作分支 develop 上（本机看板 TK-50）
+        expect(await git(repo, 'rev-list', '--count', 'HEAD')).toBe('1')
+        expect(await git(repo, 'rev-list', '--count', 'develop')).toBe('2')
+        expect(await git(repo, 'ls-tree', '--name-only', 'develop')).toBe('.gitignore\nCLAUDE.md')
       },
       REAL_PROCESS_TIMEOUT_MS
     )
@@ -311,6 +331,8 @@ describe('预检与补全（真实 git）', () => {
         await git(repo, 'add', '.')
         await git(repo, 'commit', '-m', 'init')
         await git(repo, 'branch', 'develop')
+        // 仓库目录检出主工作分支（两个目录相同的布局）：补全就在仓库目录里，行为不变（本机看板 TK-50）
+        await git(repo, 'checkout', '-q', 'develop')
         await fs.writeFile(path.join(repo, 'a.txt'), 'changed') // 未暂存的修改
         await fs.writeFile(path.join(repo, 'staged.txt'), 's')
         await git(repo, 'add', 'staged.txt') // 已暂存的新文件
@@ -332,6 +354,8 @@ describe('预检与补全（真实 git）', () => {
         await git(repo, 'add', '.')
         await git(repo, 'commit', '-m', 'init')
         await git(repo, 'branch', 'develop')
+        // 仓库目录检出主工作分支（两个目录相同的布局）：补全就在仓库目录里，行为不变（本机看板 TK-50）
+        await git(repo, 'checkout', '-q', 'develop')
         const head = await git(repo, 'rev-parse', 'HEAD')
         const done = await applyFixes(input(), ['claudeMd'], { name: 'X' }, deps)
         expect(done).toHaveLength(1)
@@ -351,6 +375,8 @@ describe('预检与补全（真实 git）', () => {
         await git(repo, 'add', '.')
         await git(repo, 'commit', '-m', 'init')
         await git(repo, 'branch', 'develop')
+        // 仓库目录检出主工作分支（两个目录相同的布局）：补全就在仓库目录里，行为不变（本机看板 TK-50）
+        await git(repo, 'checkout', '-q', 'develop')
         await fs.writeFile(path.join(repo, '.gitignore'), 'secret.txt\n') // 用户自己的未跟踪 .gitignore
         const head = await git(repo, 'rev-parse', 'HEAD')
         const done = await applyFixes(input(), ['gitignore'], { name: 'X' }, deps)
@@ -368,6 +394,8 @@ describe('预检与补全（真实 git）', () => {
         await git(repo, 'add', '.')
         await git(repo, 'commit', '-m', 'init') // 仓库本地身份在 beforeEach 里配置，这里先提交完再去掉
         await git(repo, 'branch', 'develop')
+        // 仓库目录检出主工作分支（两个目录相同的布局）：补全就在仓库目录里，行为不变（本机看板 TK-50）
+        await git(repo, 'checkout', '-q', 'develop')
         await git(repo, 'config', '--unset', 'user.name')
         await git(repo, 'config', '--unset', 'user.email')
         const gitconfig = path.join(tmp, 'gitconfig')
@@ -398,6 +426,135 @@ describe('预检与补全（真实 git）', () => {
         identity()
         await applyFixes(inputOf(dir), ['initRepo'], { name: 'X' }, deps)
         expect(await git(dir, 'rev-list', '--count', 'HEAD')).toBe('2') // 初始空提交 + 补全提交
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+  })
+
+  describe('补全落在主工作分支上（本机看板 TK-50）', () => {
+    /** 仓库目录检出 main，主工作分支是 feature/x（已存在或待建），worktree 根目录在仓库外面。 */
+    const split = async (feature: 'exists' | 'missing' = 'exists'): Promise<{ req: ReturnType<typeof input> & { mainBranch: string }; head: string; integration: string }> => {
+      await git(repo, 'commit', '--allow-empty', '-m', 'init')
+      if (feature === 'exists') await git(repo, 'branch', 'feature/x')
+      return { req: { ...input(), mainBranch: 'feature/x', worktreeRoot: path.join(tmp, 'wts') }, head: await git(repo, 'rev-parse', 'HEAD'), integration: path.join(tmp, 'wts', 'integration') }
+    }
+    /** 仓库目录（main）没有被碰：还在 main 上、HEAD 没动、工作区干净、没有多出文件。 */
+    const mainUntouched = async (head: string): Promise<void> => {
+      expect(await git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+      expect(await git(repo, 'status', '--porcelain')).toBe('')
+      expect(await fs.readdir(repo)).toEqual(['.git'])
+    }
+    const files: PreflightFixId[] = ['gitignore', 'claudeMd']
+
+    it(
+      '仓库目录检出 main、主工作分支 feature/x 已存在：补全的提交在 feature/x 上，集成目录干净；main 的工作区与历史不变',
+      async () => {
+        const { req, head, integration } = await split()
+        expect((await runPreflight(req, deps)).filter((i) => i.fix).map((i) => i.fix?.id)).toEqual(files)
+        expect(await exists(integration)).toBe(false) // 集成目录还没创建
+        const done = await applyFixes(req, files, { name: 'Demo' }, deps)
+        expect(done.join('；')).toMatch(/已更新 \.gitignore.*已提交 [0-9a-f]{7,}，在主工作分支 feature\/x 上.*已生成 CLAUDE\.md.*在主工作分支 feature\/x 上/)
+        // 集成目录由 app 从 feature/x 建出：检出主工作分支，补全的两个文件已提交，工作区干净
+        expect(await git(integration, 'symbolic-ref', '--short', 'HEAD')).toBe('feature/x')
+        expect((await git(integration, 'show', '--name-only', '--format=%s', 'HEAD')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
+        expect(await git(integration, 'status', '--porcelain')).toBe('')
+        expect(await fs.readFile(path.join(integration, '.gitignore'), 'utf8')).toBe('.env.local\n')
+        expect(await fs.readFile(path.join(integration, 'CLAUDE.md'), 'utf8')).toContain('# Demo 仓库约定')
+        await mainUntouched(head)
+        expect(await git(repo, 'rev-list', '--count', 'main..feature/x')).toBe('1')
+        // 预检以主工作分支的检出为准：补全后全部通过；重复执行不改动
+        expect((await runPreflight(req, deps)).filter((i) => i.level !== 'ok')).toEqual([])
+        expect(await applyFixes(req, files, { name: 'Demo' }, deps)).toEqual([])
+        expect(await git(repo, 'rev-list', '--count', 'main..feature/x')).toBe('1')
+        await mainUntouched(head)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '只建分支、不补文件时照旧：主工作分支与发布分支都从基线创建，不建集成目录',
+      async () => {
+        const { req, head, integration } = await split('missing')
+        const done = await applyFixes({ ...req, releaseBranch: 'rel' }, ['createMainBranch', 'createReleaseBranch'], { name: 'Demo' }, deps)
+        expect(done).toEqual(['已从 main 创建分支 feature/x', '已从 main 创建分支 rel'])
+        expect(await git(repo, 'rev-parse', 'rel')).toBe(head)
+        expect(await exists(integration)).toBe(false)
+        await mainUntouched(head)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '补全提交落在主工作分支上时，发布分支从主工作分支切出、也包含这次提交',
+      async () => {
+        const { req, head, integration } = await split('missing')
+        await applyFixes({ ...req, releaseBranch: 'rel' }, ['createMainBranch', 'createReleaseBranch', ...files], { name: 'Demo' }, deps)
+        expect(await git(repo, 'rev-parse', 'rel')).toBe(await git(repo, 'rev-parse', 'feature/x'))
+        expect(await git(repo, 'rev-list', '--count', 'main..rel')).toBe('1')
+        expect(await git(integration, 'symbolic-ref', '--short', 'HEAD')).toBe('feature/x')
+        await mainUntouched(head)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '主工作分支已经检出在别的 worktree：预检看那里的文件，补全也在那里提交，不再另建集成目录',
+      async () => {
+        const { req, head, integration } = await split()
+        const elsewhere = path.join(tmp, 'elsewhere', 'feature-x')
+        await git(repo, 'worktree', 'add', '-q', elsewhere, 'feature/x')
+        await fs.writeFile(path.join(elsewhere, 'CLAUDE.md'), 'mine')
+        await git(elsewhere, 'add', 'CLAUDE.md')
+        await git(elsewhere, 'commit', '-m', 'docs')
+        // 仓库目录（main）里没有 CLAUDE.md，但主工作分支上有：预检以主工作分支为准
+        expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
+        const items = await runPreflight(req, deps)
+        expect(items.find((i) => i.id === 'claudeMd')?.level).toBe('ok')
+        expect(items.find((i) => i.id === 'gitignore')?.fix?.id).toBe('gitignore')
+        const done = await applyFixes(req, files, { name: 'Demo' }, deps)
+        expect(done).toEqual([`已更新 .gitignore：.env.local（已提交 ${await git(elsewhere, 'rev-parse', '--short', 'HEAD')}，在主工作分支 feature/x 上）`])
+        expect(await fs.readFile(path.join(elsewhere, '.gitignore'), 'utf8')).toBe('.env.local\n')
+        expect(await fs.readFile(path.join(elsewhere, 'CLAUDE.md'), 'utf8')).toBe('mine')
+        expect(await git(elsewhere, 'status', '--porcelain')).toBe('')
+        expect(await exists(integration)).toBe(false)
+        await mainUntouched(head)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '集成目录建不出来：补全失败并说明原因，不退回仓库目录；仓库目录没有被改动，移开占位目录后再补全成功',
+      async () => {
+        const { req, head, integration } = await split()
+        // 集成目录的位置已经被一个普通目录占着（不是本仓库的 worktree）
+        await fs.mkdir(integration, { recursive: true })
+        await fs.writeFile(path.join(integration, 'note.txt'), 'x')
+        await expect(applyFixes(req, files, { name: 'Demo' }, deps)).rejects.toThrow(/无法准备集成目录（主工作分支 feature\/x 的 worktree）.*仓库目录 .* 没有改动：.*不是仓库 .* 的 worktree/)
+        expect(await fs.readFile(path.join(integration, 'note.txt'), 'utf8')).toBe('x')
+        await mainUntouched(head)
+        expect(await git(repo, 'rev-list', '--count', 'main..feature/x')).toBe('0')
+        expect((await runPreflight(req, deps)).filter((i) => i.fix).map((i) => i.fix?.id)).toEqual(files)
+        await fs.rm(integration, { recursive: true, force: true })
+        await applyFixes(req, files, { name: 'Demo' }, deps)
+        expect(await git(repo, 'rev-list', '--count', 'main..feature/x')).toBe('1')
+        await mainUntouched(head)
+      },
+      REAL_PROCESS_TIMEOUT_MS
+    )
+
+    it(
+      '仓库目录是游离 HEAD（没有检出任何分支）：同样到集成目录补全，仓库目录不动',
+      async () => {
+        const { req, head, integration } = await split()
+        await git(repo, 'checkout', '-q', '--detach')
+        const done = await applyFixes(req, files, { name: 'Demo' }, deps)
+        expect(done).toHaveLength(2)
+        expect(await git(integration, 'symbolic-ref', '--short', 'HEAD')).toBe('feature/x')
+        expect(await git(integration, 'status', '--porcelain')).toBe('')
+        expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
+        expect(await git(repo, 'branch', '--show-current')).toBe('')
+        expect(await git(repo, 'status', '--porcelain')).toBe('')
       },
       REAL_PROCESS_TIMEOUT_MS
     )

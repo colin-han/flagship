@@ -210,10 +210,25 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     paintWhenInitiallyHidden: true,
     webPreferences: baseWebPreferences(join(__dirname, '../preload/index.js'))
   })
-  // 窗口销毁后 webContents 不可再访问，先记下编号。
-  const id = win.webContents.id
+  // 窗口销毁后 webContents 不可再访问，先记下编号。页面重载或渲染进程崩溃重建后编号会变（TK-51 自愈），用 let 便于闭包跟随。
+  let id = win.webContents.id
   windows.set(id, win)
   lastFocusedId = id
+  // 绑定自愈（TK-51）：页面重载或渲染进程崩溃重建后 webContents.id 会变，窗口绑定与窗口表都按旧编号记录，
+  // 渲染层重新初始化时全部报「此窗口尚未打开项目」，界面回到「还没有打开的项目」。
+  // 每次页面就绪（dom-ready，早于渲染层完成初始化）时检查身份：变了就把窗口表与绑定迁到新编号，
+  // 绑定迁移会向渲染层重新推送项目状态（渲染层首查可能为空，靠这条推送恢复界面）。
+  win.webContents.on('dom-ready', () => {
+    if (win.isDestroyed()) return
+    const newId = win.webContents.id
+    if (newId === id) return
+    const oldId = id
+    id = newId
+    windows.delete(oldId)
+    windows.set(newId, win)
+    if (lastFocusedId === oldId) lastFocusedId = newId
+    controller?.migrateWindowBinding(oldId, newId)
+  })
   if (geometry?.isMaximized) win.maximize()
   if (geometry?.isFullScreen) win.setFullScreen(true)
   controller?.noteWindowFocus(id)

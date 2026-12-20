@@ -151,6 +151,33 @@ stateDiagram-v2
 
 实现：`src/shared/discussionLinks.ts`（关联判定、结论段解析、同步文案）、`src/main/project/discussionTaskSync.ts`（同步与通知）、`BoardStore.afterSettle`（定论钩子）、`InjectionService.notifyDiscussionReplied`（回复触发）。
 
+**任务 → 讨论的同步（本机看板 D-10）**
+
+上面是「讨论 → 任务」方向；反方向原来没有任何同步，也没有把关：讨论里派出的调研任务做完、合并了，结论却经常没有回到讨论里。补上下面这套，按关联讨论**当时的状态**分两种：
+
+| 关联讨论的状态 | 谁把结果写进讨论 | 何时 | Architect |
+|---|---|---|---|
+| 开着的（needs-user / answered / discussing） | 做任务的负责人 | 请求合并或标记完成**之前**，app 把关 | 不叫醒 |
+| 已定论或已关闭（settled / closed） | Architect | 任务合并或标记完成**之后**，app 叫醒 | 叫醒 |
+
+一个任务同时关联着开着的和已定论的讨论时，两行都走。
+
+- **把关（开着的讨论）**：
+  - 入口：`merge_request`，以及 `task_update` 把任务改成 `done` 时；在改任务状态之前检查。
+  - 范围：任务的 `discussions` 加上挂起等待的 `blockedOn.discussions` 里状态是开着的那些。
+  - 规则：任务负责人自 `dispatchedAt`（没有就用 `createdAt`）以来，必须在**其中至少一条**里回复过；没有就拒绝，任务状态不变。
+  - 拒绝信息写明三件事：关联着哪些开着的讨论、回复里要有什么（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态、不改主题）、做完再来做什么（`merge_request` / `task_update(status="done")`）。
+  - 只关联已定论 / 已关闭的讨论、或没有关联讨论时不设这道关。Architect 自己执行的任务同样适用。
+  - 这道关与「用户留言都要回复过才能请求合并」（TK-130）在同一个位置。
+- **自动记录（任何状态的关联讨论）**：任务合并（合并结果为已合并）或标记完成时，app 在**每条**关联讨论的记录里写一条「TK-n《标题》已合并」/「TK-n《标题》已标记完成」，作者是 app，不耗 token，不改变讨论状态。
+  - 同一个任务的同一个终态只写一次：重复的事件、app 重启后的重放都不会写出第二条（靠记录本身判断，标题后来改了也能认出来）。
+- **叫醒 Architect（已定论 / 已关闭的讨论）**：同一次完成里，任务关联着已定论或已关闭的讨论时，app 唤醒 Architect（休眠先唤醒，忙碌或限额中按注入队列的现有规则排队），**每个任务只发一条消息**，列出全部这样的讨论号，请它在每条讨论里用 `discussion_reply` 回一句执行结果，不改变讨论状态、不改主题。
+  - 任务的负责人就是 Architect（自己执行的任务）时不发；项目没有 Architect 会话时跳过、不报错。
+- **不做的情况**：被取消、被打回的任务不写记录也不叫醒。
+- 写记录或通知失败只记日志，不影响任务本身。
+
+实现：`src/main/project/taskDiscussionSync.ts`（把关、记录与去重、给 Architect 的消息）、`src/main/mcp/tools.ts`（`merge_request` / `task_update` 调用把关）、`src/main/controller/projectLifecycle.ts`（任务事件触发记录与叫醒）。
+
 ## 4. 界面
 
 ### 4.1 html 主题的布局：按主文件扩展名决定（D-73）

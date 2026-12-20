@@ -7,6 +7,7 @@ import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../discussionTopic'
+import type { IntegrationDirInfo } from '../integrationDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
@@ -108,6 +109,8 @@ export interface FlagshipApi {
   setupAssistantCheckTrust(id: string): Promise<{ trusted: boolean; detail?: string }>
   getSessions(): Promise<SessionRuntime[]>
   sessionAction(role: string, action: SessionAction): Promise<void>
+  /** 限额徽标「额度已恢复，立即解除」（TK-64）：手动解除当前项目该会话所属账号的限额（等同到点自动恢复）；该账号没有限额时返回 false */
+  quotaResume(role: string): Promise<boolean>
   ptySnapshot(name: string): Promise<ScreenSnapshot | undefined>
   ptyWrite(name: string, data: string): Promise<void>
   /** 进入 / 结束对某会话终端的干预（null = 结束）；只有干预中的窗口 + 会话，ptyWrite 才接受用户输入 */
@@ -151,6 +154,11 @@ export interface FlagshipApi {
   filePreview(path: string): Promise<FilePreview | null>
   /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
   repoTree(): Promise<RepoTreeResult>
+  /**
+   * 文件页正在浏览的目录：集成目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
+   * 集成目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。集成目录还没创建时 exists = false。
+   */
+  integrationDirInfo(): Promise<IntegrationDirInfo>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
@@ -184,12 +192,15 @@ export interface FlagshipApi {
   projectIconData(slug: string): Promise<IconDataResult>
   /** 与本项目有关的跨项目话题（界面展示用，只读） */
   crossProjectThreads(slug: string): Promise<XThread[]>
-  /** 预览仓库里的某个图片文件（选择器 / 新项目表单：此时项目还没有保存） */
-  previewIconFile(repoPath: string, path: string): Promise<IconDataResult>
-  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个） */
-  listIconCandidates(repoPath: string): Promise<string[]>
-  /** 文件选择对话框（默认目录为仓库根目录）；选中的文件必须在仓库内。取消返回 undefined */
-  pickIconFile(repoPath: string): Promise<{ path: string } | { error: string } | undefined>
+  /**
+   * 预览仓库里的某个图片文件（选择器 / 项目设置页）。slug 是已有项目且 repoPath 是它的仓库目录时，在它的集成目录里找；
+   * 项目还不存在（新建项目表单 / 建项目助手，slug 可为空串）时在 repoPath 里找。
+   */
+  previewIconFile(slug: string, repoPath: string, path: string): Promise<IconDataResult>
+  /** 仓库里常见的图标候选（根目录与 resources / assets / public / docs 下文件名含 icon / logo 的图片，最多 20 个）；目录口径同 previewIconFile */
+  listIconCandidates(slug: string, repoPath: string): Promise<string[]>
+  /** 文件选择对话框（默认目录同 previewIconFile 的目录口径）；选中的文件必须在仓库内。取消返回 undefined */
+  pickIconFile(slug: string, repoPath: string): Promise<{ path: string } | { error: string } | undefined>
   /** 打开（或聚焦）成本面板独立窗口 */
   openCostWindow(): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */

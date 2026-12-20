@@ -32,7 +32,7 @@ export function validateWorktreeSetup(setup: ProjectConfig['worktreeSetup']): vo
 
 export function defaultSessions(): SessionConfig[] {
   return [
-    { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
+    { role: 'triage', model: 'haiku', cwd: 'integration', modelProvider: 'claude-official' },
     { role: 'architect', model: 'opus', cwd: 'worktree', modelProvider: 'claude-official' },
     // 默认 5 个 worker（D-40 / TK-367）：1 个 H（opus）、2 个 M（sonnet）、2 个 L（haiku）；只写模型（档位另由模型推出），建好后不拉起（派单时唤醒）
     { role: 'worker-1', model: 'opus', cwd: 'worktree', modelProvider: 'claude-official' },
@@ -42,7 +42,7 @@ export function defaultSessions(): SessionConfig[] {
     { role: 'worker-5', model: 'haiku', cwd: 'worktree', modelProvider: 'claude-official' },
     // reviewer 在自己的 worktree 合并、验证，通过后由 app 快进主工作分支（TK-514）
     { role: 'reviewer', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' },
-    { role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' }
+    { role: 'task-manager', model: 'haiku', cwd: 'integration', modelProvider: 'claude-official' }
   ]
 }
 

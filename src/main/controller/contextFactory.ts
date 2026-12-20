@@ -1,4 +1,5 @@
-import { cleanupReviewBranches, landReviewedCommit, worktreeBranches } from '../git/reviewLanding'
+import { cleanupReviewBranches, landReviewedCommit } from '../git/reviewLanding'
+import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
@@ -8,6 +9,7 @@ import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { IssuesService } from './issues'
 import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../project/discussionTaskSync'
+import { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
@@ -26,6 +28,7 @@ import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { setupEnv } from '../git/worktreeSetup'
 import { resolveProfile } from '../session/modelProvider'
+import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
 import { SessionManager } from '../session/sessionManager'
 import { classifyEvent, needsUserCandidate } from '../notifier'
@@ -154,6 +157,8 @@ export class ContextFactory {
       // 默认 Profile / provider（TK-332）与智能 Profile 的当前确认（TK-333）
       modelDefaults: () => this.h.smartNetwork.defaults(),
       defaultModel: () => this.h.deps.settings.defaultModel ?? 'sonnet',
+      // context 窗口（TK-59）：槽位 context 上限与模型窗口取小用
+      contextWindow: () => ({ ...DEFAULT_CONTEXT_WINDOWS, ...this.h.deps.settings.contextWindow }),
       modelProviderExists: (name) => {
         try {
           return resolveProfile(name) !== undefined
@@ -256,6 +261,16 @@ export class ContextFactory {
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
+    // 集成目录（检出主工作分支的目录，本机看板 TK-47）：文件树 / 预览 / 文件引用的根目录。每次调用重新解析，不缓存
+    const integrationLocation = (): Promise<IntegrationLocation> => integrationLocationOf(ctx.cfg, gitFnRunner(docGit.git))
+    ctx.integrationLocation = integrationLocation
+    /** 刷新巡检用的集成目录：主工作分支已经检出才更新（没有检出时没有可巡检的目录，清掉） */
+    const refreshIntegrationDir = async (): Promise<void> => {
+      const loc = await integrationLocation()
+      ctx.integrationDir = loc.checkedOut ? loc.dir : undefined
+    }
+    // 构建上下文时就解析一次（解析要起 git 进程，构建本身是同步的，所以不阻塞在这里）
+    void refreshIntegrationDir().catch((e: unknown) => console.error(`[集成目录] 解析项目 ${cfg.slug} 的集成目录失败：`, errMsg(e)))
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
     ctx.repoDocs = new RepoDocService({
       cfg: () => ctx.cfg,
@@ -300,8 +315,12 @@ export class ContextFactory {
       },
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
-      land: (commit) =>
-        landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now }),
+      // 快进后主工作分支可能换到了别的目录（比如检出位置变了）：刷新一次巡检用的集成目录
+      land: async (commit) => {
+        const r = await landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
+        if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
+        return r
+      },
       onLanded: async (taskId, landing, commit) => {
         await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
       },
@@ -310,7 +329,7 @@ export class ContextFactory {
     ctx.reviewHousekeeping = async () => {
       const deps = { git: docGit.git, exists: (p: string) => stat(p).then(() => true, () => false), now: Date.now }
       const { repoPath, mainBranch } = ctx.cfg
-      ctx.integrationDir = (await worktreeBranches(deps, repoPath)).find((w) => w.branch === mainBranch)?.dir
+      await refreshIntegrationDir()
       const removed = await cleanupReviewBranches(repoPath, mainBranch, deps, { taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined) })
       if (removed.length > 0) console.log(`[合并] 项目 ${ctx.cfg.slug} 清理遗留的临时分支：${removed.join('、')}`)
     }
@@ -324,6 +343,15 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
+    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，记录与叫醒走任务事件（projectLifecycle 的推送监听）
+    ctx.taskDiscussionSync = new TaskDiscussionSync({
+      board,
+      appActor: APP_EVENT_ACTOR,
+      architect: () => ctx.sessionNames['architect'],
+      wake: (n) => void this.h.wakeSession(ctx, n),
+      enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
+      log: (m) => console.log(m)
+    })
     // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
     board.afterSettle = async (d, _actor, reply) => {
       await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))

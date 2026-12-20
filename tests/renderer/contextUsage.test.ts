@@ -30,10 +30,9 @@ describe('contextLevel：超过 70% 橙、超过 90% 红（严格大于）', () 
 })
 
 describe('contextView 会话上限（TK-95）', () => {
-  it('配置了上限：悬停写明「上限（配置）/ 模型窗口」；超过上限为橙色并提示空闲后压缩', () => {
+  it('配置了上限：超过上限为橙色并提示空闲后压缩', () => {
     const base = { contextLimit: 400_000, contextLimitSource: 'config' as const, contextModelWindow: 1_000_000, contextAt: '2026-11-13T09:23:33.620Z' }
     const under = contextView({ ...base, contextTokens: 200_000 })
-    expect(under?.title).toContain('上限 400k（配置）/ 模型窗口 1M')
     expect(under?.title).not.toContain('已超上限')
     expect(under?.level).toBe('ok')
     const over = contextView({ ...base, contextTokens: 450_000 })
@@ -41,6 +40,22 @@ describe('contextView 会话上限（TK-95）', () => {
     expect(over?.title).toContain('已超上限，空闲后压缩')
     expect(over?.text).toBe('450k · 113%')
     expect(over?.barPercent).toBe(100)
+  })
+
+  it('来源文案（本机看板 TK-61）：槽位带槽位名；被模型窗口截断时写明设的值与窗口', () => {
+    const at = '2026-11-13T09:23:33.620Z'
+    // 跟随槽位、未截断：上限 400k（槽位 worker-high）
+    expect(contextView({ contextTokens: 100, contextLimit: 400_000, contextLimitSource: 'slot', contextLimitSlot: 'worker-high', contextAt: at })?.title).toContain('上限 400k（槽位 worker-high）')
+    // 跟随槽位、被截断：上限 200k（槽位 worker-low 设 400k，模型窗口 200k）
+    expect(
+      contextView({ contextTokens: 100, contextLimit: 200_000, contextLimitSource: 'slot', contextLimitSlot: 'worker-low', contextLimitBeforeWindow: 400_000, contextModelWindow: 200_000, contextAt: at })?.title
+    ).toContain('上限 200k（槽位 worker-low 设 400k，模型窗口 200k）')
+    // 会话自己设置的：上限 400k（会话设置）
+    expect(contextView({ contextTokens: 100, contextLimit: 400_000, contextLimitSource: 'config', contextAt: at })?.title).toContain('上限 400k（会话设置）')
+    // 会话设置被截断：上限 200k（会话设置 400k，模型窗口 200k）
+    expect(
+      contextView({ contextTokens: 100, contextLimit: 200_000, contextLimitSource: 'config', contextLimitBeforeWindow: 400_000, contextModelWindow: 200_000, contextAt: at })?.title
+    ).toContain('上限 200k（会话设置 400k，模型窗口 200k）')
   })
 })
 

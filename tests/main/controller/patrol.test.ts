@@ -49,7 +49,8 @@ function setup(repos: Record<string, RepoState>) {
     }
   }
   const host = {
-    contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main' } }]]),
+    // 集成目录（嵌套子仓库到这里的工作区里找，本机看板 TK-48）：这里的假项目两个目录是同一个
+    contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main' }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
     deps: { update: { git }, gitDeps },
     watchdog: {}
   } as unknown as PatrolServiceHost

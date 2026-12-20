@@ -1,6 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ARTIFACT_LOCK, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
+import { parseWorktreeList } from './integrationDir'
 
 /**
  * reviewer 的合并落地（TK-514）：reviewer 在自己的 worktree 里从主工作分支最新提交切出临时分支 `review/TK-n-<时间戳>`，
@@ -45,15 +46,7 @@ const ok = async (deps: LandingDeps, cwd: string, args: readonly string[]): Prom
 
 /** `git worktree list --porcelain` → 每个 worktree 的目录与检出的分支（detached 时没有 branch）。 */
 export async function worktreeBranches(deps: LandingDeps, repo: string): Promise<{ dir: string; branch?: string }[]> {
-  const text = await out(deps, repo, ['worktree', 'list', '--porcelain'])
-  const list: { dir: string; branch?: string }[] = []
-  for (const block of text.split(/\n\s*\n/)) {
-    const dir = /^worktree (.+)$/m.exec(block)?.[1]
-    if (!dir) continue
-    const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
-    list.push({ dir, ...(branch ? { branch } : {}) })
-  }
-  return list
+  return parseWorktreeList(await out(deps, repo, ['worktree', 'list', '--porcelain']))
 }
 
 /** 临时分支的名字：`review/TK-n-<yyyymmddHHMMSS>`。 */

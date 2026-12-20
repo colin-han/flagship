@@ -415,10 +415,14 @@ export interface SessionRuntime {
   /** 当前 context 占用（token 数）、该会话的 context 上限与数据时间（ISO）；读不到 transcript 时为空 */
   contextTokens?: number
   contextLimit?: number
-  /** 上限的来源：settings 覆盖 / 官方模型默认 1M / 第三方 [1m] 后缀 / 默认值 */
-  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default' | 'config'
-  /** 配置了会话 contextLimit 时，该会话模型本身的窗口（左栏提示「上限 400k（配置）/ 模型窗口 1M」） */
+  /** 上限的来源：settings 覆盖 / 官方模型默认 1M / 第三方 [1m] 后缀 / 默认值 / 会话或槽位的 contextLimit（config / slot，TK-59） */
+  contextLimitSource?: 'override' | 'official' | 'extended-suffix' | 'default' | 'config' | 'slot'
+  /** 会话或槽位配置了 contextLimit（有效上限，TK-59）时，该会话模型本身的窗口（左栏提示「上限 400k（配置）/ 模型窗口 1M」） */
   contextModelWindow?: number
+  /** 上限来源为槽位时的槽位名（TK-61）：左栏悬停显示「上限 400k（槽位 worker-high）」 */
+  contextLimitSlot?: string
+  /** 被模型窗口截断前的原始上限（TK-61）：左栏悬停显示「上限 200k（槽位 worker-low 设 400k，模型窗口 200k）」 */
+  contextLimitBeforeWindow?: number
   contextAt?: string
   /** transcript 中最近一条主线回复的真实模型 id（API 返回）与时间（ISO）；没有回复时为空（TK-89） */
   actualModel?: string

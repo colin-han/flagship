@@ -210,6 +210,8 @@ function harness(over: Partial<SelfUpdaterDeps> = {}, opts: { exitCodes?: number
     build: BUILD,
     branch: 'main',
     getProject: () => Promise.resolve(project()),
+    // 测试替身：更新脚本就在项目的临时目录里（真实运行时是集成目录，见 updateScriptDir 的用例）
+    scriptDir: () => Promise.resolve(dir),
     dataDir: dir,
     logDir: join(dir, 'logs'),
     onChange: (st) => void states.push(st),
@@ -628,6 +630,7 @@ describe('SelfUpdater：热更新（D-24 / TK-181）', () => {
       build: BUILD,
       branch: 'main',
       getProject: () => Promise.resolve(project()),
+      scriptDir: () => Promise.resolve(dir), // 测试替身：更新脚本就在项目的临时目录里
       dataDir: dir,
       logDir: join(dir, 'logs'),
       onChange: (st) => void states.push(st),

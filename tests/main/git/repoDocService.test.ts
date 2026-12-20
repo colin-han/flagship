@@ -10,6 +10,7 @@ import { parseDiscussionBody } from '@flagship/board-core'
 import { repoBindingState, repoDocTitle } from '../../../src/shared/discussionRepo'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
+import { MAIN_README, makeSplitRepo } from './splitRepo'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -863,4 +864,127 @@ describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
     const t = await setup()
     expect(await t.migrate()).toEqual({ created: [], removed: 0, skipped: true })
   })
+})
+
+describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47）', () => {
+  /** 仓库目录检出 main、主工作分支 feature/x 检出在 <worktreeRoot>/integration（见 ./splitRepo.ts） */
+  const setupSplit = async (mainBranch = 'feature/x', worktreeRootOf?: (r: Awaited<ReturnType<typeof makeSplitRepo>>) => string) => {
+    const r = await makeSplitRepo()
+    roots.push(r.root)
+    const dataDir = join(r.root, 'data')
+    await mkdir(dataDir, { recursive: true })
+    const board = new BoardStore(dataDir, new EventLog(dataDir))
+    const timers: Array<() => void> = []
+    const logs: string[] = []
+    const cfg = { repoPath: r.repo, mainBranch, worktreeRoot: worktreeRootOf ? worktreeRootOf(r) : r.worktreeRoot }
+    const svc = new RepoDocService({
+      cfg: () => cfg,
+      board,
+      git: { git: realGit(), sleep: async () => undefined, now: () => Date.now() },
+      now: () => Date.now(),
+      setTimer: (fn) => timers.push(fn),
+      clearTimer: () => undefined,
+      onChange: () => undefined,
+      log: (m) => logs.push(m)
+    })
+    board.beforeSettle = (id) => svc.commitDraft(id)
+    const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.question ?? ''
+    const newDiscussion = (title: string, body = ''): Promise<string> => board.createDiscussion({ title, body, needsUser: false, createdBy: ARCH }).then((d) => d.id)
+    /** 仓库目录（main）现在的样子：HEAD、工作区状态、全部提交、README 的内容 */
+    const mainSnapshot = (): { head: string; status: string; log: string[]; readme: string } => ({
+      head: r.git(r.repo, 'rev-parse', 'HEAD').trim(),
+      status: r.git(r.repo, 'status', '--porcelain'),
+      log: r.git(r.repo, 'log', '--format=%s').trim().split('\n'),
+      readme: ''
+    })
+    return { ...r, board, svc, logs, topicOf, newDiscussion, mainSnapshot }
+  }
+
+  it(
+    '文件都在主工作分支的 worktree 里读写：@ 索引、绑定与镜像取 feature/x；带草稿定论的提交落在 feature/x，main 的工作区和历史完全没变',
+    async () => {
+      const t = await setupSplit()
+      const mainBefore = { ...t.mainSnapshot(), readme: await readFile(join(t.repo, 'README.md'), 'utf8') }
+      // @ 文件索引：集成目录的索引（含只在 feature/x 上的 v6/a.md，没有只在 main 上的 only-main.txt）
+      expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md'])
+      expect(await t.svc.files()).not.toContain('only-main.txt')
+      // 绑定只在主工作分支上有的文件：可以绑定，主题就是它的内容
+      const v6 = await t.newDiscussion('v6')
+      expect((await t.svc.bind(v6, 'v6/a.md', ARCH)).text).toContain('主题显示文件内容')
+      expect(await t.topicOf(v6)).toBe('# v6\n\n只在主工作分支上')
+      // 两个分支都有的 README.md：镜像的是 feature/x 上的内容，不是仓库目录（main）里的
+      const id = await t.newDiscussion('README', '# demo\n\n讨论里定下来的新版本')
+      expect((await t.svc.bind(id, 'README.md', ARCH)).text).toContain('当前主题成为草稿')
+      const d = await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
+      expect(d.status).toBe('settled')
+      // 文件写进了集成目录，提交在 feature/x 上
+      expect(await readFile(join(t.integration, 'README.md'), 'utf8')).toBe('# demo\n\n讨论里定下来的新版本\n')
+      expect(t.git(t.integration, 'branch', '--show-current').trim()).toBe('feature/x')
+      expect(t.git(t.integration, 'log', '--format=%s').trim().split('\n')).toEqual([`docs(discussion): ${id} README`, 'feature', 'init'])
+      expect(t.git(t.integration, 'status', '--porcelain')).toBe('')
+      expect((await t.board.getDiscussion(id)).topicSource?.kind).toBe('committed')
+      // 仓库目录（main）：HEAD、工作区、历史、文件内容都没变，也没有多出 feature/x 上的文件
+      expect(t.mainSnapshot()).toEqual({ ...mainBefore, readme: '' })
+      expect(await readFile(join(t.repo, 'README.md'), 'utf8')).toBe(mainBefore.readme)
+      await expect(stat(join(t.repo, 'v6'))).rejects.toThrow()
+      expect(await stat(join(t.repo, 'only-main.txt')).then(() => true)).toBe(true)
+      // 只在 main 上有的文件：对主工作分支来说就是「不存在」
+      const other = await t.newDiscussion('other')
+      expect((await t.svc.bind(other, 'only-main.txt', ARCH)).text).toContain('文件还不存在')
+    },
+    T
+  )
+
+  it(
+    '集成目录尚未创建：绑定、@ 补全、定论入库都报「集成目录尚未创建」，轮询只记日志不抛错',
+    async () => {
+      // 主工作分支（develop）还没有检出，<worktreeRoot>/integration 也不存在
+      const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
+      expect(await t.svc.sync()).toBe(0)
+      expect(t.logs.some((m) => m.includes('集成目录尚未创建'))).toBe(true)
+      const id = await t.newDiscussion('新文档', '# 新文档\n\n草稿')
+      await expect(t.svc.bind(id, 'README.md', ARCH)).rejects.toThrow('集成目录尚未创建')
+      await expect(t.svc.checkPath('v6/a.md')).rejects.toThrow('集成目录尚未创建')
+      await expect(t.svc.searchFiles('v6')).rejects.toThrow('集成目录尚未创建')
+      await expect(t.svc.openForFile('v6/a.md', '看一下', ARCH)).rejects.toThrow('集成目录尚未创建')
+      // 仓库目录（main）完好：没有文件被写进去，也没有新提交
+      expect(t.git(t.repo, 'status', '--porcelain')).toBe('')
+      expect(t.git(t.repo, 'log', '--format=%s').trim().split('\n')).toEqual(['main only', 'init'])
+      // 绑定一个还不存在的文件并定论：草稿留在讨论里，不写入任何目录
+      await t.board.patchDiscussion(id, (doc) => {
+        doc.repoPath = 'docs/new.md'
+        doc.repoDraft = true
+        doc.repoBase = ''
+        doc.repoSeen = ''
+      })
+      await expect(t.board.replyDiscussion(id, ARCH, '定论', 'settled')).rejects.toThrow('集成目录尚未创建')
+      expect((await t.board.getDiscussion(id)).status).not.toBe('settled')
+      expect((await t.board.getDiscussion(id)).repoDraft).toBe(true)
+      expect(await stat(join(t.repo, 'docs')).then(() => true, () => false)).toBe(false)
+    },
+    T
+  )
+
+  it(
+    '集成目录换了位置：下一次操作跟到新的目录，@ 索引重新读取，写入落在新的目录',
+    async () => {
+      const t = await setupSplit()
+      expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md'])
+      const moved = join(t.worktreeRoot, 'integration-moved')
+      t.git(t.repo, 'worktree', 'move', t.integration, moved)
+      await expect(stat(t.integration)).rejects.toThrow()
+      // 索引缓存按集成目录失效：换位置后重新读
+      await t.put(moved, 'v6/b.md', '# b\n')
+      t.git(moved, 'add', '-A')
+      t.git(moved, 'commit', '-q', '-m', 'b')
+      expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md', 'v6/b.md'])
+      const id = await t.newDiscussion('README', '# demo\n\n换位置后定论')
+      await t.svc.bind(id, 'README.md', ARCH)
+      await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
+      expect(await readFile(join(moved, 'README.md'), 'utf8')).toBe('# demo\n\n换位置后定论\n')
+      expect(t.git(moved, 'branch', '--show-current').trim()).toBe('feature/x')
+      expect(await readFile(join(t.repo, 'README.md'), 'utf8')).toBe(MAIN_README)
+    },
+    T
+  )
 })

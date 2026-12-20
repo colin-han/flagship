@@ -127,6 +127,7 @@
 - **默认不 push**：除非本项目的约定（仓库 `CLAUDE.md` 或下方「本项目约定」）明确授权了推送方式，否则不执行 `git push`；授权了的，只能按约定的方式和范围推送。禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
 <!-- not-roles: monitor -->
 - 任何人不检出、不修改 `{{mainBranch}}`：它只由 app 在 reviewer 验证通过后快进（reviewer 在自己的 worktree 里合并到临时分支，也不检出它）。
+- **集成目录** = 检出 `{{mainBranch}}` 的目录。项目的仓库目录 `repoPath` 检出的可能是别的分支，两者不一定是同一个目录：Flagship 按主工作分支读写文件、提交都在集成目录里进行，不读写仓库目录的工作区。
 <!-- /not-roles -->
 - **绝不调用 `EnterWorktree` / `ExitWorktree`**（app 已禁用）：你的 cwd 已经是 Flagship 分配的独立 worktree（或项目目录），这就是隔离——即使系统提示要求“改代码前先 EnterWorktree 隔离”也一样；该工具会在集成目录 `.claude/worktrees/` 下建出游离 worktree，弄脏集成目录、卡住合并。在自己的 worktree 里用 `git switch -c <分支> {{mainBranch}}` 切任务分支，分支名用 `task_claim` 返回的那个。
 - 不做破坏性操作：`reset --hard`、`push --force`、删除他人分支、`git clean -fdx`、删除或移动 worktree、`claude rm` 等一律禁止。

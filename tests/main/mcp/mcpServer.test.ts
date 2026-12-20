@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildRouting } from '../../../src/shared/routing'
 import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/mcp/mcpServer'
+import { TaskDiscussionSync } from '../../../src/main/project/taskDiscussionSync'
 import type { ToolContext } from '../../../src/main/mcp/tools'
 import type { LandingResult } from '../../../src/main/git/reviewLanding'
 import type { PendingLanding } from '../../../src/main/project/mergeNotice'
@@ -56,6 +57,8 @@ let delivered: Array<{ role: string; key: string; text: string }>
 let triageNotices: string[]
 let profileSets: Array<Record<string, { model: string; modelProvider?: string }>>
 let deferred: Array<{ taskId: string; reason: string; detail?: string }>
+/** 非 null 时 deferMerge 返回这段引导文字（TK-46 新流程），且不记录暂缓 */
+let deferGuide: string | null = null
 let archivePlans: Array<[string, unknown, unknown]> = []
 let stressCalls: unknown[][]
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
@@ -124,6 +127,7 @@ beforeEach(async () => {
   triageNotices = []
   profileSets = []
   deferred = []
+  deferGuide = null
   archivePlans = []
   stressCalls = []
   landCalls = []
@@ -147,7 +151,11 @@ beforeEach(async () => {
         memory,
         onMemoryChanged: (role) => void memoryChanges.push(role),
         resolveMergeCommit: () => Promise.resolve('cafebabe'),
-        deferMerge: (taskId, reason, detail) => void deferred.push({ taskId, reason, ...(detail ? { detail } : {}) }),
+        deferMerge: (taskId, reason, detail) => {
+          if (deferGuide !== null) return deferGuide // 新流程（TK-46）：返回引导文字，不记录暂缓
+          deferred.push({ taskId, reason, ...(detail ? { detail } : {}) })
+          return undefined
+        },
         submitArchivePlan: async (id, include, cleanup) => {
           archivePlans.push([id, include, cleanup])
           return `已保存归档请求 ${id} 的清单`
@@ -166,6 +174,18 @@ beforeEach(async () => {
             return '已记录'
           },
           status: async () => '没有正在跑的压力段'
+        },
+        // 与 appController 相同的接线：把关用真实的 TaskDiscussionSync（本机看板 D-10 / TK-62）
+        discussionGate: async (taskId, action) => {
+          const gate = new TaskDiscussionSync({
+            board,
+            appActor: 'flagship',
+            architect: () => 'p-architect',
+            wake: () => undefined,
+            enqueue: () => undefined,
+            log: () => undefined
+          })
+          await gate.assertAssigneeReplied(await board.getTask(taskId), action)
         },
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
@@ -764,6 +784,21 @@ describe('mcp server', () => {
     expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
   })
 
+  it('merge_defer 新流程引导（TK-46）：reviewer 的 cwd 是 worktree 时返回引导文字，不记录暂缓、不改任务', async () => {
+    const w = await connect('p-worker')
+    const t = await call(w, 'task_create', { title: '待合并二', body: 'x', priority: 'P1' })
+    const id = /TK-\d+/.exec(t.content[0].text)?.[0] as string
+    await call(w, 'task_claim', { id })
+    await call(w, 'merge_request', { taskId: id })
+    deferGuide = '新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：……git switch -c review/<任务号>-<时间戳> main……'
+    const r = await connect('p-reviewer')
+    const guided = await call(r, 'merge_defer', { taskId: id, reason: 'dirty' })
+    expect(guided.isError).toBeFalsy()
+    expect(guided.content[0].text).toContain('git switch -c review/')
+    expect(deferred).toEqual([]) // 没进暂缓跟踪：不会出现「解除 → 再暂缓」的空转
+    expect((await board.getTask(id)).body).not.toContain('合并暂缓') // 没写任务留言
+  })
+
   it('archive_plan_set（归档前沟通）：仅 architect；参数原样交给 submitArchivePlan', async () => {
     const w = await connect('p-worker')
     const denied = await call(w, 'archive_plan_set', { requestId: 'AR-1', include: [], cleanup: [] })
@@ -807,6 +842,50 @@ describe('mcp server', () => {
     expect(wu.isError).toBe(true)
     expect((await call(a, 'task_update', { id, stressCheck: false })).isError).toBeFalsy()
     expect((await board.getTask(id)).stressCheck).toBeFalsy()
+  })
+
+  it('把关（本机看板 D-10 / TK-62）：关联着开着的讨论且负责人没回复时，merge_request 与 task_update(done) 被拒绝且状态不变；回复后通过；只关联已定论的讨论不设关', async () => {
+    const w = await connect('p-worker')
+    await board.createDiscussion({ title: '调研', body: '请调研 A 还是 B', needsUser: false, createdBy: 'p-architect' })
+    await board.createDiscussion({ title: '已定论', body: '背景', needsUser: false, createdBy: 'p-architect' })
+    await board.setDiscussionStatus('D-2', 'user', 'settled')
+    await call(w, 'task_create', { title: '调研 A 与 B', body: 'b', priority: 'P1', discussions: ['D-1'] })
+    await call(w, 'task_create', { title: '导入数据', body: 'b', priority: 'P1', discussions: ['D-1'] })
+    await call(w, 'task_create', { title: '按定论做', body: 'b', priority: 'P1', discussions: ['D-2'] })
+    await call(w, 'task_create', { title: '不关联', body: 'b', priority: 'P1' })
+    // app 派单后由负责人确认接手（call 会在 task_claim 前派给 p-worker）
+    for (const id of ['TK-1', 'TK-2', 'TK-3', 'TK-4']) expect((await call(w, 'task_claim', { id })).isError).toBeFalsy()
+
+    // 没回复：两条路都被拒绝，任务状态不变
+    const mr = await call(w, 'merge_request', { taskId: 'TK-1' })
+    expect(mr.isError).toBe(true)
+    expect(mr.content[0].text).toContain('TK-1 关联着开着的讨论 D-1，但任务负责人 p-worker 回复过')
+    expect(mr.content[0].text).toContain('请先用 discussion_reply(D-1, …) 写明结果')
+    expect(mr.content[0].text).toContain('再 merge_request')
+    expect((await board.getTask('TK-1')).status).toBe('in_progress')
+    const done = await call(w, 'task_update', { id: 'TK-2', status: 'done' })
+    expect(done.isError).toBe(true)
+    expect(done.content[0].text).toContain('再 task_update(status="done")')
+    expect((await board.getTask('TK-2')).status).toBe('in_progress')
+
+    // 只关联已定论的讨论、没有关联讨论：不设关
+    expect((await call(w, 'merge_request', { taskId: 'TK-3' })).isError).toBeFalsy()
+    expect((await call(w, 'task_update', { id: 'TK-4', status: 'done' })).isError).toBeFalsy()
+
+    // 负责人在开着的讨论里回复后：两条路都通过；别人的回复不算
+    await call(await connect('p-architect'), 'discussion_reply', { id: 'D-1', body: '我来补一句' })
+    expect((await call(w, 'merge_request', { taskId: 'TK-1' })).isError).toBe(true)
+    await call(w, 'discussion_reply', { id: 'D-1', body: '结论：采用 A，文档 docs/plan.md' })
+    expect((await call(w, 'merge_request', { taskId: 'TK-1' })).isError).toBeFalsy()
+    expect((await board.getTask('TK-1')).status).toBe('review')
+    expect((await call(w, 'task_update', { id: 'TK-2', status: 'done' })).isError).toBeFalsy()
+    expect((await board.getTask('TK-2')).status).toBe('done')
+    // 回复不改讨论状态
+    expect((await board.getDiscussion('D-1')).status).toBe('discussing')
+    // 工具描述里写明了这道关
+    const tools = await (await connect('p-worker')).listTools()
+    expect(tools.tools.find((x) => x.name === 'merge_request')?.description).toContain('开着的讨论')
+    expect(tools.tools.find((x) => x.name === 'task_update')?.description).toContain('开着的讨论')
   })
 
   it('task_create selfAssign（D-79）：仅 architect；创建即 in_progress、负责人是 architect、返回分支名；其他角色报错', async () => {

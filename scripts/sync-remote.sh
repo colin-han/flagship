@@ -7,8 +7,23 @@
 # 不改动任何本地引用，等待人工排查（app 会按输出自动建任务）。
 #
 # 输出约定：
-#   成功：SYNC_OK updated=<分支列表或 none> skipped=<分支列表>   退出码 0
-#   失败：SYNC_ISSUE=<代码> <人话说明>                          退出码 2
+#   成功：REMOTE_URL=<脱敏后的远端地址>
+#        [RETRIED=1]                              （仅当网络类 fetch 失败自动重试过一次才输出）
+#        SYNC_OK updated=<分支列表或 none> skipped=<分支列表>   退出码 0
+#   失败：REMOTE_URL=<脱敏后的远端地址>（部分早期参数 / 锁失败可能没有）
+#        SYNC_ISSUE=<代码> <人话说明>              退出码 2
+#   SYNC_ISSUE 代码：
+#     bad-args         参数错误 / 不在 git 仓库里
+#     release-running  发布正在进行（flagship-release.lock）
+#     artifact-lock    app 正在写仓库文档（flagship-artifact.lock）
+#     fetch-auth       git fetch 认证失败（SSH 公钥或 HTTPS 凭据），不重试
+#     fetch-network    git fetch 网络异常（自动重试一次后仍失败）
+#     fetch-failed     git fetch 其他失败（含 stderr 为空）
+#     diverged-<分支>  本地分支与远端分叉，需要人工比对
+#     dirty-<分支>     分支检出的工作区不干净 / 有进行中的合并、变基、拣选
+#     ff-failed-<分支> 快进失败（旧值校验不通过等并发改动）
+#     internal-<分支>  判定分支状态时出现意外错误
+#   fetch 失败的说明里附脱敏后的第一条关键报错（URL 里的用户名密码与常见令牌形态替换为 ***，最多 200 字符）。
 #
 # 用法：sync-remote.sh [--remote <名>] [--main <分支>] [--develop <分支>]
 # 兼容 macOS 自带 bash 3.2。
@@ -33,6 +48,49 @@ issue() {
   exit 2
 }
 
+# ---- fetch 失败的分类与脱敏（本机看板 TK-44）----
+
+# 脱敏：URL 里的 `scheme://user:password@host` 整段替换为 `scheme://***@`；常见令牌形态（ghp_ / gho_ /
+# ghs_ / ghu_ / github_pat_ 前缀、URL 里的 token= 参数）遮掉；结果截断到 200 字符。
+redact() {
+  printf '%s' "$1" |
+    sed -E 's#(ssh|https?|git|ftp)://[^/@[:space:]]+:[^/@[:space:]]+@#\1://***@#g' |
+    sed -E 's/(ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{6,}/\1***/g' |
+    sed -E 's/([?&]token=)[A-Za-z0-9_.%+-]{6,}/\1***/g' |
+    cut -c 1-200
+}
+
+# stderr 文件 → 输出 auth / network / other（按内容分类，不区分大小写）
+classify_fetch_err() {
+  if grep -Eiq 'Permission denied \(publickey|Permission denied \(password|Authentication failed|could not read Username|invalid credentials|HTTP Basic: Access denied' "$1"; then
+    echo auth
+  elif grep -Eiq 'Could not resolve host|Connection timed out|Operation timed out|Failed to connect|Connection refused|Empty reply from server|The requested URL returned error: 5|unexpected disconnect|early EOF' "$1"; then
+    echo network
+  elif grep -Eiq 'unable to access' "$1" && ! grep -Eiq 'returned error: (401|403|404)' "$1"; then
+    echo network
+  else
+    echo other
+  fi
+}
+
+# stderr 文件 → 脱敏后的第一条关键报错（没有关键行就取第一条非空行）
+first_err() {
+  local line
+  line="$(grep -Eim1 'fatal|error|permission denied|could not|failed|timed out|refused' "$1" 2>/dev/null)"
+  if [ -z "$line" ]; then line="$(grep -m1 . "$1" 2>/dev/null)"; fi
+  redact "$line"
+}
+
+# fetch 失败的统一出口：REMOTE_URL 一行 + 带分类代码与脱敏报错的 SYNC_ISSUE
+fetch_issue() {
+  echo "REMOTE_URL=$(redact "$remote_url")"
+  case "$1" in
+    auth) issue fetch-auth "git fetch $REMOTE 认证失败（SSH 公钥或 HTTPS 凭据）：$2" ;;
+    network) issue fetch-network "git fetch $REMOTE 网络异常（已自动重试一次仍失败）：$2" ;;
+    *) issue fetch-failed "git fetch $REMOTE 失败：远端不可用或配置异常；报错：$2" ;;
+  esac
+}
+
 # 在仓库根目录运行（脚本可能从任意 worktree 里被调用）
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || issue bad-args "当前目录不在 git 仓库里"
 cd "$top" || exit 2
@@ -49,8 +107,33 @@ if [ -e "$common/flagship-artifact.lock" ]; then
   issue artifact-lock "app 正在写入仓库文档（存在 flagship-artifact.lock），本次不同步，等写入结束后再试"
 fi
 
-git fetch --prune "$REMOTE" >/dev/null 2>&1 ||
-  issue fetch-failed "git fetch $REMOTE 失败：远端不可用或网络异常，请检查远端配置"
+remote_url="$(git remote get-url "$REMOTE" 2>/dev/null || echo '')"
+echo "REMOTE_URL=$(redact "$remote_url")"
+
+tmp_err="$(mktemp "${TMPDIR:-/tmp}/sync-remote-err.XXXXXX")"
+trap 'rm -f "$tmp_err"' EXIT
+
+fetch_once() {
+  git fetch --prune "$REMOTE" >"$tmp_err" 2>&1
+}
+
+# fetch 失败：分类报错（认证 / 网络 / 其他），网络类等 5 秒自动重试一次（认证类不重试），
+# 第二次仍失败才报 SYNC_ISSUE；报错内容经脱敏后附在说明里（TK-44）
+if ! fetch_once; then
+  kind="$(classify_fetch_err "$tmp_err")"
+  if [ "$kind" = network ]; then
+    retried=1
+    sleep 5
+    if ! fetch_once; then
+      fetch_issue "$(classify_fetch_err "$tmp_err")" "$(first_err "$tmp_err")"
+    fi
+  else
+    fetch_issue "$kind" "$(first_err "$tmp_err")"
+  fi
+fi
+if [ "${retried:-0}" = 1 ]; then
+  echo "RETRIED=1"
+fi
 
 # 找出某个分支当前被哪个 worktree 检出（没有检出时输出空）
 worktree_for_branch() {

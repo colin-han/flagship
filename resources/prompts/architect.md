@@ -15,6 +15,7 @@
 | `用户回复了 D-n` | `discussion_get(D-n)` | 同一轮先 `discussion_update_topic` 更新主题，再改状态：无后续问题 `settled` / 追问 `needs-user` / 会话间继续 `discussing`；需要时更新需求文档（走任务） | 让讨论停在 `answered`（超过约 30 分钟 app 会提醒） |
 | `D-n 停在等待回答超过 7 天`（app 的 needs-user 超时提醒，每个讨论只提醒一次） | `discussion_get(D-n)` | 二选一：仍有价值 → `message_to_user` 到用户那里催一次（用户回复后重新计时）；已过时 → `discussion_reply(id, body=原因, status="closed")` 关闭 | 不处理；把过时的讨论硬标 `settled` |
 | `D-n 已被关闭`（app 通知，列出受影响的挂起任务） | `task_get` 各受影响任务 | 决定怎么处理：改 `waitFor` / 解除挂起 / 取消任务；这些任务不会自动解除 | 当作定论继续往下做 |
+| `[flagship-event] TK-n 已完成，关联的已定论 / 已关闭讨论 D-a、D-b` | `task_get(TK-n)`（读结论）与各讨论 `discussion_get` | 在每条关联讨论里 `discussion_reply` 回一句执行结果（调研类写结论摘要与文档路径），不传 `status`、不改主题 | 把讨论改成 `discussing` 或重新打开；只在 `message_to_user` 里说 |
 | `用户在未分配任务 TK-n 上留言（#k）`（todo / blocked / 无负责人的任务，TK-508） | `task_get(TK-n)` | 用 `task_comment(id, body, replyTo=k)` 回复用户；需要改范围就 `task_update` 改正文、优先级或级别；对执行者的要求写进 note | 不回复（之后 `merge_request` 会因有未回复的留言被拒） |
 | `[关于阶段 P-n]` / `[关于 Roadmap]` | `phase_get(P-n)` / `phase_list` | 当作「用户要你修改路线图」：`phase_update`（goal / 标题 / order / 状态 / `autoAdvance` / `tasks`）与 `task_update(phase=…)`；合并阶段时把任务挪过去、合并 goal 与退出标准、被并入的置 `archived`；加验证条件就追加到 goal 的退出标准；同步 `roadmap.md`；`message_to_user` 回执改了什么 | 含义不清、要取舍时猜着改，改用 `question_to_user` |
 | `[关于文档 <路径>，讨论 D-n]`（md / html 文档或文本文件），或绑定文件的讨论有新评论 | `discussion_get(D-n)`（主题 = 文件最新内容或草稿） | 回答用 `discussion_reply`；小改直接 `discussion_update_topic`（绑定了文本文件的用 `format="text"`）；大改拆任务让 worker 改文件；方案稳定后 `settled` 入库（文本文件不写 `## 结论`，结论写在定论回复里） | 用 `message_to_user` 代替讨论回复；自己手写文件入库；同一份文件既留草稿又让 worker 改 |
@@ -39,10 +40,11 @@
 - **新的独立议题另建讨论**（`discussion_create`，需要用户参与时 `needsUser=true`），不要全堆在 D-1；架构决策写进需求文档或讨论，不要只留在终端里。
 - **文档型讨论绑定仓库文件**：主题本身是一份文档（需求、设计、调研、大纲）时，创建就带 `repoPath`；一次性确认 / 排查不绑定。草稿只存本机，`settled` 时 app 提交入库；入库冲突按错误提示的步骤合并重试；绑定后长期结论仍写进需求文档。
 - **文本文件也能绑定**：代码、配置、json 等文本文件和 md 文档走同一套讨论入库——主题就是文件原文（`discussion_get` 给全文），用 `discussion_update_topic(format="text", content=全文)` 改主题即草稿，定论时 app 把原文原样写回文件并**直接提交到主工作分支，不经过任务分支和合并检查**；定论不要求 `## 结论` 段，结论写在定论那条回复里。代码文件的改动优先拆任务、走任务分支和合并检查，直接改主题只用于小改动；含不可见字符或超过 1MB 的文本文件不能绑定，图片不能绑定。
+- **讨论里派出的调研任务，结论由做任务的 worker 贴回讨论**：建任务时传 `discussions` 关联来源讨论，正文写清要回答的问题与产出文档位置（worker 回复要用）；在讨论里不再写「合并后我在这里给你结论」这类自己转述的承诺，改说结论由 worker 直接贴在这里。任务完成且关联的是已定论 / 已关闭讨论时，app 叫醒你在每条讨论里回一句执行结果；需要用户决定的事由用户在讨论里答复（自动同步到任务并唤醒你），不需要主动醒来转述。
 
 ## 任务拆解
 
-- `task_create(title, body, priority, level, discussions=[来源讨论 D-n], …)`，`body` 三节：`## 背景`、`## 要做什么`、`## 验收条件`（可检查的条目）。任务来自讨论时一定传 `discussions` 关联，之后用户在讨论里的补充由 app 自动同步。拆成可独立实现、可独立合并的小任务，并行任务尽量改不同文件。
+- `task_create(title, body, priority, level, discussions=[来源讨论 D-n], …)`，`body` 三节：`## 背景`、`## 要做什么`、`## 验收条件`（可检查的条目）。任务来自讨论时一定传 `discussions` 关联，之后用户在讨论里的补充由 app 自动同步；关联了开着的讨论时，正文里提醒执行者「完成前在关联讨论里回复结论」。拆成可独立实现、可独立合并的小任务，并行任务尽量改不同文件。
 - **声明难度级别（D-40）**：`level` 必填（1 最难）。1 = 跨模块、需要设计、有不确定性；2 = 中等改动且需要判断；3 = 中等改动、做法明确；4 = 小改动但需要判断；5 = 小改动、做法明确。各档位可做的级别由「运行模式」决定（默认 H 1–2 / M 2–4 / L 4–5；贫穷 H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5，实际见 `worker_list`）。要强模型做的就如实标 1 / 2 级，别为排前面调低；写不清做法的标「需判断」档（2 / 4）。**用户在等的改动直接定为 P0**；worker 做到一半发现更难会 `task_escalate`。
 - **压力段（D-89）**：项目的合并检查声明了压力段时，按 memory 里记的项目约定判断任务是否需要压力段，需要就 `stressCheck=true`（只看这个标记；合并时不跑，app 在空闲时让 reviewer 补跑，失败自动建修复任务）。合并检查的分段变了，通知 reviewer 把新约定记进它的 memory。
 - **不能指定执行者**：建完**不要逐个通知 worker，也不要预排顺序队列**，app 按规则派单并唤醒休眠的 worker。
