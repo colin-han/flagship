@@ -21,6 +21,8 @@ import { isKnownProfile, resolveProfile } from '../session/modelProvider'
 import { normalizeArtifactDir } from '../../shared/artifacts'
 import { diffProjectSettings, parseProjectSettings, serializeProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
 import { readFromRepo, saveToRepo } from '../project/settingsFile'
+import { integrationLocationOfCtx } from './integration'
+import { integrationDirMissing } from '../../shared/integrationDir'
 import { realArtifactGitDeps, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from '../../shared/ipc/project'
 
@@ -35,7 +37,10 @@ const modelProviderExists = (name: string): boolean => {
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 
 import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/contextUsage'
-import { contextLimitProblem } from '../../shared/contextLimit'
+import { contextLimitProblem, formatLimit } from '../../shared/contextLimit'
+
+/** 解析结果里的 context 上限的时间线写法：0 / undefined = 不限，其余紧凑 token 数。 */
+const limitText = (v: number | undefined): string => (v === undefined || v <= 0 ? '不限' : formatLimit(v))
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../../shared/restartPlan'
 import { defaultSessions, REQUIRED_DEFAULT_ROLES } from '../store/projectStore'
 import { USER, APP_EVENT_ACTOR, ALIVE, errMsg } from './constants'
@@ -123,7 +128,7 @@ export class WorkerConfigService {
     return this.h.smartNetwork.defaults()
   }
 
-  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型或 modelProvider 变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
+  /** 模型 Profile 内容或项目引用变化（TK-278）：运行中且绑定槽位、有效模型 / modelProvider / context 上限变了的会话标记「任务完成后自动重启」，并写时间线说明。返回受影响的会话名。 */
   async freshOnProfileChange(ctx: ProjectContext, prev: { profiles: ModelProfiles | undefined; projectProfile: string | undefined; defaults?: ModelDefaults }, what: string): Promise<string[]> {
     const changed: string[] = []
     const profiles = this.h.deps.settings.modelProfiles
@@ -132,7 +137,7 @@ export class WorkerConfigService {
       const a = this.effOf(ctx, s, prev.profiles, prev.projectProfile, prev.defaults ?? this.currentDefaults())
       const b = this.effOf(ctx, s, profiles, ctx.cfg.modelProfile)
       if (a.awaitingNetwork !== undefined && b.awaitingNetwork !== undefined) continue // 两边都在等网络确认：确认后由智能 Profile 流程处理
-      if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider) continue
+      if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider && a.contextLimit === b.contextLimit) continue
       const rt = ctx.sessions.list().find((r) => r.role === s.role)
       // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
       if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
@@ -144,7 +149,7 @@ export class WorkerConfigService {
           text:
             b.awaitingNetwork !== undefined
               ? `${rt.name} ${what}：改用智能 Profile ${b.awaitingNetwork}，确认当前网络后按新配置启动`
-              : `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}，当前任务完成后自动应用并重启`
+              : `${rt.name} ${what}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}${a.contextLimit !== b.contextLimit ? `，context 上限 ${limitText(a.contextLimit)} → ${limitText(b.contextLimit)}` : ''}，当前任务完成后自动应用并重启`
         })
         .catch((e: unknown) => console.error('[模型 Profile] 写入事件失败：', errMsg(e)))
       changed.push(rt.name)
@@ -417,9 +422,26 @@ export class WorkerConfigService {
     return { sha256: createHash('sha256').update(text).digest('hex').slice(0, 12), bytes: Buffer.byteLength(text, 'utf8') }
   }
 
+  /**
+   * 设置文件所在的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
+   * 仓库目录检出的可能是别的分支，读写都不能碰它。集成目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
+   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「集成目录尚未创建」。
+   */
+  private async settingsRepoDir(ctx: ProjectContext): Promise<string> {
+    const loc = await integrationLocationOfCtx(ctx)
+    return loc.exists ? loc.dir : ctx.cfg.repoPath
+  }
+
+  /** 「保存到仓库」写入的目录：必须是已经存在的集成目录，否则直接说明原因（不写仓库目录）。 */
+  private async settingsRepoDirForWrite(ctx: ProjectContext): Promise<string> {
+    const loc = await integrationLocationOfCtx(ctx)
+    if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
+    return loc.dir
+  }
+
   /** 读取仓库里的设置文件并解析；文件不存在返回 undefined，不合法抛错。 */
   private async readRepoSettings(ctx: ProjectContext): Promise<ProjectSettingsFile | undefined> {
-    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    const text = await readFromRepo(await this.settingsRepoDir(ctx), ctx.cfg.mainBranch, this.artifactGitOps())
     if (text === undefined) return undefined
     return parseProjectSettings(text)
   }
@@ -427,7 +449,7 @@ export class WorkerConfigService {
   /** 「读取仓库文件并与本地比较」（界面「保存到仓库 / 从仓库读取」按钮的状态展示）。 */
   async compareRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsCompareView> {
     const ctx = this.h.requireBound(windowId)
-    const text = await readFromRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, this.artifactGitOps())
+    const text = await readFromRepo(await this.settingsRepoDir(ctx), ctx.cfg.mainBranch, this.artifactGitOps())
     if (text === undefined) return { status: 'missing' }
     const digest = this.digestOf(text)
     let file: ProjectSettingsFile
@@ -445,7 +467,7 @@ export class WorkerConfigService {
   async saveRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsSaveResult> {
     const ctx = this.h.requireBound(windowId)
     const text = serializeProjectSettings(ctx.cfg)
-    const r = await saveToRepo(ctx.cfg.repoPath, ctx.cfg.mainBranch, text, this.artifactGitOps())
+    const r = await saveToRepo(await this.settingsRepoDirForWrite(ctx), ctx.cfg.mainBranch, text, this.artifactGitOps())
     return { commit: r.commit ?? null }
   }
 
@@ -773,6 +795,15 @@ export class WorkerConfigService {
     return { cfg: saved, migrated: true }
   }
 
+  /** 旧项目迁移（TK-49，本机看板）：triage / task-manager 仍是 `cwd: 'repo'` 时改为 `integration` 并写回 project.json；调用方对迁移过的角色做 relocate。 */
+  async migrateRepoSessionsToIntegration(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; roles: string[] }> {
+    const { cfg: changed, roles } = migrateDefaultSessionsToIntegration(cfg)
+    if (roles.length === 0) return { cfg, roles }
+    const saved = await this.h.store.update(cfg.slug, () => changed)
+    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为集成目录（TK-49）`)
+    return { cfg: saved, roles }
+  }
+
   /**
    * 一次性迁移（TK-369）：给每个未归档的已有项目补一个 L 档 worker「W-L-2」，只在启动时跑一次（标记文件 `migrations/add-w-l-2.json`）。
    * 项目已打开（有上下文）时走上下文：同步会话与提示词、通知窗口；未打开时直接改 project.json，下次打开时载入。
@@ -822,3 +853,19 @@ export class WorkerConfigService {
       .catch((e: unknown) => console.error('[项目] 写入补入会话事件失败：', errMsg(e)))
   }
 }
+
+/**
+ * triage / task-manager 的默认工作目录从仓库目录改为集成目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
+ * 改为 `integration`。纯函数（不写盘）；一次性、幂等——已经是 integration 或被用户自定义成别的值的角色不动。
+ * 集成目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
+ */
+export function migrateDefaultSessionsToIntegration(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
+  const targets = cfg.sessions.filter((s) => (s.role === 'triage' || s.role === 'task-manager') && s.cwd === 'repo')
+  if (targets.length === 0) return { cfg, roles: [] }
+  const names = new Set(targets.map((t) => t.role))
+  return {
+    cfg: { ...cfg, sessions: cfg.sessions.map((s) => (names.has(s.role) ? { ...s, cwd: 'integration' as const } : s)) },
+    roles: targets.map((t) => t.role)
+  }
+}
+

@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { gitSync } from './helpers/git'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -15,7 +15,7 @@ let app: AppInstance
 const doc = (meta: Record<string, string | number | boolean | string[]>, body: string): string =>
   ['---', ...Object.entries(meta).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), '---', '', body, ''].join('\n')
 
-const git = (...args: string[]): string => execFileSync('git', args, { cwd: app.env.repoPath, encoding: 'utf8' }).trim()
+const git = async (...args: string[]): Promise<string> => gitSync(app.env.repoPath, args)
 
 test.beforeAll(async () => {
   app = await launchApp()
@@ -50,10 +50,10 @@ test('创建项目并播种两个绑定讨论（一个已入库、一个草稿�
   mkdirSync(join(app.env.repoPath, 'docs'), { recursive: true })
   writeFileSync(join(app.env.repoPath, 'docs', 'plan.md'), '# 计划\n\n仓库里的版本\n')
   writeFileSync(join(app.env.repoPath, 'docs', 'guide.md'), '# 指南\n\n指南正文\n')
-  git('add', 'docs/plan.md', 'docs/guide.md')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'docs')
-  const planHash = git('hash-object', 'docs/plan.md')
-  const guideHash = git('hash-object', 'docs/guide.md')
+  await git('add', 'docs/plan.md', 'docs/guide.md')
+  await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'docs')
+  const planHash = await git('hash-object', 'docs/plan.md')
+  const guideHash = await git('hash-object', 'docs/guide.md')
   const dir = join(app.env.dataDir, 'projects', 'docrepo', 'discussions')
   const base = { status: 'discussing', createdBy: 'docrepo-architect', subscribers: ['docrepo-architect'], linkedDocs: [], questionVersion: 1, createdAt: '2026-11-24T01:00:00.000Z', updatedAt: '2026-11-24T02:00:00.000Z' }
   writeFileSync(join(dir, 'D-1-plan.md'), doc({ ...base, id: 'D-1', title: '发布计划', repoPath: 'docs/plan.md', repoDraft: true, repoBase: planHash, repoSeen: planHash }, '# 计划\n\n草稿里的新版本\n'))

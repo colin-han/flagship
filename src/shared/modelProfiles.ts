@@ -5,6 +5,7 @@
  */
 import type { WorkerTier } from './dispatchRules'
 import type { SmartResolution } from './smartProfiles'
+import { CONTEXT_LIMIT_MAX, CONTEXT_LIMIT_MIN, slotContextLimitOf } from './contextLimit'
 
 /** 固定 6 个槽位，与角色对应（D-51 q1 选 A）；Monitor 不新增槽位，从这 6 个里选。 */
 export const MODEL_SLOTS = ['plan', 'triage', 'reviewer', 'worker-high', 'worker-middle', 'worker-low'] as const
@@ -12,10 +13,15 @@ export type ModelSlot = (typeof MODEL_SLOTS)[number]
 
 export const isModelSlot = (v: unknown): v is ModelSlot => typeof v === 'string' && (MODEL_SLOTS as readonly string[]).includes(v)
 
-/** 一个槽位的规格：模型（别名或完整 id）+ 必填的 modelProvider（用户 2026-11-23 补充：绑定槽位的会话不再选 provider，由槽位决定）。 */
+/** 一个槽位的规格：模型（别名或完整 id）+ 必填的 modelProvider（用户 2026-11-23 补充：绑定槽位的会话不再选 provider，由槽位决定）+ 可选的 context 上限（TK-59）。 */
 export interface ModelSlotSpec {
   model: string
   modelProvider: string
+  /**
+   * 槽位的 context 上限（tokens，TK-59 / D-9）：触达时由 Claude Code 自动压缩。
+   * 省略 = 缺省 {@link DEFAULT_SLOT_CONTEXT_LIMIT}（400k）；0 = 不限；其余为 CONTEXT_LIMIT_MIN–CONTEXT_LIMIT_MAX 的整数。
+   */
+  contextLimit?: number
 }
 
 /** 新建 Profile 槽位的默认 provider。 */
@@ -55,7 +61,7 @@ export const slotTierLabel = (slot: ModelSlot): string | undefined => {
 const MODEL_NAME_RE = /^[A-Za-z0-9][\w.:[\]-]{0,99}$/
 const PROFILE_NAME_MAX = 100
 
-/** 校验并规范化 modelProfiles（settings.json 加载与界面 / MCP 保存共用）：每组 6 槽位齐全、model 合法、modelProvider 必填。不合法抛出带路径的错误。 */
+/** 校验并规范化 modelProfiles（settings.json 加载与界面 / MCP 保存共用）：每组 6 槽位齐全、model 合法、modelProvider 必填、contextLimit 合法（TK-59）。不合法抛出带路径的错误。 */
 export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): ModelProfiles {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error(`${prefix} 必须是对象（profile 名 → 槽位规格）`)
   const out: ModelProfiles = {}
@@ -74,7 +80,15 @@ export function normalizeModelProfiles(raw: unknown, prefix = 'modelProfiles'): 
       const providerRaw = (spec as Record<string, unknown>)['modelProvider']
       const provider = typeof providerRaw === 'string' ? providerRaw.trim() : ''
       if (provider === '' || provider.length > PROFILE_NAME_MAX) throw new Error(`${prefix}.${name}.${slot}.modelProvider 必填：必须是非空的 Model Provider 名`)
-      filled[slot] = { model, modelProvider: provider }
+      // contextLimit（TK-59）：省略 = 缺省 400k；0 = 不限；其余为 100k–1M 的整数 token 数
+      const limitRaw = (spec as Record<string, unknown>)['contextLimit']
+      if (limitRaw !== undefined) {
+        if (typeof limitRaw !== 'number' || !Number.isInteger(limitRaw)) throw new Error(`${prefix}.${name}.${slot}.contextLimit 必须是整数 token 数`)
+        if (limitRaw !== 0 && (limitRaw < CONTEXT_LIMIT_MIN || limitRaw > CONTEXT_LIMIT_MAX)) {
+          throw new Error(`${prefix}.${name}.${slot}.contextLimit 必须是 0（不限）或 ${CONTEXT_LIMIT_MIN / 1000}k–${CONTEXT_LIMIT_MAX / 1000}M 的 token 数`)
+        }
+      }
+      filled[slot] = { model, modelProvider: provider, ...(limitRaw !== undefined ? { contextLimit: limitRaw as number } : {}) }
     }
     const extra = Object.keys(rec).filter((k) => !isModelSlot(k))
     if (extra.length > 0) throw new Error(`${prefix}.${name} 有未知槽位：${extra.join('、')}（固定 6 个：${MODEL_SLOTS.join(' / ')}）`)
@@ -112,6 +126,11 @@ export function effectiveSlotProvider(provider: string, defaults: ModelDefaults 
 export interface SessionRuntimeResolution {
   model: string
   modelProvider: string
+  /**
+   * 槽位的 context 上限（TK-59）：槽位解析成功时带出（缺省 400k 已应用，0 = 不限）；
+   * 未绑定槽位 / 回退到默认模型时不带（回退的会话按不限处理，写死模型的会话没设也不限）。
+   */
+  contextLimit?: number
   /** 回退说明（时间线与界面提示用）；undefined = 按槽位解析成功或未绑定槽位 */
   fallback?: string
   /** 使用的智能 Profile 还没有确认当前网络（TK-333）：会话不得启动，值为智能 Profile 名（此时 model / modelProvider 只是占位） */
@@ -127,6 +146,7 @@ export interface SessionRuntimeResolution {
  * - 项目引用 @default 先解析成默认 Profile，槽位 provider 为 @default 再解析成默认 provider（TK-332，可叠加）；
  * - 解析出的 Profile 是智能 Profile 时，按当前已确认的网络取静态 Profile；未确认返回 awaitingNetwork，会话不得启动（TK-333）；
  * - 项目未引用 / 引用的 Profile 不存在 / 槽位缺模型 / 槽位引用的 provider 不存在 / 默认值未设置：回退到 app 默认模型 + claude-official，并给出说明。
+ * - 槽位解析成功时带出槽位的 context 上限（`contextLimit`，缺省 400k、0 = 不限）；回退时不带（TK-59，回退的会话按不限处理）。
  * 解析出的模型别名仍按解析出的 modelProvider 的 ANTHROPIC_DEFAULT_*_MODEL 映射（正交叠加，由调用方继续处理）。
  */
 export function resolveSessionRuntime(
@@ -161,7 +181,7 @@ export function resolveSessionRuntime(
   if (!provider || !opts.modelProviderExists(provider)) {
     return smartFallback(spec.modelProvider === USE_DEFAULT ? `Profile ${name} 的槽位 ${profileSlot} 使用默认 Model Provider，但默认 Model Provider ${provider} 不存在` : `Profile ${name} 的槽位 ${profileSlot} 引用的 Model Provider ${provider} 不存在`)
   }
-  return withVia({ model: spec.model, modelProvider: provider })
+  return withVia({ model: spec.model, modelProvider: provider, contextLimit: slotContextLimitOf(spec) })
 }
 
 /**

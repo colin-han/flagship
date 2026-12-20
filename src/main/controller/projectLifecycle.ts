@@ -35,6 +35,7 @@ import { EventLog } from '../store/eventLog'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
 import { notifyMergeEvent } from '../project/mergeNotice'
+import { finishKindOfEvent } from '../project/taskDiscussionSync'
 import { formatBytes, type ArchiveInfo, type ArchivePhase, type ArchivePreview, type ArchiveResult, type UnarchiveResult } from '../../shared/projectArchive'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../../shared/projectRemoval'
 import { RestoreWatchdog } from './restoreWatchdog'
@@ -327,7 +328,8 @@ export class ProjectLifecycleService {
     const added = filled.added
     progress?.('migrateReleaseBranch（迁移配置）')
     const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
-    const cfg = reviewerMoved.cfg
+    const cwdMoved = await this.h.workers.migrateRepoSessionsToIntegration(reviewerMoved.cfg)
+    const cfg = cwdMoved.cfg
     if (!ctx) {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
@@ -335,6 +337,10 @@ export class ProjectLifecycleService {
     // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
+    }
+    // triage / task-manager 的工作目录从仓库目录改为集成目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
+    for (const role of cwdMoved.roles) {
+      await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
     }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
@@ -501,6 +507,27 @@ export class ProjectLifecycleService {
   }
 
   /**
+   * webContents 身份变化（页面重载 / 渲染进程崩溃重建，TK-51）后的绑定自愈：把旧编号的窗口绑定迁移到新编号，
+   * 并向渲染层重新推送项目状态（渲染层初始化时的首查可能发生在迁移之前而拿到空，靠这条推送恢复界面）。
+   * 旧编号没有绑定时不动；干预状态等其余按窗口编号记录的资源不做迁移（一次性丢失，可接受）。
+   */
+  migrateWindowBinding(oldId: WindowId, newId: WindowId): void {
+    if (oldId === newId) return
+    const slug = this.h.bindings.get(oldId)
+    if (slug === undefined) return
+    this.h.bindings.delete(oldId)
+    this.h.bindings.set(newId, slug)
+    const ctx = this.h.contexts.get(slug)
+    if (ctx) {
+      this.h.deps.host.onWindowProject(newId, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, ctx.sessions.list())
+    }
+    this.broadcastRunning()
+    this.h.windowState.saveState()
+  }
+
+  /**
    * 窗口关闭：只解除绑定与窗口相关的资源（干预、正在看的终端、成本订阅等）；
    * 项目本身不停用，没有其他窗口时在后台继续运行（D-57）。停止项目走「停止项目并关闭窗口」/ 关闭项目。
    */
@@ -573,6 +600,8 @@ export class ProjectLifecycleService {
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
+      // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
         ctx.stale.tick().catch((err: unknown) => console.error('[自动重启] 任务边界检查失败：', errMsg(err)))
@@ -608,6 +637,18 @@ export class ProjectLifecycleService {
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
     })
+  }
+
+  /** 任务合并 / 标记完成 → 关联讨论（本机看板 D-10 / TK-62）：写记录、叫醒 Architect。失败只记日志，不影响任务本身。 */
+  private async syncFinishedTask(ctx: ProjectContext, e: FlagshipEvent): Promise<void> {
+    const sync = ctx.taskDiscussionSync
+    const kind = finishKindOfEvent(e)
+    if (!sync || !kind || !e.ref) return
+    try {
+      await sync.onFinished(await ctx.board.getTask(e.ref), kind)
+    } catch (err) {
+      console.error(`[任务同步] ${e.ref}（${kind === 'merged' ? '已合并' : '已标记完成'}）同步到关联讨论失败：`, errMsg(err))
+    }
   }
 
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */

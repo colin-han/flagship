@@ -152,18 +152,20 @@ test('设置 → 资源：队列非空但不在可独占期、编辑可独占期
   await expect(page.getByTestId('resource-save')).toBeDisabled()
   await page.getByTestId('resource-grace').fill('20')
 
-  // 可独占期支持跨零点：改成 22:00–06:00
+  // 取消一条申请
+  await items.nth(1).getByTestId('resource-queue-cancel').click()
+  await expect(items).toHaveCount(1)
+  await expect(page.getByTestId('resource-history')).toContainText('已取消')
+
+  // 可独占期支持跨零点：改成 22:00–06:00。放在队列断言之后（TK-51）：
+  // 22:00–06:00 期间运行时它包含「现在」，真实调度会立即授权剩下的申请、清空队列，
+  // 不能再放在会数队列项的步骤前面（与下方「先清空队列再设包含现在」的段落同理）
   const w = page.getByTestId('resource-window').first()
   await w.getByTestId('resource-window-start').fill('22:00')
   await w.getByTestId('resource-window-end').fill('06:00')
   await expect(w).toContainText('次日')
   await page.getByTestId('resource-save').click()
   await expect.poll(() => (JSON.parse(readFileSync(join(app.env.dataDir, 'resources.json'), 'utf8')) as { exclusiveWindows: unknown[] }[])[0].exclusiveWindows).toEqual([{ start: '22:00', end: '06:00' }])
-
-  // 取消一条申请
-  await items.nth(1).getByTestId('resource-queue-cancel').click()
-  await expect(items).toHaveCount(1)
-  await expect(page.getByTestId('resource-history')).toContainText('已取消')
   await page.screenshot({ path: screenshotPath('493-settings-resources') })
 })
 

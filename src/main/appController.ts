@@ -348,6 +348,7 @@ export class AppController {
       git: deps.update?.git,
       spawn: deps.update?.spawn,
       spawnWatchdog: deps.update?.spawnWatchdog,
+      scriptDir: deps.update?.scriptDir,
       canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
       hotEnabled: () => this.deps.settings.hotUpdate !== false && deps.host.reloadRenderers !== undefined,
@@ -669,7 +670,7 @@ export class AppController {
         backgroundSlugs: () => new Set(this.backgroundProjects()),
         settings: () => this.deps.settings,
         secrets: () => this.settingsOps.readSecrets(),
-        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role) })
+        effective: (role) => ({ model: ctx.sessions.configuredModelOf(role), modelProvider: ctx.sessions.effectiveProviderOf(role), contextLimit: ctx.sessions.effectiveContextLimitOfRole(role) })
       },
       session,
       sessionNames: ctx.sessionNames,
@@ -726,10 +727,26 @@ export class AppController {
         request: (tasks, reason) => this.resources.requestFor(ctx, tasks, reason),
         cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
       },
-      deferMerge: (taskId, reason, detail) => ctx.mergeDefer.defer(taskId, reason, detail),
+      deferMerge: (taskId, reason, detail) => {
+        // 新流程（TK-514 / TK-46，本机看板）：reviewer 在自己的 worktree 合并，集成目录的状态与它无关。
+        // 旧流程的「暂缓」在这里只会造成空转（tracker 检查的集成目录本来就干净 → 立即通知解除 → reviewer 再暂缓）。
+        // 不记录暂缓、直接返回引导文字，让 reviewer 按新流程重做。
+        const reviewerCwd = ctx.cfg.sessions.find((s) => s.role === 'reviewer')?.cwd
+        if (reviewerCwd === 'worktree') {
+          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要集成目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并前检查、提交，主工作分支由 app 快进。`
+        }
+        ctx.mergeDefer.defer(taskId, reason, detail)
+        return undefined
+      },
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
+      // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
+      discussionGate: (taskId, action) => {
+        const sync = ctx.taskDiscussionSync
+        if (!sync) return Promise.resolve()
+        return ctx.board.getTask(taskId).then((t) => sync.assertAssigneeReplied(t, action))
+      },
       deliverToSession: (role, key, text) => {
         const name = ctx.sessionNames[role]
         if (name === undefined) return
@@ -840,6 +857,13 @@ export class AppController {
 
   /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
   remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
+
+  /** 用户点限额徽标「额度已恢复，立即解除」（TK-64）：解除当前项目该角色所属账号的限额；该账号没有限额时返回 false。 */
+  quotaResume(windowId: WindowId, role: string): Promise<boolean> {
+    const ctx = this.requireBound(windowId)
+    if (!ctx.cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 不属于当前项目`)
+    return this.quota.manualResume(ctx, role)
+  }
   openOverviewWindow(...a: Parameters<WindowStateService['openOverviewWindow']>): ReturnType<WindowStateService['openOverviewWindow']> { return this.windowState.openOverviewWindow(...a) }
   openNewProjectWindow(...a: Parameters<WindowStateService['openNewProjectWindow']>): ReturnType<WindowStateService['openNewProjectWindow']> { return this.windowState.openNewProjectWindow(...a) }
   setOverviewWindowGeometry(...a: Parameters<WindowStateService['setOverviewWindowGeometry']>): ReturnType<WindowStateService['setOverviewWindowGeometry']> { return this.windowState.setOverviewWindowGeometry(...a) }
@@ -1041,6 +1065,7 @@ export class AppController {
   fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
   filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }
   repoTree(...a: Parameters<SessionIoService['repoTree']>): ReturnType<SessionIoService['repoTree']> { return this.sessionIo.repoTree(...a) }
+  integrationDirInfo(...a: Parameters<SessionIoService['integrationDirInfo']>): ReturnType<SessionIoService['integrationDirInfo']> { return this.sessionIo.integrationDirInfo(...a) }
   fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
   projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
@@ -1061,6 +1086,7 @@ export class AppController {
   cli(...a: Parameters<ClaudeRuntimeService['cli']>): ReturnType<ClaudeRuntimeService['cli']> { return this.claudeRuntime.cli(...a) }
   projectIconData(...a: Parameters<ProjectIconService['projectIconData']>): ReturnType<ProjectIconService['projectIconData']> { return this.projectIcons.projectIconData(...a) }
   crossProjectThreads(slug: string): Promise<XThread[]> { return this.crossProject.threadsOf(slug) }
+  iconRootDir(...a: Parameters<ProjectIconService['iconRootDir']>): ReturnType<ProjectIconService['iconRootDir']> { return this.projectIcons.iconRootDir(...a) }
   previewIconFile(...a: Parameters<ProjectIconService['previewIconFile']>): ReturnType<ProjectIconService['previewIconFile']> { return this.projectIcons.previewIconFile(...a) }
   listIconCandidates(...a: Parameters<ProjectIconService['listIconCandidates']>): ReturnType<ProjectIconService['listIconCandidates']> { return this.projectIcons.listIconCandidates(...a) }
   relativizeIconFile(...a: Parameters<ProjectIconService['relativizeIconFile']>): ReturnType<ProjectIconService['relativizeIconFile']> { return this.projectIcons.relativizeIconFile(...a) }
@@ -1104,5 +1130,9 @@ export class AppController {
     this.trustTerminals.windowClosed(a[0])
     this.setupAssistants.windowClosed(a[0])
     return this.lifecycle.windowClosed(...a)
+  }
+
+  migrateWindowBinding(...a: Parameters<ProjectLifecycleService['migrateWindowBinding']>): ReturnType<ProjectLifecycleService['migrateWindowBinding']> {
+    return this.lifecycle.migrateWindowBinding(...a)
   }
 }

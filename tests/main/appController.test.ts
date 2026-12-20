@@ -348,6 +348,22 @@ describe('窗口与项目绑定', () => {
     expect(sentTo(2, IPC_PUSH.projectChanged)).toHaveLength(0)
   })
 
+  it('webContents 身份变化后的绑定自愈（TK-51）：绑定迁到新编号并重新推送项目状态', async () => {
+    await controller.openProject(1, 'alpha')
+    controller.migrateWindowBinding(1, 9)
+    expect((await controller.getCurrentProject(9))?.slug).toBe('alpha')
+    await expect(controller.getCurrentProject(1)).resolves.toBeNull() // 旧编号的绑定已删
+    expect(sentTo(9, IPC_PUSH.projectChanged)).toHaveLength(1) // 迁移补发的推送（打开项目的推送发给了旧编号）
+    expect(sentTo(9, IPC_PUSH.sessions)).toHaveLength(1)
+    // 旧编号没有绑定：迁移是无操作
+    controller.migrateWindowBinding(7, 8)
+    await expect(controller.getCurrentProject(8)).resolves.toBeNull()
+    expect(sentTo(8, IPC_PUSH.projectChanged)).toHaveLength(0)
+    // 新旧编号相同（页面就绪但身份未变）：不动
+    controller.migrateWindowBinding(9, 9)
+    expect((await controller.getCurrentProject(9))?.slug).toBe('alpha')
+  })
+
   describe('切换项目 switchProject（TK-253）', () => {
     it('已在另一个窗口打开 → 聚焦那个窗口，当前窗口保持原项目，不新开窗口', async () => {
       await controller.openProject(1, 'alpha')
@@ -1297,7 +1313,8 @@ describe('新版本提示与自动更新 (A1)', () => {
       settings: { selfProject: 'alpha', ...settings },
       restartCountdownMs: COUNTDOWN,
       restartClock: clock,
-      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), ...update }
+      // 更新脚本从集成目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
+      update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), scriptDir: () => Promise.resolve('/repo'), ...update }
     })
   }
   const gateKinds = (): string[] => broadcasts.filter((b) => b.channel === IPC_PUSH.restartGate).map((b) => (b.args[0] as { gate: { kind: string } }).gate.kind)
@@ -1608,7 +1625,9 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
-    expect(cfg?.sessions.filter((s) => s.role !== 'reviewer').every((s) => s.cwd === 'repo')).toBe(true)
+    // triage / task-manager 同时被迁到集成目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
+    expect(cfg?.sessions.filter((s) => ['triage', 'task-manager'].includes(s.role)).every((s) => s.cwd === 'integration')).toBe(true)
+    expect(cfg?.sessions.filter((s) => ['architect', 'worker-1'].includes(s.role)).every((s) => s.cwd === 'repo')).toBe(true)
     expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
     expect(ensureCalls.some((c) => c.dir === '/wt/reviewer')).toBe(true)
     const events = await controller.listEvents(1)
@@ -1618,7 +1637,8 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
     // 再次打开不重复迁移
     controller.windowClosed(1)
     await controller.openProject(2, 'gamma')
-    expect((await controller.listEvents(2)).filter((e) => e.text.includes('工作目录已迁移'))).toHaveLength(1)
+    // reviewer + triage + task-manager 各一条，第二次打开不再迁移
+    expect((await controller.listEvents(2)).filter((e) => e.text.includes('工作目录已迁移'))).toHaveLength(3)
   })
 
   it('reviewer 已在旧目录运行：对账时不报工作目录不一致，标记需重启（空闲时自动重启到新目录）', async () => {
@@ -1650,7 +1670,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.map((s) => s.role)).toEqual([...legacyRoles, 'task-manager'])
-    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' })
+    expect(cfg?.sessions.at(-1)).toEqual({ role: 'task-manager', model: 'haiku', cwd: 'integration', modelProvider: 'claude-official' })
     expect((await controller.getSessions(1)).map((s) => s.role)).toContain('task-manager')
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
@@ -2755,8 +2775,10 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.rerunWorktreeSetup(1, 'w-2')).toEqual({ ok: true })
     expect(calls).toHaveLength(2)
     expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBeUndefined()
+    // triage 现在的工作目录是集成目录（TK-49）：可以重跑初始化
+    expect(await controller.rerunWorktreeSetup(1, 'triage')).toEqual({ ok: true })
     // 使用仓库目录的会话没有 worktree 可初始化
-    await expect(controller.rerunWorktreeSetup(1, 'triage')).rejects.toThrow('没有 worktree')
+    await expect(controller.rerunWorktreeSetup(1, 'architect')).rejects.toThrow('没有 worktree')
   })
 
   it('updateProjectSettings：改名称 / 目标 / 初始化命令并持久化，null 清除命令；非法命令被拒绝', async () => {
@@ -3949,6 +3971,19 @@ describe('模型 Profile（TK-278）', () => {
     await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
     expect((await controller.getSettings()).settings.modelProfiles?.['性能组']?.['worker-middle']).toEqual({ model: 'glm-5.3-flash', modelProvider: 'claude-official' })
     expect(JSON.parse(await readFile(join(paths.dataDir, 'settings.json'), 'utf8'))['modelProfiles']['性能组']['plan']).toEqual({ model: 'opus', modelProvider: 'claude-official' })
+  })
+
+  it('槽位 contextLimit（TK-59）：保存时超过该槽位模型的窗口被拒绝；上限变化时绑定槽位的运行中会话标记重启并写事件', async () => {
+    await controller.updateSettings({ modelProfiles: { 性能组: slots() } })
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { modelProfile: '性能组' })
+    await controller.updateSession(1, 'worker-1', { profileSlot: 'worker-middle' })
+    // worker-middle 的模型 glm-5.3-flash 窗口 200k：400k 拒绝
+    await expect(controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-5.3-flash', modelProvider: 'claude-official', contextLimit: 400_000 } } } })).rejects.toThrow(/worker-middle 的 context 上限超过模型窗口/)
+    // 150k 合法：模型与 provider 没变，只有上限变了 → 仍标记重启并写事件
+    await controller.updateSettings({ modelProfiles: { 性能组: { ...slots(), 'worker-middle': { model: 'glm-5.3-flash', modelProvider: 'claude-official', contextLimit: 150_000 } } } })
+    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('alpha-worker-1 引用的模型 Profile 内容已变更') && e.text.includes('context 上限 400k → 150k'))).toBe(true)
+    expect((await cfgOf())?.sessions.find((s) => s.role === 'worker-1')?.profileSlot).toBe('worker-middle')
   })
 
   it('项目引用 + 会话绑定槽位：运行中会话标记重启并写事件；重启后用槽位模型；写死模型不受影响', async () => {

@@ -510,8 +510,9 @@ function CoserImport({ onClose }: { onClose(): void }): React.JSX.Element {
 }
 
 /**
- * 模型 context 上限与价格覆盖（D-31）：一行一个模型，卡内保存，空 = 恢复默认。
+ * 模型窗口、context 上限与价格覆盖（D-31）：一行一个模型，卡内保存，空 = 恢复默认。
  * D-53：按 Model Provider 归属——provider 卡片里只编辑属于它的模型，owner=null 是不属于任何 provider 的「其他模型」。
+ * D-9：这里的「模型窗口」= 模型实际能装多少 token（只用于占用百分比与校验 context 上限），不是 Profile 槽位上的压缩上限。
  */
 function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null }): React.JSX.Element {
   const providers = view.settings.modelProviders ?? {}
@@ -549,7 +550,7 @@ function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null
   }
   const body = (
     <>
-      <Row label="context 上限" hint="每行 模型前缀 = token 数，可写 200k / 1m；会话启动时注入，用于自动压缩与占用显示">
+      <Row label="模型窗口" hint="每行 模型前缀 = token 数，可写 200k / 1m；模型实际能装多少 token；只用于占用百分比与校验 context 上限，不触发压缩">
         <textarea className="mono" rows={3} value={ctx} onChange={(e) => { setCtx(e.target.value); setMsg(null) }} placeholder="glm-4.7 = 200k" />
       </Row>
       <Row label="价格覆盖" hint="每行 模型 = 输入 输出 [缓存写 缓存读] [USD|CNY]，每百万 token；覆盖内置价目表">
@@ -573,7 +574,7 @@ function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null
     return (
       <section className="settings-card" data-setting-id="modelLimits" data-testid="model-limits-others">
         <header className="card-head">
-          <h4>其他模型的 context 上限与价格</h4>
+          <h4>其他模型的模型窗口、context 上限与价格</h4>
           {effects}
         </header>
         <p className="hint">不属于任何 Model Provider 的模型（如官方模型）；各 provider 的模型在它自己的卡片里。</p>
@@ -585,7 +586,7 @@ function ModelLimits({ view, owner }: { view: SettingsView; owner: string | null
   return (
     <details className="card-sub" data-testid={`model-limits-${owner}`} open={dirty || undefined}>
       <summary>
-        context 上限与价格 <span className="hint">（{count > 0 ? `${count} 个模型` : '未设置'}）</span> {effects}
+        模型窗口、context 上限与价格 <span className="hint">（{count > 0 ? `${count} 个模型` : '未设置'}）</span> {effects}
       </summary>
       {body}
     </details>
@@ -628,7 +629,7 @@ export function ProviderTab({ view, eff, onSave, onDelete }: { view: SettingsVie
           <header className="card-head">
             <h4>新增 provider</h4>
           </header>
-          {creating.profile.secretKeys.length > 0 ? <Hint text="模板已预填端点、模型映射和密钥变量名；保存时一并把粘贴的密钥加密存入系统钥匙串，并预填 glm 型号的 context 上限（智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M）。" /> : null}
+          {creating.profile.secretKeys.length > 0 ? <Hint text="模板已预填端点、模型映射和密钥变量名；保存时一并把粘贴的密钥加密存入系统钥匙串，并预填 glm 型号的模型窗口（智谱定价页：glm-4.7 为 200k，glm-5.3 系列为 1M）。" /> : null}
           <ProviderEditor key={creating.key} name={null} initial={creating.profile} initialName={creating.name} view={view} onSave={onSave} onDone={() => setCreating(null)} />
         </section>
       ) : (

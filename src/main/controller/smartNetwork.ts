@@ -2,6 +2,10 @@ import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { IPC_PUSH, type NetworkStateView } from '../../shared/ipc'
 import { effectiveProfileName, resolveSessionRuntime, smartProfileOf, type ModelDefaults } from '../../shared/modelProfiles'
+import { formatLimit } from '../../shared/contextLimit'
+
+/** 解析结果里的 context 上限的时间线写法：0 / undefined = 不限，其余紧凑 token 数。 */
+const limitText = (v: number | undefined): string => (v === undefined || v <= 0 ? '不限' : formatLimit(v))
 import type { GatewayInfo, GatewayRule } from '../../shared/smartProfiles'
 import { GatewayWatcher, probeGateway, readDefaultGateway, readGatewayFile, runCmd, runScutil } from '../network/gateway'
 import { SmartProfileGate } from '../network/smartGate'
@@ -184,10 +188,10 @@ export class SmartNetworkService {
         if (cfg?.profileSlot && prev !== undefined && next !== undefined && prev !== next) {
           const a = resolveSessionRuntime(cfg, { ...opts(prev), projectProfile: ctx.cfg.modelProfile })
           const b = resolveSessionRuntime(cfg, { ...opts(next), projectProfile: ctx.cfg.modelProfile })
-          if (a.model !== b.model || a.modelProvider !== b.modelProvider) {
+          if (a.model !== b.model || a.modelProvider !== b.modelProvider || a.contextLimit !== b.contextLimit) {
             await ctx.sessions.markFreshOnNextStart(rt.role)
             await ctx.events
-              .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} 网络切换后改用静态 Profile ${next}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}` })
+              .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `${rt.name} 网络切换后改用静态 Profile ${next}：模型 ${a.model} → ${b.model}${a.modelProvider !== b.modelProvider ? `，Model Provider ${a.modelProvider} → ${b.modelProvider}` : ''}${a.contextLimit !== b.contextLimit ? `，context 上限 ${limitText(a.contextLimit)} → ${limitText(b.contextLimit)}` : ''}` })
               .catch((e: unknown) => console.error('[智能 Profile] 写入事件失败：', errMsg(e)))
           }
         }

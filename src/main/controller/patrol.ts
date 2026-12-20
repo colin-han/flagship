@@ -3,6 +3,8 @@ import { findNestedRepos, realDeps } from '../git/gitStatus'
 import { DEFAULT_WATCHDOG, WATCHDOG_PREFIX } from '../watchdog'
 import { defaultGit } from '../update/selfUpdate'
 import { errMsg } from './constants'
+import { integrationLocationOfCtx } from './integration'
+import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** PatrolService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -34,10 +36,17 @@ export class PatrolService {
     this.h = h
   }
 
-  /** 项目的所有仓库目录：根仓库 + 嵌套子仓库（多仓库项目的代码改动常只在子仓库里，TK-166）。 */
-  private async repoDirs(repoPath: string): Promise<string[]> {
-    const nested = await findNestedRepos(repoPath, this.h.deps.gitDeps ?? realDeps).catch(() => [])
-    return [repoPath, ...nested.map((rel) => join(repoPath, rel))]
+  /**
+   * 项目的所有仓库目录：根仓库 + 嵌套子仓库（多仓库项目的代码改动常只在子仓库里，TK-166）。
+   * 嵌套子仓库要到集成目录（检出主工作分支的目录）的工作区里找——它是主工作分支检出后才有的目录结构，仓库目录 repoPath
+   * 检出的可能是别的分支（本机看板 TK-48），不读它的工作区。集成目录还没创建时只剩根仓库：对它只跑 git 对象层面的命令
+   * （log / rev-parse / merge-base / cat-file），在哪个目录执行结果都一样。
+   */
+  private async repoDirs(ctx: ProjectContext): Promise<string[]> {
+    const loc = await integrationLocationOfCtx(ctx)
+    if (!loc.exists) return [ctx.cfg.repoPath]
+    const nested = await findNestedRepos(loc.dir, this.h.deps.gitDeps ?? realDeps).catch(() => [])
+    return [loc.dir, ...nested.map((rel) => join(loc.dir, rel))]
   }
 
   /**
@@ -49,7 +58,7 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     let latest: number | undefined
-    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+    for (const dir of await this.repoDirs(ctx)) {
       try {
         const out = (await git(dir, ['log', '-1', '--format=%ct', `${ctx.cfg.mainBranch}..${branch}`])).trim()
         const sec = Number(out)
@@ -71,7 +80,7 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     const results: Array<boolean | undefined> = []
-    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) results.push(await repoBranchMerged(git, dir, branch, ctx.cfg.mainBranch))
+    for (const dir of await this.repoDirs(ctx)) results.push(await repoBranchMerged(git, dir, branch, ctx.cfg.mainBranch))
     if (results.includes(false)) return false
     return results.includes(true) ? true : undefined
   }
@@ -81,7 +90,7 @@ export class PatrolService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return false
     const git = this.h.deps.update?.git ?? defaultGit
-    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+    for (const dir of await this.repoDirs(ctx)) {
       try {
         await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
         return true
@@ -101,7 +110,7 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     const results: Array<boolean | undefined> = []
-    for (const dir of await this.repoDirs(ctx.cfg.repoPath)) {
+    for (const dir of await this.repoDirs(ctx)) {
       try {
         await git(dir, ['cat-file', '-e', `${commit}^{commit}`])
       } catch {

@@ -58,7 +58,12 @@ async function connect(extra: Partial<FlagshipReadSource> = {}, ctxExtra: Partia
     backgroundSlugs: () => new Set(['alpha']),
     settings: () => settings,
     secrets: () => secrets,
-    effective: (role) => ({ model: role === 'architect' ? 'opus' : 'sonnet', modelProvider: role === 'architect' ? 'claude-official' : 'glm' }),
+    effective: (role) => ({
+      model: role === 'architect' ? 'opus' : 'sonnet',
+      modelProvider: role === 'architect' ? 'claude-official' : 'glm',
+      // 槽位上限 400k 被窗口 200k 截断（architect）；worker-1 用会话自己的 400k
+      contextLimit: role === 'architect' ? { limit: 200_000, source: 'slot', beforeWindow: 400_000 } : { limit: 400_000, source: 'session' }
+    }),
     log: (m) => logs.push(m),
     ...extra
   }
@@ -101,6 +106,9 @@ describe('flagship R0 只读工具（TK-357）', () => {
       projectModelProfile: string | null
     }
     const glm = out.modelProviders.find((p) => p.name === 'glm')
+    // Profile 槽位带 contextLimit（TK-59）：省略时显示缺省 400k
+    const profiles = (await call('flagship_model_list')).text
+    expect(JSON.parse(profiles)['modelProfiles']['Claude Official'].plan).toEqual({ model: 'opus', modelProvider: 'claude-official', contextLimit: 400_000 })
     expect(glm?.set?.['ANTHROPIC_BASE_URL']).toBe('https://glm.example.com/api')
     expect(glm?.set?.['ANTHROPIC_AUTH_TOKEN']).toBe('<已打码>')
     expect(glm?.secrets).toEqual([
@@ -141,15 +149,15 @@ describe('flagship R0 只读工具（TK-357）', () => {
     expect(JSON.parse(bad.text)['slug']).toBe('alpha') // 多余参数被忽略，仍只返回本项目
   })
 
-  it('flagship_session_config_get：模型 / 槽位 / 档位 / 禁用 / context 上限与有效模型；role 过滤；未知角色报错', async () => {
+  it('flagship_session_config_get：模型 / 槽位 / 档位 / 禁用 / 有效 context 上限与来源；role 过滤；未知角色报错', async () => {
     const { call } = await connect()
     const all = JSON.parse((await call('flagship_session_config_get')).text) as { sessions: Array<Record<string, unknown>> }
     expect(all.sessions).toHaveLength(2)
     const w = all.sessions.find((s) => s['role'] === 'worker-1')
-    expect(w).toMatchObject({ session: 'alpha-worker-1', model: 'sonnet', modelProvider: 'glm', effectiveModel: 'sonnet', effectiveModelProvider: 'glm', tier: 'M', contextLimit: 400000, profileSlot: null, workerId: 1, displayName: 'W-M-1' })
+    expect(w).toMatchObject({ session: 'alpha-worker-1', model: 'sonnet', modelProvider: 'glm', effectiveModel: 'sonnet', effectiveModelProvider: 'glm', tier: 'M', contextLimit: 400_000, contextLimitSource: 'session', contextLimitBeforeWindow: null, sessionContextLimit: 400_000, profileSlot: null, workerId: 1, displayName: 'W-M-1' })
     expect(w?.['disabled']).toMatchObject({ reason: '测试' })
     const a = all.sessions.find((s) => s['role'] === 'architect')
-    expect(a).toMatchObject({ profileSlot: 'plan', effectiveModel: 'opus', effectiveModelProvider: 'claude-official' })
+    expect(a).toMatchObject({ profileSlot: 'plan', effectiveModel: 'opus', effectiveModelProvider: 'claude-official', contextLimit: 200_000, contextLimitSource: 'slot', contextLimitBeforeWindow: 400_000, sessionContextLimit: null })
     const one = JSON.parse((await call('flagship_session_config_get', { role: 'architect' })).text) as { sessions: unknown[] }
     expect(one.sessions).toHaveLength(1)
     const miss = await call('flagship_session_config_get', { role: 'nope' })

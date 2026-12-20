@@ -16,8 +16,8 @@ export interface ContextWindows {
 }
 export const DEFAULT_CONTEXT_WINDOWS: ContextWindows = { default: 200_000, extended: 1_000_000 }
 
-/** 上限的来源（悬停提示里说明）。 */
-export type ContextLimitSource = 'override' | 'official' | 'extended-suffix' | 'default' | 'config'
+/** 上限的来源（悬停提示里说明）；config = 会话设置的 contextLimit，slot = Profile 槽位的 contextLimit（TK-59）。 */
+export type ContextLimitSource = 'override' | 'official' | 'extended-suffix' | 'default' | 'config' | 'slot'
 
 export interface ContextLimitInput {
   /** 会话配置的模型（别名或 id，可带 `[1m]`） */
@@ -240,9 +240,9 @@ export interface ContextMonitorDeps {
   /** 写回会话运行时状态（undefined = 清除） */
   /** 会话的 Model Provider 是否官方（缺省视为官方） */
   officialProfile?: (session: SessionRuntime) => boolean
-  /** 会话配置的 contextLimit（TK-95）；有则占用百分比按它计算（不超过模型窗口） */
-  configuredLimit?: (session: SessionRuntime) => number | undefined
-  set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; modelWindow?: number; at: string; model?: string } | undefined) => void
+  /** 会话的有效 context 上限（TK-59：会话设置 > 槽位缺省 400k，已与模型窗口取小；undefined limit = 不限，同未配置）；有则占用百分比按它计算（不超过模型窗口）。slot = 槽位名、raw = 截断前的原始上限（TK-61 左栏来源文案用） */
+  configuredLimit?: (session: SessionRuntime) => { limit: number | undefined; source: 'session' | 'slot'; slot?: string; raw?: number } | undefined
+  set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; modelWindow?: number; limitSlot?: string; limitBeforeWindow?: number; at: string; model?: string } | undefined) => void
 }
 
 const ALIVE = new Set<SessionRuntime['status']>(['busy', 'idle', 'waiting'])
@@ -269,15 +269,20 @@ export class ContextMonitor {
         limit = windows.extended
         limitSource = 'official'
       }
-      // 配置了会话 contextLimit：按它计算（不超过模型窗口）；超过时不再扩大窗口，百分比可以大于 100%。
+      // 配置了有效 context 上限（会话设置或槽位，TK-59）：按它计算（不超过模型窗口）；超过时不再扩大窗口，百分比可以大于 100%。
       const cfgLimit = this.deps.configuredLimit?.(s)
       let modelWindow: number | undefined
-      if (cfgLimit !== undefined && cfgLimit > 0) {
+      let limitSlot: string | undefined
+      let limitBeforeWindow: number | undefined
+      if (cfgLimit !== undefined && cfgLimit.limit !== undefined && cfgLimit.limit > 0) {
         modelWindow = limit
-        limit = Math.min(cfgLimit, limit)
-        limitSource = 'config'
+        limit = Math.min(cfgLimit.limit, limit)
+        limitSource = cfgLimit.source === 'slot' ? 'slot' : 'config'
+        // 来源明细（TK-61）：槽位名与截断前的原始上限，左栏悬停显示用
+        if (cfgLimit.slot) limitSlot = cfgLimit.slot
+        if (cfgLimit.raw !== undefined && cfgLimit.raw > limit) limitBeforeWindow = cfgLimit.raw
       }
-      this.deps.set(s.name, { tokens: usage.tokens, limit, limitSource, ...(modelWindow !== undefined ? { modelWindow } : {}), at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
+      this.deps.set(s.name, { tokens: usage.tokens, limit, limitSource, ...(modelWindow !== undefined ? { modelWindow } : {}), ...(limitSlot !== undefined ? { limitSlot } : {}), ...(limitBeforeWindow !== undefined ? { limitBeforeWindow } : {}), at: usage.at ?? now, ...(usage.model ? { model: usage.model } : {}) })
     }
   }
 }

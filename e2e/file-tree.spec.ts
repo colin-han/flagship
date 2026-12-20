@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { expect, test, type Page } from '@playwright/test'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -178,4 +179,109 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   expect(lightKw).not.toBe(darkKw)
   await window.screenshot({ path: screenshotPath('file-code-light') })
   await window.emulateMedia({ colorScheme: 'dark' })
+})
+
+test('文件树：展开所有 / 收起所有文件夹（本机看板 TK-45）', async () => {
+  const { window } = app
+  // 追加深层目录到共享 repo（前一个用例已造 docs/、src/main/controller 等与根下的 notes.txt / README.md）
+  mkdirSync(join(app.env.repoPath, 'a', 'b', 'c'), { recursive: true })
+  mkdirSync(join(app.env.repoPath, 'lib', 'x', 'y', 'z'), { recursive: true })
+  writeFileSync(join(app.env.repoPath, 'a', 'b', 'c', 'deep.txt'), '深层文件\n')
+  writeFileSync(join(app.env.repoPath, 'lib', 'x', 'y', 'z', 'very-deep.md'), '# 更深\n')
+  // 性能实测（任务要求「条目上限 20000 的极端情况」）：在共享 repo 里生成约 19000 个文件（加上其他文件总量贴近但不超
+  // repoTree 的 20000 上限，避免截断让树结构失真）。放在 docs/bulk/ 下：docs（一级，有文件不合并、默认展开）里
+  // bulk 是普通目录行，bulk 非一级默认折叠——点「展开所有」前行数少，展开后 bulk 的文件行全部出现，能测出真实耗时。
+  // （不能放在根下的单链目录里：顶层链行默认展开，文件行点击前就全可见了。）
+  // 全部 git add（临时测试仓库，git 纪律的「明确路径」针对给本项目提交代码；这里是对 fixture 仓库造数据），
+  // 让 repoTree 的 cached 输出按路径序稳定覆盖全部文件。
+  mkdirSync(join(app.env.repoPath, 'docs', 'bulk'), { recursive: true })
+  for (let i = 0; i < 19000; i++) writeFileSync(join(app.env.repoPath, 'docs', 'bulk', `f-${String(i).padStart(5, '0')}.txt`), 'x\n')
+  // docs 里放一个自己的文件：保证 docs「有文件不合并」，bulk 无论单跑（用例 1 未造 docs/bound.md）还是连跑都折叠，
+  // 默认行数少、「展开所有」才有真实的展开动作可测
+  writeFileSync(join(app.env.repoPath, 'docs', 'keeper.txt'), '占位\n')
+  execFileSync('git', ['add', '-A'], { cwd: app.env.repoPath })
+
+  // 建独立项目（展开状态按项目记忆，不受上一用例影响）：空态（单独跑本用例时）在本窗口建；
+  // 已有项目打开（TK-465）则在「＋ 新项目」弹出的新窗口里建
+  let win2: Page = window
+  if (await window.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).isVisible().catch(() => false)) {
+    await createProjectViaUi(window, { name: 'TreeAll', repoPath: app.env.repoPath })
+  } else {
+    const winPromise = app.electronApp.waitForEvent('window')
+    await window.locator('.sidebar-footer button', { hasText: '新项目' }).click()
+    win2 = await winPromise
+    await win2.waitForLoadState('domcontentloaded')
+    await fillNewProjectInWindow(win2, { name: 'TreeAll', repoPath: app.env.repoPath })
+  }
+
+  await win2.getByTestId('panel-tab-files').click()
+  await expect(win2.getByTestId('file-tree')).toBeVisible({ timeout: 30_000 })
+  // 默认（未设置整体默认值）：一级目录与顶层链行展开、非一级折叠 → docs（一级）下的 guide（非一级）不可见，
+  // 其深层文件 deep.md 不可见；a/b/c 是顶层合并链，deep.txt 默认就可见
+  await expect(win2.locator('[data-path="docs/guide/deep.md"]')).toHaveCount(0)
+  await expect(win2.locator('[data-path="a/b/c/deep.txt"]')).toBeVisible()
+
+  // 性能实测（分批渲染，写进进展记录）：点「展开所有」先渲染首批（500 行，首屏要快）；
+  // 之后每次滚动到底续 500 行，在页面里循环滚到底直到行数不再增长（全部批次续完）
+  const rowsBefore = await win2.locator('.file-tree-row').count()
+  const t0 = Date.now()
+  await win2.getByTestId('file-tree-expand-all').click()
+  await expect
+    .poll(async () => await win2.locator('.file-tree-row').count(), { timeout: 15_000, intervals: [50] })
+    .toBeGreaterThan(rowsBefore) // 首批已渲染
+  const firstBatchMs = Date.now() - t0
+  const t1 = Date.now()
+  await win2.locator('.right-panel').evaluate(async (el: HTMLElement) => {
+    // 反复滚到底（实际滚动容器是 .right-panel）：每批渲染后高度增加、行数增长；连续两轮行数不变说明批次续完了
+    let last = -1
+    for (let i = 0; i < 80; i++) {
+      el.scrollTop = el.scrollHeight
+      await new Promise((r) => setTimeout(r, 120))
+      const count = el.querySelectorAll('.file-tree-row').length
+      if (count === last) break
+      last = count
+    }
+  })
+  const allMs = Date.now() - t1
+  const rowsAfter = await win2.locator('.file-tree-row').count()
+  console.log(`[TK-45] 展开所有：${rowsBefore} 行 → 首批 ${Date.now() - t0 >= 0 ? firstBatchMs : '?'}ms，滚动续载到全部 ${rowsAfter} 行约 ${allMs}ms`)
+  await expect(win2.locator('[data-path="a/b/c/deep.txt"]')).toBeVisible() // 不用手动点就能看到多级目录下的文件
+  await expect(win2.locator('[data-path="lib/x/y/z/very-deep.md"]')).toBeVisible()
+  await expect(win2.locator('[data-path="docs/bulk/f-18999.txt"]')).toBeVisible()
+
+  // 收起所有：一级目录也收起，深层与二级文件行都消失；根下直接放的文件仍在
+  await win2.getByTestId('file-tree-collapse-all').click()
+  await expect(win2.locator('[data-path="a/b/c/deep.txt"]')).toHaveCount(0)
+  await expect(win2.locator('[data-path="lib/x/y/z/very-deep.md"]')).toHaveCount(0)
+  await expect(win2.locator('[data-path="docs/bulk/f-00000.txt"]')).toHaveCount(0)
+  await expect(win2.locator('[data-path="README.md"]')).toBeVisible()
+  await expect(win2.locator('[data-path="notes.txt"]')).toBeVisible()
+  await expect(win2.locator('[data-path="docs"]')).toHaveAttribute('aria-expanded', 'false')
+  await expect(win2.locator('[data-path="src/main/controller"]')).toHaveAttribute('aria-expanded', 'false')
+  // 收起后列表滚回顶部
+  const scrollTop = await win2.locator('.right-panel').evaluate((el: HTMLElement) => el.scrollTop)
+  expect(scrollTop).toBe(0)
+
+  // 之后单独点开一个目录只展开它：docs 开了，a 与 bulk 仍收起
+  await win2.locator('[data-path="docs"]').click()
+  await expect(win2.locator('[data-path="docs/keeper.txt"]')).toBeVisible()
+  await expect(win2.locator('[data-path="a/b/c/deep.txt"]')).toHaveCount(0)
+  await expect(win2.locator('[data-path="docs/bulk/f-00000.txt"]')).toHaveCount(0)
+
+  // 刷新页面后状态保持（整体收起 + docs 单独展开，按项目记忆）
+  await win2.reload()
+  await expect(win2.getByTestId('project-switch')).toContainText('TreeAll', { timeout: 30_000 })
+  await win2.getByTestId('panel-tab-files').click()
+  await expect(win2.getByTestId('file-tree')).toBeVisible({ timeout: 30_000 })
+  await expect(win2.locator('[data-path="docs"]')).toHaveAttribute('aria-expanded', 'true')
+  await expect(win2.locator('[data-path="docs/keeper.txt"]')).toBeVisible()
+  await expect(win2.locator('[data-path="a/b/c/deep.txt"]')).toHaveCount(0)
+
+  // 筛选状态下两个按钮不可用
+  await win2.getByTestId('file-tree-filter').fill('deep')
+  await expect(win2.getByTestId('file-tree-expand-all')).toBeDisabled()
+  await expect(win2.getByTestId('file-tree-collapse-all')).toBeDisabled()
+  await win2.getByTestId('file-tree-filter').fill('')
+  await expect(win2.getByTestId('file-tree-expand-all')).toBeEnabled()
+  await win2.screenshot({ path: screenshotPath('file-tree-expand-all') })
 })

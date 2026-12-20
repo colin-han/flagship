@@ -60,7 +60,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
 - **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
 - **压力段未清零时拒绝发布（D-89 / TK-438）**：git common dir 下有 `flagship-stress-pending`（app 写入：有待跑的压力段或未收尾的压力段修复任务）时，脚本在前置校验阶段报错退出并列出任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下。详见 `docs/requirements/merge-checks.md` §6。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
-  - 同名发布分支 `release/v<版本>` 是上次失败的遗留（未合入 `main`、未被 worktree 检出）时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支；已合入 `main` 或被 worktree 检出则报错退出。
+  - 同名发布分支 `release/v<版本>` 是上次失败的遗留时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支。发布与否只认 tag：「分支是 `main` 的祖先」不说明版本发布过（遗留分支可能恰好指向当时 `main` 的位置）；tag `v<版本>` 已存在（该版本发布过）或遗留分支被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
 - `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
 - **develop 只会被快进，绝不产生新提交**，分两步：① 发布分支合并 `develop` 得到合并提交 M 后（升版本号与检查之前）立即把 `develop` 快进到 M，发布期间 reviewer 新合并的任务直接建立在 M 之上、不会分叉；② `main` 快进并打 tag 后再把 `develop` 快进到 `main`（带上版本号提交），使 `develop == main`。
@@ -72,6 +72,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 版本号遵循 semver，默认 patch。
 - **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`），热更新同样设 `FLAGSHIP_HOT_SKIP_CHECKS=1` 跳过检查；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
 - bash 脚本须兼容 macOS 自带 bash 3.2：`set -u` 下可能为空的数组一律用 `${ARR[@]+"${ARR[@]}"}` 展开。
+- agent 会话（经 volta 拉起）里裸 `node` 不可用：会话环境带着 volta 的递归保护变量 `_VOLTA_TOOL_RECURSION`，此时 `node` 解析不到项目 pin、本机又没有默认 runtime，报「Node is not available」。`scripts/` 下的 shell 脚本执行 node 一律用 `NODE_CMD`（有 volta 时 `volta run node`，否则 `node`），与 `YARN_CMD`（`volta run yarn`）同一写法，不要直接写裸 `node` 调用。
 - 界面左栏底部显示当前版本号与构建提交（如 `v0.1.0 · 82af9ab`）；界面从热更新加载时带「· 热更新」标记。
 
 ### 热更新（只改前端的发布，D-24 / TK-181）
@@ -96,6 +97,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - Node 包管理统一用 `volta run yarn`。
 - 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
+- **仓库目录与集成目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**集成目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用集成目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。

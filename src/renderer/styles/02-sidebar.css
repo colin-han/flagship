@@ -37,6 +37,8 @@
 .context-menu-item:hover, .context-menu-item:focus-visible { background: var(--bg-hover); outline: none; }
 .context-menu-item.danger { color: var(--red); }
 .context-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+/* 菜单底部的一行说明（TK-64）：不可点、次要色 */
+.context-menu-hint { padding: 5px 10px 3px; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--gray); }
 .dot-busy { background: var(--orange); }

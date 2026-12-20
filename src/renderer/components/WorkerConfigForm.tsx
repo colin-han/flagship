@@ -5,12 +5,12 @@ import { groupProfiles, mappingText, profileDescription, profileInfoOf, type Pro
 import { autoDisplayName, DISPLAY_NAME_MAX, validateDisplayName } from '@shared/workerIdentity'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { DEFAULT_RUN_MODE, inferTier, modeRangesText, RUN_MODE_LABEL, TIER_LABEL, TIERS, type WorkerTier } from '@shared/dispatchRules'
-import { CONTEXT_LIMIT_MIN } from '@shared/contextLimit'
+import { CONTEXT_LIMIT_MIN, formatLimit } from '@shared/contextLimit'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { useNetworkState } from '../useNetworkState'
 import { modelDefaultsOf } from '../sessionProvider'
 import { effectiveProfileName, resolveSessionRuntime, SLOT_LABEL, slotTierLabel, USE_DEFAULT } from '@shared/modelProfiles'
-import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
+import { contextLimitChoiceOf, CUSTOM_MODEL, LIMIT_CUSTOM, LIMIT_NONE, LIMIT_SLOT, MODEL_PRESETS, MODEL_SLOTS, modelChoiceOf, resolveContextLimitChoice, resolveModel, slotDecidesTier, slotModeOf, FIXED_MODE, SLOT_MODE } from '../workerForm'
 
 /** 模型（haiku / sonnet / opus / fable / 自定义）与 Model Provider 的编辑控件，新增与修改 worker 共用。 */
 export interface WorkerConfigValue {
@@ -86,11 +86,13 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
   const [slotMode, setSlotMode] = useState(initSlot.mode)
   const [slot, setSlot] = useState<ModelSlot | ''>(initSlot.slot)
   const [tier, setTier] = useState<WorkerTier | ''>(initial.tier ?? '')
-  const initLimit = contextLimitChoiceOf(initial.contextLimit)
+  // context 上限（本机看板 TK-61 / D-9）：绑定槽位的会话没有自己的显式设置时停在「跟随槽位」；
+  // 写死模型的会话首项仍是「不限」。LIMIT_SLOT 解析为 undefined = 不提交 contextLimit（编辑时由调用方传 null 清除已有设置）。
+  const initLimit = initSlot.mode === SLOT_MODE && initial.contextLimit === undefined ? { choice: LIMIT_SLOT, customK: '' } : contextLimitChoiceOf(initial.contextLimit)
   const [limitChoice, setLimitChoice] = useState(initLimit.choice)
   const [limitCustomK, setLimitCustomK] = useState(initLimit.customK)
-  const contextLimit = resolveContextLimitChoice(limitChoice, limitCustomK)
-  const limitError = contextLimit === null ? '请输入正数（单位 k tokens）' : contextLimit !== undefined && contextLimit < CONTEXT_LIMIT_MIN ? `不能低于 ${CONTEXT_LIMIT_MIN / 1000}k` : undefined
+  const contextLimit = limitChoice === LIMIT_SLOT ? undefined : resolveContextLimitChoice(limitChoice, limitCustomK)
+  const limitError = limitChoice === LIMIT_SLOT ? undefined : contextLimit === null ? '请输入正数（单位 k tokens）' : contextLimit !== undefined && contextLimit < CONTEXT_LIMIT_MIN ? `不能低于 ${CONTEXT_LIMIT_MIN / 1000}k` : undefined
   const [name, setName] = useState('')
   const trimmedName = name.trim()
   const nameError = nameMode && trimmedName !== '' ? validateDisplayName(trimmedName, nameMode.existingNames) : undefined
@@ -121,6 +123,14 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
             { profiles: allProfiles, projectProfile, modelProviderExists: (n) => (builtinProviders ?? []).includes(n) || Object.hasOwn(customProviders ?? {}, n), defaultModel, defaults: modelDefaults }
           )
   const disabled = busy || slotInvalid || fixedInvalid || nameError !== undefined || limitError !== undefined || (requireChange === true && !changed)
+  // 「跟随槽位」选项的当前值（TK-61）：槽位解析出的上限（缺省 400k 已应用，0 = 不限）；槽位没选出来时只显示「跟随槽位」
+  const slotLimitLabel = slotMode === SLOT_MODE && effective?.contextLimit !== undefined ? `跟随槽位（当前 ${effective.contextLimit === 0 ? '不限' : formatLimit(effective.contextLimit)}）` : '跟随槽位'
+  /** 切换「跟随 Profile 槽位 / 写死模型」时下拉的选项与当前值联动（TK-61）：不在另一模式里停在不存在的选项上 */
+  const switchSlotMode = (mode: string): void => {
+    setSlotMode(mode)
+    if (mode === FIXED_MODE && limitChoice === LIMIT_SLOT) setLimitChoice(LIMIT_NONE)
+    if (mode === SLOT_MODE && limitChoice === LIMIT_NONE && initial.contextLimit === undefined) setLimitChoice(LIMIT_SLOT)
+  }
 
   return (
     <div className="worker-form" {...blockingProps}>
@@ -136,11 +146,11 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
         <span>模型配置</span>
         <span role="radiogroup" aria-label="模型配置方式" className="slot-mode">
           <label className="settings-check">
-            <input type="radio" name="slot-mode" checked={slotMode === SLOT_MODE} onChange={() => setSlotMode(SLOT_MODE)} />
+            <input type="radio" name="slot-mode" checked={slotMode === SLOT_MODE} onChange={() => switchSlotMode(SLOT_MODE)} />
             <span>跟随 Profile 槽位</span>
           </label>
           <label className="settings-check">
-            <input type="radio" name="slot-mode" checked={slotMode === FIXED_MODE} onChange={() => setSlotMode(FIXED_MODE)} />
+            <input type="radio" name="slot-mode" checked={slotMode === FIXED_MODE} onChange={() => switchSlotMode(FIXED_MODE)} />
             <span>写死模型</span>
           </label>
         </span>
@@ -158,6 +168,12 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
                 Model <code className="mono">{effective.model}</code>
                 <span className="effective-sep">·</span>
                 Provider <code className="mono">{effective.modelProvider}</code>
+                {effective.contextLimit !== undefined ? (
+                  <>
+                    <span className="effective-sep">·</span>
+                    上限 <code className="mono">{effective.contextLimit === 0 ? '不限' : formatLimit(effective.contextLimit)}</code>
+                  </>
+                ) : null}
               </div>
               <div className="effective-source">
                 来源：
@@ -252,10 +268,11 @@ export function WorkerConfigForm({ initial, submitLabel, busy, requireChange, na
       </label>
       ) : null}
       <label>
-        <span title={`触达时自动压缩；不限 = 使用模型窗口；最低 ${CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效`}>
+        <span title={`触达时自动压缩；不限 = 使用模型窗口；最低 ${CONTEXT_LIMIT_MIN / 1000}k，不超过模型窗口，重启会话后生效。跟随槽位时用模型 Profile 里该槽位的上限，可在设置 → 模型里改`}>
           context 上限 <span className="label-hint">触达时自动压缩 · 重启会话后生效</span>
         </span>
-        <select value={limitChoice} onChange={(e) => setLimitChoice(e.target.value)}>
+        <select value={limitChoice} onChange={(e) => setLimitChoice(e.target.value)} data-testid="context-limit-select">
+          {slotMode === SLOT_MODE ? <option value={LIMIT_SLOT}>{slotLimitLabel}</option> : null}
           <option value={LIMIT_NONE}>不限</option>
           {[200_000, 400_000, 600_000].map((n) => (
             <option key={n} value={String(n)}>

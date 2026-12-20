@@ -61,12 +61,12 @@ export interface FileTreeRow {
 }
 
 /** 树 → 可见行（展开后的扁平列表，渲染与缩进参考线按 depth 画，不靠 DOM 嵌套）。入参需已合并。 */
-export function flattenTree(nodes: readonly CompactNode[], topLevel: boolean, expanded: Record<string, boolean>): FileTreeRow[] {
+export function flattenTree(nodes: readonly CompactNode[], topLevel: boolean, expanded: Record<string, boolean>, all?: AllDefault): FileTreeRow[] {
   const out: FileTreeRow[] = []
   const walk = (list: readonly CompactNode[], atTop: boolean, depth: number): void => {
     for (const n of list) {
       out.push({ node: n, depth, topLevel: atTop })
-      if (n.dir && isDirExpanded(n.path, atTop, expanded)) walk(n.children, false, depth + 1)
+      if (n.dir && isDirExpanded(n.path, atTop, expanded, all)) walk(n.children, false, depth + 1)
     }
   }
   walk(nodes, topLevel, 0)
@@ -130,6 +130,31 @@ export function filterFiles(files: readonly string[], query: string): string[] {
 /** 目录展开状态的存储键（按项目）。 */
 export const expandedKey = (slug: string): string => `flagship.fileTree.expanded:${slug}`
 
+/** 「全部展开 / 全部收起」的整体默认值（本机看板 TK-45）：按项目存储，单个目录的覆盖表叠加在它上面。 */
+export type AllDefault = 'open' | 'closed'
+
+/** 整体默认值的存储键（按项目；与覆盖表分开存，旧数据只有覆盖表、读出来就是未设置 = 旧行为）。 */
+export const allDefaultKey = (slug: string): string => `flagship.fileTree.expandedDefault:${slug}`
+
+/** 读整体默认值；缺失 / 损坏返回 undefined（未设置 = 旧行为：一级目录展开，其余折叠）。 */
+export function loadAllDefault(storage: Pick<KvStorage, 'getItem'>, slug: string): AllDefault | undefined {
+  try {
+    const v = storage.getItem(allDefaultKey(slug))
+    return v === 'open' || v === 'closed' ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 写整体默认值；undefined = 清除（回到未设置）。 */
+export function saveAllDefault(storage: Pick<KvStorage, 'setItem'>, slug: string, v: AllDefault | undefined): void {
+  try {
+    storage.setItem(allDefaultKey(slug), v ?? '')
+  } catch {
+    // 存储不可用时仅在本次运行内有效
+  }
+}
+
 /** 读某项目的目录展开覆盖表（路径 → 是否展开）；缺失 / 损坏返回空表（一级目录默认展开，其余默认折叠）。 */
 export function loadExpandedFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<string, boolean> {
   try {
@@ -151,8 +176,12 @@ export function saveExpandedFor(storage: Pick<KvStorage, 'setItem'>, slug: strin
   }
 }
 
-/** 目录行是否展开：用户没动过的按默认（一级目录展开，其余折叠）。 */
-export const isDirExpanded = (path: string, topLevel: boolean, saved: Record<string, boolean>): boolean => saved[path] ?? topLevel
+/**
+ * 目录行是否展开（本机看板 TK-45）：单个覆盖 → 整体默认值（全部展开 / 全部收起）→ 默认（一级目录展开，其余折叠）。
+ * 「全部展开 / 收起」只写整体默认值并清空覆盖表（不把几千个目录路径逐个写进存储）；之后单点某个目录才产生新的覆盖。
+ */
+export const isDirExpanded = (path: string, topLevel: boolean, saved: Record<string, boolean>, all?: AllDefault): boolean =>
+  saved[path] ?? (all !== undefined ? all === 'open' : topLevel)
 
 /** 一次讨论引用的形状（store 里的 discussions 子集）。 */
 type DiscussionLike = { id: string; repoPath?: string }

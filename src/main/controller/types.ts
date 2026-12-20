@@ -1,6 +1,7 @@
 import type { RepoDocService } from '../discussionRepo/repoDocService'
 import type { ArtifactMigrationResult } from '../discussionRepo/artifactMigration'
 import type { ArchiveOps } from '../git/projectArchive'
+import type { IntegrationLocation } from '../git/integrationDir'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
@@ -14,6 +15,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
+import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
 import type { ClaudeCli } from '../session/claudeCli'
 import type { SecretCipher } from '../session/secretStore'
@@ -121,6 +123,8 @@ export interface UpdateDeps {
   git?: GitRunner
   spawn?: SpawnFn
   spawnWatchdog?: SpawnWatchdog
+  /** 更新脚本所在的目录（缺省：app 自身项目的集成目录；测试注入） */
+  scriptDir?: (project: ProjectConfig) => Promise<string>
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
   /** 启动时判定的运行位置 */
@@ -261,12 +265,19 @@ export interface ProjectContext {
   mergeDefer: MergeDeferTracker
   /** 集成目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「集成目录不干净」 */
   integrationDir?: string
+  /**
+   * 集成目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
+   * 每次调用重新解析（不缓存）：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。
+   */
+  integrationLocation?: () => Promise<IntegrationLocation>
   /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
+  /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */
+  taskDiscussionSync?: TaskDiscussionSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void
 }
