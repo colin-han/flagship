@@ -77,14 +77,15 @@ describe('Artifact 提交到集成目录（TK-339）', () => {
   )
 
   it(
-    '超时报错；主工作分支不在集成目录检出时也等待',
+    '集成目录检出的不是主工作分支：立即报错（不等待、不退避），原因写明下一步',
     async () => {
       const r = await makeRepo()
       roots.push(r.root)
       r.git('switch', '-q', '-c', 'other')
       const deps = fakeDeps()
-      await expect(withArtifactLock(r.repo, 'develop', async () => 'never', deps, 10_000)).rejects.toThrow(/暂时不能提交.*不在主工作分支 develop/)
-      expect(deps.waits.length).toBeGreaterThan(0)
+      await expect(withArtifactLock(r.repo, 'develop', async () => 'never', deps, 10_000)).rejects.toThrow(/不能提交 artifact.*不在主工作分支 develop.*切回 develop/)
+      expect(deps.waits).toHaveLength(0)
+      await expect(import('node:fs/promises').then((m) => m.stat(join(r.repo, '.git', ARTIFACT_LOCK)))).rejects.toThrow()
     },
     REAL_PROCESS_TIMEOUT_MS
   )

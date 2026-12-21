@@ -1,4 +1,5 @@
 import { cleanupReviewBranches, landReviewedCommit } from '../git/reviewLanding'
+import { ensureWorktree } from '../git/gitService'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
@@ -280,7 +281,11 @@ export class ContextFactory {
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged),
-      log: (m) => console.log(m)
+      log: (m) => console.log(m),
+      // 主工作分支没有在任何 worktree 检出时，写操作按需建出集成目录（TK-531；复用会话 worktree 的 ensureWorktree）
+      ensureIntegration: async (loc) => {
+        await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })
+      }
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
     // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
