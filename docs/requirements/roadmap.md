@@ -392,6 +392,15 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | D-108 讨论 / 任务 / Roadmap 组件化方案（任务模型详细设计） | 采用 A2；先 M0 再 M1，M2 / M3 等用户确认 M1 体验后再排；在本机隔离目录安装 DSH 验证 | P-11：TK-503 / 504 / 505 |
 | D-109 P-11 是否结束 | 用户确认结束；目前没有计划中的阶段 | TK-507 |
 
+### D-110 ~ D-113（2026-12-13 ~ 12-21）
+
+| 讨论 | 结论 | 落地 |
+|---|---|---|
+| D-110 M1 试用与是否开始 M2 | 用户自己按 `packages/dsh-plugin` 的 README 装上试用；M2 等用户试用满意并提出后再写方案，architect 不主动推进 | — |
+| D-111 把另一个项目的工作流引擎集成进 Flagship（业务 step 以外挂插件包提供） | 待用户回答（needs-user） | — |
+| D-112 `@flagship/dsh-plugin` 安装（绑定 README） | 安装报 `declares no dsh.bundle`：补 bundle 声明，版本放宽到 `0.2.3-alpha.4 \|\| 0.3.0-rc.1`；用户 12-21 在 DSH Desktop 上实测可安装、「讨论」tab 可用；写操作、SSE 推送、提问接管在 Desktop 上未逐项验证 | TK-526 / 529 |
+| D-113 用户输入二次转交的用例盘点与 triage 提示词优化 | 6 条建议全部采纳：task-manager 改白名单 + 排除项、`[to:]` 只转一次不抄送、关于 Flagship 自身 / triage 规则的指令转 architect、重发照常转发、转发后不给自己记 route_note、Jev 路由同步；提示词生效后删除各项目 triage memory 里的重复条目；发错项目窗口的情况不改动 | TK-528 |
+
 ### D-1 追问（2026-12-11，用户答复）
 
 | 问题 | 用户决定 |
@@ -402,12 +411,14 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-373（项目设置修改主分支目录） | 取消，以后需要时再提 |
 | 接下来的方向 | 等 D-103 方案定了，再排「组件化 / 接入 DSH」阶段；期间按需求走随时通道 |
 
-### 当前待定（2026-12-13）
+### 当前待定（2026-12-21）
 
-- **M2 是否开始**（看板与 Team 任务镜像）：等用户试用 M1（`packages/dsh-plugin`）后决定。
+- **M2 是否开始**（看板与 Team 任务镜像）：用户已在 DSH Desktop 装上 M1；等用户试用满意并提出后再排（D-110）。
+- **D-111**（另一个项目的工作流引擎集成进 Flagship）：14 题等待用户回答。
+- **TK-528 发布后**：architect 删除各项目 triage memory 里已被提示词覆盖的重复条目（D-113）。
+- **TK-531**（P0）：主工作分支未检出的项目无法定论入库，待修复。
 - **P-8 遗留**：真实环境补走链路的结果待回填 [onboarding.md](onboarding.md) §6。
 - **P-10 遗留**：尚未在真实的夜间可独占期跑过（用户决定不专门演练）。
-- TK-502（12-12 远端同步）挂起，等远端网络恢复。
 - 当前没有进行中或计划中的阶段，需求走随时通道。
 
 ## 5. 任务索引
@@ -944,17 +955,42 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-494 自绘窗口标题栏 | P0 | released |
 | TK-495 修复压力段 #22（titlebar 全屏留白） | P0 | released |
 | TK-496 roadmap.md 补 P-10 阶段小结 | P2 | released |
-| TK-497 docs: roadmap.md 补到 TK-496、D-78 ~ D-106 结论索引 | P2 | merged |
-| TK-498 顶部提示（资源、发布 / 更新状态等）合并进标题栏 | P0 | merged |
+| TK-497 docs: roadmap.md 补到 TK-496、D-78 ~ D-106 结论索引 | P2 | released |
+| TK-498 顶部提示（资源、发布 / 更新状态等）合并进标题栏 | P0 | released |
 | TK-499 同步各 remote 到 develop（scheduler 生成，12-11） | P1 | done |
-| TK-500 docs: roadmap.md 同步 D-1（12-11）结论 | P2 | merged |
-| TK-501 发布失败的提示保持显示，直到用户关闭 | P0 | merged |
-| TK-502 同步各 remote 到 develop（scheduler 生成，12-12） | P1 | blocked（远端网络不通） |
-| TK-503 M0：yarn workspaces + 抽出 packages/board-core（P-11） | P1 | merged |
-| TK-504 M1 预研：隔离安装 DSH 验证接口（P-11） | P1 | merged |
-| TK-505 M1：DSH 原生插件 packages/dsh-plugin（P-11） | P1 | merged |
-| TK-506 修复 costService 测试依赖真实时钟 | P0 | merged |
-| TK-507 docs: roadmap.md 补 P-11 阶段小结 | P2 | in_progress |
+| TK-500 docs: roadmap.md 同步 D-1（12-11）结论 | P2 | released |
+| TK-501 发布失败的提示保持显示，直到用户关闭 | P0 | released |
+| TK-502 同步各 remote 到 develop（scheduler 生成，12-12） | P1 | done |
+| TK-503 M0：yarn workspaces + 抽出 packages/board-core（P-11） | P1 | released |
+| TK-504 M1 预研：隔离安装 DSH 验证接口（P-11） | P1 | released |
+| TK-505 M1：DSH 原生插件 packages/dsh-plugin（P-11） | P1 | released |
+| TK-506 修复 costService 测试依赖真实时钟 | P0 | released |
+| TK-507 docs: roadmap.md 补 P-11 阶段小结 | P2 | released |
+| TK-508 未分配任务上的用户留言立即交给 architect 处理 | P0 | released |
+| TK-509 修复：独占锁授给了挂起中的任务，任务不运行 | P0 | released |
+| TK-510 同步各 remote 到 develop（scheduler 生成，12-16） | P1 | released |
+| TK-511 主入口默认显示方式改为「对话分组」（D-99） | P1 | released |
+| TK-512 右栏页签栏与收起按钮固定在顶部，每个页签加快捷键 | P0 | released |
+| TK-513 修复压力段 #29（shortcuts-columns） | P0 | released |
+| TK-514 reviewer 改用独立 worktree：在临时分支上合并验证，通过后快进主工作分支 | P0 | released |
+| TK-515 同步各 remote 到 develop（scheduler 生成，12-17） | P1 | done |
+| TK-516 修复：等待网络确认期间被反复「自动唤醒」，时间线刷屏 | P1 | released |
+| TK-517 调查：triage 冷启动 / 预唤醒期间收到的用户输入没有转发 | P1 | released |
+| TK-518 triage 回合结束仍未转发的用户输入，由 app 兜底转给 architect | P1 | released |
+| TK-519 修复：新建项目时主工作分支不存在，基线分支写死 main | P0 | released |
+| TK-520 建项目助手创建的项目，在主入口时间线最上方保留创建对话 | P1 | released |
+| TK-521 项目归档：总览窗口加「归档」按钮，未提交改动先打包进压缩包 | P1 | released |
+| TK-522 同步各 remote 到 develop（scheduler 生成，12-18） | P1 | released |
+| TK-523 总览窗口显示已归档项目，带「恢复」按钮 | P1 | released |
+| TK-524 归档前由项目 architect 与用户沟通打包 / 清理清单 | P1 | released |
+| TK-525 Monitor 工作目录不存在时启动前自动重建，spawn 失败报出真实原因 | P1 | released |
+| TK-526 dsh-plugin 声明 dsh.bundle，支持从 DSH 插件页安装（D-112） | P0 | released |
+| TK-527 同步各 remote 到 develop（scheduler 生成，12-19） | P1 | merged |
+| TK-528 triage 提示词与 Jev 路由：task-manager 改白名单 + 排除项等（D-113） | P1 | merged |
+| TK-529 dsh-plugin README 补记 DSH Desktop 实测可用（D-112） | P2 | merged |
+| TK-530 同步各 remote 到 develop（scheduler 生成，12-21） | P1 | done |
+| TK-531 修复：主工作分支未检出时讨论定论入库失败（按需创建集成目录，长期不可用立即报错） | P0 | todo |
+| TK-532 docs: roadmap.md 补到 TK-531、D-110 ~ D-113 | P2 | in_progress |
 | TK-30（本机看板）自动更新启动超时先弹确认框：由用户选「回滚到上一版」还是「继续等待」，无人应答才自动回滚 | P0 | merged |
 | TK-31（本机看板）右栏分页（一）：页签骨架——现有讨论 / 任务归为「看板」页，Git 移到独立的「Git」页，「文件」页占位 | P0 | merged |
 | TK-32（本机看板）右栏分页（二）：「文件」页——集成目录文件树，点文件在详情面板预览；md / html 直接打开关联讨论 | P0 | merged |
