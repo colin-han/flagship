@@ -32,7 +32,8 @@ import { lastCommitOf, listRepoDocs, readRepoBytes, readRepoHtml, readRepoText, 
  * 文件版本以主工作分支的提交为准，内容从**集成目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
  * 集成目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
  * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/integrationDir.ts），主工作分支换了位置下一次操作就跟过去。
- * 集成目录还没创建时：读文件 / 绑定 / 入库的操作报「集成目录尚未创建」，轮询只记日志。
+ * 集成目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开讨论）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「集成目录尚未创建」，轮询只记日志。
+ * 集成目录检出的不是主工作分支这类不会自己消失的原因，withArtifactLock 立即报错，不退避等待。
  *
  * md / html 是文档；其余文本文件（代码、配置……，kind = text，本机看板 D-7 / TK-36）走同一套流程，区别只有：
  * - 主题是文件原文（text 格式，一字不改），定论时不要求 `## 结论` 段，原文原样写回文件（不追加换行）；
@@ -60,6 +61,11 @@ export interface RepoDocDeps {
   onChange: () => void
   log?: (m: string) => void
   pollMs?: number
+  /**
+   * 创建集成目录（TK-531）：主工作分支没有在任何 worktree 检出、`<worktreeRoot>/integration` 也不存在时，写操作（绑定 / 入库 / 移动）先调它
+   * 建出检出主工作分支的 worktree（复用 ensureWorktree）；失败抛带 git 真实原因的错误。不提供时不自动创建（读路径、老测试）。
+   */
+  ensureIntegration?: (loc: IntegrationLocation) => Promise<void>
 }
 
 export type TopicInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'text'; content: string }
@@ -121,8 +127,19 @@ export class RepoDocService {
   constructor(private readonly d: RepoDocDeps) {}
 
   /** 重新解析集成目录（每个操作开始时调用，不缓存到下一次）。 */
-  private async locate(): Promise<IntegrationLocation> {
-    this.loc = await integrationLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
+  private async locate(create = false): Promise<IntegrationLocation> {
+    const resolve = (): Promise<IntegrationLocation> => integrationLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
+    this.loc = await resolve()
+    // 写操作：集成目录还不存在就按需创建（只读路径继续提示「尚未创建」，不为读取去建 worktree）
+    if (create && !this.loc.exists && this.d.ensureIntegration) {
+      try {
+        await this.d.ensureIntegration(this.loc)
+      } catch (e) {
+        throw new Error(`无法创建集成目录（${this.loc.dir}，主工作分支 ${this.branch} 的 worktree）：${errText(e)}`, { cause: e })
+      }
+      this.d.log?.(`[讨论入库] 已创建集成目录 ${this.loc.dir}（主工作分支 ${this.branch}）`)
+      this.loc = await resolve()
+    }
     return this.loc
   }
 
@@ -142,9 +159,9 @@ export class RepoDocService {
   }
 
   /** 串行执行（同一讨论的绑定 / 镜像 / 入库不交错） */
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
+  private serial<T>(fn: () => Promise<T>, opts: { create?: boolean } = {}): Promise<T> {
     const run = async (): Promise<T> => {
-      await this.locate()
+      await this.locate(opts.create)
       return fn()
     }
     const next = this.chain.then(run, run)
@@ -362,7 +379,7 @@ export class RepoDocService {
       this.index = undefined
       this.d.onChange()
       return { discussion: await this.d.board.getDiscussion(id), text }
-    })
+    }, { create: rawPath !== null })
   }
 
   /** 首次绑定的三种情况（§2.3 表）。 */
@@ -672,7 +689,7 @@ export class RepoDocService {
         this.index = undefined
         this.d.onChange()
       })
-    )
+    , { create: true })
   }
 
   /** 写入 / 提交失败后尽力把集成目录恢复原状（失败只记日志，不掩盖原始错误）。 */
@@ -772,7 +789,7 @@ export class RepoDocService {
       this.index = undefined
       this.d.onChange()
       return { discussion: await this.d.board.getDiscussion(created.id), created: true, fileExists: st.exists, ...(uncommitted ? { uncommitted } : {}), ...(bindError ? { bindError } : {}) }
-    })
+    }, { create: true })
   }
 
   // ---------- 生命周期 ----------

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { MIGRATION_COMMIT_MESSAGE, migrateArtifacts } from '../../../src/main/discussionRepo/artifactMigration'
 import { RepoDocService } from '../../../src/main/discussionRepo/repoDocService'
+import { ensureWorktree } from '../../../src/main/git/gitService'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { parseDiscussionBody } from '@flagship/board-core'
@@ -876,16 +877,20 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
     const board = new BoardStore(dataDir, new EventLog(dataDir))
     const timers: Array<() => void> = []
     const logs: string[] = []
+    const counters = { sleeps: 0 }
     const cfg = { repoPath: r.repo, mainBranch, worktreeRoot: worktreeRootOf ? worktreeRootOf(r) : r.worktreeRoot }
     const svc = new RepoDocService({
       cfg: () => cfg,
       board,
-      git: { git: realGit(), sleep: async () => undefined, now: () => Date.now() },
+      git: { git: realGit(), sleep: async () => void counters.sleeps++, now: () => Date.now() },
       now: () => Date.now(),
       setTimer: (fn) => timers.push(fn),
       clearTimer: () => undefined,
       onChange: () => undefined,
-      log: (m) => logs.push(m)
+      log: (m) => logs.push(m),
+      ensureIntegration: async (loc) => {
+        await ensureWorktree(r.repo, loc.dir, { branch: loc.branch })
+      }
     })
     board.beforeSettle = (id) => svc.commitDraft(id)
     const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.question ?? ''
@@ -897,7 +902,7 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
       log: r.git(r.repo, 'log', '--format=%s').trim().split('\n'),
       readme: ''
     })
-    return { ...r, board, svc, logs, topicOf, newDiscussion, mainSnapshot }
+    return { ...r, board, svc, logs, topicOf, newDiscussion, mainSnapshot, get sleeps() { return counters.sleeps } }
   }
 
   it(
@@ -936,31 +941,69 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
   )
 
   it(
-    '集成目录尚未创建：绑定、@ 补全、定论入库都报「集成目录尚未创建」，轮询只记日志不抛错',
+    '集成目录尚未创建：读路径（轮询、@ 补全、路径检查）只提示「集成目录尚未创建」，不为读取去建 worktree',
     async () => {
       // 主工作分支（develop）还没有检出，<worktreeRoot>/integration 也不存在
       const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
+      t.git(t.repo, 'branch', 'develop', 'main')
       expect(await t.svc.sync()).toBe(0)
       expect(t.logs.some((m) => m.includes('集成目录尚未创建'))).toBe(true)
-      const id = await t.newDiscussion('新文档', '# 新文档\n\n草稿')
-      await expect(t.svc.bind(id, 'README.md', ARCH)).rejects.toThrow('集成目录尚未创建')
       await expect(t.svc.checkPath('v6/a.md')).rejects.toThrow('集成目录尚未创建')
       await expect(t.svc.searchFiles('v6')).rejects.toThrow('集成目录尚未创建')
-      await expect(t.svc.openForFile('v6/a.md', '看一下', ARCH)).rejects.toThrow('集成目录尚未创建')
+      expect(await stat(join(t.root, 'wt-not-created')).then(() => true, () => false)).toBe(false)
       // 仓库目录（main）完好：没有文件被写进去，也没有新提交
       expect(t.git(t.repo, 'status', '--porcelain')).toBe('')
       expect(t.git(t.repo, 'log', '--format=%s').trim().split('\n')).toEqual(['main only', 'init'])
-      // 绑定一个还不存在的文件并定论：草稿留在讨论里，不写入任何目录
+    },
+    T
+  )
+
+  it(
+    '主工作分支没有在任何 worktree 检出、集成目录不存在：带草稿定论自动创建 worktree 并提交到主工作分支，讨论进入 settled（TK-531）',
+    async () => {
+      const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
+      t.git(t.repo, 'branch', 'develop', 'main')
+      const dir = join(t.root, 'wt-not-created', 'integration')
+      const id = await t.newDiscussion('新文档', '# 新文档\n\n草稿\n\n## 结论\n\n定了')
       await t.board.patchDiscussion(id, (doc) => {
         doc.repoPath = 'docs/new.md'
         doc.repoDraft = true
         doc.repoBase = ''
         doc.repoSeen = ''
       })
-      await expect(t.board.replyDiscussion(id, ARCH, '定论', 'settled')).rejects.toThrow('集成目录尚未创建')
+      expect((await t.board.replyDiscussion(id, ARCH, '定论', 'settled')).status).toBe('settled')
+      // worktree 建在 <worktreeRoot>/integration，检出 develop；提交在 develop 上，文件在其中
+      expect(t.git(dir, 'branch', '--show-current').trim()).toBe('develop')
+      expect(t.git(dir, 'log', '--format=%s', '-1').trim()).toBe(`docs(discussion): ${id} 新文档`)
+      expect(await readFile(join(dir, 'docs/new.md'), 'utf8')).toContain('定了')
+      expect(t.git(dir, 'status', '--porcelain')).toBe('')
+      // 仓库目录（main）不受影响
+      expect(t.git(t.repo, 'status', '--porcelain')).toBe('')
+      expect(t.git(t.repo, 'log', '--format=%s').trim().split('\n')).toEqual(['main only', 'init'])
+      expect(t.logs.some((m) => m.includes('已创建集成目录'))).toBe(true)
+    },
+    T
+  )
+
+  it(
+    '集成目录检出的不是主工作分支：定论立即报错（带目录与下一步），不退避等待，草稿保留（TK-531）',
+    async () => {
+      // 主工作分支 develop；<worktreeRoot>/integration 存在但检出的是 feature/x
+      const t = await setupSplit('develop')
+      t.git(t.repo, 'branch', 'develop', 'main')
+      const id = await t.newDiscussion('新文档', '# 新文档\n\n草稿\n\n## 结论\n\n定了')
+      await t.board.patchDiscussion(id, (doc) => {
+        doc.repoPath = 'docs/new.md'
+        doc.repoDraft = true
+        doc.repoBase = ''
+        doc.repoSeen = ''
+      })
+      const err = await t.board.replyDiscussion(id, ARCH, '定论', 'settled').then(() => undefined, (e: unknown) => (e instanceof Error ? e.message : String(e)))
+      expect(err).toMatch(/不在主工作分支 develop（是 feature\/x）.*切回 develop/)
+      expect(err).toContain(t.integration)
+      expect(t.sleeps).toBe(0)
       expect((await t.board.getDiscussion(id)).status).not.toBe('settled')
       expect((await t.board.getDiscussion(id)).repoDraft).toBe(true)
-      expect(await stat(join(t.repo, 'docs')).then(() => true, () => false)).toBe(false)
     },
     T
   )
