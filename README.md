@@ -124,6 +124,8 @@ resources/     图标等打包资源
 docs/
   requirements/  需求与设计文档
   signing.md     代码签名说明
+  demo-player.md 演示播放器：把剧本做成可逐步播放的网页
+demo/          演示播放器（不进 app 包）
 ```
 
 ## 文档
