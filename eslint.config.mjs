@@ -7,7 +7,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['src/renderer/**/*.{ts,tsx}', 'packages/dsh-plugin/src/client/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'demo/src/**/*.{ts,tsx}', 'packages/dsh-plugin/src/client/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules
   },
