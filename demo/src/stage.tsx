@@ -124,7 +124,7 @@ export class Stage {
 
   /** 剧本写的目标不在画面里：多半是界面改了选择器，需要改剧本 */
   private reportMissing(frame: DemoFrame, target: DemoTarget): void {
-    console.error(`[demo] 第 ${frame.step} 步第 ${frame.beat} 拍：画面里找不到 ${JSON.stringify(target)}`)
+    console.error(`[demo] ${frame.code} 第 ${frame.beat} 拍：画面里找不到 ${JSON.stringify(target)}`)
   }
 
   private scroll(frame: DemoFrame): void {

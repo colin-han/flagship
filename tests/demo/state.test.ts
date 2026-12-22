@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseDiscussionBody } from '@flagship/board-core'
 import script from '../../demo/examples/demo'
-import { checkScript, flattenSteps, frameAt, type DemoFrame } from '../../demo/src/state'
+import { checkScript, findStep, flattenSteps, frameAt, type DemoFrame } from '../../demo/src/state'
 import type { DemoScript } from '../../demo/src/types'
 import { Player, type PlayerView } from '../../demo/src/player'
 
@@ -17,6 +17,13 @@ describe('示例剧本', () => {
     const copy = JSON.parse(JSON.stringify(script)) as DemoScript
     for (let n = 1; n <= total; n++) expect(frameAt(copy, n)).toEqual(frameAt(script, n))
   })
+})
+
+describe('「幕-步」编号', () => {
+  const steps = flattenSteps(script)
+  it('每幕从 1 起编', () => expect(steps.map((s) => s.code)).toEqual(['1-1', '1-2', '1-3', '1-4', '1-5', '2-1', '2-2']))
+  it.each([['2-1', 6], ['6', 6], ['1-5', 5], ['3-1', undefined], ['1-6', undefined], ['0', undefined], ['', undefined], [null, undefined]] as const)('网址里写 %s → 第 %s 步', (text, n) => expect(findStep(steps, text)?.n).toBe(n))
+  it('画面带着自己的编号', () => expect(frameAt(script, 7).code).toBe('2-2'))
 })
 
 describe('frameAt', () => {
@@ -43,7 +50,7 @@ describe('checkScript 拦下写错的剧本', () => {
     ['时间倒流', oneStep([{ at: '2026-01-05T08:00:00+08:00' }]), /早于/],
     ['时间没写时区', oneStep([{ at: '2026-01-05T10:00:00' }]), /时区/],
     ['没有项目却显示项目界面', oneStep([{ ui: { view: 'project' } }]), /还没有项目/],
-    ['回复不存在的讨论', oneStep([{ changes: [{ op: 'reply', id: 'D-9', author: 'user', body: 'x' }] }]), /第 1 步「s」：还没有讨论 D-9/],
+    ['回复不存在的讨论', oneStep([{ changes: [{ op: 'reply', id: 'D-9', author: 'user', body: 'x' }] }]), /1-1「s」：还没有讨论 D-9/],
     ['空步骤', oneStep([]), /没有任何一拍/]
   ])('%s', (_name, bad, message) => expect(() => checkScript(bad)).toThrow(message))
 })

@@ -27,6 +27,8 @@ export interface DemoWorld {
 export interface DemoFrame {
   /** 从 1 开始；0 = 开场前 */
   step: number
+  /** 「幕-步」编号；开场前为空 */
+  code: string
   beat: number
   world: DemoWorld
   ui: DemoUi
@@ -36,12 +38,17 @@ export interface DemoFrame {
 export interface FlatStep {
   /** 从 1 开始 */
   n: number
+  /** 「幕-步」编号，如 2-3 = 第 2 幕第 3 步；观众和作者都用它指某一步 */
+  code: string
   act: DemoAct
   actIndex: number
   step: DemoStep
 }
 
-export const flattenSteps = (script: DemoScript): FlatStep[] => script.acts.flatMap((act, actIndex) => act.steps.map((step) => ({ act, actIndex, step }))).map((s, i) => ({ ...s, n: i + 1 }))
+export const flattenSteps = (script: DemoScript): FlatStep[] => script.acts.flatMap((act, actIndex) => act.steps.map((step, i) => ({ act, actIndex, step, code: `${actIndex + 1}-${i + 1}` }))).map((s, i) => ({ ...s, n: i + 1 }))
+
+/** 网址里的 step：「幕-步」编号（2-3）或总序号（11）；不存在返回 undefined。 */
+export const findStep = (steps: FlatStep[], text: string | null): FlatStep | undefined => steps.find((s) => s.code === text || String(s.n) === text)
 
 interface Draft extends Omit<DemoWorld, 'discussions'> {
   discussions: DiscussionSource[]
@@ -140,15 +147,15 @@ export function frameAt(script: DemoScript, step: number, beat?: number): DemoFr
   let ui = INITIAL_UI
   let last: DemoBeat = {}
   let lastBeat = 0
-  for (const { n, step: s } of steps.slice(0, step)) {
+  for (const { n, code, step: s } of steps.slice(0, step)) {
     const count = n === step && beat !== undefined ? beat : s.beats.length
-    if (count < 1 || count > s.beats.length) throw new Error(`第 ${n} 步没有第 ${count} 拍`)
+    if (count < 1 || count > s.beats.length) throw new Error(`${code} 没有第 ${count} 拍`)
     for (const b of s.beats.slice(0, count)) {
       w = { ...w, now: b.at ?? w.now }
       try {
         w = (b.changes ?? []).reduce(applyChange, w)
       } catch (e) {
-        throw new Error(`第 ${n} 步「${s.title}」：${e instanceof Error ? e.message : String(e)}`, { cause: e })
+        throw new Error(`${code}「${s.title}」：${e instanceof Error ? e.message : String(e)}`, { cause: e })
       }
       ui = { ...ui, ...b.ui }
       last = b
@@ -156,7 +163,7 @@ export function frameAt(script: DemoScript, step: number, beat?: number): DemoFr
     lastBeat = count
   }
   const { typing, click, highlight, scrollTo, holdMs } = last
-  return { step, beat: lastBeat, world: { ...w, discussions: w.discussions.map(finishDiscussion) }, ui, action: { ...(typing ? { typing } : {}), ...(click ? { click } : {}), ...(highlight ? { highlight } : {}), ...(scrollTo ? { scrollTo } : {}), ...(holdMs !== undefined ? { holdMs } : {}) } }
+  return { step, code: steps[step - 1]?.code ?? '', beat: lastBeat, world: { ...w, discussions: w.discussions.map(finishDiscussion) }, ui, action: { ...(typing ? { typing } : {}), ...(click ? { click } : {}), ...(highlight ? { highlight } : {}), ...(scrollTo ? { scrollTo } : {}), ...(holdMs !== undefined ? { holdMs } : {}) } }
 }
 
 /** 构建时检查：每一步每一拍都能推算出来，时间带时区且不倒流。 */
@@ -170,12 +177,12 @@ export function checkScript(script: DemoScript): { acts: number; steps: number }
     prev = at
   }
   time(script.startAt, '开场')
-  for (const { n, step } of steps) {
-    if (step.beats.length === 0) throw new Error(`第 ${n} 步「${step.title}」没有任何一拍`)
+  for (const { n, code, step } of steps) {
+    if (step.beats.length === 0) throw new Error(`${code}「${step.title}」没有任何一拍`)
     step.beats.forEach((b, i) => {
-      if (b.at !== undefined) time(b.at, `第 ${n} 步第 ${i + 1} 拍`)
+      if (b.at !== undefined) time(b.at, `${code} 第 ${i + 1} 拍`)
       const f = frameAt(script, n, i + 1)
-      if (f.ui.view === 'project' && f.world.project === null) throw new Error(`第 ${n} 步第 ${i + 1} 拍要显示项目界面，但还没有项目`)
+      if (f.ui.view === 'project' && f.world.project === null) throw new Error(`${code} 第 ${i + 1} 拍要显示项目界面，但还没有项目`)
     })
   }
   return { acts: script.acts.length, steps: steps.length }

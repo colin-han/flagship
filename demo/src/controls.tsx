@@ -17,7 +17,8 @@ export function Controls({ player, stage }: { player: Player; stage: Stage }): R
   const s = useSyncExternalStore(player.subscribe, player.getState)
   const [menu, setMenu] = useState(false)
   const barRef = useRef<HTMLElement>(null)
-  const { act, actIndex, step } = s.current
+  const currentRef = useRef<HTMLButtonElement>(null)
+  const { act, actIndex, step, code } = s.current
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -31,6 +32,11 @@ export function Controls({ player, stage }: { player: Player; stage: Stage }): R
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [player])
+
+  // 步数多时目录要滚动：打开时让当前步可见
+  useEffect(() => {
+    if (menu) currentRef.current?.scrollIntoView({ block: 'center' })
+  }, [menu])
 
   // 点目录以外的地方收起目录
   useEffect(() => {
@@ -58,10 +64,11 @@ export function Controls({ player, stage }: { player: Player; stage: Stage }): R
       <section className="demo-bar" aria-label="演示控制" ref={barRef}>
         <div className="demo-progress" role="presentation">
           {player.steps.map((x) => (
-            <button key={x.n} type="button" tabIndex={-1} className={`demo-dot${x.n < s.step ? ' done' : ''}${x.n === s.step ? ' on' : ''}${x.n > 1 && x.act !== player.steps[x.n - 2]?.act ? ' act-start' : ''}`} title={`${x.n}. ${x.step.title}`} aria-label={`跳到第 ${x.n} 步：${x.step.title}`} onClick={() => go(x.n)} />
+            <button key={x.n} type="button" tabIndex={-1} className={`demo-dot${x.n < s.step ? ' done' : ''}${x.n === s.step ? ' on' : ''}${x.n > 1 && x.act !== player.steps[x.n - 2]?.act ? ' act-start' : ''}${x.act.imagined ? ' imagined' : ''}`} title={`${x.code} ${x.step.title}`} aria-label={`跳到 ${x.code}：${x.step.title}`} onClick={() => go(x.n)} />
           ))}
         </div>
         <div className="demo-bar-body">
+          <span className="demo-code" data-testid="demo-code" title="这一步的编号（幕-步）">{code}</span>
           <div className="demo-text">
             <div className="demo-heading">
               <span className="demo-act">{actLabel(actIndex)} · {act.title}</span>
@@ -86,8 +93,8 @@ export function Controls({ player, stage }: { player: Player; stage: Stage }): R
                     {x.act.imagined ? <b>预想</b> : null}
                   </div>
                 ) : null}
-                <button type="button" className={x.n === s.step ? 'on' : ''} aria-current={x.n === s.step ? 'step' : undefined} onClick={() => go(x.n)}>
-                  <span>{x.n}</span>
+                <button type="button" ref={x.n === s.step ? currentRef : undefined} className={x.n === s.step ? 'on' : ''} aria-current={x.n === s.step ? 'step' : undefined} onClick={() => go(x.n)}>
+                  <span>{x.code}</span>
                   {x.step.title}
                 </button>
               </Fragment>
