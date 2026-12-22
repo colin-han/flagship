@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import script from '../../demo/examples/demo'
-import { createDemoDate, formatDemoMinute } from '../../demo/src/clock'
+import { createDemoDate, formatDemoClock, formatDemoMinute } from '../../demo/src/clock'
 import { createFakeApi } from '../../demo/src/fakeApi'
 import { frameAt } from '../../demo/src/state'
+import type { DemoBeat } from '../../demo/src/types'
 
 describe('剧本时钟', () => {
   const NOW = Date.parse('2026-01-05T23:30:00+08:00')
@@ -32,6 +33,7 @@ describe('剧本时钟', () => {
     d.setHours(0, 0, 0, 0)
     expect(d.toISOString()).toBe('2026-01-05T16:00:00.000Z')
   })
+  it('控制条的剧情时间', () => expect(formatDemoClock('2026-01-05T16:05:09Z')).toBe('01-06 周二 00:05'))
   it('讨论记录的时间格式', () => expect(formatDemoMinute('2026-01-05T16:05:09Z')).toBe('2026-01-06 00:05'))
 })
 
@@ -58,6 +60,17 @@ describe('假接口', () => {
     await expect(fake.api.setTaskPhase('TK-1', null)).resolves.toBeUndefined()
     expect(await fake.api.listTasks()).toEqual(before)
     expect(log.mock.calls.map((c) => c[0])).toEqual(['addTaskComment', 'replyDiscussion', 'setTaskPhase'].map((n) => expect.stringContaining(n)))
+  })
+  it('memory、独占申请与附图取自剧本；没写的 memory 为空，没有的附图报错', async () => {
+    const card = { requests: [], impact: [] }
+    const fake = createFakeApi(() => undefined)
+    const beats = [{ at: '2026-01-05T10:00:00+08:00', changes: [{ op: 'memory', role: 'architect', set: { content: '文案用中文', updatedBy: 'architect' } }, { op: 'resource', set: { pending: [card] } }] }] satisfies DemoBeat[]
+    fake.load(frameAt({ title: 't', startAt: '2026-01-05T09:00:00+08:00', attachments: { 'a.svg': 'data:x' }, acts: [{ title: 'a', steps: [{ title: 's', narration: '', beats }] }] }, 1))
+    expect(await fake.api.getMemory('architect')).toEqual({ content: '文案用中文', updatedBy: 'architect', updatedAt: '2026-01-05T10:00:00+08:00', version: '1' })
+    expect((await fake.api.getMemory('reviewer')).content).toBe('')
+    expect(await fake.api.resourcePendingList()).toEqual([card])
+    expect(await fake.api.readAttachment('attachments/a.svg')).toBe('data:x')
+    await expect(fake.api.readAttachment('attachments/b.svg')).rejects.toThrow('b.svg')
   })
   it('订阅返回取消函数', () => {
     const off: unknown = load(1).fake.api.onEvent(() => undefined)

@@ -50,8 +50,11 @@ const uiState = (): Promise<{ html: string; values: string[]; scroll: number[] }
     }
   })
 
+/** 示例剧本每一步的编号，下标 = 总序号 - 1 */
+const CODES = ['1-1', '1-2', '1-3', '1-4', '1-5', '2-1', '2-2']
+
 const jump = async (n: number): Promise<void> => {
-  await page.getByRole('button', { name: `跳到第 ${n} 步`, exact: false }).click()
+  await page.getByRole('button', { name: `跳到 ${CODES[n - 1]}：` }).click()
   await ready(n)
 }
 
@@ -63,6 +66,8 @@ test('顺序走、回退、跳转到第 n 步，界面状态一致；全程没�
   const forward: Array<Awaited<ReturnType<typeof uiState>>> = []
   for (let n = 1; n <= total; n++) {
     await page.keyboard.press('ArrowRight')
+    // 动画进行中也看得到编号
+    await expect(page.getByTestId('demo-code')).toHaveText(CODES[n - 1] ?? '')
     await ready(n)
     forward.push(await uiState())
     if (n === 4 || n === total) await page.screenshot({ path: screenshotPath(`demo-player-step-${n}`) })
@@ -107,4 +112,28 @@ test('「预想」标记整幕显示；控制条不盖住界面', async () => {
     const box = await page.evaluate(() => ({ stage: document.querySelector('#demo-stage')?.getBoundingClientRect().bottom, bar: document.querySelector('#demo-controls')?.getBoundingClientRect().top, end: document.querySelector('#demo-controls')?.getBoundingClientRect().bottom }))
     expect(box).toEqual({ stage: box.bar, bar: box.stage, end: height })
   }
+})
+
+test('编号：目录按幕列出并可跳转；网址可用编号或总序号直达', async () => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByTestId('demo-menu-toggle').click()
+  const items = page.getByTestId('demo-menu').getByRole('button')
+  await expect(items.locator('span')).toHaveText(CODES)
+  await page.screenshot({ path: screenshotPath('demo-player-menu') })
+  await items.filter({ hasText: '2-1' }).click()
+  await ready(6)
+
+  const url = pathToFileURL(join(dir, 'index.html')).href
+  for (const [hash, n] of [['1-3', 3], ['7', 7], ['2-1', 6]] as const) {
+    // 先离开页面：只改 # 后面的部分不会重新加载
+    await page.goto('about:blank')
+    await page.goto(`${url}#step=${hash}`)
+    await ready(n)
+    await expect(page.getByTestId('demo-code')).toHaveText(CODES[n - 1] ?? '')
+    await expect(page.getByTestId('demo-count')).toHaveText(`${n} / 7`)
+  }
+  // 页面开着时改网址也跳
+  await page.evaluate(() => void (location.hash = '#step=1-2'))
+  await ready(2)
+  expect(errors).toEqual([])
 })

@@ -5,6 +5,7 @@ import './demo.css'
 import { Controls } from './controls'
 import { Player } from './player'
 import { Stage } from './stage'
+import { findStep } from './state'
 import type { DemoScript } from './types'
 
 const must = (id: string): HTMLElement => {
@@ -14,11 +15,11 @@ const must = (id: string): HTMLElement => {
 }
 
 const script = JSON.parse(must('demo-script').textContent ?? '') as DemoScript
-const params = new URLSearchParams(location.hash.slice(1))
+const hash = (): URLSearchParams => new URLSearchParams(location.hash.slice(1))
 
 const stage = new Stage(must('demo-stage'), script.prefs)
-// 地址后加 #step=3 从第 3 步开始；#animate=0 或系统设置了「减弱动态效果」时不播动画，每一步直接显示最终画面
-const player = new Player(script, stage, { animate: params.get('animate') !== '0' && !matchMedia('(prefers-reduced-motion: reduce)').matches })
+// 地址后加 #step=2-3 从第 2 幕第 3 步开始（也可以写总序号 #step=11）；#animate=0 或系统设置了「减弱动态效果」时不播动画，每一步直接显示最终画面
+const player = new Player(script, stage, { animate: hash().get('animate') !== '0' && !matchMedia('(prefers-reduced-motion: reduce)').matches })
 
 const mark = (): void => {
   const s = player.getState()
@@ -28,5 +29,11 @@ const mark = (): void => {
 player.subscribe(mark)
 
 createRoot(must('demo-controls')).render(<Controls player={player} stage={stage} />)
-const startStep = Number(params.get('step'))
-void (startStep > 0 ? player.jump(startStep) : player.open())
+const linked = (): number | undefined => findStep(player.steps, hash().get('step'))?.n
+const first = linked()
+void (first === undefined ? player.open() : player.jump(first))
+// 页面开着时改地址里的编号，浏览器不会重新加载
+window.addEventListener('hashchange', () => {
+  const n = linked()
+  if (n !== undefined) void player.jump(n)
+})

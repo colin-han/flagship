@@ -14,6 +14,13 @@ export function formatDemoMinute(iso: string): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
 }
 
+/** 控制条里的剧情时间：12-17 周四 20:12（北京时间）。 */
+export function formatDemoClock(iso: string): string {
+  const day = '日一二三四五六'[new RealDate(RealDate.parse(iso) + OFFSET_MS).getUTCDay()] ?? ''
+  const text = formatDemoMinute(iso)
+  return `${text.slice(5, 10)} 周${day} ${text.slice(11)}`
+}
+
 /** 带 Z / ±hh:mm 的按原样解析；纯日期按 UTC（ES 规范）；其余没写时区的按北京时间。 */
 function parseInZone(text: string): number {
   const t = RealDate.parse(text)

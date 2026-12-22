@@ -17,12 +17,16 @@ body.demo { display: flex; flex-direction: column; height: 100vh; overflow: hidd
 .demo-progress { display: flex; gap: 3px; padding: 0 20px; }
 .demo-dot { flex: 1; height: 12px; padding: 4px 0; border: 0; background: #39415a content-box; cursor: pointer; }
 .demo-dot.done { background-color: #6d7ba6; }
+.demo-dot.imagined { background-image: repeating-linear-gradient(90deg, transparent 0 4px, #1b2030 4px 6px); background-clip: content-box; background-origin: content-box; }
 .demo-dot.on { background-color: #ffb84d; }
 .demo-dot.act-start { margin-left: 8px; }
-.demo-bar-body { display: flex; align-items: center; gap: 28px; height: 104px; padding: 0 20px 8px; }
+.demo-bar-body { display: flex; align-items: center; gap: 20px; height: 104px; padding: 0 20px 8px; }
+.demo-code { flex: none; min-width: 64px; padding: 6px 10px; border: 1px solid #ffb84d; border-radius: 8px; color: #ffcf87; font-size: 26px; font-weight: 700; line-height: 32px; text-align: center; font-variant-numeric: tabular-nums; user-select: text; }
 .demo-text { flex: 1; min-width: 0; }
 .demo-heading { display: flex; align-items: baseline; gap: 12px; }
 .demo-act { color: #9aa5c4; font-size: 12px; white-space: nowrap; }
+.demo-clock { padding: 1px 8px; border-radius: 4px; background: #2f3852; color: #dfe5f5; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; animation: demo-clock-in 1.2s ease-out; }
+@keyframes demo-clock-in { from { background: #ffb84d; color: #2b1a00; } }
 .demo-step-title { font-size: 16px; font-weight: 600; }
 .demo-narration { margin: 4px 0 0; max-width: 100ch; max-height: 66px; overflow: auto; font-size: 14px; line-height: 22px; color: #cfd5e4; }
 .demo-narration strong { color: #ffcf87; font-weight: 600; }
@@ -33,10 +37,10 @@ body.demo { display: flex; flex-direction: column; height: 100vh; overflow: hidd
 .demo-btn:disabled { opacity: 0.4; cursor: default; }
 .demo-btn.primary { border-color: #ffb84d; background: #ffb84d; color: #2b1a00; font-weight: 600; }
 .demo-btn.primary:hover:not(:disabled) { background: #ffc873; }
-.demo-menu { position: absolute; right: 20px; bottom: calc(100% + 8px); width: 360px; max-height: 60vh; overflow: auto; padding: 8px; border: 1px solid #4a5472; border-radius: 8px; background: #1b2030; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); }
-.demo-menu-act { padding: 8px 8px 4px; color: #9aa5c4; font-size: 12px; }
+.demo-menu { position: absolute; right: 20px; bottom: calc(100% + 8px); width: 360px; max-height: 60vh; overflow: auto; padding: 0 8px 8px; border: 1px solid #4a5472; border-radius: 8px; background: #1b2030; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); }
+.demo-menu-act { position: sticky; top: 0; padding: 10px 8px 4px; background: #1b2030; color: #9aa5c4; font-size: 12px; }
 .demo-menu-act b { margin-left: 8px; padding: 0 6px; border-radius: 4px; background: #ffb84d; color: #2b1a00; }
 .demo-menu button { display: flex; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: none; color: inherit; text-align: left; cursor: pointer; }
 .demo-menu button:hover { background: #2a3249; }
 .demo-menu button.on { background: #ffb84d; color: #2b1a00; }
-.demo-menu button span { flex: none; width: 20px; opacity: 0.7; text-align: right; }
+.demo-menu button span { flex: none; min-width: 28px; opacity: 0.8; font-weight: 600; font-variant-numeric: tabular-nums; }

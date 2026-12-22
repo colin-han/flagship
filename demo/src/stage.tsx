@@ -15,7 +15,8 @@ const INPUTS: Record<TypingTarget, string> = {
   composer: '.composer textarea',
   setup: '[data-testid="setup-input"]',
   detail: '[data-testid="detail-drawer"] .drawer-reply textarea',
-  form: '[data-testid="detail-drawer"] .dform-note'
+  form: '[data-testid="detail-drawer"] .dform-note',
+  'form-other': '[data-testid="detail-drawer"] .dform-other-row:has(:checked) .dform-other'
 }
 
 /** 让出一次宏任务。不用 setTimeout：页面在后台标签页时它会被拖慢到 1 秒。 */
@@ -87,6 +88,8 @@ export class Stage {
     if (stale()) return false
     // 界面会自动聚焦输入框；观众没点进去之前，← → 应该用来翻步
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    // 打字内容为空 = 只把光标放进输入框，停在那里闪烁
+    if (frame.action.typing?.text === '') this.input(frame.action.typing.into)?.focus({ preventScroll: true })
     this.scroll(frame)
     await cover.remove(opts.fade)
     return !stale()
@@ -94,27 +97,49 @@ export class Stage {
 
   /** 把输入框的内容设为 text（打字效果逐次调用）。 */
   type(into: TypingTarget, text: string): void {
-    const el = this.container.querySelector<HTMLTextAreaElement>(`.demo-app :is(${INPUTS[into]})`)
+    const el = this.input(into)
     if (!el) {
       console.error(`[demo] 当前画面里没有输入框 ${into}`)
       return
     }
+    // 逐字出现之前光标停在框里；开始打字后移开，结束时与直接跳到这一拍的画面相同
+    if (text !== '') el.blur()
     setInputValue(el, text)
     el.scrollTop = el.scrollHeight
   }
 
+  private input(into: TypingTarget): HTMLInputElement | HTMLTextAreaElement | null {
+    return this.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.demo-app :is(${INPUTS[into]})`)
+  }
+
   /** 高亮区域当前的位置（相对窗口）；找不到的忽略。 */
   highlightRects(frame: DemoFrame): DOMRect[] {
-    const box = this.container.getBoundingClientRect()
     return targetsOf(frame.action.highlight).flatMap((t) => {
-      const r = this.find(t)?.getBoundingClientRect()
-      if (!r) return []
+      const el = this.find(t)
+      if (!el) return []
+      const r = el.getBoundingClientRect()
+      const box = this.visibleBox(el)
       const left = Math.max(r.left - RING_GAP, box.left)
       const top = Math.max(r.top - RING_GAP, box.top)
       const width = Math.min(r.right + RING_GAP, box.right) - left
       const height = Math.min(r.bottom + RING_GAP, box.bottom) - top
       return width > 0 && height > 0 ? [new DOMRect(left, top, width, height)] : []
     })
+  }
+
+  /** 目标可能露出来的范围：舞台与各层滚动容器的交集。长内容滚到容器外的部分不画框，免得压住旁边的区域。 */
+  private visibleBox(el: Element): { left: number; top: number; right: number; bottom: number } {
+    let { left, top, right, bottom } = this.container.getBoundingClientRect()
+    for (let p = el.parentElement; p && p !== this.container; p = p.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(p)
+      if (overflowX === 'visible' && overflowY === 'visible') continue
+      const b = p.getBoundingClientRect()
+      left = Math.max(left, b.left - RING_GAP)
+      top = Math.max(top, b.top - RING_GAP)
+      right = Math.min(right, b.right + RING_GAP)
+      bottom = Math.min(bottom, b.bottom + RING_GAP)
+    }
+    return { left, top, right, bottom }
   }
 
   private find(t: DemoTarget): Element | undefined {
@@ -124,7 +149,7 @@ export class Stage {
 
   /** 剧本写的目标不在画面里：多半是界面改了选择器，需要改剧本 */
   private reportMissing(frame: DemoFrame, target: DemoTarget): void {
-    console.error(`[demo] 第 ${frame.step} 步第 ${frame.beat} 拍：画面里找不到 ${JSON.stringify(target)}`)
+    console.error(`[demo] ${frame.code} 第 ${frame.beat} 拍：画面里找不到 ${JSON.stringify(target)}`)
   }
 
   private scroll(frame: DemoFrame): void {
