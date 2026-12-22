@@ -29,6 +29,7 @@ const script: DemoScript = {
   title: 'Flagship 演示示例',
   startAt: '2026-01-05T09:00:00+08:00',
   prefs: { 'flagship.sidebar.groups.demo': JSON.stringify({ worker: false, infra: false }) },
+  attachments: { 'sketch.svg': `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"><rect width="320" height="80" fill="#eee"/><text x="160" y="46" text-anchor="middle" font-size="18">示意图</text></svg>')}` },
   acts: [
     {
       title: '从一句话到任务',
@@ -80,7 +81,7 @@ const script: DemoScript = {
               at: '2026-01-05T09:05:00+08:00',
               ui: { detail: 'D-2' },
               changes: [
-                { op: 'discussion', id: 'D-2', set: { title: '搜索范围', status: 'needs-user', topic: '要先确定搜索的范围。\n\n```mermaid\nflowchart LR\n  输入 --> 匹配 --> 结果\n```' } },
+                { op: 'discussion', id: 'D-2', set: { title: '搜索范围', status: 'needs-user', topic: '要先确定搜索的范围。\n\n![搜索框的位置](attachments/sketch.svg)\n\n```mermaid\nflowchart LR\n  输入 --> 匹配 --> 结果\n```' } },
                 { op: 'reply', id: 'D-2', author: 'architect', body: '请选择：', questions },
                 { op: 'event', event: { actor: 'architect', kind: 'question_to_user', ref: 'D-2', text: '搜索范围' } }
               ],

@@ -6,6 +6,8 @@
  */
 import type { FormAnswers, FormQuestion, Phase } from '@flagship/board-core'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
+import type { MemoryView } from '@shared/ipc'
+import type { ResourcePendingCard, ResourceSnapshot } from '@shared/resources'
 import type { ChatMessage } from '@shared/setupChat'
 import type { SetupDraft, SetupDraftSettings } from '@shared/setupDraft'
 
@@ -16,6 +18,8 @@ export interface DemoScript {
   startAt: string
   /** 界面偏好（本地存储的键值），如左栏分组的折叠状态；每一步都从这里重新开始 */
   prefs?: Record<string, string>
+  /** 附图：正文里写 `![说明](attachments/<文件名>)`，这里给出文件名对应的 data URI（图片随网页内嵌，不联网） */
+  attachments?: Record<string, string>
   acts: DemoAct[]
 }
 
@@ -30,6 +34,8 @@ export interface DemoStep {
   title: string
   /** 旁白，支持 **加粗** */
   narration: string
+  /** 倒叙：这一步的第一拍可以早于上一步。控制条的时间前会标「回到」；数据仍在上一步的基础上接着变 */
+  flashback?: boolean
   beats: DemoBeat[]
 }
 
@@ -40,7 +46,7 @@ export interface DemoBeat {
   changes?: DemoChange[]
   /** 界面位置：只写要变的字段，其余沿用上一拍 */
   ui?: Partial<DemoUi>
-  /** 输入框里正在写、还没发出的文字（打字效果）；只在这一拍有效，下一拍自动清空 */
+  /** 输入框里正在写、还没发出的文字（打字效果）；只在这一拍有效，下一拍自动清空。text 为空 = 只让光标停在输入框里 */
   typing?: { into: TypingTarget; text: string }
   /** 装载后依次点击的元素（如折叠一张卡片）；只在这一拍有效 */
   click?: DemoTarget[]
@@ -52,8 +58,8 @@ export interface DemoBeat {
   holdMs?: number
 }
 
-/** composer = 主入口输入框；setup = 建项目助手的输入框；detail = 打开着的讨论 / 任务的回复框；form = 选择题表单的补充说明 */
-export type TypingTarget = 'composer' | 'setup' | 'detail' | 'form'
+/** composer = 主入口输入框；setup = 建项目助手的输入框；detail = 打开着的讨论 / 任务的回复框；form = 选择题表单的补充说明；form-other = 表单里已选中的「其他」（先用 click 选中） */
+export type TypingTarget = 'composer' | 'setup' | 'detail' | 'form' | 'form-other'
 
 /** 界面上的一块区域：CSS 选择器；text 给出时取包含这段文字的第一个 */
 export type DemoTarget = string | { selector: string; text?: string; block?: 'start' | 'center' | 'end' | 'nearest' }
@@ -61,7 +67,7 @@ export type DemoTarget = string | { selector: string; text?: string; block?: 'st
 export interface DemoUi {
   /** empty = 没有打开项目；setup-pick = 新建项目选仓库；setup = 和建项目助手对话；project = 项目界面 */
   view: 'empty' | 'setup-pick' | 'setup' | 'project'
-  /** 详情面板打开的对象：D-n / TK-n / P-n / roadmap；null = 不打开 */
+  /** 详情面板打开的对象：D-n / TK-n / P-n / roadmap / memory:<角色>；null = 不打开 */
   detail: string | null
   /** 详情面板钉住（与主入口左右并排） */
   pinned: boolean
@@ -72,6 +78,10 @@ export type DemoChange =
   | { op: 'project'; project: ProjectConfig | null }
   /** 改会话的运行状态（会话名单来自项目配置，缺省 offline） */
   | { op: 'session'; role: string; set: Partial<SessionRuntime> }
+  /** 某个会话的 memory（整份替换）；修改时间自动填 */
+  | { op: 'memory'; role: string; set: Omit<MemoryView, 'version'> }
+  /** 本机资源：pending = 等用户批准的独占申请（弹出确认卡，空数组 = 收起），snapshot = 锁的全貌（标题栏徽标、任务里的排队状态） */
+  | { op: 'resource'; set: { pending?: ResourcePendingCard[]; snapshot?: ResourceSnapshot } }
   /** 时间线事件；编号与时间自动填。inputSeq 写 -1 表示回应最近一条用户输入 */
   | { op: 'event'; event: Omit<FlagshipEvent, 'seq' | 'ts'> & { ts?: string } }
   /** 新建或修改讨论；topic 是主题正文（markdown） */

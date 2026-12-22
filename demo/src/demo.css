@@ -25,6 +25,8 @@ body.demo { display: flex; flex-direction: column; height: 100vh; overflow: hidd
 .demo-text { flex: 1; min-width: 0; }
 .demo-heading { display: flex; align-items: baseline; gap: 12px; }
 .demo-act { color: #9aa5c4; font-size: 12px; white-space: nowrap; }
+.demo-clock { padding: 1px 8px; border-radius: 4px; background: #2f3852; color: #dfe5f5; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; animation: demo-clock-in 1.2s ease-out; }
+@keyframes demo-clock-in { from { background: #ffb84d; color: #2b1a00; } }
 .demo-step-title { font-size: 16px; font-weight: 600; }
 .demo-narration { margin: 4px 0 0; max-width: 100ch; max-height: 66px; overflow: auto; font-size: 14px; line-height: 22px; color: #cfd5e4; }
 .demo-narration strong { color: #ffcf87; font-weight: 600; }

@@ -23,7 +23,7 @@ const EXPECTED = new Set<string>([
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
   'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'resourceSnapshot', 'resourcePendingList', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
-  'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
+  'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
 ])
 
 export interface FakeApi {
@@ -87,13 +87,21 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     listRepoBranches: async () => (world().setup.draft.settings.mainBranch ? [world().setup.draft.settings.mainBranch] : []),
     getGitSnapshot: async () => ({ at: Date.now(), mainBranch: project().mainBranch, remote: { ahead: 0, behind: 0, noRemote: true }, sessions: [] }),
 
+    resourcePendingList: async () => world().resources.pending,
+    resourceSnapshot: async () => world().resources.snapshot,
+    getMemory: async (role) => world().memories[role] ?? memory,
+    readAttachment: async (path) => {
+      const data = world().attachments[path.replace(/^attachments\//, '')]
+      if (!data) throw new Error(`剧本里没有附图 ${path}`)
+      return data
+    },
+
     // ── 固定的空状态 ──
     listBackgroundProjects: empty,
     listAppErrors: empty,
     listSchedulers: empty,
     listMonitors: empty,
     listArchiveRequests: empty,
-    resourcePendingList: empty,
     agentRequestList: empty,
     agentGrantList: empty,
     crossProjectThreads: empty,
@@ -118,7 +126,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     getLoadingState: async () => null,
     getPendingDetail: async () => null,
     welcomeShouldShow: async () => false,
-    resourceSnapshot: async () => ({ resources: [], states: [], requests: [], history: [] }),
     takeArchiveConfirm: async () => null,
     networkState: network,
     readSetupChat: async () => null,
@@ -133,13 +140,11 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     repoTree: async () => ({ files: [], truncated: false }),
     search: async (_query, tab) => ({ tab, idMode: false, groups: [] }),
     ptySnapshot: async () => undefined,
-    getMemory: async () => memory,
     readClaudeMemory: async () => ({ dir: '', files: [] }),
     projectIconData: noIcon,
     previewIconFile: noIcon,
     remoteState: remote,
     remotePageHash: async () => '',
-    readAttachment: async () => 'data:,',
     getExecStats: async () => ({ since: Date.now(), elapsedMs: 0, total: 0, bySource: [] }),
     listOpenProjects: async () => ({ current: { slug: project().slug, name: project().name }, others: [] }),
     projectPreflight: empty,

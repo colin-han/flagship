@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { formatDemoClock } from './clock'
 import type { Player } from './player'
 import type { Stage } from './stage'
 
@@ -10,8 +11,8 @@ function Narration({ text }: { text: string }): React.JSX.Element {
   return <p className="demo-narration" data-testid="demo-narration">{text.split('**').map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : <Fragment key={i}>{part}</Fragment>))}</p>
 }
 
-/** 焦点在输入框里时 ← → 用来移动光标，不翻步。 */
-const isEditing = (el: EventTarget | null): boolean => el instanceof HTMLElement && (el.isContentEditable || el.matches('input, textarea, select'))
+/** 焦点在输入框里时 ← → 用来移动光标，不翻步；空的文本框里没有光标可移，照常翻步。 */
+const isEditing = (el: EventTarget | null): boolean => el instanceof HTMLElement && !(el instanceof HTMLTextAreaElement && el.value === '') && (el.isContentEditable || el.matches('input, textarea, select'))
 
 export function Controls({ player, stage }: { player: Player; stage: Stage }): React.JSX.Element {
   const s = useSyncExternalStore(player.subscribe, player.getState)
@@ -72,6 +73,8 @@ export function Controls({ player, stage }: { player: Player; stage: Stage }): R
           <div className="demo-text">
             <div className="demo-heading">
               <span className="demo-act">{actLabel(actIndex)} · {act.title}</span>
+              {/* 时间跳跃（隔夜、隔天）在界面里不显眼，这里一直显示剧情时间；预想的日期没有意义，不显示 */}
+              {s.frame && !act.imagined ? <time className="demo-clock" data-testid="demo-clock" key={formatDemoClock(s.frame.world.now).slice(0, 6)}>{step.flashback ? '回到 ' : ''}{formatDemoClock(s.frame.world.now)}</time> : null}
               <span className="demo-step-title" data-testid="demo-step-title">{step.title}</span>
             </div>
             <Narration text={step.narration} />

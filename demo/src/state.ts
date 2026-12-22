@@ -1,4 +1,6 @@
 import { appendForm, assembleAnswer, DISCUSSION_LOG_HEADING, entryFormKey, parseForm, pendingQuestionCount, questionComments, QUESTION_FORM_KEY, type Phase } from '@flagship/board-core'
+import type { MemoryView } from '@shared/ipc'
+import type { ResourcePendingCard, ResourceSnapshot } from '@shared/resources'
 import { emptyChat, type ChatState } from '@shared/setupChat'
 import { emptyDraft, type SetupDraft } from '@shared/setupDraft'
 import type { Discussion, FlagshipEvent, ProjectConfig, SessionRuntime, Task } from '@shared/types'
@@ -20,6 +22,10 @@ export interface DemoWorld {
   discussions: Discussion[]
   tasks: Task[]
   phases: Phase[]
+  /** 角色 → memory */
+  memories: Record<string, MemoryView>
+  resources: { pending: ResourcePendingCard[]; snapshot: ResourceSnapshot }
+  attachments: Record<string, string>
   setup: { repo: string; chat: ChatState; draft: SetupDraft }
 }
 
@@ -85,6 +91,10 @@ function applyChange(w: Draft, c: DemoChange): Draft {
     case 'session':
       if (!w.sessions.some((s) => s.role === c.role)) throw new Error(`项目里没有会话 ${c.role}`)
       return { ...w, sessions: w.sessions.map((s) => (s.role === c.role ? { ...s, ...c.set } : s)) }
+    case 'memory':
+      return { ...w, memories: { ...w.memories, [c.role]: { updatedAt: at, ...c.set, version: String(Number(w.memories[c.role]?.version ?? 0) + 1) } } }
+    case 'resource':
+      return { ...w, resources: { ...w.resources, ...c.set } }
     case 'event': {
       const event: FlagshipEvent = { ts: at, ...c.event, seq: w.events.length + 1 }
       if (event.inputSeq === -1) {
@@ -143,7 +153,7 @@ function finishDiscussion(d: DiscussionSource): Discussion {
 export function frameAt(script: DemoScript, step: number, beat?: number): DemoFrame {
   const steps = flattenSteps(script)
   if (!Number.isInteger(step) || step < 0 || step > steps.length) throw new Error(`没有第 ${step} 步（共 ${steps.length} 步）`)
-  let w: Draft = { now: script.startAt, project: null, sessions: [], events: [], discussions: [], tasks: [], phases: [], setup: { repo: '', chat: emptyChat(), draft: emptyDraft() } }
+  let w: Draft = { now: script.startAt, project: null, sessions: [], events: [], discussions: [], tasks: [], phases: [], memories: {}, resources: { pending: [], snapshot: { resources: [], states: [], requests: [], history: [] } }, attachments: script.attachments ?? {}, setup: { repo: '', chat: emptyChat(), draft: emptyDraft() } }
   let ui = INITIAL_UI
   let last: DemoBeat = {}
   let lastBeat = 0
@@ -171,16 +181,16 @@ export function checkScript(script: DemoScript): { acts: number; steps: number }
   const steps = flattenSteps(script)
   if (steps.length === 0) throw new Error('剧本里没有任何一步')
   let prev = ''
-  const time = (at: string, where: string): void => {
+  const time = (at: string, where: string, canGoBack = false): void => {
     if (!/(Z|[+-]\d{2}:\d{2})$/.test(at) || Number.isNaN(Date.parse(at))) throw new Error(`${where}的时间「${at}」不是带时区的 ISO 时间`)
-    if (prev !== '' && Date.parse(at) < Date.parse(prev)) throw new Error(`${where}的时间「${at}」早于前面的「${prev}」`)
+    if (!canGoBack && prev !== '' && Date.parse(at) < Date.parse(prev)) throw new Error(`${where}的时间「${at}」早于前面的「${prev}」`)
     prev = at
   }
   time(script.startAt, '开场')
   for (const { n, code, step } of steps) {
     if (step.beats.length === 0) throw new Error(`${code}「${step.title}」没有任何一拍`)
     step.beats.forEach((b, i) => {
-      if (b.at !== undefined) time(b.at, `${code} 第 ${i + 1} 拍`)
+      if (b.at !== undefined) time(b.at, `${code} 第 ${i + 1} 拍`, step.flashback === true && i === 0)
       const f = frameAt(script, n, i + 1)
       if (f.ui.view === 'project' && f.world.project === null) throw new Error(`${code} 第 ${i + 1} 拍要显示项目界面，但还没有项目`)
     })
