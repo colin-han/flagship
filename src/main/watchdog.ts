@@ -100,6 +100,8 @@ export interface WatchdogDeps {
   notifyArchitect?: (slug: string, key: string, text: string) => void
   /** 会话名 → 对用户显示的名字（TK-537）；缺省用会话名 */
   sessionLabel?: (slug: string, sessionName: string) => string
+  /** 会话名 → 对用户告警正文用的名字，只写显示名（没有显示名时用角色名，不带 W-n；TK-538）；缺省用会话名 */
+  userLabel?: (slug: string, sessionName: string) => string
   /** 该会话排队中、还没写出的注入数（TK-308：有待投递的消息说明它马上有活，不催办） */
   pendingInjections?: (slug: string, sessionName: string) => number
   /** 写时间线事件（TK-308：task_nudged / task_stall_escalated） */
@@ -694,17 +696,19 @@ export class Watchdog {
       if (user) state.user = true
       const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && (x.status === 'in_progress' || x.status === 'rejected'))
       const label = d.sessionLabel?.(p.slug, s.name) ?? s.name
+      const userLabel = d.userLabel?.(p.slug, s.name) ?? s.name
       const minutes = Math.floor(silent / MIN)
       const cmds = (this.longByName.get(s.name) ?? []).map((c) => `${c.summary}（已运行 ${c.minutes} 分钟）`)
-      const detail = `${label}${tasks.length > 0 ? `（任务 ${tasks.map((x) => x.id).join('、')}）` : ''}忙碌且已 ${minutes} 分钟没有任何输出${cmds.length > 0 ? `；长时间运行的命令：${cmds.slice(0, 3).join('、')}` : ''}`
+      const status = `${tasks.length > 0 ? `（任务 ${tasks.map((x) => x.id).join('、')}）` : ''}忙碌且已 ${minutes} 分钟没有任何输出${cmds.length > 0 ? `；长时间运行的命令：${cmds.slice(0, 3).join('、')}` : ''}`
       if (manager) {
         const tm = p.sessions.find((x) => x.role === 'task-manager')
         if (tm && tm.name !== s.name) {
-          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${detail}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
+          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
         }
       }
       if (user) {
-        d.report({ slug: p.slug, key: `stuck-user:${s.name}:${since}`, session: s.name, label: STUCK_USER_LABEL, detail: `${detail}，请查看`, level: 'error', trackedBy: [] })
+        // 用户告警正文只写显示名（TK-538），不带 W-n
+        d.report({ slug: p.slug, key: `stuck-user:${s.name}:${since}`, session: s.name, label: STUCK_USER_LABEL, detail: `${userLabel}${status}，请查看`, level: 'error', trackedBy: [] })
       }
     }
   }
