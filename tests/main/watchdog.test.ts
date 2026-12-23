@@ -1092,11 +1092,11 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(reps().map((r) => r.key)).toEqual(['longcmd:p-reviewer:2', 'longcmd:p-reviewer:7'])
   })
 
-  it('语言服务器类常驻进程（lupin lsp / jdtls）不算长时间运行；普通长命令照报（TK-195）', async () => {
+  it('语言服务器类常驻进程（demo lsp / jdtls）不算长时间运行；普通长命令照报（TK-195）', async () => {
     const x = mh()
     x.procs.v = [
       proc(1, 0, 'claude'),
-      proc(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
+      proc(2, 1, 'node demo.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
       proc(3, 1, 'vitest run', 20 * MIN),
       proc(4, 1, 'until curl -s localhost; do sleep 10; done', 20 * MIN),
       proc(5, 1, 'vitest run tests/lsp/foo.test.ts', 20 * MIN)

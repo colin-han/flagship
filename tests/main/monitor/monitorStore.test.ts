@@ -26,14 +26,14 @@ describe('MonitorStore（TK-120）', () => {
   })
 
   it('create：文件布局、默认节流、approved=false；重名（含已归档）拒绝', async () => {
-    const c = await store.create('lupin-log', { script: 'tail -F app.log', instructions: '出现 ERROR 就建任务', createdBy: 'architect' })
+    const c = await store.create('demo-log', { script: 'tail -F app.log', instructions: '出现 ERROR 就建任务', createdBy: 'architect' })
     expect(c).toMatchObject({ enabled: true, approved: false, ...MONITOR_DEFAULTS, createdBy: 'architect' })
-    const files = await readdir(join(dir, 'monitors', 'lupin-log'))
+    const files = await readdir(join(dir, 'monitors', 'demo-log'))
     expect(files.sort()).toEqual(['history', 'instructions.md', 'monitor.json', 'watch.sh'])
-    expect(await readFile(store.scriptPath('lupin-log'), 'utf8')).toBe('tail -F app.log\n')
-    await expect(store.create('lupin-log', { script: 'x', instructions: 'y', createdBy: 'a' })).rejects.toThrow('已存在')
-    await store.archive('lupin-log')
-    await expect(store.create('lupin-log', { script: 'x', instructions: 'y', createdBy: 'a' })).rejects.toThrow('已存在')
+    expect(await readFile(store.scriptPath('demo-log'), 'utf8')).toBe('tail -F app.log\n')
+    await expect(store.create('demo-log', { script: 'x', instructions: 'y', createdBy: 'a' })).rejects.toThrow('已存在')
+    await store.archive('demo-log')
+    await expect(store.create('demo-log', { script: 'x', instructions: 'y', createdBy: 'a' })).rejects.toThrow('已存在')
   })
 
   it('update：改脚本 / 处理要求把旧版本写入 history（带时间戳），无变化不写；返回 diff 摘要', async () => {

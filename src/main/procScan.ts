@@ -54,7 +54,7 @@ export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
   // 防休眠常驻进程（本机看板 TK-27）
   'caffeinate',
   // 语言服务器类常驻进程（TK-195）：按子串匹配。刻意不用裸的 'lsp'（路径 / 参数里常有 lsp 字样，如测试命令 `vitest tests/lsp/…`），
-  // 而是要求 lsp 作为独立单词（前后有空格，如 `lupin.js lsp --class …`）或带 `--class lsp-` 前缀，以及各语言服务器的专有名字。
+  // 而是要求 lsp 作为独立单词（前后有空格，如 `demo.js lsp --class …`）或带 `--class lsp-` 前缀，以及各语言服务器的专有名字。
   ' lsp ',
   '--class lsp-',
   'jdtls',
