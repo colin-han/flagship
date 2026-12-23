@@ -31,6 +31,12 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   overloadMin: 10
 }
 
+/** 忙碌且无输出超过这么久：通知 task-manager 一次；超过下一级再通知用户一次（TK-537 / D-116）。时长扣除系统休眠。 */
+export const STUCK_NOTIFY_MS = 60 * 60_000
+export const STUCK_USER_MS = 3 * 60 * 60_000
+/** 通知用户那一级的告警标签（与时间线上的「可能卡住」区分，通知去重键不冲突）。 */
+export const STUCK_USER_LABEL = '长时间卡住'
+
 /** 自动修正任务状态时记录的操作者。 */
 export const WATCHDOG_ACTOR = 'flagship-watchdog'
 
@@ -56,6 +62,10 @@ export interface WatchdogReport {
   label: string
   /** 详情 */
   detail: string
+  /** 显式级别：需要用户亲自处理的标 error；缺省按告警类别定级 */
+  level?: 'error' | 'warn' | 'info'
+  /** 已在跟踪该问题的任务 / 讨论；传空数组 = 即使详情里带任务号也不降级 */
+  trackedBy?: string[]
 }
 
 export interface WatchdogDeps {
@@ -88,6 +98,10 @@ export interface WatchdogDeps {
   nudgeSession?: (slug: string, sessionName: string, key: string, text: string) => void
   /** 向项目的 architect 注入一条事件（TK-308 停摆升级） */
   notifyArchitect?: (slug: string, key: string, text: string) => void
+  /** 会话名 → 对用户显示的名字（TK-537）；缺省用会话名 */
+  sessionLabel?: (slug: string, sessionName: string) => string
+  /** 会话名 → 对用户告警正文用的名字，只写显示名（没有显示名时用角色名，不带 W-n；TK-538）；缺省用会话名 */
+  userLabel?: (slug: string, sessionName: string) => string
   /** 该会话排队中、还没写出的注入数（TK-308：有待投递的消息说明它马上有活，不催办） */
   pendingInjections?: (slug: string, sessionName: string) => number
   /** 写时间线事件（TK-308：task_nudged / task_stall_escalated） */
@@ -202,6 +216,10 @@ export class Watchdog {
   private lastTickAt: number | undefined
   private lastMono: number | undefined
   private mcpFailures = 0
+  /** 本轮卡住已经发过的级别（slug:会话名）：since = 静默起点，输出恢复 / 不再忙碌后清零（TK-537） */
+  private readonly stuckEscalation = new Map<string, { since: number; manager: boolean; user: boolean }>()
+  /** 限额中 / 等待网络确认期间不计静默时长（slug:会话名 → 最近一次处于该状态的时间） */
+  private readonly stuckFloor = new Map<string, number>()
   private overloadSince: number | undefined
   /** 本轮各会话的长时间运行命令（合并长时间未完成的提示里要带上） */
   private longByName = new Map<string, LongRunningCmd[]>()
@@ -269,6 +287,11 @@ export class Watchdog {
         problems.push(...(await this.taskProblems(p, now, t)))
       } catch (e) {
         this.deps.onError?.(`检查任务状态失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+      try {
+        await this.escalateStuck(p, now)
+      } catch (e) {
+        this.deps.onError?.(`长时间卡住升级失败：${e instanceof Error ? e.message : String(e)}`)
       }
       try {
         await this.checkNeedsUserStale(p.slug, now, t)
@@ -633,6 +656,61 @@ export class Watchdog {
     }
     // 已不在列表里的会话（如被删除的 worker）：清理状态
     for (const m of [this.busySince, this.offlineSince]) for (const name of [...m.keys()]) if (!seen.has(name) && name.startsWith(`${p.slug}-`)) m.delete(name)
+  }
+
+  /**
+   * 会话忙碌且无输出超过 60 分钟通知 task-manager（休眠则唤醒），超过 3 小时仍未恢复再通知用户，每轮卡住每级只发一次；
+   * 有新输出或不再忙碌即清零。账号限额期间、等待网络确认的会话不触发，这段时间也不计入静默时长。只提醒，不结束任何进程。
+   */
+  private async escalateStuck(p: WatchdogProject, now: number): Promise<void> {
+    const d = this.deps
+    for (const s of p.sessions) {
+      const k = `${p.slug}:${s.name}`
+      const busy = this.busySince.get(s.name)
+      if (s.status !== 'busy' || busy === undefined) {
+        this.stuckEscalation.delete(k)
+        this.stuckFloor.delete(k)
+        continue
+      }
+      if (s.networkHold !== undefined || d.quotaWait?.(p.slug, s.name) !== undefined) {
+        this.stuckFloor.set(k, now)
+        continue
+      }
+      const last = d.lastOutputAt(s.name)
+      if (last === undefined) continue
+      const since = Math.max(last, busy, this.stuckFloor.get(k) ?? 0)
+      let sent = this.stuckEscalation.get(k)
+      if (sent && sent.since !== since) {
+        this.stuckEscalation.delete(k)
+        sent = undefined
+      }
+      const silent = this.awake(since, now)
+      if (silent < STUCK_NOTIFY_MS) continue
+      const state = sent ?? { since, manager: false, user: false }
+      this.stuckEscalation.set(k, state)
+      const manager = !state.manager
+      const user = !state.user && silent >= STUCK_USER_MS
+      if (!manager && !user) continue
+      // 先记下再 await：下一轮巡检与本轮重叠时不重复发
+      state.manager = true
+      if (user) state.user = true
+      const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && (x.status === 'in_progress' || x.status === 'rejected'))
+      const label = d.sessionLabel?.(p.slug, s.name) ?? s.name
+      const userLabel = d.userLabel?.(p.slug, s.name) ?? s.name
+      const minutes = Math.floor(silent / MIN)
+      const cmds = (this.longByName.get(s.name) ?? []).map((c) => `${c.summary}（已运行 ${c.minutes} 分钟）`)
+      const status = `${tasks.length > 0 ? `（任务 ${tasks.map((x) => x.id).join('、')}）` : ''}忙碌且已 ${minutes} 分钟没有任何输出${cmds.length > 0 ? `；长时间运行的命令：${cmds.slice(0, 3).join('、')}` : ''}`
+      if (manager) {
+        const tm = p.sessions.find((x) => x.role === 'task-manager')
+        if (tm && tm.name !== s.name) {
+          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
+        }
+      }
+      if (user) {
+        // 用户告警正文只写显示名（TK-538），不带 W-n
+        d.report({ slug: p.slug, key: `stuck-user:${s.name}:${since}`, session: s.name, label: STUCK_USER_LABEL, detail: `${userLabel}${status}，请查看`, level: 'error', trackedBy: [] })
+      }
+    }
   }
 
   /** 进程快照（失败只记错误，本轮跳过长时间运行与过载检查）。 */

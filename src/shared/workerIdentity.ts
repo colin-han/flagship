@@ -172,6 +172,13 @@ export function labelOfSessionName(sessionName: string, sessions: readonly Pick<
   return s && s.workerId !== undefined ? sessionLabel(s) : sessionName
 }
 
+/** 会话名 → 只含显示名的对外名字（用户可见的告警正文等）：有显示名用显示名，没有用角色名，不带 W-n（TK-538）；不是本项目的会话原样返回。 */
+export function displayNameOfSessionName(sessionName: string, sessions: readonly Pick<SessionConfig, 'role' | 'workerId' | 'displayName'>[], sessionNames: Readonly<Record<string, string>>): string {
+  const s = sessions.find((x) => sessionNames[x.role] === sessionName)
+  if (!s) return sessionName
+  return s.displayName || s.role
+}
+
 // ---------- 补号（新建项目 / 新增会话 / 迁移后的兜底） ----------
 
 /** 下一个可分配的编号：nextWorkerId 与已有最大编号 + 1 取大（删除后不复用，最小 1） */

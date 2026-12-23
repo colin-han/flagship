@@ -1,0 +1,19 @@
+/* 外部程序的消息（D-117）：新来源确认卡、设置 → 外部消息、时间线条目。只用主题变量。 */
+.external-confirm { width: 520px; }
+.external-confirm-lead, .external-hint { margin: 0; color: var(--text-dim); font-size: 12px; }
+.external-confirm-fields { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; margin: 4px 0; font-size: 12px; }
+.external-confirm-fields dt { color: var(--text-dim); }
+.external-confirm-fields dd { margin: 0; min-width: 0; word-break: break-word; }
+.external-body { max-height: 40vh; overflow-y: auto; white-space: pre-wrap; padding: 6px 8px; border-radius: 4px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.external-confirm .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+.external-settings { display: flex; flex-direction: column; gap: 12px; }
+.external-settings h4 { margin: 0; font-size: 13px; }
+.external-settings code { word-break: break-all; }
+.external-conflict { margin: 0; color: var(--orange); font-size: 12px; word-break: break-all; }
+.external-row { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.external-source-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.external-decision.allowed { color: var(--green); }
+.external-decision.denied { color: var(--red); }
+
+.event-external { white-space: pre-wrap; overflow-wrap: anywhere; }

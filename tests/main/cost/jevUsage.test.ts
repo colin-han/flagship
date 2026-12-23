@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CostService } from '../../../src/main/cost/costService'
+import { activityUsageFile, appendActivityUsage } from '../../../src/main/cost/activityUsage'
 import { appendJevUsage, evalUsageFile, jevEntriesToRecords, readJevUsage, triageUsageFile, withUsageRecording, type JevCallInfo, type JevUsageEntry } from '../../../src/main/cost/jevUsage'
 import { JevError, JEV_MODEL, type RouteAnswer, type Router } from '../../../src/main/project/jevRouter'
 import { routeWithJev, type JevRouteOutcome } from '../../../src/main/project/jevTriage'
-import { JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, UNATTRIBUTED_SLUG, type ModelPrice } from '../../../src/shared/cost'
+import { ACTIVITY_ROLE, JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, UNATTRIBUTED_SLUG, type ModelPrice } from '../../../src/shared/cost'
 import type { ProjectConfig } from '../../../src/shared/types'
 
 /** Jev 调用记账（TK-485）：记录读写、路由 / 评测的成功 / 出错 / 超时、成本服务汇总 / 时间线 / 实时。 */
@@ -205,5 +206,15 @@ describe('成本服务包含 Jev', () => {
     expect(r.tenMin.costUsd).toBeCloseTo(0.126, 6)
     expect(r.tenMin.tokens).toBe(3_000_000)
     expect(r.timeline.series.map((x) => x.label)).toContain(`P / ${JEV_TRIAGE_ROLE}`)
+  })
+})
+
+describe('活动总结记账（TK-540）', () => {
+  it('单独记在「活动总结」名下并归到项目', async () => {
+    await appendActivityUsage(activityUsageFile(join(root, 'data', 'projects', 'p')), { t: iso(1), model: 'claude-haiku-4-5', inputTokens: 1_000_000, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 })
+    const svc = mkSvc()
+    const json = JSON.stringify(await svc.summary({ range: {} }))
+    expect(json).toContain(ACTIVITY_ROLE)
+    expect(JSON.stringify(await svc.realtime({ range: '6h', series: 'agent' }))).toContain(ACTIVITY_ROLE)
   })
 })

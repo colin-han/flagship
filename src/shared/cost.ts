@@ -12,6 +12,10 @@ export const JEV_EVAL_ROLE = 'Jev（评测）'
 export const JEV_TRIAGE_SESSION = 'jev:triage'
 export const JEV_EVAL_SESSION = 'jev:eval'
 
+/** 左栏「正在做什么」的总结调用（TK-540）：单独记账的角色名与「会话名」。 */
+export const ACTIVITY_ROLE = '活动总结'
+export const ACTIVITY_SESSION = 'activity:summary'
+
 /** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
 export type Currency = 'USD' | 'CNY'
 

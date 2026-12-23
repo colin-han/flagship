@@ -217,6 +217,20 @@ export function parseApiErrorTail(text: string): TranscriptApiError | undefined 
 }
 
 /** 读某会话 transcript 末尾（256KB）里最新的 API 错误；读不到 / 没有错误返回 undefined。 */
+/** 按 cwd 与 sessionId 读 transcript 末尾（TK-540 活动总结）；读不到返回 undefined。 */
+export function createTranscriptTailReader(deps: ContextReaderDeps = {}): (cwd: string, sessionId: string, maxBytes: number) => Promise<string | undefined> {
+  const read = deps.readTail ?? readTail
+  const locate = createTranscriptLocator(deps)
+  return async (cwd, sessionId, maxBytes) => {
+    try {
+      const file = await locate(cwd, sessionId)
+      return file ? await read(file, maxBytes) : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
 export function createApiErrorReader(deps: ContextReaderDeps = {}): (cwd: string, sessionId: string) => Promise<TranscriptApiError | undefined> {
   const read = deps.readTail ?? readTail
   const locate = createTranscriptLocator(deps)

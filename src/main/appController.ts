@@ -62,11 +62,13 @@ import { UserInputService } from './controller/userInput'
 import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
 import { ContextMonitorService } from './controller/contextMonitor'
+import { ActivitySummaryService } from './controller/activitySummary'
 import { QuotaService } from './controller/quota'
 import type { ModelDefaults, ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
 import { PatrolService } from './controller/patrol'
 import { ResourceOps } from './controller/resourceOps'
+import { ExternalOps } from './controller/externalOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
 import { BoardIpcService } from './controller/boardIpc'
@@ -87,6 +89,7 @@ import type { ArchiveConfirmPush } from '../shared/archiveRequest'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
 import { stressGate, stressGateText } from '../shared/stress'
+import { displayNameOfSessionName, labelOfSessionName } from '../shared/workerIdentity'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -117,12 +120,15 @@ export class AppController {
   readonly memories: MemoryOpsService
   readonly sleepCost: SleepCostService
   readonly contextMonitor: ContextMonitorService
+  readonly activitySummary: ActivitySummaryService
   readonly quota: QuotaService
   readonly overload: OverloadService
   readonly patrol: PatrolService
   readonly taskCycle: TaskCycleService
   /** 资源与独占锁（TK-492）：本机唯一的锁管理器与副作用接线 */
   readonly resources: ResourceOps
+  /** 外部程序给会话发消息（D-117） */
+  readonly external: ExternalOps
   readonly hibernate: HibernateService
   readonly boardIpc: BoardIpcService
   /** ⌘P 全局搜索（TK-320） */
@@ -195,10 +201,12 @@ export class AppController {
     this.sleepCost = new SleepCostService(this)
     this.quota = new QuotaService(this)
     this.contextMonitor = new ContextMonitorService(this)
+    this.activitySummary = new ActivitySummaryService(this)
     this.overload = new OverloadService(this)
     this.patrol = new PatrolService(this)
     this.taskCycle = new TaskCycleService(this)
     this.resources = new ResourceOps(this)
+    this.external = new ExternalOps(this)
     this.hibernate = new HibernateService(this)
     this.boardIpc = new BoardIpcService(this)
     this.search = new SearchService(this)
@@ -462,6 +470,14 @@ export class AppController {
         const a = ctx?.sessionNames.architect
         if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
       },
+      sessionLabel: (slug, name) => {
+        const ctx = this.contexts.get(slug)
+        return ctx ? labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames) : name
+      },
+      userLabel: (slug, name) => {
+        const ctx = this.contexts.get(slug)
+        return ctx ? displayNameOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames) : name
+      },
       pendingInjections: (slug, name) => this.contexts.get(slug)?.injectors.get(name)?.pending ?? 0,
       recordEvent: (slug, e) => void this.contexts.get(slug)?.events.append(e).catch((err: unknown) => console.error('[巡检] 写事件失败：', errMsg(err))),
       quotaWait: (slug, name) => {
@@ -519,6 +535,7 @@ export class AppController {
         ctx.bridge.flush()
       }
       ctx?.injectors.get(name)?.flush()
+      this.external.service.flush()
       this.terminals.flushPendingWrites(name)
     })
     this.trustTerminals = new TrustTerminalService({
@@ -767,6 +784,7 @@ export class AppController {
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
   dispose(): void {
     this.resources.dispose()
+    this.external.service.dispose()
     this.remoteOps.service.dispose()
     this.smartNetwork.dispose()
     this.overview.dispose()
@@ -797,6 +815,7 @@ export class AppController {
     this.overload.execLogTimer = undefined
     if (this.contextMonitor.contextTimer) clearInterval(this.contextMonitor.contextTimer)
     this.contextMonitor.contextTimer = undefined
+    this.activitySummary.stop()
     if (this.crossProjectTimer) clearInterval(this.crossProjectTimer)
     this.crossProjectTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
@@ -925,6 +944,7 @@ export class AppController {
   costSubscribe(...a: Parameters<SleepCostService['costSubscribe']>): ReturnType<SleepCostService['costSubscribe']> { return this.sleepCost.costSubscribe(...a) }
   costRebuild(...a: Parameters<SleepCostService['costRebuild']>): ReturnType<SleepCostService['costRebuild']> { return this.sleepCost.costRebuild(...a) }
   startContextMonitor(...a: Parameters<ContextMonitorService['startContextMonitor']>): ReturnType<ContextMonitorService['startContextMonitor']> { return this.contextMonitor.startContextMonitor(...a) }
+  startActivitySummary(): void { this.activitySummary.start() }
   refreshContext(...a: Parameters<ContextMonitorService['refreshContext']>): ReturnType<ContextMonitorService['refreshContext']> { return this.contextMonitor.refreshContext(...a) }
   getExecStats(...a: Parameters<OverloadService['getExecStats']>): ReturnType<OverloadService['getExecStats']> { return this.overload.getExecStats(...a) }
   getSystemLoad(...a: Parameters<OverloadService['getSystemLoad']>): ReturnType<OverloadService['getSystemLoad']> { return this.overload.getSystemLoad(...a) }

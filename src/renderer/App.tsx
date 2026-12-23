@@ -32,6 +32,8 @@ import { KbdHint } from './components/KbdHint'
 import { TitleBar } from './components/TitleBar'
 import { ResourceConfirmDialog } from './components/ResourceConfirmDialog'
 import { useResources } from './resourceStore'
+import { ExternalConfirmDialog } from './components/ExternalConfirmDialog'
+import { useExternal } from './externalStore'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -110,6 +112,8 @@ export function App(): React.JSX.Element {
   useEffect(() => init(), [init])
   const initResources = useResources((s) => s.init)
   useEffect(() => initResources(), [initResources])
+  const initExternal = useExternal((s) => s.init)
+  useEffect(() => initExternal(), [initExternal])
   // 归档前沟通（§11）：进行中的归档请求与「确认框可以弹出」推送
   const initArchiveRequests = useArchiveRequests((s) => s.init)
   useEffect(() => initArchiveRequests(), [initArchiveRequests])
@@ -148,6 +152,7 @@ export function App(): React.JSX.Element {
       <SearchPalette />
       <NetworkConfirmDialog />
       <ResourceConfirmDialog />
+      <ExternalConfirmDialog />
       <AgentConfirmDialog />
       {stopping ? (
         <div className="stopping-overlay" role="status">

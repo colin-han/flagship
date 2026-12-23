@@ -6,6 +6,8 @@ import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { FetchFn } from '../remote/relayClient'
 import type { JevFetch } from '../project/jevRouter'
+import type { Activity } from '../activity/extract'
+import type { Summarize } from '../activity/summarizer'
 
 
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
@@ -161,6 +163,11 @@ export interface AppControllerDeps {
   release?: ReleaseDeps
   /** 测试注入：读取会话 transcript 得到 context 占用（缺省读 ~/.claude/projects） */
   readContext?: (cwd: string, sessionId: string) => Promise<TranscriptUsage | undefined>
+  /** 本机是否联网（Electron net.isOnline）；缺省视为联网（TK-540：断网时不做活动总结） */
+  isOnline?: () => boolean
+  /** 测试注入：读最近活动 / 总结活动（TK-540） */
+  readActivity?: (cwd: string, sessionId: string) => Promise<Activity | undefined>
+  summarizeActivity?: Summarize
   /** 测试注入：读 transcript 末尾最新的 API 错误（token 限额检测，TK-224） */
   readApiError?: (cwd: string, sessionId: string) => Promise<TranscriptApiError | undefined>
   /** 测试注入：限额引擎的时钟 / 定时器（缺省为真实时间），让到点唤醒的用例不依赖真实耗时 */

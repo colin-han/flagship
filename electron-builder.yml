@@ -11,6 +11,10 @@ files:
 afterPack: scripts/after-pack.mjs
 asarUnpack:
   - node_modules/node-pty/**
+# `flagship` 命令行的启动脚本（D-117）：设置页安装的 ~/.local/bin/flagship 链接指向它
+extraResources:
+  - from: resources/bin
+    to: bin
 # 角色提示词模板通过 Vite ?raw 打进主进程 bundle，无需 extraResources。
 mac:
   category: public.app-category.developer-tools

@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'external' | 'advanced'
 
 /** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
 export type ModelsTab = 'provider' | 'profile'
@@ -13,7 +13,7 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
 
 /** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
 export type SectionGroup = 'common' | 'advanced'
-export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
 export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
 
 export interface SettingSection {
@@ -30,6 +30,7 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'sessions', title: '会话' },
   { id: 'remote', title: '手机远程' },
   { id: 'resources', title: '资源' },
+  { id: 'external', title: '外部消息' },
   { id: 'advanced', title: '高级与诊断' }
 ]
 
@@ -67,6 +68,7 @@ const THRESHOLD_ITEMS: SettingItem[] = WATCHDOG_FIELDS.map((w) => ({
 
 export const ITEMS: readonly SettingItem[] = [
   { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
+  { id: 'showActivity', section: 'general', label: '显示成员正在做什么', hint: '成员忙碌时用官方 Claude 的 Haiku 总结最近活动，显示在左栏名字下面；每个成员最多每分钟一次，每次约 0.0004 美元（全员持续忙碌时每天最多约 0.3 美元，走订阅时消耗额度）。发送的内容只有会话说的话、操作说明与文件名，不含你的输入原文、命令与输出、文件内容', fields: ['showActivity'], keys: ['showActivity'], words: ['haiku', '活动', 'activity'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
   { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
@@ -118,6 +120,16 @@ export const ITEMS: readonly SettingItem[] = [
     fields: [],
     keys: ['resources', 'exclusive', 'lock'],
     words: ['资源', '独占', '锁', '可独占期', '让出', '宽限', '队列', '性能测量', '压测', '本机']
+  },
+
+  {
+    id: 'external',
+    section: 'external',
+    label: '命令行工具与外部消息来源',
+    hint: '安装 flagship 命令行工具，让本机上的其他程序给会话发消息；查看、切换或移除已允许 / 已拒绝的来源',
+    fields: [],
+    keys: ['external', 'cli', 'flagship send'],
+    words: ['命令行', '外部', '来源', '安装', '消息', '监控', 'terminal']
   },
 
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },

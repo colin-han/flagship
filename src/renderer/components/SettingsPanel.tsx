@@ -16,6 +16,7 @@ import { DEFAULT_JEV_CONFIDENCE, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE, TRIAGE_
 import { execStatsText } from '../loadLogic'
 import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ResourceSettings } from './ResourceSettings'
+import { ExternalSettings } from './ExternalSettings'
 import { ITEMS, MODELS_TABS, PROJECT_SETTINGS_ENTRY_KEY, SECTIONS, SECTION_GROUP_TITLE, SETTINGS_PAGE_KEY, groupOfSection, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
 import { buildPatch, formOf, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 import { Effect, Hint, metaOf } from './settingsParts'
@@ -338,6 +339,7 @@ export function SettingsPanel(): React.JSX.Element {
 
           <SectionBlock on={sections} id="general">
             {show('notifications') ? <Check id="notifications" effect={eff('notifications')} checked={form.notifications} onChange={(v) => patchForm({ notifications: v })} /> : null}
+            {show('showActivity') ? <Check id="showActivity" effect={eff('showActivity')} checked={form.showActivity} onChange={(v) => patchForm({ showActivity: v })} /> : null}
             {show('preventIdleSleep') ? <Check id="preventIdleSleep" effect={eff('preventIdleSleep')} checked={form.preventIdleSleep} onChange={(v) => patchForm({ preventIdleSleep: v })} /> : null}
             {show('sleepGuardNotBeforeHours') ? (
               <Field id="sleepGuardNotBeforeHours" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} extra={blank(2)}>
@@ -498,6 +500,10 @@ export function SettingsPanel(): React.JSX.Element {
 
           <SectionBlock on={sections} id="resources">
             {show('resources') ? <ResourceSettings /> : null}
+          </SectionBlock>
+
+          <SectionBlock on={sections} id="external">
+            {show('external') ? <ExternalSettings /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="advanced">

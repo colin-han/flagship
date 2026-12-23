@@ -11,7 +11,7 @@ const ROLE_DUTY: Record<string, string> = {
   triage: '分诊用户输入和 app 事件，转发给合适的会话',
   architect: '需求讨论、docs/requirements/、架构决策、任务拆解',
   reviewer: '把任务分支合并进主工作分支；有冲突就打回',
-  'task-manager': '任务看板管理（优先级 / 标题 / 取消 / 备注 / 状态）、指令明确的小任务'
+  'task-manager': 'Task-board queries (TK/D/S/P objects), priority/title/cancel/notes, restart sessions, clear scheduled tasks, trivial no-judgment tweaks (copy, color, single value). NOT git push/merge/release, restarting services, env/proxy/config changes, .gitignore or what gets committed, changes that may conflict with CLAUDE.md or prior decisions, or anything needing user authorization: those go to the architect'
 }
 
 export interface AgentEntry {

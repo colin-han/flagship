@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { registerTools, type ToolContext } from './tools'
+import { EXTERNAL_PATH } from '../../shared/externalMessages'
 import { registerSetupTools, SETUP_MCP_PROJECT, type SetupToolContext } from './setupTools'
 
 export type { ToolContext } from './tools'
@@ -14,6 +15,14 @@ export interface McpServerOptions {
   resolve: (project: string, session: string, token: string) => ToolContext | undefined | Promise<ToolContext | undefined>
   /** 建项目助手会话（项目段为 SETUP_MCP_PROJECT，TK-472）：只注册 setup_* 工具；缺省时这类请求一律 401 */
   resolveSetup?: (session: string, token: string) => SetupToolContext | undefined
+  /** `flagship` 命令行的接口（D-117）：独立路径、独立凭证，只有发消息与列会话；缺省时一律 401 */
+  external?: ExternalApi
+}
+
+export interface ExternalApi {
+  token: string
+  send: (body: unknown) => Promise<unknown>
+  sessions: (body: unknown) => Promise<unknown>
 }
 
 /** 常量时间比较（先比长度）；供 resolve 实现使用。 */
@@ -70,7 +79,8 @@ async function handle(
   req: IncomingMessage,
   res: ServerResponse,
   resolve: McpServerOptions['resolve'],
-  resolveSetup?: McpServerOptions['resolveSetup']
+  resolveSetup?: McpServerOptions['resolveSetup'],
+  external?: ExternalApi
 ): Promise<void> {
   // 未认证可达：任何路径/编码错误都与"未知会话/错误 token"返回完全相同的 401。
   let names: [string, string] | undefined
@@ -83,6 +93,14 @@ async function handle(
   }
   const auth = req.headers.authorization ?? ''
   const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : ''
+  const action = req.url === EXTERNAL_PATH.send ? external?.send : req.url === EXTERNAL_PATH.sessions ? external?.sessions : undefined
+  if (external && action && req.method === 'POST' && tokenMatches(external.token, token)) {
+    try {
+      return sendJson(res, 200, await action(await readBody(req)))
+    } catch (e) {
+      return sendJson(res, e instanceof BodyTooLargeError ? 413 : 400, { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
   let register: ((server: McpServer) => void) | undefined
   if (names !== undefined && token !== '') {
     if (names[0] === SETUP_MCP_PROJECT) {
@@ -128,7 +146,7 @@ async function handle(
 
 export async function startMcpServer(opts: McpServerOptions): Promise<{ close(): Promise<void> }> {
   const httpServer = createServer((req, res) => {
-    handle(req, res, opts.resolve, opts.resolveSetup).catch((e: unknown) => {
+    handle(req, res, opts.resolve, opts.resolveSetup, opts.external).catch((e: unknown) => {
       console.error('[MCP] 处理请求失败：', e instanceof Error ? e.message : String(e))
       if (!res.headersSent) sendJson(res, 500, { error: 'internal error' })
       else res.end()

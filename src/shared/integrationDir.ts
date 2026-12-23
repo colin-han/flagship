@@ -19,4 +19,4 @@ export interface IntegrationDirInfo {
 
 /** 集成目录还不存在时的提示（文件树、预览、@ 文件、绑定文件都用它）。 */
 export const integrationDirMissing = (r: { dir: string; branch: string }): string =>
-  `集成目录尚未创建（${r.dir}）：它是检出主工作分支 ${r.branch} 的目录，文件浏览、预览与讨论入库都针对它。请先启动项目的会话（会创建 worktree），或检查 worktree 根目录`
+  `集成目录尚未创建（${r.dir}）：它是检出主工作分支 ${r.branch} 的目录，文件浏览、预览与讨论入库都针对它。绑定 / 定论入库这类写操作会自动创建它；也可在仓库目录执行 git worktree add ${r.dir} ${r.branch}`

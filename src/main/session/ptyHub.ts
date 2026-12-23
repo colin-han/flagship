@@ -238,6 +238,17 @@ export class PtyHub extends EventEmitter {
     return s.lastScreen
   }
 
+  /** 当前画面底部最后 n 行非空文字；没有挂载返回空数组。 */
+  async screenTail(name: string, n: number): Promise<string[]> {
+    const sc = this.sessions.get(name)?.screen
+    if (!sc) return []
+    await new Promise<void>((resolve) => sc.term.write('', resolve))
+    const buf = sc.term.buffer.active
+    const lines: string[] = []
+    for (let y = buf.baseY; y < buf.baseY + sc.term.rows; y++) lines.push(buf.getLine(y)?.translateToString(true).trim() ?? '')
+    return lines.filter((l) => l !== '').slice(-n)
+  }
+
   /** 此刻持有 headless 终端的会话名（测试与内存巡检用）。 */
   screenNames(): string[] {
     return [...this.sessions].filter(([, s]) => s.screen !== undefined).map(([n]) => n)

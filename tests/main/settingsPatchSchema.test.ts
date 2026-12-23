@@ -30,6 +30,7 @@ const UI_PATCHES = {
   costPrices: { 'glm-4.7': { input: 2, output: 8, cacheWrite: 0, cacheRead: 0.4, currency: 'CNY' } },
   autoRestartStaleSessions: true,
   backgroundStatusLine: false,
+  showActivity: false,
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
   runMode: 'poor',

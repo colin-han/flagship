@@ -1,11 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
+import { ACTIVITY_ROLE, ACTIVITY_SESSION, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
 import { roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
+import { activityEntriesToRecords, activityMinuteRows, activityUsageFile, readActivityUsage } from './activityUsage'
 import { evalUsageFile, jevEntriesToRecords, jevMinuteRows, readJevUsage, triageUsageFile } from './jevUsage'
 import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
 
@@ -230,6 +231,11 @@ export class CostService {
     return readJevUsage(triageUsageFile(this.deps.projectDir(slug)))
   }
 
+  /** 活动总结调用记录（项目目录下 activity-usage.jsonl，TK-540） */
+  private activityEntries(slug: string): ReturnType<typeof readActivityUsage> {
+    return readActivityUsage(activityUsageFile(this.deps.projectDir(slug)))
+  }
+
   /** Jev 评测调用记录（不属于任何项目，数据目录下） */
   private evalEntries(): ReturnType<typeof readJevUsage> {
     return readJevUsage(evalUsageFile(this.deps.dataDir))
@@ -244,10 +250,11 @@ export class CostService {
       const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role, group: roleGroup(s.role) }]))
       if (cfg.setupAssistantSession) sessions.set(cfg.setupAssistantSession, { role: SETUP_ASSISTANT_ROLE, group: 'infra' })
       sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE, group: 'infra' })
+      sessions.set(ACTIVITY_SESSION, { role: ACTIVITY_ROLE, group: 'infra' })
       out.push({
         slug: cfg.slug,
         name: cfg.name,
-        records: [...(await idx.all()), ...jevEntriesToRecords(await this.triageEntries(cfg.slug))],
+        records: [...(await idx.all()), ...jevEntriesToRecords(await this.triageEntries(cfg.slug)), ...activityEntriesToRecords(await this.activityEntries(cfg.slug))],
         events: await this.deps.events(cfg.slug),
         sessions,
         tasks: new Map((await this.deps.tasks(cfg.slug)).map((t) => [t.id, { title: t.title, status: t.status }]))
@@ -288,7 +295,8 @@ export class CostService {
       const idx = this.indexFor(cfg)
       const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }]))
       sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE })
-      projects.push({ slug: cfg.slug, name: cfg.name, rows: [...(await idx.minuteRows()), ...jevMinuteRows(await this.triageEntries(cfg.slug))], sessions })
+      sessions.set(ACTIVITY_SESSION, { role: ACTIVITY_ROLE })
+      projects.push({ slug: cfg.slug, name: cfg.name, rows: [...(await idx.minuteRows()), ...jevMinuteRows(await this.triageEntries(cfg.slug)), ...activityMinuteRows(await this.activityEntries(cfg.slug))], sessions })
     }
     if (!q.projects || q.projects.length === 0) {
       const evalRows = jevMinuteRows(await this.evalEntries())

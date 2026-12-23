@@ -1,3 +1,4 @@
+import { validSource } from '../shared/externalMessages'
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
@@ -440,6 +441,15 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resendInput, (e, n: unknown) => c.resendInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   // agent 操控（TK-356）
   const agentDecision = z.object({ approve: z.boolean(), note: z.string().max(2000).optional(), grant: z.boolean().optional() })
+  // 外部程序的消息（D-117）
+  const externalSource = z.string().refine(validSource)
+  handle(IPC.externalSnapshot, () => c.external.service.snapshot())
+  handle(IPC.externalDecide, (_e, s: unknown, allow: unknown) => c.external.service.decide(parse(externalSource, s, 'source'), parse(z.boolean(), allow, 'allow')))
+  handle(IPC.externalSetSource, (_e, s: unknown, d: unknown) => c.external.service.setSource(parse(externalSource, s, 'source'), parse(z.enum(['allowed', 'denied']), d, 'decision')))
+  handle(IPC.externalRemoveSource, (_e, s: unknown) => c.external.service.removeSource(parse(externalSource, s, 'source')))
+  handle(IPC.cliState, () => c.external.cliState())
+  handle(IPC.cliInstall, () => c.external.cliInstall())
+  handle(IPC.cliUninstall, () => c.external.cliUninstall())
   // 资源与独占锁（TK-492）
   const resourceId = z.literal('local:compute')
   const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)

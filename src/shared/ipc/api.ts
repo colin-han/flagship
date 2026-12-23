@@ -379,6 +379,18 @@ export interface FlagshipApi {
   /** 浏览器 online / offline 事件：提示主进程立即检测一次网络 */
   networkHint(reason: string): Promise<void>
   onNetworkState(cb: (s: NetworkStateView) => void): Unsubscribe
+  /** 外部程序的消息（D-117）：本机级，所有窗口共用一份来源名单 */
+  externalSnapshot(): Promise<import('../externalMessages').ExternalSnapshot>
+  /** 新来源的确认卡：允许（补发还没过期的那条）/ 拒绝 */
+  externalDecide(source: string, allow: boolean): Promise<void>
+  externalSetSource(source: string, decision: import('../externalMessages').SourceDecision): Promise<void>
+  /** 移除来源：它下次发消息会重新弹确认卡 */
+  externalRemoveSource(source: string): Promise<void>
+  onExternalChanged(cb: (snap: import('../externalMessages').ExternalSnapshot) => void): Unsubscribe
+  /** `flagship` 命令行工具：~/.local/bin/flagship 的状态、安装、移除（不是我们建的一律不动） */
+  cliState(): Promise<import('../externalMessages').CliInstallState>
+  cliInstall(): Promise<import('../externalMessages').CliInstallState>
+  cliUninstall(): Promise<import('../externalMessages').CliInstallState>
   /** 资源与独占锁（TK-492）：本机级，所有项目共用一份 */
   resourceSnapshot(): Promise<import('../resources').ResourceSnapshot>
   /** 待确认的独占申请（每批一张确认卡） */

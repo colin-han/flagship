@@ -1,0 +1,28 @@
+#!/bin/bash
+# `flagship` 命令行的启动脚本（D-117）：用 app 自带的运行时执行 out/main/cli.js，不需要本机装有 node。
+# 可以经符号链接调用（~/.local/bin/flagship）。打包版连正式版的数据目录，仓库里的这份连开发版。
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+here="$(cd -P "$(dirname "$self")" && pwd)"
+if [ -f "$here/../app.asar" ]; then
+  # <App>.app/Contents/Resources/bin → Contents/MacOS 下唯一的可执行文件
+  for exe in "$here"/../../MacOS/*; do break; done
+  cli="$here/../app.asar/out/main/cli.js"
+  channel=prod
+else
+  exe="$here/../../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+  cli="$here/../../out/main/cli.js"
+  channel=dev
+fi
+if [ ! -x "$exe" ]; then
+  echo "flagship：找不到 Flagship 程序（$exe）" >&2
+  exit 4
+fi
+unset NODE_OPTIONS ELECTRON_NO_ASAR
+FLAGSHIP_CLI_CHANNEL="$channel" ELECTRON_RUN_AS_NODE=1 exec "$exe" "$cli" "$@"

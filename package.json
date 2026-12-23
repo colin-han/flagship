@@ -16,6 +16,7 @@
     "test": "vitest run",
     "e2e": "node scripts/resource-check.mjs && yarn build && playwright test",
     "e2e:headed": "node scripts/resource-check.mjs && yarn build && E2E_HEADED=1 playwright test",
+    "demo:build": "node demo/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "electron-vite build && electron-builder --mac -c.appId=com.flagship.app.dev -c.productName=\"Flagship Dev\"",
     "dist:release": "electron-vite build && electron-builder --mac",
