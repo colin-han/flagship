@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles } from '../../shared/modelProfiles'
 import { effectiveContextLimit, type EffectiveContextLimit } from '../../shared/contextLimit'
 import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit, type ContextWindows } from './contextUsage'
-import type { AgentListEntry, CwdKind, LongRunningCmd, MergingInfo, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
+import type { AgentListEntry, CwdKind, LongRunningCmd, MergingInfo, SessionActivity, ProjectConfig, SessionConfig, SessionRuntime, SessionStatus } from '../../shared/types'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import { setupEventText, type SetupResult, type WorktreeSetupService } from '../git/worktreeSetup'
 import type { AppPaths } from '../paths'
@@ -306,6 +306,16 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
+  /** 「正在做什么」（TK-540）；undefined 清除。有变化才触发 change。 */
+  setActivity(sessionName: string, activity: SessionActivity | undefined): void {
+    const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
+    if (!rt) return
+    if (rt.activity?.text === activity?.text && rt.activity?.at === activity?.at) return
+    if (activity === undefined) delete rt.activity
+    else rt.activity = activity
+    this.emitChange()
+  }
+
   /** 巡检结果：集成目录合并进行中（中性信息）；有变化才触发 change。 */
   setMerging(sessionName: string, info: MergingInfo | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
@@ -512,6 +522,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private emitChange(): void {
+    // 离开忙碌状态就清掉「正在做什么」（TK-540）：不能等调度器下一次 tick，短暂空闲又变忙时旧总结会残留
+    for (const s of this.sessions.values()) if (s.status !== 'busy') delete s.activity
     this.emit('change', this.list())
   }
 

@@ -66,6 +66,15 @@ case "$1" in
     for a in "$@"; do
       if [ "$a" = "--input-format" ]; then exec ${chat} "$@"; fi
     done
+    # 活动总结（TK-540，claude -p --no-session-persistence）：回固定结果；$HOME/.claude-stub-activity 可指定文字
+    for a in "$@"; do
+      if [ "$a" = "--no-session-persistence" ]; then
+        cat > /dev/null
+        text=$(cat "$HOME/.claude-stub-activity" 2>/dev/null || echo "编写单元测试")
+        printf '{"type":"result","is_error":false,"result":"%s","usage":{"input_tokens":1500,"output_tokens":12},"modelUsage":{"claude-haiku-4-5":{}}}\\n' "$text"
+        exit 0
+      fi
+    done
     # 凭据探测（claude -p ping ...）：默认直接成功。
     # 临时 HOME 里有 $HOME/.claude-stub-official-ping-fails 时，模拟"没有官方登录"：
     # --settings 里 ANTHROPIC_BASE_URL 为空（claude-official 把它清掉了）就失败，自定义 provider（设了地址）照常成功。

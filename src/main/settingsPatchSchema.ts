@@ -18,6 +18,7 @@ export const settingsPatch = z
     notifications: opt(z.boolean()),
     autoRestartStaleSessions: opt(z.boolean()),
     backgroundStatusLine: opt(z.boolean()),
+    showActivity: opt(z.boolean()),
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
     runMode: opt(z.enum(['default', 'poor', 'efficiency'])),

@@ -62,6 +62,7 @@ import { UserInputService } from './controller/userInput'
 import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
 import { ContextMonitorService } from './controller/contextMonitor'
+import { ActivitySummaryService } from './controller/activitySummary'
 import { QuotaService } from './controller/quota'
 import type { ModelDefaults, ModelProfiles } from '../shared/modelProfiles'
 import { OverloadService } from './controller/overload'
@@ -119,6 +120,7 @@ export class AppController {
   readonly memories: MemoryOpsService
   readonly sleepCost: SleepCostService
   readonly contextMonitor: ContextMonitorService
+  readonly activitySummary: ActivitySummaryService
   readonly quota: QuotaService
   readonly overload: OverloadService
   readonly patrol: PatrolService
@@ -199,6 +201,7 @@ export class AppController {
     this.sleepCost = new SleepCostService(this)
     this.quota = new QuotaService(this)
     this.contextMonitor = new ContextMonitorService(this)
+    this.activitySummary = new ActivitySummaryService(this)
     this.overload = new OverloadService(this)
     this.patrol = new PatrolService(this)
     this.taskCycle = new TaskCycleService(this)
@@ -812,6 +815,7 @@ export class AppController {
     this.overload.execLogTimer = undefined
     if (this.contextMonitor.contextTimer) clearInterval(this.contextMonitor.contextTimer)
     this.contextMonitor.contextTimer = undefined
+    this.activitySummary.stop()
     if (this.crossProjectTimer) clearInterval(this.crossProjectTimer)
     this.crossProjectTimer = undefined
     if (this.releaseTimer) clearInterval(this.releaseTimer)
@@ -940,6 +944,7 @@ export class AppController {
   costSubscribe(...a: Parameters<SleepCostService['costSubscribe']>): ReturnType<SleepCostService['costSubscribe']> { return this.sleepCost.costSubscribe(...a) }
   costRebuild(...a: Parameters<SleepCostService['costRebuild']>): ReturnType<SleepCostService['costRebuild']> { return this.sleepCost.costRebuild(...a) }
   startContextMonitor(...a: Parameters<ContextMonitorService['startContextMonitor']>): ReturnType<ContextMonitorService['startContextMonitor']> { return this.contextMonitor.startContextMonitor(...a) }
+  startActivitySummary(): void { this.activitySummary.start() }
   refreshContext(...a: Parameters<ContextMonitorService['refreshContext']>): ReturnType<ContextMonitorService['refreshContext']> { return this.contextMonitor.refreshContext(...a) }
   getExecStats(...a: Parameters<OverloadService['getExecStats']>): ReturnType<OverloadService['getExecStats']> { return this.overload.getExecStats(...a) }
   getSystemLoad(...a: Parameters<OverloadService['getSystemLoad']>): ReturnType<OverloadService['getSystemLoad']> { return this.overload.getSystemLoad(...a) }

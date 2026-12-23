@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { SessionRuntime, SessionStatus } from '@shared/types'
+import type { SessionActivity, SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { isWorker } from '@shared/roles'
 import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
@@ -148,6 +148,16 @@ function RestartProgressBar(): React.JSX.Element | null {
   )
 }
 
+/** 「正在做什么」（TK-540）：单行截断，悬停看全文与更新时间；内容只当纯文本。 */
+function ActivityLine({ activity }: { activity: SessionActivity }): React.JSX.Element {
+  const time = new Date(activity.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  return (
+    <div className="row-activity" data-testid="row-activity" title={`${activity.text}\n更新于 ${time}`}>
+      {activity.text}
+    </div>
+  )
+}
+
 /** modelProvider 为生效值（TK-376）：绑定槽位时已按项目 Profile 解析，未确认网络时为 undefined（不显示标签）。 */
 function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: SessionRuntime; menuOpen: boolean; onMenu(menu: MenuState): void; modelProvider: string | undefined }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
@@ -183,6 +193,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
   const labelOfName = useLabel()
   const tooltip = [`${labelOfName(session.role).full}（${session.role}）：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.profileFallback && `⚠ ${session.profileFallback}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
+  const activity = session.status === 'busy' ? session.activity : undefined
   return (
     <div
       className={`row session-row${selected === session.name ? ' active' : ''}${disabled ? ' disabled' : ''}`}
@@ -316,6 +327,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
           ) : null}
           </span>
         </div>
+        {activity ? <ActivityLine activity={activity} /> : null}
         <div className="row-sub mono row-subline">
           {chip ? (
             <button
@@ -629,6 +641,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
                     ) : null}
                   </span>
                 </div>
+                {session?.status === 'busy' && session.activity ? <ActivityLine activity={session.activity} /> : null}
                 <div className="row-subline">
                   <span className={`monitor-state ${st.key}`} title={st.hint}>{st.text}</span>
                   <span className="row-subtext">{lastBatchText(w, now)}</span>

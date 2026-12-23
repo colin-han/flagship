@@ -1,0 +1,64 @@
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { ACTIVITY_SESSION } from '../../shared/cost'
+import type { SummaryUsage } from '../activity/summarizer'
+import { aggregateMinutes, type MinuteRow } from './minuteStore'
+import type { UsageRecord } from './transcriptReader'
+
+/**
+ * 「活动总结」调用记账（TK-540）：`claude -p --no-session-persistence` 不落会话记录，每次调用在项目目录追加一条 jsonl，
+ * 成本面板把它转成与 transcript 同形的记录，单独记在「活动总结」名下。
+ */
+
+export interface ActivityUsageEntry extends SummaryUsage {
+  /** 调用时间（ISO） */
+  t: string
+}
+
+export const activityUsageFile = (projectDir: string): string => join(projectDir, 'activity-usage.jsonl')
+
+/** 追加一条记录；失败只记日志。 */
+export async function appendActivityUsage(file: string, entry: ActivityUsageEntry): Promise<void> {
+  try {
+    await mkdir(dirname(file), { recursive: true })
+    await appendFile(file, `${JSON.stringify(entry)}\n`, 'utf8')
+  } catch (e) {
+    console.error('[活动总结记账] 写入失败：', e instanceof Error ? e.message : String(e))
+  }
+}
+
+export async function readActivityUsage(file: string): Promise<ActivityUsageEntry[]> {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch {
+    return []
+  }
+  const out: ActivityUsageEntry[] = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue
+    try {
+      const v = JSON.parse(line) as Partial<ActivityUsageEntry>
+      if (typeof v.t === 'string' && Number.isFinite(Date.parse(v.t)) && typeof v.model === 'string' && typeof v.inputTokens === 'number') out.push(v as ActivityUsageEntry)
+    } catch {
+      // 截断行忽略
+    }
+  }
+  return out
+}
+
+export function activityEntriesToRecords(entries: readonly ActivityUsageEntry[]): UsageRecord[] {
+  return entries.map((e, i) => ({
+    t: Date.parse(e.t),
+    id: `activity-${i}`,
+    sid: ACTIVITY_SESSION,
+    n: ACTIVITY_SESSION,
+    m: e.model,
+    i: e.inputTokens,
+    o: e.outputTokens ?? 0,
+    cw: e.cacheWriteTokens ?? 0,
+    cr: e.cacheReadTokens ?? 0
+  }))
+}
+
+export const activityMinuteRows = (entries: readonly ActivityUsageEntry[]): MinuteRow[] => aggregateMinutes(activityEntriesToRecords(entries))

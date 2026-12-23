@@ -193,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -248,6 +248,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (sleepGuardNotBeforeHours !== undefined && (typeof sleepGuardNotBeforeHours !== 'number' || !Number.isFinite(sleepGuardNotBeforeHours) || sleepGuardNotBeforeHours < 0)) {
     throw new Error(`${file} 中 sleepGuardNotBeforeHours 必须是非负数（小时）`)
   }
+  if (showActivity !== undefined && typeof showActivity !== 'boolean') {
+    throw new Error(`${file} 中 showActivity 必须是布尔值`)
+  }
   if (backgroundStatusLine !== undefined && typeof backgroundStatusLine !== 'boolean') {
     throw new Error(`${file} 中 backgroundStatusLine 必须是布尔值`)
   }
@@ -285,6 +288,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     recentCustomModels: recentCustomModels === undefined ? undefined : normalizeRecentCustomModels(recentCustomModels),
     autoRestartStaleSessions,
     backgroundStatusLine,
+    showActivity,
     disabledSessionPlugins,
     preventIdleSleep,
     sleepGuardNotBeforeHours,
@@ -438,6 +442,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   watchdog: 'restart-app',
   autoRestartStaleSessions: 'immediate',
   backgroundStatusLine: 'sessions',
+  showActivity: 'immediate',
   disabledSessionPlugins: 'sessions',
   preventIdleSleep: 'immediate',
   sleepGuardNotBeforeHours: 'immediate',
