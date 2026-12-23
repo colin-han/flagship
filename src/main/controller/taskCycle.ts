@@ -21,7 +21,11 @@ export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'che
 export class TaskCycleService {
   reviewTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
-  private readonly reviewState = new Map<string, { at: number; seq: number }>()
+  /**
+   * 每个项目的走查状态：at = 上次走查（或开始跟踪）时间，用于间隔判断；
+   * lastReviewAt = 上次真正发出走查事件的时间，仅此时才有（app 重启后的第一次走查没有，不带时间）。
+   */
+  private readonly reviewState = new Map<string, { at: number; seq: number; lastReviewAt?: number }>()
   private checkingReviews = false
   private checkingDispatch = false
   /** 派单检查进行中又收到触发：当前轮结束后再跑一轮 */
@@ -344,8 +348,8 @@ export class TaskCycleService {
     const changes = countTaskChanges(events, state.seq)
     const unfinished = countUnfinished(await ctx.board.listTasks(), await ctx.board.listPhases())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
-    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
-    this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))
+    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq, lastReviewAt: now })
+    this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes, state.lastReviewAt))
     await ctx.events.append({
       actor: APP_EVENT_ACTOR,
       kind: 'task_review',

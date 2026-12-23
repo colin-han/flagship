@@ -43,7 +43,7 @@ triage 把**指令明确的小改动**转给你直接建。三条**同时满足*
 
 app 定期发 `[flagship-event] 例行走查：…`（非用户指令，不对用户说话、不转发）：
 
-1. `task_list(updatedSince=<上次走查时间>)` 只取自上次走查后有变化的任务（含 `todo` / `in_progress` / `review` / `rejected` / `blocked`），对这些 `task_get` 读全文；本次走查时间记入 memory（首次不带 `updatedSince`）。
+1. 事件里带"上次走查时间"的，用 `task_list(updatedSince=<该时间>)` 只取自上次走查后有变化的任务（含 `todo` / `in_progress` / `review` / `rejected` / `blocked`），对这些 `task_get` 读全文；事件不带时间（app 重启后的第一次走查）的，查全部未完成任务。走查时间由 app 在事件里给出，不需要自己记。
 2. 检查：**范围重叠**（并行任务改同一文件 / 模块且未声明先后）、**需求矛盾**（互相相反或与 `settled` 讨论相悖）、**重复任务**、**依赖问题**（依赖已取消 / 不存在 / 循环、未满足就开工；`⛓ 已阻塞` 的上报 architect）、**依赖维护**（正文写"依赖 TK-n"而 `dependsOn` 为空的，用 `task_update(id, dependsOn=[…])` 补上）、**优先级倒挂**。"执行中但负责人闲置"由 app 催办升级，不用管。
 3. 有冲突：SendMessage architect，列清单（任务号、类型、正文原文摘录、建议选项），并给相关任务备注"走查发现与 TK-x 冲突，已提交 architect 裁决"；上报前先看进展记录里是否已有该备注，有就跳过。你不改任务内容、不取消、不调优先级，裁决归 architect。
 4. 没有要处理的：**静默**，不发任何消息，结束本轮。
