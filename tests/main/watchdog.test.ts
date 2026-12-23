@@ -1285,3 +1285,109 @@ describe('任务类告警只是提示，条件解除后自动清除 (TK-100)', (
     expect(last('session')).toContain('离线') // 会话异常仍在
   })
 })
+
+describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manager，3 小时通知用户', () => {
+  const setup = (over: Partial<WatchdogDeps> = {}) => {
+    const nudges: Array<{ session: string; key: string; text: string }> = []
+    const h = harness([session('worker-1', 'busy'), session('task-manager', 'dormant')], {
+      nudgeSession: (_slug, name, key, text) => void nudges.push({ session: name, key, text }),
+      sessionLabel: (_slug, name) => (name === 'p-worker-1' ? 'W-M-1' : name),
+      tasks: () => Promise.resolve([{ id: 'TK-7', status: 'in_progress', assignee: 'p-worker-1', updatedAt: new Date(T0).toISOString() } as Task]),
+      ...over
+    })
+    h.lastOutput.set('p-worker-1', T0)
+    const at = async (min: number): Promise<void> => {
+      h.clock.t = T0 + min * MIN
+      await h.wd.tick()
+    }
+    const userReports = () => h.reports.filter((r) => r.key.startsWith('stuck-user:'))
+    return { h, nudges, at, userReports }
+  }
+
+  it('59 分钟不通知；过 60 分钟通知 task-manager 一次；过 3 小时通知用户一次', async () => {
+    const t = setup()
+    await t.at(0)
+    await t.at(59)
+    expect(t.nudges).toEqual([])
+    await t.at(61)
+    await t.at(62)
+    await t.at(179)
+    expect(t.nudges).toHaveLength(1)
+    expect(t.nudges[0].session).toBe('p-task-manager')
+    expect(t.nudges[0].text).toContain('W-M-1（任务 TK-7）忙碌且已 61 分钟没有任何输出')
+    expect(t.userReports()).toEqual([])
+    await t.at(181)
+    await t.at(300)
+    expect(t.userReports()).toHaveLength(1)
+    expect(t.userReports()[0]).toMatchObject({ label: '长时间卡住', level: 'error', trackedBy: [], session: 'p-worker-1' })
+    expect(t.userReports()[0].detail).toContain('W-M-1')
+    expect(t.nudges).toHaveLength(1)
+    // 原有的“可能卡住”记录不变
+    expect(t.h.reports.some((r) => r.label === '可能卡住')).toBe(true)
+  })
+
+  it('有新输出后清零，再次卡住重新计时、重新通知', async () => {
+    const t = setup()
+    await t.at(0)
+    await t.at(61)
+    t.h.lastOutput.set('p-worker-1', T0 + 70 * MIN)
+    await t.at(71)
+    await t.at(129)
+    expect(t.nudges).toHaveLength(1)
+    await t.at(131)
+    expect(t.nudges).toHaveLength(2)
+  })
+
+  it('不再忙碌后清零：变回 idle 再忙碌，从新的忙碌起点计时', async () => {
+    const t = setup()
+    await t.at(0)
+    await t.at(61)
+    set(t.h, 'worker-1', 'idle')
+    await t.at(62)
+    set(t.h, 'worker-1', 'busy')
+    await t.at(63)
+    await t.at(122)
+    expect(t.nudges).toHaveLength(1)
+    await t.at(124)
+    expect(t.nudges).toHaveLength(2)
+  })
+
+  it('系统休眠的时长不计入', async () => {
+    const t = setup()
+    await t.at(0)
+    t.h.clock.t = T0 + 90 * MIN
+    t.h.wd.noteSleep(60 * MIN)
+    await t.h.wd.tick()
+    expect(t.nudges).toEqual([])
+    await t.at(121)
+    expect(t.nudges).toHaveLength(1)
+  })
+
+  it('等待网络确认期间不触发，这段时间不计入', async () => {
+    const t = setup()
+    await t.at(0)
+    set(t.h, 'worker-1', 'busy', { networkHold: 'demo' })
+    await t.at(100)
+    expect(t.nudges).toEqual([])
+    set(t.h, 'worker-1', 'busy', { networkHold: undefined })
+    await t.at(159)
+    expect(t.nudges).toEqual([])
+    await t.at(161)
+    expect(t.nudges).toHaveLength(1)
+  })
+
+  it('账号限额期间不触发，解除后从头计时', async () => {
+    let quota: string | undefined = '限额中'
+    const t = setup({ quotaWait: () => quota })
+    await t.at(0)
+    await t.at(200)
+    expect(t.nudges).toEqual([])
+    expect(t.userReports()).toEqual([])
+    quota = undefined
+    await t.at(259)
+    expect(t.nudges).toEqual([])
+    await t.at(261)
+    expect(t.nudges).toHaveLength(1)
+  })
+
+})
