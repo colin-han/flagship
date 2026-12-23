@@ -190,7 +190,7 @@ beforeEach(async () => {
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
-        projectPeers: () => [{ slug: 'lupin', name: 'Lupin', goal: '量化交易系统' }],
+        projectPeers: () => [{ slug: 'demo', name: 'Demo', goal: '示例目标' }],
         deliverToSession: (role, key, text) => void delivered.push({ role, key, text }),
         notifyTriage: (text) => void triageNotices.push(text),
         moveInput: async (seq, slug) => {
@@ -1026,7 +1026,7 @@ describe('project_peers / input_move（TK-138）', () => {
       const c = await connect(who)
       // architect（TK-361）可以调用 project_peers（跨项目沟通），其余角色仍被拒绝
       if (who !== 'p-architect') expect((await call(c, 'project_peers', {})).isError).toBe(true)
-      const r = await call(c, 'input_move', { inputSeq: 3, project: 'lupin' })
+      const r = await call(c, 'input_move', { inputSeq: 3, project: 'demo' })
       expect(r.isError).toBe(true)
       expect(r.content[0].text).toContain('只有 triage')
     }
@@ -1036,16 +1036,16 @@ describe('project_peers / input_move（TK-138）', () => {
   it('project_peers 返回其他项目的名称 / slug / 目标（不再有 keywords，TK-392）', async () => {
     const r = await call(await connect('p-triage'), 'project_peers', {})
     expect(r.isError).toBeFalsy()
-    expect(r.content[0].text).toContain('Lupin（slug: lupin）')
-    expect(r.content[0].text).toContain('量化交易系统')
+    expect(r.content[0].text).toContain('Demo（slug: demo）')
+    expect(r.content[0].text).toContain('示例目标')
     expect(r.content[0].text).not.toContain('keywords')
   })
 
   it('input_move：按 slug 或项目名移动；不存在的项目报错且不移动', async () => {
     const t = await connect('p-triage')
-    expect((await call(t, 'input_move', { inputSeq: 7, project: 'lupin' })).isError).toBeFalsy()
-    expect((await call(t, 'input_move', { inputSeq: 8, project: 'Lupin' })).isError).toBeFalsy()
-    expect(moves).toEqual([[7, 'lupin'], [8, 'lupin']])
+    expect((await call(t, 'input_move', { inputSeq: 7, project: 'demo' })).isError).toBeFalsy()
+    expect((await call(t, 'input_move', { inputSeq: 8, project: 'Demo' })).isError).toBeFalsy()
+    expect(moves).toEqual([[7, 'demo'], [8, 'demo']])
     const bad = await call(t, 'input_move', { inputSeq: 9, project: 'nope' })
     expect(bad.isError).toBe(true)
     expect(moves).toHaveLength(2)
@@ -1068,7 +1068,7 @@ describe('input_handoff（TK-300）', () => {
   })
 
   it('只能转交自己收到的输入（route_note 目标或 @ 指名），别人的输入被拒绝', async () => {
-    const seq = await routedInput('5104为什么显示暂停中？', 'p-reviewer')
+    const seq = await routedInput('4242为什么显示暂停中？', 'p-reviewer')
     const r = await call(await connect('p-task-manager'), 'input_handoff', { inputSeq: seq, to: 'architect', reason: '不是看板对象' })
     expect(r.isError).toBe(true)
     expect(r.content[0].text).toContain('不是转给你的')
@@ -1080,21 +1080,21 @@ describe('input_handoff（TK-300）', () => {
   })
 
   it('投递原文给目标、写 routed 与 misroute 事件、反馈 triage；重复转交与转给自己 / triage 被拒绝', async () => {
-    const seq = await routedInput('5104为什么显示暂停中？', 'p-task-manager')
+    const seq = await routedInput('4242为什么显示暂停中？', 'p-task-manager')
     const tm = await connect('p-task-manager')
-    const r = await call(tm, 'input_handoff', { inputSeq: seq, to: 'W-0', reason: '5104 不是看板对象，需要调查' })
+    const r = await call(tm, 'input_handoff', { inputSeq: seq, to: 'W-0', reason: '4242 不是看板对象，需要调查' })
     expect(r.isError).toBeFalsy()
     expect(delivered).toHaveLength(1)
     expect(delivered[0]).toMatchObject({ role: 'architect' })
-    expect(delivered[0].text).toContain('由 task-manager 转交，原因：5104 不是看板对象，需要调查')
-    expect(delivered[0].text).toContain('5104为什么显示暂停中？')
+    expect(delivered[0].text).toContain('由 task-manager 转交，原因：4242 不是看板对象，需要调查')
+    expect(delivered[0].text).toContain('4242为什么显示暂停中？')
     const all = await events.list()
     const routed = all.filter((e) => e.kind === 'routed' && e.actor === 'p-task-manager')
     expect(routed).toHaveLength(1)
-    expect(routed[0]).toMatchObject({ inputSeq: seq, text: '→ p-architect: 由 task-manager 转交，原因：5104 不是看板对象，需要调查' })
+    expect(routed[0]).toMatchObject({ inputSeq: seq, text: '→ p-architect: 由 task-manager 转交，原因：4242 不是看板对象，需要调查' })
     const mis = all.filter((e) => e.kind === 'misroute')
     expect(mis).toHaveLength(1)
-    expect(mis[0]).toMatchObject({ actor: 'p-task-manager', inputSeq: seq, misroute: { from: 'task-manager', to: 'architect', reason: '5104 不是看板对象，需要调查', excerpt: '5104为什么显示暂停中？' } })
+    expect(mis[0]).toMatchObject({ actor: 'p-task-manager', inputSeq: seq, misroute: { from: 'task-manager', to: 'architect', reason: '4242 不是看板对象，需要调查', excerpt: '4242为什么显示暂停中？' } })
     expect(triageNotices).toHaveLength(1)
     expect(triageNotices[0]).toContain(`#${seq} 被 task-manager 转交给 architect`)
     expect(triageNotices[0]).toContain('memory_append')

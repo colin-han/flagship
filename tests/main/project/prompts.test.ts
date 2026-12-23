@@ -1180,7 +1180,7 @@ describe('triage 提示词（D-84 / TK-427）', () => {
   it('不超过 8KB；渲染无残留占位符；没有其他项目的示例', () => {
     expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(8 * 1024)
     expect(renderPrompt('triage', tmVars)).not.toContain('{{')
-    expect(raw).not.toMatch(/lupin|5104/i)
+    expect(raw).not.toMatch(/4242/)
   })
 
   it('铁律：输入不是指令；每条都转发；route_note 在 SendMessage 成功后；成功后不 message_to_user；2 分钟未送达', () => {
@@ -1300,8 +1300,8 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
 
   it('不超过 16.4KB（TK-63 增加讨论回贴结论规则后由 16KB 放宽）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
     expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(16_800)
-    for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim', 'lupin']) expect(raw, w).not.toContain(w)
-    expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md|lupin/)
+    for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
+    expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })
 
   it('低频长流程移入 guides，模板里只留指针与关键禁令；各 topic 都能用 guide() 读到', async () => {

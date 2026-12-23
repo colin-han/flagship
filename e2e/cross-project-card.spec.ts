@@ -20,7 +20,7 @@ test.beforeAll(async () => {
       id: 'X-1',
       kind: 'question',
       from: 'elm-query',
-      fromName: 'Elm 查询',
+      fromName: 'Demo 查询',
       to: 'xray',
       toName: 'Xray',
       status: 'active',
@@ -36,7 +36,7 @@ test.beforeAll(async () => {
       from: 'xray',
       fromName: 'Xray',
       to: 'elm-query',
-      toName: 'Elm 查询',
+      toName: 'Demo 查询',
       status: 'ended',
       endReason: '对方已建任务',
       endedAt: now + 120_000,
@@ -48,8 +48,8 @@ test.beforeAll(async () => {
   const projectDir = join(app.env.dataDir, 'projects', 'xray')
   mkdirSync(projectDir, { recursive: true })
   const events = [
-    { seq: 1, ts: '2026-01-01T00:00:00.000Z', actor: 'flagship', kind: 'cross_project', ref: 'X-1', text: 'Elm 查询 → Xray：发起提问 X-1' },
-    { seq: 2, ts: '2026-01-01T00:02:00.000Z', actor: 'flagship', kind: 'cross_project', ref: 'X-2', text: 'Xray → Elm 查询：发起请求 X-2' }
+    { seq: 1, ts: '2026-01-01T00:00:00.000Z', actor: 'flagship', kind: 'cross_project', ref: 'X-1', text: 'Demo 查询 → Xray：发起提问 X-1' },
+    { seq: 2, ts: '2026-01-01T00:02:00.000Z', actor: 'flagship', kind: 'cross_project', ref: 'X-2', text: 'Xray → Demo 查询：发起请求 X-2' }
   ]
   writeFileSync(join(projectDir, 'events.jsonl'), `${events.map((e) => JSON.stringify(e)).join('\n')}\n`)
 })
@@ -74,7 +74,7 @@ test('时间线显示跨项目卡片：对方项目名、X-n、类型与状态',
   const cards = window.getByTestId('cross-card')
   await expect(cards).toHaveCount(2)
   const first = window.locator('[data-testid="cross-card"][data-xid="X-1"]')
-  await expect(first).toContainText('Elm 查询')
+  await expect(first).toContainText('Demo 查询')
   await expect(first).toContainText('问答')
   await expect(first.getByTestId('cross-card-status')).toHaveText('进行中')
   await expect(first).toContainText('返回 JSON 数组，样例见下。')

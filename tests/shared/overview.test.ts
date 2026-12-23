@@ -196,7 +196,7 @@ describe('总览分组：已关闭的项目（TK-437）', () => {
 })
 
 describe('后台运行摘要（TK-395）', () => {
-  const bgProject = (o: Partial<OverviewInput> = {}) => buildOverviewProject(input({ slug: 'd', name: 'My Dairy', background: true, ...o }))
+  const bgProject = (o: Partial<OverviewInput> = {}) => buildOverviewProject(input({ slug: 'd', name: 'My Demo', background: true, ...o }))
 
   it('按 TK / W / M / S / D 顺序显示非零计数，W 只计带编号的 worker（含 architect）', () => {
     const p = bgProject({
@@ -208,7 +208,7 @@ describe('后台运行摘要（TK-395）', () => {
       discussions: [disc('D-1', 'needs-user')]
     })
     const s = backgroundSummary(p)
-    expect(s.text).toBe('My Dairy: 2 TK, 2 W, 1 M, 1 S, 1 D')
+    expect(s.text).toBe('My Demo: 2 TK, 2 W, 1 M, 1 S, 1 D')
     expect(s.full).toBe('2 tasks, 2 workers, 1 monitor, 1 scheduler, 1 unread question')
     expect(s.counts.map((c) => c.abbr)).toEqual(['TK', 'W', 'M', 'S', 'D'])
   })
@@ -216,18 +216,18 @@ describe('后台运行摘要（TK-395）', () => {
   it('计数为 0 的项省略，单复数正确', () => {
     const p = bgProject({ tasks: [task('TK-1', 'in_progress')], labels: {}, sessions: [sess('d-triage', 'idle')], discussions: [disc('D-1', 'needs-user'), disc('D-2', 'needs-user')] })
     const s = backgroundSummary(p)
-    expect(s.text).toBe('My Dairy: 1 TK, 2 D')
+    expect(s.text).toBe('My Demo: 1 TK, 2 D')
     expect(s.full).toBe('1 task, 2 unread questions')
   })
 
   it('全部为 0 时只显示项目名，全称为空', () => {
     const s = backgroundSummary(bgProject({ sessions: [sess('d-triage', 'idle')] }))
-    expect(s).toEqual({ text: 'My Dairy', full: '', counts: [] })
+    expect(s).toEqual({ text: 'My Demo', full: '', counts: [] })
   })
 
   it('D 只计等你回答且未读的讨论：已读的不计；没有 backgroundRun 时不显示计数', () => {
     const read = bgProject({ discussions: [disc('D-1', 'needs-user'), disc('D-2', 'needs-user')], discussionReads: { 'D-1': 0 } })
-    expect(backgroundSummary(read).text).toBe('My Dairy: 1 D')
+    expect(backgroundSummary(read).text).toBe('My Demo: 1 D')
     expect(backgroundSummary(read).full).toBe('1 unread question')
     expect(backgroundSummary({ name: 'X', backgroundRun: undefined }).text).toBe('X')
   })

@@ -60,11 +60,11 @@ describe('summarizeCommand', () => {
 
 describe('语言服务器类常驻进程默认排除（TK-195）', () => {
   const run = (command: string): number[] => longRunning([p(1, 0, 'claude'), p(2, 1, command, { elapsedMs: 50 * MIN })], 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.pid)
-  it('lupin lsp 包装进程及其 jdtls 子进程不再返回', () => {
-    expect(run('node lupin.js lsp --class lsp-jdtls -- jdtls')).toEqual([])
+  it('demo lsp 包装进程及其 jdtls 子进程不再返回', () => {
+    expect(run('node demo.js lsp --class lsp-jdtls -- jdtls')).toEqual([])
     expect(run('/usr/bin/java -jar /x/plugins/org.eclipse.equinox.launcher.jar -data /w jdtls')).toEqual([])
     for (const c of ['gopls serve', 'pylsp --check-parent-process', 'rust-analyzer', 'clangd --background-index']) expect(run(c)).toEqual([])
-    const procs = [p(1, 0, 'claude'), p(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', { elapsedMs: 50 * MIN }), p(3, 2, 'java -jar launcher.jar', { elapsedMs: 50 * MIN })]
+    const procs = [p(1, 0, 'claude'), p(2, 1, 'node demo.js lsp --class lsp-jdtls -- jdtls', { elapsedMs: 50 * MIN }), p(3, 2, 'java -jar launcher.jar', { elapsedMs: 50 * MIN })]
     expect(longRunning(procs, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000)).toEqual([])
   })
   it('普通长命令与路径 / 参数里恰好含 lsp 字样的命令仍会报', () => {
@@ -160,10 +160,10 @@ describe('npx 安装的 MCP 服务器与僵尸进程不报长时间运行（TK-2
     expect(isNpxResident('yarn test')).toBe(false)
   })
 
-  it('TK-195 不回归：lupin lsp / jdtls 仍被排除，普通长命令仍会报', () => {
+  it('TK-195 不回归：demo lsp / jdtls 仍被排除，普通长命令仍会报', () => {
     const ps: ProcInfo[] = [
       proc(1, 0, 'claude'),
-      proc(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
+      proc(2, 1, 'node demo.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
       proc(3, 1, 'vitest run tests/lsp/x.test.ts', 20 * MIN)
     ]
     expect(longRunning(ps, 1, 10 * MIN, DEFAULT_LONGRUN_EXCLUDE, NOW).map((x) => x.pid)).toEqual([3])
