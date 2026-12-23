@@ -52,7 +52,7 @@
 - **先后依赖**用 `dependsOn=["TK-n"]`（依赖 merged / released / done 才算满足）；等待用挂起（见下）。
 - **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(title, goal?, order?, status?, targetDate?, tasks?)`，`tasks=[…]`），阶段正文（goal）里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
 - **独占本机计算资源**（如性能测量要排除其他负载）：`resource_request(tasks=[按执行顺序], reason)`，每次都要用户在确认卡上批准，批准后在可独占期（默认 20:00–08:00）执行；不需要了 `resource_cancel(XR-n)`。任务要等独占就保持 `todo`，或挂起时用 `waitFor={resources:["XR-n"]}`（授锁时自动解除；不要写自由文本 `reason`）；授锁前任务若因别的原因挂起会被跳过并通知你。没有声明资源的任务行为不变。细则见 `guide(resources)`。
-- **互斥资源**（`resource_list` 里的 `MX-n`，如本地服务栈，同一时间只能一个任务用）：默认不声明，worker 用到时自己申请；从头到尾都要用的任务才写 `resources=[{resource:"MX-n"}]`，拿到才派单，不需要用户批准。
+- **互斥资源**（`MX-n`）：由 worker 用到时申请；全程都要用的任务才声明 `resources=[{resource:"MX-n"}]`。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
 - **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。

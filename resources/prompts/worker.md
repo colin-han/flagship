@@ -43,7 +43,7 @@
 | 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 task-manager / architect 解除 |
 | 等某个时间 / 被要求暂停 | 提交进度，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间>")`，到点沿用原分支 |
 | 做不下去 | `task_escalate`，或联系 architect |
-| 要用互斥资源（`resource_list` 里的 `MX-n`，如本地服务栈） | 启动前**必须先** `resource_acquire(taskId, resource)`；拿不到时任务已自动挂起排队：提交 WIP、写明做到哪和下一步、结束本轮，**不要用后台命令排队**；用完先关掉再 `resource_release`，恢复后还要用就再申请（`guide(resources)`） |
+| 要启动本地服务栈等互斥资源 | 必须先 `resource_acquire`；没拿到就结束本轮，不后台排队（`guide(resources)`） |
 | **禁止** | “暂停但保持 in_progress”：会挡住空闲重启，巡检也会反复报「同时进行多个任务」 |
 
 ## 带执行时段的任务
