@@ -69,8 +69,13 @@ describe('countTaskChanges / countUnfinished', () => {
 })
 
 describe('reviewMessage', () => {
-  it('带变化数的走查事件', () => {
+  it('没有上次走查时间（重启后的第一次）：不带时间，只带变化数', () => {
     expect(reviewMessage(3)).toBe('[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 3 处变化）。')
+  })
+
+  it('带上次走查时间（ISO）与变化数', () => {
+    const since = Date.UTC(2026, 11, 23, 9, 0)
+    expect(reviewMessage(3, since)).toBe('[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查时间 2026-12-23T09:00:00.000Z，之后看板有 3 处变化）。')
   })
 })
 
