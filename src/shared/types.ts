@@ -271,6 +271,8 @@ export type EventKind =
   | 'agent_result'
   /** 资源锁（TK-492）：app 中断了会话的当前一轮（等同按 Esc，不结束进程），ref = 会话名 */
   | 'session_interrupted'
+  /** 外部程序经 `flagship send` 发给会话的消息（D-117）：来源、收件会话、正文、是否送达；ref = 会话名 */
+  | 'external_message'
 /** 用户消息的图片附件：n 是消息内的编号（文本中的 `[Image #n]`），path 是 app 保存的绝对路径。 */
 export interface Attachment {
   n: number

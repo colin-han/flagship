@@ -42,7 +42,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -629,6 +629,7 @@ export class ProjectLifecycleService {
       this.h.terminals.syncPty(ctx)
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
+      this.h.external.service.flush()
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
@@ -636,6 +637,7 @@ export class ProjectLifecycleService {
       this.h.terminals.syncPty(ctx)
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
+      this.h.external.service.flush()
     })
   }
 

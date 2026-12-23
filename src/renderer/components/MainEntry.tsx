@@ -540,6 +540,8 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
         <div className="event-md">
           <Markdown>{decorateMentions(event.text, mentionDisplay)}</Markdown>
         </div>
+      ) : event.kind === 'external_message' ? (
+        <div className="event-text event-external">{sysText}</div>
       ) : event.kind === 'routed' ? (
         <div className="event-text">{sysText}</div>
       ) : (

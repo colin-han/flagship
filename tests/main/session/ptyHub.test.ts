@@ -470,3 +470,20 @@ describe('PtyHub', () => {
     })
   })
 })
+
+describe('screenTail（D-117：写入前看画面底部有没有选择框）', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it('返回画面最后几个非空行；没有连接时为空', async () => {
+    const { hub, spawned } = setup()
+    expect(await hub.screenTail('x', 3)).toEqual([])
+    hub.ensure('x', 'b1')
+    await settle()
+    spawned[0].emitData('一\r\n二\r\n\r\n\x1b[1m三\x1b[0m\r\nesc to cancel\r\n\r\n')
+    const p = hub.screenTail('x', 3)
+    await vi.advanceTimersByTimeAsync(20)
+    expect((await p).map((l) => l.trim())).toEqual(['二', '三', 'esc to cancel'])
+    hub.dispose()
+  })
+})

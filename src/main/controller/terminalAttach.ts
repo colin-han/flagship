@@ -4,7 +4,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** TerminalAttachService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TerminalAttachServiceHost = Pick<AppController, 'contexts' | 'deps' | 'ptyHub' | 'requireSessionName' | 'watchdog'>
+export type TerminalAttachServiceHost = Pick<AppController, 'contexts' | 'deps' | 'external' | 'ptyHub' | 'requireSessionName' | 'watchdog'>
 
 /** 终端按需挂载（TK-116）：挂载策略、可见终端、待写入文本、定时对账 */
 export class TerminalAttachService {
@@ -99,6 +99,7 @@ export class TerminalAttachService {
       for (const [n, inj] of ctx.injectors) if (inj.pending > 0) injecting.add(n)
       for (const n of ctx.login.activeSessions()) login.add(n)
     }
+    for (const n of this.h.external.service.pendingSessions()) injecting.add(n)
     for (const n of this.pendingWrites.keys()) login.add(n)
     const decision = this.attachPolicy.decide(now, sessions, {
       viewed: new Set(this.viewedSessions.values()),

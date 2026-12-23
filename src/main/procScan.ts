@@ -252,6 +252,17 @@ export function killPlan(
   return { kind: 'tree', pids: [target.pid, ...descendantsOf(procs, target.pid, []).map((p) => p.pid)] }
 }
 
+/** 进程的父子关系（pid → ppid）：只取这两列，比完整快照快。失败时抛出。 */
+export function scanParents(timeoutMs = 3000): Promise<Map<number, number>> {
+  return new Promise((resolve, reject) => {
+    recordExec('ps')
+    execFile('ps', ['-axo', 'pid=,ppid='], { maxBuffer: 8 * 1024 * 1024, timeout: timeoutMs }, (err, stdout) => {
+      if (err) return reject(err)
+      resolve(new Map([...stdout.matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)].map((m) => [Number(m[1]), Number(m[2])])))
+    })
+  })
+}
+
 /** 默认的进程快照：`ps`（macOS / Linux 通用的 BSD 风格参数）。失败时抛出。 */
 export function scanProcesses(timeoutMs = 10_000): Promise<ProcInfo[]> {
   return new Promise((resolve, reject) => {
