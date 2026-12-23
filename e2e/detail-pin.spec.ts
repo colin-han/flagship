@@ -39,6 +39,8 @@ test('创建项目 Pin1，打开讨论详情（浮动）', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Pin1', repoPath: app.env.repoPath })
   await expect(page.locator('.sidebar-list .row').first()).toBeVisible({ timeout: 30_000 })
+  // 讨论列表是看板数据，项目刚打开时可能还没推送到位；等第一条讨论渲染出来再按 ⌘1（见 detail-close-unpin.spec.ts，TK-541）
+  await expect(page.locator('.discussion-item').first()).toBeVisible({ timeout: 30_000 })
   await page.keyboard.press('Meta+1')
   await expect(drawer(page)).toBeVisible()
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'false')

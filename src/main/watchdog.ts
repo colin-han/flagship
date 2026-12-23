@@ -1,6 +1,7 @@
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
+import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -128,6 +129,10 @@ export interface WatchdogDeps {
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
   mergeHeadBranch?: (cwd: string, branches: string[]) => Promise<string | undefined>
+  /** 工作目录当前检出的分支（detached / 不是 git 目录返回 undefined）：reviewer 停在临时分支上 = 正在合并该任务（TK-543） */
+  currentBranch?: (cwd: string) => Promise<string | undefined>
+  /** 任务的快进是否已暂缓（reviewer 已交付 merge_result，不再算正在合并） */
+  mergeDeferred?: (slug: string, taskId: string) => boolean
   /** 进程快照（`ps`）：长时间运行的命令与系统过载提示用；缺省则不巡检这两项 */
   processes?: () => Promise<ProcInfo[]>
   /** 命令排除列表（常驻子进程：MCP server、语言服务等） */
@@ -810,6 +815,15 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
+    // 停在临时分支 review/TK-n-… 上且 TK-n 仍在 review（TK-543）：从切分支到 merge_result（含跑检查、合并提交之后）都算正在合并
+    const reviewing = await this.reviewingTask(p, reviewer.cwd)
+    if (reviewing) {
+      this.dirtySince.delete(key)
+      this.mergingProjects.add(p.slug)
+      const minutes = reviewing.startedAt === undefined ? 0 : Math.floor(this.awake(reviewing.startedAt, now) / MIN)
+      this.deps.setMerging?.(p.slug, reviewer.name, { taskId: reviewing.taskId, minutes })
+      return this.mergeStaleProblem(p, reviewer.name, `${reviewing.taskId} 的合并`, minutes, t)
+    }
     // 压力段进行中（TK-438）：reviewer 在主工作分支顶端补跑压力段（集成目录干净），左栏显示「压力段：覆盖 TK-a +N」；
     // 中途有 MERGE_HEAD（先处理合并）时按合并显示
     const stress = await this.deps.activeStress?.(p.slug)
@@ -846,14 +860,7 @@ export class Watchdog {
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
         const taskId = await this.mergingTaskId(reviewer.cwd, reviewTasks)
         this.deps.setMerging?.(p.slug, reviewer.name, taskId ? { taskId, minutes } : { minutes })
-        if (minutes < t.mergeStaleMin) return undefined
-        const cmds = this.longByName.get(reviewer.name) ?? []
-        return {
-          key: `merge-stale:${p.slug}`,
-          session: reviewer.name,
-          label: '合并长时间未完成',
-          detail: `${taskId ? `${taskId} 的合并` : '集成目录的合并'}已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
-        }
+        return this.mergeStaleProblem(p, reviewer.name, taskId ? `${taskId} 的合并` : '集成目录的合并', minutes, t)
       }
     }
     if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
@@ -868,6 +875,29 @@ export class Watchdog {
       label: INTEGRATION_DIRTY_LABEL,
       detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）${files ? `：\n${files}` : ''}`
     }
+  }
+
+  /** 合并超过 mergeStaleMin 的提示，附上 reviewer 下面长时间运行的命令。 */
+  private mergeStaleProblem(p: WatchdogProject, session: string, what: string, minutes: number, t: WatchdogThresholds): Problem | undefined {
+    if (minutes < t.mergeStaleMin) return undefined
+    const cmds = this.longByName.get(session) ?? []
+    return {
+      key: `merge-stale:${p.slug}`,
+      session,
+      label: '合并长时间未完成',
+      detail: `${what}已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
+    }
+  }
+
+  /** reviewer 目录停在某任务的临时分支上、该任务仍在 review 且快进没有暂缓；任务号以分支名为准。 */
+  private async reviewingTask(p: WatchdogProject, cwd: string): Promise<{ taskId: string; startedAt?: number } | undefined> {
+    const branch = await this.deps.currentBranch?.(cwd)
+    const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
+    if (branch === undefined || taskId === undefined || !this.deps.tasks) return undefined
+    if (this.deps.mergeDeferred?.(p.slug, taskId)) return undefined
+    if (!(await this.deps.tasks(p.slug)).some((x) => x.id === taskId && x.status === 'review')) return undefined
+    const startedAt = reviewBranchStartedAt(branch)
+    return { taskId, ...(startedAt === undefined ? {} : { startedAt }) }
   }
 
   private maybeReport(slug: string, pr: Problem, now: number, t: WatchdogThresholds): void {

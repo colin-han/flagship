@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LongRunningCmd, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
+import type { LongRunningCmd, MergingInfo, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
 import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
 import {
   DEFAULT_WATCHDOG,
@@ -10,6 +10,7 @@ import {
   type WatchdogProject,
   type WatchdogReport
 } from '../../src/main/watchdog'
+import { reviewBranchName } from '../../src/main/git/reviewLanding'
 import type { ProcInfo } from '../../src/main/procScan'
 import { classifyEvent } from '../../src/main/notifier'
 import type { Discussion } from '../../src/shared/types'
@@ -1393,4 +1394,76 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     expect(t.nudges).toHaveLength(1)
   })
 
+})
+
+describe('reviewer 在临时分支上合并（TK-543）', () => {
+  const reviewer = (): SessionRuntime => session('reviewer', 'busy', { cwd: '/reviewer', pid: 1 })
+  const task = (id: string, status: Task['status'] = 'review'): Task => ({ id, status, updatedAt: new Date(T0).toISOString() }) as Task
+  const branchAt = (id: string, at: number): string => reviewBranchName(id, new Date(at))
+
+  function rh(over: Partial<WatchdogDeps> = {}) {
+    const merging: Array<MergingInfo | undefined> = []
+    const tasks = { v: [task('TK-9')] }
+    const branch = { v: branchAt('TK-9', T0) as string | undefined }
+    const h = harness([reviewer()], {
+      tasks: () => Promise.resolve(tasks.v),
+      currentBranch: () => Promise.resolve(branch.v),
+      mergeStartedAt: () => Promise.resolve(undefined),
+      setMerging: (_s, _n, info) => void merging.push(info),
+      ...over
+    })
+    return { h, merging, tasks, branch }
+  }
+
+  it('合并提交已完成、工作目录干净、任务在 review：仍显示正在合并（开始时间取分支名）', async () => {
+    const x = rh()
+    x.h.clock.t = T0 + 7 * MIN
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)).toEqual({ taskId: 'TK-9', minutes: 7 })
+    expect(x.h.reports).toEqual([])
+  })
+
+  it.each(['merged', 'rejected'] as const)('任务变为 %s 后消失，即使仍停在临时分支上', async (status) => {
+    const x = rh()
+    await x.h.wd.tick()
+    x.tasks.v = [task('TK-9', status)]
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)).toBeUndefined()
+  })
+
+  it('多个任务在 review：以分支名为准', async () => {
+    const x = rh()
+    x.tasks.v = [task('TK-9'), task('TK-10'), task('TK-11')]
+    x.branch.v = branchAt('TK-10', T0)
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)?.taskId).toBe('TK-10')
+  })
+
+  it('不在临时分支（detached）不显示；快进暂缓的任务不算正在合并', async () => {
+    const x = rh()
+    x.branch.v = undefined
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)).toBeUndefined()
+    const y = rh({ mergeDeferred: (_slug, id) => id === 'TK-9' })
+    await y.h.wd.tick()
+    expect(y.merging.at(-1)).toBeUndefined()
+  })
+
+  it('压力段进行中显示压力段；同时在合并则优先显示合并', async () => {
+    const x = rh({ activeStress: () => Promise.resolve({ taskIds: ['TK-3'], startedAt: T0 }) })
+    x.branch.v = undefined
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)).toMatchObject({ kind: 'stress', taskId: 'TK-3' })
+    x.branch.v = branchAt('TK-9', T0)
+    await x.h.wd.tick()
+    expect(x.merging.at(-1)).toEqual({ taskId: 'TK-9', minutes: 0 })
+  })
+
+  it('检查阶段超过 30 分钟：提示合并长时间未完成，且不报"久未合并"', async () => {
+    const x = rh()
+    x.h.clock.t = T0 + DEFAULT_WATCHDOG.taskReviewStaleMin * MIN + 31 * MIN
+    await x.h.wd.tick()
+    expect(x.h.reports.map((r) => r.key)).toContain('merge-stale:p')
+    expect(x.h.reports.map((r) => r.key)).not.toContain('task-review-stale:TK-9')
+  })
 })
