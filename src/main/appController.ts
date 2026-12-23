@@ -501,6 +501,8 @@ export class AppController {
           return undefined // 没有 MERGE_HEAD（或不是 git 目录）
         }
       },
+      currentBranch: (cwd) => (deps.update?.git ?? defaultGit)(cwd, ['symbolic-ref', '-q', '--short', 'HEAD']).then((s) => s.trim() || undefined, () => undefined),
+      mergeDeferred: (slug, taskId) => this.contexts.get(slug)?.mergeDefer?.pending.includes(taskId) ?? false,
       mergeHeadBranch: async (cwd, branches) => {
         const git = deps.update?.git ?? defaultGit
         const head = await git(cwd, ['rev-parse', '--verify', '-q', 'MERGE_HEAD']).then((s) => s.trim(), () => '')

@@ -52,7 +52,7 @@ test('忙碌时显示、长文本截断、空闲时消失、设置关掉后隐�
   // 等到全部受管会话都起来（改状态文件时不与 stub 追加并发）；目标用 architect（INFRA 分组默认折叠，看不到）
   await expect.poll(() => (existsSync(stateFile()) ? sessions().filter((s) => s.name.startsWith('act-')).length : 0), { timeout: 60_000 }).toBeGreaterThanOrEqual(4)
   const target = sessions().find((s) => s.name.endsWith('-architect')) as StubSession
-  const long = '整理左栏成员状态显示的样式并补充一段很长很长的说明文字用来检查截断'
+  const long = '整理左栏成员状态显示的样式并补充一段很长很长的说明文字用来检查两行放不下时在末尾省略'
   writeFileSync(join(app.env.home, '.claude-stub-activity'), long)
   writeTranscript(target, '我先读一下左栏的代码')
   setStatus(target.name, 'busy')
@@ -62,7 +62,7 @@ test('忙碌时显示、长文本截断、空闲时消失、设置关掉后隐�
   await expect(line).toHaveCount(1)
   await expect(line).toContainText('整理左栏成员状态')
   await expect(line).toHaveAttribute('title', /更新于 \d{2}:\d{2}/)
-  expect(await line.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  expect(await line.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
   await page.locator('.sidebar').screenshot({ path: screenshotPath('540-activity-busy') })
 
   setStatus(target.name, 'idle')

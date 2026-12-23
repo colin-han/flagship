@@ -60,6 +60,14 @@ export function taskOfReviewBranch(branch: string): string | undefined {
   return /^review\/(TK-\d+)-/.exec(branch)?.[1]
 }
 
+/** 临时分支名里的时间戳（本机时间）= 开始合并的时间（毫秒）；取不到返回 undefined。 */
+export function reviewBranchStartedAt(branch: string): number | undefined {
+  const m = /^review\/TK-\d+-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(branch)
+  if (!m) return undefined
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number)
+  return new Date(y, mo - 1, d, h, mi, s).getTime()
+}
+
 /**
  * 删除一个临时分支：检出它的 worktree 先回到 detached（停在 `detachAt`），工作区不干净时不动它（返回 false）。
  * force：未合入的分支也删（`-D`）。

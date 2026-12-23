@@ -142,6 +142,6 @@
 .pending-meta { color: var(--text-dim); font-size: 11px; }
 
 
-/* 「正在做什么」（TK-540）：名字下面单独一行；有内容时行增高一行，没有时保持原高度 */
-.session-row:has(.row-activity) { height: 62px; }
-.row-activity { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--text-dim); opacity: 0.85; }
+/* 「正在做什么」（TK-540 / TK-543）：名字下面最多两行，放不下在第二行末尾省略；有内容时行随行数增高，没有时保持原高度 */
+.session-row:has(.row-activity) { height: auto; min-height: 62px; }
+.row-activity { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; color: var(--text-dim); opacity: 0.85; }
