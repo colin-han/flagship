@@ -34,6 +34,7 @@ export interface SettingsForm {
   hotUpdate: boolean
   autoRestartStaleSessions: boolean
   backgroundStatusLine: boolean
+  showActivity: boolean
   /** 会话中禁用的插件，一行一个 */
   disabledPlugins: string
   preventIdleSleep: boolean
@@ -66,6 +67,7 @@ export function formOf(view: SettingsView): SettingsForm {
     hotUpdate: s.hotUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
     backgroundStatusLine: s.backgroundStatusLine ?? false,
+    showActivity: s.showActivity ?? true,
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
     runMode: s.runMode ?? DEFAULT_RUN_MODE,
@@ -142,6 +144,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.mainEntryView !== (cur.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW)) patch.mainEntryView = f.mainEntryView === DEFAULT_MAIN_ENTRY_VIEW ? null : f.mainEntryView
   if (jevConfidence !== cur.jevConfidence) patch.jevConfidence = jevConfidence ?? null
   if (sleepHours !== cur.sleepGuardNotBeforeHours) patch.sleepGuardNotBeforeHours = sleepHours ?? null
+  if (f.showActivity !== (cur.showActivity ?? true)) patch.showActivity = f.showActivity === true ? null : false
   if (f.backgroundStatusLine !== (cur.backgroundStatusLine ?? false)) patch.backgroundStatusLine = f.backgroundStatusLine === true ? true : null
   if (JSON.stringify(plugins) !== JSON.stringify(disabledSessionPlugins(cur.disabledSessionPlugins))) {
     patch.disabledSessionPlugins = JSON.stringify(plugins) === JSON.stringify(DEFAULT_DISABLED_SESSION_PLUGINS) ? null : plugins

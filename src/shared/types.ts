@@ -378,6 +378,12 @@ export interface SystemLoadInfo {
   minutes: number
   top: Array<{ pid: number; cpu: number; summary: string }>
 }
+/** 成员「正在做什么」的一行总结（TK-540） */
+export interface SessionActivity {
+  text: string
+  /** 生成时间（毫秒） */
+  at: number
+}
 export interface SessionRuntime {
   name: string
   role: string
@@ -400,6 +406,8 @@ export interface SessionRuntime {
   longRunning?: LongRunningCmd[]
   /** 疑似卡住：busy 很久且终端长时间没有输出（巡检判定），值为已无输出的分钟数；显示为错误状态，不触发自动重启 */
   stuckMinutes?: number
+  /** 最近活动的一行总结（TK-540）：只在忙碌时显示 */
+  activity?: SessionActivity
   /** 该会话输出了认证失效的错误，需要重新登录（TK-63） */
   authRequired?: boolean
   /** 该会话运行的提示词版本落后于当前提示词文件（需要重启才会读到新规则） */
@@ -541,6 +549,8 @@ export interface AppSettings {
   smartProfiles?: SmartProfiles
   /** 后台会话是否跟随用户配置的状态栏（默认 false = 关闭：状态栏刷新会周期性拉起一串进程，而后台会话没人看；TK-83） */
   backgroundStatusLine?: boolean
+  /** 左栏显示成员正在做什么（TK-540：Haiku 总结最近活动），默认 true */
+  showActivity?: boolean
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */
   disabledSessionPlugins?: string[]
   /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */

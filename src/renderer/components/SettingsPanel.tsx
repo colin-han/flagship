@@ -339,6 +339,7 @@ export function SettingsPanel(): React.JSX.Element {
 
           <SectionBlock on={sections} id="general">
             {show('notifications') ? <Check id="notifications" effect={eff('notifications')} checked={form.notifications} onChange={(v) => patchForm({ notifications: v })} /> : null}
+            {show('showActivity') ? <Check id="showActivity" effect={eff('showActivity')} checked={form.showActivity} onChange={(v) => patchForm({ showActivity: v })} /> : null}
             {show('preventIdleSleep') ? <Check id="preventIdleSleep" effect={eff('preventIdleSleep')} checked={form.preventIdleSleep} onChange={(v) => patchForm({ preventIdleSleep: v })} /> : null}
             {show('sleepGuardNotBeforeHours') ? (
               <Field id="sleepGuardNotBeforeHours" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} extra={blank(2)}>

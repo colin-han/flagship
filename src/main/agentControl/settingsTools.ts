@@ -39,6 +39,7 @@ export const APP_SETTING_SCHEMAS = {
   runMode: z.enum(['default', 'poor', 'efficiency']),
   autoRestartStaleSessions: z.boolean(),
   backgroundStatusLine: z.boolean(),
+  showActivity: z.boolean(),
   disabledSessionPlugins: z.array(z.string()),
   preventIdleSleep: z.boolean(),
   sleepGuardNotBeforeHours: z.number().nonnegative(),

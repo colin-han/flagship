@@ -4,7 +4,7 @@ import { spawn as spawnProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
 import { ARTIFACT_SCHEME, serveArtifact } from './artifacts/protocol'
 import type * as NodePty from 'node-pty'
 import { IPC_PUSH } from '@shared/ipc'
@@ -658,6 +658,7 @@ if (settings) {
         },
         // 有未完成任务时阻止系统空闲休眠（TK-98）：prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠。
         sleepBlocker: powerSaveBlocker,
+        isOnline: () => net.isOnline(),
         onBattery: () => powerMonitor.isOnBatteryPower(),
         session: { readDaemonLog: () => readDaemonLogTail() },
         spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
@@ -735,6 +736,7 @@ if (settings) {
       c.startCrossProject()
       void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
+      c.startActivitySummary()
       c.startSleepGuard()
       c.startCost()
       c.smartNetwork.start() // 智能 Profile（TK-333）：有项目引用时才检测网络
