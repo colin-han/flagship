@@ -96,7 +96,19 @@ export function createClaudeSummarizer(opts: { binary: () => string; baseEnv: ()
   }
 }
 
-const MAX_CHARS = 24
+/** 上限 18 个汉字宽：英文、数字等半角字符算半个。 */
+const MAX_WIDTH = 18
+
+function truncate(s: string): string {
+  let width = 0
+  let out = ''
+  for (const c of s) {
+    width += c.charCodeAt(0) < 0x2e80 ? 0.5 : 1
+    if (width > MAX_WIDTH) return `${out.trimEnd()}…`
+    out += c
+  }
+  return s
+}
 
 /** 清理模型输出：取第一行，去任务号 / 流水线号、引号与多余标点，超长截断；清理后为空返回 undefined。 */
 export function cleanSummary(raw: string): string | undefined {
@@ -111,7 +123,6 @@ export function cleanSummary(raw: string): string | undefined {
     .trim()
   // 汉字之间因删号留下的空格
   s = s.replace(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, '')
-  const chars = [...s]
-  if (chars.length > MAX_CHARS) s = `${chars.slice(0, MAX_CHARS).join('')}…`
+  s = truncate(s)
   return s === '' ? undefined : s
 }

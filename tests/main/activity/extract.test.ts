@@ -70,7 +70,8 @@ describe('总结输出清理（TK-540）', () => {
   it('清理后为空不显示；超长截断', () => {
     expect(cleanSummary('TK-12。')).toBeUndefined()
     expect(cleanSummary('\n  \n')).toBeUndefined()
-    expect([...(cleanSummary('长'.repeat(60)) ?? '')].length).toBe(25)
+    expect(cleanSummary('长'.repeat(60))).toBe(`${'长'.repeat(18)}…`)
+    expect(cleanSummary('a'.repeat(60))).toBe(`${'a'.repeat(36)}…`)
   })
 
   it('解析 json 输出与用量；错误结果抛错', () => {
