@@ -5,7 +5,7 @@ import { dependencyState, DEPENDENCY_DONE } from './dependencies'
 export interface WaitingFor {
   tasks: string[]
   discussions: string[]
-  /** 等待的独占申请 XR-n（TK-509）；由资源锁管理器在授锁时解除，不参与依赖 / 讨论的自动解除 */
+  /** 等待的独占申请 XR-n（TK-509）或互斥资源 MX-n（TK-544）；由资源锁管理器在授锁时解除，不参与依赖 / 讨论的自动解除 */
   resources: string[]
   reason?: string
 }

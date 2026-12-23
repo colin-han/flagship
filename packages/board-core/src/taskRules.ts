@@ -42,7 +42,7 @@ export function assertTransition(task: Pick<Task, 'id' | 'status' | 'reviewed'>,
 /** 挂起（blocked）必须至少有一项等待条件（前置任务 / 讨论 / 原因），否则抛错。 */
 export function assertBlockedCondition(id: string, deps: readonly string[], waitFor: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string }): void {
   if (!hasWaitCondition({ tasks: [...deps], discussions: [...(waitFor.discussions ?? [])], resources: waitFor.resources, reason: waitFor.reason })) {
-    throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）、等待的独占申请（waitFor.resources）或原因（waitFor.reason）至少一项`)
+    throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）、等待的独占申请或互斥资源（waitFor.resources）或原因（waitFor.reason）至少一项`)
   }
 }
 
@@ -69,9 +69,16 @@ export function normalizeTargetDate(raw: string): string {
 }
 
 /** 挂起条件的一句话描述（进展记录 / 错误文案用）。 */
+/** 等待的资源：XR-n 是本机独占申请，MX-n 是互斥资源 */
+function resourcesText(ids: readonly string[]): string {
+  const mutex = ids.filter((id) => id.startsWith('MX-'))
+  const requests = ids.filter((id) => !id.startsWith('MX-'))
+  return [requests.length ? `独占申请 ${requests.join('、')}` : '', mutex.length ? `互斥资源 ${mutex.join('、')}` : ''].filter(Boolean).join('；')
+}
+
 export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
   const w = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, resources: t.blockedOn?.resources ?? [], reason: t.blockedOn?.reason } : waitingFor(t)
-  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', w.resources.length ? `独占申请 ${w.resources.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；')
+  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', resourcesText(w.resources), w.reason ?? ''].filter(Boolean).join('；')
 }
 
 /** 由标题生成文件名 / 分支名用的 slug：小写字母数字与 `-`，最长 40；全是非 ASCII 时为 `item`。 */

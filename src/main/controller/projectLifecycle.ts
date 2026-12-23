@@ -595,7 +595,8 @@ export class ProjectLifecycleService {
       if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
-      if (e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.taskCycle.checkDispatch()
+      // 请求合并也会让任务离开执行中：有互斥资源时要立即释放（TK-544）
+      if (e.kind === 'merge_result' || e.kind === 'task_updated' || (e.kind === 'merge_requested' && this.h.resources.service.mutexDefs().length > 0)) void this.h.taskCycle.checkDispatch()
       // 被禁用的 worker 手上任务离开 in_progress / rejected 后立即下线（TK-215）
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
@@ -744,9 +745,11 @@ export class ProjectLifecycleService {
         }
       }
       this.deactivate(ctx)
+      await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
       this.h.contexts.delete(slug)
+      if (this.h.resources.service.mutexDefs().length > 0) void this.h.taskCycle.checkDispatch() // 释放的互斥资源可以给别的项目了
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
       this.h.windowState.saveState()
       if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)

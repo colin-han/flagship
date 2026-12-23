@@ -795,12 +795,15 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     inputSeq?: number
     /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
     discussions?: string[]
+    /** 资源声明（TK-544）：开工前就要的互斥资源 */
+    resources?: TaskResourceClaim[]
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks()) : []
       const phase = input.phase?.trim() ? await this.assertPhaseExists(input.phase.trim()) : undefined
       const discussions = input.discussions?.length ? await this.validateDiscussions(input.discussions) : []
+      const resources = normalizeClaims(input.resources ?? [])
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
       const now = new Date().toISOString()
@@ -818,6 +821,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         ...(input.stressCheck ? { stressCheck: true } : {}),
         ...(input.stressFix ? { stressFix: input.stressFix } : {}),
         ...(discussions.length > 0 ? { discussions } : {}),
+        ...(resources.length > 0 ? { resources } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
@@ -1310,7 +1314,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       for (const d of discussions) if (!known.has(d)) throw new Error(`关联的讨论 ${d} 不存在`)
     }
     const resources = [...new Set((wf?.resources ?? []).map((r) => r.trim()).filter(Boolean))]
-    for (const r of resources) if (!/^XR-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n：${r}`)
+    for (const r of resources) if (!/^(XR|MX)-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n 或互斥资源编号 MX-n：${r}`)
     const reason = wf?.reason?.trim()
     return { ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
   }

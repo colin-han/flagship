@@ -102,7 +102,7 @@ const XR_RE = /XR-\d+/g
 export function waitedRequestIds(task: Pick<Task, 'status' | 'blockedOn'>): string[] {
   if (task.status !== 'blocked') return []
   const ids = task.blockedOn?.resources?.length ? task.blockedOn.resources : (task.blockedOn?.reason?.match(XR_RE) ?? [])
-  return [...new Set(ids)]
+  return [...new Set(ids)].filter((id) => id.startsWith('XR-'))
 }
 
 /** 按申请的实时状态生成「等资源」文案，如「等本机独占 XR-2（已批准，等 20:00 起的可独占期）」 */
@@ -135,7 +135,7 @@ export function waitingResourceText(req: ExclusiveRequest | undefined, id: strin
  * 预计恢复时间 = 当前可独占期结束（让出中 / 独占中）；资源已回到共享、等派单时为 null。
  */
 export function taskResourceView(task: Pick<Task, 'id' | 'status' | 'resources' | 'blockedOn'>, project: string | null, snap: ResourceSnapshot | null, now: number = Date.now()): TaskResourceView | null {
-  const claims = effectiveClaims(task.resources)
+  const claims = effectiveClaims(task.resources).filter((c) => c.resource === LOCAL_COMPUTE) // 互斥资源（MX-n）另行显示，不混进本机独占
   const exclusive = claims.some((c) => c.mode === 'exclusive')
   const req = project ? activeRequest(snap?.requests ?? [], project, task.id) : undefined
   const reason = task.status === 'blocked' ? task.blockedOn?.reason : undefined

@@ -405,6 +405,16 @@ export interface FlagshipApi {
   resourceReorder(resource: string, ids: string[]): Promise<void>
   /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期 */
   resourceEndNow(resource: string): Promise<void>
+  /** 互斥资源（TK-544）：新建；占用与队列在 resourceSnapshot().mutexes，变化经 onResourceChanged 推送 */
+  mutexCreate(input: import('../mutexResources').MutexDefInput): Promise<import('../mutexResources').MutexResourceDef>
+  /** 修改；checkCommand 传空字符串清除 */
+  mutexUpdate(id: string, patch: Partial<import('../mutexResources').MutexDefInput>): Promise<import('../mutexResources').MutexResourceDef>
+  /** 删除；被占用或有任务在等时拒绝 */
+  mutexRemove(id: string): Promise<void>
+  /** 调整等待顺序：keys 为 `<项目 slug>:<TK-n>`（waiterKey），须包含队列全部任务 */
+  mutexReorder(id: string, keys: string[]): Promise<void>
+  /** 强制释放（界面二次确认后调用）；没有人使用时报错 */
+  mutexForceRelease(id: string): Promise<void>
   onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
   onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */

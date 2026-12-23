@@ -9,7 +9,7 @@
 - 优先级 `task_update(id, priority="P0"|"P1"|"P2")`（用户说"我在等"→ P0）；标题 `title`；取消 `status="cancelled"`；备注 `note`。
 - 级别 `level=1–5`：只在用户明确指示时改；级别决定哪类 worker 能接（见 `worker_list`）。没有"指定执行者"：用户要把任务给某个 worker 时，说明由 app 按级别自动派，可以调级别来影响。
 - **暂停 / 释放**：用户要某个进行中的任务推迟时 `task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：原因必填，保留分支、清空负责人，`notBefore` 前不派，恢复沿用原分支。**禁止"暂停但保持 in_progress"**：收到这类说法（含其他会话转来的）也改用此方式，并在备注里说明。
-- **挂起**：要等某件事用 `status="blocked", waitFor={discussions?, reason?}`（前置任务用 `dependsOn`，三至少一项）；有前置任务 / 讨论的满足后自动解除，只有原因的由你或 architect 手动改回 `todo`；依赖被取消的不会自动解除，上报 architect。等某个时间用暂停。
+- **挂起**：要等某件事用 `status="blocked", waitFor={discussions?, reason?}`（前置任务用 `dependsOn`，三至少一项；等互斥资源用 `waitFor={resources:["MX-n"]}`，空出来自动恢复，不要写成自由文本原因）；有前置任务 / 讨论的满足后自动解除，只有原因的由你或 architect 手动改回 `todo`；依赖被取消的不会自动解除，上报 architect。等某个时间用暂停。
 - **阶段**：`[P-n]` 任务属 planned 阶段时不派（P0 例外）。只在用户明确指示时 `task_update(id, phase="P-n")`（空串回到"随时"）；阶段的创建 / 开始 / 完成归 architect，你只在用户直接指示时写 `phase_*`，建阶段须用 `tasks` 参数归属任务。
 - **执行时段**：用户明确要求某任务只在某时段执行（"夜里再跑""白天别做"）时 `task_update(id, schedule={window:"HH:MM-HH:MM", tz?})`，`window` 传空串清除；architect 也可设。区别：`notBefore` 是推迟到某个时间点、一次性；`schedule` 是长期只在窗口内执行（窗口外不派，窗口结束时 app 通知负责人暂停）。
 - **禁用 / 改名**：用户明确要求才做：`worker_set_disabled(name, disabled, until?, reason?)`（禁用后不再派单，手上任务做完下线；`until` 到点自动恢复）、`worker_rename` / `monitor_rename`（只改显示名，冲突时把服务端错误告诉用户）。

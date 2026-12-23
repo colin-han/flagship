@@ -187,6 +187,23 @@ beforeEach(async () => {
           })
           await gate.assertAssigneeReplied(await board.getTask(taskId), action)
         },
+        // 互斥资源（TK-544）：快照里故意留着检查命令，断言任何工具都不会把它带出来
+        resources: {
+          project: 'p',
+          snapshot: () => ({
+            resources: [],
+            states: [],
+            requests: [],
+            history: [],
+            mutexes: [{ id: 'MX-1', host: 'local', kind: 'mutex', name: '本地栈', usage: '用 start 启动', remindAfterMin: 120, checkCommand: 'secret-check-command', holder: { resource: 'MX-1', project: 'demo', task: 'TK-9', worker: 'demo-w1', acquiredAt: new Date(Date.now() - 65 * 60_000).toISOString() }, queue: [{ resource: 'MX-1', project: 'p', task: 'TK-1', cls: 2, priority: 'P1', pos: 1, enqueuedAt: new Date().toISOString() }] }]
+          }),
+          acquire: async (taskId, resource) => `acquire ${session} ${taskId} ${resource}`,
+          release: async (taskId, resource) => `release ${session} ${taskId} ${resource}`,
+          request: async () => [],
+          cancel: async () => {
+            throw new Error('未用到')
+          }
+        },
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
@@ -1698,5 +1715,48 @@ describe('worker 编号与显示名（D-56）', () => {
     const noId = await call(tm, 'worker_rename', { worker: 'reviewer', displayName: 'Y' })
     expect(noId.content[0].text).toContain('没有编号')
     expect(renames).toHaveLength(2)
+  })
+})
+
+describe('互斥资源（TK-544）', () => {
+  const textOf = async (c: Client, name: string, args: Record<string, unknown> = {}): Promise<string> => (await call(c, name, args)).content[0].text
+
+  it('resource_list 显示使用者、已用时长、队列与使用说明，不返回检查命令', async () => {
+    const text = await textOf(await connect('p-worker'), 'resource_list')
+    expect(text).toContain('本地栈（MX-1')
+    expect(text).toContain('demo TK-9 正在使用，已用 1 小时 5 分钟')
+    expect(text).toContain('1. p TK-1')
+    expect(text).toContain('用 start 启动')
+    expect(text).not.toContain('secret-check-command')
+  })
+
+  it('没有任何工具能设置占用检查命令或新建互斥资源', async () => {
+    for (const s of ['p-architect', 'p-task-manager', 'p-worker']) {
+      const tools = (await (await connect(s)).listTools()).tools
+      expect(tools.filter((t) => t.name.startsWith('resource_')).map((t) => t.name).sort()).toEqual(['resource_acquire', 'resource_cancel', 'resource_list', 'resource_release', 'resource_request'])
+      expect(JSON.stringify(tools.map((t) => t.inputSchema))).not.toMatch(/checkCommand/i)
+    }
+    const r = await call(await connect('p-worker'), 'resource_acquire', { taskId: 'TK-1', resource: 'MX-1', checkCommand: 'x' })
+    expect(r.isError).toBe(true)
+  })
+
+  it('申请 / 释放以调用者的会话身份执行', async () => {
+    const w = await connect('p-worker')
+    expect(await textOf(w, 'resource_acquire', { taskId: 'TK-1', resource: 'MX-1' })).toBe('acquire p-worker TK-1 MX-1')
+    expect(await textOf(w, 'resource_release', { taskId: 'TK-1', resource: 'MX-1' })).toBe('release p-worker TK-1 MX-1')
+  })
+
+  it('task_create / task_update 声明：仅 architect / task-manager，资源必须存在；waitFor 也接受 MX-n', async () => {
+    const arch = await connect('p-architect')
+    const base = { title: '截图', body: 'b', priority: 'P1', level: 3 }
+    expect(await textOf(arch, 'task_create', { ...base, resources: [{ resource: 'MX-1' }] })).toContain('开工前需要 MX-1')
+    expect((await board.getTask('TK-1')).resources).toEqual([{ resource: 'MX-1', mode: 'exclusive' }])
+    expect(await textOf(arch, 'task_create', { ...base, resources: [{ resource: 'MX-7' }] })).toContain('不存在')
+    expect(await textOf(arch, 'task_create', { ...base, resources: [{ resource: 'local:compute', mode: 'exclusive' }] })).toContain('resource_request')
+    expect(await textOf(await connect('p-worker'), 'task_create', { ...base, resources: [{ resource: 'MX-1' }] })).toContain('只有 architect')
+    expect(await textOf(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { resources: ['MX-7'] } })).toContain('不存在')
+    await call(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { resources: ['MX-1'] } })
+    expect((await board.getTask('TK-1')).blockedOn?.resources).toEqual(['MX-1'])
+    expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('等本地栈：demo TK-9 正在使用；轮到时由 app 自动解除')
   })
 })

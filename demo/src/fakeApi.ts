@@ -230,6 +230,8 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     resourceDecide: idle,
     resourceCancel: idle,
     resourceUpdateDef: idle,
+    mutexCreate: idle,
+    mutexUpdate: idle,
     agentRequestDecide: idle,
     integrationDirtyView: idle,
     integrationQuarantine: idle,
