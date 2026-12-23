@@ -189,6 +189,7 @@ export const IPC = {
   mutexRemove: 'flagship:mutexRemove',
   mutexReorder: 'flagship:mutexReorder',
   mutexForceRelease: 'flagship:mutexForceRelease',
+  mutexTestCheck: 'flagship:mutexTestCheck',
   agentRequestList: 'flagship:agentRequestList',
   agentRequestDecide: 'flagship:agentRequestDecide',
   agentGrantList: 'flagship:agentGrantList',

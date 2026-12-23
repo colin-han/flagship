@@ -11,7 +11,7 @@ import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glo
 import { BLOCKED_NO_REASON, executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
-import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, dependencyState, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, waitingLabel, type ArchiveKindFilter } from '@flagship/board-core'
+import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, dependencyState, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, type ArchiveKindFilter } from '@flagship/board-core'
 import { useNow } from '../useNow'
 import { scheduleBadge } from '../scheduleLogic'
 import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscussions } from '../discussionArchive'
@@ -27,6 +27,8 @@ import { isRoadmapRef, ROADMAP_REF } from './labels'
 import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 import { PanelCollapseButton } from './PanelToggle'
+import { useResources } from '../resourceStore'
+import { blockedLine, blockedWaitLabel, heldMutexNames } from '../mutexLogic'
 
 interface SectionProps {
   title: string
@@ -179,11 +181,16 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
   const phases = useStore((s) => s.phases)
+  const slug = useStore((s) => s.currentSlug)
+  const mutexes = useResources((s) => s.snapshot?.mutexes)
   const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = mainStatusOf(t, shown, now, hasRelease)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
+  const waitCtx = { tasks: allTasks, discussions: allDiscussions }
+  const blockedShort = t.status === 'blocked' ? blockedWaitLabel(t, 60, waitCtx, slug, mutexes) : ''
+  const blockedFull = t.status === 'blocked' ? blockedWaitLabel(t, 200, waitCtx, slug, mutexes) : ''
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
   const time = taskTimeOf(t, new Date(now))
@@ -191,6 +198,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
     secondaryChips({
       unread,
       wait: waitReason ? { text: shortWait(waitReason), title: waitReason } : undefined,
+      holding: heldMutexNames(mutexes, slug, t.id),
       req: isTaskDone(t) ? undefined : requirementBadge(t, runMode),
       dep: depText === undefined || waitReason ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
       schedule: badge ?? null,
@@ -230,7 +238,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
           </span>
         ) : null}
         {chips.shown.map((c) => (
-          <span key={c.key} className={`chip${c.tone ? ` chip-${c.tone}` : ''}`} title={c.title} data-testid={c.key === 'wait' ? 'wait-reason' : c.key === 'unread' ? 'comment-unread' : c.key === 'schedule' ? 'schedule-badge' : c.key === 'dep' ? 'dep-badge' : c.key === 'phase' ? 'task-phase-tag' : undefined}>
+          <span key={c.key} className={`chip${c.tone ? ` chip-${c.tone}` : ''}`} title={c.title} data-testid={c.key === 'wait' ? 'wait-reason' : c.key === 'mutex' ? 'mutex-holding' : c.key === 'unread' ? 'comment-unread' : c.key === 'schedule' ? 'schedule-badge' : c.key === 'dep' ? 'dep-badge' : c.key === 'phase' ? 'task-phase-tag' : undefined}>
             {c.text}
           </span>
         ))}
@@ -241,8 +249,8 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         ) : null}
       </div>
       {t.status === 'blocked' ? (
-        <div className="task-note" title={waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions }) ? `挂起：等待 ${waitingLabel(t, 200, { tasks: allTasks, discussions: allDiscussions })}` : BLOCKED_NO_REASON} data-testid="blocked-reason">
-          {waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions }) ? `等待：${waitingLabel(t, 60, { tasks: allTasks, discussions: allDiscussions })}` : BLOCKED_NO_REASON}
+        <div className="task-note" title={blockedFull ? `挂起：${blockedLine(blockedFull, '等待 ')}` : BLOCKED_NO_REASON} data-testid="blocked-reason">
+          {blockedShort ? blockedLine(blockedShort, '等待：') : BLOCKED_NO_REASON}
         </div>
       ) : null}
       {stalledMs === undefined ? null : (

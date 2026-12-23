@@ -199,6 +199,7 @@ const api: FlagshipApi = {
   mutexRemove: (id) => ipcRenderer.invoke(IPC.mutexRemove, id),
   mutexReorder: (id, keys) => ipcRenderer.invoke(IPC.mutexReorder, id, keys),
   mutexForceRelease: (id) => ipcRenderer.invoke(IPC.mutexForceRelease, id),
+  mutexTestCheck: (command) => ipcRenderer.invoke(IPC.mutexTestCheck, command),
   onResourceChanged: (cb) => subscribe(IPC_PUSH.resourceChanged, cb),
   onResourcePending: (cb) => subscribe(IPC_PUSH.resourcePending, cb),
   agentRequestList: () => ipcRenderer.invoke(IPC.agentRequestList),

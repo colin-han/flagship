@@ -253,6 +253,11 @@ export class MutexOps {
     void this.h.checkDispatch()
   }
 
+  /** 设置页的“试运行”：与授予前的检查用同一套执行逻辑，但不记录结果、不影响占用与队列 */
+  testCheck(command: string): Promise<MutexCheckResult> {
+    return this.runCheck(command)
+  }
+
   // ---------- 派单 ----------
 
   waitText(project: string, taskId: string): string | undefined {
@@ -451,13 +456,17 @@ export class MutexOps {
     return ok
   }
 
+  private runCheck(command: string): Promise<MutexCheckResult> {
+    const run = this.h.deps.mutexCheck ?? ((c: string) => runMutexCheck(c, { baseEnv: this.h.baseEnv }))
+    return run(command).catch((e: unknown): MutexCheckResult => ({ status: 'failed', detail: errMsg(e) }))
+  }
+
   /** 跑一次占用检查（不持有文件锁），记录结果并发出需要的通知 */
   private async check(def: MutexResourceDef, project: string): Promise<MutexCheckResult> {
     this.checking.add(def.id)
     let r: MutexCheckResult
     try {
-      const run = this.h.deps.mutexCheck ?? ((c: string) => runMutexCheck(c, { baseEnv: this.h.baseEnv }))
-      r = await run(def.checkCommand ?? 'true').catch((e: unknown): MutexCheckResult => ({ status: 'failed', detail: errMsg(e) }))
+      r = await this.runCheck(def.checkCommand ?? 'true')
     } finally {
       this.checking.delete(def.id)
     }

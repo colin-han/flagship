@@ -415,6 +415,8 @@ export interface FlagshipApi {
   mutexReorder(id: string, keys: string[]): Promise<void>
   /** 强制释放（界面二次确认后调用）；没有人使用时报错 */
   mutexForceRelease(id: string): Promise<void>
+  /** 试运行占用检查命令（可以是还没保存的）：只返回结果，不改变锁状态与 lastCheck */
+  mutexTestCheck(command: string): Promise<import('../mutexResources').MutexCheckResult>
   onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
   onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */

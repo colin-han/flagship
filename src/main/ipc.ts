@@ -473,6 +473,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.mutexRemove, (_e, id: unknown) => c.resources.mutex.removeDef(parse(mutexId, id, 'id')))
   handle(IPC.mutexReorder, (_e, id: unknown, keys: unknown) => c.resources.mutex.reorder(parse(mutexId, id, 'id'), parse(z.array(z.string().regex(/^[^:]+:TK-\d+$/)).max(200), keys, 'keys')))
   handle(IPC.mutexForceRelease, (_e, id: unknown) => c.resources.mutex.forceRelease(parse(mutexId, id, 'id')))
+  handle(IPC.mutexTestCheck, (_e, command: unknown) => c.resources.mutex.testCheck(parse(z.string().trim().min(1).max(2000), command, 'command')))
   handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
   handle(IPC.agentRequestDecide, (e, id: unknown, d: unknown) => c.agentControlOf(e.sender.id).decide(parse(z.string().regex(/^C-\d+$/), id, 'id'), parse(agentDecision, d, 'decision')))
   handle(IPC.agentGrantList, (e) => c.agentControlOf(e.sender.id).grants())

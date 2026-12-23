@@ -5,6 +5,7 @@ import { buildResourcePatch, formOfDef, moveInQueue, queueHint, REQUEST_STATUS_L
 import { useResources } from '../resourceStore'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
+import { MutexSettings } from './MutexSettings'
 
 /**
  * 设置 → 资源（TK-493，docs/requirements/resources.md §7）：资源列表、可独占期（可编辑，支持跨零点）、让出宽限与到期提醒、
@@ -20,6 +21,7 @@ export function ResourceSettings(): React.JSX.Element {
         <ResourceCard key={def.id} def={def} />
       ))}
       <History now={now} />
+      <MutexSettings />
     </div>
   )
 }

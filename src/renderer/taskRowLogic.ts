@@ -108,6 +108,8 @@ export interface ChipInput {
   unread: number
   /** todo 任务的等待原因（短文案 + 完整原因，D-32） */
   wait?: { text: string; title: string }
+  /** 正在使用的互斥资源名（D-119） */
+  holding?: string[]
   /** 难度级别小标识（如 `L1`，D-40） */
   req?: { text: string; title: string }
   /** 依赖：已渲染好的短文案与完整说明 */
@@ -124,11 +126,12 @@ export interface ChipInput {
   merge?: { text: string; title: string }
 }
 
-/** 次要信息，按重要性排序：未读留言 > 等待原因 > 依赖 > 执行时段 / 恢复时间 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
+/** 次要信息，按重要性排序：未读留言 > 等待原因 > 正在使用的互斥资源 > 依赖 > 执行时段 / 恢复时间 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
 export function secondaryChips(i: ChipInput): Chip[] {
   const out: Chip[] = []
   if (i.unread > 0) out.push({ key: 'unread', text: `💬${i.unread}`, title: '有未读的留言回复', tone: 'alert' })
   if (i.wait) out.push({ key: 'wait', text: `⏳ ${i.wait.text}`, title: `等待原因：${i.wait.title}`, tone: 'waiting' })
+  if (i.holding?.length) out.push({ key: 'mutex', text: `🔒 ${i.holding.join('、')}`, title: `正在使用互斥资源：${i.holding.join('、')}` })
   if (i.dep) out.push({ key: 'dep', text: i.dep.text ? `⛓ ${i.dep.text}` : '⛓', title: i.dep.title, tone: i.dep.waiting ? 'waiting' : undefined })
   if (i.schedule) out.push({ key: 'schedule', text: i.schedule.text, title: i.schedule.title, tone: i.schedule.waiting ? 'waiting' : undefined })
   if (i.notBefore) out.push({ key: 'notBefore', text: `⏱ ${i.notBefore.text}`, title: i.notBefore.title })
