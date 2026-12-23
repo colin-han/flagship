@@ -601,3 +601,16 @@ describe('提醒与本机独占', () => {
     expect(ops.snapshot().mutexes).toEqual([])
   })
 })
+
+describe('设置页的试运行', () => {
+  it('返回检查结果，不记录 lastCheck、不影响占用与队列', async () => {
+    check = async (c) => ({ status: 'busy', detail: c })
+    const before = JSON.stringify(ops.service.snapshot())
+    expect(await ops.mutex.testCheck('echo demo')).toEqual({ status: 'busy', detail: 'echo demo' })
+    expect(JSON.stringify(ops.service.snapshot())).toBe(before)
+    check = async () => {
+      throw new Error('起不来')
+    }
+    expect(await ops.mutex.testCheck('x')).toEqual({ status: 'failed', detail: '起不来' })
+  })
+})

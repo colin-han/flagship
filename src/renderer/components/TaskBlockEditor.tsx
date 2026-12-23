@@ -4,6 +4,7 @@ import { waitingFor, waitingStatus } from '@flagship/board-core'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { canBlock, parseDiscussionIds } from '../blockLogic'
+import { isMutexId } from '@shared/mutexResources'
 
 /**
  * 任务详情顶部的挂起说明与按钮（TK-159）：挂起中显示"等什么"与「解除挂起」；
@@ -64,7 +65,11 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
           })}
           {w.resources.map((r) => (
             <div key={r} className="wait-item" data-testid="wait-pending">
-              ⏳ 独占申请 <span className="mono">{r}</span>（授锁时自动解除）
+              {isMutexId(r) ? (
+                <>⏳ 互斥资源 <span className="mono">{r}</span>（拿到后自动解除）</>
+              ) : (
+                <>⏳ 独占申请 <span className="mono">{r}</span>（授锁时自动解除）</>
+              )}
             </div>
           ))}
           {w.reason ? <div>原因：{w.reason}</div> : null}
