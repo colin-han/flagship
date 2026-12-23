@@ -23,7 +23,8 @@ const define = { __BUILD_COMMIT__: JSON.stringify(buildCommit()), __APP_VERSION_
 
 export default defineConfig({
   // externalizeDeps：dependencies（含原生模块 node-pty）不打进 main 包，运行时从 node_modules 加载。
-  main: { resolve: { alias }, define, build: { externalizeDeps: true } },
+  // cli：`flagship` 命令行（D-117），由 resources/bin/flagship 用 app 自带的运行时执行，不依赖 electron API。
+  main: { resolve: { alias }, define, build: { externalizeDeps: true, rollupOptions: { input: { index: resolve(__dirname, 'src/main/index.ts'), cli: resolve(__dirname, 'src/main/cli.ts') } } } },
   preload: { resolve: { alias }, define },
   renderer: { resolve: { alias }, define, plugins: [react()] }
 })

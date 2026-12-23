@@ -168,6 +168,14 @@ export const IPC = {
   networkConfirm: 'flagship:networkConfirm',
   networkCancel: 'flagship:networkCancel',
   networkHint: 'flagship:networkHint',
+  /** 外部程序的消息（D-117）：来源与待确认 / 确认卡决定 / 切换与移除来源 / 命令行工具安装状态、安装、移除 */
+  externalSnapshot: 'flagship:externalSnapshot',
+  externalDecide: 'flagship:externalDecide',
+  externalSetSource: 'flagship:externalSetSource',
+  externalRemoveSource: 'flagship:externalRemoveSource',
+  cliState: 'flagship:cliState',
+  cliInstall: 'flagship:cliInstall',
+  cliUninstall: 'flagship:cliUninstall',
   /** 资源与独占锁（TK-492）：锁全貌 / 待确认申请 / 确认 / 撤回 / 修改定义 / 调整队列 / 立即结束独占 */
   resourceSnapshot: 'flagship:resourceSnapshot',
   resourcePendingList: 'flagship:resourcePendingList',
@@ -254,6 +262,8 @@ export const IPC_PUSH = {
   /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
   resourceChanged: 'flagship:push:resourceChanged',
   resourcePending: 'flagship:push:resourcePending',
+  /** 外部程序的消息（D-117）：来源名单或待确认的新来源有变化 */
+  externalChanged: 'flagship:push:externalChanged',
   updateStatus: 'flagship:push:updateStatus',
   openDetail: 'flagship:push:openDetail',
   releaseStatus: 'flagship:push:releaseStatus',

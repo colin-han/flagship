@@ -6,6 +6,7 @@
  */
 import { phaseSummaryStats, type DiscussionReads, type Phase } from '@flagship/board-core'
 import { EMPTY_LOGIN_VIEW } from '@shared/login'
+import type { CliInstallState } from '@shared/externalMessages'
 import type { FlagshipApi } from '@shared/ipc'
 import type { Scheduler } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
@@ -21,7 +22,7 @@ type Answered = Omit<FlagshipApi, Silent>
 const EXPECTED = new Set<string>([
   'listProjects', 'getCurrentProject', 'getSessions', 'listEvents', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
-  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'resourceSnapshot', 'resourcePendingList', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
+  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
   'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
 ])
@@ -66,6 +67,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
   const settings = async (): Promise<typeof EMPTY_SETTINGS> => EMPTY_SETTINGS
   const network = async (): Promise<{ watching: false; confirmed: Record<string, never>; pending: never[] }> => ({ watching: false, confirmed: {}, pending: [] })
 
+  const cli = async (): Promise<CliInstallState> => ({ state: 'absent', linkPath: '~/.local/bin/flagship', cliPath: '/Applications/Flagship.app/Contents/Resources/bin/flagship', inPath: true })
   const answers: Answered = {
     // ── 剧本数据 ──
     listProjects: async () => (world().project ? [project()] : []),
@@ -89,6 +91,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
 
     resourcePendingList: async () => world().resources.pending,
     resourceSnapshot: async () => world().resources.snapshot,
+    externalSnapshot: async () => ({ sources: [], pending: [] }),
     getMemory: async (role) => world().memories[role] ?? memory,
     readAttachment: async (path) => {
       const data = world().attachments[path.replace(/^attachments\//, '')]
@@ -97,6 +100,9 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     },
 
     // ── 固定的空状态 ──
+    cliState: cli,
+    cliInstall: cli,
+    cliUninstall: cli,
     listBackgroundProjects: empty,
     listAppErrors: empty,
     listSchedulers: empty,

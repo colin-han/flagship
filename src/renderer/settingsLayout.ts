@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'external' | 'advanced'
 
 /** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
 export type ModelsTab = 'provider' | 'profile'
@@ -13,7 +13,7 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
 
 /** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
 export type SectionGroup = 'common' | 'advanced'
-export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
 export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
 
 export interface SettingSection {
@@ -30,6 +30,7 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'sessions', title: '会话' },
   { id: 'remote', title: '手机远程' },
   { id: 'resources', title: '资源' },
+  { id: 'external', title: '外部消息' },
   { id: 'advanced', title: '高级与诊断' }
 ]
 
@@ -118,6 +119,16 @@ export const ITEMS: readonly SettingItem[] = [
     fields: [],
     keys: ['resources', 'exclusive', 'lock'],
     words: ['资源', '独占', '锁', '可独占期', '让出', '宽限', '队列', '性能测量', '压测', '本机']
+  },
+
+  {
+    id: 'external',
+    section: 'external',
+    label: '命令行工具与外部消息来源',
+    hint: '安装 flagship 命令行工具，让本机上的其他程序给会话发消息；查看、切换或移除已允许 / 已拒绝的来源',
+    fields: [],
+    keys: ['external', 'cli', 'flagship send'],
+    words: ['命令行', '外部', '来源', '安装', '消息', '监控', 'terminal']
   },
 
   { id: 'mcpPort', section: 'advanced', label: 'MCP 端口', hint: '修改后需重启 app，且运行中的会话需重启才能连上新端口', fields: ['mcpPort'], keys: ['mcpPort'], words: ['port'] },

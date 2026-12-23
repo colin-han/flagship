@@ -24,6 +24,7 @@ import { registerIpc } from './ipc'
 import { baseWebPreferences, recoverFrames } from './windowFrames'
 import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
+import { writeCliAccess } from './external/access'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 import { installE2eDialogStubs, isE2eHeadless } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
@@ -703,7 +704,13 @@ if (settings) {
         onError: (m) => c.reportAppError(m)
       })
       try {
-        mcp = await startMcpServer({ port: paths.mcpPort, resolve: (p, s, t) => c.resolveMcp(p, s, t), resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t) })
+        await c.external.service.start()
+        mcp = await startMcpServer({
+          port: paths.mcpPort,
+          resolve: (p, s, t) => c.resolveMcp(p, s, t),
+          resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t),
+          external: c.external.api(await writeCliAccess(paths.dataDir, paths.mcpPort))
+        })
         console.log(`[MCP] 服务已监听 127.0.0.1:${paths.mcpPort}`)
         launch.dataDir = paths.dataDir
         launch.mcpUp = true
