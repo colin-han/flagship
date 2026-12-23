@@ -87,6 +87,7 @@ import type { ArchiveConfirmPush } from '../shared/archiveRequest'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
 import { stressGate, stressGateText } from '../shared/stress'
+import { labelOfSessionName } from '../shared/workerIdentity'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
 export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSettings }
@@ -461,6 +462,10 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         const a = ctx?.sessionNames.architect
         if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
+      },
+      sessionLabel: (slug, name) => {
+        const ctx = this.contexts.get(slug)
+        return ctx ? labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames) : name
       },
       pendingInjections: (slug, name) => this.contexts.get(slug)?.injectors.get(name)?.pending ?? 0,
       recordEvent: (slug, e) => void this.contexts.get(slug)?.events.append(e).catch((err: unknown) => console.error('[巡检] 写事件失败：', errMsg(err))),

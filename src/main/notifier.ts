@@ -1,5 +1,5 @@
 import type { FlagshipEvent } from '../shared/types'
-import { WATCHDOG_PREFIX } from './watchdog'
+import { STUCK_USER_LABEL, WATCHDOG_PREFIX } from './watchdog'
 import { AGENT_CONFIRM_PREFIX, AGENT_NOTIFY_REF_PREFIX } from '../shared/agentControl'
 
 /** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：讨论 D-n、任务 TK-n 或 `session:<会话名>`。 */
@@ -48,7 +48,8 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
       // 巡检告警（watchdog）：`巡检：<标签>：<详情>`，ref 是出问题的会话（项目级问题挂在 triage 名下）。
       if (e.text.startsWith(WATCHDOG_PREFIX) && e.ref) {
         const [label, ...rest] = e.text.slice(WATCHDOG_PREFIX.length).split('：')
-        return { key: `watchdog:${e.ref}:${label}`, title: `${projectName}：${label}（${e.ref}）`, body: rest.join('：'), ref: `session:${e.ref}` }
+        return { key: `watchdog:${e.ref}:${label}`, // 「长时间卡住」详情里已写显示名，标题不再带内部会话名（TK-537）
+        title: label === STUCK_USER_LABEL ? `${projectName}：${label}` : `${projectName}：${label}（${e.ref}）`, body: rest.join('：'), ref: `session:${e.ref}` }
       }
       // 会话启动失败（状态直接置为 failed，不一定有 session_status 事件）。
       if (!e.ref || !sessionNames.has(e.ref) || !(e.text.includes('启动失败') || e.text.includes('初始化失败'))) return undefined

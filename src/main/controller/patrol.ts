@@ -148,12 +148,12 @@ export class PatrolService {
    * （issueKey = 巡检去重键）重复出现由统一出口合并累计；文本里带 TK-n 时由出口查看板状态，未结束的
    * 任务自动标注「已由 TK-n 跟踪」。ref 为出问题的会话，TK-8 的 notifier 据此发系统通知。
    */
-  reportWatchdog(r: { slug: string; session: string; label: string; detail: string; key?: string; level?: 'error' | 'warn' | 'info' }): void {
+  reportWatchdog(r: { slug: string; session: string; label: string; detail: string; key?: string; level?: 'error' | 'warn' | 'info'; trackedBy?: string[] }): void {
     const ctx = this.h.contexts.get(r.slug)
     if (!ctx) return
     const level = r.level ?? (r.key?.startsWith('task-') ? 'info' : 'warn')
     ctx.issues
-      .report({ text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}`, ref: r.session, ...(r.key ? { issueKey: `${r.slug}:${r.key}` } : {}), level })
+      .report({ text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}`, ref: r.session, ...(r.key ? { issueKey: `${r.slug}:${r.key}` } : {}), ...(r.trackedBy ? { trackedBy: r.trackedBy } : {}), level })
       .catch((e: unknown) => console.error('[巡检] 写入告警事件失败：', errMsg(e)))
   }
 }
