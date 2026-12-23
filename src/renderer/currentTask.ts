@@ -35,7 +35,10 @@ export interface TaskChip {
 export function mergingChipOf(tasks: readonly Task[], session: Pick<SessionRuntime, 'merging'>): TaskChip | undefined {
   const taskId = session.merging?.taskId
   if (!taskId || !session.merging) return undefined
-  const title = tasks.find((t) => t.id === taskId)?.title
+  const task = tasks.find((t) => t.id === taskId)
+  // 巡检一分钟一次：任务已经离开 review 时立即不显示，不等下一轮
+  if (session.merging.kind !== 'stress' && task && task.status !== 'review') return undefined
+  const title = task?.title
   if (session.merging.kind === 'stress') {
     // 压力段（TK-438）：标签显示覆盖的第一个任务 +N，悬停列出全部覆盖的任务
     const ids = session.merging.taskIds ?? [taskId]

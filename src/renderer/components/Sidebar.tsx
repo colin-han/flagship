@@ -148,7 +148,7 @@ function RestartProgressBar(): React.JSX.Element | null {
   )
 }
 
-/** 「正在做什么」（TK-540）：单行截断，悬停看全文与更新时间；内容只当纯文本。 */
+/** 「正在做什么」（TK-540 / TK-543）：最多两行，悬停看全文与更新时间；内容只当纯文本。 */
 function ActivityLine({ activity }: { activity: SessionActivity }): React.JSX.Element {
   const time = new Date(activity.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
   return (
@@ -219,7 +219,8 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               环境异常
             </span>
           ) : null}
-          {session.merging ? (
+          {/* 任务标签已经写了任务号时不再重复一行合并文字（压力段照旧）；任务已离开 review 时两者都不显示 */}
+          {session.merging && (session.merging.kind === 'stress' || session.merging.taskId === undefined) ? (
             <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的集成目录正在合并（不是外来改动）'} data-testid="merging-info">
               {mergingText(session.merging)}
             </span>

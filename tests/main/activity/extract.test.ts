@@ -67,11 +67,15 @@ describe('总结输出清理（TK-540）', () => {
     ['`整理文档`：', '整理文档']
   ])('%s → %s', (raw, want) => expect(cleanSummary(raw)).toBe(want))
 
-  it('清理后为空不显示；超长截断', () => {
+  it('清理后为空不显示', () => {
     expect(cleanSummary('TK-12。')).toBeUndefined()
     expect(cleanSummary('\n  \n')).toBeUndefined()
-    expect(cleanSummary('长'.repeat(60))).toBe(`${'长'.repeat(18)}…`)
-    expect(cleanSummary('a'.repeat(60))).toBe(`${'a'.repeat(36)}…`)
+  })
+
+  it('超过 18 字不截断（由界面省略）；超过安全上限才截', () => {
+    expect(cleanSummary('长'.repeat(40))).toBe('长'.repeat(40))
+    expect(cleanSummary('长'.repeat(120))).toBe('长'.repeat(120))
+    expect(cleanSummary('长'.repeat(300))).toBe(`${'长'.repeat(120)}…`)
   })
 
   it('解析 json 输出与用量；错误结果抛错', () => {
