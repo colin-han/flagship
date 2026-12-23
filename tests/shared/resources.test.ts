@@ -74,6 +74,9 @@ describe('声明与兼容', () => {
     expect(effectiveClaims(undefined)).toEqual([{ resource: LOCAL_COMPUTE, mode: 'shared' }])
     expect(effectiveClaims([])).toEqual([{ resource: LOCAL_COMPUTE, mode: 'shared' }])
     expect(exclusiveClaim([{ resource: LOCAL_COMPUTE, mode: 'exclusive' }])).toBe(true)
+    // 只声明互斥资源（TK-544）：仍默认需要本机计算资源的共享锁
+    expect(effectiveClaims([{ resource: 'MX-1', mode: 'exclusive' }])).toEqual([{ resource: LOCAL_COMPUTE, mode: 'shared' }, { resource: 'MX-1', mode: 'exclusive' }])
+    expect(exclusiveClaim([{ resource: 'MX-1', mode: 'exclusive' }])).toBe(false)
     expect(exclusiveClaim(undefined)).toBe(false)
     expect(compatible('shared', 'shared')).toBe(true)
     expect(compatible('shared', 'exclusive')).toBe(false)

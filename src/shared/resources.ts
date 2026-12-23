@@ -8,6 +8,8 @@
  * 这里只放纯函数（时间一律由调用方注入，按本地时间解释 HH:MM），持久化与定时推进在主进程的锁管理器里。
  */
 
+import { isMutexId, type MutexLocks, type MutexView } from './mutexResources'
+
 export const LOCAL_HOST = 'local'
 export const LOCAL_COMPUTE = 'local:compute'
 
@@ -98,8 +100,11 @@ export interface ResourceLocksFile {
   requests: ExclusiveRequest[]
   states: ResourceLockState[]
   history: ResourceHistoryEntry[]
+  /** 互斥资源的占用与队列（TK-544）；旧文件没有 */
+  mutex?: MutexLocks
 }
 
+/** 每个资源保留的历史条数 */
 export const HISTORY_MAX = 30
 
 /** 资源锁全貌（IPC 推送给界面） */
@@ -110,6 +115,8 @@ export interface ResourceSnapshot {
   history: ResourceHistoryEntry[]
   /** 各资源此刻仍未停下的共享持有者数（状态条「等待 N 个任务停下」用；锁管理器每次推进时更新） */
   holders?: Record<string, number>
+  /** 互斥资源（TK-544）：定义 + 当前使用者 + 等待队列；最近记录在 history 里按 resource 取。独立于 resources，后者只有本机计算资源 */
+  mutexes?: MutexView[]
 }
 
 /** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */
@@ -143,22 +150,29 @@ export function sharedState(resource: string): ResourceLockState {
   return { resource, phase: 'shared' }
 }
 
-/** 任务的有效资源声明：没写就是本机计算资源的共享访问 */
+/** 任务的有效资源声明：没声明本机计算资源（含只声明了互斥资源）就是它的共享访问 */
 export function effectiveClaims(claims: readonly TaskResourceClaim[] | undefined): TaskResourceClaim[] {
-  return claims && claims.length > 0 ? claims.map((c) => ({ ...c })) : [{ resource: LOCAL_COMPUTE, mode: 'shared' }]
+  const own = (claims ?? []).map((c) => ({ ...c }))
+  return own.some((c) => c.resource === LOCAL_COMPUTE) ? own : [{ resource: LOCAL_COMPUTE, mode: 'shared' }, ...own]
 }
 
-/** 规范化资源声明：校验资源与方式、同一资源去重（后者覆盖前者）；全是默认（本机计算资源共享）时返回空数组 */
+/** 规范化资源声明：校验资源与方式、同一资源去重（后者覆盖前者）；默认的本机计算资源共享不写出来。互斥资源（MX-n）只有独占一种方式 */
 export function normalizeClaims(claims: readonly TaskResourceClaim[]): TaskResourceClaim[] {
   const byRes = new Map<string, TaskResourceClaim>()
   for (const c of claims) {
-    if (c.resource !== LOCAL_COMPUTE) throw new Error(`未知资源：${c.resource}（本期只有 ${LOCAL_COMPUTE}）`)
+    if (isMutexId(c.resource)) {
+      byRes.set(c.resource, { resource: c.resource, mode: 'exclusive' })
+      continue
+    }
+    if (c.resource !== LOCAL_COMPUTE) throw new Error(`未知资源：${c.resource}（应为 ${LOCAL_COMPUTE} 或互斥资源编号 MX-n）`)
     if (c.mode !== 'shared' && c.mode !== 'exclusive') throw new Error(`资源访问方式只能是 shared / exclusive：${String(c.mode)}`)
     byRes.set(c.resource, { resource: c.resource, mode: c.mode })
   }
-  const out = [...byRes.values()]
-  return out.every((c) => c.resource === LOCAL_COMPUTE && c.mode === 'shared') ? [] : out
+  return [...byRes.values()].filter((c) => c.mode !== 'shared')
 }
+
+/** 任务声明了「开工前就要」的互斥资源编号 */
+export const mutexClaims = (claims: readonly TaskResourceClaim[] | undefined): string[] => (claims ?? []).filter((c) => isMutexId(c.resource)).map((c) => c.resource)
 
 export function exclusiveClaim(claims: readonly TaskResourceClaim[] | undefined, resource = LOCAL_COMPUTE): boolean {
   return effectiveClaims(claims).some((c) => c.resource === resource && c.mode === 'exclusive')

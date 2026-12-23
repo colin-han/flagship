@@ -1,3 +1,4 @@
+import { withoutCheckCommand } from '../shared/mutexResources'
 import { cpus, loadavg } from 'node:os'
 import { rm, stat } from 'node:fs/promises'
 import { watch } from 'node:fs'
@@ -742,7 +743,14 @@ export class AppController {
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       resources: {
-        snapshot: () => this.resources.snapshot(),
+        // agent 看不到占用检查命令的原文（D-119）
+        snapshot: () => {
+          const snap = this.resources.snapshot()
+          return { ...snap, mutexes: snap.mutexes?.map(withoutCheckCommand) }
+        },
+        project: ctx.cfg.slug,
+        acquire: (taskId, resource) => this.resources.mutex.acquire(ctx, session, taskId, resource).then((r) => r.text),
+        release: (taskId, resource) => this.resources.mutex.release(ctx, session, taskId, resource),
         request: (tasks, reason) => this.resources.requestFor(ctx, tasks, reason),
         cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
       },

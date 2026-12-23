@@ -19,11 +19,12 @@ import {
 import type { Task } from '../../shared/types'
 import { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { MutexOps } from './mutexOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ResourceOpsHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'reportWatchdog' | 'terminals' | 'wakeSession'>
+export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'taskCycle' | 'terminals' | 'wakeSession'>
 
 /**
  * 中断后清空输入框（手工验证所得）：Claude Code 在一轮还没输出就被 Esc 打断时，会把原提示词放回输入框，
@@ -44,7 +45,7 @@ const RUNNING = new Set(['busy', 'waiting'])
 
 export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: ExclusiveRequest, until: number, graceMin: number): string =>
   `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}，至 ${formatHM(until)}）。你执行中的 ${taskId} 已被 app 挂起。` +
-  `请在安全点停下：提交 WIP、停掉你自己启动的进程（压测、监视、长时间命令），用 task_update(id="${taskId}", note=…) 写明停在哪，然后结束本轮，不要再改代码。` +
+  `请在安全点停下：先关掉正在使用的互斥资源（如本地服务栈，app 会自动释放并在恢复后让你排最前），提交 WIP、停掉你自己启动的进程（压测、监视、长时间命令），用 task_update(id="${taskId}", note=…) 写明停在哪，然后结束本轮，不要再改代码。` +
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
 export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number, ids: readonly string[]): string =>
@@ -74,6 +75,8 @@ export const interruptedNote = (session: string, why: string): string => `${why}
  */
 export class ResourceOps {
   readonly service: ResourceService
+  /** 互斥资源（TK-544）：与独占锁共用锁文件，规则独立 */
+  readonly mutex: MutexOps
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
@@ -81,11 +84,10 @@ export class ResourceOps {
   constructor(private readonly h: ResourceOpsHost) {
     const clock = h.deps.resourceClock
     this.setTimer = clock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref())
+    const timing = { now: () => h.deps.now?.() ?? Date.now(), setTimer: this.setTimer, clearTimer: clock?.clearTimer ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>)) }
     this.service = new ResourceService({
       dataDir: h.deps.paths.dataDir,
-      now: () => h.deps.now?.() ?? Date.now(),
-      setTimer: this.setTimer,
-      clearTimer: clock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
+      ...timing,
       sharedHolders: () => this.sharedHolders(),
       taskStates: (rs) => this.taskStates(rs),
       apply: (e, def) => this.apply(e, def),
@@ -93,13 +95,16 @@ export class ResourceOps {
       onPending: (rs) => void this.onPending(rs),
       log: (m) => console.log(m)
     })
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now))
   }
 
-  start(): Promise<void> {
-    return this.service.start()
+  async start(): Promise<void> {
+    await this.service.start()
+    if (this.service.mutexDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列
   }
 
   dispose(): void {
+    this.mutex.dispose()
     this.service.dispose()
   }
 
@@ -152,7 +157,7 @@ export class ResourceOps {
     }
     for (const id of ids) {
       const t = await ctx.board.getTask(id)
-      if (!exclusiveClaim(t.resources, LOCAL_COMPUTE)) await ctx.board.updateTask(id, APP_EVENT_ACTOR, { resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }] })
+      if (!exclusiveClaim(t.resources, LOCAL_COMPUTE)) await ctx.board.updateTask(id, APP_EVENT_ACTOR, { resources: [...(t.resources ?? []), { resource: LOCAL_COMPUTE, mode: 'exclusive' }] })
     }
     return this.service.request(ctx.cfg.slug, ids, reason)
   }

@@ -204,6 +204,8 @@ export interface DispatchInput {
   mode?: RunMode
   /** 资源锁（TK-492）：任务此刻取不到声明的锁的原因（不可派）；缺省 = 不检查 */
   resourceGate?: (t: Task) => string | undefined
+  /** 不为原负责人留 15 分钟的任务（等互斥资源恢复的，TK-544）：原负责人空闲仍优先，忙则直接派给别人 */
+  skipAffinityWait?: (t: Task) => boolean
 }
 
 export interface Assignment {
@@ -296,7 +298,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     const w = free.find((x) => x.name === owner)
     if (w) {
       if (active < limit) assign(t, w, '原负责人')
-    } else if (t.unassignedAt !== undefined && now - Date.parse(t.unassignedAt) < AFFINITY_WAIT_MS) {
+    } else if (!input.skipAffinityWait?.(t) && t.unassignedAt !== undefined && now - Date.parse(t.unassignedAt) < AFFINITY_WAIT_MS) {
       remaining.delete(t)
       waits[t.id] = `等原负责人 ${owner}（最多 15 分钟，之后改派）`
     }
