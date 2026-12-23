@@ -4,6 +4,7 @@ import {
   autoDisplayName,
   fillMissingIdentities,
   internalRoleOf,
+  displayNameOfSessionName,
   labelOfSessionName,
   migrateWorkerIdentity,
   modelPrefix,
@@ -100,6 +101,9 @@ describe('三向解析：W-n / 显示名 / 内部角色名', () => {
   it('会话名 → 对外标签（输出层映射）；非编号会话 / 外部名原样', () => {
     expect(labelOfSessionName('p-worker-1', sessions, names)).toBe('W-1（W-H-1）')
     expect(labelOfSessionName('p-triage', sessions, names)).toBe('p-triage')
+    expect(displayNameOfSessionName('p-worker-1', sessions, names)).toBe('W-H-1')
+    expect(displayNameOfSessionName('p-triage', sessions, names)).toBe('triage')
+    expect(displayNameOfSessionName('p-unknown', sessions, names)).toBe('p-unknown')
     expect(labelOfSessionName('someone-else', sessions, names)).toBe('someone-else')
   })
 })

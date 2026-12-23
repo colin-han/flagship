@@ -1292,6 +1292,7 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     const h = harness([session('worker-1', 'busy'), session('task-manager', 'dormant')], {
       nudgeSession: (_slug, name, key, text) => void nudges.push({ session: name, key, text }),
       sessionLabel: (_slug, name) => (name === 'p-worker-1' ? 'W-M-1' : name),
+      userLabel: (_slug, name) => (name === 'p-worker-1' ? '显示名甲' : name),
       tasks: () => Promise.resolve([{ id: 'TK-7', status: 'in_progress', assignee: 'p-worker-1', updatedAt: new Date(T0).toISOString() } as Task]),
       ...over
     })
@@ -1320,7 +1321,9 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     await t.at(300)
     expect(t.userReports()).toHaveLength(1)
     expect(t.userReports()[0]).toMatchObject({ label: '长时间卡住', level: 'error', trackedBy: [], session: 'p-worker-1' })
-    expect(t.userReports()[0].detail).toContain('W-M-1')
+    // 用户告警正文只写显示名，不带 W-n（TK-538）
+    expect(t.userReports()[0].detail).toBe('显示名甲（任务 TK-7）忙碌且已 181 分钟没有任何输出，请查看')
+    expect(t.userReports()[0].detail).not.toMatch(/W-\d/)
     expect(t.nudges).toHaveLength(1)
     // 原有的“可能卡住”记录不变
     expect(t.h.reports.some((r) => r.label === '可能卡住')).toBe(true)
