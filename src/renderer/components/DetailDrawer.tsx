@@ -15,6 +15,9 @@ import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
 import { DiscussionLog } from './DiscussionLog'
+import { ReviewPanel } from './ReviewPanel'
+import { ReviewActions } from './ReviewActions'
+import { useReview } from '../useReview'
 import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
 import { HtmlTopicBlock, HtmlTopicHistory, TextTopicBlock, TextTopicHistory, useTopicInfo } from './HtmlTopic'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
@@ -25,6 +28,7 @@ import { sessionConfigOf, sessionDetailSections } from '../workerForm'
 import {
   detailKindOf,
   DISCUSSION_STATUS_LABEL,
+  discussionStatusLabel,
   helpAnchorOf,
   MEMORY_REF_PREFIX,
   NEW_MONITOR_REF,
@@ -106,6 +110,9 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => !isAppActor(n))
   const dirty = draft.trim() !== '' || busy
+  // 审查讨论（D-122）：没结束时，底部输入框写整体意见，与按行意见一起提交
+  const review = useReview(d)
+  const reviewing = d.review === true && d.status !== 'settled' && d.status !== 'closed'
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
   const discussions = useStore((st) => st.discussions)
   const events = useStore((st) => st.events)
@@ -194,6 +201,27 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   useFocusRequest(d.id, replyRef)
   const att = useDetailAttachments(d.id, draft, setDraft, replyRef)
 
+  // 整体意见也边写边存：关窗口、重启 app 后还在；存的是带图片路径的完整文字
+  const overallSaved = useRef<string | null>(null)
+  const overallTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const savedOverall = review.view?.overallDraft
+  useEffect(() => {
+    if (!reviewing || savedOverall === undefined || overallSaved.current !== null) return
+    overallSaved.current = savedOverall
+    if (savedOverall !== '' && (useStore.getState().drafts[d.id] ?? '') === '') setDraftFor(d.id, savedOverall)
+  }, [reviewing, savedOverall, d.id, setDraftFor])
+  const overallText = draft.trim() === '' ? '' : att.build()
+  useEffect(() => {
+    if (!reviewing || overallSaved.current === null || overallSaved.current === overallText) return
+    const save = (): void => {
+      overallTimer.current = undefined
+      overallSaved.current = overallText
+      window.flagship.reviewSaveOverall(d.id, overallText).catch((e: unknown) => setError(`保存意见草稿失败：${errMsg(e)}`))
+    }
+    overallTimer.current = setTimeout(save, 400)
+    return () => clearTimeout(overallTimer.current)
+  }, [reviewing, overallText, d.id])
+
   // 关闭（作废）必须写原因：选「已关闭」先展开原因输入，确认后才提交（TK-469）
   const [closing, setClosing] = useState<string | null>(null)
   const changeStatus = async (status: DiscussionStatus, reason?: string): Promise<void> => {
@@ -215,9 +243,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     const r = statusMenuBtn.current?.getBoundingClientRect()
     setStatusMenu(r ? { x: r.left, y: r.bottom + 2 } : { x: 0, y: 0 })
   }
-  const statusMenuItems: PopMenuItem[] = (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[]).map((s) => ({
+  // 审查讨论只能放弃（关闭），或把放弃了的重新打开；已合入由 app 写入，不能手动改
+  const statusChoices: DiscussionStatus[] = d.review ? (reviewing ? ['closed'] : d.status === 'closed' ? ['discussing'] : []) : (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[])
+  const statusMenuItems: PopMenuItem[] = statusChoices.map((s) => ({
     key: s,
-    label: `${s === d.status ? '✓ ' : ''}标为「${DISCUSSION_STATUS_LABEL[s]}」`,
+    label: `${s === d.status ? '✓ ' : ''}标为「${discussionStatusLabel({ status: s, review: d.review })}」`,
     active: s === d.status,
     testId: `discussion-status-${s}`,
     onClick: () => {
@@ -227,14 +257,21 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     }
   }))
 
+  const submitCount = review.pending + (draft.trim() === '' ? 0 : 1)
   const send = async (): Promise<void> => {
     const body = draft.trim()
-    if (!body || busy) return
+    if (busy || (reviewing ? submitCount === 0 : !body)) return
     setBusy(true)
     setError(null)
     try {
       const full = att.build() // 带图片时，路径以 Markdown 附在末尾（TK-168）
-      await window.flagship.replyDiscussion(d.id, full)
+      if (reviewing) {
+        clearTimeout(overallTimer.current)
+        await review.flush()
+        await window.flagship.reviewSubmit(d.id, body === '' ? '' : full)
+        overallSaved.current = ''
+        review.reset()
+      } else await window.flagship.replyDiscussion(d.id, full)
       att.done()
       setDraft('')
       await refreshBoard()
@@ -250,8 +287,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
       <div className="drawer-meta">
         <div className="discussion-meta-bar" data-testid="discussion-meta-bar">
           {/* 状态只读徽标；修改状态要经「⋯」菜单，避免误改（TK-454） */}
-          <span className={`tag tag-${d.status}`} data-testid="discussion-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
-          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="讨论操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" onClick={openStatusMenu}>
+          <span className={`tag tag-${d.status}`} data-testid="discussion-status">{review.view?.outcome?.kind === 'converted' && d.status === 'closed' ? `已转为任务 ${review.view.outcome.taskId}` : discussionStatusLabel(d)}</span>
+          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="讨论操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" disabled={statusChoices.length === 0} onClick={openStatusMenu}>
             ⋯
           </button>
           <button type="button" className="btn small meta-toggle" aria-expanded={metaOpen} data-testid="discussion-meta-toggle" onClick={() => setMetaOpen((v) => !v)}>
@@ -285,7 +322,8 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           </>
         ) : null}
       </div>
-      <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />
+      {/* 审查讨论不能绑定仓库文件：没有待回答的提问时整条不显示 */}
+      {d.review && pendingComments.length === 0 ? null : <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />}
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll" ref={scrollRef}>
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
@@ -303,6 +341,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
               {historyNode}
             </>
           }
+          afterTopic={d.review ? <ReviewPanel review={review} open={reviewing} /> : undefined}
           topicSource={d.topicSource}
           onHtmlRevision={() => setHistoryOpen(true)}
         />
@@ -317,7 +356,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
             ref={replyRef}
             rows={4}
             value={draft}
-            placeholder="回复（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）"
+            placeholder={reviewing ? '整体意见（与按行意见一起提交；支持 Markdown，可粘贴图片，Enter 提交，Shift+Enter 换行）' : '回复（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）'}
             onChange={(e) => att.onTextChange(e.target.value)}
             onKeyDown={(e) => {
               replyHint.noteKey(composerKeyOf(e), draft)
@@ -329,8 +368,9 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         </div>
         <div className="drawer-reply-bar">
           {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
-          <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={busy || draft.trim() === ''} onClick={() => void send()}>
-            发送 <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
+          {reviewing && review.view ? <ReviewActions view={review.view} pending={submitCount} /> : null}
+          <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={busy || (reviewing ? submitCount === 0 : draft.trim() === '')} data-testid={reviewing ? 'review-submit' : undefined} onClick={() => void send()}>
+            {reviewing ? (submitCount > 0 ? `提交 ${submitCount} 条意见` : '提交意见') : '发送'} <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
           </button>
         </div>
       </div>

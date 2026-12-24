@@ -1,3 +1,5 @@
+import { ReviewService } from '../review/reviewService'
+import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
 import { cleanupReviewBranches, landReviewedCommit } from '../git/reviewLanding'
 import { ensureWorktree } from '../git/gitService'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
@@ -258,7 +260,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -286,6 +288,16 @@ export class ContextFactory {
       ensureIntegration: async (loc) => {
         await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })
       }
+    })
+    // 审查讨论（D-122）：只读 git 对象，与主工作分支检出在哪里无关
+    ctx.reviews = new ReviewService({
+      dir,
+      board,
+      targetBranch: () => ctx.cfg.mainBranch,
+      snapshot: (target, branch) => readReviewSnapshot(realGitBytes, ctx.cfg.repoPath, target, branch),
+      now: Date.now,
+      appActor: APP_EVENT_ACTOR,
+      onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged)
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
     // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）

@@ -1,5 +1,6 @@
 import type { DiscussionStatus, TaskStatus } from '@shared/types'
 import { FILE_REF_PREFIX } from '@shared/fileRefs'
+import { REVIEW_STATUS_LABEL } from '@flagship/board-core'
 
 export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   'needs-user': '等待回答',
@@ -8,6 +9,9 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   settled: '已定论',
   closed: '已关闭'
 }
+
+/** 讨论状态的说法：审查讨论（D-122）用自己的一套（等你审查 / 修改中 / 已合入 / 已放弃）。 */
+export const discussionStatusLabel = (d: { status: DiscussionStatus; review?: boolean }): string => (d.review ? REVIEW_STATUS_LABEL : DISCUSSION_STATUS_LABEL)[d.status]
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   todo: '待派单',

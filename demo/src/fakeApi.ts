@@ -140,6 +140,8 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     discussionTopicInfo: async () => null,
     discussionRepoVersion: async () => null,
     discussionTextTopic: async () => null,
+    reviewView: idle,
+    reviewAction: idle,
     filePreview: async () => null,
     fileRefsCheck: async () => ({}),
     repoFileSearch: async () => ({ files: [] }),

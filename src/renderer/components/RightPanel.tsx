@@ -18,7 +18,7 @@ import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscus
 import { GitBody, useGitRefresh } from './GitSection'
 import { FileTreeTab } from './FileTreeTab'
 import { gitAttention } from '../gitLogic'
-import { DISCUSSION_STATUS_LABEL } from './labels'
+import { discussionStatusLabel } from './labels'
 import { KbdHint } from './KbdHint'
 import { numberMap, primaryTargets } from '../shortcuts'
 import { shortcutKeys } from '@shared/shortcutRegistry'
@@ -99,7 +99,7 @@ function FavoritesMenu({ items }: { items: Discussion[] }): React.JSX.Element {
               >
                 <span className="favorites-id">{d.id}</span>
                 <span className="favorites-title">{d.title}</span>
-                <span className="favorites-status">{DISCUSSION_STATUS_LABEL[d.status]}</span>
+                <span className="favorites-status">{discussionStatusLabel(d)}</span>
               </button>
               <button type="button" className="favorites-unpin" aria-label={`取消 Pin ${d.id}`} title="取消 Pin：恢复按定论时间归档" onClick={() => void setPinned(d.id, false)}>
                 取消 Pin
@@ -146,7 +146,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         </button>
       </div>
       <div className="item-sub">
-        <span className={`tag tag-${d.status}`}>{DISCUSSION_STATUS_LABEL[d.status]}</span>
+        <span className={`tag tag-${d.status}`}>{discussionStatusLabel(d)}</span>
         {kind === 'discussion' ? null : (
           <span className={`tag tag-kind tag-kind-${kind}`} data-testid="discussion-kind-tag">
             {DISCUSSION_KIND_LABEL[kind]}

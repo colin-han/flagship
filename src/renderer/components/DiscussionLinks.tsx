@@ -4,7 +4,7 @@ import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLi
 import { useStore } from '../store'
 import { Who, useHumanize } from '../useNames'
 import { Markdown } from './Markdown'
-import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL } from './labels'
+import { discussionStatusLabel, TASK_STATUS_LABEL } from './labels'
 
 /**
  * 讨论 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
@@ -82,7 +82,7 @@ export function TaskLinkedDiscussions({ t }: { t: Pick<Task, 'discussions' | 'bl
           <Fragment key={id}>
             {n > 0 ? '、' : ''}
             <span data-testid={`linked-discussion-${id}`} title={d?.title}>
-              <RefLink id={id} />（{d ? DISCUSSION_STATUS_LABEL[d.status] : '不存在'}）
+              <RefLink id={id} />（{d ? discussionStatusLabel(d) : '不存在'}）
             </span>
           </Fragment>
         )

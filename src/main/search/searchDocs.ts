@@ -4,7 +4,7 @@ import type { MonitorView } from '../../shared/monitor'
 import type { SearchDoc, SearchHistoryEntry } from '../../shared/search'
 import { terminalRef } from '../../shared/search'
 import { sessionLabel } from '../../shared/workerIdentity'
-import { PHASE_STATUS_LABEL } from '@flagship/board-core'
+import { DISCUSSION_KIND_LABEL, discussionKindOf, PHASE_STATUS_LABEL, REVIEW_STATUS_LABEL } from '@flagship/board-core'
 import { splitSchedulerBody } from '../../shared/scheduler'
 
 /**
@@ -108,7 +108,7 @@ export function discussionDoc(d: Discussion): SearchDoc {
     history,
     done: d.status === 'settled' || d.status === 'closed',
     updatedAt: d.updatedAt,
-    meta: [`状态：${DISCUSSION_STATUS_TEXT[d.status]}`, `发起：${d.createdBy}`],
+    meta: [`状态：${(d.review ? REVIEW_STATUS_LABEL : DISCUSSION_STATUS_TEXT)[d.status]}`, ...(d.review ? [`类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}`] : []), `发起：${d.createdBy}`],
     ...(preview(content) ? { preview: preview(content) } : {}),
     actions: [{ type: 'detail', label: '打开详情', target: d.id }],
     refs: [d.id]

@@ -6,6 +6,7 @@ import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummar
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
+import type { ReviewAction, ReviewAnchor, ReviewMode, ReviewView } from '../review/types'
 import type { DiscussionTopicInfo } from '../discussionTopic'
 import type { IntegrationDirInfo } from '../integrationDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
@@ -131,6 +132,17 @@ export interface FlagshipApi {
   discussionMarkUnread(id: string): Promise<void>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
+  /** 审查讨论（D-122）的内容：version 缺省 = 最新版；mode = prev 时文件只含相对上一版的改动 */
+  reviewView(id: string, version?: number, mode?: ReviewMode): Promise<ReviewView>
+  /** 存一条没提交的意见（按 draft.id 覆盖）：新意见带 anchor，回复 / 重新打开带 threadId */
+  reviewSaveDraft(id: string, draft: { id: string; body: string; threadId?: string; anchor?: Omit<ReviewAnchor, 'code'> }): Promise<void>
+  reviewDeleteDraft(id: string, draftId: string): Promise<void>
+  /** 存整体意见的草稿 */
+  reviewSaveOverall(id: string, text: string): Promise<void>
+  /** 全部草稿和整体意见一次提交给 Architect */
+  reviewSubmit(id: string, overall: string): Promise<void>
+  /** 合入 / 转为任务 / 放弃；version 是用户正在看的版本，不是最新版会被拒绝。返回结果说明 */
+  reviewAction(id: string, action: ReviewAction, version: number): Promise<string>
   /** closed（作废）必须带 reason */
   setDiscussionStatus(id: string, status: DiscussionStatus, reason?: string): Promise<void>
   /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
