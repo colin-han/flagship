@@ -1,6 +1,8 @@
+import { QuickChangeService } from '../review/quickChangeService'
+import { quickCheckRunner } from '../review/quickCheckRunner'
 import { ReviewService } from '../review/reviewService'
 import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
-import { cleanupReviewBranches, landReviewedCommit } from '../git/reviewLanding'
+import { cleanupReviewBranches, landReviewedCommit, type LandingResult } from '../git/reviewLanding'
 import { ensureWorktree } from '../git/gitService'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { recordMerged } from '../project/mergeRecord'
@@ -17,6 +19,7 @@ import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
@@ -61,7 +64,7 @@ import { workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -260,7 +263,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -294,7 +297,7 @@ export class ContextFactory {
       dir,
       board,
       targetBranch: () => ctx.cfg.mainBranch,
-      snapshot: (target, branch) => readReviewSnapshot(realGitBytes, ctx.cfg.repoPath, target, branch),
+      snapshot: (target, branch) => readReviewSnapshot(realGitBytes, ctx.cfg.repoPath, target, branch, ctx.cfg.mergeChecks?.quick?.testFiles),
       now: Date.now,
       appActor: APP_EVENT_ACTOR,
       onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged)
@@ -310,6 +313,18 @@ export class ContextFactory {
       this.h.injectorFor(ctx, a).enqueueOnce(`discussion-closed:${id}`, discussionClosedMessage(id, reason, taskIds))
     }
     ctx.migrateArtifacts = () => migrateArtifacts({ cfg: () => ctx.cfg, dataDir: dir, board, repoDocs: ctx.repoDocs, git: docGit, architect: () => ctx.sessionNames['architect'], now: Date.now, log: (m) => console.log(m) })
+    const notifyArchitect = (key: string, text: string): void => {
+      const a = ctx.sessionNames['architect']
+      if (!a) return
+      this.h.wakeSession(ctx, a)
+      this.h.injectorFor(ctx, a).enqueueOnce(key, text)
+    }
+    /** 把主工作分支快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的集成目录 */
+    const landMain = async (commit: string): Promise<LandingResult> => {
+      const r = await landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
+      if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
+      return r
+    }
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,
       now: Date.now,
@@ -324,23 +339,33 @@ export class ContextFactory {
         this.h.wakeSession(ctx, r)
         this.h.injectorFor(ctx, r).enqueueOnce(key, text)
       },
-      notifyArchitect: (key, text) => {
-        const a = ctx.sessionNames['architect']
-        if (!a) return
-        this.h.wakeSession(ctx, a)
-        this.h.injectorFor(ctx, a).enqueueOnce(key, text)
-      },
+      notifyArchitect,
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
-      // 快进后主工作分支可能换到了别的目录（比如检出位置变了）：刷新一次巡检用的集成目录
-      land: async (commit) => {
-        const r = await landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
-        if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
-        return r
-      },
+      land: landMain,
       onLanded: async (taskId, landing, commit) => {
         await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
       },
+      log: (m) => console.log(m)
+    })
+    // 小改动直改（D-122）：合入复用 reviewer 合并的快进（发布锁、文档锁、集成目录检查都一样）
+    ctx.quick = new QuickChangeService({
+      dir,
+      board,
+      reviews: ctx.reviews,
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      snapshot: (target, branch) => readReviewSnapshot(realGitBytes, ctx.cfg.repoPath, target, branch, ctx.cfg.mergeChecks?.quick?.testFiles),
+      mergeChecks: () => ctx.cfg.mergeChecks,
+      run: quickCheckRunner({ logDir: join(dir, 'logs'), env: (cwd) => setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'architect', worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }) }),
+      land: landMain,
+      busy: () => this.h.resources.service.busyText(),
+      notifyArchitect,
+      onTaskCreated: () => void this.h.checkDispatch(),
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       log: (m) => console.log(m)
     })
     ctx.reviewHousekeeping = async () => {

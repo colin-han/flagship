@@ -1323,6 +1323,16 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
     for (const t of ['`用户回复了 D-n`', '`[关于阶段 P-n]` / `[关于 Roadmap]`', '`[关于文档', '`[调整 Monitor', 'C-n', 'X-n', '停摆', 'task-manager 的冲突上报', '抄送']) expect(raw, t).toContain(t)
   })
 
+  it('小改动直改（D-122）：公共规则写明是任务的例外，模板写适用条件并指向 guide，guide 用项目的主工作分支', async () => {
+    const { readGuide } = await import('../../../src/main/project/guides')
+    expect(raw).toContain('guide(quick-change)')
+    expect(raw).toContain('少于 50 行、不超过 3 个文件')
+    expect(renderPrompt('worker-1', vars)).toContain('**小改动直改**')
+    const g = readGuide('quick-change', 'architect', { ...vars, mainBranch: 'trunk' })
+    for (const s of ['git merge trunk', 'quick_change_start', 'quick_change_submit', '数据迁移', '不算同意合入', 'undoOf']) expect(g, s).toContain(s)
+    expect(g).not.toContain('develop')
+  })
+
   it('补上缺失规则：需求文档位置、schedule、补充决定同步给负责人、memory 定位、走查不发消息、通用经验', () => {
     for (const s of [
       '**需求文档位置**',

@@ -72,7 +72,7 @@ export function reviewBranchStartedAt(branch: string): number | undefined {
  * 删除一个临时分支：检出它的 worktree 先回到 detached（停在 `detachAt`），工作区不干净时不动它（返回 false）。
  * force：未合入的分支也删（`-D`）。
  */
-async function dropReviewBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
+export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
   if (checkedOutIn) {
     if ((await out(deps, checkedOutIn, ['status', '--porcelain', '--untracked-files=no'])) !== '') return false
     if (!(await ok(deps, checkedOutIn, ['switch', '--detach', detachAt]))) return false

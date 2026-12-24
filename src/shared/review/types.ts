@@ -96,8 +96,20 @@ export interface ReviewDrafts {
   items: ReviewDraft[]
 }
 
-export type ReviewAction = 'merge' | 'convert' | 'abandon'
-export const REVIEW_ACTIONS: readonly ReviewAction[] = ['merge', 'convert', 'abandon']
+/** undo 只在合入之后可用，其余只在审查结束之前可用 */
+export type ReviewAction = 'merge' | 'convert' | 'abandon' | 'undo'
+export const REVIEW_ACTIONS: readonly ReviewAction[] = ['merge', 'convert', 'abandon', 'undo']
+
+/** 用户已点「合入」、还没合入：存盘，app 重启后接着处理。用户再提意见就作废。 */
+export interface ReviewApproval {
+  /** 用户点合入时看的那一版（合入最新集成分支后改动没变时，换成新的一版） */
+  version: number
+  at: string
+  /** landing 正在快进；waiting 被挡住，解除后自动重试；updating 等 Architect 合入最新的集成分支 */
+  state: 'landing' | 'waiting' | 'updating'
+  /** 为什么还没合入 */
+  reason?: string
+}
 
 export type ReviewOutcome = { kind: 'merged'; version: number; branch: string; commit: string } | { kind: 'converted'; taskId: string } | { kind: 'abandoned' }
 
@@ -109,6 +121,9 @@ export interface ReviewData {
   versions: ReviewVersion[]
   threads: ReviewThread[]
   outcome?: ReviewOutcome
+  approval?: ReviewApproval
+  /** 用户点过「撤销」；discussion 是反向改动的审查讨论（提交审查后才有） */
+  undo?: { at: string; discussion?: string }
 }
 
 /** 在当前视图里的位置；outdated = 那几行在所看的版本里已经变了。 */
@@ -129,6 +144,8 @@ export interface ReviewView {
   branch: string
   versions: ReviewVersion[]
   outcome?: ReviewOutcome
+  approval?: ReviewApproval
+  undo?: { at: string; discussion?: string }
   /** 正在看的版本与对比方式（prev = 相对上一版） */
   version: number
   mode: ReviewMode

@@ -18,7 +18,7 @@ reviewer 休眠则先唤醒。注入 key 为 `merge-request:TK-n`，同一任务
 `merge_result` 之后，app 向任务**负责人**注入（休眠则先唤醒）：
 
 - 已合并：`TK-n《标题》已合并（提交 <短 sha>）`，附 reviewer 的非阻塞意见（如有）；
-- 被打回：`TK-n《标题》合并被打回（原因 conflict / checks_failed / other；冲突文件；说明；checkOutput 末尾 600 字符）`，完整内容在 `task_get`。
+- 被打回：`TK-n《标题》合并被打回（原因 conflict / checks_failed / other；冲突文件；说明；checkOutput 末尾 600 字符）`，完整内容在 `task_get`。原因是 `checks_failed` 时，末尾附上次完整检查通过之后合入的直改（D-122），提示负责人先看是不是它们引起的；只跑了某个分档的合并不算完整检查。
 
 负责人取任务的 `assignee`（合并后仍保留），缺失时用 `lastAssignee`。architect 自己执行的任务（`selfAssign`，TK-418）负责人就是 architect，结果自然发给 architect。key 带触发事件序号，每次结果各发一条。
 

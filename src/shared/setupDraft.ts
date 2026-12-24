@@ -413,7 +413,7 @@ export function draftSummary(d: SetupDraft): string {
     `Artifact 目录：${s.artifactDir || '（默认：不启用）'}${mark('artifactDir')}`,
     `worktree 根目录：${s.worktreeRoot || '（默认：~/.flagship/worktrees/<标识>）'}`,
     `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}${mark('worktreeSetup')}`,
-    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.stress ? '、有压力段' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}${mark('mergeChecks')}`,
+    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.stress ? '、有压力段' : ''}${s.mergeChecks.quick ? '、有直改检查设置' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}${mark('mergeChecks')}`,
     `附加提示词：${s.extraPrompts ? Object.keys(s.extraPrompts).join('、') : '（无）'}${mark('extraPrompts')}`,
     `自动休眠：${s.autoHibernate ? describeAutoHibernate(s.autoHibernate) : '（默认：开启，空闲 10 分钟）'}${mark('autoHibernate')}`,
     `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}${mark('modelProfile')}`,

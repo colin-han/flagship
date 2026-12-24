@@ -1,3 +1,4 @@
+import { testsToRun } from '../../shared/review/quickChange'
 import type { ReviewCheckRun, ReviewChecks, ReviewDraft, ReviewFileInfo, ReviewThread, ReviewThreadEntry, ReviewVersion } from '../../shared/review/types'
 
 /** 审查讨论写进讨论记录、发给 Architect 的文字（docs/requirements/quick-change.md §3）。纯函数。 */
@@ -41,7 +42,7 @@ export function submittedText(items: readonly SubmittedItem[], overall: string, 
 }
 
 /** 只发给 Architect、不写进讨论记录的操作提示。 */
-export const reviewSubmitHint = (id: string): string => `\n\n（${id} 是审查讨论。改完后用 review_comment_reply 逐条回复，已处理的标 resolved=true；用 discussion_get 可看全部意见和它们现在的位置。）`
+export const reviewSubmitHint = (id: string): string => `\n\n（${id} 是审查讨论。改完提交后用 quick_change_submit 生成新的一版，再用 review_comment_reply 逐条回复，已处理的标 resolved=true；用户在回复里说“可以”不算同意合入，只有点「合入」才算；用 discussion_get 可看全部意见和它们现在的位置。）`
 
 export const repliesText = (items: ReadonlyArray<{ id: string; body: string; resolved: boolean }>): string =>
   [`回复了 ${items.length} 条按行意见：`, ...items.map((r) => `**${r.id}**${r.resolved ? '（已解决）' : ''}\n\n${quote(r.body.trim() || '已解决')}`)].join('\n\n')
@@ -53,8 +54,8 @@ const runsText = (runs: readonly ReviewCheckRun[]): string => (runs.some((r) => 
 /** 检查结果的一句话：没有设置直改检查时写「未设置」，不写成通过。 */
 export function checksText(checks: ReviewChecks, files: readonly ReviewFileInfo[]): string {
   const direct = checks.direct?.length ? `${runsText(checks.direct)}（${checks.direct.map((r) => codeSpan(r.command)).join('、')}）` : '未设置'
-  const testFiles = files.filter((f) => f.group === 'test').length
-  const tests = checks.tests?.length ? `${runsText(checks.tests)}（${testFiles} 个文件）` : testFiles > 0 ? '还没运行' : '没有修改'
+  const testFiles = testsToRun(files).length
+  const tests = checks.tests?.length ? `${runsText(checks.tests)}（${testFiles} 个文件）` : testFiles > 0 ? '还没运行' : '没有要运行的'
   return `直改检查：${direct}；修改的单元测试：${tests}`
 }
 

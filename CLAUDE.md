@@ -38,6 +38,14 @@ volta run yarn test
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
 
+## 小改动直改（D-122）
+
+「任何改代码、改文档的工作都必须对应一个任务」的例外，只有 Architect 能用，规格见 `docs/requirements/quick-change.md`：
+
+- **条件**：功能代码增删合计少于 50 行、不超过 3 个文件（单元测试和锁文件不计，文档和配置都算）。**不适用**：改数据结构或迁移、发布脚本、依赖升级、需要 e2e 验证的界面行为。
+- **做法**：`quick_change_start` 从主工作分支切独立分支 `quick/D-n-…`，改完提交（提交说明写审查讨论编号 `D-n`，代替任务号；pre-commit 照常生效），`quick_change_submit` 请用户审查。app 运行项目设置「合并检查」里的直改检查；改了单元测试就一定运行它们。
+- **合入**：只能由用户在审查讨论里点「合入」，app 把 develop **快进**到用户看过的那个提交，与 reviewer 的合并共用发布锁和文档入库锁。合入后不补跑完整检查；之后有任务因检查失败被打回时，通知里会列出这期间合入的直改。
+
 ## 本地 pre-commit 钩子
 
 `yarn install` 的 postinstall 会把 git 的 `core.hooksPath` 设为 `.githooks`（写在共享的 `.git/config`，所有 worktree 生效；各 worktree 用自己检出的 `.githooks`）。提交时 `scripts/pre-commit.mjs` 只对**暂存的** ts / tsx / mts / cts / mjs 文件跑 eslint，有 ts 类文件（或 tsconfig）变化时再跑 `typecheck`；纯文档 / 提示词 / package.json 提交直接放行；合并提交（reviewer 完成合并时）跳过 eslint / typecheck。**每次提交（含合并提交）都先跑敏感信息扫描**（`scripts/sensitive-scan.mjs --staged`）：暂存的新增内容与新文件路径命中本机敏感词清单就拦下，并列出命中的文件与行号；清单不存在时只警告放行（他人克隆后照常开发）。失败会拦下提交——**修好再提交，不要用 `--no-verify` 绕过**。若钩子没生效（`git config core.hooksPath` 不是 `.githooks`），运行 `node scripts/setup-hooks.mjs`。
