@@ -29,6 +29,7 @@ export function DiscussionLog({
   questionVersion = 1,
   htmlTopic,
   topicSlot,
+  afterTopic,
   topicSource,
   onHtmlRevision
 }: {
@@ -40,6 +41,8 @@ export function DiscussionLog({
   htmlTopic?: boolean
   /** 讨论记录之前插入的内容（流式 html 主题块与历史面板） */
   topicSlot?: React.ReactNode
+  /** 主题与讨论记录之间的内容（审查讨论的改动区）；有它时打开讨论停在顶部，先看改动 */
+  afterTopic?: React.ReactNode
   /** 当前主题版本的来源（D-74，绑定仓库文件的讨论）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
   topicSource?: TopicSource
   /** html 主题下点「查看改动」：打开历史面板并选中第 n 次修改 */
@@ -104,10 +107,12 @@ export function DiscussionLog({
   }, [panelOpen])
 
   // 只在打开某个讨论时滚动一次；之后新回复不抢走用户的阅读位置。
+  const startAtTop = afterTopic !== undefined
   useEffect(() => {
+    if (startAtTop) return
     if (targetRef.current) targetRef.current.scrollIntoView({ block: 'start' })
     else endRef.current?.scrollIntoView({ block: 'end' })
-  }, [id])
+  }, [id, startAtTop])
 
   if (!parsed) return <Markdown>{body}</Markdown>
   const answered = answeredForms(parsed.entries)
@@ -175,6 +180,7 @@ export function DiscussionLog({
         ) : null}
       </section>
       </MenuZone>}
+      {afterTopic}
       {parsed.entries.length === 0 ? <div className="empty-hint">还没有讨论记录</div> : null}
       {parsed.entries.length > 1 ? (
         <div className="dlog-tools">

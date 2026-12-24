@@ -26,7 +26,7 @@ export function settledAtOf(d: Pick<Discussion, 'id' | 'updatedAt'>, times: Read
 }
 
 /** 该讨论此刻是否应归档：未被 Pin，且已关闭（closed，立即）或已定论且定论满 ARCHIVE_AFTER_MS（20 分钟）（Pin 优先于一切；D-1 与其他讨论一视同仁）。时间无法解析时不归档。 */
-export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | 'pinned' | 'quick' | 'repoPath'>, times: ReadonlyMap<string, number>, now: number): boolean {
+export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | 'pinned' | 'quick' | 'repoPath' | 'review'>, times: ReadonlyMap<string, number>, now: number): boolean {
   if (d.pinned) return false
   // 已关闭（作废，TK-469）：不再讨论，立即归入同一组，不等 20 分钟
   if (d.status === 'closed') return true
@@ -37,7 +37,7 @@ export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | '
   return Number.isFinite(at) && now - at >= ARCHIVE_AFTER_MS
 }
 
-/** 归档区按类别筛选（D-98）：filter 缺省 = 文档 + 讨论（确认收起）。 */
+/** 归档区按类别筛选（D-98）：filter 缺省 = 文档 + 讨论 + 审查（确认收起）。 */
 export function filterArchived(archived: readonly Discussion[], filter: ArchiveKindFilter | undefined): Discussion[] {
   const shown = kindsShownBy(filter)
   return archived.filter((d) => shown.includes(discussionKindOf(d)))
@@ -45,7 +45,7 @@ export function filterArchived(archived: readonly Discussion[], filter: ArchiveK
 
 const archiveFilterKey = (slug: string): string => `flagship.rightPanel.archiveKind:${slug}`
 
-/** 读某项目记住的归档筛选；没有 / 无效 / 存储抛错返回 undefined（= 默认「文档 + 讨论」）。 */
+/** 读某项目记住的归档筛选；没有 / 无效 / 存储抛错返回 undefined（= 默认「文档 + 讨论 + 审查」）。 */
 export function loadArchiveFilterFor(storage: Pick<Storage, 'getItem'>, slug: string): ArchiveKindFilter | undefined {
   try {
     const v = storage.getItem(archiveFilterKey(slug))

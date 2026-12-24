@@ -20,6 +20,7 @@ flowchart LR
 | **普通回复** | 来回对话 | 用户与 agent |
 
 **不在本文范围**：
+- 「审查」讨论（D-122）：主题与普通回复照本文，另外多一块改动区（diff、版本、检查结果、按行意见），状态说法也不同，规格见 [quick-change.md](quick-change.md) §3。
 - 讨论入库（讨论绑定仓库文件，主题和代码一起进 git）与 Artifact 迁移：D-74 已定论，规格见 [discussion-repo.md](discussion-repo.md)。
 
 ## 2. 主题

@@ -42,3 +42,4 @@
 @import './styles/35-setup-chat-card.css'; /* 主入口顶部的项目创建对话卡片 */
 @import './styles/36-archive-request.css'; /* 归档前沟通：状态徽标、侧栏提示、清单确认框 */
 @import './styles/37-external-messages.css'; /* 外部程序的消息：确认卡、设置页、时间线条目 */
+@import './styles/38-review.css'; /* 「审查」讨论：diff 与按行意见 */

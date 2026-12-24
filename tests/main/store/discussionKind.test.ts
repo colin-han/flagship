@@ -29,10 +29,11 @@ describe('类别派生（D-98）', () => {
     expect(discussionKindOf({ quick: true })).toBe('quick')
     expect(discussionKindOf({})).toBe('discussion')
     expect(discussionKindOf({ quick: false })).toBe('discussion')
+    expect(discussionKindOf({ review: true })).toBe('review')
   })
-  it('筛选默认 = 文档 + 讨论；全部 / 单类按选择', () => {
+  it('筛选默认 = 文档 + 讨论 + 审查；全部 / 单类按选择', () => {
     expect(kindsShownBy(undefined)).toEqual(DEFAULT_ARCHIVE_SHOWN)
-    expect(kindsShownBy('all')).toEqual(['doc', 'discussion', 'quick'])
+    expect(kindsShownBy('all')).toEqual(['doc', 'discussion', 'review', 'quick'])
     expect(kindsShownBy('quick')).toEqual(['quick'])
   })
   it('createDiscussion 默认 quick 为 false，传 quick 才落盘', async () => {
