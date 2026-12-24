@@ -7,7 +7,7 @@ import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { formatWindow, inWindow } from '../../shared/schedule'
 import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
-import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchPlan } from '../../shared/dispatchRules'
+import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
 import { modelPriceForDispatch } from '../cost/pricing'
 import { customProfiles } from '../session/modelProvider'
 import { REVIEW_CHECK_MS, SCHEDULE_GRACE_MS, SCHEDULER_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -21,7 +21,11 @@ export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'che
 export class TaskCycleService {
   reviewTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
-  private readonly reviewState = new Map<string, { at: number; seq: number }>()
+  /**
+   * 每个项目的走查状态：at = 上次走查（或开始跟踪）时间，用于间隔判断；
+   * lastReviewAt = 上次真正发出走查事件的时间，仅此时才有（app 重启后的第一次走查没有，不带时间）。
+   */
+  private readonly reviewState = new Map<string, { at: number; seq: number; lastReviewAt?: number }>()
   private checkingReviews = false
   private checkingDispatch = false
   /** 派单检查进行中又收到触发：当前轮结束后再跑一轮 */
@@ -161,6 +165,8 @@ export class TaskCycleService {
     try {
       do {
         this.dispatchAgain = false
+        // 互斥资源跨项目排队（TK-544）：先授予并派出排到的任务，再逐项目做普通派单
+        await this.h.resources.mutex.dispatchPass().catch((e: unknown) => console.error('[互斥资源] 授予检查失败：', errMsg(e)))
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
           try {
@@ -250,7 +256,30 @@ export class TaskCycleService {
         this.h.wakeSession(ctx, worker) // 离线 / 休眠的会话交给拉起机制（TK-193）
       }
     }
-    // 2. 规则计划
+    // 2. 规则计划：需要互斥资源的任务已在 dispatchPass 里派过，这里只给出它们的等待原因
+    const input = await this.planInputOf(ctx, now)
+    const plan = planDispatch({ ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
+    const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
+    this.waits.set(slug, plan.waits)
+    if (JSON.stringify(plan.waits) !== prevWaits) {
+      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
+      this.h.overview.changed()
+    }
+    // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
+    for (const a of plan.assignments) {
+      try {
+        await ctx.board.dispatchTask(a.taskId, a.worker, a.text)
+        this.idleSince.delete(key(a.worker))
+        this.h.notifyAssigned(ctx, a.taskId, a.worker)
+      } catch (e) {
+        console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
+      }
+    }
+  }
+
+  /** 一轮派单计划的输入（不含资源门槛）；互斥资源的授予用它模拟「现在能不能派出去」 */
+  async planInputOf(ctx: ProjectContext, now: number): Promise<DispatchInput> {
+    const key = (name: string): string => `${ctx.cfg.slug}:${name}`
     const tasks = await ctx.board.listTasks()
     const phases = await ctx.board.listPhases()
     const runtimes = ctx.sessions.list()
@@ -278,31 +307,7 @@ export class TaskCycleService {
         idleSince: this.idleSince.get(key(name))
       }
     })
-    const plan = planDispatch({
-      now,
-      tasks,
-      phases,
-      workers,
-      maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent,
-      mode: this.h.deps.settings.runMode,
-      resourceGate: (t) => this.h.resources.service.gate(slug, t)
-    })
-    const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
-    this.waits.set(slug, plan.waits)
-    if (JSON.stringify(plan.waits) !== prevWaits) {
-      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
-      this.h.overview.changed()
-    }
-    // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
-    for (const a of plan.assignments) {
-      try {
-        await ctx.board.dispatchTask(a.taskId, a.worker, a.text)
-        this.idleSince.delete(key(a.worker))
-        this.h.notifyAssigned(ctx, a.taskId, a.worker)
-      } catch (e) {
-        console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
-      }
-    }
+    return { now, tasks, phases, workers, maxConcurrent: this.h.deps.settings.dispatch?.maxConcurrent, mode: this.h.deps.settings.runMode }
   }
 
   /**
@@ -343,8 +348,8 @@ export class TaskCycleService {
     const changes = countTaskChanges(events, state.seq)
     const unfinished = countUnfinished(await ctx.board.listTasks(), await ctx.board.listPhases())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
-    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq })
-    this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes))
+    this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq, lastReviewAt: now })
+    this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes, state.lastReviewAt))
     await ctx.events.append({
       actor: APP_EVENT_ACTOR,
       kind: 'task_review',

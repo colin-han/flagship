@@ -97,7 +97,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | # | 事项 | 结论 |
 |---|---|---|
 | 1 | 无分支任务可标"已完成"（`done` 状态） | 做（TK-35，P1） |
-| 2 | 嵌套仓库支持（elm-workspace） | 设计讨论 D-4 |
+| 2 | 嵌套仓库支持（demo-workspace） | 设计讨论 D-4 |
 | 3 | 会话异常巡检告警（watchdog 最小版，只告警） | 做（TK-36，P2） |
 | 4 | 打回原因结构化（B3） | 做（TK-37，P2） |
 | 5 | 设置页（D5） | 做（TK-38，P2） |
@@ -539,7 +539,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-119 scheduler 详情重排版 | D | P2 | TK-111 |
 | TK-120 Monitor 后端 | C | P1 | — |
 | TK-121 Monitor 界面 | D | P1 | TK-120 |
-| TK-122 为 lupin 建 Monitor（已取消：用户自己建，D-10 第 5 题） | — | P2 | TK-120 |
+| TK-122 为 demo 建 Monitor（已取消：用户自己建，D-10 第 5 题） | — | P2 | TK-120 |
 | TK-123 讨论首尾默认展开，中间折叠 | D | P2 | TK-113 |
 | TK-124 Monitor 改脚本须重新批准（D-11） | C | P0 | TK-120 |
 | TK-125 会话休眠与自动唤醒 | A | P0 | — |
@@ -629,7 +629,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-199 设置页重新设计：分区导航 + 搜索，按用途重组设置项，长说明收进提示（用 frontend-design 技能） | P2 | P-1 | TK-198 | released |
 | TK-200 右栏任务列表重新设计：任务条目两行化、状态与执行者合并显示、组内按状态排序、统一分组样式（用 frontend-design 技能） | P2 | — | — | released |
 | TK-201 docs: 新增任务分配设计 dispatch.md（D-32），并标注被废弃的旧规则 | P1 | — | — | released |
-| TK-202 两个项目共用同一仓库时任务分支同名互相覆盖（lupin / lupin-multiple-user 的 TK-15 都是 task/TK-15-item），巡检随之误报“已合并任务不在主工作分支” | P1 | — | — | released |
+| TK-202 两个项目共用同一仓库时任务分支同名互相覆盖（demo / demo-multiple-user 的 TK-15 都是 task/TK-15-item），巡检随之误报“已合并任务不在主工作分支” | P1 | — | — | released |
 | TK-203 任务分配重构（一）后端：app 规则派单引擎、模型档位、任务复杂度/确定性/expedite、预留名额、task_escalate，废弃 taskFilter / 指定执行者 / task-manager 派单（D-32） | P1 | — | TK-201 | released |
 | TK-204 任务分配重构（二）界面：任务复杂度/确定性/expedite 编辑、等待原因显示、worker 档位配置，移除指定执行者与取任务范围界面（D-32） | P1 | — | TK-203、TK-200 | released |
 | TK-205 修复测试偶发失败：sessionManager.test.ts「TK-193 verifyStarted」清理临时目录时报 ENOTEMPTY | P2 | — | — | released |
@@ -821,7 +821,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-371 项目归档后端：清理 worktree + 打包数据目录，支持恢复（D-69） | P0 | released |
 | TK-372 项目归档界面（D-69） | P0 | released |
 | TK-373 项目设置支持修改主分支目录 repoPath（D-70 方案 A） | P1 | cancelled（2026-12-11 用户在 D-1 决定取消） |
-| TK-374 应急：elm-query 的 repoPath 改为 elm-workspace-integration（D-70 方案 B） | P0 | done |
+| TK-374 应急：elm-query 的 repoPath 改为 demo-workspace-integration（D-70 方案 B） | P0 | done |
 | TK-375 同步各 remote 到 develop（scheduler 生成，12-02） | P1 | done |
 | TK-376 会话列表 Provider 标签按实际生效的 Provider 显示 | P1 | released |
 | TK-377 巡检「命令长时间运行」摘要保留关键参数 | P2 | released |

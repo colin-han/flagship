@@ -21,10 +21,10 @@ describe('canMoveInput', () => {
 
 describe('movedInputs / 通知文案', () => {
   it('收集被移走的输入及目标项目名', () => {
-    const m = movedInputs([ev({ seq: 2, kind: 'input_moved', inputSeq: 1, movedTo: 'lupin' })])
-    expect(m.get(1)).toBe('lupin')
+    const m = movedInputs([ev({ seq: 2, kind: 'input_moved', inputSeq: 1, movedTo: 'demo' })])
+    expect(m.get(1)).toBe('demo')
   })
   it('通知文案含编号与目标', () => {
-    expect(inputMovedNotice(5, 'lupin')).toBe('[flagship-event] 用户消息 #5 发错了项目，已移到 lupin，请忽略它，已经开始的相关工作请停下并说明')
+    expect(inputMovedNotice(5, 'demo')).toBe('[flagship-event] 用户消息 #5 发错了项目，已移到 demo，请忽略它，已经开始的相关工作请停下并说明')
   })
 })

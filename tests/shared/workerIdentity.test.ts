@@ -137,8 +137,8 @@ describe('迁移（D-56 第 3 条）', () => {
     expect(r.raw['modelProfile']).toBe('Claude Official')
   })
 
-  it('只有 2 个 worker、没有 Profile（lupin）：W-H-1、W-M-1，改为引用 Claude Official', () => {
-    const raw = { sessions: [...infra(), s('architect', { model: 'opus' }), s('worker-1', { model: 'opus' }), s('worker-2', { kind: 'worker', model: 'opus' }), s('lupin-log', { kind: 'monitor' })] }
+  it('只有 2 个 worker、没有 Profile（demo）：W-H-1、W-M-1，改为引用 Claude Official', () => {
+    const raw = { sessions: [...infra(), s('architect', { model: 'opus' }), s('worker-1', { model: 'opus' }), s('worker-2', { kind: 'worker', model: 'opus' }), s('demo-log', { kind: 'monitor' })] }
     const r = migrateWorkerIdentity(raw, { profileExists })
     expect(rows(r.raw).filter((x) => x.workerId !== undefined).map((x) => [x.role, x.workerId, x.displayName, x.profileSlot])).toEqual([
       ['architect', 0, 'Architect', 'plan'],

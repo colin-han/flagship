@@ -938,6 +938,19 @@ describe('task-manager 例行走查 (TK-33)', () => {
     await waitFor(() => expect(reviewWrites()).toHaveLength(2))
   })
 
+  it('重启后的第一次走查不带上次走查时间；之后的走查带上一次发出走查的时间', async () => {
+    await open()
+    await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    const t1 = Date.now() + 31 * MIN
+    await controller.checkTaskReviews(t1)
+    await waitFor(() => expect(reviewWrites()).toHaveLength(1))
+    expect(reviewWrites()[0]).not.toContain('上次走查时间')
+    await (await board())?.createTask({ title: 'B', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await controller.checkTaskReviews(t1 + 31 * MIN)
+    await waitFor(() => expect(reviewWrites()).toHaveLength(2))
+    expect(reviewWrites()[1]).toContain(`上次走查时间 ${new Date(t1).toISOString()}，之后看板有 1 处变化`)
+  })
+
   it('没有未完成任务：不发', async () => {
     await open()
     const b = await board()

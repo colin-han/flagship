@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { formatDuration, isMutexId, mutexWaitText, type MutexView } from '../../shared/mutexResources'
 import { formatHM, lockStatusText, queueOf, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
 
 /**
@@ -15,6 +16,11 @@ export interface ResourceApi {
   request: (tasks: string[], reason: string) => Promise<ExclusiveRequest[]>
   /** 撤回本项目的申请 */
   cancel: (id: string) => Promise<ExclusiveRequest>
+  /** 调用者的项目 slug */
+  project: string
+  /** 互斥资源（TK-544）：为自己执行中的任务申请 / 释放，返回给 agent 的说明 */
+  acquire: (taskId: string, resource: string) => Promise<string>
+  release: (taskId: string, resource: string) => Promise<string>
 }
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
@@ -53,8 +59,34 @@ export function resourceListText(snap: ResourceSnapshot, now: number): string {
     const running = snap.requests.find((r) => r.resource === def.id && r.status === 'running')
     if (running && state?.windowEnd) out.push(`持锁：${running.project} ${running.task}，至 ${formatHM(Date.parse(state.windowEnd))}`)
   }
+  for (const v of snap.mutexes ?? []) out.push(mutexText(v, now))
   return out.join('\n')
 }
+
+/** 互斥资源：使用者、已用时长、队列、使用说明。不含占用检查命令的原文 */
+function mutexText(v: MutexView, now: number): string {
+  const checked = v.lastCheck && v.lastCheck.status !== 'idle' ? `\n最近一次占用检查：${v.lastCheck.status === 'busy' ? '占用' : '失败'}${v.lastCheck.detail ? `（命令输出，仅供参考：${v.lastCheck.detail}）` : ''}` : ''
+  return [
+    `## ${v.name}（${v.id}，互斥资源：同一时间只能有一个任务使用）`,
+    `当前：${v.holder ? `${v.holder.project} ${v.holder.task} 正在使用，已用 ${formatDuration(now - Date.parse(v.holder.acquiredAt))}` : '没有任务使用'}${checked}`,
+    `### 等待队列（${v.queue.length}）`,
+    v.queue.length === 0 ? '（空）' : v.queue.map((w, i) => `${i + 1}. ${w.project} ${w.task}（${fmtTime(w.enqueuedAt)} 起）`).join('\n'),
+    `### 使用说明\n${v.usage || '（未填写）'}`
+  ].join('\n')
+}
+
+/** 任务声明 / 等待的互斥资源必须存在（建任务、改声明、挂起时校验） */
+export function assertMutexExists(api: ResourceApi | undefined, ids: readonly string[]): void {
+  const wanted = ids.filter(isMutexId)
+  if (wanted.length === 0) return
+  if (!api) throw new Error('本环境不支持资源锁')
+  const known = api.snapshot().mutexes ?? []
+  const missing = wanted.find((id) => !known.some((v) => v.id === id))
+  if (missing) throw new Error(`互斥资源 ${missing} 不存在（现有：${known.map((v) => `${v.id} ${v.name}`).join('、') || '无'}）`)
+}
+
+/** 任务在等的互斥资源说明；没有在等返回 undefined */
+export const mutexWaitOf = (api: ResourceApi | undefined, taskId: string): string | undefined => (api ? mutexWaitText(api.snapshot().mutexes, api.project, taskId) : undefined)
 
 export function registerResourceTools(server: McpServer, ctx: { resources?: ResourceApi }, callerRole: () => string | undefined): void {
   const run = async (fn: (api: ResourceApi) => Promise<string>, architectOnly?: string): Promise<ToolResult> => {
@@ -70,10 +102,29 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
   server.registerTool(
     'resource_list',
     {
-      description: '查看本机资源（目前只有 local:compute「本机计算资源」）：可独占期、当前锁状态（共享 / 让出中 / 独占中）、独占队列与待用户批准的申请。所有角色可用。资源是本机级的，所有项目共用一份',
+      description: '查看本机资源：local:compute「本机计算资源」的可独占期、锁状态（共享 / 让出中 / 独占中）、独占队列与待用户批准的申请；以及用户新建的互斥资源（MX-n，如本地服务栈）的使用者、已用时长、等待队列与使用说明。所有角色可用。资源是本机级的，所有项目共用一份',
       inputSchema: {}
     },
     () => run(async (api) => resourceListText(api.snapshot(), Date.now()))
+  )
+
+  server.registerTool(
+    'resource_acquire',
+    {
+      description:
+        '（任务负责人）申请互斥资源（MX-n 或名称，resource_list 可查），如启动本地服务栈之前。任务须在执行中。拿到就返回使用说明，继续干活；拿不到时 app 已把任务挂起并排队、清空负责人：提交 WIP、用 task_update 的 note 写明做到哪和下一步，然后结束本轮，不要用后台命令排队，空出来后自动恢复并派单。用完先关掉再 resource_release；任务离开执行中会自动释放，恢复后要用需再申请',
+      inputSchema: z.object({ taskId: z.string().regex(/^TK-\d+$/), resource: z.string().min(1) }).strict()
+    },
+    ({ taskId, resource }) => run((api) => api.acquire(taskId, resource))
+  )
+
+  server.registerTool(
+    'resource_release',
+    {
+      description: '（任务负责人）释放互斥资源：先关掉你启动的服务，再调用。释放后 app 把它交给队列里下一个能开工的任务',
+      inputSchema: z.object({ taskId: z.string().regex(/^TK-\d+$/), resource: z.string().min(1) }).strict()
+    },
+    ({ taskId, resource }) => run((api) => api.release(taskId, resource))
   )
 
   server.registerTool(

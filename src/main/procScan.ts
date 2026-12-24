@@ -53,8 +53,11 @@ export const DEFAULT_LONGRUN_EXCLUDE: readonly string[] = [
   'browser-mcp',
   // 防休眠常驻进程（本机看板 TK-27）
   'caffeinate',
+  // git 文件系统监视守护进程（TK-550）：仓库里跑 git 时自动拉起的常驻后台服务，不是用户命令。
+  // 它被 `sh -c exec … ; wait …` 包装时，包装壳的命令行也含这段，整棵子树一起跳过。
+  'fsmonitor--daemon',
   // 语言服务器类常驻进程（TK-195）：按子串匹配。刻意不用裸的 'lsp'（路径 / 参数里常有 lsp 字样，如测试命令 `vitest tests/lsp/…`），
-  // 而是要求 lsp 作为独立单词（前后有空格，如 `lupin.js lsp --class …`）或带 `--class lsp-` 前缀，以及各语言服务器的专有名字。
+  // 而是要求 lsp 作为独立单词（前后有空格，如 `demo.js lsp --class …`）或带 `--class lsp-` 前缀，以及各语言服务器的专有名字。
   ' lsp ',
   '--class lsp-',
   'jdtls',
@@ -107,8 +110,32 @@ export function descendantsOf(procs: readonly ProcInfo[], rootPid: number, exclu
 }
 
 /**
+ * 一段命令里真正要报的命令：去掉段首的 `export …` / `local …` 等变量设置（整段都不报）、
+ * 命令前缀式赋值 `FOO=bar cmd`（只取 cmd），纯赋值段返回 undefined。值不会留在返回结果里。
+ */
+function commandOfSegment(segment: string): string | undefined {
+  const s = segment.trim()
+  if (/^(export|local|declare|typeset|readonly)(\s|$)/.test(s)) return undefined
+  // 前缀赋值：NAME=value（value 可带单 / 双引号）反复剥离
+  const rest = s.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)+/, '').replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)$/, '')
+  return rest.trim() || undefined
+}
+
+/**
+ * 从一段 shell 文本里取第一个真正的命令：按 `&&` / `;` / 换行切段，跳过变量设置、纯赋值段与 `cd …`（TK-550）。
+ * 拿不到返回 undefined。
+ */
+export function realCommand(text: string): string | undefined {
+  for (const seg of text.split(/\s*(?:&&|;|\n)\s*/)) {
+    const cmd = commandOfSegment(seg)
+    if (cmd && !/^cd(\s|$)/.test(cmd)) return cmd
+  }
+  return undefined
+}
+
+/**
  * Claude Code Bash 工具的包装壳：`zsh -c source <shell-snapshot> && … && eval '<真实命令>' < /dev/null && pwd -P >| …`。
- * 取 eval 里的真实命令（跳过开头的 cd …），拿不到返回 undefined。
+ * 取 eval 里的真实命令（跳过赋值与开头的 cd …），拿不到返回 undefined。
  */
 export function unwrapShellCommand(command: string): string | undefined {
   const words = command.trim().split(/\s+/)
@@ -116,8 +143,7 @@ export function unwrapShellCommand(command: string): string | undefined {
   const m = /\beval\s+(?:'((?:[^']|'\\'')*)'|"((?:[^"\\]|\\.)*)")/.exec(command)
   const inner = (m?.[1] ?? m?.[2])?.replace(/'\\''/g, "'").trim()
   if (!inner) return undefined
-  const real = inner.split(/\s*(?:&&|;)\s*/).find((seg) => seg !== '' && !/^cd(\s|$)/.test(seg))
-  return real?.trim() || undefined
+  return realCommand(inner)
 }
 
 /**
@@ -153,6 +179,14 @@ function argsOf(args: string[]): { positionals: string[]; flags: string[] } {
 export function summarizeCommand(command: string, max = 60): string {
   const real = unwrapShellCommand(command)
   if (real) return summarizeCommand(real, max)
+  // 没有可报的命令（整段都是变量赋值）：不回显任何赋值内容，避免把 token 之类的值写进日志 / 通知（TK-550）
+  const cmd = realCommand(command)
+  if (cmd === undefined) return '（仅变量赋值）'
+  return summarizeWords(cmd, max)
+}
+
+/** 单条命令（已去掉包装壳与变量设置）的摘要。 */
+function summarizeWords(command: string, max: number): string {
   const words = command.trim().split(/\s+/)
   const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
   let head = base(words[0] ?? '')

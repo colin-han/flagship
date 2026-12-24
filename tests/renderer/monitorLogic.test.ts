@@ -39,8 +39,8 @@ describe('列表与分组', () => {
     expect(visibleMonitors([view('b'), view('a'), view('c', { archived: true })]).map((w) => w.name)).toEqual(['a', 'b'])
   })
   it('monitorRolesOf 取 kind=Monitor 的会话角色（用于把它们从 worker 组分出去）', () => {
-    const p = { sessions: [{ role: 'architect' }, { role: 'lupin-errors', kind: 'monitor' }, { role: 'worker-1', kind: 'worker' }] } as unknown as ProjectConfig
-    expect([...monitorRolesOf(p)]).toEqual(['lupin-errors'])
+    const p = { sessions: [{ role: 'architect' }, { role: 'demo-errors', kind: 'monitor' }, { role: 'worker-1', kind: 'worker' }] } as unknown as ProjectConfig
+    expect([...monitorRolesOf(p)]).toEqual(['demo-errors'])
     expect(monitorRolesOf(undefined).size).toBe(0)
   })
   it('最近一批时间文案', () => {
@@ -97,13 +97,13 @@ describe('tasksByBatch', () => {
 
 describe('引用与阻塞登记', () => {
   it('monitor 详情引用、新增表单引用、时间线事件跳转', () => {
-    expect(detailKindOf(monitorRef('lupin'))).toBe('monitor')
+    expect(detailKindOf(monitorRef('demo'))).toBe('monitor')
     expect(detailKindOf(NEW_MONITOR_REF)).toBe('monitor')
-    expect(eventRefTarget('lupin', ['p-lupin'], ['lupin'])).toBe('monitor:lupin')
-    expect(eventRefTarget('p-lupin', ['p-lupin'], ['lupin'])).toBe('session:p-lupin')
+    expect(eventRefTarget('demo', ['p-demo'], ['demo'])).toBe('monitor:demo')
+    expect(eventRefTarget('p-demo', ['p-demo'], ['demo'])).toBe('session:p-demo')
   })
   it('编辑中的 Monitor 与新增表单可被重启阻塞提示定位', () => {
-    expect(describeBlocker('monitor-edit:lupin')).toMatchObject({ target: { kind: 'detail', ref: 'monitor:lupin' }, focusKey: 'monitor-edit:lupin' })
+    expect(describeBlocker('monitor-edit:demo')).toMatchObject({ target: { kind: 'detail', ref: 'monitor:demo' }, focusKey: 'monitor-edit:demo' })
     expect(describeBlocker('new-monitor')).toMatchObject({ target: { kind: 'detail', ref: 'new-monitor' }, focusKey: 'new-monitor' })
   })
 })

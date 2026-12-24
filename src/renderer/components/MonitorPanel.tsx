@@ -634,7 +634,7 @@ export function NewMonitorForm(): React.JSX.Element {
       <p className="hint">Monitor 是监视型会话：常驻运行下面的脚本，每行输出攒成一批交给它分析，再按处理要求行动（如发现问题就建任务）。你亲自新建的直接启动，无需批准。</p>
       <label className="wf-field">
         显示名（可用中文和特殊字符，≤40 字；创建后自动分配编号 M-n，之后可改名）
-        <input value={name} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="例如 lupin 错误日志" data-testid="monitor-name-input" />
+        <input value={name} maxLength={DISPLAY_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="例如 demo 错误日志" data-testid="monitor-name-input" />
       </label>
       <label className="wf-field">
         模型

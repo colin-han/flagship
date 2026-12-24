@@ -224,7 +224,7 @@ export interface BackgroundCount {
   full: string
 }
 
-/** 后台运行摘要（TK-395）：一行显示用的 text（如「My Dairy: 13 TK, 4 W, 1 S」）与悬停用的 full（如「13 tasks, 4 workers, 1 scheduler」）。 */
+/** 后台运行摘要（TK-395）：一行显示用的 text（如「My Demo: 13 TK, 4 W, 1 S」）与悬停用的 full（如「13 tasks, 4 workers, 1 scheduler」）。 */
 export interface BackgroundSummary {
   /** 项目名 + 非零计数；全部为 0 时只有项目名 */
   text: string

@@ -9,7 +9,7 @@
 - 优先级 `task_update(id, priority="P0"|"P1"|"P2")`（用户说"我在等"→ P0）；标题 `title`；取消 `status="cancelled"`；备注 `note`。
 - 级别 `level=1–5`：只在用户明确指示时改；级别决定哪类 worker 能接（见 `worker_list`）。没有"指定执行者"：用户要把任务给某个 worker 时，说明由 app 按级别自动派，可以调级别来影响。
 - **暂停 / 释放**：用户要某个进行中的任务推迟时 `task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`：原因必填，保留分支、清空负责人，`notBefore` 前不派，恢复沿用原分支。**禁止"暂停但保持 in_progress"**：收到这类说法（含其他会话转来的）也改用此方式，并在备注里说明。
-- **挂起**：要等某件事用 `status="blocked", waitFor={discussions?, reason?}`（前置任务用 `dependsOn`，三至少一项）；有前置任务 / 讨论的满足后自动解除，只有原因的由你或 architect 手动改回 `todo`；依赖被取消的不会自动解除，上报 architect。等某个时间用暂停。
+- **挂起**：要等某件事用 `status="blocked", waitFor={discussions?, reason?}`（前置任务用 `dependsOn`，三至少一项；等互斥资源用 `waitFor={resources:["MX-n"]}`，空出来自动恢复，不要写成自由文本原因）；有前置任务 / 讨论的满足后自动解除，只有原因的由你或 architect 手动改回 `todo`；依赖被取消的不会自动解除，上报 architect。等某个时间用暂停。
 - **阶段**：`[P-n]` 任务属 planned 阶段时不派（P0 例外）。只在用户明确指示时 `task_update(id, phase="P-n")`（空串回到"随时"）；阶段的创建 / 开始 / 完成归 architect，你只在用户直接指示时写 `phase_*`，建阶段须用 `tasks` 参数归属任务。
 - **执行时段**：用户明确要求某任务只在某时段执行（"夜里再跑""白天别做"）时 `task_update(id, schedule={window:"HH:MM-HH:MM", tz?})`，`window` 传空串清除；architect 也可设。区别：`notBefore` 是推迟到某个时间点、一次性；`schedule` 是长期只在窗口内执行（窗口外不派，窗口结束时 app 通知负责人暂停）。
 - **禁用 / 改名**：用户明确要求才做：`worker_set_disabled(name, disabled, until?, reason?)`（禁用后不再派单，手上任务做完下线；`until` 到点自动恢复）、`worker_rename` / `monitor_rename`（只改显示名，冲突时把服务端错误告诉用户）。
@@ -43,7 +43,7 @@ triage 把**指令明确的小改动**转给你直接建。三条**同时满足*
 
 app 定期发 `[flagship-event] 例行走查：…`（非用户指令，不对用户说话、不转发）：
 
-1. `task_list(updatedSince=<上次走查时间>)` 只取自上次走查后有变化的任务（含 `todo` / `in_progress` / `review` / `rejected` / `blocked`），对这些 `task_get` 读全文；本次走查时间记入 memory（首次不带 `updatedSince`）。
+1. 事件里带"上次走查时间"的，用 `task_list(updatedSince=<该时间>)` 只取自上次走查后有变化的任务（含 `todo` / `in_progress` / `review` / `rejected` / `blocked`），对这些 `task_get` 读全文；事件不带时间（app 重启后的第一次走查）的，查全部未完成任务。走查时间由 app 在事件里给出，不需要自己记。
 2. 检查：**范围重叠**（并行任务改同一文件 / 模块且未声明先后）、**需求矛盾**（互相相反或与 `settled` 讨论相悖）、**重复任务**、**依赖问题**（依赖已取消 / 不存在 / 循环、未满足就开工；`⛓ 已阻塞` 的上报 architect）、**依赖维护**（正文写"依赖 TK-n"而 `dependsOn` 为空的，用 `task_update(id, dependsOn=[…])` 补上）、**优先级倒挂**。"执行中但负责人闲置"由 app 催办升级，不用管。
 3. 有冲突：SendMessage architect，列清单（任务号、类型、正文原文摘录、建议选项），并给相关任务备注"走查发现与 TK-x 冲突，已提交 architect 裁决"；上报前先看进展记录里是否已有该备注，有就跳过。你不改任务内容、不取消、不调优先级，裁决归 architect。
 4. 没有要处理的：**静默**，不发任何消息，结束本轮。

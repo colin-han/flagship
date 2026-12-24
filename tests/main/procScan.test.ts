@@ -56,19 +56,44 @@ describe('summarizeCommand', () => {
     expect(summarizeCommand('pnpm test:changed')).toBe('pnpm test:changed')
     expect(summarizeCommand('node index.js')).toBe('node index.js')
   })
+  it('变量设置与前缀赋值不当作命令（TK-550）：摘要取后面真正的命令，且不含赋值的值', () => {
+    const wrap = (inner: string): string => `/bin/zsh -c source /Users/u/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval '${inner}' < /dev/null && pwd -P >| /tmp/c`
+    expect(summarizeCommand('export TOKEN=tok-secret-123 && cd x && yarn test')).toBe('yarn test')
+    expect(summarizeCommand(wrap('export TOKEN=tok-secret-123 && cd x && yarn test'))).toBe('yarn test')
+    expect(summarizeCommand('FOO=tok-secret-123 yarn test')).toBe('yarn test')
+    expect(summarizeCommand('export PATH=$HOME/.volta/bin:$PATH\nP=136718\nyarn test')).toBe('yarn test')
+    expect(summarizeCommand(wrap('export PATH=$HOME/.volta/bin:$PATH && P=136718 && yarn lint'))).toBe('yarn lint')
+  })
+  it('全部是变量赋值时摘要不含等号右侧的值', () => {
+    for (const c of ['export PIVOT_LOGIN_EMAIL=user@example.com', 'P=136718', 'export TOKEN=tok-secret-123 && P=1']) {
+      const s = summarizeCommand(c)
+      expect(s).toBe('（仅变量赋值）')
+      expect(s).not.toMatch(/user@example|tok-secret|136718/)
+    }
+  })
 })
 
 describe('语言服务器类常驻进程默认排除（TK-195）', () => {
   const run = (command: string): number[] => longRunning([p(1, 0, 'claude'), p(2, 1, command, { elapsedMs: 50 * MIN })], 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.pid)
-  it('lupin lsp 包装进程及其 jdtls 子进程不再返回', () => {
-    expect(run('node lupin.js lsp --class lsp-jdtls -- jdtls')).toEqual([])
+  it('demo lsp 包装进程及其 jdtls 子进程不再返回', () => {
+    expect(run('node demo.js lsp --class lsp-jdtls -- jdtls')).toEqual([])
     expect(run('/usr/bin/java -jar /x/plugins/org.eclipse.equinox.launcher.jar -data /w jdtls')).toEqual([])
     for (const c of ['gopls serve', 'pylsp --check-parent-process', 'rust-analyzer', 'clangd --background-index']) expect(run(c)).toEqual([])
-    const procs = [p(1, 0, 'claude'), p(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', { elapsedMs: 50 * MIN }), p(3, 2, 'java -jar launcher.jar', { elapsedMs: 50 * MIN })]
+    const procs = [p(1, 0, 'claude'), p(2, 1, 'node demo.js lsp --class lsp-jdtls -- jdtls', { elapsedMs: 50 * MIN }), p(3, 2, 'java -jar launcher.jar', { elapsedMs: 50 * MIN })]
     expect(longRunning(procs, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000)).toEqual([])
   })
   it('普通长命令与路径 / 参数里恰好含 lsp 字样的命令仍会报', () => {
     for (const c of ['vitest run', 'until curl -s localhost:80; do sleep 10; done', 'vitest run tests/lsp/foo.test.ts', 'yarn test --grep=lspec', 'node build-lsp-docs.js']) expect(run(c)).toEqual([2])
+  })
+})
+
+describe('git fsmonitor 常驻进程默认排除（TK-550）', () => {
+  it('包装壳 sh -c … fsmonitor--daemon 及其 git 子进程整棵不返回，普通长命令仍报', () => {
+    const wrapper = '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh /usr/bin/git -c core.fsmonitor=x fsmonitor--daemon run'
+    const chain = [p(1, 0, 'claude'), p(2, 1, wrapper, { elapsedMs: 50 * MIN }), p(3, 2, '/usr/bin/git -c core.fsmonitor=x fsmonitor--daemon run', { elapsedMs: 50 * MIN })]
+    expect(longRunning(chain, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000)).toEqual([])
+    const plain = [p(1, 0, 'claude'), p(2, 1, 'yarn test', { elapsedMs: 50 * MIN })]
+    expect(longRunning(plain, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.pid)).toEqual([2])
   })
 })
 
@@ -160,10 +185,10 @@ describe('npx 安装的 MCP 服务器与僵尸进程不报长时间运行（TK-2
     expect(isNpxResident('yarn test')).toBe(false)
   })
 
-  it('TK-195 不回归：lupin lsp / jdtls 仍被排除，普通长命令仍会报', () => {
+  it('TK-195 不回归：demo lsp / jdtls 仍被排除，普通长命令仍会报', () => {
     const ps: ProcInfo[] = [
       proc(1, 0, 'claude'),
-      proc(2, 1, 'node lupin.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
+      proc(2, 1, 'node demo.js lsp --class lsp-jdtls -- jdtls', 50 * MIN),
       proc(3, 1, 'vitest run tests/lsp/x.test.ts', 20 * MIN)
     ]
     expect(longRunning(ps, 1, 10 * MIN, DEFAULT_LONGRUN_EXCLUDE, NOW).map((x) => x.pid)).toEqual([3])

@@ -24,11 +24,11 @@ describe('默认图标', () => {
   })
   it('哈希配色稳定：同一 slug 永远同色且在预设内；三个常用项目各不相同', () => {
     expect(hashString('flagship')).toBe(hashString('flagship'))
-    for (const s of ['flagship', 'lupin', 'elm-query', 'a', '']) {
+    for (const s of ['flagship', 'demo-app', 'elm-query', 'a', '']) {
       expect(ICON_COLORS).toContain(defaultColorOf(s))
       expect(defaultColorOf(s)).toBe(defaultColorOf(s))
     }
-    expect(new Set(['flagship', 'lupin', 'elm-query'].map(defaultColorOf)).size).toBe(3)
+    expect(new Set(['flagship', 'demo-app', 'elm-query'].map(defaultColorOf)).size).toBe(3)
   })
 })
 

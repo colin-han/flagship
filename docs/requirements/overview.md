@@ -8,7 +8,9 @@
 
 Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一个软件项目提供多 agent 协作的开发环境。用户通过一个统一入口与项目交互，背后由多个 Claude Code 会话分工完成需求讨论、任务拆解、编码与合并。
 
-原型参考：`coord-team` 技能在 elm-workspace（feature/elm-query）上跑的协调者 + 多 worker 流程，以及它的本地看板（讨论话题、任务列表、决定）。Flagship 把这套流程产品化：从"一个协调者会话 + tmux + 网页看板"变成"一个桌面 app 管理的、角色清晰的会话集合"。
+原型参考：`coord-team` 技能跑的协调者 + 多 worker 流程，以及它的本地看板（讨论话题、任务列表、决定）。Flagship 把这套流程产品化：从"一个协调者会话 + tmux + 网页看板"变成"一个桌面 app 管理的、角色清晰的会话集合"。
+
+**Flagship 是项目无关的工具**：功能、界面文案、内置提示词、默认值和示例都不绑定某个具体项目或它的专用工具；项目专属的内容由用户在项目设置、附加提示词或资源配置里填写。
 
 ## 2. 平台
 
@@ -20,11 +22,11 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - app 可管理多个项目。
 - 每个项目具备：
-  - **主工作 git 仓库**（例：`~/projects/elm-workspace/elm-workspace`）；
-  - **主工作分支**（例：`feature/elm-query`；不一定是仓库的 main 分支）；
+  - **主工作 git 仓库**（例：`~/projects/demo-workspace/demo-workspace`）；
+  - **主工作分支**（例：`feature/demo`；不一定是仓库的 main 分支）；
   - **项目目标**（markdown）。
 - 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
-- 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 elm-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
+- 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 demo-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
 - 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 页显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
 - 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。

@@ -56,7 +56,7 @@ interface TaskResourceClaim {
   resource: string           // 'local:compute'
   mode: 'shared' | 'exclusive'
 }
-// 不写 = [{ resource: 'local:compute', mode: 'shared' }]
+// 不写 = [{ resource: 'local:compute', mode: 'shared' }]；只声明互斥资源（MX-n）时，仍默认需要它
 
 // 独占申请与队列：<数据目录>/resource-locks.json（带文件锁，持久化，app 重启后恢复）
 interface ExclusiveRequest {
@@ -153,13 +153,15 @@ stateDiagram-v2
 ## 8. MCP 工具
 | 工具 | 谁用 | 作用 |
 |---|---|---|
-| `resource_list()` | 所有角色 | 资源、当前锁状态、队列 |
+| `resource_list()` | 所有角色 | 资源、当前锁状态、队列；互斥资源的使用者与队列 |
+| `resource_acquire(taskId, resource)` / `resource_release(taskId, resource)` | 任务负责人 | 申请 / 释放互斥资源（`mutex-resources.md`） |
 | `resource_request(tasks, reason)` | architect | 为本项目任务提交独占申请（触发确认卡） |
 | `resource_cancel(requestId)` | architect | 撤回本项目的申请 |
 | `task_update(resources=…)` | architect / task-manager | 修改任务的资源声明；改成独占同样触发申请 |
 
 ## 9. 不在本期范围
-- 多 host、跨机同步，以及自定义资源类型（数据模型已预留）。
+- 多 host、跨机同步（数据模型已预留）。
+- 自定义资源类型已由「互斥资源」支持（`mutex-resources.md`，D-119）：用户在设置页新建，不走本文的可独占期、批准与让出。
 - 资源配额，比如限制「最多 N 个并发共享持有者」。
 - 自动估算任务时长、判断能否在到期前完成。
 

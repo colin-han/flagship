@@ -39,7 +39,14 @@ export function shouldReview(i: ReviewInput): boolean {
   return i.changes > 0 && i.unfinished > 0
 }
 
-export const reviewMessage = (changes: number): string => `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 ${changes} 处变化）。`
+/**
+ * 走查事件文本。since = 上次走查时间（毫秒）：带上时 task-manager 可直接 task_list(updatedSince) 只看变化；
+ * 缺省（app 重启后的第一次走查，无法确定上次时间）时不带，task-manager 查全部未完成任务。
+ */
+export function reviewMessage(changes: number, since?: number): string {
+  if (since === undefined) return `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 ${changes} 处变化）。`
+  return `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查时间 ${new Date(since).toISOString()}，之后看板有 ${changes} 处变化）。`
+}
 
 export interface SessionInjectorOptions {
   write: (sessionName: string, text: string) => void

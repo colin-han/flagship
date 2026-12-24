@@ -37,17 +37,17 @@ test('新建 Monitor：显示名允许中文与特殊字符，分配 M-1；与 w
   await form.locator('textarea').nth(1).fill('出现 ERROR 就建任务')
   await form.getByRole('button', { name: /创建|新增|保存/ }).first().click()
   await expect(form).toContainText('已被项目内其他')
-  await form.locator('[data-testid="monitor-name-input"]').fill('日志监视 (lupin)！')
+  await form.locator('[data-testid="monitor-name-input"]').fill('日志监视 (demo)！')
   await form.getByRole('button', { name: /创建|新增|保存/ }).first().click()
   const row = page.locator('.monitor-row').first()
-  await expect(row.locator('[data-testid="monitor-row-name"]')).toContainText('日志监视 (lupin)！')
+  await expect(row.locator('[data-testid="monitor-row-name"]')).toContainText('日志监视 (demo)！')
   await expect(row.locator('.worker-ref')).toHaveText(/^M-1$/)
   await page.screenshot({ path: screenshotPath('83-monitor-m-n') })
 })
 
 test('改显示名：重名被拦住，改名后左栏与标题同步更新', async () => {
   const page = app.window
-  await expect(page.locator('[data-testid="monitor-title"]')).toContainText('M-1（日志监视 (lupin)！）')
+  await expect(page.locator('[data-testid="monitor-title"]')).toContainText('M-1（日志监视 (demo)！）')
   const input = page.locator('[data-testid="monitor-name-editor"] [data-testid="display-name-input"]')
   await input.fill('ARCHITECT')
   await expect(page.locator('[data-testid="monitor-name-editor"]')).toContainText('已被项目内其他')

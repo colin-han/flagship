@@ -10,6 +10,7 @@ import {
   formatHM,
   HISTORY_MAX,
   LOCAL_COMPUTE,
+  LOCAL_HOST,
   nextWake,
   queueOf,
   sharedState,
@@ -26,6 +27,18 @@ import {
   type ResourceLockState,
   type TaskResourceClaim
 } from '../../shared/resources'
+import {
+  emptyMutexLocks,
+  mutexHolderOf,
+  mutexQueueOf,
+  normalizeMutexLocks,
+  validateMutexDef,
+  DEFAULT_MUTEX_REMIND_MIN,
+  type MutexDefInput,
+  type MutexLocks,
+  type MutexResourceDef,
+  type MutexView
+} from '../../shared/mutexResources'
 
 /** 本机级资源定义与锁状态的文件名（放在数据目录根下，本机所有项目共用） */
 export const RESOURCES_FILE = 'resources.json'
@@ -68,6 +81,8 @@ export interface ResourceServiceDeps {
  */
 export class ResourceService {
   private defs: ResourceDef[] = defaultResources()
+  /** 用户新建的互斥资源（TK-544）；与内置资源存在同一个 resources.json */
+  private mutexDefList: MutexResourceDef[] = []
   private locks: ResourceLocksFile = emptyLocks()
   private timer: unknown
   private chain: Promise<unknown> = Promise.resolve()
@@ -106,7 +121,7 @@ export class ResourceService {
   }
 
   snapshot(): ResourceSnapshot {
-    return structuredClone({ resources: this.defs, states: this.defs.map((d) => this.stateOf(d.id)), requests: this.locks.requests, history: this.locks.history, holders: this.holders })
+    return structuredClone({ resources: this.defs, states: this.defs.map((d) => this.stateOf(d.id)), requests: this.locks.requests, history: this.locks.history, holders: this.holders, mutexes: this.mutexViews() })
   }
 
   def(resource = LOCAL_COMPUTE): ResourceDef | undefined {
@@ -141,6 +156,7 @@ export class ResourceService {
    */
   gate(project: string, task: { id: string; resources?: TaskResourceClaim[] }): string | undefined {
     for (const c of effectiveClaims(task.resources)) {
+      if (!this.def(c.resource)) continue // 互斥资源由 MutexOps 判断
       const s = this.stateOf(c.resource)
       if (c.mode === 'shared') {
         if (s.phase !== 'shared') return this.busyText(c.resource)
@@ -254,7 +270,7 @@ export class ResourceService {
       const next: ResourceDef = { ...defs[i], ...patch }
       validateResourceDef(next)
       defs[i] = next
-      await writeFileAtomic(this.defsPath, `${JSON.stringify(defs, null, 2)}\n`)
+      await this.writeDefs(defs, this.mutexDefList)
       this.defs = defs
       return structuredClone(next)
     })
@@ -382,7 +398,134 @@ export class ResourceService {
 
   private history(f: ResourceLocksFile, now: number, resource: string, text: string, request?: string): void {
     f.history.push({ at: new Date(now).toISOString(), resource, text, ...(request ? { request } : {}) })
-    if (f.history.length > HISTORY_MAX) f.history.splice(0, f.history.length - HISTORY_MAX)
+    // 按资源分别限长：互斥资源申请频繁，不能把独占锁的记录挤掉
+    let extra = f.history.filter((x) => x.resource === resource).length - HISTORY_MAX
+    if (extra > 0) f.history = f.history.filter((x) => x.resource !== resource || extra-- <= 0)
+  }
+
+  // ---------- 互斥资源（TK-544）：定义与持久化；授予 / 释放的规则在 MutexOps ----------
+
+  mutexDefs(): readonly MutexResourceDef[] {
+    return this.mutexDefList
+  }
+
+  mutexDef(id: string): MutexResourceDef | undefined {
+    return this.mutexDefList.find((d) => d.id === id)
+  }
+
+  /** 当前占用与队列（只读；修改用 mutateMutex） */
+  mutexLocks(): MutexLocks {
+    return this.locks.mutex ?? emptyMutexLocks()
+  }
+
+  mutexViews(): MutexView[] {
+    const m = this.mutexLocks()
+    return this.mutexDefList.map((d) => {
+      const holder = mutexHolderOf(m, d.id)
+      const lastCheck = m.states.find((s) => s.resource === d.id)?.lastCheck
+      return { ...d, queue: mutexQueueOf(m, d.id), ...(holder ? { holder } : {}), ...(lastCheck ? { lastCheck } : {}) }
+    })
+  }
+
+  /**
+   * 读-改-写互斥资源的占用与队列，有变化才写回并广播。
+   * 只用文件锁、不进串行队列：派单检查会在独占锁副作用（tick 的 apply，已占着串行队列）里执行，进队列会互等。
+   */
+  async mutateMutex<T>(fn: (m: MutexLocks, now: number, history: (resource: string, text: string) => void) => T | Promise<T>): Promise<T> {
+    let changed = false
+    const out = await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
+      const f = await this.readLocks()
+      const before = JSON.stringify(f)
+      const now = this.deps.now()
+      const m = (f.mutex ??= emptyMutexLocks())
+      const r = await fn(m, now, (resource, text) => this.history(f, now, resource, text))
+      if (JSON.stringify(f) !== before) {
+        await this.writeLocks(f)
+        this.locks = f
+        changed = true
+      }
+      return r
+    })
+    if (changed) this.deps.onChange(this.snapshot())
+    return out
+  }
+
+  async createMutex(input: MutexDefInput): Promise<MutexResourceDef> {
+    return this.editMutexDefs((defs, m) => {
+      const command = input.checkCommand?.trim()
+      const def: MutexResourceDef = { id: `MX-${m.nextId}`, host: LOCAL_HOST, kind: 'mutex', name: input.name.trim(), usage: input.usage?.trim() ?? '', remindAfterMin: input.remindAfterMin ?? DEFAULT_MUTEX_REMIND_MIN, ...(command ? { checkCommand: command } : {}) }
+      validateMutexDef(def, defs)
+      m.nextId += 1
+      return { defs: [...defs, def], result: def }
+    })
+  }
+
+  async updateMutex(id: string, patch: Partial<MutexDefInput>): Promise<MutexResourceDef> {
+    return this.editMutexDefs((defs, m) => {
+      const cur = defs.find((d) => d.id === id)
+      if (!cur) throw new Error(`没有互斥资源 ${id}`)
+      const next: MutexResourceDef = { ...cur, name: (patch.name ?? cur.name).trim(), usage: (patch.usage ?? cur.usage).trim(), remindAfterMin: patch.remindAfterMin ?? cur.remindAfterMin }
+      const command = (patch.checkCommand ?? cur.checkCommand)?.trim()
+      if (command) next.checkCommand = command
+      else delete next.checkCommand
+      validateMutexDef(next, defs)
+      if (next.checkCommand !== cur.checkCommand) {
+        // 换了命令：旧命令的检查结果与失败计数作废
+        const s = m.states.find((x) => x.resource === id)
+        if (s) {
+          delete s.lastCheck
+          delete s.failCount
+          delete s.failNotified
+        }
+      }
+      return { defs: defs.map((d) => (d.id === id ? next : d)), result: next }
+    })
+  }
+
+  /** 删除：被占用或有任务在等时拒绝 */
+  async removeMutex(id: string): Promise<void> {
+    await this.editMutexDefs((defs, m) => {
+      const cur = defs.find((d) => d.id === id)
+      if (!cur) throw new Error(`没有互斥资源 ${id}`)
+      const holder = mutexHolderOf(m, id)
+      if (holder) throw new Error(`「${cur.name}」正被 ${holder.project} ${holder.task} 使用，不能删除`)
+      const waiting = mutexQueueOf(m, id)
+      if (waiting.length > 0) throw new Error(`还有 ${waiting.length} 个任务在等「${cur.name}」，不能删除`)
+      m.states = m.states.filter((s) => s.resource !== id)
+      return { defs: defs.filter((d) => d.id !== id), result: undefined }
+    })
+  }
+
+  /** 改定义与改占用在同一把文件锁里：删除检查与申请不会交错 */
+  private async editMutexDefs<T>(fn: (defs: MutexResourceDef[], m: MutexLocks) => { defs: MutexResourceDef[]; result: T }): Promise<T> {
+    const out = await this.serial(() =>
+      this.mutateMutex(async (m) => {
+        const r = fn(structuredClone(this.mutexDefList), m)
+        await this.writeDefs(this.defs, r.defs)
+        this.mutexDefList = r.defs
+        return structuredClone(r.result)
+      })
+    )
+    this.deps.onChange(this.snapshot())
+    return out
+  }
+
+  private async writeDefs(defs: readonly ResourceDef[], mutexes: readonly MutexResourceDef[]): Promise<void> {
+    await writeFileAtomic(this.defsPath, `${JSON.stringify([...defs, ...mutexes], null, 2)}\n`)
+  }
+
+  private parseMutexDefs(parsed: unknown): MutexResourceDef[] {
+    const out: MutexResourceDef[] = []
+    for (const x of Array.isArray(parsed) ? (parsed as MutexResourceDef[]) : []) {
+      if (x?.kind !== 'mutex') continue
+      try {
+        validateMutexDef(x, out)
+        out.push(x)
+      } catch (e) {
+        this.log(`${RESOURCES_FILE} 中 ${x.id} 的定义无效，忽略：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    return out
   }
 
   private async readDefs(): Promise<ResourceDef[]> {
@@ -390,6 +533,7 @@ export class ResourceService {
     if (raw !== null) {
       try {
         const parsed = JSON.parse(raw) as ResourceDef[]
+        this.mutexDefList = this.parseMutexDefs(parsed)
         const defs = defaultResources().map((d) => {
           const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
           if (!saved) return d
@@ -417,7 +561,7 @@ export class ResourceService {
     if (raw === null) return emptyLocks()
     try {
       const f = JSON.parse(raw) as Partial<ResourceLocksFile>
-      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [] }
+      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [], ...(f.mutex ? { mutex: normalizeMutexLocks(f.mutex) } : {}) }
     } catch {
       this.log(`${LOCKS_FILE} 不是合法 JSON，按空状态处理`)
       return emptyLocks()
