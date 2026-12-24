@@ -104,6 +104,14 @@ export function composerKeyAction(e: ComposerKey, pickerOpen: boolean, value: st
 }
 
 /** 输入框随内容增高，最多 maxLines 行：返回应设置的像素高度与是否需要滚动。 */
+/**
+ * 补全 / 插入后，下一帧是否还应把光标放回 pos（TK-553）。
+ * 只有内容仍是补全后的结果、且选区仍是光标（没有被全选或拖选）时才放回：否则用户已经在这一帧里改了内容或选区，
+ * 例如 Playwright / 用户的「全选 → 删除」夹在两步之间，把全选收成光标会让删除什么也删不掉。
+ */
+export const shouldRestoreCaret = (state: { value: string; selectionStart: number; selectionEnd: number }, expectedText: string): boolean =>
+  state.value === expectedText && state.selectionStart === state.selectionEnd
+
 export function autoGrowHeight(scrollHeight: number, lineHeightPx: number, maxLines = 12): { height: number; scroll: boolean } {
   const max = lineHeightPx * maxLines
   return scrollHeight > max ? { height: max, scroll: true } : { height: scrollHeight, scroll: false }

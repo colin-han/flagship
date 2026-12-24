@@ -106,3 +106,46 @@ test('没有匹配项时不拦截：@ 列表与普通文本不受影响', async 
   await expect(page.locator('.mention-picker:not(.skill-picker)')).toBeVisible()
   await ta.fill('')
 })
+
+// 补全后的光标回调可能落在「全选 → 删除」之间（TK-553）：回调不能把用户的全选收成光标，否则删除什么也删不掉。
+// 这里手动接管 requestAnimationFrame，让回调在全选与删除之间确定性地执行。
+const holdFrames = (page: import('@playwright/test').Page): Promise<void> =>
+  page.evaluate(() => {
+    const w = window as unknown as { __frames?: FrameRequestCallback[]; __rafOrig?: typeof window.requestAnimationFrame }
+    w.__rafOrig = window.requestAnimationFrame.bind(window)
+    w.__frames = []
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      w.__frames?.push(cb)
+      return 0
+    }
+  })
+const runFrames = (page: import('@playwright/test').Page): Promise<void> =>
+  page.evaluate(() => {
+    const w = window as unknown as { __frames?: FrameRequestCallback[]; __rafOrig?: typeof window.requestAnimationFrame }
+    const q = (w.__frames ?? []).splice(0)
+    for (const cb of q) cb(performance.now())
+  })
+const restoreFrames = (page: import('@playwright/test').Page): Promise<void> =>
+  page.evaluate(() => {
+    const w = window as unknown as { __frames?: FrameRequestCallback[]; __rafOrig?: typeof window.requestAnimationFrame }
+    if (w.__rafOrig) window.requestAnimationFrame = w.__rafOrig
+    const q = (w.__frames ?? []).splice(0)
+    for (const cb of q) cb(performance.now())
+  })
+
+test('补全后光标回调落在全选与删除之间：内容仍应被删空（TK-553）', async () => {
+  const page = app.window
+  const ta = page.locator('.composer textarea')
+  await ta.fill('')
+  await ta.pressSequentially('/dep')
+  await expect(page.locator('[data-testid="skill-picker"]')).toBeVisible()
+  await holdFrames(page)
+  await ta.press('Tab')
+  await expect(ta).toHaveValue('/deploy ')
+  await ta.press('ControlOrMeta+a')
+  await runFrames(page)
+  await ta.press('Delete')
+  await restoreFrames(page)
+  await expect(ta).toHaveValue('')
+})
+
