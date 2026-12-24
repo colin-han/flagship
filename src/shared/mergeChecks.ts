@@ -1,3 +1,6 @@
+import { filesPlaceholderQuoted } from './review/quickChange'
+import { globToRegExp } from './review/reviewDiff'
+
 /**
  * 合并前检查（D-81 q1 / TK-421）：项目设置里声明的检查命令与分档，渲染进 reviewer / worker 的提示词。
  * 没设置时提示词回退到「读仓库 CLAUDE.md 的『合并前必须通过的检查』」。
@@ -24,8 +27,18 @@ export interface MergeStressChecks {
   commands: string[]
 }
 
+/** 小改动直改的检查（D-122，docs/requirements/quick-change.md §5）：由 app 执行，不进提示词。命令里的 `{files}` 换成相关文件。 */
+export interface QuickChecks {
+  /** 直改检查：按顺序执行，任一失败就不能合入；不设 = 不检查 */
+  commands?: string[]
+  /** 运行单元测试的命令：改了或新增了单元测试时一定运行；不设 = 由 Architect 每次给出 */
+  testCommand?: string
+  /** 哪些文件是单元测试（glob）；不设 = 常见写法 */
+  testFiles?: string[]
+}
+
 export interface MergeChecks {
-  /** 默认档：按顺序执行，任一失败即打回；至少一条 */
+  /** 默认档：按顺序执行，任一失败即打回；至少一条（只设了直改检查时可以为空 = 没有声明合并前检查） */
   commands: string[]
   /** 分档：按顺序匹配，第一个命中的档生效；都不命中用默认档 */
   tiers?: MergeCheckTier[]
@@ -33,6 +46,7 @@ export interface MergeChecks {
   stress?: MergeStressChecks
   /** 补充说明（markdown，如 e2e 的触发条件） */
   notes?: string
+  quick?: QuickChecks
 }
 
 export const MERGE_CHECK_LIMITS = {
@@ -75,9 +89,12 @@ function lines(v: unknown, where: string, max: number, maxLength: number, allowE
 export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并检查必须是对象')
-  checkKeys(raw, ['commands', 'tiers', 'stress', 'notes'], '合并检查')
+  checkKeys(raw, ['commands', 'tiers', 'stress', 'notes', 'quick'], '合并检查')
   const L = MERGE_CHECK_LIMITS
-  const commands = lines(raw['commands'], '合并检查的默认命令', L.commands, L.commandLength, false)
+  const quick = normalizeQuick(raw['quick'])
+  // 只设了直改检查：默认命令可以为空（合并前检查仍按「没设置」处理）
+  const quickOnly = quick !== undefined && ['tiers', 'stress', 'notes'].every((k) => raw[k] === undefined || raw[k] === null)
+  const commands = lines(raw['commands'] ?? (quickOnly ? [] : undefined), '合并检查的默认命令', L.commands, L.commandLength, quickOnly)
   const out: MergeChecks = { commands }
   const tiersRaw = raw['tiers']
   if (tiersRaw !== undefined) {
@@ -114,8 +131,31 @@ export function normalizeMergeChecks(raw: unknown): MergeChecks | undefined {
     if (notes.length > L.notes) throw new Error(`合并检查的补充说明超过 ${L.notes} 字符`)
     if (notes.trim() !== '') out.notes = notes.trimEnd()
   }
+  if (quick) out.quick = quick
   return out
 }
+
+/** 直改检查：全部为空返回 undefined。 */
+function normalizeQuick(raw: unknown): QuickChecks | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isObject(raw)) throw new Error('直改检查必须是对象')
+  checkKeys(raw, ['commands', 'testCommand', 'testFiles'], '直改检查')
+  const L = MERGE_CHECK_LIMITS
+  const commands = lines(raw['commands'] ?? [], '直改检查', L.commands, L.commandLength, true)
+  const test = raw['testCommand'] ?? ''
+  if (typeof test !== 'string') throw new Error('单元测试命令必须是字符串')
+  const testCommand = test.trim() === '' ? undefined : lines([test], '单元测试命令', 1, L.commandLength, false)[0]
+  const testFiles = lines(raw['testFiles'] ?? [], '单元测试文件规则', L.globs, L.globLength, true)
+  for (const c of [...commands, ...(testCommand !== undefined ? [testCommand] : [])]) {
+    if (filesPlaceholderQuoted(c)) throw new Error(`{files} 不能写在引号里（文件名已经转义过）：${c}`)
+  }
+  if (commands.length === 0 && testCommand === undefined && testFiles.length === 0) return undefined
+  return { ...(commands.length > 0 ? { commands } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(testFiles.length > 0 ? { testFiles } : {}) }
+}
+
+/** 改动的文件命中哪一档；undefined = 默认档。 */
+export const tierOf = (mc: MergeChecks | undefined, files: readonly string[]): MergeCheckTier | undefined =>
+  files.length === 0 ? undefined : mc?.tiers?.find((t) => files.every((f) => t.when.some((g) => globToRegExp(g).test(f))))
 
 /** 代码块：围栏比内容里最长的连续反引号多一个（至少 3 个），命令里有反引号也不会提前闭合。 */
 function codeBlock(cmds: readonly string[]): string {
@@ -171,7 +211,7 @@ const NOT_DECLARED_WORKER =
  */
 export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker'): string {
   const head = '\n## 合并前检查（项目设置）\n\n'
-  if (!mc) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
+  if (!mc || mc.commands.length === 0) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
   const lead =
     audience === 'reviewer'
       ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'

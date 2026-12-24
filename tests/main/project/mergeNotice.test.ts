@@ -196,6 +196,17 @@ describe('notifyMergeEvent：合并请求 / 结果由 app 通知（TK-422）', (
     expect(sent).toEqual([{ to: 'p-reviewer', key: 'merge-request:TK-7', text: mergeRequestMessage(task({ branch: 'b' }), 'W-9（p-w2）') }])
     expect(await run(task(), 'merge_requested', 1, null)).toEqual([])
   })
+  it('因检查失败被打回时附上直改线索（D-122），其他结果不附', async () => {
+    const text = async (t: Task): Promise<string> => {
+      const sent: string[] = []
+      await notifyMergeEvent({ getTask: async () => t, label: (n) => n, reviewerName: () => 'p-reviewer', deliver: (_to, _k, x) => void sent.push(x), quickNotice: async () => '先看直改 D-9' }, 'merge_result', t.id, 1)
+      return sent[0] ?? ''
+    }
+    expect(await text(task({ status: 'rejected', assignee: 'p-w2', lastRejection: { reason: 'checks_failed', at: '' } }))).toContain('先看直改 D-9')
+    expect(await text(task({ status: 'rejected', assignee: 'p-w2', lastRejection: { reason: 'conflict', at: '' } }))).not.toContain('直改')
+    expect(await text(task({ status: 'merged', assignee: 'p-w2' }))).not.toContain('直改')
+  })
+
   it('合并结果 → 任务负责人；每次结果各一条（key 带事件序号）；负责人缺失时用 lastAssignee', async () => {
     const merged = await run(task({ status: 'merged', assignee: 'p-w2' }), 'merge_result', 5)
     expect(merged).toHaveLength(1)

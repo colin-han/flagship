@@ -586,6 +586,8 @@ export class ProjectLifecycleService {
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
+    // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
+    void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
     // 刷新集成目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
     // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
@@ -657,8 +659,14 @@ export class ProjectLifecycleService {
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
   private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
     try {
+      if (kind === 'merge_result') {
+        const t = await ctx.board.getTask(taskId)
+        // 失败只影响打回时的线索，不影响通知本身
+        if (t.status === 'merged' && t.mergeCommit) await ctx.quick.onTaskMerged(t.mergeCommit).catch((e: unknown) => console.error('[直改] 更新未检查清单失败：', errMsg(e)))
+      }
       await notifyMergeEvent(
         {
+          quickNotice: () => ctx.quick.uncheckedNotice().catch(() => undefined),
           getTask: (id) => ctx.board.getTask(id),
           label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
           reviewerName: () => ctx.sessionNames.reviewer,
@@ -694,6 +702,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.mergeDefer.stop()
+    ctx.quick.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
   }
 

@@ -682,6 +682,7 @@ export class AppController {
       project: ctx.cfg,
       repoDocs: ctx.repoDocs,
       reviews: ctx.reviews,
+      quick: ctx.quick,
       agentControl: ctx.agentControl,
       agentWrite: this.agentWriteDeps(ctx),
       // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成

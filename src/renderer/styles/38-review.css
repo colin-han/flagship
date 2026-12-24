@@ -76,3 +76,4 @@
 .review-old-code summary { cursor: pointer; font-size: 12px; color: var(--text-dim); }
 .review-old-code pre { margin: 4px 0; padding: 4px 8px; overflow-x: auto; background: var(--bg); border-radius: 4px; font: 12px/1.5 var(--mono); }
 .review-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.review-approval { padding: 6px 10px; border: 1px solid var(--border); border-left: 3px solid var(--orange); border-radius: 5px; background: var(--bg-panel); overflow-wrap: anywhere; }

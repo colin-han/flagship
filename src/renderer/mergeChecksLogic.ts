@@ -16,9 +16,14 @@ export interface MergeChecksForm {
   /** 压力段（TK-438）命令，每行一条；空 = 没有压力段 */
   stressCommands: string
   notes: string
+  /** 直改检查命令，每行一条（D-122） */
+  quickCommands: string
+  quickTestCommand: string
+  /** 单元测试文件规则（glob），每行一条；空 = 常见写法 */
+  quickTestFiles: string
 }
 
-export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], stressCommands: '', notes: '' }
+export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], stressCommands: '', notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
 
 export const EMPTY_TIER_FORM: MergeCheckTierForm = { name: '', when: '', commands: '' }
 
@@ -28,7 +33,10 @@ export function mergeChecksFormOf(mc: MergeChecks | undefined): MergeChecksForm 
     commands: mc.commands.join('\n'),
     tiers: (mc.tiers ?? []).map((t) => ({ name: t.name, when: t.when.join('\n'), commands: t.commands.join('\n') })),
     stressCommands: mc.stress?.commands.join('\n') ?? '',
-    notes: mc.notes ?? ''
+    notes: mc.notes ?? '',
+    quickCommands: mc.quick?.commands?.join('\n') ?? '',
+    quickTestCommand: mc.quick?.testCommand ?? '',
+    quickTestFiles: mc.quick?.testFiles?.join('\n') ?? ''
   }
 }
 
@@ -52,11 +60,14 @@ export function mergeChecksOfForm(f: MergeChecksForm): MergeChecksParse {
     .filter((t) => t.name !== '' || t.when.length > 0 || t.commands.length > 0)
   const notes = f.notes.trim() === '' ? undefined : f.notes
   const stressCommands = splitLines(f.stressCommands)
-  if (commands.length === 0 && tiers.length === 0 && stressCommands.length === 0 && notes === undefined) return { ok: true, value: undefined }
-  if (commands.length === 0) return { ok: false, error: '合并检查：默认命令至少要有一条（不需要检查请把整节清空）' }
+  const quickRaw = { commands: splitLines(f.quickCommands), testCommand: f.quickTestCommand.trim(), testFiles: splitLines(f.quickTestFiles) }
+  const quick = quickRaw.commands.length > 0 || quickRaw.testCommand !== '' || quickRaw.testFiles.length > 0 ? quickRaw : undefined
+  const noMerge = commands.length === 0 && tiers.length === 0 && stressCommands.length === 0 && notes === undefined
+  if (noMerge && !quick) return { ok: true, value: undefined }
+  if (commands.length === 0 && !noMerge) return { ok: false, error: '合并检查：默认命令至少要有一条（不需要检查请把默认命令、分档、压力段和补充说明都清空）' }
   const stress = stressCommands.length > 0 ? { commands: stressCommands } : undefined
   try {
-    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(stress ? { stress } : {}), ...(notes !== undefined ? { notes } : {}) }) }
+    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(stress ? { stress } : {}), ...(notes !== undefined ? { notes } : {}), ...(quick ? { quick } : {}) }) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

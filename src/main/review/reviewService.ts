@@ -5,7 +5,7 @@ import type { Discussion } from '../../shared/types'
 import { placeAnchor } from '../../shared/review/anchors'
 import { countChanges, splitLines } from '../../shared/review/lineDiff'
 import { filesSincePrevious } from '../../shared/review/reviewDiff'
-import type { ReviewAction, ReviewAnchor, ReviewChecks, ReviewData, ReviewDraft, ReviewDrafts, ReviewFile, ReviewFileInfo, ReviewMode, ReviewOutcome, ReviewPlacement, ReviewThread, ReviewVersion, ReviewView } from '../../shared/review/types'
+import type { ReviewAction, ReviewAnchor, ReviewApproval, ReviewChecks, ReviewData, ReviewDraft, ReviewDrafts, ReviewFile, ReviewFileInfo, ReviewMode, ReviewOutcome, ReviewPlacement, ReviewThread, ReviewVersion, ReviewView } from '../../shared/review/types'
 import { REVIEW_ACTIONS } from '../../shared/review/types'
 import type { BoardStore } from '../store/boardStore'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
@@ -21,7 +21,7 @@ import { checksText, repliesText, reviewSummaryText, shortSha, submittedText, ve
  * - `drafts.json`：用户没提交的意见。
  * 状态沿用讨论的状态：等用户 needs-user / 修改中 answered、discussing / 已合入 settled / 已放弃 closed。
  *
- * 直改（后续任务）经由 create / addVersion / setChecks / setState / finish 使用它，并用 setActions 接上合入等按钮。
+ * 直改（quickChangeService.ts）经由 create / addVersion / setChecks / setState / setApproval / finish 使用它，并用 setActions 接上合入等按钮。
  */
 
 /** 动作的实现：version 是用户点按钮时看的那一版，只能处理这一版。返回给用户看的结果说明。 */
@@ -52,6 +52,13 @@ const infoOf = ({ path, oldPath, change, group, kind, added, removed }: ReviewFi
 const trimChecks = (c: ReviewChecks): ReviewChecks => {
   const cut = (runs: ReviewChecks['direct']): ReviewChecks['direct'] => runs?.map((r) => ({ ...r, output: r.output.length > CHECK_OUTPUT_LIMIT ? `（前面的输出已省略）\n${r.output.slice(-CHECK_OUTPUT_LIMIT)}` : r.output }))
   return { ...(c.direct ? { direct: cut(c.direct) } : {}), ...(c.tests ? { tests: cut(c.tests) } : {}) }
+}
+
+/** 去掉一个可选字段。 */
+function omit<T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> {
+  const { [k]: _dropped, ...rest } = o
+  void _dropped
+  return rest
 }
 
 export class ReviewService {
@@ -116,9 +123,9 @@ export class ReviewService {
   // ---------- 直改用的接口 ----------
 
   /** 创建审查：读取改动、建讨论（等用户）。body 写改了什么、为什么改。 */
-  async create(input: { title: string; body: string; branch: string; actor: string; note?: string; checks?: ReviewChecks; inputSeq?: number }): Promise<Discussion> {
+  async create(input: { title: string; body: string; branch: string; actor: string; note?: string; checks?: ReviewChecks; inputSeq?: number; /** 预留的讨论编号（BoardStore.reserveDiscussionId） */ id?: string; /** 已经读好的改动（检查过的就是它）；缺省现读 */ snapshot?: ReviewSnapshot }): Promise<Discussion> {
     const targetBranch = this.d.targetBranch()
-    const snap = await this.d.snapshot(targetBranch, input.branch)
+    const snap = input.snapshot ?? await this.d.snapshot(targetBranch, input.branch)
     if (snap.files.length === 0) throw new Error(`分支 ${input.branch} 相对 ${targetBranch} 没有改动`)
     const version = this.versionOf(1, snap, input.actor, input.note ?? '首次提交审查', input.checks)
     const disc = await this.d.board.createDiscussion({
@@ -127,6 +134,7 @@ export class ReviewService {
       needsUser: true,
       createdBy: input.actor,
       review: true,
+      ...(input.id !== undefined ? { id: input.id } : {}),
       ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
       prepare: async (id) => {
         await mkdir(this.dirOf(id), { recursive: true })
@@ -138,22 +146,28 @@ export class ReviewService {
     return disc
   }
 
-  /** 追加一版：重新读取改动分支，状态回到等用户。内容和分叉点都没变时报错。 */
-  async addVersion(id: string, input: { actor: string; note: string; checks?: ReviewChecks }): Promise<ReviewVersion> {
+  /**
+   * 追加一版：重新读取改动分支，状态回到等用户。内容和分叉点都没变时报错。
+   * approved：改动和用户同意合入的那一版一样，不再问用户，合入意向转到这一版。
+   */
+  async addVersion(id: string, input: { actor: string; note: string; checks?: ReviewChecks; snapshot?: ReviewSnapshot; approved?: boolean }): Promise<ReviewVersion> {
     if (input.note.trim() === '') throw new Error('追加版本必须写明这一版改了什么')
     const version = await this.locked(id, async () => {
       await this.assertOpen(id)
       const data = await this.read(id)
       const last = data.versions[data.versions.length - 1] as ReviewVersion
-      const snap = await this.d.snapshot(data.targetBranch, data.branch)
+      const snap = input.snapshot ?? (await this.d.snapshot(data.targetBranch, data.branch))
       if (snap.head === last.head && snap.base === last.base) throw new Error(`分支 ${data.branch} 没有新的提交，还是第 ${last.n} 版`)
       if (snap.files.length === 0) throw new Error(`分支 ${data.branch} 相对 ${data.targetBranch} 已经没有改动`)
       const v = this.versionOf(last.n + 1, snap, input.actor, input.note.trim(), input.checks)
       await writeFileAtomic(join(this.dirOf(id), `v${v.n}.json`), JSON.stringify(snap.files))
-      await this.write(id, { ...data, versions: [...data.versions, v] })
+      const { approval } = data
+      const rest = omit(omit(data, 'approval'), 'outcome')
+      if (input.approved && !approval) throw new Error(`${id} 的合入意向已经取消（用户又提了意见）`)
+      await this.write(id, { ...rest, versions: [...data.versions, v], ...(input.approved && approval ? { approval: { ...approval, version: v.n, state: 'landing' as const } } : {}) })
       return v
     })
-    await this.d.board.replyDiscussion(id, input.actor, versionText(version), 'needs-user')
+    await this.d.board.replyDiscussion(id, input.actor, versionText(version), input.approved ? undefined : 'needs-user')
     this.d.onChange()
     return version
   }
@@ -179,6 +193,43 @@ export class ReviewService {
     if (waiting !== (state === 'waiting')) await this.d.board.setDiscussionStatus(id, actor, state === 'waiting' ? 'needs-user' : 'discussing')
   }
 
+  /** 审查的原始数据（直改用）。 */
+  data(id: string): Promise<ReviewData> {
+    return this.read(id)
+  }
+
+  /** 某一版的改动文件全文（直改比较两版用）。 */
+  filesOf(id: string, n: number): Promise<ReviewFile[]> {
+    return this.readFiles(id, n)
+  }
+
+  /** 记下 / 更新 / 清除用户的合入意向；undefined = 清除。 */
+  async setApproval(id: string, approval: ReviewApproval | undefined): Promise<void> {
+    await this.locked(id, async () => {
+      const rest = omit(await this.read(id), 'approval')
+      await this.write(id, { ...rest, ...(approval ? { approval } : {}) })
+    })
+    this.d.onChange()
+  }
+
+  /** 记下用户要求撤销（discussion 为反向改动的审查讨论）；undefined = 清除。 */
+  async setUndo(id: string, undo: ReviewData['undo']): Promise<void> {
+    await this.locked(id, async () => {
+      const rest = omit(await this.read(id), 'undo')
+      await this.write(id, { ...rest, ...(undo ? { undo } : {}) })
+    })
+    this.d.onChange()
+  }
+
+  /** 已合入的可以撤销；已经在撤销的不能重复，除非那次撤销被放弃了。 */
+  private async canUndo(data: ReviewData): Promise<boolean> {
+    if (data.outcome?.kind !== 'merged') return false
+    if (!data.undo) return true
+    if (data.undo.discussion === undefined) return false
+    const again = await this.d.board.getDiscussion(data.undo.discussion).catch(() => undefined)
+    return again?.status === 'closed' && (await this.read(again.id).catch(() => undefined))?.outcome?.kind !== 'converted'
+  }
+
   /**
    * 结束审查。合入：把最终版本、分支、提交号和检查结果写进主题的结论段并定论；放弃 / 转为任务：关闭讨论并写明原因。
    * 只记录结果，不动 git；commit 是合入后目标分支上的提交。
@@ -191,7 +242,7 @@ export class ReviewService {
       if (outcome.kind === 'merged' && !cur.versions.some((v) => v.n === outcome.version)) throw new Error(`${id} 没有第 ${outcome.version} 版`)
       const saved: ReviewOutcome =
         outcome.kind === 'merged' ? { kind: 'merged', version: outcome.version, branch: cur.targetBranch, commit: outcome.commit } : outcome.kind === 'converted' ? { kind: 'converted', taskId: outcome.taskId } : { kind: 'abandoned' }
-      await this.write(id, { ...cur, outcome: saved })
+      await this.write(id, { ...omit(cur, 'approval'), outcome: saved })
       return { data: cur, disc: open }
     })
     if (outcome.kind === 'merged') {
@@ -226,6 +277,8 @@ export class ReviewService {
       branch: data.branch,
       versions: data.versions,
       ...(data.outcome ? { outcome: data.outcome } : {}),
+      ...(data.approval ? { approval: data.approval } : {}),
+      ...(data.undo ? { undo: data.undo } : {}),
       version: n,
       mode: prevMode ? 'prev' : 'base',
       files: prevMode ? filesSincePrevious(await files(n - 1), cur, countChanges) : cur,
@@ -233,8 +286,15 @@ export class ReviewService {
       threads: await Promise.all(data.threads.filter((t) => t.anchor.version <= n).map(async (t) => ({ ...t, place: await place(t.anchor) }))),
       drafts: await Promise.all(drafts.items.filter((x) => !x.anchor || x.anchor.version <= n).map(async (x) => (x.anchor ? { ...x, place: await place(x.anchor) } : x))),
       overallDraft: drafts.overall,
-      actions: OPEN.has((await this.d.board.getDiscussion(id)).status) ? REVIEW_ACTIONS.filter((a) => this.actions[a] !== undefined) : []
+      actions: await this.availableActions(id, data)
     }
+  }
+
+  /** 现在能点的动作：接上了的，且审查处在对应的阶段。 */
+  private async availableActions(id: string, data: ReviewData): Promise<ReviewAction[]> {
+    const open = OPEN.has((await this.d.board.getDiscussion(id)).status)
+    const undo = !open && (await this.canUndo(data))
+    return REVIEW_ACTIONS.filter((a) => this.actions[a] !== undefined && (a === 'undo' ? undo : open))
   }
 
   /** 按版本读取改动文件，同一次调用里每版只读一次。 */
@@ -311,7 +371,8 @@ export class ReviewService {
       }
       if (items.length === 0 && overall.trim() === '') throw new Error('没有要提交的意见')
       const text = submittedText(items, overall, data.versions[data.versions.length - 1] as ReviewVersion)
-      await this.write(id, { ...data, threads })
+      // 又提了意见 = 还不想合入：之前点的「合入」作废
+      await this.write(id, { ...omit(data, 'approval'), threads })
       try {
         const discussion = await this.d.board.replyDiscussion(id, USER_AUTHOR, text, undefined, { answerIfNeedsUser: true })
         await this.writeDrafts(id, { overall: '', items: [] })
@@ -329,8 +390,9 @@ export class ReviewService {
   async runAction(id: string, action: ReviewAction, version: number): Promise<string> {
     const handler = this.actions[action]
     if (!handler) throw new Error('这个操作还没有接上')
-    await this.assertOpen(id)
     const data = await this.read(id)
+    if (action !== 'undo') await this.assertOpen(id)
+    else if (!(await this.canUndo(data))) throw new Error(`${id} 现在不能撤销`)
     const latest = data.versions[data.versions.length - 1] as ReviewVersion
     if (version !== latest.n) throw new Error(`已经有第 ${latest.n} 版，请看过最新版再操作`)
     return handler({ id, version: latest, targetBranch: data.targetBranch, branch: data.branch })

@@ -7,6 +7,7 @@ import { useTypingPing } from '../useTypingPing'
 import type { ReviewState } from '../useReview'
 import { isUserAuthor } from '@flagship/board-core'
 import { Markdown } from './Markdown'
+import { RefText } from './RefText'
 import { ReviewDiff } from './ReviewDiff'
 import { Who } from '../useNames'
 
@@ -235,6 +236,23 @@ export function ReviewPanel({ review, open }: { review: ReviewState; open: boole
   return (
     <div className="review" data-testid="review-panel">
       {review.error ? <div className="composer-error">{review.error}</div> : null}
+      {view.approval ? (
+        <div className="review-approval" data-testid="review-approval">
+          你已同意合入第 {view.approval.version} 版{view.approval.reason ? <>，还没合入：{view.approval.reason}</> : '，正在合入…'}
+          <div className="hint">再提意见会取消这次合入</div>
+        </div>
+      ) : null}
+      {view.undo ? (
+        <div className="review-approval" data-testid="review-undo">
+          {view.undo.discussion ? (
+            <>
+              撤销的审查：<RefText text={view.undo.discussion} />
+            </>
+          ) : (
+            '已要求撤销，Architect 正在做反向改动'
+          )}
+        </div>
+      ) : null}
       <div className="review-bar">
         <span data-testid="review-target">
           合入到：<code>{view.targetBranch}</code>

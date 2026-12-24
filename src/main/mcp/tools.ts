@@ -1,3 +1,4 @@
+import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
 import { guideIndex, readGuide } from '../project/guides'
 import { promptVarsFor } from '../project/prompts'
 import { registerArtifactTools } from './artifactTools'
@@ -55,6 +56,8 @@ export interface ToolContext {
   repoDocs?: RepoDocService
   /** 审查讨论（D-122）；缺省时 review_comment_reply 不可用、discussion_get 不带改动内容 */
   reviews?: ReviewService
+  /** 小改动直改（D-122） */
+  quick?: QuickChangeService
   /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
   agentControl?: AgentControlService
   /** flagship_session_update 的读写依赖 */
@@ -697,6 +700,44 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             : '（无讨论）'
           : list.map((d) => `- ${d.id} [${d.status}] [${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
       })
+  )
+
+  /** 直改只给 architect 用；合入没有工具，只能由用户点按钮。 */
+  const quickOf = (): QuickChangeService => {
+    if (callerRole() !== 'architect') throw new Error('只有 architect 可以使用小改动直改')
+    if (!ctx.quick) throw new Error('本项目不支持小改动直改')
+    return ctx.quick
+  }
+
+  server.registerTool(
+    'quick_change_start',
+    {
+      description: `发起小改动直改（仅 architect，D-122；适用条件与步骤见 guide(quick-change)）：预留讨论编号 D-n，从主工作分支最新提交切出独立分支并返回分支名。上限：${QUICK_LIMIT_TEXT}。改完提交后调 quick_change_submit。undoOf = 要撤销的已合入审查 D-n（只在用户点了「撤销」时传）`,
+      inputSchema: { title: z.string().min(1).max(200), undoOf: z.string().optional() }
+    },
+    ({ title, undoOf }) =>
+      guarded(async () => {
+        const { id, branch } = await quickOf().start({ title, actor: session, ...(undoOf?.trim() ? { undoOf: undoOf.trim() } : {}) })
+        return `直改 ${id} 已建立，分支 ${branch}。在你的 worktree 里 git switch ${branch}，修改并提交（提交说明写上 ${id}），再 quick_change_submit(id="${id}", body=…)`
+      })
+  )
+
+  server.registerTool(
+    'quick_change_submit',
+    {
+      description:
+        '提交直改给用户审查（仅 architect）：分支必须检出在你的 worktree 里且没有未提交的内容。app 统计规模（超限自动转为任务，改动保留），再运行项目设置的直改检查；改了或新增了单元测试时一定运行它们。检查在后台跑，结果以 [flagship-event] 通知，提交后结束本轮。通过后第一次开审查讨论，之后追加新的一版。body = 改了什么、为什么改（第一次必填，写进讨论主题）；note = 这一版改了什么（追加版本时必填）；testCommand = 运行单元测试的命令，只在项目没有设置单元测试命令时用，{files} 表示改动的测试文件（已转义，不要放在引号里）。合入只能由用户在讨论里点按钮',
+      inputSchema: { id: z.string(), body: z.string().optional(), note: z.string().optional(), testCommand: z.string().max(500).optional(), inputSeq: inputSeqParam }
+    },
+    ({ id, body, note, testCommand, inputSeq }) =>
+      guarded(() => quickOf().submit(id.trim(), { ...(body !== undefined ? { body } : {}), ...(note !== undefined ? { note } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}) }))
+  )
+
+  server.registerTool('quick_change_list', { description: '列出没结束的小改动直改与各自的状态（仅 architect）：会话恢复后用它接着做' }, () =>
+    guarded(async () => {
+      const list = await quickOf().list()
+      return list.length === 0 ? '没有进行中的直改' : list.join('\n')
+    })
   )
 
   server.registerTool(

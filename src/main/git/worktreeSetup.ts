@@ -63,6 +63,8 @@ export async function runSetupCommand(opts: {
   logFile: string
   /** bash 参数（命令之前）；测试传 `['-c']` 避免加载用户 profile（登录 shell 单次约 1~2 秒，且随用户配置变化）。 */
   shellArgs?: readonly string[]
+  /** 中止时结束整个进程组，结果为失败 */
+  signal?: AbortSignal
   spawn?: SetupSpawn
   kill?: KillGroup
 }): Promise<SetupResult> {
@@ -71,9 +73,15 @@ export async function runSetupCommand(opts: {
     await mkdir(join(logFile, '..'), { recursive: true })
     const handle = await open(logFile, 'a')
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
     try {
       const child = (opts.spawn ?? defaultSpawn)('bash', [...(opts.shellArgs ?? DEFAULT_SETUP_SHELL_ARGS), opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
       let timedOut = false
+      onAbort = () => {
+        if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')
+      }
+      if (opts.signal?.aborted) onAbort()
+      opts.signal?.addEventListener('abort', onAbort)
       timer = setTimeout(() => {
         timedOut = true
         if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')
@@ -86,6 +94,7 @@ export async function runSetupCommand(opts: {
       return code === 0 ? { ok: true, logFile } : { ok: false, logFile, error: `退出码 ${String(code)}`, timedOut: false }
     } finally {
       clearTimeout(timer)
+      if (onAbort) opts.signal?.removeEventListener('abort', onAbort)
       await handle.close()
     }
   } catch (e) {

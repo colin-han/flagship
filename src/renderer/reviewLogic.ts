@@ -1,6 +1,7 @@
 /** 「审查」讨论界面的纯逻辑（docs/requirements/quick-change.md §3），便于单测。 */
 import type { Range } from '@shared/review/lineDiff'
 import type { ReviewCheckRun, ReviewDraft, ReviewFile, ReviewFileInfo, ReviewPlacement, ReviewSide, ReviewThread, ReviewVersion, ReviewView } from '@shared/review/types'
+import { testsToRun } from '@shared/review/quickChange'
 import type { CodeToken } from './codeHighlight'
 
 export type ReviewLayout = 'unified' | 'split'
@@ -100,8 +101,8 @@ export function directCheckView(v: Pick<ReviewVersion, 'checks'>): CheckView {
 /** 修改的单元测试：改了但没跑时要写出来。 */
 export function testCheckView(v: { checks: ReviewVersion['checks']; files: readonly ReviewFileInfo[] }): CheckView {
   const runs = v.checks.tests ?? []
-  const files = v.files.filter((f) => f.group === 'test').length
-  if (runs.length === 0) return { label: files > 0 ? `${files} 个文件，还没运行` : '没有修改', tone: files > 0 ? 'bad' : 'none', runs }
+  const files = testsToRun(v.files).length
+  if (runs.length === 0) return { label: files > 0 ? `${files} 个文件，还没运行` : v.files.some((f) => f.group === 'test') ? '只删除了测试，没有要运行的' : '没有修改', tone: files > 0 ? 'bad' : 'none', runs }
   const tone = stateOf(runs)
   return { label: tone === 'ok' ? `✓ ${files} 个文件通过` : tone === 'bad' ? '✗ 失败' : '运行中…', tone, runs }
 }

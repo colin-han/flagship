@@ -1,3 +1,4 @@
+import { DEFAULT_TEST_PATTERNS } from '@shared/review/reviewDiff'
 import { EMPTY_TIER_FORM, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
 
 /**
@@ -73,6 +74,24 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
         <span>补充说明（选填，markdown，如 e2e 的触发条件）</span>
         <textarea rows={3} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })} disabled={disabled} data-testid="merge-checks-notes" />
       </label>
+      <div className="field" data-testid="merge-checks-quick">
+        <span className="field-head">小改动直改（选填：Architect 直接改完、请你审查的小改动，由 app 运行这些命令）</span>
+        <label>
+          <span>直改检查（每行一条，按顺序执行，任一失败就不能合入；不填 = 不检查）</span>
+          <textarea rows={2} className="mono" value={value.quickCommands} onChange={(e) => onChange({ ...value, quickCommands: e.target.value })} disabled={disabled} placeholder={'例如：\nyarn eslint {files}\nyarn typecheck'} data-testid="merge-checks-quick-commands" />
+        </label>
+        <label>
+          <span>单元测试命令（改了单元测试时一定运行；不填 = 由 Architect 每次给出）</span>
+          <input className="mono" value={value.quickTestCommand} onChange={(e) => onChange({ ...value, quickTestCommand: e.target.value })} disabled={disabled} placeholder="例如：yarn vitest run {files}" data-testid="merge-checks-quick-test" />
+        </label>
+        <label>
+          <span>单元测试文件（glob，每行一条；不填 = 按常见写法识别）</span>
+          <textarea rows={2} className="mono" value={value.quickTestFiles} onChange={(e) => onChange({ ...value, quickTestFiles: e.target.value })} disabled={disabled} placeholder={DEFAULT_TEST_PATTERNS.join('\n')} data-testid="merge-checks-quick-files" />
+        </label>
+        <span className="hint">
+          命令里的 <code>{'{files}'}</code> 会换成相关文件：直改检查是全部改动的文件，单元测试命令是改动的测试文件。文件名已转义，不要再加引号。
+        </span>
+      </div>
     </div>
   )
 }

@@ -334,7 +334,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.reviewSaveOverall, (e, id: unknown, t: unknown) => c.reviewSaveOverall(e.sender.id, parse(discussionId, id, 'id'), parse(reviewText, t, 'text')))
   handle(IPC.reviewSubmit, (e, id: unknown, t: unknown) => c.reviewSubmit(e.sender.id, parse(discussionId, id, 'id'), parse(reviewText, t, 'overall')))
   handle(IPC.reviewAction, (e, id: unknown, action: unknown, version: unknown) =>
-    c.reviewAction(e.sender.id, parse(discussionId, id, 'id'), parse(z.enum(['merge', 'convert', 'abandon']), action, 'action'), parse(z.number().int().min(1), version, 'version'))
+    c.reviewAction(e.sender.id, parse(discussionId, id, 'id'), parse(z.enum(['merge', 'convert', 'abandon', 'undo']), action, 'action'), parse(z.number().int().min(1), version, 'version'))
   )
   handle(IPC.discussionReads, (e) => c.discussionReads(e.sender.id))
   handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))

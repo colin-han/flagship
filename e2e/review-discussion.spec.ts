@@ -11,7 +11,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 「审查」讨论（D-122，TK-551）：看 diff、切换布局、按行写意见并一次提交、出新版本后意见位置正确。
- * 直改还没接入，审查由测试进程用同一套 ReviewService 写进 app 的数据目录，再刷新界面。
+ * 审查由测试进程用同一套 ReviewService 写进 app 的数据目录，再刷新界面。
  */
 
 let app: AppInstance
@@ -95,8 +95,9 @@ test('审查讨论：切换布局 → 两条按行意见一次提交 → 新版�
   await expect(panel).toContainText('docs/<b>a</b>.txt')
   await expect(panel).toContainText(HTML)
   expect(await window.evaluate(() => '__pwned' in window)).toBe(false)
-  // 没接上的动作不可点
-  for (const a of ['merge', 'convert', 'abandon']) await expect(window.getByTestId(`review-action-${a}`)).toBeDisabled()
+  // 改了单元测试但还没运行：不能合入（直改的合入流程见 quick-change.spec.ts）
+  await expect(window.getByTestId('review-action-merge')).toBeDisabled()
+  for (const a of ['convert', 'abandon']) await expect(window.getByTestId(`review-action-${a}`)).toBeEnabled()
   await window.screenshot({ path: screenshotPath('551-review-unified'), animations: 'disabled' })
 
   await panel.getByTestId('review-layout-split').click()

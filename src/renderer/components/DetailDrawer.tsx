@@ -244,7 +244,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     setStatusMenu(r ? { x: r.left, y: r.bottom + 2 } : { x: 0, y: 0 })
   }
   // 审查讨论只能放弃（关闭），或把放弃了的重新打开；已合入由 app 写入，不能手动改
-  const statusChoices: DiscussionStatus[] = d.review ? (reviewing ? ['closed'] : d.status === 'closed' ? ['discussing'] : []) : (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[])
+  const statusChoices: DiscussionStatus[] = d.review ? (reviewing ? ['closed'] : d.status === 'closed' && review.view?.outcome?.kind !== 'converted' ? ['discussing'] : []) : (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[])
   const statusMenuItems: PopMenuItem[] = statusChoices.map((s) => ({
     key: s,
     label: `${s === d.status ? '✓ ' : ''}标为「${discussionStatusLabel({ status: s, review: d.review })}」`,
@@ -368,7 +368,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         </div>
         <div className="drawer-reply-bar">
           {error || att.error ? <span className="composer-error">{error ?? att.error}</span> : <span />}
-          {reviewing && review.view ? <ReviewActions view={review.view} pending={submitCount} /> : null}
+          {review.view && (reviewing || review.view.outcome?.kind === 'merged') ? <ReviewActions view={review.view} pending={submitCount} /> : null}
           <button type="button" className="btn primary" title={sendButtonTitle(draft, isMacPlatform())} disabled={busy || (reviewing ? submitCount === 0 : draft.trim() === '')} data-testid={reviewing ? 'review-submit' : undefined} onClick={() => void send()}>
             {reviewing ? (submitCount > 0 ? `提交 ${submitCount} 条意见` : '提交意见') : '发送'} <span className="send-hint" data-testid="send-hint">{sendKeyHint(draft, isMacPlatform())}</span>
           </button>
