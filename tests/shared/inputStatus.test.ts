@@ -78,3 +78,19 @@ describe('直接送达时收件人正忙（TK-555）', () => {
     expect(run([...events, e(3, 'message_to_user', 'demo-architect', '已停', 1)], ['demo-architect']).get(1)?.kind).toBe('replied')
   })
 })
+
+describe('先回一句（TK-567）', () => {
+  it('只有 ack：处理中（可跳到那句话）；给出结果后变已回复', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1, ack: true })]
+    expect(run(events).get(1)).toEqual({ kind: 'processing', target: 'p-architect', seq: 3 })
+    events.push(ev('message_to_user', 'p-architect', { inputSeq: 1 }))
+    expect(run(events).get(1)).toEqual({ kind: 'replied', target: 'p-architect', seq: 4 })
+  })
+
+  it('结果之后又补一句 ack：仍是已回复', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1 }), ev('message_to_user', 'p-architect', { inputSeq: 1, ack: true })]
+    expect(run(events).get(1)).toMatchObject({ kind: 'replied', seq: 3 })
+  })
+})

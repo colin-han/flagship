@@ -77,6 +77,8 @@ export interface TaskComment {
   author: string
   body: string
   replyTo?: number
+  /** agent 留言：只是先回一句，还没给结果；被回复的用户留言仍算未处理 */
+  ack?: boolean
   /** 用户留言的投递状态文案，如"已送达 flagship-worker-2" / "待认领后送达" */
   delivery?: string
 }
