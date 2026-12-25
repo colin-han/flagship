@@ -71,6 +71,27 @@ describe('agent 之间的消息', () => {
     expect(messages()).toHaveLength(2)
   })
 
+  it('记录文件还没有的，隔一会儿再找，不是每次都找', async () => {
+    let now = START
+    let tries = 0
+    const c = new AgentMessageCollector({
+      timeline: () => db,
+      commit: async (items) => db.commit(items),
+      transcripts: async () => refs,
+      locate: async () => (tries++, tries > 1 ? file('a1') : undefined),
+      sessions: () => new Set(['demo-worker-1']),
+      now: () => now,
+      log: () => undefined
+    })
+    await writeFile(file('a1'), sent('t1', 'demo-worker-1', '一', 1))
+    await c.collect()
+    await c.collect()
+    expect(tries).toBe(1)
+    now += 30_000
+    await c.collect()
+    expect(messages()).toHaveLength(1)
+  })
+
   it('接上来源：收件人据此建的任务追溯到用户请求', async () => {
     const request = db.commit([{ event: { actor: 'user', kind: 'user_input', text: '查一下' } }]).seqs[0] as number
     db.recordDelivery({ seq: request, session: 'demo-architect', state: 'delivered', at: at(1) })

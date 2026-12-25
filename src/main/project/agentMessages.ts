@@ -83,6 +83,8 @@ export interface AgentMessageDeps {
   log: (msg: string) => void
 }
 
+/** 没找到记录文件的，隔这么久再找：每次都要查遍全部项目目录 */
+const RETRY_MISSING_MS = 30_000
 const SINCE = 'agent-messages:since'
 const offsetKey = (sessionId: string): string => `agent-messages:offset:${sessionId}`
 
@@ -91,6 +93,9 @@ export class AgentMessageCollector {
   private running: Promise<void> | undefined
   /** 每个文件读到的位置和解析状态。落盘的位置停在还没等到结果的发送之前 */
   private readonly files = new Map<string, { offset: number; parser: SentMessageParser }>()
+
+  /** 没找到记录文件的会话 → 下次再找的时间 */
+  private readonly missing = new Map<string, number>()
 
   constructor(private readonly d: AgentMessageDeps) {}
 
@@ -123,8 +128,10 @@ export class AgentMessageCollector {
   }
 
   private async read(t: TranscriptRef, since: string): Promise<void> {
+    if (this.d.now() < (this.missing.get(t.sessionId) ?? 0)) return
     const file = await this.d.locate(t.cwd, t.sessionId)
-    if (file === undefined) return
+    if (file === undefined) return void this.missing.set(t.sessionId, this.d.now() + RETRY_MISSING_MS)
+    this.missing.delete(t.sessionId)
     const saved = Number(this.d.timeline()?.getMeta(offsetKey(t.sessionId)) ?? 0)
     let state = this.files.get(t.sessionId) ?? { offset: saved, parser: new SentMessageParser() }
     const { size } = await stat(file)

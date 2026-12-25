@@ -31,6 +31,7 @@ import { activeSessionNames, switchedOnText, switchOn } from '../../shared/roleS
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
+import type { NewItem } from '../store/timeline/timelineDb'
 import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
@@ -98,7 +99,7 @@ export class UserInputService {
       ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
-    })
+    }, { objects: await this.configObjects(ctx, configTargets, 'mention') })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     this.deliverInput(ctx, text, event.seq, { replyTo, mentions, attachments: checked, configTargets })
     return event.seq
@@ -260,12 +261,14 @@ export class UserInputService {
    * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
    * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
    * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
+   * - 计划任务 / Monitor：交 architect 调整它（TK-560）。
    * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
-  async sendToObject(windowId: WindowId, kind: MentionObjectKind, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+  async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = []): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const ref = id.toUpperCase()
+    if (kind === 'monitor' || kind === 'scheduler') return this.sendToConfig(ctx, kind, ref, text, checked)
     if (objectKindOf(ref) !== kind) throw new Error(`编号 ${id} 与类型 ${kind} 不符`)
     const body = text + attachmentMarkdown(checked)
     if (kind === 'discussion') {
@@ -384,6 +387,30 @@ export class UserInputService {
     return d.id
   }
 
+  /** 计划任务、Monitor 的名字 → 时间线里的对象编号。 */
+  private async configObjects(ctx: ProjectContext, targets: readonly ConfigTarget[], role: 'mention' | 'posted'): Promise<NonNullable<NewItem['objects']>> {
+    if (targets.length === 0) return []
+    const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
+    return targets.flatMap((t) => {
+      const n = t.kind === 'monitor' ? monitors.find((m) => m.name === t.name)?.config.monitorId : undefined
+      const object = t.kind === 'monitor' ? (n === undefined ? undefined : `M-${n}`) : schedulers.find((s) => s.name === t.name)?.id
+      return object === undefined ? [] : [{ object, role }]
+    })
+  }
+
+  /** 在计划任务或 Monitor 的详情里发消息：属于它，由 architect 处理，与主入口 @ 它一样。 */
+  private async sendToConfig(ctx: ProjectContext, kind: ConfigTarget['kind'], ref: string, text: string, attachments: Attachment[]): Promise<void> {
+    const name = kind === 'monitor' ? (await ctx.monitors.list()).find((m) => `M-${m.config.monitorId}` === ref)?.name : (await ctx.schedulers.list()).find((s) => s.id === ref)?.name
+    if (name === undefined) throw new Error(`${ref} 不存在或已归档`)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error(`项目里没有 architect 会话，无法处理发给 ${ref} 的消息`)
+    const configTargets: ConfigTarget[] = [{ kind, name }]
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, mentions: [architect], configTargets, ...(attachments.length > 0 ? { attachments } : {}) }, { objects: [{ object: ref, role: 'posted' }] })
+    this.h.wakeSession(ctx, architect)
+    this.handOver(ctx, text, event.seq, { mentions: [architect], attachments, configTargets })
+  }
+
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
@@ -429,7 +456,7 @@ export class UserInputService {
       ...(movedFrom !== undefined ? { movedFrom } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(copied.length > 0 ? { attachments: copied } : {})
-    })
+    }, { objects: await this.configObjects(target, configTargets, 'mention') })
     this.handOver(target, text, event.seq, { ...(replyTo ? { replyTo } : {}), mentions, attachments: copied, configTargets })
     this.h.deps.host.focus(targetWindow)
   }

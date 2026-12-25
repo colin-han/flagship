@@ -530,11 +530,15 @@ export class TimelineDb {
     })
   }
 
-  /** 属于该对象、但不是在它里面说的消息（没有序号）：在别处的答复、促成它的对话。按时间先后。 */
+  /**
+   * 属于该对象、但不在它自己的讨论记录或留言里的消息：在别处的答复、促成它的对话、发给计划任务和 Monitor 的话。按时间先后。
+   * 用户从主入口发到讨论、任务里的话在记录里已有一份，不重复列出。
+   */
   relatedMessages(object: string): { seq: number; ts: string; author: string; body: string; role: ObjectRole }[] {
     const rows = this.sql(
       `SELECT e.seq, e.ts, e.author, e.body, e.data, o.role FROM entry_objects o JOIN entries e ON e.seq = o.seq
-       WHERE o.object = ? AND o.no IS NULL AND e.type = 'message' ORDER BY e.ts, e.seq`
+       WHERE o.object = ? AND o.no IS NULL AND e.type = 'message'
+         AND NOT (e.author = 'user' AND o.role IN ('posted', 'mention') AND (o.object GLOB 'D-*' OR o.object GLOB 'TK-*')) ORDER BY e.ts, e.seq`
     ).all(object) as unknown as (Row & { role: ObjectRole })[]
     return rows.map((r) => ({ seq: r.seq, ts: r.ts, author: r.author, body: bodyOf(r, JSON.parse(r.data) as EntryData), role: r.role }))
   }

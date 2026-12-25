@@ -1,3 +1,4 @@
+import { relatedText } from './relatedMessages'
 import type { ArchitectWaits } from '../project/architectWait'
 import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
 import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
@@ -692,7 +693,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const log = d.topicFormat === 'text' ? (splitDiscussionBody(d.body)?.log ?? `## 讨论记录\n${d.body}`) : d.body
         const full = text === undefined ? '' : `===== 文件原文开始 =====\n${text}\n===== 文件原文结束 =====\n\n`
         const review = d.review && ctx.reviews ? `\n\n${await ctx.reviews.summary(d.id)}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status}${d.review ? `（${REVIEW_STATUS_LABEL[d.status]}）` : ''} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}${review}\n\n${full}${annotateQuestionComments(log)}`
+        return `# ${d.id} ${d.title}\n\n状态：${d.status}${d.review ? `（${REVIEW_STATUS_LABEL[d.status]}）` : ''} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}${review}\n\n${full}${annotateQuestionComments(log)}${relatedText(ctx.events, d.id, labelOf)}`
       })
   )
 
@@ -876,7 +877,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           )
         }
         const comments = commentsText(t.comments)
-        return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}`
+        return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}${relatedText(ctx.events, t.id, labelOf)}`
       })
   )
 
@@ -1163,7 +1164,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         `未来 3 次触发：${upcomingText(s)}`,
         `## 任务正文模板\n\n${template}`,
         `## 运行记录\n\n${log || '（尚无）'}`
-      ].join('\n\n')
+      ].join('\n\n') + relatedText(ctx.events, s.id, labelOf)
     })
   )
 
@@ -1279,7 +1280,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
           `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
           `## instructions.md\n\n${w.instructions.trimEnd()}`
-        ].join('\n\n')
+        ].join('\n\n') + (w.config.monitorId === undefined ? '' : relatedText(ctx.events, `M-${w.config.monitorId}`, labelOf))
       })
     )
 
