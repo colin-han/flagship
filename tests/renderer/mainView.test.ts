@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../../src/shared/types'
-import { childrenOf, mainRowStatus, pendingCount, taskStatusText, topTasks } from '../../src/renderer/mainView'
+import { childrenOf, mainRowStatus, pendingCount, rowStatusOf, taskStatusText, topTasks } from '../../src/renderer/mainView'
 import { splitTasks } from '../../src/renderer/rightPanelLogic'
 import { mainStatusOf } from '../../src/renderer/taskRowLogic'
 import { primaryTargets } from '../../src/renderer/shortcuts'
@@ -72,5 +72,17 @@ describe('主任务那一行的状态（TK-574）', () => {
     expect(mainRowStatus(main('TK-1', { status: 'cancelled' }), [])).toBeUndefined()
     expect(mainRowStatus(main('TK-1', { status: 'blocked' }), [])).toBeUndefined()
     expect(mainRowStatus(task('TK-1'), [])).toBeUndefined()
+  })
+
+  it('挂起 / 暂停 / 打回时仍带完成数（D-131）；已收尾、没有子任务的和普通任务不带', () => {
+    const subs = [sub('TK-2', 'TK-1', { status: 'merged' }), sub('TK-3', 'TK-1', { status: 'todo' })]
+    const label = (t: Task, own: Task[] = subs): string => rowStatusOf(t, t.status, NOW, true, [t, ...own]).label
+    expect(label(main('TK-1', { status: 'blocked' }))).toBe('挂起 · 1/2')
+    expect(label(main('TK-1', { status: 'todo', pausedReason: '等明天' }))).toBe('已暂停 · 1/2')
+    expect(label(main('TK-1', { status: 'rejected' }))).toBe('打回 · 1/2')
+    expect(label(main('TK-1', { status: 'merged' }))).toBe('待发布')
+    expect(label(main('TK-1', { status: 'cancelled' }))).toBe('已取消')
+    expect(label(main('TK-1', { status: 'blocked' }), [])).toBe('挂起')
+    expect(label(task('TK-9', { status: 'blocked' }))).toBe('挂起')
   })
 })

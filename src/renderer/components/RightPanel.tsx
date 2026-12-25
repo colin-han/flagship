@@ -7,9 +7,9 @@ import { showsRejection } from '../rejectionLogic'
 import { formatStall, isAttention, isTaskDone, stalledForMs, stallHint } from '../attention'
 import { DONE_PAGE_SIZE, loadCollapsedFor, loadMainFoldsFor, loadPanelTabFor, loadPhaseGroupsFor, pageSlice, PANEL_TABS, PANEL_TAB_SHORTCUTS, pendingAheadText, saveCollapsedFor, savePhaseGroupsFor, splitTasks, type PanelTab, type SectionKey } from '../rightPanelLogic'
 import { useNameBook } from '../useNames'
-import { childrenOf, mainExpanded, mainRowStatus, pendingCount } from '../mainView'
+import { childrenOf, mainExpanded, pendingCount, rowStatusOf } from '../mainView'
 import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glossary'
-import { BLOCKED_NO_REASON, executorOf, foldChips, mainStatusOf, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
+import { BLOCKED_NO_REASON, executorOf, foldChips, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
 import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, dependencyState, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, unmergedToMain, type ArchiveKindFilter } from '@flagship/board-core'
@@ -223,7 +223,7 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const mutexes = useResources((s) => s.snapshot?.mutexes)
   const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
-  const status = mainRowStatus(t, allTasks) ?? mainStatusOf(t, shown, now, hasRelease, allTasks)
+  const status = rowStatusOf(t, shown, now, hasRelease, allTasks)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
   const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)

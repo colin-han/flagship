@@ -1,8 +1,8 @@
-import type { Task } from '@shared/types'
-import { IN_MAIN_LABEL, mainStepOf, subtaskProgress, subtasksOf, unmergedToMain, type MainStep } from '@flagship/board-core'
+import type { Task, TaskStatus } from '@shared/types'
+import { IN_MAIN_LABEL, isTaskClosed, mainStepOf, subtaskProgress, subtasksOf, unmergedToMain, type MainStep } from '@flagship/board-core'
 import { taskStage } from '@shared/release'
 import { stageLabel, displayStatus } from './taskDisplay'
-import { taskNumber, type MainStatus } from './taskRowLogic'
+import { mainStatusOf, taskNumber, type MainStatus } from './taskRowLogic'
 
 /** 主任务与子任务在界面上的层级与状态文字（docs/requirements/subtasks.md §3）。步骤推算直接用 board-core 的函数。 */
 
@@ -40,6 +40,15 @@ export function mainRowStatus(t: Task, tasks: readonly Task[]): MainStatus | und
   const { finished, total } = subtaskProgress(t.id, tasks)
   if (total === 0) return { kind: 'todo', label: '待拆子任务', tone: 'neutral' }
   return { ...base, label: `${base.label} · ${finished}/${total}` }
+}
+
+/** 任务行的状态：主任务挂起 / 暂停 / 打回时用普通任务的文字，后面仍带子任务完成数。 */
+export function rowStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[]): MainStatus {
+  const step = mainRowStatus(t, all)
+  if (step) return step
+  const status = mainStatusOf(t, shown, now, hasRelease, all)
+  const { finished, total } = subtaskProgress(t.id, all)
+  return t.main && total > 0 && !isTaskClosed(t) ? { ...status, label: `${status.label} · ${finished}/${total}` } : status
 }
 
 /** 主任务那一组默认展开；收尾了的默认收起。fold 为用户操作过的记录（true = 收起）。 */
