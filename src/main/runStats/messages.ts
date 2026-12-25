@@ -4,7 +4,7 @@
  */
 import type { FlagshipEvent } from '../../shared/types'
 import type { MessageSource, NoReplyReason, StatMessage } from '../../shared/runStats'
-import { responsesByInput } from '../../shared/inputStatus'
+import { answeredSeq, responsesByInput } from '../../shared/inputStatus'
 import { buildRouting } from '../../shared/routing'
 
 /** 主入口里算「答复」的事件：发给用户的消息、提问，以及回应这条输入而开的讨论（给用户看 / 答的内容）。建任务不算。 */
@@ -62,6 +62,8 @@ interface Draft extends StatMessage {
   /** 在事件流里的位置（讨论 / 任务消息按它找之后的答复） */
   seq: number
   commentNo?: number
+  /** 新建讨论的那条事件 */
+  created?: true
 }
 
 const clip = (s: string): string => {
@@ -92,24 +94,24 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     const at = ts(e)
     if ((e.kind === 'discussion_replied' && DISCUSSION_REPLY.test(e.text)) || e.kind === 'discussion_created') {
       if (isReviewSubmit(e.ref, at)) continue
-      drafts.push({ project, source: 'discussion', sentAt: at, ref: e.ref, preview: clip(`${e.ref} ${titles.get(e.ref) ?? ''}`), inferred: false, resultInferred: false, seq: e.seq })
+      drafts.push({ project, source: 'discussion', sentAt: at, ref: e.ref, preview: clip(`${e.ref} ${titles.get(e.ref) ?? ''}`), inferred: false, resultInferred: false, seq: e.seq, ...(e.kind === 'discussion_created' ? { created: true as const } : {}) })
     } else if (e.kind === 'task_commented') {
       const no = COMMENT_NO.exec(e.text)?.[1]
       drafts.push({ project, source: 'task', sentAt: at, ref: e.ref, preview: `${e.ref} 留言 #${no ?? '?'}`, inferred: false, resultInferred: false, seq: e.seq, ...(no ? { commentNo: Number(no) } : {}) })
     }
   }
 
-  // ---- 主入口输入；同时写进讨论 / 任务的只算一条 ----
+  // ---- 主入口输入；同时写进讨论 / 任务的只算一条（现在只存一份，带 entryNo；以前存了两份，按时间认） ----
   for (const e of events) {
     if (e.kind !== 'user_input' || moved.has(e.seq)) continue
     const at = ts(e)
-    const twin = e.targetRef === undefined ? undefined : drafts.find((d) => d.inputSeq === undefined && d.ref === e.targetRef && (d.source === 'discussion' || d.source === 'task') && Math.abs(d.sentAt - at) <= DUAL_WRITE_MS)
+    const twin = e.targetRef === undefined ? undefined : drafts.find((d) => d.inputSeq === undefined && (e.entryNo === undefined || d.created) && d.ref === e.targetRef && (d.source === 'discussion' || d.source === 'task') && Math.abs(d.sentAt - at) <= DUAL_WRITE_MS)
     if (twin) {
       twin.inputSeq = e.seq
       twin.preview = clip(e.text)
       continue
     }
-    const source: MessageSource = 'main'
+    const source: MessageSource = e.entryNo === undefined ? 'main' : e.targetRef?.startsWith('D-') ? 'discussion' : 'task'
     drafts.push({ project, source, sentAt: at, ref: e.targetRef && /^(D|TK)-\d+$/.test(e.targetRef) ? e.targetRef : `#${e.seq}`, preview: clip(e.text), inferred: false, resultInferred: false, seq: e.seq, inputSeq: e.seq })
   }
 
@@ -124,10 +126,12 @@ export function extractMessages(input: MessageInput): StatMessage[] {
   }
 
   // ---- 答复 ----
-  const explicit = new Map<number, FlagshipEvent[]>()
+  // 时间线记了答复的是哪一条的（reply_to）；只有更早的历史才需要后面按位置、时间去对
+  const linked = new Map<number, FlagshipEvent[]>()
   for (const e of events) {
-    if (e.inputSeq === undefined || !REPLY_KINDS.has(e.kind) || !isAgent(e.actor)) continue
-    explicit.set(e.inputSeq, [...(explicit.get(e.inputSeq) ?? []), e])
+    const to = answeredSeq(e)
+    if (to === undefined || !isAgent(e.actor) || !(REPLY_KINDS.has(e.kind) || e.kind === 'task_commented' || (e.kind === 'discussion_replied' && DISCUSSION_REPLY.test(e.text)))) continue
+    linked.set(to, [...(linked.get(to) ?? []), e])
   }
   const routing = buildRouting([...events])
   const guessed = responsesByInput(events, routing, REPLY_KINDS)
@@ -149,7 +153,8 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     } else if (e.kind === 'merge_result' && e.text.startsWith('已合并')) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
   }
 
-  // ---- 送达记录：按注入 key 对应 ----
+  // ---- 送达：时间线上的送达记录；更早的历史用 run-log 里的，按注入 key 对应 ----
+  const deliveredAt = new Map(events.flatMap((e) => (e.deliveredTo ? [[e.seq, Math.min(...e.deliveredTo.map((d) => Date.parse(d.at)))] as const] : [])))
   const byKey = new Map<string, number>()
   const discussionDeliveries = new Map<string, number[]>()
   for (const d of [...input.deliveries].sort((a, b) => a.at - b.at)) {
@@ -160,7 +165,8 @@ export function extractMessages(input: MessageInput): StatMessage[] {
   const used = new Map<string, number>()
   drafts.sort((a, b) => a.sentAt - b.sentAt)
   for (const m of drafts) {
-    let delivered = m.inputSeq === undefined ? undefined : byKey.get(`input:${m.inputSeq}`)
+    const own = m.inputSeq ?? m.seq
+    let delivered = deliveredAt.get(own) ?? deliveredAt.get(m.seq) ?? byKey.get(`input:${own}`) ?? byKey.get(`input:${m.seq}`)
     if (m.source === 'task' && m.commentNo !== undefined) delivered ??= byKey.get(`task-comment:${m.ref}:${m.commentNo}`)
     if (m.source === 'discussion') {
       const list = discussionDeliveries.get(m.ref) ?? []
@@ -182,9 +188,11 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     /** 针对这条消息的首个答复；resultOnly = 跳过「先回一句」。两种口径各算一次，规则相同。 */
     const find = (resultOnly: boolean, seen: Set<number>): Candidate | undefined => {
       const wanted = (e: FlagshipEvent): boolean => !resultOnly || !e.ack
-      const all = m.inputSeq === undefined ? undefined : explicit.get(m.inputSeq)
+      const all = linked.get(m.inputSeq ?? m.seq) ?? linked.get(m.seq)
       const direct = all?.find(wanted)
-      if (direct) return { at: ts(direct), inferred: false }
+      // 按送达先后推断的：就在这个讨论或任务里答的算准，在别处答的标为推测
+      const guess = direct?.inputSeq === undefined && direct?.answers?.guessed === true && direct.ref !== m.ref
+      if (direct && !(guess && ts(direct) - m.sentAt > GUESS_MAX_MS)) return { at: ts(direct), inferred: guess }
       // 带 inputSeq 回过就不再推测（与主入口的处理状态一致）
       if (m.source === 'main' && !all && m.inputSeq !== undefined) {
         const guess = guessed.get(m.inputSeq)?.find((e) => e.inputSeq === undefined && wanted(e))
@@ -235,6 +243,7 @@ function toMessage(d: Draft): StatMessage {
   delete m.inputSeq
   delete m.seq
   delete m.commentNo
+  delete m.created
   return m as StatMessage
 }
 

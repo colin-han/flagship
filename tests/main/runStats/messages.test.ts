@@ -210,3 +210,46 @@ describe('先回一句（ack）与给出结果（TK-567）', () => {
     expect(out.resultInferred).toBe(out.inferred)
   })
 })
+
+describe('时间线记录的送达与答复关系（TK-560）', () => {
+  const to = (min: number, note?: string): Partial<FlagshipEvent> => ({ deliveredTo: [{ session: 'demo-architect', at: new Date(at(min)).toISOString(), ...(note ? { note } : {}) }] })
+
+  it('讨论里的提问在主入口答复也算，送达时间取自送达记录', () => {
+    const q = ev(0, 'user', 'discussion_replied', '回复讨论 D-1', { ref: 'D-1', ...to(1) })
+    const out = run([q, reply(4, q.seq), comment(9, 'demo-architect', 'D-1')])[0]!
+    expect(out).toMatchObject({ source: 'discussion', deliveredAt: at(1), repliedAt: at(4), inferred: false })
+  })
+
+  it('推断的：在原处答的算准，在别处答的标为推测，隔太久的不认', () => {
+    const a = ev(0, 'user', 'discussion_replied', '回复讨论 D-1', { ref: 'D-1', ...to(0) })
+    expect(run([a, { ...comment(3, 'demo-architect', 'D-1'), answers: { seq: a.seq, guessed: true } }])[0]).toMatchObject({ repliedAt: at(3), inferred: false })
+    const b = input(0, '问题', to(0, '直接送达'))
+    expect(run([b, { ...reply(3), answers: { seq: b.seq, guessed: true } }])[0]).toMatchObject({ repliedAt: at(3), inferred: true })
+    const late = GUESS_MAX_MS / MIN + 1
+    expect(run([b, { ...reply(late), answers: { seq: b.seq, guessed: true } }])[0]?.repliedAt).toBeUndefined()
+  })
+
+  it('已有送达记录、但推断不出对应关系的：不按时间猜', () => {
+    expect(run([input(0, '问题', to(0, '直接送达')), reply(3)])[0]?.repliedAt).toBeUndefined()
+  })
+
+  it('主入口发到讨论、任务里的话只算一条，先回一句与结果分开算', () => {
+    const d = input(0, '看这里', { targetRef: 'D-1', entryNo: 3, ...to(1) })
+    const t = input(0, '快点', { targetRef: 'TK-1', entryNo: 2, ...to(1) })
+    const out = run([
+      d, t,
+      ev(2, 'demo-architect', 'discussion_replied', '回复讨论 D-1', { ref: 'D-1', inputSeq: d.seq, ack: true }),
+      ev(6, 'demo-architect', 'discussion_replied', '回复讨论 D-1', { ref: 'D-1', inputSeq: d.seq }),
+      ev(5, 'demo-architect', 'task_commented', 'demo-architect 在 TK-1 留言 #3（回复 #2）', { ref: 'TK-1', answers: { seq: t.seq } })
+    ])
+    expect(out).toHaveLength(2)
+    expect(out.find((m) => m.source === 'discussion')).toMatchObject({ repliedAt: at(2), resultAt: at(6), inferred: false })
+    expect(out.find((m) => m.source === 'task')).toMatchObject({ repliedAt: at(5), resultAt: at(5), inferred: false })
+  })
+
+  it('@ 文件新建讨论：讨论与那条输入只算一条', () => {
+    const i = input(0, '改这份', { targetRef: 'D-2', entryNo: 1, mentions: ['demo-architect'], ...to(1, '直接送达') })
+    const out = run([i, ev(0, 'user', 'discussion_created', '创建讨论：文档', { ref: 'D-2' }), reply(4, i.seq)])
+    expect(out).toMatchObject([{ source: 'discussion', deliveredAt: at(1), repliedAt: at(4) }])
+  })
+})

@@ -347,7 +347,7 @@ export class ReviewService {
    * 把全部草稿和整体意见一次提交：记进意见与讨论记录，状态变为修改中，清空草稿。
    * 返回更新后的讨论与提交的全文（由调用方发给 Architect）。写讨论记录失败时意见与草稿都恢复原样。
    */
-  async submit(id: string, overall: string): Promise<{ discussion: Discussion; text: string }> {
+  async submit(id: string, overall: string): Promise<{ discussion: Discussion; text: string; seq: number }> {
     const r = await this.locked(id, async () => {
       await this.assertOpen(id)
       const data = await this.read(id)
@@ -374,9 +374,10 @@ export class ReviewService {
       // 又提了意见 = 还不想合入：之前点的「合入」作废
       await this.write(id, { ...omit(data, 'approval'), threads })
       try {
-        const discussion = await this.d.board.replyDiscussion(id, USER_AUTHOR, text, undefined, { answerIfNeedsUser: true })
+        let seq = 0
+        const discussion = await this.d.board.replyDiscussion(id, USER_AUTHOR, text, undefined, { answerIfNeedsUser: true, onSaved: (n) => (seq = n) })
         await this.writeDrafts(id, { overall: '', items: [] })
-        return { discussion, text }
+        return { discussion, text, seq }
       } catch (e) {
         await this.write(id, data)
         throw e

@@ -68,10 +68,10 @@
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
 <!-- switch-off: directToArchitect -->
-- **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**：`message_to_user` / `question_to_user` / `discussion_create` / `task_create` 都有可选的 `inputSeq` 参数，主入口据此在那条输入下方显示「已回复 / 已转成 D-n」；不传也能工作（app 退回按时间推测），但可能关联错。还没给结果、只先说接下来要做什么时（`message_to_user` / `discussion_reply` / `task_comment`）传 `ack=true`，给结果时不传。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你，不再经过 triage。
+- **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**（主入口的消息、讨论回复、任务留言都带）：`message_to_user` / `question_to_user` / `discussion_create` / `discussion_reply` / `task_create` / `task_comment` 都有这个参数。app 据此显示「已回复 / 已转成 D-n」，并把用户的话和你的答复一起归到相关的讨论、任务。不传时按你最近收到的那条推断，可能关联错。还没给结果、只先说接下来要做什么时（`message_to_user` / `discussion_reply` / `task_comment`）传 `ack=true`，给结果时不传。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你，不再经过 triage。
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-- **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**：`message_to_user` / `question_to_user` / `discussion_create` / `task_create` 都有可选的 `inputSeq` 参数，主入口据此在那条输入下方显示「已回复 / 已转成 D-n」；不传也能工作（app 退回按时间推测），但可能关联错。还没给结果、只先说接下来要做什么时（`message_to_user` / `discussion_reply` / `task_comment`）传 `ack=true`，给结果时不传。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你。你忙碌时用户消息也会立即送达：读到就先处理它（如“停”“先别做”），再决定手上的事要不要继续。
+- **回应带 `[input #n]` 的用户消息时传 `inputSeq=n`**（主入口的消息、讨论回复、任务留言都带）：`message_to_user` / `question_to_user` / `discussion_create` / `discussion_reply` / `task_create` / `task_comment` 都有这个参数。app 据此显示「已回复 / 已转成 D-n」，并把用户的话和你的答复一起归到相关的讨论、任务。不传时按你最近收到的那条推断，可能关联错。还没给结果、只先说接下来要做什么时（`message_to_user` / `discussion_reply` / `task_comment`）传 `ack=true`，给结果时不传。用户在主入口**追问**你发的消息时，app 直接把原文连同 `[input #n]` 投递给你。你忙碌时用户消息也会立即送达：读到就先处理它（如“停”“先别做”），再决定手上的事要不要继续。
 <!-- /switch -->
 - **用户转来的 skill 请求**：用户消息（`用户消息：…`）以 `/名字` 开头时，用 Skill 工具调用 `skill=名字`、`args=其余参数` 并按指引完成；仍受本角色职责与任务纪律约束。本会话没有这个 skill 时，用 `message_to_user` 说明，不要猜着做。
 <!-- /not-roles -->
@@ -127,7 +127,7 @@
 <!-- not-roles: monitor -->
 | `phase_list(status?)` / `phase_get(id)` | 路线图阶段（P-n）的列表与进度 / 全文，所有角色可读 |
 <!-- /not-roles -->
-| `discussion_get(id)` / `discussion_list(status?, bound?)` / `discussion_reply(id, body, status?, questions?, images?)` / `discussion_subscribe(id)` | 读取 / 列出 / 回复 / 订阅讨论 |
+| `discussion_get(id)` / `discussion_list(status?, bound?)` / `discussion_reply(id, body, status?, questions?, images?, inputSeq?)` / `discussion_subscribe(id)` | 读取 / 列出 / 回复 / 订阅讨论 |
 | `question_to_user(title, body, questions?, images?, inputSeq?)` / `message_to_user(markdown, inputSeq?)` | 向用户提问（新建 needs-user 讨论）/ 知会用户（不得提问） |
 <!-- switch-off: directToArchitect -->
 | `input_handoff(inputSeq, to, reason)` | triage 除外：把**你收到的**用户输入转交给更合适的会话（超出你的职责、记录不足以回答时转 architect）；转交后不要再自己回答用户 |

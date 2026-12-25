@@ -32,6 +32,8 @@ export interface EntryData {
   event?: Record<string, unknown>
   /** 正文不能用 UTF-8 原样保存（有不成对的代理字符）时，保存 JSON 写法 */
   text?: string
+  /** 答复关系是按送达先后推断的，不是 agent 给的 */
+  guessed?: true
   log?: LogData
   questions?: unknown
   answers?: unknown
@@ -123,6 +125,10 @@ export function encodeLog(r: LogRecord, seq: number, ts: string, event?: Flagshi
   const questions = isDiscussion && !edited ? (parseForm(r.body) ?? undefined) : undefined
   const answer = isDiscussion && !edited ? (parseAnswer(r.body) ?? undefined) : undefined
   const legacy = event ? encodeEvent(event) : undefined
+  const input = event && Number.isInteger(event.inputSeq) ? event.inputSeq : undefined
+  const replyTo = r.replyTo ?? (r.author === 'user' ? undefined : input)
+  // 用户在主入口 @ 它发的
+  const mentioned = legacy?.objects.some((o) => o.object === r.object && o.role === 'mention')
   return {
     seq,
     ts,
@@ -130,16 +136,16 @@ export function encodeLog(r: LogRecord, seq: number, ts: string, event?: Flagshi
     kind: edited ? 'topic_updated' : answer ? 'answer' : questions ? 'question' : 'text',
     author: r.author,
     body: r.body,
-    ...(r.replyTo !== undefined ? { replyTo: r.replyTo } : {}),
-    ...(event && Number.isInteger(event.inputSeq) ? { cause: event.inputSeq } : {}),
+    ...(replyTo !== undefined ? { replyTo } : {}),
+    ...(input !== undefined && input !== replyTo ? { cause: input } : {}),
     data: {
       ...(event && legacy ? { event: { ...legacy.data.event, kind: event.kind, text: event.text } } : {}),
       log: r.log,
       ...(questions ? { questions } : {}),
       ...(answer ? { answers: answer.answers } : {})
     },
-    objects: [{ object: r.object, role: edited ? 'about' : 'posted', no: r.no }],
-    attachments: []
+    objects: [{ object: r.object, role: edited ? 'about' : mentioned ? 'mention' : 'posted', no: r.no }],
+    attachments: legacy?.attachments ?? []
   }
 }
 

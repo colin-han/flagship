@@ -80,16 +80,17 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
   const reply = useContext(ReplyCtx)
   const who = shortTarget(status.target, slug)
   const common = { 'data-testid': 'input-status', 'data-status': status.kind, title: `${who}：${STATUS_TITLE[status.kind]}` } as const
+  const jump = (s: { seq: number; ref?: string }): void => (s.ref === undefined ? reply.jumpTo(s.seq) : openDetail(s.ref))
   if (status.kind === 'replied') {
     return (
-      <button type="button" className="input-status state-replied" {...common} onClick={() => reply.jumpTo(status.seq)}>
+      <button type="button" className="input-status state-replied" {...common} onClick={() => jump(status)}>
         ✓ {who} 已回复 ↓
       </button>
     )
   }
   if (status.kind === 'processing') {
     return (
-      <button type="button" className="input-status state-working" {...common} onClick={() => reply.jumpTo(status.seq)}>
+      <button type="button" className="input-status state-working" {...common} onClick={() => jump(status)}>
         ⏳ {who} 处理中 ↓
       </button>
     )

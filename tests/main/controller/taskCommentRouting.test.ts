@@ -18,7 +18,7 @@ function harness(task: FakeTask, sessionNames: Record<string, string>): { svc: R
       getTask: () => Promise.resolve(task),
       addComment: (_id: string, _author: string, _body: string, o: { delivery?: string }) => {
         deliveries.push(o.delivery)
-        return Promise.resolve({ comment: { n: 1, body: 'hi', author: 'user', at: 't', delivery: o.delivery } })
+        return Promise.resolve({ comment: { n: 1, body: 'hi', author: 'user', at: 't', delivery: o.delivery }, seq: 42 })
       }
     }
   }
@@ -39,7 +39,8 @@ describe('任务留言路由（TK-508）', () => {
       await h.svc.addTaskComment(1 as never, 'TK-1', 'hi')
       expect(h.deliveries).toEqual([deliveredTo('demo-architect')])
       expect(h.injected).toHaveLength(1)
-      expect(h.injected[0]).toMatchObject({ to: 'demo-architect', key: 'task-comment:TK-1:1' })
+      expect(h.injected[0]).toMatchObject({ to: 'demo-architect', key: 'input:42' })
+      expect(h.injected[0].text).toMatch(/^\[input #42\]\n\[flagship-event\]/)
       expect(h.injected[0].text).toContain('未分配任务 TK-1')
       expect(h.injected[0].text).toContain('replyTo=1')
     }

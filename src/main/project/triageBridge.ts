@@ -41,6 +41,8 @@ export interface TriageBridgeOptions {
    * key 形如 `bridge:<n>`，与收件人是 triage 的 SessionInjector 条目共用同一个存储（以前缀区分）。
    */
   persist?: { add: (e: { key: string; text: string; createdAt: number }) => void; remove: (key: string) => void }
+  /** 用户输入写给 triage 之后回调 */
+  onWritten?: (seq: number) => void
   now?: () => number
 }
 
@@ -199,7 +201,10 @@ export class TriageBridge {
           return
         }
         const done = this.queue.shift()
-        if (done?.seq !== undefined) this.written.set(done.seq, this.now())
+        if (done?.seq !== undefined) {
+          this.written.set(done.seq, this.now())
+          this.opts.onWritten?.(done.seq)
+        }
         if (done?.key) this.opts.persist?.remove(done.key)
       }
     } finally {

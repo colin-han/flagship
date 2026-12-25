@@ -1,3 +1,4 @@
+import { enableTimeline } from '../../helpers/timelineBackend'
 import { mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
@@ -450,6 +451,19 @@ describe('mcp server', () => {
     const tm = await connect('p-task-manager')
     await call(tm, 'task_update', { id: 'TK-1', status: 'todo', note: '暂停' })
     expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('沿用已有分支：task/TK-1-item-p')
+  })
+
+  it('task_get / discussion_get 列出促成它的对话与在别处的答复（TK-560）', async () => {
+    enableTimeline(dir)
+    const a = await connect('p-architect')
+    const u = await events.append({ actor: 'user', kind: 'user_input', text: '加一个按钮' })
+    await call(a, 'task_create', { title: '做按钮', body: 'b', priority: 'P1', level: 3, inputSeq: u.seq })
+    await call(a, 'message_to_user', { markdown: '已建任务', inputSeq: u.seq })
+    const text = (await call(a, 'task_get', { id: 'TK-1' })).content[0].text
+    expect(text).toContain('## 相关对话')
+    expect(text).toMatch(/用户（促成它的对话）\n\n加一个按钮[\s\S]*促成它的对话）\n\n已建任务/)
+    await call(a, 'discussion_create', { title: '颜色', body: '选什么颜色' })
+    expect((await call(a, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('## 相关对话')
   })
 
   it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {

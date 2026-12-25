@@ -20,6 +20,7 @@ import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { WindowId, ProjectContext } from './types'
+import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -246,10 +247,11 @@ export class SessionIoService {
     return this.h.requireBound(windowId).board.listTasks()
   }
 
-  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
+  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
-    this.h.notifyDiscussionReplied(ctx, d, body)
+    let seq = 0
+    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true, onSaved: (n) => (seq = n), ...(input ? { input } : {}) })
+    this.h.notifyDiscussionReplied(ctx, d, body, seq)
   }
 
   // ---------- 审查讨论（D-122） ----------
@@ -274,7 +276,7 @@ export class SessionIoService {
   async reviewSubmit(windowId: WindowId, id: string, overall: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const r = await ctx.reviews.submit(id, overall)
-    this.h.notifyDiscussionReplied(ctx, r.discussion, `${r.text}${reviewSubmitHint(id)}`)
+    this.h.notifyDiscussionReplied(ctx, r.discussion, `${r.text}${reviewSubmitHint(id)}`, r.seq)
   }
 
   reviewAction(windowId: WindowId, id: string, action: ReviewAction, version: number): Promise<string> {

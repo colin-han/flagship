@@ -48,6 +48,10 @@ import { collectRestoreScene } from './restoreDiagnostics'
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
+/** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
+const AGENT_MESSAGE_MS = 30_000
+const readAgentMessages = (ctx: ProjectContext): void => void ctx.agentMessages.collect().catch((e: unknown) => console.error('[agent 消息] 读取失败：', errMsg(e)))
+
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
   private readonly h: ProjectLifecycleServiceHost
@@ -622,7 +626,8 @@ export class ProjectLifecycleService {
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
-      if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
+      // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
+      if (BOARD_KINDS.has(e.kind) || e.entryNo !== undefined) this.h.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
       // 请求合并也会让任务离开执行中：有互斥资源时要立即释放（TK-544）
@@ -653,6 +658,9 @@ export class ProjectLifecycleService {
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
     void ctx.runLog.start(APP_VERSION)
+    readAgentMessages(ctx)
+    ctx.agentMessageTimer = setInterval(() => readAgentMessages(ctx), AGENT_MESSAGE_MS)
+    ctx.agentMessageTimer.unref?.()
     ctx.sessions.on('change', (all: SessionRuntime[]) => {
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
@@ -735,6 +743,7 @@ export class ProjectLifecycleService {
     ctx.activated = false
     if (this.h.started.remove(ctx.cfg.slug)) this.broadcastRunning()
     ctx.sessions.stopPolling()
+    clearInterval(ctx.agentMessageTimer)
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)

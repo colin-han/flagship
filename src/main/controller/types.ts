@@ -1,3 +1,5 @@
+import type { AgentMessageCollector } from '../project/agentMessages'
+import type { TimelineLinks } from '../project/timelineLinks'
 import type { ArchitectWaits } from '../project/architectWait'
 import type { RunLogWriter } from '../runStats/runLog'
 import type { RepoDocService } from '../discussionRepo/repoDocService'
@@ -231,6 +233,8 @@ export interface AppControllerDeps {
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
   readTranscriptTail?: (cwd: string, sessionId: string, maxBytes: number) => Promise<string | undefined>
+  /** 会话记录文件的位置（TK-560：读 agent 之间的消息）；测试注入，缺省在 ~/.claude/projects 里找 */
+  locateTranscript?: (cwd: string, sessionId: string) => Promise<string | undefined>
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
   /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */
@@ -249,6 +253,11 @@ export interface ProjectContext {
   events: EventLog
   /** 运行状态记录（TK-558）：消息送达时间与会话忙闲 */
   runLog: RunLogWriter
+  /** 送达记录与来源追溯（TK-560） */
+  links: TimelineLinks
+  /** agent 之间的消息：从会话记录增量读取（TK-560） */
+  agentMessages: AgentMessageCollector
+  agentMessageTimer?: ReturnType<typeof setInterval>
   /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
   issues: IssuesService
   board: BoardStore

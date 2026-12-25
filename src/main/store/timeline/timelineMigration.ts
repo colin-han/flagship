@@ -144,9 +144,13 @@ async function readSources(dir: string): Promise<Sources> {
  * 讨论记录 ↔ “回复讨论 / 更新主题”事件：作者相同、时间在同一分钟、种类相同，且这一组里两边条数相等，按顺序一一对应。
  * 条数不等（少记了一条等）时分不清谁对谁，整组不对应。事件比记录晚到下一分钟的，再单独补一轮，要求两边都只有一条。
  */
-function matchReplies(id: string, entries: SplitLog['entries'], events: readonly FlagshipEvent[]): Map<number, FlagshipEvent> {
+function matchReplies(id: string, entries: SplitLog['entries'], direct: (i: number) => FlagshipEvent | undefined, events: readonly FlagshipEvent[]): Map<number, FlagshipEvent> {
   const out = new Map<number, FlagshipEvent>()
   const used = new Set<FlagshipEvent>()
+  entries.forEach((_, i) => {
+    const e = direct(i)
+    if (e) out.set(i, e)
+  })
   const kindOfText = (t: string): string | undefined => {
     if (t === `回复讨论 ${id}`) return 'reply'
     const m = new RegExp(`^(?:更新讨论 ${id} 的主题|修改讨论 ${id} 的问题陈述)（v(\\d+)）`).exec(t)
@@ -206,15 +210,19 @@ const looseTime = (at: unknown): string => {
 }
 
 function plan(src: Sources, events: readonly FlagshipEvent[]): Planned[] {
+  /** 主入口发到讨论、任务里的话：事件上写着自己是第几条（导出后再迁移、或启用数据库之前写的） */
+  const direct = new Map<string, FlagshipEvent>()
+  const directOf = (id: string, no: number, author: string): FlagshipEvent | undefined => (author === 'user' ? direct.get(`${id}|${no}`) : undefined)
   const byRef = new Map<string, FlagshipEvent[]>()
   for (const e of events) {
+    if (e.kind === 'user_input' && e.entryNo !== undefined) direct.set(`${e.targetRef}|${e.entryNo}`, e)
     if (e.kind !== 'discussion_replied' && e.kind !== 'task_commented') continue
     const k = `${e.kind}|${e.ref}`
     byRef.set(k, [...(byRef.get(k) ?? []), e])
   }
   const out: Planned[] = []
   for (const d of src.discussions) {
-    const hit = matchReplies(d.id, d.log.entries, byRef.get(`discussion_replied|${d.id}`) ?? [])
+    const hit = matchReplies(d.id, d.log.entries, (i) => directOf(d.id, i + 1, d.log.entries[i]?.author ?? ''), byRef.get(`discussion_replied|${d.id}`) ?? [])
     d.log.entries.forEach(({ at, author, body, raw, lead }, i) => {
       const log: LogData = { at, ...(raw !== undefined ? { raw } : {}), ...(lead !== undefined ? { lead } : {}) }
       const event = hit.get(i)
@@ -224,7 +232,7 @@ function plan(src: Sources, events: readonly FlagshipEvent[]): Planned[] {
   for (const t of src.tasks) {
     const hit = matchComments(t.id, t.comments, byRef.get(`task_commented|${t.id}`) ?? [])
     t.comments.forEach((c, i) => {
-      const event = hit.get(i)
+      const event = directOf(t.id, c.n, c.author) ?? hit.get(i)
       const log: LogData = { at: c.at, ...(c.delivery !== undefined ? { delivery: c.delivery } : {}), ...(c.ack ? { ack: true } : {}) }
       out.push({ record: { object: t.id, no: c.n, author: c.author, body: c.body, log, ...(c.replyTo !== undefined ? { replyToNo: c.replyTo } : {}) }, ts: event?.ts ?? looseTime(c.at), ...(event ? { event } : {}) })
     })

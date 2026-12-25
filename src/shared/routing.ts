@@ -20,8 +20,15 @@ export interface Routing {
 }
 
 const DIRECT_BUSY = '已送达（收件人正忙）'
-/** app 直接送达用户消息时的 routed 文本（TK-555）；busy = 送达时收件人正忙。 */
-export const directRouteText = (target: string, busy: boolean): string => `→ ${target}: ${busy ? DIRECT_BUSY : '直接送达'}`
+const DIRECT = '直接送达'
+/** app 直接送达用户消息的说明，记在送达记录上（TK-560）；busy = 送达时收件人正忙。 */
+export const directSummary = (busy: boolean): string => (busy ? DIRECT_BUSY : DIRECT)
+/** 还没启用时间线数据库的项目：直接送达仍记一条 routed 事件（TK-555）。 */
+export const directRouteText = (target: string, busy: boolean): string => `→ ${target}: ${directSummary(busy)}`
+
+/** app 直接送达某条用户消息的记录：主入口直达的，以及写进讨论 / 任务的；其余送达另有 routed 事件。 */
+export const directRoutes = (e: Pick<FlagshipEvent, 'seq' | 'deliveredTo' | 'entryNo'>): Route[] =>
+  (e.deliveredTo ?? []).filter((d) => d.note !== undefined || e.entryNo !== undefined).map((d) => ({ target: d.session, summary: d.note ?? DIRECT, seq: e.seq }))
 /** 送达时收件人是否正忙：时间线显示「已送达，X 正在忙」而不是「处理中」。 */
 export const deliveredWhileBusy = (r: Pick<Route, 'summary'>): boolean => r.summary === DIRECT_BUSY
 
@@ -35,6 +42,7 @@ export function parseRoute(e: FlagshipEvent): Route {
 
 /**
  * 关联转发与用户输入：
+ * - app 直接送达的看消息上的送达记录（TK-560）；
  * - 带 inputSeq 的 routed 归属对应的 user_input；
  * - 旧事件（没有 inputSeq，也没有 ref）按"之后第一条 routed 归属前一条 user_input"兜底；
  * - 带 ref（讨论 id）的 routed 是讨论回复的转发，保持原样（留在分组里）。
@@ -54,6 +62,8 @@ export function buildRouting(events: FlagshipEvent[]): Routing {
   for (const e of events) {
     if (e.kind === 'user_input') {
       legacyInput = e.seq
+      const direct = directRoutes(e)
+      if (direct.length > 0) routes.set(e.seq, direct)
     } else if (e.kind === 'routed') {
       if (e.inputSeq !== undefined) {
         if (inputs.has(e.inputSeq)) add(e.inputSeq, e)
@@ -64,7 +74,7 @@ export function buildRouting(events: FlagshipEvent[]): Routing {
     }
   }
   // 分诊中：没有转发记录，且它之后没有任何 routed 事件（之后已有转发说明它不是"还在排队"，而是历史遗留）。
-  const lastRouted = events.reduce((max, e) => (e.kind === 'routed' ? Math.max(max, e.seq) : max), 0)
+  const lastRouted = events.reduce((max, e) => (e.kind === 'routed' || (e.kind === 'user_input' && directRoutes(e).length > 0) ? Math.max(max, e.seq) : max), 0)
   const pending = new Set([...inputs].filter((seq) => !routes.has(seq) && seq > lastRouted))
   return { routes, hidden, pending, undelivered: new Set(undeliveredSeqs(events, routes)) }
 }
