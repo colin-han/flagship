@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appendForm, assembleAnswer, formatMinute, type FormQuestion } from '@flagship/board-core'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { registerTools, type ToolContext } from '../../../../src/main/mcp/tools'
 import { BoardStore } from '../../../../src/main/store/boardStore'
 import { EventLog } from '../../../../src/main/store/eventLog'
 import { openTimeline } from '../../../../src/main/store/timeline/openTimeline'
@@ -42,6 +46,25 @@ async function files(d = dir): Promise<Record<string, string>> {
   for (const sub of ['', 'discussions', 'tasks']) {
     for (const e of await readdir(join(d, sub), { withFileTypes: true }).catch(() => [])) if (e.isFile() && /\.(md|jsonl)$/.test(e.name)) out[join(sub, e.name)] = await readFile(join(d, sub, e.name), 'utf8')
   }
+  return out
+}
+
+/** agent 工具的输出。 */
+async function toolOutputs(): Promise<string[]> {
+  const { events, board } = open()
+  const server = new McpServer({ name: 't', version: '1' })
+  const none = { sync: async () => undefined, get: () => undefined }
+  registerTools(server, { project: { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'develop', sessions: [] }, session: 'demo-architect', sessionNames: { architect: 'demo-architect' }, board, events, currentSlug: 'demo', repoDocs: new Proxy(none, { get: (t, k) => t[k as keyof typeof t] ?? (async () => undefined) }) } as unknown as ToolContext)
+  const client = new Client({ name: 't', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  const out: string[] = []
+  for (const [name, args] of [['discussion_list', {}], ['discussion_get', { id: 'D-1' }], ['discussion_get', { id: 'D-2' }], ['discussion_get', { id: 'D-3' }], ['task_list', {}], ['task_get', { id: 'TK-1' }]] as const) {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+    expect(r.isError, r.content[0]?.text).not.toBe(true)
+    out.push(r.content.map((c) => c.text).join('\n'))
+  }
+  await client.close()
   return out
 }
 
@@ -110,6 +133,15 @@ describe('迁移', () => {
     expect(saved).toEqual(old)
     expect(await ensureTimeline(dir)).toBeUndefined()
     expect(await snapshot()).toBe(before)
+  })
+
+  it('discussion_get、task_get 等工具的输出与迁移前逐字相同', async () => {
+    await seed()
+    const before = await toolOutputs()
+    expect(before.join()).toContain('第三条')
+    expect(before.join()).toContain('留言二')
+    await ensureTimeline(dir)
+    expect(await toolOutputs()).toEqual(before)
   })
 
   it('选择题与答复成为 question / answer，答复指向题目；其余讨论记录与事件合成一条', async () => {

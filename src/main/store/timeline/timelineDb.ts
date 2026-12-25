@@ -1,4 +1,4 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { Attachment, FlagshipEvent, TaskComment } from '../../../shared/types'
 import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type SplitLog } from './records'
 
@@ -7,6 +7,9 @@ import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type En
  * **全部 `node:sqlite` 调用都在这个文件里**：它在 Node 里仍是实验功能，以后要换只改这里。
  * 只有 app 主进程写入。接口是同步的：每次都是很小的事务，长操作（迁移）由调用方分批并让出。
  */
+
+// 不写 import：e2e 的用例会引用这里，Playwright 的加载器处理不了 'node:sqlite'
+const sqlite = (): typeof import('node:sqlite') => process.getBuiltinModule('node:sqlite')
 
 /** 数据库结构版本（`PRAGMA user_version`）。改表结构时加一，并在 {@link UPGRADES} 里写升级语句。 */
 export const TIMELINE_SCHEMA = 1
@@ -117,7 +120,7 @@ export class TimelineDb {
   private readonly intern = new Interner()
 
   private constructor(readonly path: string) {
-    this.db = new DatabaseSync(path)
+    this.db = new (sqlite().DatabaseSync)(path)
   }
 
   /** 新建（迁移用的临时库）：不用 WAL，关闭后只有一个文件，可以直接改名启用。 */
