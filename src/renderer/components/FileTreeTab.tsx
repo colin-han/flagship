@@ -4,6 +4,8 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useIntegrationDir } from '../integrationDir'
 import { buildFileTree, compactSingleDirs, fileTreeTarget, filterFiles, flattenTree, isActiveFile, isDirExpanded, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor, type AllDefault, type CompactNode } from '../fileTreeLogic'
+import { dirIconKindOf, fileIconKindOfPath } from '../fileIconLogic'
+import { FileTypeIcon } from './FileTypeIcon'
 
 const STALE_MS = 30_000
 /** 分批渲染（本机看板 TK-45）：全部展开后行数可能上万（19000 行一次性渲染实测约 5.1s，明显卡顿），先渲染前 500 行，滚动到底再续。 */
@@ -213,6 +215,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
         >
           <span className="file-tree-guides" aria-hidden />
           <span className="caret">{open ? '▾' : '▸'}</span>
+          <FileTypeIcon kind={dirIconKindOf(open)} />
           <span className="file-tree-name">{n.label}</span>
         </button>
       )
@@ -235,6 +238,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
       >
         <span className="file-tree-guides" aria-hidden />
         <span className="caret-gap" />
+        <FileTypeIcon kind={fileIconKindOfPath(n.path)} />
         <span className="file-tree-name">{n.label}</span>
         {bound !== undefined && isBindableFile(n.path) ? (
           <span className="file-tree-bound" title={`已绑定讨论：${bound.title}`} data-testid="file-tree-bound">
@@ -367,6 +371,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
                   data-path={p}
                   onClick={() => openFile(p)}
                 >
+                  <FileTypeIcon kind={fileIconKindOfPath(p)} />
                   <span className="file-tree-name">{p}</span>
                   {bound !== undefined && isBindableFile(p) ? (
                     <span className="file-tree-bound" title={`已绑定讨论：${bound.title}`}>
