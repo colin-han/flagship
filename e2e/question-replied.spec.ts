@@ -65,7 +65,7 @@ test('用户文字回复后：待回答角标消失，表单折叠显示「已�
   await expect(d1.locator('.tag-answered')).toBeVisible() // 讨论进入「已回答」
   await window.screenshot({ path: screenshotPath('81-question-replied') })
   // 点开后仍可补填并提交，提交后按已回答显示
-  await qc.locator('.dcard-preview').click()
+  await qc.locator('[data-testid="question-comment-summary"]').click()
   await qc.locator('fieldset').nth(0).locator('input[type="radio"]').nth(0).check()
   await qc.getByRole('button', { name: /提交答复/ }).click()
   await expect(qc).toHaveAttribute('data-qc', 'answered', { timeout: 15_000 })

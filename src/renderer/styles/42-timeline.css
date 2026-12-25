@@ -17,6 +17,9 @@
 .object-tag { padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-family: var(--mono); opacity: 0.75; cursor: pointer; }
 .object-tag:hover, .object-tag:focus-visible { color: var(--accent); opacity: 1; text-decoration: underline; }
 
+/* 消息里的标题不放大 */
+.event .markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 13px; font-weight: 700; margin: 8px 0 4px; }
+
 /* 长内容先显示开头几行 */
 .clamp { --clamp-lines: 6; }
 .clamp.clamped { max-height: calc(var(--clamp-lines) * 1lh); overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }

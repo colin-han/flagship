@@ -228,6 +228,22 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), base) })
   }
 
+  /** 从外面放进来的讨论、任务文件：里面的讨论记录 / 留言还不在数据库里，时间线读不到，先收进来。 */
+  async adoptRecords(id: string): Promise<void> {
+    const db = this.events.timeline()
+    if (!db || db.recordCount(id) > 0) return
+    await withLock(this.lockFile, async () => {
+      if (id.startsWith('D-')) {
+        if ((await this.findFile(this.discussionsDir, 'D', id)) === undefined) return
+        const { path, doc } = await this.readDiscussion(id)
+        if ((splitLog(doc.body)?.entries.length ?? 0) > 0 && db.recordCount(id) === 0) await this.saveDiscussion(path, doc)
+      } else if ((await this.findFile(this.tasksDir, 'TK', id)) !== undefined) {
+        const { path, doc } = await this.readTask(id)
+        if ((doc.comments?.length ?? 0) > 0 && db.recordCount(id) === 0) await this.saveTask(path, doc)
+      }
+    })
+  }
+
   async createDiscussion(input: {
     title: string
     body: string

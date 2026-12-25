@@ -46,6 +46,8 @@ export interface MessageMenuInput {
   labelOf?: (name: string) => string
   /** 告警的问题标识（本机看板 TK-28）：error / notice 事件带它才有「知道了，以后不提醒」 */
   issueKey?: string
+  /** 显示为「引用回复」；调用处（MessageMenu.tsx）还没有传 */
+  quote?: boolean
 }
 
 const REF_RE = /\b(?:TK|D|P)-\d+\b/g
@@ -95,7 +97,7 @@ export function messageMenuItems(input: MessageMenuInput): MessageMenuItem[] {
     { key: 'copy-text', label: '拷贝文字', action: { type: 'copy-text' } },
     { key: 'copy-markdown', label: '拷贝为 Markdown', action: { type: 'copy-markdown' } }
   ]
-  if ((event.message || isReplyable(event)) && !moved) copy.push({ key: 'reply', label: '回复', action: { type: 'reply' } })
+  if ((event.message || isReplyable(event)) && !moved) copy.push({ key: 'reply', label: input.quote ? '引用回复' : '回复', action: { type: 'reply' } })
 
   const user: MessageMenuItem[] = []
   if (event.kind === 'user_input' && !moved) {

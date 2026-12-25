@@ -21,6 +21,7 @@ export class TimelineOps {
   }
 
   async page(windowId: WindowId, req: TimelinePageRequest): Promise<TimelinePage> {
+    if (req.of !== undefined && /^(?:D|TK)-\d+$/.test(req.of)) await this.h.requireBound(windowId).board.adoptRecords(req.of)
     return readPage(await this.db(windowId), req)
   }
 

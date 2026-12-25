@@ -17,7 +17,7 @@ const DIAGRAM = 'graph TD\n  A --> B'
 const AGENT_TEXT = `结果如下：\n\n\`\`\`ts\n${CODE}\n\`\`\`\n\n\`\`\`mermaid\n${DIAGRAM}\n\`\`\``
 const USER_TEXT = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行需求说明`).join('\n\n')
 const TOPIC = '## 要定的事\n\n- 方案 **甲**\n- 方案乙\n\n```sh\nls -la\n```'
-const REPLY = '第一段回复\n\n> 引用\n\n第二段回复'
+const REPLY = ['第一段回复', '> 引用', ...Array.from({ length: 8 }, (_, i) => `第 ${i + 2} 段回复`)].join('\n\n')
 
 const event = (seq: number, kind: string, actor: string, text: string): string => JSON.stringify({ seq, ts: `2026-01-01T00:0${seq}:00.000Z`, actor, kind, text })
 
@@ -128,22 +128,23 @@ test('讨论详情：主题和回复各自复制，折叠状态不变', async ()
   expect(await copyBy(log.getByRole('button', { name: '复制代码' }).first())).toBe('ls -la')
 
   const card = log.locator('[data-entry-index="0"]')
-  const state = await card.getAttribute('data-expanded')
+  // 长回复默认折叠：复制的仍是全文，折叠状态不变
+  const toggle = card.locator('[data-testid="clamp-toggle"]')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(await copyBy(card.getByRole('button', { name: '复制这条回复' }))).toBe(REPLY)
-  await expect(card).toHaveAttribute('data-expanded', state as string)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await shoot('99-copy-discussion')
 
   // 换到另一种折叠状态再复制：内容仍是全文，状态不变；键盘激活同样不触发折叠
-  await card.locator('.dcard-author').click()
-  const other = state === 'true' ? 'false' : 'true'
-  await expect(card).toHaveAttribute('data-expanded', other)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   const button = card.getByRole('button', { name: '复制这条回复' })
   const count = (await copied()).length
   await button.focus()
   await window.keyboard.press('Enter')
   await expect.poll(async () => (await copied()).length).toBe(count + 1)
   expect((await copied()).at(-1)).toBe(REPLY)
-  await expect(card).toHaveAttribute('data-expanded', other)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   // 焦点停在复制按钮上时，Esc 照常收起详情
   await window.keyboard.press('Escape')
   await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)

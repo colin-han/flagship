@@ -101,7 +101,7 @@ test('提问评论回答后自动收起成一行摘要，待回答提示消失',
   await expect(window.locator('[data-testid="pending-banner"]')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('94-question-comment-collapsed') })
   // 点开后显示原题与答案
-  await qc.locator('.dcard-preview').click()
+  await qc.locator('[data-testid="question-comment-summary"]').click()
   await expect(qc.locator('[data-testid="discussion-form"]')).toHaveAttribute('data-answered', 'true')
 })
 

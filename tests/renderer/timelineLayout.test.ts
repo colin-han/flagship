@@ -28,7 +28,7 @@ describe('分组', () => {
   })
 
   it('不属于任何对象的沿用对话分组', () => {
-    const q = ev(1, 'user_input', { actor: 'user', message: true, deliveredTo: [{ session: 'demo-architect', at: at(1) }] })
+    const q = ev(1, 'user_input', { actor: 'user', message: true, deliveredTo: [{ session: 'demo-architect', at: at(1), note: '直接送达' }] })
     const entries = [q, talk(2), talk(3, { inputSeq: 1 })]
     const r = layoutTimeline({ entries, counts: {}, grouped: true, filter: EMPTY_FILTER, routing: buildRouting(entries), pinned: () => false, starts: new Map(), waiting: () => false })
     expect(show(r.items)).toEqual(['2', '1', '3'])
@@ -93,7 +93,7 @@ describe('正在看旧消息或答题时', () => {
     expect(show(lay(after))).toEqual(['4', 'D-1[+1 2,3,5]', '6', 'D-3[7]'])
   })
   it('对话分组同样不挪', () => {
-    const q = ev(1, 'user_input', { actor: 'user', message: true, deliveredTo: [{ session: 'demo-architect', at: at(1) }] })
+    const q = ev(1, 'user_input', { actor: 'user', message: true, deliveredTo: [{ session: 'demo-architect', at: at(1), note: '直接送达' }] })
     const after = [q, talk(2, { inputSeq: 1 }), talk(4), talk(5, { inputSeq: 1 })]
     expect(show(lay(after, { frozenAt }))).toEqual(['1', '2', '5', '4'])
     expect(show(lay(after))).toEqual(['4', '1', '2', '5'])

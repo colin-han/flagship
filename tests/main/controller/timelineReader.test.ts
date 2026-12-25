@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -52,6 +52,18 @@ describe('按段读取', () => {
     expect(bodies(p)[0]).toBe('很早的问题')
     expect(p.entries).toHaveLength(6)
     expect(p.cursor?.seq).toBe(p.entries[1]?.seq)
+  })
+
+  it('从外面放进来的讨论文件：打开前先把里面的记录收进来，只收一次', async () => {
+    const meta = ['id: D-9', 'title: 放进来的', 'status: discussing', `createdBy: ${ARCH}`, 'subscribers: []', 'linkedDocs: []', "createdAt: '2026-01-01T00:00:00.000Z'", "updatedAt: '2026-01-01T00:00:00.000Z'"]
+    await mkdir(join(dir, 'discussions'), { recursive: true })
+    await writeFile(join(dir, 'discussions', 'D-9-x.md'), `---\n${meta.join('\n')}\n---\n\n主题\n\n## 讨论记录\n\n### 2026-01-01 10:00 · ${ARCH}\n\n第一句\n\n### 2026-01-01 10:01 · user\n\n第二句\n`)
+    const before = (await board.getDiscussion('D-9')).body
+    await board.adoptRecords('D-9')
+    await board.adoptRecords('D-9')
+    await board.adoptRecords('D-404')
+    expect(bodies(readPage(db(), { of: 'D-9', limit: 10 }))).toEqual(['第一句', '第二句'])
+    expect((await board.getDiscussion('D-9')).body).toBe(before)
   })
 
   it('讨论里的回复只有一条，带正文、所在的组和总数', async () => {
