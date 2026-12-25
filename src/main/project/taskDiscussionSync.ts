@@ -33,14 +33,14 @@ export type FinishKind = 'merged' | 'done'
 const FINISH_LABEL: Record<FinishKind, string> = { merged: '已合并', done: '已标记完成' }
 
 /** app 写进讨论记录的那一条。 */
-export const finishRecord = (t: Pick<Task, 'id' | 'title'>, kind: FinishKind): string => `${t.id}《${t.title}》${FINISH_LABEL[kind]}`
+export const finishRecord = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): string => `${t.id}《${t.title}》${FINISH_LABEL[kind]}${kind === 'merged' && t.parentId ? `（合入主任务 ${t.parentId} 的分支，还没进主工作分支）` : ''}`
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** 这条记录是不是 app 为任务 taskId 的 kind 终态写的（标题后来改过也算）。 */
 export function isFinishRecord(entry: Pick<DiscussionEntry, 'author' | 'body'>, taskId: string, kind: FinishKind, appActor: string): boolean {
   if (entry.author !== appActor) return false
-  return new RegExp(`^${escapeRe(taskId)}《[\\s\\S]*》${FINISH_LABEL[kind]}$`).test(entry.body.trim())
+  return new RegExp(`^${escapeRe(taskId)}《[\\s\\S]*》${FINISH_LABEL[kind]}(（合入主任务 TK-\\d+ 的分支，还没进主工作分支）)?$`).test(entry.body.trim())
 }
 
 /** 讨论记录里的全部条目（正文格式异常、没有记录区时为空）。 */
@@ -76,7 +76,7 @@ export function discussionGateError(taskId: string, open: readonly string[], act
 }
 
 /** 给 Architect 的那条消息（每个任务只发一条，列出全部已定论 / 已关闭的关联讨论）。 */
-export const architectFinishMessage = (t: Pick<Task, 'id' | 'title'>, kind: FinishKind, finished: readonly string[]): string =>
+export const architectFinishMessage = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind, finished: readonly string[]): string =>
   `[flagship-event] ${finishRecord(t, kind)}：它关联的讨论 ${finished.join('、')} 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`
 
 /** 这条看板事件对应哪个终态：merge_result → merged（打回的由任务状态排除）；task_updated 只认状态迁入 done 的那一次（给已完成任务追加进展不算）。 */
@@ -125,7 +125,7 @@ export class TaskDiscussionSync {
    * 任务合并 / 标记完成之后：在每条关联讨论里写一条 app 的记录（已写过的不重复），关联着已定论 / 已关闭的讨论时叫醒 Architect。
    * 任务当前不在 kind 对应的终态（被打回、被取消……）时什么都不做。返回这次写了记录的讨论号与收到通知的会话。
    */
-  async onFinished(task: Pick<Task, 'id' | 'title' | 'status' | 'assignee' | 'discussions' | 'blockedOn'>, kind: FinishKind): Promise<{ recorded: string[]; notified: string[] }> {
+  async onFinished(task: Pick<Task, 'id' | 'title' | 'status' | 'assignee' | 'discussions' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): Promise<{ recorded: string[]; notified: string[] }> {
     if (task.status !== kind) return { recorded: [], notified: [] }
     const linked = linkedDiscussionIds(task)
     if (linked.length === 0) return { recorded: [], notified: [] }

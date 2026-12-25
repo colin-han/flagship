@@ -293,3 +293,25 @@ describe('模型单价与实际模型（TK-263）', () => {
     expect(workerModel({ model: 'claude-opus-5-5' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'x' })).toBe('claude-opus-5-5')
   })
 })
+
+describe('主任务与子任务', () => {
+  const main = (o: Partial<Task> = {}): Task => lv('TK-1', 2, 'P1', { main: { tentative: false }, ...o })
+  const sub = (id: string, o: Partial<Task> = {}): Task => lv(id, 2, 'P1', { parentId: 'TK-1', ...o })
+
+  it('主任务等子任务全部完成；主任务自己的依赖没满足时子任务也等', () => {
+    expect(plan([main()], [w('a', 'H')]).waits['TK-1']).toBe('还没有子任务')
+    const r = plan([main(), sub('TK-2', { status: 'merged' }), sub('TK-3')], [w('a', 'H'), w('b', 'H')])
+    expect([r.waits['TK-1'], r.assignments.map((x) => x.taskId)]).toEqual(['等子任务完成（1/2）', ['TK-3']])
+    const held = plan([main({ dependsOn: ['TK-9'] }), sub('TK-3'), lv('TK-9', 1, 'P1', { status: 'in_progress', assignee: 'x' })], [w('a', 'H')])
+    expect(held.waits['TK-3']).toContain('TK-9')
+  })
+
+  it('验收优先派给没做过子任务的；只剩做过的，或别人都接了别的任务时照常派', () => {
+    const done = sub('TK-2', { status: 'merged', assignee: 'a' })
+    expect(plan([main(), done], [w('a', 'H', { idleSince: 1 }), w('b', 'H', { idleSince: 2 })]).assignments).toMatchObject([{ taskId: 'TK-1', worker: 'b' }])
+    expect(plan([main({ lastAssignee: 'a' }), done], [w('a', 'H'), w('b', 'H')]).assignments).toMatchObject([{ taskId: 'TK-1', worker: 'b' }])
+    expect(plan([main(), done], [w('a', 'H')]).assignments).toMatchObject([{ taskId: 'TK-1', worker: 'a' }])
+    const urgent = lv('TK-8', 2, 'P0')
+    expect(plan([main(), done, urgent], [w('a', 'H', { idleSince: 2 }), w('b', 'H', { idleSince: 1 })]).assignments).toEqual(expect.arrayContaining([expect.objectContaining({ taskId: 'TK-8', worker: 'b' }), expect.objectContaining({ taskId: 'TK-1', worker: 'a' })]))
+  })
+})

@@ -1,3 +1,4 @@
+import { pendingInMain } from './mainTasks'
 import type { Phase, PhaseStatus, BoardTask as Task } from './types'
 
 /** 任务已收尾的状态：阶段完成判定用（cancelled 也算收尾）。 */
@@ -38,7 +39,9 @@ export interface PhaseProgress {
 
 export function phaseProgress(phaseId: string, tasks: readonly Task[]): PhaseProgress {
   const own = tasks.filter((t) => t.phase === phaseId)
-  return { total: own.length, finished: own.filter((t) => FINISHED.has(t.status)).length, completed: own.filter((t) => COMPLETED.has(t.status)).length }
+  // 只合入了主任务分支的还不在主工作分支里，不算收尾
+  const landed = own.filter((t) => !pendingInMain(t, tasks))
+  return { total: own.length, finished: landed.filter((t) => FINISHED.has(t.status)).length, completed: landed.filter((t) => COMPLETED.has(t.status)).length }
 }
 
 /** 阶段是否完成：明确属于该阶段的任务全部收尾，且至少有一个任务；"随时"通道的任务不影响判定。 */

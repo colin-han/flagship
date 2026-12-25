@@ -668,6 +668,15 @@ describe('任务状态一致性巡检 (TK-49)', () => {
     })
   })
 
+  describe('主任务与子任务', () => {
+    it('子任务只合入了主任务分支：不报「不在主工作分支」；尝试性主任务等用户确认：不报久未合并', async () => {
+      const h = th([task('TK-1', 'review', { main: { tentative: true } }), task('TK-2', 'merged', { parentId: 'TK-1' })], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-2', false)
+      for (let i = 0; i < 5; i++) await tick(h, 30)
+      expect(labels(h)).toEqual([])
+    })
+  })
+
   describe('merged 任务按 mergeCommit 判定（TK-202）', () => {
     it('分支 ref 被移走 / 覆盖，但 mergeCommit 已在主工作分支里：不告警；mergeCommit 不在主分支则仍按分支判定', async () => {
       const h = th([task('TK-1', 'merged', { mergeCommit: 'abc1234' }), task('TK-2', 'merged', { mergeCommit: 'def5678' })], [session('worker-1', 'idle')], {

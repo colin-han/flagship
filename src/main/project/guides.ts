@@ -9,7 +9,7 @@ const topicOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).
 const GUIDES: Record<string, string> = Object.fromEntries(Object.entries(FILES).map(([path, text]) => [topicOf(path), text]))
 
 /** 只在某个项目开关打开（on）或关闭时才有的 topic（TK-555 / TK-557）。 */
-const SWITCH_TOPICS: Readonly<Record<string, { key: RoleSwitchKey; on: boolean }>> = { board: { key: 'directToArchitect', on: true }, 'review-landing': { key: 'appMerge', on: false } }
+const SWITCH_TOPICS: Readonly<Record<string, { key: RoleSwitchKey; on: boolean }>> = { board: { key: 'directToArchitect', on: true }, 'review-landing': { key: 'appMerge', on: false }, subtasks: { key: 'appMerge', on: true } }
 
 type SwitchVars = Pick<PromptVars, 'switches'>
 

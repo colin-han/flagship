@@ -122,7 +122,7 @@ describe('假 git 与真 git 结果一致', () => {
       g('for-each-ref --format=%(refname:short)%09%(objectname) refs/heads'), g('for-each-ref --contains dev --format=%(refname) refs/heads'),
       g('branch -d dev'), g('branch -D dev'), g('branch -D dev'), g('branch -D main'), g('switch -q --detach HEAD'), g('branch --show-current'), g('rev-parse --abbrev-ref HEAD'), g('symbolic-ref -q HEAD'), g('switch -q main'), g('symbolic-ref --short HEAD'),
       g('update-ref refs/keep/a HEAD'), g('update-ref refs/keep/a HEAD nope'), g('rev-parse refs/keep/a'), g('update-ref -d refs/keep/a'), g('rev-parse --verify -q refs/keep/a'), g('branch -m main trunk'), g('branch --show-current'),
-      g('config user.x v'), g('config user.x'), g('config --unset user.x'), g('config user.x'), g('switch nope'), g('checkout nope'), g('rev-parse --abbrev-ref @{upstream}')
+      g('config user.x v'), g('config user.x'), g('config --unset user.x'), g('config user.x'), g('branch --no-track other trunk'), g('switch --quiet --detach'), g('branch --show-current'), g('switch -q trunk'), g('switch nope'), g('checkout nope'), g('rev-parse --abbrev-ref @{upstream}')
     ])
   })
 
@@ -139,6 +139,7 @@ describe('假 git 与真 git 结果一致', () => {
       g('merge --no-ff --no-commit t3'), g('status --porcelain'), g('status --porcelain=v2'), g('diff --name-only --diff-filter=U -z'), g('commit -m x'), g('switch t3'), g('merge --abort'), g('status --porcelain'), g('merge --abort'),
       put('a.txt', '没提交\n'), g('merge --no-edit t3'), g('checkout -q HEAD -- a.txt'), g('merge nope'), g('merge -q --no-edit t3'), put('a.txt', '解决\n'), put('n.txt', '解决\n'), g('add -A'), g('commit -q --no-edit'), g('log -1 --format=%B%p'), g('status --porcelain'),
       g('switch -q -c t4 HEAD~1'), put('late.txt', 't4\n'), g('add -A'), g('commit -q -m', 't4'), g('switch -q main'), put('late.txt', '没跟踪\n'), g('merge t4'), { del: 'late.txt' }, g('merge --no-edit t4'),
+      g('switch -q -c msg t1'), put('msg.txt', '1\n'), g('add -A'), g('commit -q -m', 'msg'), g('merge --no-ff --no-commit -m', '同步 main', 't2'), g('commit --no-edit -q'), g('log -1 --format=%B%p'),
       g('switch -q -c trunk t2'), g('merge --no-edit t3'), g('merge --abort'), g('switch -q -c t5 t1'), put('t5', '5\n'), g('add t5'), g('commit -q -m', 't5'), g('switch -q trunk'), g('merge -q --no-edit t5'), g('log -1 --format=%B')
     ])
   })

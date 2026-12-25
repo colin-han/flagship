@@ -47,6 +47,17 @@ volta run yarn check:merge
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
 
+## 主任务与子任务（D-128）
+
+几个任务要一起上线、或不确定要不要的尝试，用主任务加子任务，规格见 `docs/requirements/subtasks.md`：
+
+- 主任务有自己的分支（只在本机，不推送）。子任务从它切出、由 app 合回到它；**子任务不直接合 develop**。
+- 派子任务和验收之前，app 先把 develop 合进主任务分支；有冲突或检查没过，由接手的 worker 先解决。
+- 子任务全部合入后派 worker 验收：跑完整检查和压力段，再请求合并，一次合回 develop，只多一个合并提交。
+- 尝试性的主任务合回前必须由用户在确认讨论里选「合回」，任何自动流程和 agent 都不能代替。
+- 没合回的主任务和子任务不算已发布，不进发布说明，也不拦截发布。
+- 新增判断「任务已合并」的代码时要区分：子任务的 `merged` 只表示合入了主任务分支。
+
 ## 小改动直改（D-122）
 
 「任何改代码、改文档的工作都必须对应一个任务」的例外，只有 Architect 能用，规格见 `docs/requirements/quick-change.md`：

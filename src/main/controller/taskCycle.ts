@@ -260,7 +260,7 @@ export class TaskCycleService {
     }
     // 2. 规则计划：需要互斥资源的任务已在 dispatchPass 里派过，这里只给出它们的等待原因
     const input = await this.planInputOf(ctx, now)
-    const plan = planDispatch({ ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
+    const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
     if (JSON.stringify(plan.waits) !== prevWaits) {
@@ -276,6 +276,30 @@ export class TaskCycleService {
       } catch (e) {
         console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
       }
+    }
+  }
+
+  /**
+   * 子任务与主任务验收：派出前主任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
+   * 正在同步时给它留着 worker，同步完马上派；短时间内同步不了的，worker 先去做别的。
+   */
+  private async planWithMains(ctx: ProjectContext, input: DispatchInput): Promise<DispatchPlan> {
+    await ctx.mainTasks.check()
+    const skipped = new Map<string, string>()
+    const passed = new Set<string>()
+    for (;;) {
+      const plan = planDispatch({ ...input, resourceGate: (t) => skipped.get(t.id) ?? input.resourceGate?.(t) })
+      const held = new Map<string, string>()
+      const before = skipped.size
+      for (const { taskId } of plan.assignments) {
+        if (passed.has(taskId)) continue
+        const hold = await ctx.mainTasks.gate({ id: taskId })
+        if (!hold) passed.add(taskId)
+        else if (hold.skip) skipped.set(taskId, hold.reason)
+        else held.set(taskId, hold.reason)
+      }
+      if (skipped.size > before) continue
+      return { assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
     }
   }
 

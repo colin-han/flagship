@@ -4915,6 +4915,16 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
+  it('主任务与子任务：没打开时不能建；有没收尾的主任务时不能关', async () => {
+    await controller.openProject(1, 'alpha')
+    const mk = (): Promise<{ id: string }> => ctxOf().board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect', tentative: true })
+    await expect(mk()).rejects.toThrow('app 自动合并')
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    const m = await mk()
+    await expect(controller.updateProjectSettings(1, { appMerge: null })).rejects.toThrow(m.id)
+    expect(ctxOf().cfg.appMerge).toBe(true)
+  })
+
   it('打开：reviewer 立即隐藏，做完手上的才停；期间 app 不动它的目录，新请求不再给它', async () => {
     await controller.openProject(1, 'alpha')
     const id = await reviewing()

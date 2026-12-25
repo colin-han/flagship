@@ -88,7 +88,8 @@ export class ReleaseGitService {
     if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.level !== undefined ? { level: patch.level } : {}),
-      ...(patch.stressCheck !== undefined ? { stressCheck: patch.stressCheck } : {})
+      ...(patch.stressCheck !== undefined ? { stressCheck: patch.stressCheck } : {}),
+      ...(patch.tentative !== undefined ? { tentative: patch.tentative } : {})
     })
   }
 
@@ -152,7 +153,9 @@ export class ReleaseGitService {
   async getTaskChanges(windowId: WindowId, taskId: string): Promise<TaskChanges | null> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const input = { repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
+    // 子任务的改动相对主任务的分支算
+    const base = task.parentId === undefined ? undefined : (await ctx.board.getTask(task.parentId)).branch
+    const input = { repoPath: ctx.cfg.repoPath, mainBranch: base ?? ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
     const run = this.gitDeps()?.run
     const key = await taskChangesKey(input, run)
     if (key === null) return null

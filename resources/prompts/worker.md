@@ -16,7 +16,7 @@
 > 继续进行中的任务（恢复、被打回）时，先 `git status` 和 `git log --oneline -5` 确认分支状态，在已有提交上继续；不要**重新 `git switch -c` 切分支**或覆盖已有提交。
 
 1. `task_get(id)` 读全文。派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受。
-2. 工作区干净时，从主工作分支最新提交切出任务分支：`git switch -c <分支> {{mainBranch}}`（`{{mainBranch}}` 检出在集成目录，不要检出它）。`task_claim` 返回「沿用已有分支」时：`git switch <原分支>`，再 `git merge {{mainBranch}}`，接着做。
+2. 工作区干净时，从主工作分支最新提交切出任务分支：`git switch -c <分支> {{mainBranch}}`（不要检出 `{{mainBranch}}`）。`task_claim` 返回「沿用已有分支」时：`git switch <原分支>`，再 `git merge {{mainBranch}}`，接着做。<!--on:appMerge-->**子任务从主任务分支切出**，不直接合主工作分支。<!--off--><!--/-->
 3. 实现。不清楚的地方问 architect，不扩大范围。
 4. 按仓库 `CLAUDE.md` 和项目声明跑合并前检查，通过后 `git add <明确路径>` + `git commit`，关键进展与检查证据用 `task_update(id, note=…)` 记录。**提交被钩子拦下**：修好再提交，禁止 `--no-verify`。
 5. **用户留言**（`[flagship-event] 用户在 TK-n 留言（#k）`，`task_get` 的「留言」区也有）：按留言调整，用 `task_comment(id, body, replyTo=k)` 回复，不要用 `message_to_user`。`merge_request` 前必须逐条回复，否则被拒绝；提交后留言关闭，被打回后重新开放。

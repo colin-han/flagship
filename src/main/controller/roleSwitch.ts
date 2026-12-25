@@ -1,3 +1,4 @@
+import { isTaskClosed } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, visibleRuntimes, type RoleSwitchKey } from '../../shared/roleSwitches'
 import type { SessionConfig, SessionStatus } from '../../shared/types'
@@ -22,6 +23,8 @@ const ALIVE: ReadonlySet<SessionStatus> = new Set<SessionStatus>(['idle', 'busy'
 export interface RoleSwitchHooks {
   /** 打开前的检查，不满足时抛错（设置不会保存） */
   check?: (ctx: ProjectContext) => void
+  /** 关闭前的检查，不满足时抛错（设置不会保存） */
+  checkOff?: (ctx: ProjectContext) => Promise<void>
   /** 刚打开（配置已保存） */
   onEnabled?: (ctx: ProjectContext) => Promise<void>
   /** 刚关闭（配置已保存，会话即将拉起） */
@@ -55,9 +58,10 @@ export class RoleSwitchService {
     private readonly hooks: Record<RoleSwitchKey, RoleSwitchHooks>
   ) {}
 
-  /** 保存设置前调用：不能打开时抛错。 */
-  check(ctx: ProjectContext, key: RoleSwitchKey): void {
-    this.hooks[key].check?.(ctx)
+  /** 保存设置前调用：不能打开 / 关闭时抛错。 */
+  async check(ctx: ProjectContext, key: RoleSwitchKey, on: boolean): Promise<void> {
+    if (on) this.hooks[key].check?.(ctx)
+    else await this.hooks[key].checkOff?.(ctx)
   }
 
   /** 开关变化（配置已保存）后调用。 */
@@ -245,6 +249,10 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     stalledMs: 20 * 60_000,
     check: (ctx) => {
       if (mergeSessionConfig(ctx).cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree，不能打开「app 自动合并」')
+    },
+    checkOff: async (ctx) => {
+      const open = (await ctx.board.listTasks()).filter((t) => t.main && !isTaskClosed(t))
+      if (open.length > 0) throw new Error(`还有没做完的主任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)
