@@ -51,6 +51,11 @@ export class RunLogWriter {
     return this.chain
   }
 
+  /** 已经开始的写入全部结束（关闭项目时等它，之后才能删目录）。 */
+  idle(): Promise<void> {
+    return this.chain
+  }
+
   delivered(session: string, key: string): Promise<void> {
     return MESSAGE_KEY.test(key) ? this.append({ type: 'delivery', at: this.now(), key, session }) : this.chain
   }

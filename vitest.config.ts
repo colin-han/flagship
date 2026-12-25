@@ -45,6 +45,14 @@ const REAL_PROCESS_FILES = [
   'tests/main/project/settingsRepo.test.ts',
   // 合并检查：真实 git 取改动列表、真实 vitest 判断相关测试（TK-572）
   'tests/scripts/checkMerge.test.ts',
+  // Monitor 的 watch 脚本：真实 bash 与进程组（TK-120）
+  'tests/main/monitor/scriptProc.test.ts',
+  // 文件名转义交给真实 bash 解释（TK-576 从 quickChange.test.ts 拆出）
+  'tests/shared/quickChangeShell.test.ts',
+  // 依赖真实磁盘：原子替换、文件锁、数据库落盘与崩溃恢复（TK-576）
+  'tests/main/store/atomicFile.test.ts',
+  'tests/main/store/atomicFile.lock.test.ts',
+  'tests/main/store/timeline/timelineDisk.test.ts'
 ]
 
 const env = testGitEnv()
@@ -62,6 +70,8 @@ export default defineConfig({
           env,
           include: ['tests/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
           exclude: REAL_PROCESS_FILES,
+          // 临时目录与数据库放进内存、git 用假实现；启动进程或写真实磁盘的用例会失败（TK-576）
+          setupFiles: ['tests/helpers/memory/setup.ts'],
           // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
           maxWorkers: 4,
           testTimeout: 30_000,
@@ -76,6 +86,7 @@ export default defineConfig({
           environment: 'node',
           env: { ...env, FLAGSHIP_TEST_WAIT_MS: String(REAL_PROCESS_WAIT_MS) },
           include: REAL_PROCESS_FILES,
+          setupFiles: ['tests/helpers/processLimit.ts'],
           maxWorkers: 2,
           testTimeout: REAL_PROCESS_TIMEOUT_MS,
           hookTimeout: REAL_PROCESS_TIMEOUT_MS,

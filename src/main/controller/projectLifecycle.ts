@@ -35,6 +35,7 @@ import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
 import { openTimeline, type TimelineNote } from '../store/timeline/openTimeline'
+import { whenLocksIdle } from '../store/atomicFile'
 import { closeTimeline } from '../store/timeline/timelineStore'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
@@ -456,7 +457,9 @@ export class ProjectLifecycleService {
       }),
       note: (line) => startup?.note?.(line),
       report: (detail) => this.h.reportAppError(detail),
-      ...(wdCfg?.timeoutMs !== undefined ? { timeoutMs: wdCfg.timeoutMs } : {})
+      ...(wdCfg?.timeoutMs !== undefined ? { timeoutMs: wdCfg.timeoutMs } : {}),
+      ...(wdCfg?.setTimer ? { setTimer: wdCfg.setTimer } : {}),
+      ...(wdCfg?.clearTimer ? { clearTimer: wdCfg.clearTimer } : {})
     })
     watchdog.start()
     try {
@@ -810,6 +813,9 @@ export class ProjectLifecycleService {
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
+      // 不等结果的后台写入（看板对账、待送达消息、运行记录等）还在写时，删除项目会失败，或把目录又建出来（TK-576）
+      await ctx.runLog.idle()
+      await whenLocksIdle(ctx.dir)
       this.h.contexts.delete(slug)
       if (this.h.resources.service.mutexDefs().length > 0) void this.h.taskCycle.checkDispatch() // 释放的互斥资源可以给别的项目了
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined

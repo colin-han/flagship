@@ -44,8 +44,10 @@ describe('StartupLog（TK-227）', () => {
     expect(left).toContain('hot-update-1.log')
   })
 
-  it('目录不可写时静默降级，不抛出', () => {
-    const log = new StartupLog({ dir: '/proc/definitely/not/writable', t0: Date.now() })
+  it('目录不可写时静默降级，不抛出', async () => {
+    // 上级是文件，建不出目录
+    await writeFile(join(dir, 'file'), '')
+    const log = new StartupLog({ dir: join(dir, 'file', 'logs'), t0: Date.now() })
     expect(() => {
       log.mark('x')
       log.span('y', 1)

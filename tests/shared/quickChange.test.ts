@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { checksBlockMerge, filesPlaceholderQuoted, fillFiles, quickSizeOf, sameChanges, shellQuotePath, testsToRun } from '../../src/shared/review/quickChange'
+import { checksBlockMerge, filesPlaceholderQuoted, quickSizeOf, sameChanges, testsToRun } from '../../src/shared/review/quickChange'
 import type { ReviewFile, ReviewFileInfo } from '../../src/shared/review/types'
 
 const info = (path: string, added: number, removed = 0, group: 'code' | 'test' = 'code', change: ReviewFileInfo['change'] = 'modified'): ReviewFileInfo => ({ path, change, kind: 'text', group, added, removed })
@@ -24,12 +23,6 @@ describe('直改规模', () => {
 })
 
 describe('{files}', () => {
-  it('文件名里的任何字符都不会被 shell 解释', () => {
-    const files = ['a b.ts', "it's.ts", '$(touch pwned).ts', '`id`;x.ts', '-rf', 'a\nb.ts', '中文.ts']
-    const out = execFileSync('bash', ['-c', fillFiles(`printf '%s\\0' {files}`, files)], { encoding: 'utf8' })
-    expect(out.split('\0').slice(0, -1)).toEqual(files.map((f) => (f === '-rf' ? './-rf' : f)))
-    expect(shellQuotePath("it's")).toBe(`'it'\\''s'`)
-  })
   it('写在引号里的占位符能识别出来', () => {
     for (const c of ['run "{files}"', "run '{files}'", 'sh -c "x {files}"', 'x `y {files}`']) expect(filesPlaceholderQuoted(c), c).toBe(true)
     for (const c of ['run {files}', 'run "a" {files}', "run 'a\"' {files}", 'run \\" {files}']) expect(filesPlaceholderQuoted(c), c).toBe(false)
