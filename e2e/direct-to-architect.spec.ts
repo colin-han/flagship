@@ -46,6 +46,7 @@ test('打开开关后停用两个角色，消息由 app 直接送给 Architect�
   await expect(rowOf('triage')).toHaveCount(0)
   await expect(rowOf('task-manager')).toHaveCount(0)
   await expect(rowOf('reviewer')).toBeVisible()
+  await expect(page.getByTestId('group-subtitle-infra')).toHaveText('合并')
 
   const box = page.locator('.composer textarea')
   await box.fill('把按钮改成蓝色')
