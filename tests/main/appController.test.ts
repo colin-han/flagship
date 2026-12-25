@@ -2587,7 +2587,7 @@ describe('state.json 持久化与恢复', () => {
     )
   })
 
-  it('成本面板窗口（TK-73）：位置 / 大小单独存入 state.json，不混进项目窗口；重启后可读回', async () => {
+  it('状态窗口（TK-73）：位置 / 大小单独存入 state.json，不混进项目窗口；重启后可读回', async () => {
     const geo = { bounds: { x: 10, y: 20, width: 1000, height: 700 }, isMaximized: false, isFullScreen: false, displayId: 2 }
     controller.setCostWindowGeometry(geo)
     await controller.saveWindowStateNow()
@@ -2602,7 +2602,7 @@ describe('state.json 持久化与恢复', () => {
     await expect(controller.costWindowToRestore()).resolves.toBeUndefined()
   })
 
-  it('成本面板：openCostWindow 交给宿主；点击任务号在对应项目窗口打开详情（已打开则聚焦，未打开则新建窗口并暂存引用）', async () => {
+  it('状态窗口：openCostWindow 交给宿主；点击任务号在对应项目窗口打开详情（已打开则聚焦，未打开则新建窗口并暂存引用）', async () => {
     const opened: number[] = []
     host.openCostWindow = () => void opened.push(1)
     controller.openCostWindow()
@@ -4691,6 +4691,9 @@ describe('消息直达 Architect（TK-555）', () => {
     })
   })
 
+  /** 运行状态页（TK-558）据此算送达耗时 */
+  const runLog = async (): Promise<string[]> => (await readFile(join(paths.projectDir('alpha'), 'run-log.jsonl'), 'utf8')).split('\n').filter((l) => l.includes('"delivery"'))
+
   it('收件人忙碌：用户消息立即写出并记「正忙」，app 事件仍等空闲', async () => {
     alive = alive.map((a) => (a.name === 'alpha-architect' ? { ...a, status: 'busy' as const } : a))
     await controller.openProject(1, 'alpha')
@@ -4701,6 +4704,8 @@ describe('消息直达 Architect（TK-555）', () => {
     await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
     expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
     await waitFor(async () => expect((await routed()).at(-1)?.text).toBe('→ alpha-architect: 已送达（收件人正忙）'))
+    const seq = (await routed()).at(-1)?.inputSeq
+    await waitFor(async () => expect((await runLog()).map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ key: `input:${seq}`, session: 'alpha-architect' })]))
   })
 
   it('送达前退出 app：重启后送达且只送一次', async () => {
@@ -4721,6 +4726,7 @@ describe('消息直达 Architect（TK-555）', () => {
     expect(await routed()).toHaveLength(1)
     await ready('architect')
     expect(writesTo('architect')).toHaveLength(1)
+    expect(await runLog()).toHaveLength(1)
   })
 
   it('写进会话后、记账前退出：重启后从会话记录认出已送达，不再送第二次', async () => {

@@ -164,6 +164,9 @@ interface UiState {
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
   openDetail(ref: string): void
+  /** 要滚动到的主入口消息 seq（状态窗口点开某条消息，TK-558）；主入口处理后清空 */
+  mainJump: number | null
+  clearMainJump(): void
   /** 详情面板后退 / 前进一步（不能走时什么也不做） */
   detailGo(dir: 'back' | 'forward'): void
   closeDetail(): void
@@ -671,7 +674,16 @@ export const useStore = create<UiState>((set, get) => {
       set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
       if (selected !== 'main') recordRecent(terminalRef(selected))
     },
+    mainJump: null,
+    clearMainJump() {
+      set({ mainJump: null })
+    },
     openDetail(ref) {
+      // `#seq`：主入口里的某条消息，不开详情面板
+      if (/^#\d+$/.test(ref)) {
+        set({ selected: 'main', mainJump: Number(ref.slice(1)) })
+        return
+      }
       // 已绑定讨论的文件（TK-489）：点击文件引用直接打开该讨论详情，不经过文件预览
       const target = boundDiscussionOf(ref, get().discussions) ?? ref
       set((s) => ({ detailRef: target, detailNav: pushDetailNav(s.detailNav, s.detailRef, target) }))

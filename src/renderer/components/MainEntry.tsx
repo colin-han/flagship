@@ -824,6 +824,17 @@ export function MainEntry(): React.JSX.Element {
     // 高亮放到下一帧设置（effect 里不同步 setState）
     requestAnimationFrame(() => setHighlight(req.seq))
   }, [jumpTick])
+  const mainJump = useStore((s) => s.mainJump)
+  useEffect(() => {
+    if (mainJump === null || items.length === 0) return
+    // 放到下一帧：effect 里不同步 setState
+    const frame = requestAnimationFrame(() => {
+      useStore.getState().clearMainJump()
+      jumpTo(mainJump, false)
+    })
+    return () => cancelAnimationFrame(frame)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- jumpTo 每次渲染都是新的
+  }, [mainJump, items])
   useEffect(() => () => {
     if (highlightTimer.current) clearTimeout(highlightTimer.current)
   }, [])

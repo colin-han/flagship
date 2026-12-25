@@ -1,4 +1,4 @@
-/* 成本面板（TK-73）：独立窗口，深色主题与主界面一致 */
+/* 状态窗口（TK-73）：独立窗口，深色主题与主界面一致 */
 :root { --cost-c0: #5b8def; --cost-c1: #4cc38a; --cost-c2: #f0a04b; --cost-c3: #e5584f; --cost-c4: #b07cf0; --cost-c5: #2fc4c4; }
 .cost-app { display: flex; flex-direction: column; height: 100%; background: var(--bg); color: var(--text); }
 .cost-header { padding: 12px 16px 0; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
@@ -57,3 +57,11 @@
 .cost-stack > i { display: block; height: 100%; }
 .cost-category-row td { color: var(--text-dim); border-top: 1px solid var(--border); }
 
+
+/* 运行状态页（TK-558） */
+.run-pages { align-self: center; }
+.cost-header:not(:has(.cost-tabs)) { padding-bottom: 10px; }
+.run-h2 { margin: 8px 0 0; font-size: 15px; }
+.run-h3 { margin: 4px 0 0; font-size: 13px; color: var(--text-dim); font-weight: 500; }
+.run-tag { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; color: var(--text-dim); }
+.cost-body > * { flex-shrink: 0; }

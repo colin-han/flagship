@@ -269,7 +269,7 @@ describe('applyStartupIntent（TK-155）', () => {
     expect(applyStartupIntent(NEW_PROJECT_HASH, false, () => opened++)).toBe(true)
     expect(opened).toBe(1)
   })
-  it('不带意图（恢复窗口 / 打开已有项目 / 成本面板 hash）：不打开', () => {
+  it('不带意图（恢复窗口 / 打开已有项目 / 状态窗口 hash）：不打开', () => {
     let opened = 0
     expect(applyStartupIntent('', false, () => opened++)).toBe(false)
     expect(applyStartupIntent('#cost', false, () => opened++)).toBe(false)

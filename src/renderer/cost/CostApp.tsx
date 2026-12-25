@@ -29,6 +29,7 @@ import {
 } from '../costLogic'
 import { CostChart, CostLegend } from './CostCharts'
 import { CostRealtimeView } from './CostRealtimeView'
+import { RunStatusView } from './RunStatusView'
 import { ProjectIconView } from '../components/ProjectIconView'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
@@ -434,13 +435,14 @@ function TaskTable({ data, configs, projectNames, agent, setAgent, openTask }: {
   )
 }
 
-/** 成本面板（独立窗口）：筛选、总览曲线、按项目 → agent、按任务。 */
+/** 状态窗口（独立窗口）：「成本」页（筛选、总览曲线、按项目 → agent、按任务）与「运行状态」页。 */
 export function CostApp(): React.JSX.Element {
   useAppStatusFeeds()
   const [preset, setPreset] = useState<RangePreset>('7d')
   const [custom, setCustom] = useState<{ from?: string; to?: string }>({})
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
+  const [page, setPage] = useState<'cost' | 'run'>('cost')
   const [series, setSeries] = useState<SeriesMode>('module')
   const [expandWorkers, setExpandWorkers] = useState(false)
   const [agentFilter, setAgentFilter] = useState<string | null>(null)
@@ -483,12 +485,37 @@ export function CostApp(): React.JSX.Element {
     else download('flagship-cost-projects.csv', summaryCsv(visible))
   }
 
+  const pageNav = (
+    <nav className="cost-seg run-pages" role="tablist" aria-label="页面">
+      {([['cost', '成本'], ['run', '运行状态']] as const).map(([k, label]) => (
+        <button type="button" role="tab" key={k} aria-selected={page === k} className={page === k ? 'on' : ''} onClick={() => setPage(k)}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  )
+
+  if (page === 'run')
+    return (
+      <div className="cost-app" data-testid="cost-app">
+        <TitleBar title="状态" />
+        <header className="cost-header">
+          <div className="cost-title-row">
+            <h1>状态窗口</h1>
+            {pageNav}
+          </div>
+        </header>
+        <RunStatusView />
+      </div>
+    )
+
   return (
     <div className="cost-app" data-testid="cost-app">
-      <TitleBar title="成本" />
+      <TitleBar title="状态" />
       <header className="cost-header">
         <div className="cost-title-row">
-          <h1>成本面板</h1>
+          <h1>状态窗口</h1>
+          {pageNav}
           <span className="cost-disclaimer">按 API 价格估算，订阅用户的实际支出可能不同</span>
         </div>
         <div className="cost-filters">

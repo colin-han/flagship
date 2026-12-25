@@ -47,7 +47,7 @@ export function editMenuEntries(p: EditMenuParams): EditMenuEntry[] {
 }
 
 /**
- * 给窗口挂上原生编辑右键菜单（所有窗口共用：主窗口、成本面板、总览）。
+ * 给窗口挂上原生编辑右键菜单（所有窗口共用：主窗口、状态窗口、总览）。
  * 渲染进程对 contextmenu 调了 preventDefault（如时间线消息菜单）时，Electron 不会触发该事件。
  */
 export function attachContextMenu(win: BrowserWindow): void {

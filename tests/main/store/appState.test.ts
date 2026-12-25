@@ -80,7 +80,7 @@ describe('loadAppState', () => {
   })
 })
 
-describe('parseAppState：成本面板窗口（TK-73）', () => {
+describe('parseAppState：状态窗口（TK-73）', () => {
   const bounds = { x: 1, y: 2, width: 900, height: 600 }
   it('单独一项：解析位置 / 大小，不带 slug，也不混进项目窗口列表', () => {
     const s = parseAppState({ openProjects: ['a'], costWindow: { bounds, isMaximized: true, isFullScreen: false, displayId: 3, slug: 'ignored' } })
