@@ -73,6 +73,8 @@ export interface SessionManagerDeps {
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean }) => string
   pollMs?: number
+  /** 从 since（墙钟毫秒）到现在实际清醒的时长（扣掉系统休眠，TK-579）；缺省按墙钟 */
+  awake?: (since: number) => number
   /** 等待用（验证启动结果）；缺省 setTimeout。测试可注入 */
   sleep?: (ms: number) => Promise<void>
   /** app 级共享的会话列表轮询（TK-81）；提供时不再自己定时执行 `claude agents --json`，改为订阅共享结果 */
@@ -1201,7 +1203,8 @@ export class SessionManager extends EventEmitter {
         } else if (before === 'failed' || before === 'dormant') {
           continue
         } else if (before === 'starting') {
-          if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
+          const since = this.startedAt.get(role) ?? 0
+          if ((this.deps.awake?.(since) ?? Date.now() - since) < START_GRACE_MS) continue
           this.startedAt.delete(role)
           const crash = await this.crashedByDaemon(rt)
           rt.status = 'failed'

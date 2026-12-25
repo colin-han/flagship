@@ -65,6 +65,7 @@ import { LoadingScreenService } from './controller/loadingScreen'
 import { UserInputService } from './controller/userInput'
 import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
+import { SleepLedger } from './proc/awakeClock'
 import { ContextMonitorService } from './controller/contextMonitor'
 import { ActivitySummaryService } from './controller/activitySummary'
 import { QuotaService } from './controller/quota'
@@ -179,6 +180,8 @@ export class AppController {
   readonly crossProject: CrossProjectService
   crossProjectTimer: ReturnType<typeof setInterval> | undefined
   readonly watchdog: Watchdog
+  /** 休眠账本：派单确认、会话启动宽限、巡检时长都扣掉系统休眠（TK-579） */
+  readonly sleeps: SleepLedger
   readonly selfProject: string
   readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
@@ -441,9 +444,10 @@ export class AppController {
       activeSlugs: () => new Set([...this.contexts.values()].filter((ctx) => ctx.activated).map((ctx) => ctx.cfg.slug)),
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
+    this.sleeps = new SleepLedger(deps.watchdogNow)
     this.watchdog = new Watchdog({
-      // 注入了假时钟（测试）就不做休眠检测；真实运行用单调时钟（休眠时不前进）与墙钟之差算休眠时长（TK-256）
-      ...(deps.watchdogNow ? { now: deps.watchdogNow } : { monotonic: () => performance.now() }),
+      ...(deps.watchdogNow ? { now: deps.watchdogNow } : {}),
+      sleeps: this.sleeps,
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
         [...this.contexts.values()]
@@ -860,6 +864,7 @@ export class AppController {
     this.terminals.attachTimer = undefined
     this.cost.dispose()
     this.sleepGuard.dispose()
+    this.sleeps.stop()
     if (this.sleepCost.sleepTimer) clearInterval(this.sleepCost.sleepTimer)
     this.sleepCost.sleepTimer = undefined
     this.claudeRuntime.agentsPoller?.dispose()

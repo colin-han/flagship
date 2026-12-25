@@ -1,5 +1,6 @@
 import { execFile, type ChildProcess, type ExecFileException } from 'node:child_process'
 import { execLabel, recordExecTime } from '../execStats'
+import { awakeTimeout } from './awakeClock'
 
 /**
  * 有上限的子进程执行（TK-564）：保证在限定时间内一定返回，不论子进程怎样。
@@ -7,6 +8,7 @@ import { execLabel, recordExecTime } from '../execStats'
  * 不直接用 `execFile` 的 `timeout`：它到点只发一次 SIGTERM，之后仍要等子进程真正退出才回调——子进程忽略 SIGTERM、
  * 或卡在内核里时永远不回调，等它的轮询 / 派单就此停住，只有重启 app 才恢复。
  * 这里到点先 SIGTERM，仍不退出再 SIGKILL，还不退出就不再等它，直接报超时。
+ * `timeout` 只计清醒时长，系统休眠不算（TK-579）。
  */
 
 /** 没有指定 `timeout` 时的上限。 */
@@ -47,11 +49,13 @@ export function execBounded(file: string, args: readonly string[], opts: Bounded
   const started = Date.now()
   return new Promise((resolve, reject) => {
     let timer: NodeJS.Timeout | undefined
+    let cancelTimeout = (): void => undefined
     let timedOut = false
     const timeoutError = (): BoundedExecError<string | Buffer> =>
       Object.assign(new Error(`${file} ${args[0] ?? ''} 超过 ${Math.round(timeout / 1000)} 秒没有完成，已放弃`.replace(/\s+/g, ' ')), { killed: true, timedOut: true, signal: 'SIGKILL' as const, stdout: empty, stderr: empty })
 
     const child: ChildProcess = execFile(file, [...args], { ...rest, encoding: encoding === 'buffer' ? 'buffer' : 'utf8' }, (err, stdout, stderr) => {
+      cancelTimeout()
       clearTimeout(timer)
       recordExecTime(execLabel(file, args), Date.now() - started)
       if (timedOut) reject(Object.assign(timeoutError(), { stdout, stderr }))
@@ -69,7 +73,7 @@ export function execBounded(file: string, args: readonly string[], opts: Bounded
         // 已退出
       }
     }
-    timer = setTimeout(() => {
+    cancelTimeout = awakeTimeout(timeout, () => {
       timedOut = true
       kill('SIGTERM')
       timer = setTimeout(() => {
@@ -82,6 +86,6 @@ export function execBounded(file: string, args: readonly string[], opts: Bounded
           reject(timeoutError())
         }, killGraceMs)
       }, killGraceMs)
-    }, timeout)
+    })
   })
 }
