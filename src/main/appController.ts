@@ -85,7 +85,6 @@ import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
-import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { ArchiveRequestService } from './controller/archiveRequests'
 import { ArchiveRequestStore } from './project/archiveRequestStore'
@@ -150,8 +149,6 @@ export class AppController {
   readonly overview: OverviewService
   /** 后台项目无事可做时自动关闭（TK-331） */
   readonly backgroundIdle: BackgroundIdleCloser
-  /** 手机远程（TK-267） */
-  readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
   /** 集成目录不干净的明细与隔离区（TK-487） */
   readonly integrationDirty: IntegrationDirtyOps
@@ -293,7 +290,6 @@ export class AppController {
     })
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
-    this.remoteOps = new RemoteOps(this)
     this.integrationDirty = new IntegrationDirtyOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
@@ -816,7 +812,6 @@ export class AppController {
   dispose(): void {
     this.resources.dispose()
     this.external.service.dispose()
-    this.remoteOps.service.dispose()
     this.smartNetwork.dispose()
     this.overview.dispose()
     this.backgroundIdle.dispose()
@@ -907,8 +902,6 @@ export class AppController {
     await this.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
   }
 
-  /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
-  remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
 
   /** 用户点限额徽标「额度已恢复，立即解除」（TK-64）：解除当前项目该角色所属账号的限额；该账号没有限额时返回 false。 */
   quotaResume(windowId: WindowId, role: string): Promise<boolean> {
@@ -1164,7 +1157,6 @@ export class AppController {
   welcomeDismiss(): Promise<void> {
     return markWelcomeSeen(this.deps.paths.dataDir)
   }
-  get remote(): RemoteOps['service'] { return this.remoteOps.service }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
   closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }

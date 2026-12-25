@@ -165,7 +165,6 @@ export const IPC = {
   listCoserProfiles: 'flagship:listCoserProfiles',
   importCoserProfile: 'flagship:importCoserProfile',
   testProfileConnection: 'flagship:testProfileConnection',
-  remoteState: 'flagship:remoteState',
   networkState: 'flagship:networkState',
   openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
   listSkills: 'flagship:listSkills',
@@ -200,11 +199,6 @@ export const IPC = {
   agentRequestDecide: 'flagship:agentRequestDecide',
   agentGrantList: 'flagship:agentGrantList',
   agentGrantRevoke: 'flagship:agentGrantRevoke',
-  remoteSetRelay: 'flagship:remoteSetRelay',
-  remoteSetAdminToken: 'flagship:remoteSetAdminToken',
-  remotePair: 'flagship:remotePair',
-  remoteRevoke: 'flagship:remoteRevoke',
-  remotePageHash: 'flagship:remotePageHash',
   listOpenProjects: 'flagship:listOpenProjects',
   moveUserInput: 'flagship:moveUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',
@@ -267,8 +261,6 @@ export const IPC_PUSH = {
   archiveConfirm: 'flagship:push:archiveConfirm',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
-  /** 手机远程（TK-267）状态变化：设置页刷新 */
-  remoteState: 'flagship:push:remoteState',
   /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */

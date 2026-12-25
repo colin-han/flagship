@@ -37,7 +37,7 @@ export function activeSessionNames(cfg: SwitchConfig, sessionNames: Readonly<Rec
   return Object.fromEntries(Object.entries(sessionNames).filter(([role]) => !retired.has(role)))
 }
 
-/** 运行时会话列表去掉被停用的角色（推给界面、总览、手机端前用）。 */
+/** 运行时会话列表去掉被停用的角色（推给界面、总览前用）。 */
 export function visibleRuntimes<T extends { role: string }>(cfg: SwitchConfig, list: readonly T[]): T[] {
   const retired = retiredRoles(cfg)
   return list.filter((s) => !retired.has(s.role))

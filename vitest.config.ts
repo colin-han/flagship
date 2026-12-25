@@ -28,14 +28,10 @@ const REAL_PROCESS_FILES = [
   'tests/scripts/updateWatchdog.test.ts',
   // 项目集成目录文件树：真实 git ls-files 用例（TK-32）
   'tests/main/files/projectFiles.test.ts',
-  // 手机远程端到端：本地假中继（真实 HTTP 往返，TK-267）
-  'tests/main/remote/remoteRelay.test.ts',
   // `flagship` 命令行：真实子进程 + 真实本地接口（D-117）
   'tests/main/external/cli.test.ts',
   // 一次性审查：真实 git + 假 claude 进程（TK-556）
   'tests/main/review/decisionReview.test.ts',
-  // 中继部署脚本（TK-265）
-  'tests/relayScripts.test.ts'
 ]
 
 const alias = { '@shared': resolve(__dirname, 'src/shared') }

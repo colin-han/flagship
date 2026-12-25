@@ -76,7 +76,7 @@ export class UserInputService {
     await this.sendUserInputTo(this.h.requireBound(windowId), text, attachments, replyToSeq)
   }
 
-  /** 同 {@link sendUserInput}，按项目上下文发送（手机远程的 message 指令走这里，TK-267）；返回写入的 user_input 事件 seq。 */
+  /** 同 {@link sendUserInput}，按项目上下文发送；返回写入的 user_input 事件 seq。 */
   async sendUserInputTo(ctx: ProjectContext, text: string, attachments: Attachment[] = [], replyToSeq?: number): Promise<number> {
     const checked = this.checkAttachments(ctx, attachments)
     let replyTo: ReplyTo | undefined

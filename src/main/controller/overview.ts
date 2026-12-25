@@ -29,7 +29,7 @@ export class OverviewService {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** 退出后不再推送：收尾中仍在写入的事件会再次触发 changed() */
   private disposed = false
-  /** 主进程内的订阅者（手机远程上传等，TK-267）：与广播同一时机触发 */
+  /** 主进程内的订阅者（后台项目空闲检查）：与广播同一时机触发 */
   private readonly listeners = new Set<() => void>()
 
   constructor(h: OverviewServiceHost) {

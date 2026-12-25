@@ -24,14 +24,12 @@ describe('QuotaUsageService（TK-266）', () => {
     expect(changes()).toBe(0)
     cur.limit = { kind: '5h', resetsAt: '2026-11-21T13:00:00.000Z' }
     expect(svc.get()).toMatchObject({ source: 'limit-event', limited: cur.limit })
-    expect(svc.remote()).toBeUndefined() // 没有数字不进手机快照
   })
 
-  it('读到数字：输出两个窗口、updatedAt 与 source；通知变化；手机快照只含数字', async () => {
+  it('读到数字：输出两个窗口、updatedAt 与 source；通知变化', async () => {
     const { svc, clock, changes } = setup({ provider: { name: 'oauth-usage', read: async () => READING } })
     await svc.refresh()
     expect(svc.get()).toEqual({ ...READING, updatedAt: new Date(clock.now()).toISOString(), source: 'oauth-usage' })
-    expect(svc.remote()).toEqual({ ...READING, updatedAt: new Date(clock.now()).toISOString(), source: 'oauth-usage' })
     expect(changes()).toBe(1)
   })
 
@@ -115,7 +113,7 @@ describe('QuotaUsageService（TK-266）', () => {
       }
     })
     await svc.refresh()
-    const all = JSON.stringify({ logs, usage: svc.get(), remote: svc.remote() })
+    const all = JSON.stringify({ logs, usage: svc.get() })
     expect(all).not.toContain(token)
     expect(all).not.toContain(bearer)
     expect(all).not.toContain('sk-ant')

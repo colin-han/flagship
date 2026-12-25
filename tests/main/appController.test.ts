@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from 'node:fs'
+import { workerTier } from '../../src/shared/dispatchRules'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -17,8 +18,6 @@ import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import type { ModelProfiles } from '../../src/shared/modelProfiles'
-import type { RemoteCommand } from '../../src/shared/remote'
-import { appendForm } from '@flagship/board-core'
 import type { ProjectContext as ProjectContextT } from '../../src/main/controller/types'
 import { manualClock } from '../helpers/clock'
 import { fakeCipher } from '../helpers/fakeCipher'
@@ -2237,17 +2236,15 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
 describe('跨项目总览 (TK-211)', () => {
   const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
 
-  it('额度（TK-266）：未接入时总览快照 source=none、手机快照无额度；注入 provider 后带数字', async () => {
+  it('额度（TK-266）：未接入时总览快照 source=none、注入 provider 后带数字', async () => {
     await seedProject('gamma')
     const snap = await controller.getOverview()
     expect(snap.quota.source).toBe('none')
     expect(snap.quota.fiveHour).toBeUndefined()
-    expect(controller.remoteQuota()).toBeUndefined()
     const withProvider = makeController({ quotaUsageProvider: { name: 'stub', read: async () => ({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 } }) } })
     await withProvider.getOverview() // 触发一次后台读取
-    await waitFor(() => withProvider.remoteQuota() !== undefined)
-    expect(withProvider.remoteQuota()).toMatchObject({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 }, source: 'stub' })
-    expect((await withProvider.getOverview()).quota.source).toBe('stub')
+    await waitFor(async () => (await withProvider.getOverview()).quota.source === 'stub')
+    expect((await withProvider.getOverview()).quota).toMatchObject({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 }, source: 'stub' })
   })
 
   it('roadmap（TK-258）：已打开与已关闭的项目都带阶段进度；阶段 / 任务变化后推送 overviewChanged', async () => {
@@ -3919,52 +3916,6 @@ describe('临时禁用 worker（TK-215）', () => {
   })
 })
 
-describe('手机远程指令路由（TK-267）', () => {
-  const base = (over: Record<string, unknown>): RemoteCommand => ({ id: 'cmd-0001-aaaa', ts: new Date().toISOString(), project: 'alpha', ...over }) as RemoteCommand
-  const ctxOf = (): ProjectContextT => {
-    const c = controller.contexts.get('alpha')
-    if (!c) throw new Error('no ctx')
-    return c
-  }
-
-  it('answer：表单答复走 assembleAnswer → 讨论回复（needs-user → answered）；纯文本回复；已作答的表单拒绝', async () => {
-    await controller.openProject(1, 'alpha')
-    const questions = [{ id: 'q1', prompt: '选哪个', type: 'single' as const, options: ['甲', '乙'] }]
-    const d = await ctxOf().board.createDiscussion({ title: '选型', body: appendForm('问题', questions), needsUser: true, createdBy: 'alpha-architect' })
-    await expect(controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, formKey: 'question', answers: { q1: { picked: [1] } }, text: '尽快' }))).resolves.toBe(`已回复 ${d.id}`)
-    const after = await ctxOf().board.getDiscussion(d.id)
-    expect(after.status).toBe('answered')
-    expect(after.body).toContain('1. 选哪个：选 B（乙）')
-    expect(after.body).toContain('补充：尽快')
-    await expect(controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, formKey: 'question', answers: { q1: { picked: [0] } } }))).rejects.toThrow(/已作答/)
-    await controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, text: '再补一句' }))
-    expect((await ctxOf().board.getDiscussion(d.id)).body).toContain('再补一句')
-  })
-
-  it('message：发到主入口（与界面同一路径）；提到别的已打开项目的名称也直接发（防发错检查已下线，TK-392）', async () => {
-    await controller.openProject(1, 'alpha')
-    await controller.openProject(2, 'beta')
-    await expect(controller.remoteOps.execute(base({ type: 'message', text: '手机上的消息' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
-    await expect(controller.remoteOps.execute(base({ type: 'message', text: '去看看 Project beta 的卡片' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
-    const events = await controller.listEvents(1)
-    expect(events.filter((e) => e.kind === 'user_input').map((e) => e.text)).toEqual(['手机上的消息', '去看看 Project beta 的卡片'])
-  })
-
-  it('session：worker 暂停 / 恢复 = 禁用 / 启用；重启走现有重启路径；非 worker 只能重启；审计事件写进时间线', async () => {
-    await controller.openProject(1, 'alpha')
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-worker-1', action: 'pause' }))).resolves.toContain('alpha-worker-1 已临时禁用')
-    expect(ctxOf().cfg.sessions.find((s) => s.role === 'worker-1')?.disabled).toMatchObject({ reason: '手机远程' })
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-worker-1', action: 'resume' }))).resolves.toContain('已启用')
-    expect(ctxOf().cfg.sessions.find((s) => s.role === 'worker-1')?.disabled).toBeUndefined()
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-reviewer', action: 'pause' }))).rejects.toThrow(/只支持重启/)
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-reviewer', action: 'restart' }))).resolves.toBe('已重启 alpha-reviewer')
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'beta-worker-1', action: 'restart' }))).rejects.toThrow(/不属于项目 alpha/)
-    await expect(controller.remoteOps.execute(base({ project: 'beta', type: 'message', text: 'x' }))).rejects.toThrow(/未在电脑上打开/)
-    await controller.remoteOps.audit('alpha', '来自手机（我的手机）：重启会话 alpha-reviewer —— 已执行：已重启 alpha-reviewer')
-    expect((await controller.listEvents(1)).find((e) => e.kind === 'remote_command')).toMatchObject({ actor: 'user', text: expect.stringContaining('来自手机') })
-  })
-})
-
 describe('模型 Profile（TK-278）', () => {
   const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
   /** 6 槽位齐全的 Profile（worker-middle 用完整 id，triage 带 modelProvider 覆盖）。 */
@@ -4015,9 +3966,8 @@ describe('模型 Profile（TK-278）', () => {
     await controller.sessionAction(1, 'architect', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-architect', model: 'opus' })
     // 档位由槽位直接决定：worker-1 配置模型是 opus（推断 H），绑 worker-middle 后是 M
-    // 档位由槽位直接决定：worker-1 配置模型是 opus（推断 H），绑 worker-middle 后是 M（快照的 tier 字段）
-    const collected = await controller.remoteOps.collect()
-    expect(collected[0]?.sessions?.find((x) => x.name === 'alpha-worker-1')?.tier).toBe('M')
+    const worker = (await cfgOf())?.sessions.find((s) => s.role === 'worker-1')
+    expect(worker && workerTier(worker)).toBe('M')
   })
 
   it('切换 Profile 内容：绑定槽位的运行中会话标记重启，重启后用新模型；项目引用变更同样生效', async () => {
@@ -4675,11 +4625,6 @@ describe('消息直达 Architect（TK-555）', () => {
       await ctxOf().schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task: { title: '合并', body: 'b', priority: 'P2' }, createdBy: 'alpha-architect' })
       await controller.sendUserInput(1, '@daily-merge 改成 10 点')
       await expectOnly('architect', '用户消息：[调整 scheduler daily-merge]\n@daily-merge 改成 10 点')
-    })
-
-    it('手机远程的消息 → architect', async () => {
-      await controller.remoteOps.execute({ id: 'cmd-0001-aaaa', ts: new Date().toISOString(), project: 'alpha', type: 'message', text: '手机上的消息' } as RemoteCommand)
-      await expectOnly('architect', '用户消息：手机上的消息')
     })
 
     it('从别的项目移过来的消息也直接送达', async () => {

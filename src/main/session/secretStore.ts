@@ -27,18 +27,11 @@ export class SecretStore {
   constructor(
     private readonly dataDir: string,
     private readonly cipher: SecretCipher | undefined,
-    private readonly log: (msg: string) => void = () => undefined,
-    /** 文件名（默认 secrets.json）；手机远程的密钥单独存一个文件（remote-secrets.json），不混进 profile 密钥 */
-    private readonly fileName: string = FILE
+    private readonly log: (msg: string) => void = () => undefined
   ) {}
 
   private get file(): string {
-    return join(this.dataDir, this.fileName)
-  }
-
-  /** 只有默认的 profile 密钥库才导入旧 .env.local。 */
-  private get migrates(): boolean {
-    return this.fileName === FILE
+    return join(this.dataDir, FILE)
   }
 
   get legacyPath(): string {
@@ -81,7 +74,7 @@ export class SecretStore {
 
   /** 把旧 .env.local 导入密钥库（库里已有同名键则以库为准）；失败不改名，下次再试。 */
   private migrate(): void {
-    if (!this.migrates || !existsSync(this.legacyPath) || !this.available()) return
+    if (!existsSync(this.legacyPath) || !this.available()) return
     try {
       const legacy = parseEnvLocal(readFileSync(this.legacyPath, 'utf8'))
       const cipher = this.requireCipher()

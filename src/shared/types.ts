@@ -237,8 +237,6 @@ export type EventKind =
   | 'session_restart'
   | 'login'
   | 'intervention'
-  /** 来自手机远程的指令（TK-267）：执行结果的审计记录 */
-  | 'remote_command'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'

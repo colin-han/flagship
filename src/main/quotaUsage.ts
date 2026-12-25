@@ -1,4 +1,4 @@
-import { QUOTA_USAGE_MIN_INTERVAL_MS, sanitizeReason, toRemoteQuota, type QuotaReading, type QuotaUsage, type QuotaUsageLimit, type QuotaUsageProvider, type RemoteQuota } from '../shared/quotaUsage'
+import { QUOTA_USAGE_MIN_INTERVAL_MS, sanitizeReason, type QuotaReading, type QuotaUsage, type QuotaUsageLimit, type QuotaUsageProvider } from '../shared/quotaUsage'
 
 export interface QuotaUsageDeps {
   /** 数据来源；没有接入时为 undefined（显示「额度未接入」，取不到时退回限额事件） */
@@ -45,11 +45,6 @@ export class QuotaUsageService {
       ...(this.failure ? { error: this.failure.error } : {}),
       ...(limit ? { limited: limit } : {})
     }
-  }
-
-  /** 给手机快照的数字（没有数字返回 undefined）。 */
-  remote(): RemoteQuota | undefined {
-    return toRemoteQuota(this.get())
   }
 
   /** 需要时读取一次：距上次尝试不足最小间隔（含失败的尝试）就什么也不做。没有 provider 直接返回。 */

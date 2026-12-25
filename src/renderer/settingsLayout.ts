@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'external' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'resources' | 'external' | 'advanced'
 
 /** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
 export type ModelsTab = 'provider' | 'profile'
@@ -13,7 +13,7 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
 
 /** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
 export type SectionGroup = 'common' | 'advanced'
-export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
 export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
 
 export interface SettingSection {
@@ -28,7 +28,6 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'release', title: '更新与发布' },
   { id: 'appearance', title: '外观' },
   { id: 'sessions', title: '会话' },
-  { id: 'remote', title: '手机远程' },
   { id: 'resources', title: '资源' },
   { id: 'external', title: '外部消息' },
   { id: 'advanced', title: '高级与诊断' }
@@ -101,16 +100,6 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：用户的一条输入和 agent 对它的回应排成一组，回应紧跟在输入下方，有新回应时整组移到底部。时间线：消息按时间顺序排列。没有关联到输入的消息（agent 主动汇报、app 事件）两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
-
-  {
-    id: 'remote',
-    section: 'remote',
-    label: '手机远程',
-    hint: '扫码配对手机，在手机上查看项目状态、回答讨论、发消息、暂停 / 恢复 / 重启会话；数据端到端加密，中继只存密文',
-    fields: [],
-    keys: ['remote', 'relay'],
-    words: ['手机', '中继', '二维码', '配对', '扫码', 'mobile', 'QR']
-  },
 
   {
     id: 'resources',
@@ -204,7 +193,7 @@ export function restorePage(read: () => string | null): { section: SectionId; ta
   return { section, tab: t }
 }
 
-/** 本页是否有底部保存栏管辖的表单项（模型页、手机远程页的设置都在卡片内保存）。 */
+/** 本页是否有底部保存栏管辖的表单项（如模型页的设置在卡片内保存）。 */
 export function pageHasForm(section: SectionId, items: readonly SettingItem[] = ITEMS): boolean {
   return items.some((i) => i.section === section && i.fields.length > 0)
 }
