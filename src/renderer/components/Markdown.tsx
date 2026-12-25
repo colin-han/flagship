@@ -6,10 +6,15 @@ import { InlineImage, SentThumb } from './Attachments'
 import { MermaidBlock } from './MermaidBlock'
 import { codeSourceOf, mermaidSourceOf } from '../mermaidLogic'
 import { CodeBlock } from './CodeBlock'
+import { rehypeTopicMarks, type TopicChanges } from '../topicDiff'
 import { REF_HREF_PREFIX, remarkRefLinks } from '../refLinks'
 import { useRefIndex } from '../useNames'
 import { useStore } from '../store'
 import { remarkFileLinks, useFileRefContext } from '../fileRefLinks'
+
+const MARK_PROPS: Record<string, string> = { dataMarkKind: 'data-mark-kind', dataMarkLines: 'data-mark-lines', dataMarkDels: 'data-mark-dels', dataDelBefore: 'data-del-before', dataDelAfter: 'data-del-after', dataCodeMarks: 'data-code-marks' }
+const markAttrs = (properties: Record<string, unknown> | undefined): Record<string, string> =>
+  Object.fromEntries(Object.entries(MARK_PROPS).flatMap(([prop, attr]) => (typeof properties?.[prop] === 'string' ? [[attr, properties[prop]]] : [])))
 
 /**
  * 链接绝不在窗口内导航：http(s) 经 window.open 交给主进程的 setWindowOpenHandler
@@ -58,10 +63,12 @@ const components: Components = {
   },
   // ```mermaid 围栏代码块渲染成图（TK-225）；其他代码块照常
   pre({ node, children }) {
+    // 主题改动标记（TK-570）写在 pre 节点上：转到实际渲染出来的外层元素
+    const marks = markAttrs(node?.properties)
     const source = mermaidSourceOf(node)
-    if (source !== undefined) return <MermaidBlock source={source} />
+    if (source !== undefined) return <MermaidBlock source={source} marks={marks} />
     const code = codeSourceOf(node)
-    return code !== undefined ? <CodeBlock source={code}>{children}</CodeBlock> : <pre>{children}</pre>
+    return code !== undefined ? <CodeBlock source={code} marks={marks}>{children}</CodeBlock> : <pre {...marks}>{children}</pre>
   },
   img({ alt, src }) {
     // 只加载项目附件目录里的图片（TK-225 白名单）：`attachments/<文件名>`（agent 附图）与 `file://`（用户粘贴的附件，TK-168，main 校验在附件目录内）；
@@ -75,14 +82,15 @@ const components: Components = {
 
 const urlTransform = (url: string): string => (url.startsWith('file://') || url.startsWith(REF_HREF_PREFIX) ? url : defaultUrlTransform(url))
 
-export function Markdown({ children }: { children: string }): React.JSX.Element {
+export function Markdown({ children, changes }: { children: string; /** 主题改动标记（TK-570）：按它给块元素打 data 属性 */ changes?: TopicChanges }): React.JSX.Element {
   const refIndex = useRefIndex()
   const fileCtx = useFileRefContext(children)
   // 文件引用先于对象引用：它生成的链接节点会被 remarkRefLinks 跳过
   const remarkPlugins = useMemo(() => [remarkGfm, remarkFileLinks(fileCtx), remarkRefLinks(refIndex)], [refIndex, fileCtx])
+  const rehypePlugins = useMemo(() => (changes ? [rehypeTopicMarks(changes)] : []), [changes])
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
+      <ReactMarkdown rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
         {children}
       </ReactMarkdown>
     </div>

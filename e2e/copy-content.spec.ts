@@ -144,6 +144,9 @@ test('讨论详情：主题和回复各自复制，折叠状态不变', async ()
   await expect.poll(async () => (await copied()).length).toBe(count + 1)
   expect((await copied()).at(-1)).toBe(REPLY)
   await expect(card).toHaveAttribute('data-expanded', other)
+  // 焦点停在复制按钮上时，Esc 照常收起详情
+  await window.keyboard.press('Escape')
+  await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
 })
 
 test('网页主题：复制页面上的文字，iframe 权限不变', async () => {

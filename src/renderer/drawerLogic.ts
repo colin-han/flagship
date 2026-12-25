@@ -90,10 +90,10 @@ export function parseStoredWidth(raw: string | null): number | null {
 }
 
 /** 这些元素上的 mousedown 不触发"点击外部收起"：面板自身、面板里打开的对话框（如文档改名，TK-340），以及会切换详情的入口。 */
-export const DRAWER_KEEP_SELECTOR = '.drawer, .modal-backdrop, [data-testid="add-worker"], .board-slot .item, .event-ref'
+export const DRAWER_KEEP_SELECTOR = '.drawer, .topic-float, .modal-backdrop, [data-testid="add-worker"], .board-slot .item, .event-ref'
 
 /** 贴右栏模式：整个右栏（含空白处与分组标题）都不算"面板外"，点右栏条目直接切换内容。 */
-export const DRAWER_KEEP_SELECTOR_BESIDE = '.drawer, .modal-backdrop, .board-slot, .event-ref'
+export const DRAWER_KEEP_SELECTOR_BESIDE = '.drawer, .topic-float, .modal-backdrop, .board-slot, .event-ref'
 
 interface ClosestTarget {
   closest(selector: string): unknown

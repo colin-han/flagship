@@ -1,0 +1,27 @@
+/* 讨论主题的改动标记与对比基准（TK-570）。标记绝对定位在卡片左侧空白里，不占位、不改变换行 */
+.topic-marked { position: relative; }
+.topic-mark { position: absolute; left: -9px; width: 7px; padding: 0; border: 0; background: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.topic-mark-added::before, .topic-mark-modified::before { content: ''; position: absolute; top: 1px; bottom: 1px; left: 2px; width: 3px; border-radius: 2px; }
+.topic-mark-added::before { background: var(--green); }
+.topic-mark-modified::before { background: var(--blue); }
+.topic-mark:hover::before { left: 1px; width: 5px; }
+/* 删除：删除位置上的小三角 */
+.topic-mark-deleted { height: 10px; margin-top: -5px; z-index: 1; }
+.topic-mark-deleted::before { content: ''; position: absolute; left: 0; top: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid var(--red); }
+.topic-mark:focus-visible { outline: 1px solid var(--accent); }
+
+/* 文本主题：标记在每一行的最左侧 */
+.text-topic .file-code { padding-left: 9px; }
+.text-topic .file-code-line { position: relative; }
+.text-topic .file-code-line > .topic-mark { left: -9px; top: 0; bottom: 0; }
+.text-topic .file-code-line > .topic-mark-deleted { bottom: auto; }
+.text-topic .file-code-line > .topic-mark-after { top: 100%; }
+
+.topic-float { position: fixed; z-index: 9500; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.topic-pop { width: max-content; min-width: 200px; max-width: min(460px, calc(100vw - 16px)); max-height: 40vh; overflow: auto; padding: 6px 8px; font-size: 12px; }
+.topic-history-menu { width: 340px; max-width: calc(100vw - 16px); max-height: 60vh; overflow: auto; margin: 0; padding: 8px 10px; border-top: 1px solid var(--border); }
+.topic-history-menu .qhistory-head { gap: 8px; }
+.qh-full { margin: 0 0 4px 12px; font-size: 11px; }
+.old-version-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; padding: 4px 8px; border: 1px solid var(--orange); border-radius: 4px; font-size: 12px; }
+.topic-old { flex: 1; min-height: 240px; display: flex; flex-direction: column; }
+.topic-old .topic-frame { flex: 1; min-height: 240px; }

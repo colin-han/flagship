@@ -5,7 +5,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { bindHint, bindPathProblem, bindingBadges, canCompareWithRepo, repoKindLabel, topicTextOf } from '../repoDocLogic'
 import { PopMenu, type PopMenuItem } from './PopMenu'
-import { DiffRowView } from './DiscussionLog'
+import { DiffRowView } from './DiffRowView'
 import { TopicFrame, useTextTopic, useTopicInfo } from './HtmlTopic'
 
 /**

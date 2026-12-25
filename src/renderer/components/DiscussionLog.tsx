@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
-import { answeredForms, copyableBody, defaultExpanded, diffRows, editedVersionOf, entryFormKey, isEntryExpanded, isUserAuthor, parseDiscussionBody, parseForm, previewText, QUESTION_FORM_KEY, questionComments, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime, stripForm, type DiffRow, type QuestionVersion } from '@flagship/board-core'
+import { answeredForms, copyableBody, defaultExpanded, editedVersionOf, entryFormKey, isEntryExpanded, isUserAuthor, parseDiscussionBody, parseForm, previewText, QUESTION_FORM_KEY, questionComments, questionEditedReason, relativeTime, scrollTargetIndex, setAllOverrides, shortTime, stripForm } from '@flagship/board-core'
 import type { TopicSource } from '@shared/discussionRepo'
-import { topicSourceLabel } from '../repoDocLogic'
+import { topicChanges } from '../topicDiff'
+import { useTopicVersions } from '../useTopicVersions'
+import { MarkedMarkdown } from './MarkedMarkdown'
+import { OldVersionBanner, TopicBaselineSelect, TopicCompare, TopicVersionBody, TopicVersionCopy } from './TopicVersionViews'
 import { DiscussionForm } from './DiscussionForm'
 import { CopyButton } from './CopyButton'
 import { Markdown } from './Markdown'
@@ -32,7 +35,7 @@ export function DiscussionLog({
   topicSlot,
   afterTopic,
   topicSource,
-  onHtmlRevision
+  onShowChange
 }: {
   id: string
   body: string
@@ -46,8 +49,8 @@ export function DiscussionLog({
   afterTopic?: React.ReactNode
   /** 当前主题版本的来源（D-74，绑定仓库文件的讨论）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
   topicSource?: TopicSource
-  /** html 主题下点「查看改动」：打开历史面板并选中第 n 次修改 */
-  onHtmlRevision?(n: number): void
+  /** html / 文本主题下点「查看改动」：主题不在本组件里渲染，由详情面板处理 */
+  onShowChange?(baseline: number): void
 }): React.JSX.Element {
   const parsed = parseDiscussionBody(body)
   const mentionDisplay = useMentionDisplay()
@@ -58,54 +61,31 @@ export function DiscussionLog({
   const [, setRev] = useState(0)
   const rerender = (): void => setRev((v) => v + 1)
   const target = parsed ? scrollTargetIndex(parsed.entries, status) : -1
-  // 问题陈述的修改记录（TK-131 / TK-297）：被改过（版本号 > 1）才加载历史版本；
-  // 加载结果带上 (讨论, 版本) 标记：切换讨论 / 版本变化后旧结果自动失效，不需要在 effect 里同步 setState
-  const [loaded, setLoaded] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
-  // 查看的是哪一项：数字 = 第 n 次修改，'initial' = 最初版本，'current' = 当前版本；null = 面板收起
-  const [selection, setSelection] = useState<{ key: string; sel: HistorySel } | null>(null)
-  const [mode, setMode] = useState<'diff' | 'full'>('diff')
+  // 主题的版本、对比基准（TK-131 / TK-297 / TK-570）
+  const d = useStore((st) => st.discussions.find((x) => x.id === id))
+  const topic = useTopicVersions(id, questionVersion, 'md', parsed?.question ?? '', topicSource)
+  const [jump, setJump] = useState(0)
   const questionRef = useRef<HTMLElement>(null)
-  const historyKey = `${id}:${questionVersion}`
-  useEffect(() => {
-    if (questionVersion <= 1) return
-    let alive = true
-    window.flagship
-      .discussionQuestionHistory(id)
-      .then((items) => alive && setLoaded({ key: historyKey, items }))
-      .catch(() => alive && setLoaded({ key: historyKey, items: [] }))
-    return () => {
-      alive = false
-    }
-  }, [id, questionVersion, historyKey])
-  const history = loaded?.key === historyKey ? loaded.items : []
-  const sel = selection?.key === historyKey ? selection.sel : null // null = 面板收起
-  const panelOpen = sel !== null
-  const revisions = questionRevisions(history, parsed?.question ?? '', topicSource)
-  const latest = revisions.at(-1)
-  const select = (v: HistorySel | null): void => setSelection(v === null ? null : { key: historyKey, sel: v })
+  const shownOf = (question: string): string => stripForm(question) || '（无问题陈述）'
+  const shown = shownOf(parsed?.question ?? '')
+  const before = topic.baseline !== null && topic.formatOf(topic.baseline) === 'md' ? topic.history.find((h) => h.version === topic.baseline)?.question : undefined
+  const changes = useMemo(() => (htmlTopic || before === undefined ? undefined : topicChanges(shownOf(before), shown)), [htmlTopic, before, shown])
+  const latest = topic.revisions.at(-1)
   // 右键菜单里的「引用回复」：把该条记录引用进回复框并聚焦
   const quoteIntoReply = (text: string): void => {
     const st = useStore.getState()
     st.setDraft(id, appendQuote(st.drafts[id] ?? '', text))
     st.requestFocus(id)
   }
-  const openRevision = (n: number): void => {
-    if (htmlTopic) return onHtmlRevision?.(n)
-    select(n)
-    setMode('diff')
+  /** 讨论记录里的「查看改动」：基准设为那次修改之前的版本，滚到第一处标记 */
+  const openRevision = (before: number): void => {
+    topic.setBaseline(before)
+    topic.setViewing(null)
+    topic.setComparing(true)
+    if (htmlTopic) return onShowChange?.(before)
+    setJump((v) => v + 1)
     questionRef.current?.scrollIntoView({ block: 'start' })
   }
-  // Esc 先收起修改记录（捕获阶段拦下，不让详情面板跟着关闭）
-  useEffect(() => {
-    if (!panelOpen) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      setSelection(null)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [panelOpen])
 
   // 只在打开某个讨论时滚动一次；之后新回复不抢走用户的阅读位置。
   const startAtTop = afterTopic !== undefined
@@ -145,17 +125,18 @@ export function DiscussionLog({
       {topicSlot}
       {htmlTopic ? null : <MenuZone
         build={() => discussionEntryItems({ body: parsed.question, isQuestion: true, edited: questionVersion > 1 })}
-        extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : a.type === 'history' ? (select(questionVersion - 1), true) : false)}
+        extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : a.type === 'history' ? (topic.setMenuOpen(true), true) : false)}
       >
       <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
           <span className="dcard-author">主题</span>
-          <button type="button" className="topic-version" data-testid="topic-version" disabled={questionVersion <= 1} title={questionVersion > 1 ? '查看历史版本与对比' : '还没有历史版本'} aria-expanded={panelOpen} onClick={() => select(panelOpen ? null : questionVersion - 1)}>
+          <button type="button" className="topic-version" data-testid="topic-version" disabled={questionVersion <= 1} title={questionVersion > 1 ? '查看历史版本与对比' : '还没有历史版本'} aria-expanded={topic.menuOpen} onClick={() => topic.setMenuOpen(true)}>
             v{questionVersion}
           </button>
           {latest ? <time className="dcard-time" title={latest.editedAt}>{shortTime(latest.editedAt)}</time> : null}
           <span className="topic-spacer" />
-          {copyableBody(parsed.question) !== '' ? <CopyButton text={copyableBody(parsed.question)} label="复制主题" className="copy-head" /> : null}
+          {d ? <TopicBaselineSelect d={d} topic={topic} /> : null}
+          {d ? <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? questionVersion} currentMd={parsed.question} label="复制主题" /> : null}
         </header>
         {questionVersion > 1 ? (
           <div className="qedited" data-testid="question-edited">
@@ -168,18 +149,26 @@ export function DiscussionLog({
                 </>
               ) : null}
             </span>
-            <button type="button" className="btn small" data-testid="question-history-toggle" aria-expanded={panelOpen} onClick={() => select(panelOpen ? null : questionVersion - 1)}>
-              {panelOpen ? '收起修改记录' : '查看修改记录'}
-            </button>
           </div>
         ) : null}
+        {topic.viewing !== null ? <OldVersionBanner version={topic.viewing} onBack={() => topic.setViewing(null)} /> : null}
         <div className="dcard-body">
-          <Markdown>{parsed.question === '' ? '（无问题陈述）' : stripForm(parsed.question) || '（无问题陈述）'}</Markdown>
-          {formOf(QUESTION_FORM_KEY, parsed.question)}
+          {topic.viewing !== null ? (
+            <div data-testid="old-version-body">
+              {topic.formatOf(topic.viewing) === 'md' ? (
+                <Markdown>{shownOf(topic.history.find((h) => h.version === topic.viewing)?.question ?? '')}</Markdown>
+              ) : d ? (
+                <TopicVersionBody d={d} topic={topic} version={topic.viewing} />
+              ) : null}
+            </div>
+          ) : (
+            <>
+              <MarkedMarkdown text={shown} changes={changes} jump={jump} />
+              {formOf(QUESTION_FORM_KEY, parsed.question)}
+            </>
+          )}
         </div>
-        {panelOpen ? (
-          <QuestionHistory revisions={revisions} currentSource={topicSource} initialSource={revisions[0]?.beforeSource} initial={revisions[0]?.before} current={parsed.question} total={questionVersion - 1} sel={sel} mode={mode} onSelect={select} onMode={setMode} loading={history.length === 0} />
-        ) : null}
+        {d ? <TopicCompare d={d} topic={topic} currentMd={parsed.question} /> : null}
       </section>
       </MenuZone>}
       {afterTopic}
@@ -237,15 +226,6 @@ export function DiscussionLog({
   )
 }
 
-type HistorySel = number | 'initial' | 'current'
-
-/** 版本来源的小标记（绑定仓库文件的讨论）：来自提交 abc1234 / 草稿 / 已入库；没有来源信息为 null。 */
-const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
-  const label = topicSourceLabel(source)
-  return label ? <span className="qh-source" data-testid="qh-source">{` · ${label}`}</span> : null
-}
-
-/** 差异的一行：新增绿底、删除红色删除线；同一行内改了几个词（mod）时只标出变化的词。 */
 /** 自动生成的「更新了主题」系统提示行：说明默认单行截断，悬停看全文，点击展开（TK-483） */
 function SysNote({ author, reason, at, now, onJump }: { author: string; reason: string; at: string; now: number; onJump: () => void }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
@@ -270,136 +250,6 @@ function SysNote({ author, reason, at, now, onJump }: { author: string; reason: 
       <button type="button" className="link-btn" data-testid="jump-to-diff" onClick={onJump}>
         查看改动
       </button>
-    </div>
-  )
-}
-
-export function DiffRowView({ row }: { row: DiffRow }): React.JSX.Element {
-  if (row.kind === 'mod' && row.parts) {
-    return (
-      <div className="qdiff-row">
-        {row.parts.map((p, k) => (p.kind === 'same' ? <span key={k}>{p.text}</span> : p.kind === 'add' ? <ins key={k} className="qdiff-add">{p.text}</ins> : <del key={k} className="qdiff-del">{p.text}</del>))}
-      </div>
-    )
-  }
-  if (row.kind === 'add') return <div className="qdiff-row"><ins className="qdiff-add">{row.text || ' '}</ins></div>
-  if (row.kind === 'del') return <div className="qdiff-row"><del className="qdiff-del">{row.text || ' '}</del></div>
-  return <div className="qdiff-row">{row.text || ' '}</div>
-}
-
-/**
- * 问题陈述的修改记录（TK-297）：按时间倒序的竖向时间线——当前版本 → 第 N 次修改 … 第 1 次修改 → 最初版本；
- * 选中某次修改默认显示「这次改了什么」（该次前后两版的差异，高亮新增 / 删除），可切到「这一版全文」。
- */
-function QuestionHistory({
-  revisions,
-  currentSource,
-  initialSource,
-  initial,
-  current,
-  total,
-  sel,
-  mode,
-  onSelect,
-  onMode,
-  loading
-}: {
-  revisions: ReturnType<typeof questionRevisions>
-  currentSource: TopicSource | undefined
-  initialSource: TopicSource | undefined
-  initial: string | undefined
-  current: string
-  total: number
-  sel: HistorySel
-  mode: 'diff' | 'full'
-  onSelect(v: HistorySel | null): void
-  onMode(m: 'diff' | 'full'): void
-  loading: boolean
-}): React.JSX.Element {
-  const rev = typeof sel === 'number' ? revisions.find((r) => r.n === sel) : undefined
-  const item = (key: string, active: boolean, onClick: () => void, title: string, meta?: React.ReactNode, reason?: string, testid?: string): React.JSX.Element => (
-    <li key={key} className={`qh-item${active ? ' active' : ''}`}>
-      <button type="button" className="qh-btn" aria-current={active} data-testid={testid} onClick={onClick}>
-        <span className="qh-dot" aria-hidden />
-        <span className="qh-title">{title}</span>
-        {meta ? <span className="qh-meta">{meta}</span> : null}
-      </button>
-      {reason ? <div className="qh-reason">{reason}</div> : null}
-    </li>
-  )
-  return (
-    <div className="qhistory" data-testid="question-history">
-      <div className="qhistory-head">
-        <strong>修改记录</strong>
-        <button type="button" className="link-btn" data-testid="question-history-close" onClick={() => onSelect(null)}>
-          关闭（Esc）
-        </button>
-      </div>
-      {loading ? <div className="hint">加载中…</div> : null}
-      <ol className="qh-list" data-testid="question-history-list">
-        {item('current', sel === 'current', () => onSelect('current'), '当前版本', sourceMeta(currentSource), undefined, 'qh-current')}
-        {[...revisions].reverse().map((r) =>
-          item(
-            `r${r.n}`,
-            sel === r.n,
-            () => onSelect(r.n),
-            `第 ${r.n} 次修改`,
-            <>
-              {shortTime(r.editedAt)} · <Who name={r.editedBy} plain />
-              {sourceMeta(r.afterSource)}
-            </>,
-            r.reason,
-            `qh-rev-${r.n}`
-          )
-        )}
-        {initial !== undefined ? item('initial', sel === 'initial', () => onSelect('initial'), '最初版本', sourceMeta(initialSource), undefined, 'qh-initial') : null}
-      </ol>
-      {rev ? (
-        <div className="qhistory-view" data-testid="question-history-view">
-          <div className="qhistory-tabs" role="tablist" aria-label="查看方式">
-            <button type="button" role="tab" aria-selected={mode === 'diff'} className={`qh-tab${mode === 'diff' ? ' active' : ''}`} data-testid="qh-mode-diff" onClick={() => onMode('diff')}>
-              这次改了什么
-            </button>
-            <button type="button" role="tab" aria-selected={mode === 'full'} className={`qh-tab${mode === 'full' ? ' active' : ''}`} data-testid="qh-mode-full" onClick={() => onMode('full')}>
-              查看这一版全文
-            </button>
-          </div>
-          {mode === 'diff' ? (
-            <>
-              <div className="qdiff-legend">
-                <ins className="qdiff-add">新增</ins> <del className="qdiff-del">删除</del> · 第 {rev.n} 次修改前后两版的差异
-                <CopyButton text={copyableBody(rev.after)} label={`复制第 ${rev.n} 次修改后的版本`} className="copy-head" />
-              </div>
-              <div className="qdiff" data-testid="question-diff">
-                {diffRows(rev.before, rev.after).map((row, k) => (
-                  <DiffRowView key={k} row={row} />
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="qdiff-legend">
-                第 {rev.n} 次修改之后的全文{rev.n === total ? '（即当前版本）' : ''}
-                <CopyButton text={copyableBody(rev.after)} label={`复制第 ${rev.n} 次修改后的版本`} className="copy-head" />
-              </div>
-              <Markdown>{rev.after}</Markdown>
-            </>
-          )}
-        </div>
-      ) : sel === 'initial' && initial !== undefined ? (
-        <div className="qhistory-view" data-testid="question-history-view">
-          <div className="qdiff-legend">
-            最初版本全文
-            <CopyButton text={copyableBody(initial)} label="复制最初版本" className="copy-head" />
-          </div>
-          <Markdown>{initial}</Markdown>
-        </div>
-      ) : sel === 'current' ? (
-        <div className="qhistory-view" data-testid="question-history-view">
-          <div className="qdiff-legend">当前版本全文（即上方卡片里的内容）</div>
-          <Markdown>{current}</Markdown>
-        </div>
-      ) : null}
     </div>
   )
 }
