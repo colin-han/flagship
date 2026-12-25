@@ -7,7 +7,6 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { IntegrationLocation } from '../git/integrationDir'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { FetchFn } from '../remote/relayClient'
 import type { JevFetch } from '../project/jevRouter'
 import type { Activity } from '../activity/extract'
 import type { Summarize } from '../activity/summarizer'
@@ -150,8 +149,6 @@ export interface AppControllerDeps {
   archiveIo?: Pick<ArchiveOps, 'tar' | 'dirBytes' | 'freeBytes'>
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
-  /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
-  remoteFetch?: FetchFn
   /** Jev 路由用的 fetch（TK-432 / TK-467）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
   /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */

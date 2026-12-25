@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { EventLog } from '../../src/main/store/eventLog'
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
 import { groupTimeline } from '../../src/renderer/timelineGroups'
@@ -208,5 +212,20 @@ describe('timelineView 5000 条事件的性能（TK-212 验收）', () => {
     // 首屏渲染量与事件总数无关：10000 条时可见条目同样不超过 PAGE_SIZE
     const big = groupTimeline(bigDataset(10000))
     expect(windowItems(big, PAGE_SIZE).visible.length).toBe(PAGE_SIZE)
+  })
+})
+
+describe('已移除功能留下的旧事件', () => {
+  it('类型已删除的 remote_command 事件仍作为普通事件显示：归入「其他」，过滤与分页照常', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'legacy-event-'))
+    try {
+      await writeFile(join(dir, 'events.jsonl'), `${JSON.stringify({ seq: 1, ts: '2026-01-01T00:00:00.000Z', actor: 'user', kind: 'remote_command', text: '旧版本记录的指令' })}\n`)
+      const events = await new EventLog(dir).list()
+      expect(events.map((e) => e.text)).toEqual(['旧版本记录的指令'])
+      expect(categoryOf(events[0]!.kind)).toBe('other')
+      expect(filterEvents(events, { actors: new Set(), categories: new Set(['other']) })).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

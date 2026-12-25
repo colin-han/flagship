@@ -29,11 +29,6 @@
 .settings-thresholds[open] { gap: 10px; }
 .settings-thresholds > summary { cursor: pointer; }
 .settings-thresholds[open] > summary { margin-bottom: 8px; }
-.remote-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 6px; }
-.remote-qr img { background: #fff; border-radius: 4px; padding: 4px; }
-.remote-devices, .remote-acks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.remote-devices li { gap: 8px; flex-wrap: wrap; }
-.remote-hash { word-break: break-all; font-size: 11px; }
 /* 模型 Profile（TK-278） */
 .slot-mode { display: flex; gap: 16px; flex-wrap: wrap; }
 .worker-form .settings-check { flex-direction: row; align-items: center; gap: 6px; }

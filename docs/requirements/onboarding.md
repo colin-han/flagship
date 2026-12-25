@@ -14,7 +14,7 @@
 | 有讨论 / 任务 / 阶段的项目（播种） | ✅ | [05](onboarding/05-project-seeded-main.png) |
 | 任务详情、讨论详情、Roadmap | ✅ | [06](onboarding/06-task-detail.png)、[07](onboarding/07-discussion-detail.png)、[08](onboarding/08-roadmap.png) |
 | 项目菜单、项目设置 | ✅ | [11](onboarding/11-project-menu.png)、[12](onboarding/12-project-settings.png) |
-| 全局设置：通用 / 模型 / 任务与巡检 / 更新与发布 / 手机远程 | ✅ | [13-01](onboarding/13-settings-01.png)、[13-02](onboarding/13-settings-02.png)、[13-04](onboarding/13-settings-04.png)、[13-05](onboarding/13-settings-05.png)、[13-07](onboarding/13-settings-07.png) |
+| 全局设置：通用 / 模型 / 任务与巡检 / 更新与发布 | ✅ | [13-01](onboarding/13-settings-01.png)、[13-02](onboarding/13-settings-02.png)、[13-04](onboarding/13-settings-04.png)、[13-05](onboarding/13-settings-05.png) |
 | 总览窗口、状态窗口 | ✅ | [14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png) |
 | 主入口输入需求 → triage 分诊 → architect 讨论 → worker 执行 → 合并 → 发布 | ❌ 未走 | 走查环境用 stub claude，不会有真实会话回复；这条链路只能按读界面代码与已有需求文档推断，下面标「待验证」的条目需要在真实环境补走 |
 | 批准 Monitor、确认 C-n（agent 修改配置）、回答带选择题的讨论表单 | ❌ 未触发 | 同上，标「待验证」 |
@@ -47,7 +47,7 @@
 - 建议：给 `W-n` / 档位标签 / 「（配置）」加 tooltip（一句话 + 「了解更多」打开帮助面板对应条目）；Architect 单独成组或改组名（如「团队」）；INFRA 组头加一句副标题「分诊 · 合并 · 看板管理」。
 
 **O-5　全局设置只有应用菜单一个入口**（[11](onboarding/11-project-menu.png)）
-- 现状：左栏项目头的 ⚙ 打开的是**项目菜单**（项目设置 / 重启全部会话 / 停止并关闭窗口 / 归档 / 删除…）。全局设置（模型 Provider、运行模式、手机远程…）只能从 macOS 应用菜单「设置…」（⌘,）进入；界面内唯一的另一个入口是更新 / 重启提示条。
+- 现状：左栏项目头的 ⚙ 打开的是**项目菜单**（项目设置 / 重启全部会话 / 停止并关闭窗口 / 归档 / 删除…）。全局设置（模型 Provider、运行模式…）只能从 macOS 应用菜单「设置…」（⌘,）进入；界面内唯一的另一个入口是更新 / 重启提示条。
 - 困惑：新人想配置模型密钥、改运行模式时在界面里找不到入口；「模型」相关的设置还分散在新建项目表单（Profile）、项目设置的「模型」页、全局设置的「模型」页三处。
 - 建议：左栏底部（总览 / 状态窗口 / ＋新项目 旁）加一个「设置」按钮；项目设置 / 全局设置的「模型」页互相放跳转链接。
 
@@ -106,7 +106,6 @@
 - **O-14**　Monitor / Scheduler 的空态说明（「还没有 Monitor：点右上角＋新增，或告诉 architect『盯着 X，出现 Y 就做 Z』」「在主入口告诉 triage『每天 … 做 …』即可创建」）写得很好：说清了是什么 + 怎么开始。这是其他空态的参照模板（见 O-15）。
 - **O-15**　右栏「讨论 暂无讨论」「任务 暂无任务」（[01](onboarding/01-first-launch-empty.png)）建议套用 O-14 的写法补「下一步」，改动很小，可并入 O-3。
 - **O-16**　项目设置页（[12](onboarding/12-project-settings.png)）分区合理（基本信息 / 模型 / 会话与休眠 / 附加提示词 / worktree 初始化 / 合并检查 / 危险操作），危险操作用红色区分，无需改。
-- **O-17**　手机远程页（[13-07](onboarding/13-settings-07.png)）需要自备中继地址，对大部分新人不适用；页面已写明「没有配对任何手机时不会发出请求」，可保持，只在帮助面板里注明「可选功能」。
 
 ## 3. 在线指导方案
 
@@ -141,7 +140,7 @@
 5. **看「任务」推进**：任务按 待派单 → 执行中 → 待合并 → 待发布 → 已完成 流转；P0/P1/P2 是优先级，L1–L5 是难度（1 最难），决定由哪个档位（H/M/L）的 worker 接。你可以在任务详情里留言，worker 会逐条回复。
 6. **用 Roadmap 管节奏**：把相关任务归到「阶段」，当前阶段之外的任务暂不开工；想调整就在 Roadmap 面板里告诉 architect。
 7. **需要你操作的事**：红色标签 / 角标 / 系统通知，包括：回答讨论、批准 Monitor、确认 agent 对配置的修改。其余时间可以放着不管。
-8. **进阶（可选，不在首次引导里讲）**：Monitor（持续监视）、Scheduler（定时任务）、运行模式、手机远程、总览与状态窗口。
+8. **进阶（可选，不在首次引导里讲）**：Monitor（持续监视）、Scheduler（定时任务）、运行模式、总览与状态窗口。
 
 ## 4. 概念清单（帮助面板 / tooltip 的术语表草稿）
 
@@ -171,7 +170,7 @@
 |---|---|---|---|---|
 | T1 首次启动引导与空态卡片 | TK-453 | 欢迎页（O-1）、项目创建后的「开始吧」卡片与示例输入、D-1 说明、placeholder 改写（O-3）、各空态补「下一步」（O-15、O-12、O-9 的空 Roadmap） | `src/renderer/components/` 下新增 `OnboardingCard` / `WelcomeDialog`，`MainEntry.tsx`、`RightPanel.tsx`、Roadmap 相关、成本 / 总览空态；`localStorage` 标记 | 无 |
 | T2 概念 tooltip 与术语表 | TK-454 | `glossary.ts` + `W-n` / 档位 / `L3` / `P1` / 任务状态 / 阶段 tooltip（O-4、O-7）；讨论元信息折叠（O-8）；术语统一（O-13） | `Sidebar.tsx`、`RightPanel.tsx`、`DetailDrawer.tsx`、`src/shared/` 下的标签常量；相关 e2e 断言文案 | 先于 T3 |
-| T3 帮助面板 | TK-458 | 左栏底部「帮助」入口，术语表（读 T2 的 glossary）+ 流程图 + FAQ（O-5 的一部分、O-17） | 新增 `HelpPanel`，`Sidebar.tsx` 底部按钮、`store.ts` 抽屉引用 | 依赖 TK-454 |
+| T3 帮助面板 | TK-458 | 左栏底部「帮助」入口，术语表（读 T2 的 glossary）+ 流程图 + FAQ（O-5 的一部分） | 新增 `HelpPanel`，`Sidebar.tsx` 底部按钮、`store.ts` 抽屉引用 | 依赖 TK-454 |
 | T4 新建项目表单精简 | TK-455 | 外层：名称 + 仓库 + 主工作分支（必填）+ 目标；其余进高级选项；slug 自动生成；Profile 文案（O-2） | `src/renderer/components/NewProject*.tsx`、`newProjectLogic.ts`、对应 e2e（`new-project-*.spec.ts`） | 无 |
 | T5 设置入口与分区整理 | TK-456 | 左栏底部「设置」按钮、模型页互链与说明（O-5、O-11）、设置分「常用 / 高级」与运行模式说明（O-10） | `Sidebar.tsx`、`settingsLayout.ts`、`SettingsPanel.tsx`、`ProviderSettings.tsx` | 无 |
 | T6 「待你处理」摘要条 | TK-457 | 主入口上方摘要条（O-6），先调查各类待处理事项的现状；系统通知保持默认关闭、引导里不提（D-92） | `MainEntry.tsx`、新增 `AttentionBar` | 无 |
@@ -182,5 +181,5 @@
 
 - 环境：`e2e/helpers/env.ts` 的隔离环境（临时数据目录、临时 HOME、stub claude），窗口 1400×860；播种了 5 个任务、2 个讨论、2 个阶段。
 - 播种数据带来的非问题：右栏出现两个 `D-1`（一个是项目创建时自动开的需求讨论，一个是播种文件，编号撞了），是走查脚本的人工痕迹，不是产品问题。
-- 未覆盖：真实会话的分诊与回复、讨论里的结构化提问表单、Monitor 批准、C-n 确认、worker 合并与一键发布、手机配对流程。这些在真实环境里补走，结果写回本文件的对应条目。
+- 未覆盖：真实会话的分诊与回复、讨论里的结构化提问表单、Monitor 批准、C-n 确认、worker 合并与一键发布。这些在真实环境里补走，结果写回本文件的对应条目。
 - 截图脱敏：只含合成项目名 `Demo`、合成任务 / 讨论标题，不含真实路径、项目名或账号；设置页的会话分区含临时目录路径，未收录。
