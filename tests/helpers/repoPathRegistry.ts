@@ -100,6 +100,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/controller/userInput.ts': { count: 1, category: 'binding', reason: '@ 文件消息首行里的绑定路径' },
   'src/main/mcp/tools.ts': { count: 19, category: 'binding', reason: 'discussion_create / discussion_bind 的 repoPath 参数（绑定路径）与相关文案' },
   'src/main/mcp/artifactTools.ts': { count: 0, category: 'binding', reason: '旧 Artifact 工具' },
+  'src/main/review/decisionEvidence.ts': { count: 2, category: 'binding', reason: '审查依据：讨论的绑定路径（d.repoPath，需求文档的相对路径），内容按改动前的提交用 git show 读' },
   'src/main/search/searchDocs.ts': { count: 1, category: 'binding', reason: '搜索索引：绑定路径' },
   'src/main/search/searchIndex.ts': { count: 1, category: 'binding', reason: '搜索索引：绑定路径' },
   'src/renderer/components/FileDetail.tsx': { count: 1, category: 'binding', reason: '文件预览找绑定了该文件的讨论' },

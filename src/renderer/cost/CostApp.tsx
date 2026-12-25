@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { sessionLabel, workerRef } from '@shared/workerIdentity'
-import { ACTIVITY_ROLE, JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, PROVIDER_LABEL, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
+import { ACTIVITY_ROLE, JEV_EVAL_ROLE, JEV_TRIAGE_ROLE, PROVIDER_LABEL, REVIEW_ROLE, type CostAgentRow, type CostByTask, type CostSeries, type CostSummary, type CostTimeline, type CostTotals } from '@shared/cost'
 import {
   CATEGORY_LABEL,
   chartModel,
@@ -250,7 +250,7 @@ function Overview({ data, series, setSeries, expandWorkers, setExpandWorkers }: 
 /** agent 行名称：带编号的会话显示 `W-n（显示名）`，其余保持会话名。 */
 function agentLabel(cfg: ProjectConfig | undefined, a: CostAgentRow): string {
   const sc = cfg?.sessions.find((x) => x.role === a.role)
-  if (a.role === JEV_TRIAGE_ROLE || a.role === JEV_EVAL_ROLE || a.role === ACTIVITY_ROLE) return a.role // 没有会话名，直接显示角色（TK-485 / TK-540）
+  if (a.role === JEV_TRIAGE_ROLE || a.role === JEV_EVAL_ROLE || a.role === ACTIVITY_ROLE || a.role === REVIEW_ROLE) return a.role // 没有会话名，直接显示角色（TK-485 / TK-540 / TK-556）
   return sc && sc.workerId !== undefined ? sessionLabel(sc) : a.session
 }
 

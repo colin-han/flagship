@@ -32,6 +32,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/remote/remoteRelay.test.ts',
   // `flagship` 命令行：真实子进程 + 真实本地接口（D-117）
   'tests/main/external/cli.test.ts',
+  // 一次性审查：真实 git + 假 claude 进程（TK-556）
+  'tests/main/review/decisionReview.test.ts',
   // 中继部署脚本（TK-265）
   'tests/relayScripts.test.ts'
 ]
