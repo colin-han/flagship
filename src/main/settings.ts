@@ -193,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -241,6 +241,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   }
   if (jevConfidence !== undefined && !isJevConfidence(jevConfidence)) {
     throw new Error(`${file} 中 jevConfidence 必须是 ${MIN_JEV_CONFIDENCE}–${MAX_JEV_CONFIDENCE} 之间的数`)
+  }
+  if (hangGuard !== undefined && typeof hangGuard !== 'boolean') {
+    throw new Error(`${file} 中 hangGuard 必须是布尔值`)
   }
   if (preventIdleSleep !== undefined && typeof preventIdleSleep !== 'boolean') {
     throw new Error(`${file} 中 preventIdleSleep 必须是布尔值`)
@@ -291,6 +294,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     showActivity,
     disabledSessionPlugins,
     preventIdleSleep,
+    hangGuard,
     sleepGuardNotBeforeHours,
     longRunExclude,
     agentsPoll: parseAgentsPoll(agentsPoll, file),
@@ -445,6 +449,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   showActivity: 'immediate',
   disabledSessionPlugins: 'sessions',
   preventIdleSleep: 'immediate',
+  hangGuard: 'immediate',
   sleepGuardNotBeforeHours: 'immediate',
   longRunExclude: 'immediate',
   agentsPoll: 'restart-app',

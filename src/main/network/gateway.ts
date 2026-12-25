@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { createSocket } from 'node:dgram'
 import { readFile } from 'node:fs/promises'
 import { isGatewayIp, normalizeMac, sameGateway, type GatewayInfo } from '../../shared/smartProfiles'
@@ -25,14 +25,15 @@ const CMD_TIMEOUT_MS = 5000
  * 执行命令取 stdout。非 0 退出但 stdout 有内容时仍返回 stdout：实测由 Electron / node 子进程调用 `arp -n <ip>`
  * 会以退出码 1 结束、却照常输出 ARP 记录（终端里退出码为 0）；没有默认路由时 `route` 的 stdout 为空，仍按失败处理。
  */
-export const runCmd: RunCmd = (file, args) =>
-  new Promise((resolve, reject) => {
-    execFile(file, [...args], { timeout: CMD_TIMEOUT_MS }, (err, stdout) => {
-      const out = String(stdout)
-      if (err && out.trim() === '') reject(err)
-      else resolve(out)
-    })
-  })
+export const runCmd: RunCmd = async (file, args) => {
+  try {
+    return (await execBounded(file, args, { timeout: CMD_TIMEOUT_MS })).stdout
+  } catch (e) {
+    const out = (e as BoundedExecError).stdout ?? ''
+    if (out.trim() === '') throw e
+    return out
+  }
+}
 
 /**
  * 向网关发一个 UDP 包（discard 端口，对端不需要回应）：由 app 主进程自己发起本地网络访问——
@@ -97,14 +98,7 @@ function brief(text: string): string {
 /** 执行 `scutil`，commands 从 stdin 传入（`show <key>` 等），返回 stdout。 */
 export type RunScutil = (commands: string) => Promise<string>
 
-export const runScutil: RunScutil = (commands) =>
-  new Promise((resolve, reject) => {
-    const child = execFile('/usr/sbin/scutil', [], { timeout: CMD_TIMEOUT_MS }, (err, stdout) => {
-      if (err) reject(err)
-      else resolve(String(stdout))
-    })
-    child.stdin?.end(commands)
-  })
+export const runScutil: RunScutil = async (commands) => (await execBounded('/usr/sbin/scutil', [], { timeout: CMD_TIMEOUT_MS, input: commands })).stdout
 
 /** 解析 scutil `show` 输出里的一个字符串字段（`  Key : value`）。 */
 function scutilField(text: string, key: string): string | undefined {

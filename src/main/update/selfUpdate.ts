@@ -1,9 +1,9 @@
-import { execFile, spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { existsSync, watch as realWatch } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
@@ -12,14 +12,12 @@ import { integrationLocationOf, type IntegrationCfg } from '../git/integrationDi
 import { clearOverlays, decideHotUpdate, effectiveCommit, overlayTmpDir, publishOverlay, resolveOverlay, versionOf } from './hotUpdate'
 import { clearPending, clearUpdateFailed, readPending, readUpdateFailed, writePending, writeUpdateFailed } from './launchState'
 
-const execFileAsync = promisify(execFile)
-
 /** 在 cwd 中运行 git，返回 stdout（可注入，便于测试）。 */
 export type GitRunner = (cwd: string, args: string[]) => Promise<string>
 
 export const defaultGit: GitRunner = async (cwd, args) => {
   recordExec(`git:${args[0] ?? ''}`)
-  return (await execFileAsync('git', args, { cwd })).stdout
+  return (await execBounded('git', args, { cwd, timeout: gitTimeout(args) })).stdout
 }
 
 /**

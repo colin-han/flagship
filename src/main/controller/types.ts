@@ -161,6 +161,8 @@ export interface AppControllerDeps {
   host: WindowHost
   /** node-pty 的 spawn（只在 main 中加载 node-pty） */
   spawnPty: PtySpawner
+  /** 设置保存后调用（卡死守护的开关立即生效） */
+  onSettingsChanged?: () => void
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
   update?: UpdateDeps

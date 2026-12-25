@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process'
+import { execBounded } from '../proc/boundedExec'
 import { recordExec } from '../execStats'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
 
 export interface TrustDeps {
   claudeConfigPath?: string
@@ -16,7 +13,7 @@ export interface TrustDeps {
 
 async function defaultGitCommonDir(dir: string): Promise<string> {
   recordExec('git:rev-parse')
-  const { stdout } = await execFileAsync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const { stdout } = await execBounded('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])
   return stdout.trim()
 }
 

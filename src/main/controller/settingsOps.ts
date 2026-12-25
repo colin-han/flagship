@@ -124,6 +124,7 @@ export class SettingsService {
       const view = await this.getSettings()
       this.h.deps.host.broadcast(IPC_PUSH.settingsChanged, view)
       void this.h.sleepGuard.refresh() // 开关 / 阈值可能变了
+      this.h.deps.onSettingsChanged?.()
       const mode = saved.runMode ?? DEFAULT_RUN_MODE
       if (mode !== prevMode) await this.onRunModeChanged(prevMode, mode)
       return view

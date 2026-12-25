@@ -73,7 +73,13 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
   const proc = app.electronApp.process()
   if (proc.exitCode === null && proc.signalCode === null) {
     const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
-    await app.electronApp.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined)
+    await app.electronApp
+      .evaluate(async ({ app: electronApp }) => {
+        // 先结束终端再退出，否则 node-pty 的退出回调会让进程在退出时崩溃（TK-564）
+        await (globalThis as { flagshipDrainPtys?: () => Promise<void> }).flagshipDrainPtys?.()
+        electronApp.exit(0)
+      })
+      .catch(() => undefined)
     let timer: NodeJS.Timeout | undefined
     const timedOut = await Promise.race([
       exited.then(() => false),

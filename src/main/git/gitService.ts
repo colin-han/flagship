@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process'
+import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { baseMissingMessage, branchMissingMessage, HEAD_BASE, noCommitsMessage, notRepoMessage, suggestBaseBranch, type BaseBranchOptions } from '../../shared/projectPreflight'
 import { integrationDirOf, parseWorktreeList } from './integrationDir'
-
-const execFileAsync = promisify(execFile)
 
 export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING' | 'NO_COMMITS'
 
@@ -27,7 +24,7 @@ export class GitSetupError extends Error {
 
 async function git(cwd: string, args: string[]): Promise<string> {
   recordExec(`git:${args[0] ?? ''}`)
-  const { stdout } = await execFileAsync('git', args, { cwd })
+  const { stdout } = await execBounded('git', args, { cwd, timeout: gitTimeout(args) })
   return stdout
 }
 

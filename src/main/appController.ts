@@ -807,6 +807,19 @@ export class AppController {
   }
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
+  /** 正在更新或发布：卡死守护不处理（TK-564） */
+  isUpdatingOrReleasing(): boolean {
+    return this.updater.state.phase === 'building' || this.releaser.state.phase === 'releasing'
+  }
+
+  /** 上次卡死被守护处理过：在项目时间线告诉用户。 */
+  noteHang(slug: string, text: string): void {
+    this.contexts
+      .get(slug)
+      ?.events.append({ actor: APP_EVENT_ACTOR, kind: 'notice', level: 'warn', text })
+      .catch((e: unknown) => console.error('[守护] 写入事件失败：', errMsg(e)))
+  }
+
   dispose(): void {
     this.resources.dispose()
     this.external.service.dispose()
