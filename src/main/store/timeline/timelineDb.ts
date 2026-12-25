@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { Attachment, FlagshipEvent, TaskComment } from '../../../shared/types'
-import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type SplitLog } from './records'
+import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type ObjectRole, type SplitLog } from './records'
 
 /**
  * 每个项目一个的时间线数据库 `timeline.db`（docs/requirements/unified-timeline.md §5）。
@@ -79,7 +79,28 @@ export interface NewItem {
   record?: Omit<LogRecord, 'replyTo'> & { replyToNo?: number }
   /** 只有记录时的时间（ISO）；有事件时用写入时间 */
   ts?: string
+  /** 答复的是哪一条；所属对象随之继承（§3） */
+  replyTo?: number
+  /** 由哪一条触发；新建对象据此追溯来源 */
+  cause?: number
+  /** 另外属于哪些对象 */
+  objects?: Entry['objects']
+  /** 防止重复记录：已有相同标识的记录时整条跳过 */
+  sourceKey?: string
 }
+
+export type DeliveryState = 'queued' | 'delivered' | 'failed'
+export interface Delivery {
+  seq: number
+  session: string
+  state: DeliveryState
+  queuedAt?: string
+  deliveredAt?: string
+  note?: string
+}
+
+/** 这些事件表示新建了 ref 指的对象。 */
+const CREATED_KINDS: ReadonlySet<string> = new Set(['discussion_created', 'task_created', 'scheduler_created', 'monitor_created'])
 
 export interface PendingFile {
   id: number
@@ -194,11 +215,11 @@ export class TimelineDb {
 
   // ---------- 写入 ----------
 
-  insertEntry(e: Entry): void {
+  insertEntry(e: Entry, sourceKey?: string): void {
     const ok = e.body.isWellFormed()
     const data: EntryData = ok ? e.data : { ...e.data, text: JSON.stringify(e.body) }
-    this.sql('INSERT INTO entries (seq, ts, type, kind, author, body, reply_to, cause, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-      e.seq, e.ts, e.type, e.kind, e.author, ok ? e.body : e.body.toWellFormed(), e.replyTo ?? null, e.cause ?? null, JSON.stringify(data)
+    this.sql('INSERT INTO entries (seq, ts, type, kind, author, body, reply_to, cause, data, source_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      e.seq, e.ts, e.type, e.kind, e.author, ok ? e.body : e.body.toWellFormed(), e.replyTo ?? null, e.cause ?? null, JSON.stringify(data), sourceKey ?? null
     )
     for (const o of e.objects) this.sql('INSERT INTO entry_objects (seq, object, role, no) VALUES (?, ?, ?, ?)').run(e.seq, o.object, o.role, o.no ?? null)
     for (const a of e.attachments) this.sql('INSERT INTO attachments (seq, n, path, mime) VALUES (?, ?, ?, ?)').run(e.seq, a.n, a.path, a.mime)
@@ -210,6 +231,71 @@ export class TimelineDb {
 
   maxSeq(): number {
     return (this.sql('SELECT COALESCE(MAX(seq), 0) AS n FROM entries').get() as { n: number }).n
+  }
+
+  // ---------- 归属与来源（§3） ----------
+
+  objectsOf(seq: number): Entry['objects'] {
+    const rows = this.sql('SELECT object, role, no FROM entry_objects WHERE seq = ? ORDER BY object').all(seq) as unknown as { object: string; role: ObjectRole; no: number | null }[]
+    return rows.map((r) => ({ object: r.object, role: r.role, ...(r.no !== null ? { no: r.no } : {}) }))
+  }
+
+  /** 已经属于该对象的保持原来的原因。 */
+  private own(seq: number, object: string, role: ObjectRole): void {
+    this.sql('INSERT OR IGNORE INTO entry_objects (seq, object, role) VALUES (?, ?, ?)').run(seq, object, role)
+  }
+
+  hasEntry(seq: number): boolean {
+    return this.kindOf(seq) !== undefined
+  }
+
+  /** 沿触发关系向上找到最近的用户消息；没有用户消息时返回最早能追到的那条。编号不存在返回 undefined。 */
+  originOf(seq: number): number | undefined {
+    const seen = new Set<number>()
+    let last: number | undefined
+    for (let cur: number | undefined = seq; cur !== undefined && !seen.has(cur); ) {
+      const r = this.sql('SELECT type, author, reply_to, cause FROM entries WHERE seq = ?').get(cur) as { type: string; author: string; reply_to: number | null; cause: number | null } | undefined
+      if (!r) break
+      seen.add(cur)
+      last = cur
+      if (r.type === 'message' && r.author === 'user') break
+      cur = r.cause ?? r.reply_to ?? undefined
+    }
+    return last
+  }
+
+  /** 新写入的一条：答复继承所属对象；新建了对象时，把用户请求和已有的答复算作它的来源。 */
+  private link(e: Entry): void {
+    if (e.type === 'message' && e.replyTo !== undefined && e.author !== 'user') {
+      for (const o of this.objectsOf(e.replyTo)) this.own(e.seq, o.object, o.role === 'origin' ? 'origin' : 'reply')
+    }
+    const created = CREATED_KINDS.has(e.kind) && e.cause !== undefined ? e.objects.find((o) => o.role === 'about') : undefined
+    const origin = created && this.originOf(e.cause as number)
+    if (!created || origin === undefined) return
+    this.own(origin, created.object, 'origin')
+    for (const r of this.sql("SELECT seq FROM entries WHERE reply_to = ? AND type = 'message' AND author <> 'user'").all(origin) as { seq: number }[]) this.own(r.seq, created.object, 'origin')
+  }
+
+  // ---------- 送达（§5 ③） ----------
+
+  /** 排队或失败不会覆盖已经送达的记录。 */
+  recordDelivery(d: Omit<Delivery, 'queuedAt' | 'deliveredAt'> & { at: string }): void {
+    if (!this.hasEntry(d.seq)) return
+    const done = d.state === 'delivered'
+    this.sql(
+      `INSERT INTO deliveries (seq, session, state, queued_at, delivered_at, note) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (seq, session) DO UPDATE SET state = excluded.state, delivered_at = excluded.delivered_at, note = COALESCE(excluded.note, note)
+       WHERE deliveries.state <> 'delivered'`
+    ).run(d.seq, d.session, d.state, d.at, done ? d.at : null, d.note ?? null)
+  }
+
+  deliveries(seq?: number): Delivery[] {
+    const rows = this.sql('SELECT seq, session, state, queued_at, delivered_at, note FROM deliveries WHERE ? IS NULL OR seq = ? ORDER BY seq, session').all(seq ?? null, seq ?? null) as unknown as { seq: number; session: string; state: DeliveryState; queued_at: string | null; delivered_at: string | null; note: string | null }[]
+    return rows.map((r) => ({ seq: r.seq, session: r.session, state: r.state, ...(r.queued_at !== null ? { queuedAt: r.queued_at } : {}), ...(r.delivered_at !== null ? { deliveredAt: r.delivered_at } : {}), ...(r.note !== null ? { note: r.note } : {}) }))
+  }
+
+  hasSource(key: string): boolean {
+    return this.sql('SELECT 1 FROM entries WHERE source_key = ?').get(key) !== undefined
   }
 
   private seqOfNo(object: string, no: number): number | undefined {
@@ -255,12 +341,13 @@ export class TimelineDb {
       let seq = this.maxSeq()
       const now = new Date().toISOString()
       for (const it of items) {
+        if (it.sourceKey !== undefined && this.hasSource(it.sourceKey)) continue
         seq++
         const event: FlagshipEvent | undefined = it.event ? { seq, ts: now, ...it.event } : undefined
         if (it.record) {
           if (it.record.object.startsWith('D-')) this.fixLastRaw(it.record.object, it.record.no)
-          this.insertEntry(this.toEntry(it.record, seq, event ? now : (it.ts ?? now), event))
-        } else if (event) this.insertEntry(encodeEvent(event))
+          this.add(this.toEntry(it.record, seq, event ? now : (it.ts ?? now), event), it)
+        } else if (event) this.add(encodeEvent(event), it)
         else throw new Error('空的时间线记录')
         seqs.push(seq)
         if (event) events.push(event)
@@ -271,6 +358,17 @@ export class TimelineDb {
     return { events, seqs, ...(pending !== undefined ? { pending } : {}) }
   }
 
+  private add(e: Entry, it: NewItem): void {
+    const known = (n: number | undefined): number | undefined => (n !== undefined && n < e.seq && this.hasEntry(n) ? n : undefined)
+    const replyTo = known(it.replyTo) ?? e.replyTo
+    const cause = known(it.cause) ?? e.cause
+    const objects = [...e.objects, ...(it.objects ?? []).filter((o) => !e.objects.some((x) => x.object === o.object))]
+    const full: Entry = { ...e, objects, ...(replyTo !== undefined ? { replyTo } : {}), ...(cause !== undefined ? { cause } : {}) }
+    if (full.cause === full.replyTo) delete full.cause
+    this.insertEntry(full, it.sourceKey)
+    this.link(full)
+  }
+
   fileWritten(ids: readonly number[]): void {
     for (const id of ids) this.sql('DELETE FROM pending_files WHERE id = ?').run(id)
   }
@@ -279,7 +377,11 @@ export class TimelineDb {
   undo(seqs: readonly number[], pending: number): void {
     this.cache = undefined
     this.tx(() => {
-      for (const seq of seqs) this.deleteEntry(seq)
+      for (const seq of seqs) {
+        // 对象没建成，编号会给下一个用：用户请求上的来源标记也要去掉
+        if (CREATED_KINDS.has(this.kindOf(seq) ?? '')) for (const o of this.objectsOf(seq)) this.sql("DELETE FROM entry_objects WHERE object = ? AND role = 'origin'").run(o.object)
+        this.deleteEntry(seq)
+      }
       this.fileWritten([pending])
     })
   }
@@ -389,6 +491,15 @@ export class TimelineDb {
       const replyTo = r.replyNo ?? d.log?.replyToNo
       return { n: r.no, at: d.log?.at ?? '', author: r.author, body: bodyOf(r, d), ...(replyTo !== undefined ? { replyTo } : {}), ...(d.log?.delivery !== undefined ? { delivery: d.log.delivery } : {}) }
     })
+  }
+
+  /** 属于该对象、但不是在它里面说的消息（没有序号）：在别处的答复、促成它的对话。按时间先后。 */
+  relatedMessages(object: string): { seq: number; ts: string; author: string; body: string; role: ObjectRole }[] {
+    const rows = this.sql(
+      `SELECT e.seq, e.ts, e.author, e.body, e.data, o.role FROM entry_objects o JOIN entries e ON e.seq = o.seq
+       WHERE o.object = ? AND o.no IS NULL AND e.type = 'message' ORDER BY e.ts, e.seq`
+    ).all(object) as unknown as (Row & { role: ObjectRole })[]
+    return rows.map((r) => ({ seq: r.seq, ts: r.ts, author: r.author, body: bodyOf(r, JSON.parse(r.data) as EntryData), role: r.role }))
   }
 
   recordCount(id: string): number {
