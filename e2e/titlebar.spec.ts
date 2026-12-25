@@ -4,7 +4,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 自绘窗口标题栏（TK-494）：隐藏系统标题栏后，header 显示「Flagship 图标 - 项目名」；没有项目时只显示「Flagship」；
- * 整条是拖动区域；原有布局整体在 header 之下不被遮挡；成本面板窗口也有同样的 header（标题「- 成本」）。
+ * 整条是拖动区域；原有布局整体在 header 之下不被遮挡；状态窗口也有同样的 header（标题「- 状态」）。
  * 系统红黄绿按钮是原生控件，不在页面截图里，这里只断言它们留出的空白与 header 的几何关系。
  */
 
@@ -67,12 +67,12 @@ test('全屏时 macOS 的按钮留白取消', async () => {
   await expect(page.getByTestId('titlebar')).toHaveAttribute('data-fullscreen', 'false', { timeout: 15_000 })
 })
 
-test('成本面板窗口也有 header，标题为「- 成本」', async () => {
+test('状态窗口也有 header，标题为「- 状态」', async () => {
   const page = app.window
   await page.goto(`${page.url().split('#')[0]}#cost`)
   await page.reload()
   await expect(page.getByTestId('cost-app')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('titlebar-title')).toHaveText('- 成本')
+  await expect(page.getByTestId('titlebar-title')).toHaveText('- 状态')
   const box = await page.getByTestId('titlebar').boundingBox()
   expect(box?.y).toBe(0)
   await page.screenshot({ path: screenshotPath('494-titlebar-cost') })

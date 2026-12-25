@@ -5,8 +5,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 成本面板记录 Jev 调用成本（TK-485）：Jev 是 HTTP 接口、没有 transcript，调用记在项目目录的 jev-usage.jsonl，
- * 评测功能已删除（TK-486），它留下的历史记录在数据目录 cost/jev-eval-usage.jsonl，仍要显示。这里播种两类记录（合成数据），打开成本面板 `#cost`，
+ * 状态窗口记录 Jev 调用成本（TK-485）：Jev 是 HTTP 接口、没有 transcript，调用记在项目目录的 jev-usage.jsonl，
+ * 评测功能已删除（TK-486），它留下的历史记录在数据目录 cost/jev-eval-usage.jsonl，仍要显示。这里播种两类记录（合成数据），打开状态窗口 `#cost`，
  * 断言项目下出现「Jev（分诊）」行、「未归属」下出现「Jev（评测）」行，且金额按 jev-latest 输入价（0.042 美元 / 百万 token）计。
  * 真实调用路径（分诊 / 评测各种结果写记录）由 vitest 的 userInputJev / jevUsage 用例覆盖：e2e 的 app 不能注入假的 Jev fetch。
  */
@@ -26,7 +26,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('成本面板显示「Jev（分诊）」与「Jev（评测）」', async () => {
+test('状态窗口显示「Jev（分诊）」与「Jev（评测）」', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Nu', repoPath: app.env.repoPath })
   const projectDir = join(app.env.dataDir, 'projects', 'nu')

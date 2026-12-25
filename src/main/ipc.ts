@@ -25,6 +25,7 @@ const costRange = z.object({ from: z.string().max(40).optional(), to: z.string()
 const costSlug = z.string().min(1).max(64)
 const costSummaryQuery = z.object({ range: costRange, projects: z.array(costSlug).max(100).optional() }).strict()
 const costByTaskQuery = z.object({ range: costRange, project: costSlug.optional() }).strict()
+const runStatsQuery = z.object({ projects: z.array(costSlug).max(100).optional(), granularity: z.enum(['hour', 'day']), days: z.number().int().min(1).max(366), excludeInferred: z.boolean(), deductSleep: z.boolean() }).strict()
 const costTimelineQuery = z
   .object({ range: costRange, groupBy: z.enum(['day', 'hour']), project: costSlug.optional(), series: z.enum(['total', 'project', 'module', 'agent']), expandWorkers: z.boolean().optional() })
   .strict()
@@ -362,6 +363,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.costByTask, (_e, q: unknown) => c.costByTask(parse(costByTaskQuery, q, 'query')))
   handle(IPC.costTimeline, (_e, q: unknown) => c.costTimeline(parse(costTimelineQuery, q, 'query')))
   handle(IPC.openCostWindow, () => c.openCostWindow())
+  handle(IPC.getRunStats, (_e, q: unknown) => c.getRunStats(parse(runStatsQuery, q, 'query')))
+  handle(IPC.openRunStatMessage, (_e, p: unknown, r: unknown) => c.openRunStatMessage(parse(costSlug, p, 'project'), parse(z.string().regex(/^((TK|D)-|#)\d+$/), r, 'ref')))
   handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
   handle(IPC.crossProjectThreads, (_e, slug: unknown) => c.crossProjectThreads(slugArg(slug)))
   // 图标文件（TK-99）：已有项目（slug 对得上）在它的集成目录里找，项目还不存在时按界面给的仓库目录（本机看板 TK-48）

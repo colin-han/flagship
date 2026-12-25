@@ -48,7 +48,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
   { id: 'closeWindow', group: '窗口与菜单', keys: '⌘W', desc: '关闭窗口（项目在后台继续运行）；焦点在详情面板内时改为取消钉住并关闭面板', accelerator: 'CmdOrCtrl+W' },
   { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⌥⌘W', desc: '停止项目并关闭窗口（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Alt+W' },
-  { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开成本面板', accelerator: 'CmdOrCtrl+Shift+C' },
+  { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开状态窗口', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },
   { id: 'projectSettings', group: '窗口与菜单', keys: '⌘.', desc: '打开 / 关闭当前项目的设置（输入框聚焦时也可用；没有打开项目的窗口里不生效）', accelerator: 'CmdOrCtrl+.' },
   { id: 'toggleLeftPanel', group: '窗口与菜单', keys: '⌘J', desc: '收起 / 展开左栏（输入框、终端里也生效，状态会记住）' },

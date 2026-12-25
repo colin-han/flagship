@@ -43,11 +43,11 @@ const windows = new Map<number, BrowserWindow>()
 /** ⌘W 等待渲染进程回答的窗口（TK-341）：超时没回答（渲染进程卡死 / 未加载）就直接关窗口，保证 ⌘W 不会无响应 */
 const pendingCloseRequests = new Map<number, NodeJS.Timeout>()
 const CLOSE_REQUEST_TIMEOUT_MS = 1500
-/** 成本面板窗口（单例；不在 windows 里，所以不参与项目窗口的关闭 / 停 agent / 恢复逻辑）。 */
-/** 独立的辅助窗口（成本面板 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
+/** 状态窗口（单例；不在 windows 里，所以不参与项目窗口的关闭 / 停 agent / 恢复逻辑）。 */
+/** 独立的辅助窗口（状态窗口 / 总览）：同一个 renderer 包用 hash 区分，全局单实例，位置 / 大小单独持久化。 */
 const auxWindows = new Map<'cost' | 'overview', BrowserWindow>()
 const auxList = (): BrowserWindow[] => [...auxWindows.values()]
-/** 过渡窗口（总览 TK-312、成本面板 TK-318）的焦点状态；切换到项目窗口时据此自动关闭它们。 */
+/** 过渡窗口（总览 TK-312、状态窗口 TK-318）的焦点状态；切换到项目窗口时据此自动关闭它们。 */
 let transientStates = initialTransientStates()
 /** 正由程序关闭总览（过渡关闭）：此时不走 TK-303 的“关闭总览 = Cmd+Q”确认。 */
 let overviewClosingAutomatically = false
@@ -307,7 +307,7 @@ function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' 
     if (lastFocusedId === id) lastFocusedId = undefined
     controller?.forgetWindow(id)
     controller?.windowClosed(id)
-    // 非 macOS：最后一个项目窗口关闭后，成本面板 / 总览不应单独撑住整个 app。
+    // 非 macOS：最后一个项目窗口关闭后，状态窗口 / 总览不应单独撑住整个 app。
     if (windows.size === 0 && process.platform !== 'darwin') for (const w of auxList()) if (!w.isDestroyed()) w.close()
   })
   return id
@@ -319,7 +319,7 @@ interface AuxWindowSpec {
   size: { width: number; height: number }
   restore: () => Promise<WindowGeometry | undefined>
   save: (geometry: WindowGeometry) => void
-  /** 窗口关闭时的额外清理（成本面板要取消订阅） */
+  /** 窗口关闭时的额外清理（状态窗口要取消订阅） */
   onClosed?: (id: number) => void
   /** close 事件：返回 true 表示拦截（总览在项目窗口都关闭后等同退出，D-57） */
   onClose?: () => boolean
@@ -390,11 +390,11 @@ async function openAuxWindow(spec: AuxWindowSpec): Promise<void> {
   else loadRenderer(win, spec.kind)
 }
 
-/** 打开（或聚焦）成本面板：同一个 renderer 包，用 #cost 区分；位置 / 大小单独持久化。 */
+/** 打开（或聚焦）状态窗口：同一个 renderer 包，用 #cost 区分；位置 / 大小单独持久化。 */
 const openCostWindow = (): Promise<void> =>
   openAuxWindow({
     kind: 'cost',
-    title: '成本面板',
+    title: '状态窗口',
     size: { width: 1100, height: 760 },
     restore: async () => controller?.costWindowToRestore(),
     save: (g) => controller?.setCostWindowGeometry(g),
@@ -432,7 +432,7 @@ function dispatchTransient(kind: TransientKind, event: TransientEvent): void {
   transientStates = stepTransient(transientStates, kind, event).states
 }
 
-/** 任一项目窗口获得焦点：已加载完成的过渡窗口（总览、成本面板）自动关闭（程序关闭，不弹确认；其他窗口 / app 获得焦点不触发）。 */
+/** 任一项目窗口获得焦点：已加载完成的过渡窗口（总览、状态窗口）自动关闭（程序关闭，不弹确认；其他窗口 / app 获得焦点不触发）。 */
 function onProjectWindowFocused(): void {
   const r = onProjectFocus(transientStates)
   transientStates = r.states
@@ -764,7 +764,7 @@ if (settings) {
           const win = BrowserWindow.getFocusedWindow() ?? windows.get(lastFocusedId ?? [...windows.keys()].at(-1) ?? -1)
           if (!win || win.isDestroyed()) return
           const id = win.webContents.id
-          // 成本面板 / 总览等非项目窗口：直接关
+          // 状态窗口 / 总览等非项目窗口：直接关
           if (!windows.has(id) || c.bindings.get(id) === undefined) {
             win.close()
             return

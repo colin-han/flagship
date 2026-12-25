@@ -28,9 +28,9 @@ export interface AppState {
   backgroundProjects?: string[]
   /** 上次关闭时未能停止的会话名；下次启动时提示 */
   unstopped?: string[]
-  /** 成本面板窗口的位置 / 大小（单独一项：不是项目窗口，不参与恢复项目、不触发关窗停 agent） */
+  /** 状态窗口的位置 / 大小（单独一项：不是项目窗口，不参与恢复项目、不触发关窗停 agent） */
   costWindow?: Omit<WindowRecord, 'slug'>
-  /** 总览窗口的位置 / 大小（同成本面板：单独一项，不参与恢复项目） */
+  /** 总览窗口的位置 / 大小（同状态窗口：单独一项，不参与恢复项目） */
   overviewWindow?: Omit<WindowRecord, 'slug'>
 }
 

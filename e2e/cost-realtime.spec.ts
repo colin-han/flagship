@@ -6,8 +6,8 @@ import { screenshotPath } from './helpers/env'
 import { waitForStableBox } from './helpers/layout'
 
 /**
- * 成本面板「实时」视图（TK-317）：按 10 分钟统计的等效金额曲线。
- * 直接播种 `<数据目录>/cost/<slug>/minutes.jsonl`（主进程每分钟入库的分钟级用量），打开成本面板窗口的路由 `#cost`。
+ * 状态窗口「实时」视图（TK-317）：按 10 分钟统计的等效金额曲线。
+ * 直接播种 `<数据目录>/cost/<slug>/minutes.jsonl`（主进程每分钟入库的分钟级用量），打开状态窗口的路由 `#cost`。
  */
 
 let app: AppInstance
@@ -30,7 +30,7 @@ const MIN = 60_000
 const row = (minutesAgo: number, now: number): string =>
   JSON.stringify({ minute: new Date(Math.floor((now - minutesAgo * MIN) / MIN) * MIN).toISOString(), agent: 'mu-worker-1', model: 'claude-sonnet-5-5', input: 0, output: 1_000_000, cacheRead: 0, cacheWrite: 0, messages: 1 })
 
-test('播种分钟数据、创建项目 Mu、打开成本面板', async () => {
+test('播种分钟数据、创建项目 Mu、打开状态窗口', async () => {
   const now = Date.now()
   const dir = join(app.env.dataDir, 'cost', 'mu')
   mkdirSync(dir, { recursive: true })

@@ -2587,7 +2587,7 @@ describe('state.json 持久化与恢复', () => {
     )
   })
 
-  it('成本面板窗口（TK-73）：位置 / 大小单独存入 state.json，不混进项目窗口；重启后可读回', async () => {
+  it('状态窗口（TK-73）：位置 / 大小单独存入 state.json，不混进项目窗口；重启后可读回', async () => {
     const geo = { bounds: { x: 10, y: 20, width: 1000, height: 700 }, isMaximized: false, isFullScreen: false, displayId: 2 }
     controller.setCostWindowGeometry(geo)
     await controller.saveWindowStateNow()
@@ -2602,7 +2602,7 @@ describe('state.json 持久化与恢复', () => {
     await expect(controller.costWindowToRestore()).resolves.toBeUndefined()
   })
 
-  it('成本面板：openCostWindow 交给宿主；点击任务号在对应项目窗口打开详情（已打开则聚焦，未打开则新建窗口并暂存引用）', async () => {
+  it('状态窗口：openCostWindow 交给宿主；点击任务号在对应项目窗口打开详情（已打开则聚焦，未打开则新建窗口并暂存引用）', async () => {
     const opened: number[] = []
     host.openCostWindow = () => void opened.push(1)
     controller.openCostWindow()

@@ -28,12 +28,12 @@ const toStatus = (e: FlagshipEvent, target: string): InputStatus => {
  * 带 inputSeq 的回应精确归属；没带的退回启发式——最后一次转发之后、收件人发出的、没被前面输入认领过的第一条回应
  * （该输入已有显式回应时不再启发式认领）。没有转发记录的输入不在结果里。入参 events 需按 seq 升序。
  */
-export function responsesByInput(events: readonly FlagshipEvent[], routing: Pick<Routing, 'routes'>): Map<number, FlagshipEvent[]> {
+export function responsesByInput(events: readonly FlagshipEvent[], routing: Pick<Routing, 'routes'>, kinds: ReadonlySet<FlagshipEvent['kind']> = RESPONSE_KINDS): Map<number, FlagshipEvent[]> {
   const out = new Map<number, FlagshipEvent[]>()
   const explicit = new Map<number, FlagshipEvent[]>()
-  for (const e of events) if (e.inputSeq !== undefined && RESPONSE_KINDS.has(e.kind)) explicit.set(e.inputSeq, [...(explicit.get(e.inputSeq) ?? []), e])
+  for (const e of events) if (e.inputSeq !== undefined && kinds.has(e.kind)) explicit.set(e.inputSeq, [...(explicit.get(e.inputSeq) ?? []), e])
   const consumed = new Set<number>()
-  const loose = events.filter((e) => e.inputSeq === undefined && RESPONSE_KINDS.has(e.kind))
+  const loose = events.filter((e) => e.inputSeq === undefined && kinds.has(e.kind))
   for (const input of events) {
     if (input.kind !== 'user_input') continue
     const last = routing.routes.get(input.seq)?.at(-1)
