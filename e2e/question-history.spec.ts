@@ -109,6 +109,15 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
+/** 深色与系统浅色各一张（应用界面只有深色，浅色设置只影响代码高亮与 mermaid） */
+async function shoot(name: string): Promise<void> {
+  const { window } = app
+  await window.screenshot({ path: screenshotPath(name) })
+  await window.emulateMedia({ colorScheme: 'light' })
+  await window.screenshot({ path: screenshotPath(`${name}-light`) })
+  await window.emulateMedia({ colorScheme: 'dark' })
+}
+
 test('创建项目 Kappa', async () => {
   await createProjectViaUi(app.window, { name: 'Kappa', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Kappa')
@@ -130,7 +139,7 @@ test('默认与上一版本比较：左侧标出改动，卡片说明修改次�
   await expect(card.locator('[data-testid="topic-mark"]')).toHaveCount(2)
   await expect(card.locator('[data-testid="topic-mark"][data-kind="modified"]')).toHaveCount(1)
   await expect(card.locator('[data-testid="topic-mark"][data-kind="added"]')).toHaveCount(1)
-  await window.screenshot({ path: screenshotPath('90-question-edited-bar') })
+  await shoot('90-question-edited-bar')
 })
 
 test('悬停弹出对比、移开消失；点击固定，Esc 只关弹框', async () => {
@@ -147,7 +156,7 @@ test('悬停弹出对比、移开消失；点击固定，Esc 只关弹框', asyn
   await window.locator('[data-testid="topic-mark"][data-kind="added"]').click()
   await window.locator('[data-testid="question-edited"]').hover()
   await expect(pop.locator('ins')).toContainText(['4. 新增：发布时间'])
-  await window.screenshot({ path: screenshotPath('91-topic-mark-popover') })
+  await shoot('91-topic-mark-popover')
   await window.keyboard.press('Escape')
   await expect(pop).toHaveCount(0)
   await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
@@ -170,7 +179,7 @@ test('下拉列表就是修改记录；切换基准、看旧版全文并返回�
   // 时间线倒序：当前版本在最上，最初版本在最下
   expect(await list.locator('.qh-title').allTextContents()).toEqual(['当前版本', '第 2 次修改', '第 1 次修改', '最初版本'])
   await expect(window.locator('[data-testid="qh-rev-2"]')).toHaveAttribute('aria-current', 'true')
-  await window.screenshot({ path: screenshotPath('92-baseline-list') })
+  await shoot('92-baseline-list')
 
   await window.locator('[data-testid="qh-rev-1"]').click()
   await expect(window.locator('[data-testid="baseline-select"]')).toContainText('对比 v1')
@@ -241,7 +250,7 @@ test('删除处是小三角；切换讨论再回来保持所选基准', async ()
   await expect(card.locator('[data-testid="topic-mark"][data-kind="added"]')).toHaveCount(1)
   await card.locator('[data-testid="topic-mark"][data-kind="deleted"]').click()
   await expect(window.locator('[data-testid="topic-pop"] del')).toContainText(['开头会删掉'])
-  await window.screenshot({ path: screenshotPath('95-topic-mark-deleted') })
+  await shoot('95-topic-mark-deleted')
   await window.keyboard.press('Escape')
 
   await window.locator('.discussion-item', { hasText: '修改记录播种讨论' }).click()
@@ -302,7 +311,7 @@ test('表格行、代码行、mermaid 的标记对准位置；有无标记时正
   expect(Math.abs(diagram!.height - mermaid.height)).toBeLessThan(2)
   await marks.nth(1).click()
   await expect(window.locator('[data-testid="topic-pop"] ins')).toContainText(['20'])
-  await window.screenshot({ path: screenshotPath('97-topic-mark-blocks') })
+  await shoot('97-topic-mark-blocks')
   await window.keyboard.press('Escape')
 
   const positions = (): Promise<string> =>
@@ -325,7 +334,7 @@ test('文本文件主题按行标记', async () => {
   await expect(box.locator('[data-testid="topic-mark"]')).toHaveCount(3)
   await line(4).click()
   await expect(window.locator('[data-testid="topic-pop"] del')).toContainText(['four'])
-  await window.screenshot({ path: screenshotPath('98-text-topic-marks') })
+  await shoot('98-text-topic-marks')
   await window.keyboard.press('Escape')
   await box.locator('[data-testid="baseline-select"]').click()
   await window.locator('[data-testid="qh-full-rev-1"]').click()
