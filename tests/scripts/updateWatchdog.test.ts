@@ -9,7 +9,7 @@ import { waitFor } from '../helpers/waitFor'
 /**
  * update-watchdog.sh（TK-30）：超时后先弹系统确认框（假的 osascript），选「继续等待」就再等一段；
  * 回滚 / 无人应答 / 不弹框环境照旧回滚。PATH 前置假命令目录，测试里绝不能调到真的
- * osascript / pkill / pgrep / open / launchctl；时长经环境变量覆盖，不等真实的 90s / 120s / 5min。
+ * osascript / pkill / pgrep / open / launchctl；时长与每轮实际睡眠经环境变量缩短，不等真实的 90s / 120s / 5min。
  */
 const SCRIPT = resolve(__dirname, '../../scripts/update-watchdog.sh')
 const COMMIT = 'abcdef1234567890'
@@ -35,8 +35,11 @@ const makeBin = (mode: 'answer' | 'hang' | 'fail', answer: string): void => {
     mode === 'hang'
       ? `#!/bin/sh
 printf '%s\\n' "$*" >> "${rec}/osascript.args"
-trap 'echo TERM >> "${rec}/osascript.term"; exit 0' TERM
-sleep 30
+sleep 30 &
+child=$!
+# 前台等 sleep 时 sh 要等它结束才处理 TERM，会白等 30 秒
+trap 'echo TERM >> "${rec}/osascript.term"; kill "$child"; exit 0' TERM
+wait "$child"
 `
       : `#!/bin/sh
 printf '%s\\n' "$*" >> "${rec}/osascript.args"
@@ -80,13 +83,18 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
 })
 
-/** 测试环境：假命令目录 + 缩短的确认框 / 继续等待时长 + 1 秒轮询；去掉 FLAGSHIP_E2E。 */
-const testEnv = (): NodeJS.ProcessEnv => ({
+/**
+ * 测试环境：假命令目录 + 缩短的确认框 / 继续等待时长；去掉 FLAGSHIP_E2E。每「秒」实际只睡 0.05 秒（TK-572）。
+ * 确认框时限给足 600 轮：假 osascript 在机器忙时启动可能要几秒，不能被当成无人应答。
+ */
+const testEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
   PATH: `${bin}:${process.env.PATH ?? ''}`,
-  FLAGSHIP_WATCHDOG_PROMPT_TIMEOUT_SEC: '2',
+  FLAGSHIP_WATCHDOG_PROMPT_TIMEOUT_SEC: '600',
   FLAGSHIP_WATCHDOG_EXTRA_WAIT_SEC: '4',
-  FLAGSHIP_WATCHDOG_POLL_SEC: '1'
+  FLAGSHIP_WATCHDOG_POLL_SEC: '1',
+  FLAGSHIP_WATCHDOG_NAP_SEC: '0.05',
+  ...extra
 })
 
 const writeLaunchOk = (): void => writeFileSync(join(dataDir, 'launch-ok'), `${COMMIT}\n`)
@@ -121,7 +129,7 @@ describe('update-watchdog.sh（TK-30：超时先确认，再决定回滚或继�
 
   it('超时、确认框选「继续等待」：不回滚；随后 launch-ok 出现 → 退出码 0，备份原样保留', async () => {
     makeBin('answer', 'button returned:继续等待')
-    const p = spawn('bash', [SCRIPT, dataDir, COMMIT, app, prev, '4'], { env: testEnv() })
+    const p = spawn('bash', [SCRIPT, dataDir, COMMIT, app, prev, '4'], { env: testEnv({ FLAGSHIP_WATCHDOG_EXTRA_WAIT_SEC: '600' }) })
     const code = new Promise<number | null>((resolve) => p.on('exit', (c) => resolve(c)))
     // 等脚本处理完「继续等待」进入加时窗口后，再写出 launch-ok
     const watchdogLog = join(dataDir, 'logs', 'update-watchdog.log')

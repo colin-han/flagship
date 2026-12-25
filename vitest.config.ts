@@ -1,10 +1,14 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { testGitEnv } from './tests/helpers/gitEnv'
 
 /**
  * 真实进程用例（git worktree / bash / claude CLI 探测）：机器繁忙时进程创建延迟会膨胀数百倍，
  * 与其他用例争抢 CPU 会互相拖垮（TK-79）。它们单独成组：限制并发为 2、超时放宽，
  * 新增这类用例时把文件加进下面的 REAL_PROCESS_FILES，并使用 tests/helpers/timeouts.ts 里的统一常量。
+ *
+ * 合并检查（`yarn check:merge`）只跑这一组里与改动有关的文件（TK-572）：按导入关系判断；
+ * 用例执行的脚本等没有导入关系的，写进 scripts/check-merge-lib.mjs 的对应表。
  */
 const REAL_PROCESS_FILES = [
   'tests/main/git/**/*.test.ts',
@@ -34,8 +38,13 @@ const REAL_PROCESS_FILES = [
   'tests/main/external/cli.test.ts',
   // 一次性审查：真实 git + 假 claude 进程（TK-556）
   'tests/main/review/decisionReview.test.ts',
+  // 项目设置保存到仓库，经控制器：每条约 26 次真实 git（TK-572 从 appController.test.ts 拆出）
+  'tests/main/project/settingsRepo.test.ts',
+  // 合并检查：真实 git 取改动列表、真实 vitest 判断相关测试（TK-572）
+  'tests/scripts/checkMerge.test.ts',
 ]
 
+const env = testGitEnv()
 const alias = { '@shared': resolve(__dirname, 'src/shared') }
 
 export default defineConfig({
@@ -47,6 +56,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           environment: 'node',
+          env,
           include: ['tests/**/*.test.ts', 'packages/*/tests/**/*.test.ts'],
           exclude: REAL_PROCESS_FILES,
           // 限制并发 worker：多个会话同时跑测试时，默认的"每核一个 worker"会让机器严重超载（TK-15）。
@@ -61,6 +71,7 @@ export default defineConfig({
         test: {
           name: 'real-process',
           environment: 'node',
+          env,
           include: REAL_PROCESS_FILES,
           maxWorkers: 2,
           testTimeout: 60_000,

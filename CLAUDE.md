@@ -17,19 +17,26 @@ reviewer 在自己的 worktree 里把任务分支合并到从 develop 切出的�
 
 ```
 volta run yarn install --immutable
-volta run yarn lint
-volta run yarn typecheck
-volta run yarn test
+volta run yarn check:merge
 ```
 
 项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
 
-项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。检查分两段：
+项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。
 
-- **轻量段**：每次合并都跑，即上面的四条命令（默认档）。分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
-- **压力段**：`volta run yarn e2e`（Playwright + Electron，脚本自己会先 `yarn build`）。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
+测试分两组（`vitest.config.ts`）：**普通测试**（`unit` 组）和**耗时测试**（`real-process` 组，要启动真实 git、脚本等进程）。检查分三层（D-127 / TK-572）：
 
-提交前请在任务分支上先自行跑轻量段（按上面的分档）。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+| 什么时候 | 跑什么 |
+|---|---|
+| **每次合并**（轻量段） | `yarn check:merge`：lint 与类型检查、全部普通测试、**与这次改动有关的**耗时测试 |
+| **压力段** | `yarn test:slow`（全部耗时测试）和 `yarn e2e` |
+| **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` / `hot-update.sh` 不能改成只跑一部分 |
+
+- **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。
+- **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
+- **压力段**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
+
+**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
 
 以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
 
@@ -113,5 +120,6 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。
 - 测试不得依赖真实耗时：需要"过一段时间"的用例用注入的时钟 / 定时器（`tests/helpers/clock.ts` 的 `manualClock`，或 `vi.useFakeTimers`），等待异步结果用 `tests/helpers/waitFor.ts` 的 `waitFor`（上限 20 秒，条件满足即返回），不要 `sleep` 一个"应该够了"的时长，也不要用 `vi.waitFor` 默认的 1 秒。
-- 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 60 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。
+- 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 60 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。不要放进 `unit` 组：那里并发 4、超时 30 秒，机器忙时启动进程变慢就会偶发超时。
+- 测试进程的 git 由 `tests/helpers/gitEnv.ts` 设置（TK-572）：macOS 上绕过 `/usr/bin/git` 转发程序直接用真正的 git，并关掉落盘与后台清理，只对测试进程生效。每个用例都要建仓库时，先建一次再拷贝（例：`tests/main/git/appMerger.test.ts`）。被测脚本里的等待时长要能由环境变量缩短，不要让用例等真实时间。
 - **看板编号撞号（D-5）**：本机看板独立于主开发机的看板，两边 TK-n / D-n / P-n 编号各自计数、互相撞号（主开发机看板编号已用到 TK-332 ~ TK-399+，本机编号较小且从 TK-1 重新开始）。文档或提交说明里引用**本机**看板的对象时写明「本机看板 TK-n」；引用主开发机看板的编号（如上文多处 `TK-nnn`）视语境可写「主看板 TK-n」以区分。
