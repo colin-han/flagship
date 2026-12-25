@@ -379,7 +379,7 @@ export function MainEntry(): React.JSX.Element {
           await window.flagship.sendToFiles([target.id], text, attachments)
           await useStore.getState().refreshBoard()
         } else {
-          await window.flagship.sendToObject(target.kind, target.id, text, attachments)
+          await window.flagship.sendToObject(target.kind, target.id, text, attachments, true)
           await useStore.getState().refreshBoard()
         }
         for (const i of images) revokeUrl(i.url)

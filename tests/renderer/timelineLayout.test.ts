@@ -54,7 +54,7 @@ describe('去重', () => {
   it('属于多个对象的消息只出现一次，在它被说出来的那组', () => {
     const e = said(1, 'D-1', { objects: [{ object: 'D-1', role: 'posted', no: 1 }, { object: 'TK-2', role: 'origin' }] })
     expect(show(lay([e, said(2, 'TK-2')]))).toEqual(['D-1[1]', 'TK-2[2]'])
-    expect(cornerObjects(e, [undefined, 'D-1'])).toEqual(['TK-2'])
+    expect(cornerObjects(e, undefined)).toEqual(['D-1', 'TK-2'])
   })
 
   it('提问卡片和题目记录：主时间线留卡片，详情里留题目；跳转时互为替身', () => {
@@ -109,15 +109,20 @@ describe('正在看旧消息或答题时', () => {
 describe('标签和 @', () => {
   const mine = (text: string, extra: Partial<TimelineEntry> = {}): TimelineEntry => ev(1, 'user_input', { actor: 'user', message: true, text, ...extra })
   it('主动 @ 的显示在正文，不再重复成标签', () => {
-    const e = mine('先这样', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'mention' }, { object: 'TK-3', role: 'origin' }] })
+    const e = mine('先这样', { targetRef: 'D-12', viaMention: true, objects: [{ object: 'D-12', role: 'mention' }, { object: 'TK-3', role: 'origin' }] })
     expect(shownText(e)).toBe('@D-12 先这样')
-    expect(cornerObjects(e, [])).toEqual(['TK-3'])
-    expect(shownText(mine('@D-12 先这样', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'mention' }] }))).toBe('@D-12 先这样')
+    expect(cornerObjects(e, undefined)).toEqual(['TK-3'])
+    expect(shownText(mine('@D-12 先这样', { targetRef: 'D-12', viaMention: true, objects: [{ object: 'D-12', role: 'mention' }] }))).toBe('@D-12 先这样')
   })
   it('在详情里发的不写 @，所属对象用标签；编号前缀相同的不混淆', () => {
     const e = mine('看 @D-123', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'posted' }] })
     expect(shownText(e)).toBe('看 @D-123')
-    expect(cornerObjects(e, [])).toEqual(['D-12'])
-    expect(cornerObjects(e, ['D-12'])).toEqual([])
+    expect(cornerObjects(e, undefined)).toEqual(['D-12'])
+    expect(cornerObjects(e, 'D-12')).toEqual([])
+  })
+  it('没有记下是用 @ 选中的（点「回复」发的、以前的消息）：不补 @，用标签', () => {
+    const e = mine('同意', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'mention' }] })
+    expect(shownText(e)).toBe('同意')
+    expect(cornerObjects(e, undefined)).toEqual(['D-12'])
   })
 })

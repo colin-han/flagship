@@ -117,6 +117,23 @@ test('主时间线 @D-n → 讨论里出现；正文带 @D-2，不重复成标�
   await expect(group('TK-1')).toContainText('任务里的留言')
 })
 
+test('主时间线点「回复」讨论里的话：正文不出现 @，用标签；组内的消息也带标签', async () => {
+  const page = app.window
+  await call('discussion_reply', { id: 'D-2', body: '等你回复的一句' })
+  const theirs = main().locator('.event', { hasText: '等你回复的一句' }).first()
+  await expect(theirs.locator('[data-testid="object-tag"]', { hasText: 'D-2' })).toBeVisible()
+  await theirs.hover()
+  await theirs.locator('[data-testid="reply-btn"]').click()
+  await sendMain('点回复发的一句')
+  const mine = group('D-2').locator('.event.ev-user', { hasText: '点回复发的一句' })
+  await expect(mine).toHaveCount(1)
+  await expect(mine.locator('.event-md')).not.toContainText('@D-2')
+  await expect(mine.locator('[data-testid="object-tag"]', { hasText: 'D-2' })).toBeVisible()
+  await openDiscussion('往返讨论')
+  await expect(drawer().locator('[data-testid="entry-card"]', { hasText: '点回复发的一句' })).not.toContainText('@D-2')
+  await closeDrawer(page)
+})
+
 test('标签：点开所属对象并定位到这条消息', async () => {
   const page = app.window
   await sendMain('请看一下 @S-1 的时间')

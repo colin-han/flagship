@@ -119,15 +119,15 @@ export function layoutTimeline(o: LayoutInput): Layout {
 
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 角落里的所属对象标签：不含面板自己、所在组的对象，也不含正文里已经写了 @ 的。 */
-export function cornerObjects(e: TimelineEntry, hide: readonly (string | undefined)[]): string[] {
+/** 角落里的所属对象标签：不含面板自己的（scope），也不含正文里已经写了 @ 的。 */
+export function cornerObjects(e: TimelineEntry, scope: string | undefined): string[] {
   const text = shownText(e)
-  return (e.objects ?? []).map((o) => o.object).filter((o) => !hide.includes(o) && !new RegExp(`@${escaped(o)}(?!\\d)`, 'i').test(text))
+  return (e.objects ?? []).map((o) => o.object).filter((o) => o !== scope && !new RegExp(`@${escaped(o)}(?!\\d)`, 'i').test(text))
 }
 
 /** 显示的正文：在主入口用 @ 选中对象发的，发送时 @ 不在正文里，补在前面。 */
 export function shownText(e: TimelineEntry): string {
   const body = entryBody(e)
-  const at = e.kind === 'user_input' && e.targetRef !== undefined && e.objects?.some((o) => o.object === e.targetRef && o.role === 'mention') ? `@${e.targetRef}` : undefined
+  const at = e.viaMention && e.targetRef !== undefined ? `@${e.targetRef}` : undefined
   return at === undefined || new RegExp(`${escaped(at)}(?!\\d)`, 'i').test(body) ? body : `${at} ${body}`
 }

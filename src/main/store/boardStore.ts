@@ -91,8 +91,10 @@ export interface MainInput {
   text: string
   attachments?: Attachment[]
   mentions?: string[]
+  /** 用 @ 选中的；点「回复」发的不传 */
+  viaMention?: true
 }
-const inputEvent = (ref: string, i: MainInput): NewEvent => ({ actor: USER_AUTHOR, kind: 'user_input', text: i.text, targetRef: ref, ...(i.mentions ? { mentions: i.mentions } : {}), ...(i.attachments?.length ? { attachments: i.attachments } : {}) })
+const inputEvent = (ref: string, i: MainInput): NewEvent => ({ actor: USER_AUTHOR, kind: 'user_input', text: i.text, targetRef: ref, ...(i.viaMention ? { viaMention: true } : {}), ...(i.mentions ? { mentions: i.mentions } : {}), ...(i.attachments?.length ? { attachments: i.attachments } : {}) })
 
 export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent> {
   private readonly discussionsDir: string

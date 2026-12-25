@@ -309,8 +309,10 @@ export interface FlagshipEvent {
   mentions?: string[]
   /** @ 的是 Monitor / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 Monitor 会话 */
   configTargets?: ConfigTarget[]
-  /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
+  /** user_input 事件：发给哪个对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
   targetRef?: string
+  /** user_input 事件：targetRef 是用户在输入框里用 @ 选中的，显示时在正文前补上 @；点「回复」、在详情里发的没有（TK-561） */
+  viaMention?: true
   /** user_input 事件：直接写进讨论 / 任务时（TK-560），它就是 targetRef 里的第几条记录 */
   entryNo?: number
   /** 读取时补上、不存在事件里：已经送达哪些会话（用户的消息）。note 只有 app 直接送达主入口消息时才有 */

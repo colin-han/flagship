@@ -3416,8 +3416,18 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     await controller.sendToObject(1, 'scheduler', s.id, '周末不跑')
     await controller.sendToObject(1, 'monitor', 'M-1', '阈值调高')
     await expect(controller.sendToObject(1, 'scheduler', 'S-99', 'x')).rejects.toThrow('不存在')
+    // 发到讨论、任务里：用 @ 选中的算 mention，点「回复」发的算 posted
+    const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
+    const t = await ctx.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    for (const [kind, id] of [['discussion', d.id], ['task', t.id]] as const) {
+      await controller.sendToObject(1, kind, id, '选中后发的', [], true)
+      await controller.sendToObject(1, kind, id, '点回复发的')
+      const [picked, replied] = (await inputs()).slice(-2)
+      expect([picked?.viaMention, replied?.viaMention]).toEqual([true, undefined])
+      expect([picked, replied].map((e) => ctx.events.timeline()?.objectsOf(e?.seq ?? 0)[0]?.role)).toEqual(['mention', 'posted'])
+    }
     const db = ctx.events.timeline()
-    const got = (await inputs()).slice(-3)
+    const got = (await inputs()).filter((e) => e.configTargets !== undefined).slice(-3)
     expect(got.map((e) => db?.objectsOf(e.seq))).toEqual([[{ object: s.id, role: 'mention' }], [{ object: s.id, role: 'posted' }], [{ object: 'M-1', role: 'posted' }]])
     expect(got.every((e) => e.mentions?.join() === 'alpha-architect')).toBe(true)
     await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 Monitor m-1]') && w.includes('阈值调高'))).toBe(true))

@@ -537,8 +537,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionTextTopic, (e, id: unknown, version: unknown) => c.discussionTextTopic(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
-  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
-    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase', 'scheduler', 'monitor']), k, 'kind'), parse(z.string().regex(/^(D|TK|P|S|M)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown, m: unknown) =>
+    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase', 'scheduler', 'monitor']), k, 'kind'), parse(z.string().regex(/^(D|TK|P|S|M)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean(), m ?? false, 'viaMention'))
   )
   handle(IPC.sendUserInput, (e, t: unknown, a: unknown, r: unknown) =>
     c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))

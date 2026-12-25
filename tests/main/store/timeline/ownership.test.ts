@@ -17,9 +17,9 @@ afterEach(async () => {
 })
 
 const add = (it: NewItem): number => db.commit([it]).seqs[0] as number
-const user = (text: string, more: Partial<NewItem> & { targetRef?: string } = {}): number => {
-  const { targetRef, ...rest } = more
-  return add({ event: { actor: 'user', kind: 'user_input', text, ...(targetRef ? { targetRef } : {}) }, ...rest })
+const user = (text: string, more: Partial<NewItem> & { targetRef?: string; viaMention?: true } = {}): number => {
+  const { targetRef, viaMention, ...rest } = more
+  return add({ event: { actor: 'user', kind: 'user_input', text, ...(targetRef ? { targetRef } : {}), ...(viaMention ? { viaMention } : {}) }, ...rest })
 }
 const say = (actor: string, text: string, replyTo?: number): number => add({ event: { actor, kind: 'message_to_user', text, ...(replyTo !== undefined ? { inputSeq: replyTo } : {}) } })
 const create = (id: string, cause?: number, actor = 'demo-architect'): number =>
@@ -27,9 +27,9 @@ const create = (id: string, cause?: number, actor = 'demo-architect'): number =>
 const roles = (seq: number): Record<string, string> => Object.fromEntries(db.objectsOf(seq).map((o) => [o.object, o.role]))
 
 describe('一条消息属于谁', () => {
-  it('mention：用户输入了 @', () => expect(roles(user('@D-1 改一下', { targetRef: 'D-1' }))).toEqual({ 'D-1': 'mention' }))
-  it('posted：在对象的详情里说的', () => expect(roles(user('改一下', { targetRef: 'P-2', objects: [{ object: 'P-2', role: 'posted' }] }))).toEqual({ 'P-2': 'posted' }))
-  it('主入口用 @ 选中对象发的：正文里没有 @，也算 mention', () => expect(roles(user('改一下', { targetRef: 'TK-2' }))).toEqual({ 'TK-2': 'mention' }))
+  it('mention：用户输入了 @', () => expect(roles(user('@D-1 改一下', { targetRef: 'D-1', viaMention: true }))).toEqual({ 'D-1': 'mention' }))
+  it('posted：在对象的详情里说的', () => expect(roles(user('改一下', { targetRef: 'P-2' }))).toEqual({ 'P-2': 'posted' }))
+  it('主入口用 @ 选中对象发的：正文里没有 @，也算 mention', () => expect(roles(user('改一下', { targetRef: 'TK-2', viaMention: true }))).toEqual({ 'TK-2': 'mention' }))
   it('reply：答复跟着问题走', () => expect(roles(say('demo-architect', '好了', user('@S-1 改成 9 点', { targetRef: 'S-1' })))).toEqual({ 'S-1': 'reply' }))
   it('about：与对象有关的事件', () => expect(roles(add({ event: { actor: 'app', kind: 'task_updated', ref: 'TK-2', text: '更新任务' } }))).toEqual({ 'TK-2': 'about' }))
   it('正文里只是提到编号，不算', () => {

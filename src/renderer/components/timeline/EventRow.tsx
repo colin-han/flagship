@@ -118,8 +118,6 @@ interface RowProps {
   level?: EventLevel
   /** 同一 issueKey 合并进来的重复提示（本机看板 TK-28） */
   repeats?: readonly FlagshipEvent[]
-  /** 所在的对象组 */
-  group?: string
 }
 
 /** 时间线里的一条：消息、提问或事件。主时间线和各详情面板共用。 */
@@ -153,7 +151,7 @@ function TopicUpdateRow({ event, now }: { event: TimelineEntry; now?: number }):
   )
 }
 
-function Row({ event, state = {}, level, repeats, group }: RowProps): React.JSX.Element {
+function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element {
   const view = useTimelineView()
   const { routes = [], movedTo, now } = state
   const openDetail = useStore((s) => s.openDetail)
@@ -293,7 +291,7 @@ function Row({ event, state = {}, level, repeats, group }: RowProps): React.JSX.
               已由 {id} 跟踪
             </button>
           ))}
-          {isMessage ? <ObjectTags objects={cornerObjects(event, [view.scope, group])} seq={event.seq} /> : null}
+          {isMessage ? <ObjectTags objects={cornerObjects(event, view.scope)} seq={event.seq} /> : null}
           {fromUser && event.targetRef === 'Roadmap' ? <span className="route-badge target-badge">→ Roadmap</span> : null}
           {fromUser && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes} pending={state.pending === true} undelivered={state.undelivered === true} /> : null}
         </span>

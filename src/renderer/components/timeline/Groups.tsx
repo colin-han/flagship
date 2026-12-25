@@ -54,7 +54,7 @@ export function ObjectGroupBlock({ group, stateOf, onEarlier }: { group: ObjectG
         </button>
       ) : null}
       {group.events.map((e) => (
-        <EventRow key={e.seq} event={e} state={stateOf(e)} group={group.object} />
+        <EventRow key={e.seq} event={e} state={stateOf(e)} />
       ))}
     </section>
   )

@@ -203,9 +203,9 @@ it('主入口发到讨论、任务里的话只存一条，两边都能读到', a
   await board.replyDiscussion(d.id, ARCH, '第一条')
   const image = { n: 1, path: '/repo/a.png', mime: 'image/png' }
   let seq = 0
-  await board.replyDiscussion(d.id, 'user', `@${d.id} 看这里\n\n![图](a.png)`, undefined, { answerIfNeedsUser: true, input: { text: `@${d.id} 看这里`, attachments: [image] }, onSaved: (n) => (seq = n) })
+  await board.replyDiscussion(d.id, 'user', `@${d.id} 看这里\n\n![图](a.png)`, undefined, { answerIfNeedsUser: true, input: { text: `@${d.id} 看这里`, attachments: [image], viaMention: true }, onSaved: (n) => (seq = n) })
   const mine = (await events.list()).filter((e) => e.actor === 'user')
-  expect(mine).toEqual([expect.objectContaining({ seq, kind: 'user_input', text: `@${d.id} 看这里`, targetRef: d.id, entryNo: 2, attachments: [image] })])
+  expect(mine).toEqual([expect.objectContaining({ seq, kind: 'user_input', text: `@${d.id} 看这里`, targetRef: d.id, viaMention: true, entryNo: 2, attachments: [image] })])
   expect(db().objectsOf(seq)).toEqual([{ object: d.id, role: 'mention', no: 2 }])
   expect((await board.getDiscussion(d.id)).body).toContain('看这里\n\n![图](a.png)')
   const t = await task(ARCH)
