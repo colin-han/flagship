@@ -1,3 +1,4 @@
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
@@ -81,7 +82,7 @@ export class OverviewService {
       try {
         if (ctx) {
           ;[discussions, tasks, monitors, phases, schedulers, discussionReads] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), ctx.schedulers.list(), ctx.board.discussionReads()])
-          sessions = ctx.sessions.list()
+          sessions = visibleRuntimes(ctx.cfg, ctx.sessions.list())
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
         } else {

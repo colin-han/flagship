@@ -1,3 +1,4 @@
+import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
 import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
 import { guideIndex, readGuide } from '../project/guides'
 import { promptVarsFor } from '../project/prompts'
@@ -262,16 +263,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 architect 可以设置或清除任务的执行时段')
   }
 
-  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
-  const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
+  /** 打开「消息直达 Architect」（TK-555）：triage / task-manager 停用，它们的工具权限由 architect 接手 */
+  const direct = switchOn(ctx.project, 'directToArchitect')
+  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage（停用后为 architect）。 */
+  const RESTART_CALLERS: readonly string[] = direct ? ['task-manager', 'triage', 'architect'] : ['task-manager', 'triage']
+  const RESTART_CALLERS_TEXT = direct ? '只有 architect 可以调用' : '只有 task-manager 与 triage 可以调用'
   const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
   /** 会话参数解析（D-56）：W-n、显示名、角色名、会话名都认；返回内部角色名 */
   const resolveRole = (n: string): string => {
     const hit = resolveSession(n, ctx.project.sessions, ctx.sessionNames)
     if (!hit) {
-      const avail = ctx.project.sessions.map((x) => (x.workerId !== undefined ? `${sessionLabel(x)}` : x.role)).join('、')
+      const avail = activeSessionConfigs(ctx.project).map((x) => (x.workerId !== undefined ? `${sessionLabel(x)}` : x.role)).join('、')
       throw new Error(`未知的会话：${n}（可用：${avail}；W-n、显示名、角色名、会话名均可）`)
     }
+    if (retiredRoles(ctx.project).has(hit.role)) throw new Error(`会话 ${n} 已停用（项目打开了「消息直达 Architect」），请找 architect`)
     return hit.role
   }
   /** 会话名 → 对外标签 `W-n（显示名）`（任务负责人等存的是会话名，输出时映射） */
@@ -281,15 +286,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_restart',
     {
       description:
-        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话数组（W-n、显示名、角色名或会话名均可），或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）；triage 无论是否 fresh 重启都是新会话',
+        `重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话数组（W-n、显示名、角色名或会话名均可），或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。${RESTART_CALLERS_TEXT}；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）${direct ? '' : '；triage 无论是否 fresh 重启都是新会话'}`,
       inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional(), fresh: z.boolean().optional() }
     },
     ({ names, onlyIdle, fresh }) =>
       guarded(async () => {
         const me = callerRole()
-        if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
+        if (!me || !RESTART_CALLERS.includes(me)) throw new Error(`${RESTART_CALLERS_TEXT} session_restart`)
         if (!ctx.restartSessions) throw new Error('当前环境不支持批量重启')
-        const roles = names === 'all' ? Object.keys(ctx.sessionNames) : names.map(resolveRole)
+        const roles = names === 'all' ? Object.keys(activeSessionNames(ctx.project, ctx.sessionNames)) : names.map(resolveRole)
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
       })
@@ -801,7 +806,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     },
     ({ topic }) =>
       guarded(async () => {
-        if (topic === undefined || topic.trim() === '') return guideIndex()
+        if (topic === undefined || topic.trim() === '') return guideIndex(promptVarsFor(ctx.project, ctx.sessionNames))
         const role = callerRole()
         if (role === undefined) throw new Error('无法识别调用者角色')
         return readGuide(topic.trim(), role, promptVarsFor(ctx.project, ctx.sessionNames))
@@ -1551,7 +1556,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标',
+        `向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 ${direct ? 'app 直接' : 'triage '}转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标`,
       inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
     ({ title, body, options, questions, images, quick, inputSeq }) =>
@@ -1559,7 +1564,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const split = splitQuestionBody(body, options, questions)
         const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
-        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
+        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你`
       })
   )
 
@@ -1653,7 +1658,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq })
         await events.append(buildMisrouteEvent(session, { inputSeq, from: me, to: targetRole, reason, text: input.text }))
         ctx.notifyTriage?.(handoffFeedback(inputSeq, me, targetRole, reason))
-        return `已把用户输入 #${inputSeq} 转交给 ${targetName}；已反馈给 triage。不要再自己回答用户。`
+        return `已把用户输入 #${inputSeq} 转交给 ${targetName}${direct ? '' : '；已反馈给 triage'}。不要再自己回答用户。`
       })
   )
 

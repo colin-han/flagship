@@ -75,6 +75,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | **reviewer** | Claude Code 会话 | worker 请求合并时，检查分支的实现质量，并检查实现是否与 discussion 中已敲定的策略相悖 |
 | **task-manager** | Claude Code 会话（廉价模型，如 haiku） | 处理任务看板上的简单管理指令：调整优先级、改标题、取消任务、追加说明、查询并汇报任务状态；需要设计判断的转给 architect（TK-11） |
 
+项目设置打开「消息直达 Architect」（默认关闭，TK-555）后，triage 与 task-manager 停用并隐藏：用户消息由 app 直接送给 Architect 或被 @ / 被回复的会话，看板管理由 Architect 处理。本文其他地方写到这两个角色的，都指开关关闭时；打开后的行为见 [lead-slot.md](lead-slot.md) §4。
+
 会话分为两组（TK-10）：
 
 - **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
@@ -268,7 +270,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ## 5. 协作流程（目标形态）
 
-1. 用户在主入口输入 → triage 分诊 → 转发给 architect / worker / worker manager 等。
+1. 用户在主入口输入 → triage 分诊 → 转发给 architect / worker / worker manager 等（打开「消息直达 Architect」后由 app 直接送达）。
 2. architect 与用户讨论需求，维护 requirement 文档，拆解任务写入 task list。
 3. 空闲 worker 认领任务，在自己的 worktree 中为任务建分支并实施。
 4. worker 完成后请求合并；reviewer 检查质量与策略一致性，通过则合并入主工作分支，否则打回。

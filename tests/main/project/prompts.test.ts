@@ -7,9 +7,12 @@ import commonTpl from '../../../resources/prompts/common.md?raw'
 import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import { BUILTIN_PROFILES } from '../../../src/main/session/modelProvider'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
+import { defaultSessions } from '../../../src/main/store/projectStore'
+import type { ProjectConfig } from '../../../src/shared/types'
 import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import {
   applyRoleSections,
+  applySwitchSections,
   envKeysFor,
   initialPromptFor,
   MONITOR_NO_CHECK_PROMPT,
@@ -713,7 +716,8 @@ describe('worker 改版（D-80，TK-420）', () => {
   // 模板原文（不含 common）：体积与残留词都按 worker.md 本身判断
   const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
   it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加讨论回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
-    expect(Buffer.byteLength(raw)).toBeLessThan(8000)
+    // 按项目开关取舍后的两种结果都要在上限内（TK-555）
+    for (const on of [[], ['directToArchitect']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
     for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
   })
   it('被打回分三类处理；提交被钩子拦下不绕过；等待 / 暂停 / 挂起合成一张表', () => {
@@ -1299,7 +1303,7 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
   it('不超过 16.4KB（TK-63 增加讨论回贴结论规则后由 16KB 放宽）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(16_800)
+    for (const on of [[], ['directToArchitect']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(16_800)
     for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
     expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })
@@ -1355,5 +1359,41 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
   it('自建任务用 selfAssign；带 reason 的挂起不自动解除', () => {
     expect(raw).toContain('selfAssign=true')
     expect(raw).toContain('带 `reason` 的挂起不自动解除')
+  })
+})
+
+describe('按项目开关取舍的段落（TK-555）', () => {
+  const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...switchCfg, ...(on ? { directToArchitect: true } : {}) }, Object.fromEntries(switchCfg.sessions.map((s) => [s.role, `demo-${s.role}`])))
+  const switchCfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions() }
+
+  it('switch-on / switch-off 二选一，标记行不进结果；嵌套、未闭合、不认识的开关报错', () => {
+    const t = 'a\n<!-- switch-off: directToArchitect -->\nold\n<!-- /switch -->\n<!-- switch-on: directToArchitect -->\nnew\n<!-- /switch -->\nb'
+    expect(applySwitchSections(t)).toBe('a\nold\nb')
+    expect(applySwitchSections(t, ['directToArchitect'])).toBe('a\nnew\nb')
+    expect(() => applySwitchSections('<!-- switch-on: nope -->\n<!-- /switch -->')).toThrow('不认识的开关')
+    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\nx')).toThrow('没有闭合')
+    expect(() => applySwitchSections('<!-- /switch -->')).toThrow('多余')
+    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\n<!-- switch-off: directToArchitect -->')).toThrow('嵌套')
+  })
+
+  it('打开后，仍在用的角色的提示词不再提到 triage / task-manager；architect 有看板操作指引与查重叠的要求', () => {
+    for (const role of ['architect', 'worker-1', 'reviewer']) {
+      const on = renderPrompt(role, vars(true))
+      expect(on, role).not.toMatch(/triage|task-manager/)
+      expect(on, role).not.toContain('switch-o')
+      expect(renderPrompt(role, vars(false)), role).toMatch(/triage/)
+    }
+    const a = renderPrompt('architect', vars(true))
+    expect(a).toContain('guide(board)')
+    expect(a).toContain('建任务前查重叠和矛盾')
+    expect(renderPrompt('architect', vars(false))).not.toContain('guide(board)')
+  })
+
+  it('guide(board) 只在打开时列出和可读', async () => {
+    const { guideIndex, readGuide } = await import('../../../src/main/project/guides')
+    expect(guideIndex(vars(false))).not.toContain('- board')
+    expect(() => readGuide('board', 'architect', vars(false))).toThrow('没有名为 board')
+    expect(guideIndex(vars(true))).toContain('- board')
+    expect(readGuide('board', 'architect', vars(true))).toContain('session_restart')
   })
 })

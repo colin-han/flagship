@@ -24,6 +24,7 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   releaseBranch: 'basic',
   modelProfile: 'model',
   autoHibernate: 'sleep',
+  directToArchitect: 'sleep',
   extraPrompts: 'prompts',
   worktreeSetup: 'worktree',
   mergeChecks: 'merge'

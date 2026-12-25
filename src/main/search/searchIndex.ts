@@ -1,3 +1,4 @@
+import { activeSessionConfigs } from '../../shared/roleSwitches'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SearchDoc, SearchHit, SearchResult, SearchTab, RecentEntry } from '../../shared/search'
@@ -71,7 +72,7 @@ export class ProjectSearchIndex {
       // 重建期间又有新事件：本次先用刚建好的，下次查询再重建
     }
     const runtimes = new Map(this.src.sessions().map((r) => [r.name, r]))
-    const agents = this.src.cfg.sessions
+    const agents = activeSessionConfigs(this.src.cfg)
       .filter((sc) => sc.kind !== 'monitor')
       .flatMap((sc) => {
         const name = this.src.sessionNames[sc.role]

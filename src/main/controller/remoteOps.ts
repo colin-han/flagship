@@ -1,3 +1,4 @@
+import { activeSessionConfigs } from '../../shared/roleSwitches'
 import qrcode from 'qrcode-generator'
 import type { Discussion, FlagshipEvent, Task } from '../../shared/types'
 import type { RemoteCommand } from '../../shared/remote'
@@ -80,7 +81,7 @@ export class RemoteOps {
           ;[discussions, tasks] = await Promise.all([ctx.board.listDiscussions('needs-user'), ctx.board.listTasks()])
           events = (await ctx.events.list()).slice(-EVENT_TAIL)
           const runtime = new Map(ctx.sessions.list().map((s) => [s.name, s]))
-          sessions = ctx.cfg.sessions.map((s) => {
+          sessions = activeSessionConfigs(ctx.cfg).map((s) => {
             const name = ctx.sessionNames[s.role] ?? s.role
             return {
               name,

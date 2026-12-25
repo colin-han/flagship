@@ -26,6 +26,7 @@ export interface ProjectUpdateInput {
   modelProfile?: string | null
   worktreeSetup?: WorktreeSetup | null
   mergeChecks?: MergeChecks | null
+  directToArchitect?: boolean | null
 }
 
 export type ProjectField = keyof ProjectUpdateInput
@@ -47,7 +48,8 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
   worktreeSetup: 'worktree 初始化钩子',
-  mergeChecks: '合并前检查'
+  mergeChecks: '合并前检查',
+  directToArchitect: '消息直达 Architect'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
 
@@ -89,6 +91,8 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
     }
     case 'mergeChecks':
       return normalizeMergeChecks(v) as unknown as JsonValue
+    case 'directToArchitect':
+      return v === true ? true : null // 关闭 = 不设置
     case 'icon':
     case 'autoHibernate':
       return v

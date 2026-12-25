@@ -564,6 +564,13 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** 某会话最近一次运行的 transcript 位置（cwd + sessionId）；从未启动过返回 undefined。 */
+  async transcriptOf(name: string): Promise<{ cwd: string; sessionId: string } | undefined> {
+    await this.loadRecords()
+    const r = this.records[name]
+    return r?.sessionId && r.cwd ? { cwd: r.cwd, sessionId: r.sessionId } : undefined
+  }
+
   /** 首次调用时读入 sessions.json（之后沿用内存副本）；MCP 鉴权用它取得令牌，不要求已开始轮询。 */
   async loadRecords(): Promise<void> {
     if (this.recordsLoaded) return

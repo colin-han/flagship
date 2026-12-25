@@ -38,7 +38,7 @@ test('分区导航切换、保存栏未保存计数、危险操作区独立', as
   // 修改两个字段（不同分区）→ 计数 2，对应导航出现未保存圆点
   await form.getByLabel('名称').fill('Lambda2')
   await form.locator('[data-testid="project-nav-sleep"]').click()
-  await form.getByRole('checkbox').uncheck()
+  await form.getByRole('checkbox', { name: /项目空闲自动休眠/ }).uncheck()
   await expect(bar).toContainText('● 2 项未保存')
   await expect(form.locator('[data-testid="project-nav-sleep"] .settings-nav-dot')).toBeVisible()
 
