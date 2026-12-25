@@ -74,6 +74,8 @@ import { ResourceOps } from './controller/resourceOps'
 import { ExternalOps } from './controller/externalOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
+import { directToArchitectHooks, RoleSwitchService } from './controller/roleSwitch'
+import { activeSessionNames, switchOn, visibleRuntimes } from '../shared/roleSwitches'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -138,6 +140,8 @@ export class AppController {
   readonly search: SearchService
   readonly releaseGit: ReleaseGitService
   readonly workers: WorkerConfigService
+  /** 停用角色的项目开关（TK-555）：收尾、停止与恢复 */
+  readonly roleSwitch: RoleSwitchService
   readonly staleLogin: StaleLoginService
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
@@ -216,6 +220,7 @@ export class AppController {
     this.search = new SearchService(this)
     this.releaseGit = new ReleaseGitService(this)
     this.workers = new WorkerConfigService(this)
+    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this) })
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
@@ -441,7 +446,7 @@ export class AppController {
       projects: () =>
         [...this.contexts.values()]
           .filter((ctx) => ctx.activated)
-          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName, ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
@@ -466,8 +471,9 @@ export class AppController {
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),
       notifyTaskManager: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
-        const tm = ctx?.sessionNames['task-manager']
-        if (ctx && tm) this.injection.injectorFor(ctx, tm).enqueueOnce(key, text)
+        // 打开「消息直达 Architect」后由 architect 处理（TK-555）
+        const to = ctx?.sessionNames[switchOn(ctx.cfg, 'directToArchitect') ? 'architect' : 'task-manager']
+        if (ctx && to) this.injection.injectorFor(ctx, to).enqueueOnce(key, text)
       },
       wakeSession: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -790,12 +796,12 @@ export class AppController {
         return ctx.board.getTask(taskId).then((t) => sync.assertAssigneeReplied(t, action))
       },
       deliverToSession: (role, key, text) => {
-        const name = ctx.sessionNames[role]
+        const name = activeSessionNames(ctx.cfg, ctx.sessionNames)[role]
         if (name === undefined) return
         this.injection.wakeSession(ctx, name)
         this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
       },
-      notifyTriage: (text) => ctx.bridge.notice(text),
+      ...(switchOn(ctx.cfg, 'directToArchitect') ? {} : { notifyTriage: (text: string) => ctx.bridge.notice(text) }),
       currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
         const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))

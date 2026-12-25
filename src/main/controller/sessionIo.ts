@@ -17,6 +17,7 @@ import { integrationLocationOfCtx, projectFileRoot } from './integration'
 import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
 import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 
@@ -35,7 +36,8 @@ export class SessionIoService {
 
   async getSessions(windowId: WindowId): Promise<SessionRuntime[]> {
     const slug = this.h.bindings.get(windowId)
-    return (slug === undefined ? undefined : this.h.contexts.get(slug)?.sessions.list()) ?? []
+    const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
+    return ctx ? visibleRuntimes(ctx.cfg, ctx.sessions.list()) : []
   }
 
   async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {

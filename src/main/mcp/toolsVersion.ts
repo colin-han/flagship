@@ -29,8 +29,8 @@ export function currentToolsVersion(): Promise<string> {
 
 async function computeToolsVersion(): Promise<string> {
   const server = new McpServer({ name: 'flagship', version: '0.1.0' })
-  // 注册阶段只解构 ctx（处理函数才会真正用到它），列工具定义不需要真实上下文。
-  registerTools(server, { board: undefined, events: undefined, session: '' } as unknown as ToolContext)
+  // 注册阶段只解构 ctx、看项目开关（处理函数才会真正用到它），列工具定义不需要真实上下文。
+  registerTools(server, { board: undefined, events: undefined, session: '', project: {} } as unknown as ToolContext)
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'flagship-version', version: '0.1.0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])

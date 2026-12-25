@@ -19,6 +19,12 @@ export interface Routing {
   undelivered: Set<number>
 }
 
+const DIRECT_BUSY = '已送达（收件人正忙）'
+/** app 直接送达用户消息时的 routed 文本（TK-555）；busy = 送达时收件人正忙。 */
+export const directRouteText = (target: string, busy: boolean): string => `→ ${target}: ${busy ? DIRECT_BUSY : '直接送达'}`
+/** 送达时收件人是否正忙：时间线显示「已送达，X 正在忙」而不是「处理中」。 */
+export const deliveredWhileBusy = (r: Pick<Route, 'summary'>): boolean => r.summary === DIRECT_BUSY
+
 const ROUTED_TEXT = /^→\s*(\S+?):\s*([\s\S]*)$/
 
 /** 解析 routed 事件文本 `→ <目标>: <摘要>`；格式不符时整段当摘要。 */

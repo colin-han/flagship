@@ -49,6 +49,8 @@ export interface WatchdogProject {
   manuallyStopped: ReadonlySet<string>
   /** 项目里 triage 的会话名（项目级问题如 MCP 异常挂在它名下通知） */
   anchor: string
+  /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 architect（TK-555） */
+  stuckRole?: string
   /** 集成目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「集成目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
   integrationDir?: string
 }
@@ -706,7 +708,7 @@ export class Watchdog {
       const cmds = (this.longByName.get(s.name) ?? []).map((c) => `${c.summary}（已运行 ${c.minutes} 分钟）`)
       const status = `${tasks.length > 0 ? `（任务 ${tasks.map((x) => x.id).join('、')}）` : ''}忙碌且已 ${minutes} 分钟没有任何输出${cmds.length > 0 ? `；长时间运行的命令：${cmds.slice(0, 3).join('、')}` : ''}`
       if (manager) {
-        const tm = p.sessions.find((x) => x.role === 'task-manager')
+        const tm = p.sessions.find((x) => x.role === (p.stuckRole ?? 'task-manager'))
         if (tm && tm.name !== s.name) {
           d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
         }

@@ -228,6 +228,8 @@ export interface AppControllerDeps {
   artifactGit?: ArtifactGitDeps
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
+  /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
+  readTranscriptTail?: (cwd: string, sessionId: string, maxBytes: number) => Promise<string | undefined>
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
   /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */

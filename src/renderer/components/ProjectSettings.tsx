@@ -205,6 +205,14 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>空闲多少分钟后休眠（留空为 10）</span>
                 <input value={form.hibernateIdleMin} onChange={(e) => patch({ hibernateIdleMin: e.target.value })} disabled={saving || !form.hibernateEnabled} inputMode="numeric" />
               </label>
+              <label className="row">
+                <input type="checkbox" checked={form.directToArchitect} onChange={(e) => patch({ directToArchitect: e.target.checked })} disabled={saving} data-testid="setting-direct-to-architect" />
+                <span>消息直达 Architect</span>
+              </label>
+              <Hint
+                short="停用 triage 与 task-manager：你的消息由 app 直接送给 Architect 或你 @ 的会话，对方正忙时也立即送达。"
+                more="打开后两个会话先处理完手上的消息再停止，并从左栏和 @ 列表里隐藏；看板操作、重启会话由 Architect 处理，不再定期走查看板。它们的配置和 memory 都保留，关掉开关即恢复。"
+              />
             </section>
           ) : null}
 

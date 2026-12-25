@@ -155,6 +155,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         modelProfile: z.string().nullable().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
+        directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
         reason: reasonParam,
         project: projectParam
       }

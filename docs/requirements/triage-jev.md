@@ -2,6 +2,8 @@
 
 > 来源：用户输入「尝试使用 Jev 来实现 triage」（D-87）。目标：降成本、降延迟，先做实验。
 
+> 项目打开「消息直达 Architect」（[lead-slot.md](lead-slot.md)，TK-555）后，该项目不再使用本文的路由，也不调用 Jev。
+
 ## 当前决定
 - **2026-12-08（用户）**：「实现 jev 作为 triage，添加系统开关，选择使用 jev 或 haiku 做 triage，不动 task-manager」。
   - 跳过影子模式，直接实现，由 **TK-467** 执行。

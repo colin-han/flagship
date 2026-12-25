@@ -5,13 +5,21 @@ import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
+import { inputSeqOfKey, transcriptHasInput } from '../project/directInput'
+import { activeSessionNames, retiredRoles } from '../../shared/roleSwitches'
+import { directRouteText, parseRoute } from '../../shared/routing'
+import { createTranscriptTailReader } from '../session/contextUsage'
+import { APP_ACTOR } from '../../shared/actors'
 import { WAKE_WAIT_MS, errMsg } from './constants'
 import { quotaWaitText } from '../../shared/quota'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** InjectionService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type InjectionServiceHost = Pick<AppController, 'ptyHub' | 'quota' | 'terminals'>
+export type InjectionServiceHost = Pick<AppController, 'deps' | 'ptyHub' | 'quota' | 'terminals'>
+
+/** 重启后核对「是否已经写进会话」时读会话记录末尾这么多 */
+const TRANSCRIPT_CHECK_BYTES = 4 * 1024 * 1024
 
 /** 向会话注入 app 事件：注入队列、待投递落盘、唤醒休眠会话 */
 export class InjectionService {
@@ -35,7 +43,11 @@ export class InjectionService {
         isReady: () => this.h.terminals.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
         wake: () => this.wakeSession(ctx, sessionName),
-        onDelivered: (key) => this.onDelivered?.(ctx.cfg.slug, key, sessionName),
+        onDelivered: (key, info) => {
+          this.onDelivered?.(ctx.cfg.slug, key, sessionName)
+          const seq = info.immediate ? inputSeqOfKey(key) : undefined
+          return seq === undefined ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy)
+        },
         persist: {
           add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
           remove: (key) => void ctx.pending.remove(sessionName, key)
@@ -44,6 +56,23 @@ export class InjectionService {
       ctx.injectors.set(sessionName, inj)
     }
     return inj
+  }
+
+  /** 用户消息已直接写给某会话（TK-555）：记 routed 事件，时间线据此显示「→ 收件人」。 */
+  private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean): Promise<void> {
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
+  }
+
+  /** 落盘的用户消息其实已经送达：有 routed 记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
+  private async alreadyDelivered(ctx: ProjectContext, target: string, seq: number): Promise<boolean> {
+    if ((await ctx.events.list()).some((e) => e.kind === 'routed' && e.inputSeq === seq && parseRoute(e).target === target)) return true
+    const rec = await ctx.sessions.transcriptOf(target)
+    if (!rec) return false
+    const read = this.h.deps.readTranscriptTail ?? createTranscriptTailReader()
+    const tail = await read(rec.cwd, rec.sessionId, TRANSCRIPT_CHECK_BYTES)
+    if (tail === undefined || !transcriptHasInput(tail, seq)) return false
+    await this.noteDirect(ctx, target, seq, false)
+    return true
   }
 
   /**
@@ -62,7 +91,14 @@ export class InjectionService {
       for (const e of await ctx.pending.load()) {
         // triage 的用户输入 / app 事件（TK-296）进 TriageBridge 的队列，其余进各会话的 SessionInjector
         if (e.session === ctx.triageName && e.key.startsWith(BRIDGE_KEY_PREFIX)) ctx.bridge.restore({ key: e.key, text: e.text })
-        else this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt })
+        else {
+          const seq = e.immediate ? inputSeqOfKey(e.key) : undefined
+          if (seq !== undefined && (await this.alreadyDelivered(ctx, e.session, seq))) {
+            await ctx.pending.remove(e.session, e.key)
+            continue
+          }
+          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}) })
+        }
       }
     } catch (e) {
       console.error('[待投递注入] 启动加载失败：', errMsg(e))
@@ -85,12 +121,12 @@ export class InjectionService {
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string): string[] {
     // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
     ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
-    return dispatchDiscussionReplied({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
+    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
   }
 
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
   remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
-    return dispatchAnsweredReminder({ sessionNames: ctx.sessionNames, deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
+    return dispatchAnsweredReminder({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
   }
 
   /** needs-user 超 7 天的提醒：只发给 architect（决定催问还是关闭，TK-469）。 */
@@ -105,7 +141,7 @@ export class InjectionService {
    */
   wakeSession(ctx: ProjectContext, sessionName: string): boolean {
     const rt = ctx.sessions.list().find((r) => r.name === sessionName)
-    if (!rt) return false
+    if (!rt || retiredRoles(ctx.cfg).has(rt.role)) return false // 被项目开关停用的角色不唤醒（TK-555）
     // token 限额（TK-224）：所属账号限额期间任何自动唤醒路径都跳过（派单、@、留言、批次…），消息留在队列里，重置后由限额引擎唤醒并补送
     if (this.h.quota.limitOf(ctx, rt.role)) {
       // 记下这次被跳过的唤醒（TK-275）：休眠的会话不在限额的 sessions 里，不登记重置后就没人唤醒它（reviewer 一直休眠、review 任务卡住）

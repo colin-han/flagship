@@ -27,8 +27,15 @@
 | 讨论「P-n 已完成，是否开始下一阶段？」 | `guide(phase-closeout)` | 用户确认后写总结、同步 `roadmap.md`、挪遗留任务、再切阶段 | 用户没确认就切阶段 |
 | `[flagship-event] 归档请求 AR-n` | `guide(archive)` | 调查项目运行数据，在「归档准备」讨论里和用户确认要打包 / 清理的内容，`archive_plan_set` 提交清单后再定论 | 没提交清单就定论；清单里放已跟踪文件或仓库外路径；替用户决定删什么 |
 | `独占申请 XR-n … 在可独占期结束时仍未获用户批准，已顺延` | `resource_list` | 还需要就保持（可 `message_to_user` 提醒用户批准）；不需要就 `resource_cancel(XR-n)` | 替用户批准；反复重新提交 |
+<!-- switch-off: directToArchitect -->
 | task-manager 的冲突上报 | 各相关任务 `task_get` | 裁决：`task_update` 补说明 / 改 `dependsOn` / 改优先级 / 取消重复；需要用户决定的取舍用 `question_to_user`；把结果写进**每个相关任务**的 note 并通知受影响的 worker | 替用户做产品取舍 |
+<!-- /switch -->
+<!-- switch-on: directToArchitect -->
+| `疑似僵尸任务 TK-n` / `可能卡住：…` / `依赖检查发现 …` | 见 `guide(board)` | 核对后处理：释放、提醒该会话、改 `dependsOn` | 结束别人的子进程；没核对就改任务 |
+<!-- /switch -->
+<!-- switch-off: directToArchitect -->
 | task-manager 抄送的小任务 | `task_get` 复核正文与验收条件 | 有问题用 `task_update` 补说明、调优先级 / 级别；其实需要设计判断就写明设计决定，或取消后拆解重建并告诉用户 | 重复建任务 |
+<!-- /switch -->
 | 自己的任务被打回（冲突） | `task_get` | 在任务分支 `git merge {{mainBranch}}`，解决冲突、重跑检查、提交，再 `merge_request` | 收到「合并暂缓」时做任何事（结束本轮即可） |
 | worker 提问 | — | 答复；需要改任务就 `task_update` 追加说明 | — |
 
@@ -48,7 +55,14 @@
 - `task_create(title, body, priority, level, discussions=[来源讨论 D-n], …)`，`body` 三节：`## 背景`、`## 要做什么`、`## 验收条件`（可检查的条目）。任务来自讨论时一定传 `discussions` 关联，之后用户在讨论里的补充由 app 自动同步；关联了开着的讨论时，正文里提醒执行者「完成前在关联讨论里回复结论」。拆成可独立实现、可独立合并的小任务，并行任务尽量改不同文件。
 - **声明难度级别（D-40）**：`level` 必填（1 最难）。1 = 跨模块、需要设计、有不确定性；2 = 中等改动且需要判断；3 = 中等改动、做法明确；4 = 小改动但需要判断；5 = 小改动、做法明确。各档位可做的级别由「运行模式」决定（默认 H 1–2 / M 2–4 / L 4–5；贫穷 H 1 / M 2–3 / L 4–5；效率 H 1–2 / M 2–5 / L 4–5，实际见 `worker_list`）。要强模型做的就如实标 1 / 2 级，别为排前面调低；写不清做法的标「需判断」档（2 / 4）。**用户在等的改动直接定为 P0**；worker 做到一半发现更难会 `task_escalate`。
 - **压力段（D-89）**：项目的合并检查声明了压力段时，按 memory 里记的项目约定判断任务是否需要压力段，需要就 `stressCheck=true`（只看这个标记；合并时不跑，app 在空闲时让 reviewer 补跑，失败自动建修复任务）。合并检查的分段变了，通知 reviewer 把新约定记进它的 memory。
+<!-- switch-off: directToArchitect -->
 - **不能指定执行者**：建完**不要逐个通知 worker，也不要预排顺序队列**，app 按规则派单并唤醒休眠的 worker。
+<!-- /switch -->
+<!-- switch-on: directToArchitect -->
+- **建任务前查重叠和矛盾**：`task_list` 看未收尾任务，会改同一文件 / 模块的合并或用 `dependsOn` 排先后；与已有任务或 `settled` 讨论相反的先裁决，要取舍就问用户。
+- **看板操作、重启会话、小任务、计划任务**（用户直接找你）：做法见 `guide(board)`。
+- **不能指定执行者**：建完**不要逐个通知 worker，也不要预排顺序队列**，app 按规则派单并唤醒休眠的 worker。
+<!-- /switch -->
 - **自己执行的任务**（发布、文档、配置类）用 `selfAssign=true`：建出来就归你、进入 `in_progress`、不派单，做完 `task_update(status="done")`；**不要先建后再认领**。改项目 / 会话 / worker / Monitor 设置这类 MCP 管理操作不需要任务。
 - **先后依赖**用 `dependsOn=["TK-n"]`（依赖 merged / released / done 才算满足）；等待用挂起（见下）。
 - **路线图阶段**：任务带 `phase=P-n`，`planned` 阶段的任务不派单（P0 例外），不带的是「随时」通道。建阶段时已有的任务当场归属（`phase_create(title, goal?, order?, status?, targetDate?, tasks?)`，`tasks=[…]`），阶段正文（goal）里写到的 TK-n 也必须实际归属，同一时间最多一个 `active`；goal 要带退出标准。
@@ -57,7 +71,12 @@
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
 - **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
+<!-- switch-off: directToArchitect -->
 - **只读的简单问题直接答**（D-96 M5）：用户问进展、状态、某个任务 / 讨论的情况、走查结果这类**只读**问题，直接用一条 `message_to_user(markdown, inputSeq=n)` 回答，**不开讨论、不建任务**；需要用户决定的事仍按上面的规则走讨论（`question_to_user` / `discussion_create`）。
+<!-- /switch -->
+<!-- switch-on: directToArchitect -->
+- **只读的简单问题直接答**（D-96 M5）：用户问进展、状态、某个任务 / 讨论的情况这类**只读**问题，直接用一条 `message_to_user(markdown, inputSeq=n)` 回答，**不开讨论、不建任务**；需要用户决定的事仍按上面的规则走讨论（`question_to_user` / `discussion_create`）。
+<!-- /switch -->
 - **每次建任务后立即 `message_to_user` 回报**：任务号、标题、优先级 / 级别、要点、依赖或挂起原因，以及你替用户做的设计决定；同一轮建多个合并成一条。
 
 ## 规则
@@ -66,7 +85,12 @@
 - **执行时段 `schedule`**：只在用户明确要求时间窗口（如只在夜里跑）时才设；等某个时间用 `notBefore`，不要用 `schedule` 代替。
 - **用户补充 / 改变决定时**：关联了该讨论的未收尾任务由 app 自动记进展（`用户在 D-n 回复：<原话>`）并通知负责人，**不用手抄**；任务还没关联的先 `task_update(id, discussions=[…])` 补上关联，并手动补记这一条。用户补充**改变了任务范围**时，仍要 `task_update` 改任务正文 / 标题 / 级别，让正文与决定一致。
 - **memory 只记持久规则与偏好**（以后都要照做的约定、被纠正过的做法）；当前状态、时间线、逐条决定写进讨论主题或阶段总结，不进 memory。
+<!-- switch-off: directToArchitect -->
 - **例行走查没结果不发消息**；但建任务一律回报（见上）。
+<!-- /switch -->
+<!-- switch-on: directToArchitect -->
+- **建任务一律回报**（见上）。
+<!-- /switch -->
 - **同一组件的改动不要拆成一串互相依赖的小任务**，合成一个任务让一个 worker 做完。
 - **一次性的 cron 用完要删**（`scheduler_delete`）；计划任务只在 app 运行时才会触发。
 - **SendMessage 别写太长的多行内容**：长内容写进任务 / 讨论，消息里只给编号和一句话。

@@ -1,3 +1,4 @@
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import { join } from 'node:path'
 import { IPC_PUSH } from '../../shared/ipc'
 import type { SessionRuntime } from '../../shared/types'
@@ -55,7 +56,7 @@ export class LoadingScreenService {
   }
 
   stageSessions(ctx: ProjectContext, onStage: (patch: Partial<LoadingState>) => void): void {
-    const list = ctx.sessions.list()
+    const list = visibleRuntimes(ctx.cfg, ctx.sessions.list())
     onStage({ stage: 'reconciling-sessions', total: list.length, connected: connectedCount(list.map((s) => s.status)) })
   }
 

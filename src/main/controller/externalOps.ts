@@ -1,3 +1,4 @@
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -106,7 +107,7 @@ export class ExternalOps {
       const names = new Map<string, { label?: string; id?: string }>()
       for (const s of ctx.cfg.sessions) names.set(s.role, { ...(s.displayName ? { label: s.displayName } : {}), ...(s.workerId === undefined ? {} : { id: workerRef(s.workerId) }) })
       for (const m of await ctx.monitors.list().catch(() => [])) names.set(m.name, { label: m.config.displayName ?? m.name, ...(m.config.monitorId === undefined ? {} : { id: monitorRef(m.config.monitorId) }) })
-      for (const rt of ctx.sessions.list()) {
+      for (const rt of visibleRuntimes(ctx.cfg, ctx.sessions.list())) {
         const n = names.get(rt.role)
         out.push({
           project: ctx.cfg.slug,

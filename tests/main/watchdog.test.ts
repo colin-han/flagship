@@ -1306,6 +1306,20 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     return { h, nudges, at, userReports }
   }
 
+  it('打开「消息直达 Architect」后通知 architect；卡住的就是 architect 时不发给它自己（TK-555）', async () => {
+    const nudges: string[] = []
+    const h = harness([session('worker-1', 'busy'), session('architect', 'busy')], {
+      nudgeSession: (_slug, name, key) => void nudges.push(`${name} ${key.split(':')[1]}`),
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'busy'), session('architect', 'busy')], manuallyStopped: new Set<string>(), anchor: 'p-architect', stuckRole: 'architect' }]
+    })
+    for (const n of ['p-worker-1', 'p-architect']) h.lastOutput.set(n, T0)
+    for (const min of [0, 61]) {
+      h.clock.t = T0 + min * MIN
+      await h.wd.tick()
+    }
+    expect(nudges).toEqual(['p-architect p-worker-1'])
+  })
+
   it('59 分钟不通知；过 60 分钟通知 task-manager 一次；过 3 小时通知用户一次', async () => {
     const t = setup()
     await t.at(0)

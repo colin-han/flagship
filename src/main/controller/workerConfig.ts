@@ -6,6 +6,7 @@ import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveS
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
+import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
 import { EventLog } from '../store/eventLog'
@@ -48,7 +49,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** WorkerConfigService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type WorkerConfigServiceHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'settingsOps' | 'setup' | 'smartNetwork' | 'store'>
+export type WorkerConfigServiceHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'promptVarsOf' | 'ptyHub' | 'pushProject' | 'quota' | 'requireBound' | 'roleSwitch' | 'settingsOps' | 'setup' | 'smartNetwork' | 'store'>
 
 /** 临时禁用 / 启用的入参（TK-215）。 */
 export interface DisableInput {
@@ -286,6 +287,8 @@ export class WorkerConfigService {
   /** 项目设置 patch 的实际应用（调用方须已持有配置串行权）：校验 + 落盘 + 生效 + 时间线。 */
   private async applyProjectPatchLocked(ctx: ProjectContext, patch: ProjectSettingsPatch): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
+    const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
+    for (const k of toggled) if (patch[k] === true) this.h.roleSwitch.check(ctx, k)
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name
@@ -323,10 +326,15 @@ export class WorkerConfigService {
         if ('error' in r) throw new Error(r.error)
         next.artifactDir = r.dir
       }
+      for (const k of toggled) {
+        if (patch[k] === true) next[k] = true
+        else delete next[k]
+      }
       return next
     })
     ctx.sessions.setProjectSettings(saved)
     await this.applyConfig(ctx, saved)
+    for (const k of toggled) await this.h.roleSwitch.changed(ctx, k, USER)
     // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
     if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
       await ctx.events
@@ -725,7 +733,7 @@ export class WorkerConfigService {
     ctx: ProjectContext,
     opts: { scope?: RestartScope; roles?: string[]; onlyIdle?: boolean; callerRole?: string; actor: string; /** 以新会话重启（不恢复对话历史，TK-129） */ fresh?: boolean }
   ): Promise<RestartReport> {
-    const candidates = ctx.sessions.list().map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
+    const candidates = visibleRuntimes(ctx.cfg, ctx.sessions.list()).map((s) => ({ role: s.role, name: s.name, status: s.status, promptStale: s.promptStale }))
     const { restart, skippedBusy } = planRestart(candidates, opts)
     const deferred = opts.callerRole && restart[restart.length - 1] === opts.callerRole ? opts.callerRole : undefined
     const now = deferred ? restart.slice(0, -1) : restart
@@ -758,7 +766,7 @@ export class WorkerConfigService {
   async restartAllSessions(windowId: WindowId): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const failures: string[] = []
-    for (const s of ctx.cfg.sessions) {
+    for (const s of activeSessionConfigs(ctx.cfg)) {
       try {
         await ctx.sessions.restart(s.role)
       } catch (e) {
