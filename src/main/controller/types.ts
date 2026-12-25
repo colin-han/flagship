@@ -1,3 +1,4 @@
+import type { ArchitectWaits } from '../project/architectWait'
 import type { RunLogWriter } from '../runStats/runLog'
 import type { RepoDocService } from '../discussionRepo/repoDocService'
 import type { ReviewService } from '../review/reviewService'
@@ -237,6 +238,8 @@ export interface AppControllerDeps {
 }
 
 export interface ProjectContext {
+  /** 挂起后等 architect 处理的任务（TK-563） */
+  architectWaits: ArchitectWaits
   cfg: ProjectConfig
   dir: string
   sessionNames: Record<string, string>

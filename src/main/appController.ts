@@ -328,7 +328,9 @@ export class AppController {
       nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
     })
     this.injection.onDelivered = (slug, key, session) => {
-      void this.contexts.get(slug)?.runLog.delivered(session, key)
+      const delivered = this.contexts.get(slug)
+      void delivered?.runLog.delivered(session, key)
+      if (delivered && session === delivered.sessionNames.architect) void delivered.architectWaits.delivered(key).catch((e: unknown) => console.error('[挂起跟踪] 记录送达失败：', errMsg(e)))
       void this.crossProject.noteDelivered(slug, key).catch((e: unknown) => console.error('[跨项目] 记录接收失败：', errMsg(e)))
     }
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
@@ -485,6 +487,7 @@ export class AppController {
         this.injection.wakeSession(ctx, name)
         this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
       },
+      architectWaits: (slug) => this.contexts.get(slug)?.architectWaits,
       notifyArchitect: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const a = ctx?.sessionNames.architect
@@ -789,6 +792,7 @@ export class AppController {
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
+      architectWaits: ctx.architectWaits,
       // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
       discussionGate: (taskId, action) => {
         const sync = ctx.taskDiscussionSync

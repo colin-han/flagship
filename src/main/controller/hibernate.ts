@@ -78,10 +78,11 @@ export class HibernateService {
     if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
     if (sessions.some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
     const discussions = await ctx.board.listDiscussions('answered')
+    const tasks = await ctx.board.listTasks()
     const blockers = hibernateBlockers({
       now,
       idleMin,
-      tasks: await ctx.board.listTasks(),
+      tasks,
       phases: await ctx.board.listPhases(),
       sessions,
       pendingInjection: ctx.bridge.pending > 0 || [...ctx.injectors.values()].some((i) => i.pending > 0),
@@ -89,6 +90,7 @@ export class HibernateService {
       interventionActive: (name) => this.h.interventions.isActive(name),
       busyOperations,
       answeredDiscussions: discussions.length,
+      architectWaits: await ctx.architectWaits.pendingIds(tasks),
       lastUserMessageAt: this.lastUserMessage.get(slug)
     })
     if (blockers.length > 0) {
