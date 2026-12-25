@@ -122,9 +122,8 @@ describe('分页（D-53）', () => {
 })
 
 describe('保存语义（TK-327）', () => {
-  it('底部保存栏只管表单项：模型页、手机远程页没有表单项', () => {
+  it('底部保存栏只管表单项：模型页没有表单项', () => {
     expect(pageHasForm('models')).toBe(false)
-    expect(pageHasForm('remote')).toBe(false)
     expect(pageHasForm('general')).toBe(true)
     expect(pageHasForm('sessions')).toBe(true)
   })

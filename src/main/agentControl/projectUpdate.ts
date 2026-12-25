@@ -26,6 +26,8 @@ export interface ProjectUpdateInput {
   modelProfile?: string | null
   worktreeSetup?: WorktreeSetup | null
   mergeChecks?: MergeChecks | null
+  directToArchitect?: boolean | null
+  appMerge?: boolean | null
 }
 
 export type ProjectField = keyof ProjectUpdateInput
@@ -47,7 +49,9 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
   worktreeSetup: 'worktree 初始化钩子',
-  mergeChecks: '合并前检查'
+  mergeChecks: '合并前检查',
+  directToArchitect: '消息直达 Architect',
+  appMerge: 'app 自动合并'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
 
@@ -89,6 +93,9 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
     }
     case 'mergeChecks':
       return normalizeMergeChecks(v) as unknown as JsonValue
+    case 'directToArchitect':
+    case 'appMerge':
+      return v === true ? true : null // 关闭 = 不设置
     case 'icon':
     case 'autoHibernate':
       return v
@@ -96,9 +103,9 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
 }
 
 /** 会执行命令的字段：整个请求升为 R2，确认弹窗里标红。 */
-const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks']
+const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks', 'appMerge']
 
-/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks 为 R2。参数不合法抛错，不进入确认。 */
+/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks / appMerge 为 R2。参数不合法抛错，不进入确认。 */
 export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateInput): { ops: AgentOp[]; level: AgentLevel } {
   const p = deps.project()
   const ops: AgentOp[] = []

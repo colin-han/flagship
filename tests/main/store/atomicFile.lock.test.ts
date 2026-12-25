@@ -2,7 +2,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { setLockWarn, whenLocksIdle, withLock } from '../../../src/main/store/atomicFile'
+import { LockHoldTimeoutError, setLockWarn, whenLocksIdle, withLock } from '../../../src/main/store/atomicFile'
 import { waitFor } from '../../helpers/waitFor'
 
 let dir: string
@@ -93,5 +93,27 @@ describe('withLock：锁在持有期间丢失（TK-142）', () => {
       })
     ])
     expect(order.join(',')).toMatch(/^(a1,a2,b1,b2|b1,b2,a1,a2)$/)
+  })
+})
+
+describe('withLock：操作一直不返回（TK-564）', () => {
+  it('到上限后放开锁并报错；排在后面的操作照常完成，期间主进程能响应', async () => {
+    const lockTarget = join(dir, 'h.lock')
+    let ticks = 0
+    const iv = setInterval(() => ticks++, 10)
+    const stuck = withLock(lockTarget, () => new Promise<never>(() => undefined), { maxHoldMs: 300 })
+    const rejected = expect(stuck).rejects.toBeInstanceOf(LockHoldTimeoutError)
+    await waitFor(() => expect(ticks).toBeGreaterThan(2))
+    await expect(withLock(lockTarget, async () => 'next')).resolves.toBe('next')
+    clearInterval(iv)
+    await rejected
+    expect(ticks).toBeGreaterThan(5)
+    expect(warns.some((w) => w.includes('已放开锁'))).toBe(true)
+    expect(uncaught).toEqual([])
+  })
+
+  it('没超过上限：不受影响', async () => {
+    await expect(withLock(join(dir, 'i.lock'), async () => 1, { maxHoldMs: 5000 })).resolves.toBe(1)
+    expect(warns).toEqual([])
   })
 })

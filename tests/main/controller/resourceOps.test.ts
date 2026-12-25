@@ -27,6 +27,9 @@ interface Proj {
   runtimes: Map<string, SessionStatus>
   mergeTicks: number
   stressChecks: number
+  /** app 自动合并：正在做的事，与收到的让出 / 继续 */
+  appMerge: { active: boolean; calls: string[] }
+  appMergeOn: boolean
   deferred: { id: string; reason: string; detail?: string }[]
 }
 
@@ -45,7 +48,7 @@ async function makeProject(slug: string): Promise<Proj> {
   const pdir = join(dir, slug)
   const events = new EventLog(pdir)
   const board = new BoardStore(pdir, events)
-  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, stressChecks: 0, deferred: [] }
+  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, stressChecks: 0, deferred: [], appMerge: { active: false, calls: [] }, appMergeOn: false }
   projects.set(slug, p)
   return p
 }
@@ -56,11 +59,24 @@ function makeOps(): ResourceOps {
       p.slug,
       {
         activated: true,
-        cfg: { slug: p.slug, name: `项目${p.slug}` },
+        cfg: {
+          slug: p.slug,
+          name: `项目${p.slug}`,
+          get appMerge() {
+            return p.appMergeOn
+          }
+        },
         board: p.board,
         events: p.events,
         sessionNames: { architect: `${p.slug}-architect`, reviewer: `${p.slug}-reviewer` },
         sessions: { list: () => [...p.runtimes].map(([name, status]) => ({ name, status })) },
+        appMerge: {
+          get active() {
+            return p.appMerge.active ? {} : undefined
+          },
+          yieldResource: (force: boolean) => void p.appMerge.calls.push(force ? '立即停' : '让出'),
+          kick: () => void p.appMerge.calls.push('继续')
+        },
         mergeDefer: { tick: async () => void (p.mergeTicks += 1), defer: (id: string, reason: string, detail?: string) => void p.deferred.push({ id, reason, ...(detail ? { detail } : {}) }) },
         stress: { maybeNotify: async () => void (p.stressChecks += 1) }
       }
@@ -282,6 +298,35 @@ describe('资源锁接线（TK-492）', () => {
     b.runtimes.set('b-reviewer', 'idle')
     await advanceTo(ops, t(20, 1))
     expect(ops.service.stateOf().phase).toBe('exclusive')
+  })
+
+  it('app 正在自动合并（TK-557）：算共享持有者；让出时通知它停压力段，宽限到了停合并，回到共享后继续', async () => {
+    const a = await makeProject('a')
+    const b = await makeProject('b')
+    await mk(a, '性能测量')
+    await mk(b, '待合并')
+    await run(b, 'TK-1', 'b-w1')
+    await b.board.updateTask('TK-1', 'b-w1', { status: 'review' })
+    b.appMergeOn = true
+    b.appMerge.active = true
+    const ops = makeOps()
+    await ops.start()
+    const [req] = await ops.requestFor({ cfg: { slug: 'a' }, board: a.board } as never, ['TK-1'], '性能测量')
+    await ops.service.decide(req.batch, 'approve')
+    await advanceTo(ops, t(20))
+    expect(ops.service.stateOf().phase).toBe('yielding')
+    expect(b.appMerge.calls).toEqual(['让出'])
+    expect(b.deferred).toEqual([]) // 不走 reviewer 的暂缓
+    expect(injected.filter((x) => x.to === 'b-reviewer')).toEqual([])
+    await advanceTo(ops, t(20, 16))
+    expect(b.appMerge.calls).toEqual(['让出', '立即停'])
+    b.appMerge.active = false
+    await advanceTo(ops, t(20, 17))
+    expect(ops.service.stateOf().phase).toBe('exclusive')
+    await a.board.updateTask('TK-1', 'pm', { status: 'cancelled', note: '不做了' })
+    await ops.onTaskEvent({ cfg: { slug: 'a' }, board: a.board } as never, 'TK-1')
+    await advanceTo(ops, t(20, 18))
+    expect(b.appMerge.calls.at(-1)).toBe('继续')
   })
 
   it('任务结束（合并 / 取消）或资源声明改回共享：结束或撤回它的申请', async () => {

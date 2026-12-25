@@ -38,6 +38,7 @@ export interface SettingsForm {
   /** 会话中禁用的插件，一行一个 */
   disabledPlugins: string
   preventIdleSleep: boolean
+  hangGuard: boolean
   /** 运行模式（TK-365） */
   runMode: RunMode
   triageRouter: TriageRouter
@@ -70,6 +71,7 @@ export function formOf(view: SettingsView): SettingsForm {
     showActivity: s.showActivity ?? true,
     disabledPlugins: disabledSessionPlugins(s.disabledSessionPlugins).join('\n'),
     preventIdleSleep: s.preventIdleSleep ?? true,
+    hangGuard: s.hangGuard ?? true,
     runMode: s.runMode ?? DEFAULT_RUN_MODE,
     triageRouter: s.triageRouter ?? DEFAULT_TRIAGE_ROUTER,
     mainEntryView: s.mainEntryView ?? DEFAULT_MAIN_ENTRY_VIEW,
@@ -138,6 +140,7 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
   if (f.hotUpdate !== (cur.hotUpdate ?? true)) patch.hotUpdate = f.hotUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
+  if (f.hangGuard !== (cur.hangGuard ?? true)) patch.hangGuard = f.hangGuard === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false
   if (f.runMode !== (cur.runMode ?? DEFAULT_RUN_MODE)) patch.runMode = f.runMode === DEFAULT_RUN_MODE ? null : f.runMode
   if (f.triageRouter !== (cur.triageRouter ?? DEFAULT_TRIAGE_ROUTER)) patch.triageRouter = f.triageRouter === DEFAULT_TRIAGE_ROUTER ? null : f.triageRouter

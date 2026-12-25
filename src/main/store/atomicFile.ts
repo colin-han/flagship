@@ -23,6 +23,22 @@ export function setLockWarn(fn: (message: string) => void): () => void {
 export interface LockOptions {
   stale?: number
   update?: number
+  /** fn 最多执行多久（毫秒），缺省 LOCK_MAX_HOLD_MS */
+  maxHoldMs?: number
+}
+
+/**
+ * 持有锁的上限（TK-564）：锁内只有很短的文件读写。fn 一直不返回时锁会自动续期，之后所有要这把锁的操作都等不到、
+ * 逐个失败，只有重启 app 才恢复。到点就放开锁并报错；fn 若后来又写完，写入本身是原子替换，不会写出半个文件。
+ */
+export const LOCK_MAX_HOLD_MS = 60_000
+
+/** 操作在限定时间内没有完成，锁已放开。 */
+export class LockHoldTimeoutError extends Error {
+  constructor(lockTarget: string, ms: number) {
+    super(`操作超过 ${Math.round(ms / 1000)} 秒没有完成，已放开锁 ${basename(lockTarget)}`)
+    this.name = 'LockHoldTimeoutError'
+  }
 }
 
 /**
@@ -54,9 +70,19 @@ async function withLockInner<T>(lockTarget: string, fn: () => Promise<T>, opts: 
     // 不会写出半个文件；为此中断正在进行的写入反而会丢数据。
     onCompromised: (err) => lockWarn(`[锁] ${lockTarget} 在持有期间丢失：${err.message}（互斥可能暂时失效，写入本身是原子的，继续）`)
   })
+  let timer: NodeJS.Timeout | undefined
   try {
-    return await fn()
+    const maxHoldMs = opts.maxHoldMs ?? LOCK_MAX_HOLD_MS
+    const overdue = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new LockHoldTimeoutError(lockTarget, maxHoldMs)
+        lockWarn(`[锁] ${lockTarget}：${err.message}`)
+        reject(err)
+      }, maxHoldMs)
+    })
+    return await Promise.race([fn(), overdue])
   } finally {
+    clearTimeout(timer)
     // 锁已丢失时 release 会报错（ERELEASED / ENOENT）：吞掉，不能让它盖过 fn 的结果或异常。
     await release().catch((e: unknown) => lockWarn(`[锁] 释放 ${lockTarget} 失败（忽略）：${e instanceof Error ? e.message : String(e)}`))
   }

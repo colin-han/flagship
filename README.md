@@ -50,7 +50,6 @@ flowchart LR
 - **自更新与热更新**：主分支前进后自动构建、安装并重启。只改前端的发布走热更新，各窗口原地刷新界面，不影响正在运行的会话。
 - **agent 操控 Flagship**：architect 可以经 MCP 修改项目配置、会话、worker 等。每一次修改都先进入待确认队列，由你批准后才执行。
 - **跨项目沟通**：不同项目的 architect 之间可以提问或请求建任务，由 app 中转。
-- **手机远程**（可选）：通过自部署的中继服务和 PWA，在手机上查看进度、回答讨论、发消息。
 
 ## 环境要求
 
@@ -118,8 +117,6 @@ src/
 tests/         Vitest 单元测试
 e2e/           Playwright 端到端测试
 scripts/       发布、安装、热更新、签名、git 钩子等脚本
-mobile/        手机远程 PWA
-relay/         手机远程中继服务（零依赖 Node 单文件）
 resources/     图标等打包资源
 docs/
   requirements/  需求与设计文档
@@ -141,6 +138,5 @@ demo/          演示播放器（不进 app 包）
 - [worker-identity.md](docs/requirements/worker-identity.md)：worker 编号与显示名
 - [agent-control.md](docs/requirements/agent-control.md)：agent 操控 Flagship 的工具与确认协议
 - [cross-project.md](docs/requirements/cross-project.md)：跨项目沟通
-- [mobile.md](docs/requirements/mobile.md)：手机远程
 - [project-archive.md](docs/requirements/project-archive.md)：项目归档
 - [open-source.md](docs/requirements/open-source.md)：开源相关决定

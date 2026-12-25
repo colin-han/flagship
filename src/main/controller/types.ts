@@ -1,3 +1,4 @@
+import type { ArchitectWaits } from '../project/architectWait'
 import type { RunLogWriter } from '../runStats/runLog'
 import type { RepoDocService } from '../discussionRepo/repoDocService'
 import type { ReviewService } from '../review/reviewService'
@@ -7,7 +8,6 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { IntegrationLocation } from '../git/integrationDir'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { FetchFn } from '../remote/relayClient'
 import type { JevFetch } from '../project/jevRouter'
 import type { Activity } from '../activity/extract'
 import type { Summarize } from '../activity/summarizer'
@@ -20,6 +20,7 @@ import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
+import type { AppMerger } from '../review/appMerger'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
@@ -150,8 +151,6 @@ export interface AppControllerDeps {
   archiveIo?: Pick<ArchiveOps, 'tar' | 'dirBytes' | 'freeBytes'>
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
-  /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
-  remoteFetch?: FetchFn
   /** Jev 路由用的 fetch（TK-432 / TK-467）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
   /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */
@@ -161,6 +160,8 @@ export interface AppControllerDeps {
   host: WindowHost
   /** node-pty 的 spawn（只在 main 中加载 node-pty） */
   spawnPty: PtySpawner
+  /** 设置保存后调用（卡死守护的开关立即生效） */
+  onSettingsChanged?: () => void
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
   update?: UpdateDeps
@@ -228,6 +229,8 @@ export interface AppControllerDeps {
   artifactGit?: ArtifactGitDeps
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
+  /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
+  readTranscriptTail?: (cwd: string, sessionId: string, maxBytes: number) => Promise<string | undefined>
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
   /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */
@@ -235,6 +238,8 @@ export interface AppControllerDeps {
 }
 
 export interface ProjectContext {
+  /** 挂起后等 architect 处理的任务（TK-563） */
+  architectWaits: ArchitectWaits
   cfg: ProjectConfig
   dir: string
   sessionNames: Record<string, string>
@@ -293,6 +298,10 @@ export interface ProjectContext {
   reviewHousekeeping?: () => Promise<void>
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
+  /** app 自动合并（TK-557）：开关关闭时不处理队列 */
+  appMerge: AppMerger
+  /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
+  mergeWorktreeBranch: () => Promise<string | undefined>
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
   /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */

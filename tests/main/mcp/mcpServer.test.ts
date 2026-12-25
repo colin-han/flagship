@@ -1178,6 +1178,37 @@ describe('session_restart（TK-61）', () => {
     expect(r.content[0].text).toContain('task-manager 将在本次返回后重启')
   })
 
+  describe('打开「消息直达 Architect」后（TK-555）', () => {
+    beforeEach(() => void (project.directToArchitect = true))
+    afterEach(() => void delete project.directToArchitect)
+
+    it('architect 可以重启；"all" 不含停用的角色；点名停用的角色报错；worker 仍不行', async () => {
+      const a = await connect('p-architect')
+      expect((await call(a, 'session_restart', { names: 'all' })).isError).toBeFalsy()
+      expect(new Set(restarts[0].roles)).toEqual(new Set(['worker', 'ui-worker', 'reviewer', 'mon', 'architect']))
+      const bad = await call(a, 'session_restart', { names: ['triage'] })
+      expect(bad.isError).toBe(true)
+      expect(bad.content[0].text).toContain('已停用')
+      const w = await call(await connect('p-worker'), 'session_restart', { names: 'all' })
+      expect(w.content[0].text).toContain('只有 architect 可以调用')
+      expect(restarts).toHaveLength(1)
+    })
+
+    it('agent_list 不列停用的角色；guide(board) 可读', async () => {
+      const a = await connect('p-architect')
+      const text = (await call(a, 'agent_list', {})).content[0].text
+      expect(text).toContain('p-reviewer')
+      expect(text).not.toMatch(/p-triage|p-task-manager/)
+      expect((await call(a, 'guide', { topic: 'board' })).content[0].text).toContain('session_restart')
+    })
+  })
+
+  it('关闭时 architect 不能重启会话，agent_list 照常列出全部角色', async () => {
+    const a = await connect('p-architect')
+    expect((await call(a, 'session_restart', { names: 'all' })).isError).toBe(true)
+    expect((await call(a, 'agent_list', {})).content[0].text).toMatch(/p-triage[\s\S]*p-task-manager|p-task-manager[\s\S]*p-triage/)
+  })
+
   it('fresh=true 传给重启（以新会话重启，TK-129）；不传时不带 fresh；仍只有 task-manager / triage 可调', async () => {
     const tm = await connect('p-task-manager')
     expect((await call(tm, 'session_restart', { names: ['worker'], fresh: true })).isError).toBeFalsy()

@@ -142,6 +142,13 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), name: ' 新名字 ' })).toEqual({ name: '新名字' })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: './c.sh', timeoutSec: '120' })).toEqual({ worktreeSetup: { command: './c.sh', timeoutSec: 120 } })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), worktreeSetup: '' })).toEqual({ worktreeSetup: null })
+    // 消息直达 Architect（TK-555）：打开存 true，关闭清除
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true })).toEqual({ directToArchitect: true })
+    expect(settingsPatchOf({ ...cfg, directToArchitect: true }, { ...settingsFormOf(cfg), directToArchitect: false })).toEqual({ directToArchitect: null })
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), appMerge: true })).toEqual({ appMerge: true })
+    const bare = { ...cfg, mergeChecks: undefined }
+    expect(settingsFormProblem({ ...settingsFormOf(bare), appMerge: true })).toContain('需要先设置合并检查')
+    expect(settingsFormProblem({ ...settingsFormOf({ ...cfg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toBeNull()
   })
   it('autoHibernate：缺省开启；关闭 / 自定义分钟写入，回到默认清除为 null；分钟数校验', () => {
     const f = settingsFormOf(cfg)

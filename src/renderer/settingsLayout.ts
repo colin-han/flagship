@@ -2,7 +2,7 @@ import { WATCHDOG_FIELDS, type SettingsForm } from './settingsLogic'
 
 /** 设置页的分区、分区内的设置项清单与搜索 / 滚动联动的纯函数（TK-199）。不含存储与校验逻辑，那些在 settingsLogic.ts。 */
 
-export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'remote' | 'resources' | 'external' | 'advanced'
+export type SectionId = 'general' | 'models' | 'sessions' | 'tasks' | 'release' | 'appearance' | 'resources' | 'external' | 'advanced'
 
 /** 模型页内的两个标签（D-53）：Model Provider（卡片）/ Model Profile。 */
 export type ModelsTab = 'provider' | 'profile'
@@ -13,7 +13,7 @@ export const MODELS_TABS: ReadonlyArray<{ id: ModelsTab; title: string }> = [
 
 /** 设置分两级（TK-456）：常用（新人需要的）与高级（默认折叠，开发者向 / 排障 / 可选功能）。 */
 export type SectionGroup = 'common' | 'advanced'
-export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', remote: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
+export const SECTION_GROUP: Record<SectionId, SectionGroup> = { general: 'common', models: 'common', tasks: 'common', release: 'common', appearance: 'common', sessions: 'advanced', resources: 'advanced', external: 'advanced', advanced: 'advanced' }
 export const SECTION_GROUP_TITLE: Record<SectionGroup, string> = { common: '常用', advanced: '高级' }
 
 export interface SettingSection {
@@ -28,7 +28,6 @@ export const SECTIONS: readonly SettingSection[] = [
   { id: 'release', title: '更新与发布' },
   { id: 'appearance', title: '外观' },
   { id: 'sessions', title: '会话' },
-  { id: 'remote', title: '手机远程' },
   { id: 'resources', title: '资源' },
   { id: 'external', title: '外部消息' },
   { id: 'advanced', title: '高级与诊断' }
@@ -71,6 +70,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'showActivity', section: 'general', label: '显示成员正在做什么', hint: '成员忙碌时用官方 Claude 的 Haiku 总结最近活动，显示在左栏名字下面；每个成员最多每分钟一次，每次约 0.0004 美元（全员持续忙碌时每天最多约 0.3 美元，走订阅时消耗额度）。发送的内容只有会话说的话、操作说明与文件名，不含你的输入原文、命令与输出、文件内容', fields: ['showActivity'], keys: ['showActivity'], words: ['haiku', '活动', 'activity'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
+  { id: 'hangGuard', section: 'general', label: '没有响应时自动重启', hint: 'Flagship 连续 3 分钟没有响应时，先保存当时的调用栈和内存情况，再自动重启；agent 不受影响。1 小时内最多自动重启 2 次，之后只发通知', fields: ['hangGuard'], keys: ['hangGuard'], words: ['卡死', '守护', '无响应'] },
   { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
   { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
@@ -88,7 +88,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'claudePath', section: 'advanced', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
 
   { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位（H / M / L）的 worker 能接哪些难度级别的任务，见下表；对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
-  { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
+  { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭；打开了「消息直达 Architect」的项目不走查', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
   { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,
 
@@ -101,16 +101,6 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：用户的一条输入和 agent 对它的回应排成一组，回应紧跟在输入下方，有新回应时整组移到底部。时间线：消息按时间顺序排列。没有关联到输入的消息（agent 主动汇报、app 事件）两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
-
-  {
-    id: 'remote',
-    section: 'remote',
-    label: '手机远程',
-    hint: '扫码配对手机，在手机上查看项目状态、回答讨论、发消息、暂停 / 恢复 / 重启会话；数据端到端加密，中继只存密文',
-    fields: [],
-    keys: ['remote', 'relay'],
-    words: ['手机', '中继', '二维码', '配对', '扫码', 'mobile', 'QR']
-  },
 
   {
     id: 'resources',
@@ -204,7 +194,7 @@ export function restorePage(read: () => string | null): { section: SectionId; ta
   return { section, tab: t }
 }
 
-/** 本页是否有底部保存栏管辖的表单项（模型页、手机远程页的设置都在卡片内保存）。 */
+/** 本页是否有底部保存栏管辖的表单项（如模型页的设置在卡片内保存）。 */
 export function pageHasForm(section: SectionId, items: readonly SettingItem[] = ITEMS): boolean {
   return items.some((i) => i.section === section && i.fields.length > 0)
 }

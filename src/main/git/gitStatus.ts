@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import { recordExec } from '../execStats'
 import path from 'node:path'
@@ -35,16 +35,15 @@ export interface GitDeps {
   fs: GitFs
 }
 
-export const realRun: GitRun = (cwd, args) =>
-  new Promise((resolve, reject) => {
-    recordExec(`git:${args[0] ?? ''}`)
-    execFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
-      if (err) {
-        const killed = (err as { killed?: boolean }).killed === true
-        reject(new Error(killed ? `git ${args[0]} 超时（${GIT_TIMEOUT_MS / 1000} 秒）` : stderr.trim() || err.message))
-      } else resolve(stdout)
-    })
-  })
+export const realRun: GitRun = async (cwd, args) => {
+  recordExec(`git:${args[0] ?? ''}`)
+  try {
+    return (await execBounded('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } })).stdout
+  } catch (e) {
+    const err = e as BoundedExecError
+    throw new Error(err.killed ? `git ${args[0]} 超时（${GIT_TIMEOUT_MS / 1000} 秒）` : err.stderr?.trim() || err.message, { cause: e })
+  }
+}
 
 export const realFs: GitFs = {
   subdirs: async (dir) => {

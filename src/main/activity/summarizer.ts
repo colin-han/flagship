@@ -65,6 +65,7 @@ export function createClaudeSummarizer(opts: { binary: () => string; baseEnv: ()
       const kill = (reason: string): void => {
         failure = reason
         child.kill('SIGKILL')
+        child.stdout.destroy() // 孙进程还拿着管道时也能等到 close
       }
       const timer = setTimeout(() => kill('超时'), opts.timeoutMs ?? SUMMARY_TIMEOUT_MS)
       const onAbort = (): void => kill('已取消')

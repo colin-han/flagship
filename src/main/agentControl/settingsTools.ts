@@ -42,6 +42,7 @@ export const APP_SETTING_SCHEMAS = {
   showActivity: z.boolean(),
   disabledSessionPlugins: z.array(z.string()),
   preventIdleSleep: z.boolean(),
+  hangGuard: z.boolean(),
   sleepGuardNotBeforeHours: z.number().nonnegative(),
   defaultModel: z.string().min(1),
   terminal: z.object({ fontSize: z.number().positive().optional(), lineHeight: z.number().positive().optional() }).strict(),

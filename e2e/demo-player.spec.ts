@@ -9,7 +9,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 演示播放器（D-115）：把中性示例剧本构建成单个 HTML，用 file:// 打开，在真实界面上播放。
- * 页面跑在 Electron 自带的 Chromium 里（与手机页用同一个隐藏窗口宿主），不启动 Flagship 本身。
+ * 页面跑在 Electron 自带的 Chromium 里（用 helpers/pageHost.cjs 的隐藏窗口），不启动 Flagship 本身。
  */
 const root = resolve(__dirname, '..')
 let dir: string
@@ -20,7 +20,7 @@ const errors: string[] = []
 test.beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'flagship-demo-'))
   execFileSync(process.execPath, [join(root, 'demo/build.mjs'), join(root, 'demo/examples/demo.ts'), dir], { cwd: root, stdio: 'pipe' })
-  host = await electron.launch({ args: [join(__dirname, 'helpers/mobileHost.cjs'), ...NO_WINDOW_RESTORE_ARGS] })
+  host = await electron.launch({ args: [join(__dirname, 'helpers/pageHost.cjs'), ...NO_WINDOW_RESTORE_ARGS] })
   page = await host.firstWindow()
   await page.setViewportSize({ width: 1440, height: 900 })
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))

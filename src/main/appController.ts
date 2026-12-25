@@ -74,6 +74,9 @@ import { ResourceOps } from './controller/resourceOps'
 import { ExternalOps } from './controller/externalOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
+import { appMergeHooks, directToArchitectHooks, RoleSwitchService } from './controller/roleSwitch'
+import { activeSessionNames, switchOn, visibleRuntimes } from '../shared/roleSwitches'
+import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -83,7 +86,6 @@ import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
-import { RemoteOps } from './controller/remoteOps'
 import { ContextFactory } from './controller/contextFactory'
 import { ArchiveRequestService } from './controller/archiveRequests'
 import { ArchiveRequestStore } from './project/archiveRequestStore'
@@ -138,6 +140,8 @@ export class AppController {
   readonly search: SearchService
   readonly releaseGit: ReleaseGitService
   readonly workers: WorkerConfigService
+  /** 停用角色的项目开关（TK-555）：收尾、停止与恢复 */
+  readonly roleSwitch: RoleSwitchService
   readonly staleLogin: StaleLoginService
   readonly updates: UpdateReleaseService
   readonly settingsOps: SettingsService
@@ -146,8 +150,6 @@ export class AppController {
   readonly overview: OverviewService
   /** 后台项目无事可做时自动关闭（TK-331） */
   readonly backgroundIdle: BackgroundIdleCloser
-  /** 手机远程（TK-267） */
-  readonly remoteOps: RemoteOps
   readonly contexts_: ContextFactory
   /** 集成目录不干净的明细与隔离区（TK-487） */
   readonly integrationDirty: IntegrationDirtyOps
@@ -216,6 +218,7 @@ export class AppController {
     this.search = new SearchService(this)
     this.releaseGit = new ReleaseGitService(this)
     this.workers = new WorkerConfigService(this)
+    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this), appMerge: appMergeHooks(() => this) })
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
@@ -288,7 +291,6 @@ export class AppController {
     })
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
-    this.remoteOps = new RemoteOps(this)
     this.integrationDirty = new IntegrationDirtyOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
@@ -323,7 +325,9 @@ export class AppController {
       nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
     })
     this.injection.onDelivered = (slug, key, session) => {
-      void this.contexts.get(slug)?.runLog.delivered(session, key)
+      const delivered = this.contexts.get(slug)
+      void delivered?.runLog.delivered(session, key)
+      if (delivered && session === delivered.sessionNames.architect) void delivered.architectWaits.delivered(key).catch((e: unknown) => console.error('[挂起跟踪] 记录送达失败：', errMsg(e)))
       void this.crossProject.noteDelivered(slug, key).catch((e: unknown) => console.error('[跨项目] 记录接收失败：', errMsg(e)))
     }
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
@@ -441,7 +445,7 @@ export class AppController {
       projects: () =>
         [...this.contexts.values()]
           .filter((ctx) => ctx.activated)
-          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: ctx.sessions.list(), manuallyStopped: ctx.manuallyStopped, anchor: ctx.triageName, ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(switchOn(ctx.cfg, 'appMerge') ? { appMerge: ctx.appMerge.view() } : {}), ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
@@ -466,8 +470,9 @@ export class AppController {
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),
       notifyTaskManager: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
-        const tm = ctx?.sessionNames['task-manager']
-        if (ctx && tm) this.injection.injectorFor(ctx, tm).enqueueOnce(key, text)
+        // 打开「消息直达 Architect」后由 architect 处理（TK-555）
+        const to = ctx?.sessionNames[switchOn(ctx.cfg, 'directToArchitect') ? 'architect' : 'task-manager']
+        if (ctx && to) this.injection.injectorFor(ctx, to).enqueueOnce(key, text)
       },
       wakeSession: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -479,6 +484,7 @@ export class AppController {
         this.injection.wakeSession(ctx, name)
         this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
       },
+      architectWaits: (slug) => this.contexts.get(slug)?.architectWaits,
       notifyArchitect: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const a = ctx?.sessionNames.architect
@@ -783,6 +789,7 @@ export class AppController {
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       stress: ctx.stress,
+      architectWaits: ctx.architectWaits,
       // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
       discussionGate: (taskId, action) => {
         const sync = ctx.taskDiscussionSync
@@ -790,12 +797,12 @@ export class AppController {
         return ctx.board.getTask(taskId).then((t) => sync.assertAssigneeReplied(t, action))
       },
       deliverToSession: (role, key, text) => {
-        const name = ctx.sessionNames[role]
+        const name = activeSessionNames(ctx.cfg, ctx.sessionNames)[role]
         if (name === undefined) return
         this.injection.wakeSession(ctx, name)
         this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
       },
-      notifyTriage: (text) => ctx.bridge.notice(text),
+      ...(switchOn(ctx.cfg, 'directToArchitect') ? {} : { notifyTriage: (text: string) => ctx.bridge.notice(text) }),
       currentSlug: ctx.cfg.slug,
       moveInput: async (inputSeq, targetSlug) => {
         const windowId = this.windowsOf(ctx.cfg.slug).find((w) => this.deps.host.exists(w))
@@ -807,10 +814,22 @@ export class AppController {
   }
 
   /** 退出时：停止全部项目的轮询、结束全部 attach 进程（不停止 claude 后台会话）。 */
+  /** 正在更新或发布：卡死守护不处理（TK-564） */
+  isUpdatingOrReleasing(): boolean {
+    return this.updater.state.phase === 'building' || this.releaser.state.phase === 'releasing'
+  }
+
+  /** 上次卡死被守护处理过：在项目时间线告诉用户。 */
+  noteHang(slug: string, text: string): void {
+    this.contexts
+      .get(slug)
+      ?.events.append({ actor: APP_EVENT_ACTOR, kind: 'notice', level: 'warn', text })
+      .catch((e: unknown) => console.error('[守护] 写入事件失败：', errMsg(e)))
+  }
+
   dispose(): void {
     this.resources.dispose()
     this.external.service.dispose()
-    this.remoteOps.service.dispose()
     this.smartNetwork.dispose()
     this.overview.dispose()
     this.backgroundIdle.dispose()
@@ -901,8 +920,6 @@ export class AppController {
     await this.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e)))
   }
 
-  /** 给 RemoteService 快照用的额度数字（只有数字与来源；没有数字为 undefined，TK-266）。 */
-  remoteQuota(): ReturnType<QuotaService['usage']['remote']> { return this.quota.usage.remote() }
 
   /** 用户点限额徽标「额度已恢复，立即解除」（TK-64）：解除当前项目该角色所属账号的限额；该账号没有限额时返回 false。 */
   quotaResume(windowId: WindowId, role: string): Promise<boolean> {
@@ -1037,6 +1054,11 @@ export class AppController {
   saveRepoProjectSettings(...a: Parameters<WorkerConfigService['saveRepoProjectSettings']>): ReturnType<WorkerConfigService['saveRepoProjectSettings']> { return this.workers.saveRepoProjectSettings(...a) }
   applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
   /** 「知道了」（本机看板 TK-27）：标记问题已知晓（窗口绑定的项目），重复报告降为提示 */
+  /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
+  appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
+  async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
+  appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
+  appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
@@ -1158,7 +1180,6 @@ export class AppController {
   welcomeDismiss(): Promise<void> {
     return markWelcomeSeen(this.deps.paths.dataDir)
   }
-  get remote(): RemoteOps['service'] { return this.remoteOps.service }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
   closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }

@@ -105,6 +105,10 @@ export interface ProjectSettingsForm {
   hibernateIdleMin: string
   /** 引用的模型 Profile（TK-278）；空 = 不使用 */
   modelProfile: string
+  /** 消息直达 Architect（TK-555） */
+  directToArchitect: boolean
+  /** app 自动合并（TK-557） */
+  appMerge: boolean
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -120,7 +124,9 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
-    modelProfile: cfg.modelProfile ?? ''
+    modelProfile: cfg.modelProfile ?? '',
+    directToArchitect: cfg.directToArchitect === true,
+    appMerge: cfg.appMerge === true
   }
 }
 
@@ -139,6 +145,7 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   }
   const checks = mergeChecksOfForm(f.mergeChecks)
   if (!checks.ok) return checks.error
+  if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
@@ -175,6 +182,8 @@ export function settingsPatchOf(
     patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
   }
   if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
+  if (f.directToArchitect !== (cfg.directToArchitect === true)) patch.directToArchitect = f.directToArchitect ? true : null
+  if (f.appMerge !== (cfg.appMerge === true)) patch.appMerge = f.appMerge ? true : null
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 

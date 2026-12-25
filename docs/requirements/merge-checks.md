@@ -6,6 +6,8 @@ reviewer 以前只从仓库 `CLAUDE.md` 的固定标题「合并前必须通过�
 
 D-81 q1 的决定：检查命令改由**项目设置**声明，创建项目时询问；没设置时才回退到 `CLAUDE.md`；已有项目由各自的 architect 向用户确认后补上。
 
+项目打开「app 自动合并」（[lead-slot.md §5](lead-slot.md)）后，这些命令由 **app** 执行：选档规则相同，每条最长 20 分钟，失败重跑一次，仍失败才打回。打开的前提是设置了默认档命令；打开期间不能清除。
+
 ## 2. 字段：`project.json` 的 `mergeChecks`（可选）
 
 ```ts
@@ -73,10 +75,11 @@ interface MergeChecks {
 - **是否需要**：只看任务上的 `stressCheck` 标记（`task_create` / `task_update` 的参数，仅 architect / task-manager 可设；用户可在任务详情「派单要求」里勾选）。源码与默认配置里**没有**按改动路径自动判断的规则：哪些任务需要压力段属于项目约定，由 architect 记在项目 memory 里，据此建任务时打标记。压力段的分段变了，architect 通知 reviewer 记进它的 memory。
 - **合并时不跑**：reviewer 只跑轻量段。任务合并（`merge_result merged=true`）后，标记了 `stressCheck` 且项目声明了压力段命令时，app 在任务上记 `stressPending`（含合并提交），即进入**待跑清单**。没声明压力段的项目不记。
 - **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在自己的 worktree 里切到主工作分支最新提交（`git switch --detach`，不占用集成目录，TK-514）用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
+- **app 自动合并打开时**：不通知 reviewer，由 app 在没有合并排队时补跑，失败重跑一次；来了合并请求就停下让路，之后重跑，同一批最多让路 3 次。失败用例从 Playwright / Vitest 的输出里识别，认不出时以命令本身作为失败项。`stress_run` 工具不再使用。
 - **结果**：通过 → 清掉覆盖的待跑项。失败 → **不打回、不回滚**，同样清掉覆盖项；新出现的失败用例由 app 建一个 P0、2 级的修复任务（正文含失败用例、截图、输出末尾、覆盖的任务；本身也标记 `stressCheck`，合并后再补跑一次验证）；已在未完成修复任务里的用例算已知失败，只在那个任务上追加进展。每次开始 / 结束都写一条 `stress_check` 时间线事件（覆盖的任务、结果、耗时）。
 - **重启恢复**：正在跑的那一次存在项目数据目录 `stress-run.json`；reviewer 重启后 `stress_run(action="status")` 可查，重新 `start` 沿用编号。
 - **门槛**：待跑清单不为空，或有未收尾的修复任务时，压力段「未清零」：
   - **发布**：app 在 git common dir 写 `flagship-stress-pending`（每行一项），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-stress-pending`）；界面一键发布在弹确认框前就拦下并说明原因。清零后 app 删除该文件。
   - **阶段**：阶段完成检测与 autoAdvance 不触发，`phase_update(status="done")` 被拒绝；路线图上进行中的阶段显示「压力段未清零」。
-- **界面**：左栏 reviewer 行显示「压力段：覆盖 TK-a +N（已 n 分钟）」；巡检超过合并超时阈值提示「压力段长时间未完成」。
+- **界面**：左栏 reviewer 行显示「压力段：覆盖 TK-a +N（已 n 分钟）」（app 自动合并时在「合并」一行显示）；巡检超过合并超时阈值提示「压力段长时间未完成」。
 - **代码**：`src/shared/stress.ts`（门槛判定，主进程与界面共用）、`src/main/project/stressRuns.ts`（`StressService`）、`src/main/mcp/tools.ts`（`stress_run`、`stressCheck`）、`scripts/release.sh`。

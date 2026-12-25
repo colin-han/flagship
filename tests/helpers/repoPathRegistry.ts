@@ -59,7 +59,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/git/projectCleanup.ts': { count: 14, category: 'git-objects', reason: '删除项目：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
   'src/main/git/reviewLanding.ts': { count: 0, category: 'git-objects', reason: '快进主工作分支：自己找主工作分支所在的 worktree' },
   'src/main/controller/releaseGit.ts': { count: 11, category: 'git-objects', reason: '比较分支、fetch、列分支、Git 快照、任务改动摘要：只走 git 对象；fetch 只更新远端跟踪引用' },
-  'src/main/controller/contextFactory.ts': { count: 12, category: 'git-objects', reason: 'ensureWorktree 的起点（TK-531：按需 git worktree add 建集成目录，只登记 worktree，不读写仓库目录工作区）；landReviewedCommit / cleanupReviewBranches / StressService 的 --git-common-dir 与 refs/heads、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；另有两处只是 setupEnv 的环境变量字符串' },
+  'src/main/controller/contextFactory.ts': { count: 14, category: 'git-objects', reason: 'ensureWorktree 的起点（TK-531：按需 git worktree add 建集成目录，只登记 worktree，不读写仓库目录工作区）；landReviewedCommit / cleanupReviewBranches / StressService 的 --git-common-dir 与 refs/heads、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在 reviewer 的 worktree 里做；另有三处只是 setupEnv 的环境变量字符串' },
   'src/main/controller/restoreDiagnostics.ts': { count: 5, category: 'git-objects', reason: '恢复现场诊断：只读 <仓库目录>/.git 下的锁文件（git 目录元数据）' },
   'src/main/controller/patrol.ts': { count: 1, category: 'git-objects', reason: '集成目录还没创建时只剩根仓库的 git 对象检查（log / rev-parse / merge-base / cat-file）；嵌套子仓库到集成目录里找' },
   'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是集成目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
@@ -97,7 +97,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   // ---------- 讨论的绑定路径字段（相对路径，与目录无关） ----------
   'src/main/discussionRepo/repoDocService.ts': { count: 27, category: 'mixed', reason: '讨论的绑定路径字段（d.repoPath / doc.repoPath，约 26 处）；另有 refSignature 用 cfg().repoPath 取公共 git 目录（只走 git 对象）' },
   'src/main/discussionRepo/artifactMigration.ts': { count: 0, category: 'binding', reason: 'Artifact 迁移在集成目录进行' },
-  'src/main/controller/userInput.ts': { count: 1, category: 'binding', reason: '@ 文件消息首行里的绑定路径' },
+  'src/main/controller/userInput.ts': { count: 3, category: 'binding', reason: '@ 文件消息首行里的绑定路径；直接送达时补回该标记' },
   'src/main/mcp/tools.ts': { count: 19, category: 'binding', reason: 'discussion_create / discussion_bind 的 repoPath 参数（绑定路径）与相关文案' },
   'src/main/mcp/artifactTools.ts': { count: 0, category: 'binding', reason: '旧 Artifact 工具' },
   'src/main/review/decisionEvidence.ts': { count: 2, category: 'binding', reason: '审查依据：讨论的绑定路径（d.repoPath，需求文档的相对路径），内容按改动前的提交用 git show 读' },

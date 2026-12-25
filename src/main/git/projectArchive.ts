@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process'
+import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
@@ -35,7 +34,8 @@ import {
  * 调用方负责：归档前关闭项目、标记 / 清除 archived、串行化同一项目的归档 / 恢复。
  */
 
-const execFileAsync = promisify(execFile)
+/** 归档可能有几个 GB */
+const TAR_TIMEOUT_MS = 30 * 60_000
 
 export const MANIFEST_FILE = 'manifest.json'
 export const ARCHIVE_INFO_FILE = 'archive.json'
@@ -49,7 +49,7 @@ const CHANGES_FILES = 'files'
 
 async function git(cwd: string, args: string[]): Promise<string> {
   recordExec(`git:${args[0] ?? ''}`)
-  const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: 64 * 1024 * 1024 })
+  const { stdout } = await execBounded('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, timeout: gitTimeout(args) })
   return stdout
 }
 
@@ -84,16 +84,16 @@ export interface TarOps {
 export const systemTar: TarOps = {
   async create(srcDir, outFile) {
     recordExec('tar:create')
-    await execFileAsync('tar', ['-czf', outFile, '--exclude', '*.lock', '-C', srcDir, '.'], { maxBuffer: 64 * 1024 * 1024 })
+    await execBounded('tar', ['-czf', outFile, '--exclude', '*.lock', '-C', srcDir, '.'], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
   },
   async list(file) {
     recordExec('tar:list')
-    const { stdout } = await execFileAsync('tar', ['-tzf', file], { maxBuffer: 256 * 1024 * 1024 })
+    const { stdout } = await execBounded('tar', ['-tzf', file], { maxBuffer: 256 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
     return stdout.split(/\r?\n/).filter((l) => l !== '')
   },
   async extract(file, destDir) {
     recordExec('tar:extract')
-    await execFileAsync('tar', ['-xzf', file, '-C', destDir], { maxBuffer: 64 * 1024 * 1024 })
+    await execBounded('tar', ['-xzf', file, '-C', destDir], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
   }
 }
 
@@ -101,7 +101,7 @@ export const systemTar: TarOps = {
 export async function duBytes(dir: string): Promise<number> {
   try {
     recordExec('du')
-    const { stdout } = await execFileAsync('du', ['-sk', dir], { maxBuffer: 1024 * 1024 })
+    const { stdout } = await execBounded('du', ['-sk', dir], { maxBuffer: 1024 * 1024 })
     const kb = Number(stdout.trim().split(/\s+/)[0])
     return Number.isFinite(kb) ? kb * 1024 : 0
   } catch {

@@ -58,6 +58,11 @@ export class MemoryStore {
     return join(this.dir, `${role}.md`)
   }
 
+  /** 某角色 memory 文件的路径（给 agent 读取用）。 */
+  pathOf(role: string): string {
+    return this.fileOf(role)
+  }
+
   private metaOf(role: string): string {
     this.fileOf(role)
     return join(this.dir, `${role}.meta.json`)

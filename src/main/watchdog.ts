@@ -1,7 +1,9 @@
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
+import type { AppMergeView } from '../shared/appMerge'
 import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
+import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -49,8 +51,19 @@ export interface WatchdogProject {
   manuallyStopped: ReadonlySet<string>
   /** 项目里 triage 的会话名（项目级问题如 MCP 异常挂在它名下通知） */
   anchor: string
+  /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 architect（TK-555） */
+  stuckRole?: string
   /** 集成目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「集成目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
   integrationDir?: string
+  /** 打开「app 自动合并」（TK-557）时 app 的合并状态：没有 reviewer 会话，合并进度以它为准 */
+  appMerge?: AppMergeView
+}
+
+/** 待合并很久的任务为什么没合并（app 自动合并）。 */
+const appMergeNote = (v: AppMergeView, taskId: string): string => {
+  const held = v.held.find((h) => h.taskId === taskId)
+  if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  return v.waiting ? `（${v.waiting}）` : '（在合并队列中）'
 }
 
 export interface WatchdogReport {
@@ -97,6 +110,8 @@ export interface WatchdogDeps {
   notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 向某会话注入一条事件并在它休眠时唤醒（TK-308 闲置负责人催办）；没有则不催办 */
   nudgeSession?: (slug: string, sessionName: string, key: string, text: string) => void
+  /** 挂起等 architect 的任务跟踪（TK-563）；缺省则不提醒 */
+  architectWaits?: (slug: string) => Pick<ArchitectWaits, 'advance'> | undefined
   /** 向项目的 architect 注入一条事件（TK-308 停摆升级） */
   notifyArchitect?: (slug: string, key: string, text: string) => void
   /** 会话名 → 对用户显示的名字（TK-537）；缺省用会话名 */
@@ -214,6 +229,8 @@ export class Watchdog {
   private readonly zombieNotified = new Map<string, number>()
   /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
   private readonly idleSince = new Map<string, number>()
+  /** 各项目上次推进「挂起等 architect」计时的时间（TK-563） */
+  private readonly waitCheckedAt = new Map<string, number>()
   /** 已催办过的任务（slug:任务号）：催办时间、当时任务的 updatedAt（变了 = 任务有更新，清零）、是否已升级（TK-308） */
   private readonly idleNudged = new Map<string, { at: number; taskUpdatedAt: string; escalated: boolean }>()
   /** 检测到的系统休眠区间 [起, 止]（墙钟毫秒，已合并重叠）：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256）。 */
@@ -448,6 +465,9 @@ export class Watchdog {
     // 3c. 执行中任务的负责人闲置 / 休眠：催办，仍无进展再通知 architect（TK-308）
     this.checkIdleOwners(p, tasks, now)
 
+    // 3d. 挂起等 architect 的任务：超时再提醒，仍没处理通知用户（TK-563）
+    await this.checkArchitectWaits(p, tasks, now)
+
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
     const mergedInReview = new Set<string>()
     for (const x of tasks) {
@@ -463,7 +483,7 @@ export class Watchdog {
           key: `task-review-merged:${x.id}`,
           session: x.assignee ?? p.anchor,
           label: '任务已合入但仍在 review',
-          detail: `${x.id} 的分支 ${x.branch} 已经合入主工作分支，但没有记录合并结果（reviewer 可能漏了 merge_result）`,
+          detail: `${x.id} 的分支 ${x.branch} 已经合入主工作分支，但没有记录合并结果${p.appMerge ? '' : '（reviewer 可能漏了 merge_result）'}`,
           taskIds: [x.id]
         })
         continue
@@ -474,7 +494,7 @@ export class Watchdog {
       // reviewer 休眠（TK-275）：worker 发给休眠会话的消息会丢，合并请求的唤醒又可能因额度被跳过。
       // 这里兜底：直接走统一唤醒入口（额度期间会登记为重置后唤醒）并补送合并请求；告警文案按实际原因区分
       const reviewer = p.sessions.find((s) => s.role === 'reviewer')
-      let reviewerNote = '（reviewer 可能没收到合并请求）'
+      let reviewerNote = p.appMerge ? appMergeNote(p.appMerge, x.id) : '（reviewer 可能没收到合并请求）'
       if (reviewer?.status === 'dormant') {
         const quotaWait = this.deps.quotaWait?.(p.slug, reviewer.name)
         if (quotaWait) reviewerNote = `（reviewer 所在账号额度用完，${quotaWait.replace(/^限额中，/, '')}，恢复后自动唤醒）`
@@ -607,6 +627,27 @@ export class Watchdog {
     for (const k of [...this.idleNudged.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.idleNudged.delete(k)
   }
 
+  /** 只把 architect 不忙、额度未用完、机器醒着的时间计入等待时长。 */
+  private async checkArchitectWaits(p: WatchdogProject, tasks: readonly Task[], now: number): Promise<void> {
+    const waits = this.deps.architectWaits?.(p.slug)
+    if (!waits) return
+    const architect = p.sessions.find((s) => s.role === 'architect')
+    const since = this.waitCheckedAt.get(p.slug) ?? now
+    this.waitCheckedAt.set(p.slug, now)
+    const blocked = !architect || architect.status === 'busy' || architect.status === 'waiting' || architect.status === 'starting' || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
+    const { escalate } = await waits.advance(tasks, blocked ? 0 : this.awake(since, now))
+    for (const e of escalate) {
+      this.deps.report({
+        slug: p.slug,
+        key: `architect-wait:${e.task}`,
+        session: architect?.name ?? p.anchor,
+        label: '挂起任务没人处理',
+        detail: `${e.task}《${e.title}》挂起等 Architect 处理，提醒后仍没有更新。原因：${e.reason}`,
+        level: 'warn'
+      })
+    }
+  }
+
   private async checkMcp(t: WatchdogThresholds): Promise<boolean> {
     let ok: boolean
     try {
@@ -706,7 +747,7 @@ export class Watchdog {
       const cmds = (this.longByName.get(s.name) ?? []).map((c) => `${c.summary}（已运行 ${c.minutes} 分钟）`)
       const status = `${tasks.length > 0 ? `（任务 ${tasks.map((x) => x.id).join('、')}）` : ''}忙碌且已 ${minutes} 分钟没有任何输出${cmds.length > 0 ? `；长时间运行的命令：${cmds.slice(0, 3).join('、')}` : ''}`
       if (manager) {
-        const tm = p.sessions.find((x) => x.role === 'task-manager')
+        const tm = p.sessions.find((x) => x.role === (p.stuckRole ?? 'task-manager'))
         if (tm && tm.name !== s.name) {
           d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
         }
@@ -784,8 +825,11 @@ export class Watchdog {
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const integ = p.integrationDir
-    if (!integ || !reviewer?.cwd || resolve(integ) === resolve(reviewer.cwd)) return this.reviewerProblem(p, now, t, true)
-    const busy = await this.reviewerProblem(p, now, t, false)
+    if (p.appMerge) {
+      const busy = this.appMergeProblem(p, p.appMerge, now, t)
+      if (busy || !integ) return busy
+    } else if (!integ || !reviewer?.cwd || resolve(integ) === resolve(reviewer.cwd)) return this.reviewerProblem(p, now, t, true)
+    const busy = p.appMerge ? undefined : await this.reviewerProblem(p, now, t, false)
     if (busy) return busy
     const key = `dirty:${p.slug}`
     if (!(await this.deps.gitDirty(integ))) {
@@ -798,9 +842,26 @@ export class Watchdog {
     const files = await this.deps.dirtyDetail?.(p.slug, integ).catch(() => undefined)
     return {
       key,
-      session: reviewer.name,
+      session: reviewer?.name ?? p.anchor,
       label: INTEGRATION_DIRTY_LABEL,
       detail: `${integ} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（主工作分支的快进会被暂缓，需要用户清理）${files ? `：\n${files}` : ''}`
+    }
+  }
+
+  /** app 自动合并（TK-557）：正在合并时不报「久未合并」，超过 mergeStaleMin 才提示并写明停在哪一步。 */
+  private appMergeProblem(p: WatchdogProject, view: AppMergeView, now: number, t: WatchdogThresholds): Problem | undefined {
+    this.mergingProjects.delete(p.slug)
+    const c = view.current
+    if (!c) return undefined
+    this.mergingProjects.add(p.slug)
+    const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
+    if (minutes < t.mergeStaleMin) return undefined
+    const what = c.kind === 'stress' ? `压力段（覆盖 ${(c.taskIds ?? []).join('、')}）` : `${c.taskId} 的合并`
+    return {
+      key: `merge-stale:${p.slug}`,
+      session: p.anchor,
+      label: c.kind === 'stress' ? '压力段长时间未完成' : '合并长时间未完成',
+      detail: `${what}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
     }
   }
 

@@ -171,7 +171,7 @@ function inlineCode(s: string): string {
 }
 
 /** 命令、分档、说明的正文（reviewer 与 worker 共用）。 */
-function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker'): string {
+function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker', byApp: boolean): string {
   const parts: string[] = []
   if (mc.tiers && mc.tiers.length > 0) {
     parts.push(
@@ -185,17 +185,19 @@ function checksBody(mc: MergeChecks, audience: 'reviewer' | 'worker'): string {
   } else {
     parts.push(codeBlock(mc.commands))
   }
-  if (mc.stress) parts.push(stressBody(mc.stress, audience))
+  if (mc.stress) parts.push(stressBody(mc.stress, audience, byApp))
   if (mc.notes) parts.push(`**补充说明**：\n\n${mc.notes}`)
   return parts.join('\n\n')
 }
 
 /** 压力段一节：命令 + 执行时机（reviewer / worker 不同）。 */
-function stressBody(b: MergeStressChecks, audience: 'reviewer' | 'worker'): string {
+function stressBody(b: MergeStressChecks, audience: 'reviewer' | 'worker', byApp: boolean): string {
   const when =
     audience === 'reviewer'
       ? '只有任务标记了「需要压力段」（stressCheck）才需要，且**合并时不跑**（上面的命令就是轻量段）：app 把这些已合并的任务记进待跑清单，空闲时通知你在主工作分支顶端补跑，见「压力段」。'
-      : '只有任务标记了「需要压力段」（stressCheck）才需要。合并时 reviewer 只跑上面的轻量段，压力段在合并后由 reviewer 空闲时补跑、失败另建修复任务；你的任务标记了需要压力段时，提交 `merge_request` 前先在任务分支上跑一遍。'
+      : '只有任务标记了「需要压力段」（stressCheck）才需要。合并时' +
+        (byApp ? '只跑上面的轻量段，压力段在合并后由 app 补跑' : ' reviewer 只跑上面的轻量段，压力段在合并后由 reviewer 空闲时补跑') +
+        '、失败另建修复任务；你的任务标记了需要压力段时，提交 `merge_request` 前先在任务分支上跑一遍。'
   return `**压力段**：${when}\n\n${codeBlock(b.commands)}`
 }
 
@@ -209,12 +211,12 @@ const NOT_DECLARED_WORKER =
  * 提示词里的「## 合并前检查（项目设置）」一节（以 `\n` 开头，便于直接拼接）。
  * reviewer：在自己 worktree 的临时分支上按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
  */
-export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker'): string {
+export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker', byApp = false): string {
   const head = '\n## 合并前检查（项目设置）\n\n'
   if (!mc || mc.commands.length === 0) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
   const lead =
     audience === 'reviewer'
       ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'
-      : 'reviewer 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
-  return `${head}${lead}\n\n${checksBody(mc, audience)}\n`
+      : (byApp ? 'app' : 'reviewer') + ' 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
+  return `${head}${lead}\n\n${checksBody(mc, audience, byApp)}\n`
 }

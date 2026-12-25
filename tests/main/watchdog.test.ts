@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, MergingInfo, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
 import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
+import type { AppMergeView } from '../../src/shared/appMerge'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
@@ -247,6 +248,31 @@ describe('reviewer 集成目录不干净', () => {
     expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: INTEGRATION_DIRTY_LABEL })
     expect(h.reports[0].detail).toContain('/repo')
     expect(h.reports[0].detail).toContain('快进会被暂缓')
+  })
+
+  it('app 自动合并（TK-557）：没有 reviewer 会话；进度看 app 的状态，集成目录不干净照样报', async () => {
+    const state: { dirty: boolean; view: AppMergeView } = { dirty: false, view: { enabled: true, queue: [], held: [], current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', command: 'yarn test', startedAt: T0 } } }
+    const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
+    const h = harness([session('worker-1', 'idle')], {
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: state.view }],
+      gitDirty: () => Promise.resolve(state.dirty),
+      tasks: () => Promise.resolve([review])
+    })
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 正在合并，不报久未合并
+    h.clock.t = T0 + 24 * 60 * MIN
+    await h.wd.tick()
+    expect(h.reports.map((r) => r.label)).toEqual(['合并长时间未完成'])
+    expect(h.reports[0].detail).toContain('检查 2/4（yarn test）')
+    state.view = { enabled: true, queue: [], held: [{ taskId: 'TK-1', reason: '核对用户决定没能完成' }] }
+    state.dirty = true
+    await h.wd.tick()
+    h.clock.t += 60 * MIN
+    await h.wd.tick()
+    const texts = h.reports.map((r) => r.detail).join('\n')
+    expect(texts).toContain('合并停下：核对用户决定没能完成')
+    expect(h.reports.find((r) => r.label === INTEGRATION_DIRTY_LABEL)).toMatchObject({ session: 'p-architect' })
+    expect(texts).not.toContain('reviewer')
   })
 
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
@@ -1306,6 +1332,20 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     return { h, nudges, at, userReports }
   }
 
+  it('打开「消息直达 Architect」后通知 architect；卡住的就是 architect 时不发给它自己（TK-555）', async () => {
+    const nudges: string[] = []
+    const h = harness([session('worker-1', 'busy'), session('architect', 'busy')], {
+      nudgeSession: (_slug, name, key) => void nudges.push(`${name} ${key.split(':')[1]}`),
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'busy'), session('architect', 'busy')], manuallyStopped: new Set<string>(), anchor: 'p-architect', stuckRole: 'architect' }]
+    })
+    for (const n of ['p-worker-1', 'p-architect']) h.lastOutput.set(n, T0)
+    for (const min of [0, 61]) {
+      h.clock.t = T0 + min * MIN
+      await h.wd.tick()
+    }
+    expect(nudges).toEqual(['p-architect p-worker-1'])
+  })
+
   it('59 分钟不通知；过 60 分钟通知 task-manager 一次；过 3 小时通知用户一次', async () => {
     const t = setup()
     await t.at(0)
@@ -1465,5 +1505,66 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     await x.h.wd.tick()
     expect(x.h.reports.map((r) => r.key)).toContain('merge-stale:p')
     expect(x.h.reports.map((r) => r.key)).not.toContain('task-review-stale:TK-9')
+  })
+})
+
+describe('挂起等 architect 的计时（TK-563）', () => {
+  const run = (status: SessionStatus, over: Partial<WatchdogDeps> = {}) => {
+    const counted: number[] = []
+    const escalate: Array<{ task: string; title: string; reason: string }> = []
+    const h = harness([session('architect', status)], {
+      tasks: () => Promise.resolve([]),
+      architectWaits: () => ({
+        advance: async (_tasks, elapsed) => {
+          counted.push(elapsed)
+          return { escalate: escalate.splice(0) }
+        }
+      }),
+      ...over
+    })
+    const tick = async (min: number): Promise<void> => {
+      h.clock.t += min * MIN
+      await h.wd.tick()
+    }
+    return { h, counted, escalate, tick }
+  }
+
+  it('architect 空闲时计时；忙碌、等待应答时不计', async () => {
+    const r = run('idle')
+    await r.tick(0)
+    await r.tick(5)
+    set(r.h, 'architect', 'busy')
+    await r.tick(5)
+    set(r.h, 'architect', 'waiting')
+    await r.tick(5)
+    set(r.h, 'architect', 'dormant')
+    await r.tick(5)
+    expect(r.counted).toEqual([0, 5 * MIN, 0, 0, 5 * MIN])
+  })
+
+  it('额度用完不计时', async () => {
+    const r = run('idle', { quotaWait: () => '限额中' })
+    await r.tick(0)
+    await r.tick(20)
+    expect(r.counted).toEqual([0, 0])
+  })
+
+  it('扣除系统休眠', async () => {
+    const r = run('idle')
+    await r.tick(0)
+    r.h.clock.t += 60 * MIN
+    r.h.wd.noteSleep(60 * MIN)
+    await r.tick(2)
+    expect(r.counted).toEqual([0, 2 * MIN])
+  })
+
+  it('超时通知用户一次', async () => {
+    const r = run('idle')
+    r.escalate.push({ task: 'TK-9', title: '示例', reason: '等决定' })
+    await r.tick(0)
+    await r.tick(1)
+    const hits = r.h.reports.filter((x) => x.detail.includes('TK-9'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toMatchObject({ level: 'warn', label: '挂起任务没人处理' })
   })
 })

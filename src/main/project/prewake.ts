@@ -1,6 +1,6 @@
 import type { WorkerDisabled } from '../../shared/types'
 
-/** 用户开始输入时预唤醒的会话角色（TK-295）。 */
+/** 用户开始输入时预唤醒的会话角色（TK-295）；被项目开关停用的由 wakeSession 拦下（TK-555）。 */
 export const PREWAKE_ROLES: readonly string[] = ['triage', 'architect', 'task-manager']
 /** 同一项目预唤醒的最短间隔 */
 export const PREWAKE_THROTTLE_MS = 2 * 60_000

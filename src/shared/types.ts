@@ -59,6 +59,10 @@ export interface ProjectSettingsPatch {
   modelProfile?: string | null
   /** Artifact 目录（TK-339 / D-64，仓库内相对路径）：null 清除 */
   artifactDir?: string | null
+  /** 消息直达 Architect（TK-555）：false / null = 关闭 */
+  directToArchitect?: boolean | null
+  /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
+  appMerge?: boolean | null
 }
 export interface ProjectConfig {
   slug: string
@@ -87,6 +91,10 @@ export interface ProjectConfig {
   modelProfile?: string
   /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以集成目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
   artifactDir?: string
+  /** 消息直达 Architect（TK-555，lead-slot.md §4）：打开后停用 triage 与 task-manager；缺省关闭。见 shared/roleSwitches.ts */
+  directToArchitect?: boolean
+  /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
+  appMerge?: boolean
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
   /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */
@@ -233,8 +241,6 @@ export type EventKind =
   | 'session_restart'
   | 'login'
   | 'intervention'
-  /** 来自手机远程的指令（TK-267）：执行结果的审计记录 */
-  | 'remote_command'
   | 'memory_updated'
   | 'discussion_created'
   | 'discussion_replied'
@@ -555,6 +561,8 @@ export interface AppSettings {
   disabledSessionPlugins?: string[]
   /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */
   preventIdleSleep?: boolean
+  /** 主进程连续 3 分钟没有响应时自动留证并重启（TK-564），默认开启 */
+  hangGuard?: boolean
   /** 被释放（暂停）的任务 notBefore 距现在超过多少小时就不计入"未完成"（默认 2）；TK-98 */
   sleepGuardNotBeforeHours?: number
   /** 新建项目 / 新增 worker 时的默认模型 */
