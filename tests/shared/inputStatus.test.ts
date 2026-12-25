@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveInputStatuses } from '../../src/shared/inputStatus'
-import { buildRouting } from '../../src/shared/routing'
+import { buildRouting, directRouteText } from '../../src/shared/routing'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
 
 /** 主入口输入处理状态的推导（D-96 M3）。 */
@@ -66,5 +66,15 @@ describe('deriveInputStatuses', () => {
     expect(run(events, ['p-task-manager']).get(1)).toEqual({ kind: 'working', target: 'p-task-manager' })
     const replied = [...events, ev('message_to_user', 'p-task-manager')]
     expect(run(replied).get(1)).toMatchObject({ kind: 'replied', target: 'p-task-manager', seq: 4 })
+  })
+})
+
+describe('直接送达时收件人正忙（TK-555）', () => {
+  it('显示 busy；它停下来后回到 routed；有回应后为 replied', () => {
+    const e = (seq: number, kind: FlagshipEvent['kind'], actor: string, text: string, inputSeq?: number): FlagshipEvent => ({ seq, ts: '2026-01-01T00:00:00.000Z', kind, actor, text, ...(inputSeq === undefined ? {} : { inputSeq }) }) as FlagshipEvent
+    const events = [e(1, 'user_input', 'user', '停'), e(2, 'routed', 'flagship-app', directRouteText('demo-architect', true), 1)]
+    expect(run(events, ['demo-architect']).get(1)).toEqual({ kind: 'busy', target: 'demo-architect' })
+    expect(run(events).get(1)).toEqual({ kind: 'routed', target: 'demo-architect' })
+    expect(run([...events, e(3, 'message_to_user', 'demo-architect', '已停', 1)], ['demo-architect']).get(1)?.kind).toBe('replied')
   })
 })

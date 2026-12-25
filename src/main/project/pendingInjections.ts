@@ -14,6 +14,8 @@ export interface PendingInjection {
   text: string
   /** 创建时间（epoch ms） */
   createdAt: number
+  /** 直接送达的用户消息（TK-555）：重启后照常唤醒收件人并立即写出 */
+  immediate?: boolean
 }
 
 /**

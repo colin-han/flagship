@@ -93,7 +93,8 @@ const projectSettingsPatch = z
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
     modelProfile: z.string().trim().max(100).nullable().optional(),
-    artifactDir: z.string().trim().max(500).nullable().optional()
+    artifactDir: z.string().trim().max(500).nullable().optional(),
+    directToArchitect: z.boolean().nullable().optional()
   })
   .strict()
 /** 一个可移植字段（主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表）：用设置文件的解析规则校验并规整。 */
