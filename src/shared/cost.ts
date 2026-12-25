@@ -16,6 +16,10 @@ export const JEV_EVAL_SESSION = 'jev:eval'
 export const ACTIVITY_ROLE = '活动总结'
 export const ACTIVITY_SESSION = 'activity:summary'
 
+/** 合并前的一次性审查（TK-556）：单独记账的角色名与「会话名」。 */
+export const REVIEW_ROLE = '审查'
+export const REVIEW_SESSION = 'review:decision'
+
 /** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
 export type Currency = 'USD' | 'CNY'
 
