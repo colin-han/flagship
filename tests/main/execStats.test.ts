@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { execLabel, execSnapshot, formatExecStats, recordExec, resetExecStats, takeLogWindow } from '../../src/main/execStats'
+import { execLabel, execSnapshot, formatExecStats, recordExec, recordExecTime, resetExecStats, takeLogWindow, withExecScope } from '../../src/main/execStats'
 
 describe('execStats', () => {
   it('execLabel：claude 取子命令，git 取子命令（跳过 -C <dir>）', () => {
@@ -25,5 +25,26 @@ describe('execStats', () => {
     expect(execSnapshot().total).toBe(0)
     expect(takeLogWindow().total).toBe(3) // 日志窗口不受界面清零影响
     expect(takeLogWindow().total).toBe(0)
+  })
+})
+
+describe('execStats：功能来源与耗时 (TK-577)', () => {
+  it('withExecScope 内的调用（含异步）带功能名；耗时累计进摘要', async () => {
+    resetExecStats()
+    await withExecScope('发布判定', async () => {
+      await Promise.resolve()
+      recordExec('git:rev-list')
+      recordExecTime('git:rev-list', 1200)
+      recordExecTime('git:rev-list', 300)
+    })
+    recordExec('ps')
+    const s = execSnapshot()
+    expect(s.bySource).toContainEqual({ source: '发布判定/git:rev-list', count: 1, ms: 1500 })
+    expect(s.bySource).toContainEqual({ source: 'ps', count: 1 })
+    expect(formatExecStats(s)).toContain('发布判定/git:rev-list×1(1.5s)')
+  })
+
+  it('execLabel 跳过 -c 配置项', () => {
+    expect(execLabel('git', ['-c', 'core.quotePath=false', 'diff'])).toBe('git:diff')
   })
 })

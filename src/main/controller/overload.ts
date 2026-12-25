@@ -1,5 +1,6 @@
 import { IPC_PUSH } from '../../shared/ipc'
 import type { ExecStatsView, SystemLoadInfo } from '../../shared/types'
+import { appendExecLog } from '../execLog'
 import { execSnapshot, formatExecStats, resetExecStats, takeLogWindow } from '../execStats'
 import { killPlan, scanProcesses, type ProcInfo } from '../procScan'
 import { EXEC_LOG_MS, PROC_SCAN_MIN_MS, USER } from './constants'
@@ -100,11 +101,14 @@ export class OverloadService {
   }
 
   /** 开始定期巡检（只告警，不自动重启、不修改任何东西）。 */
-  /** 每 5 分钟把按来源的子进程创建次数写进日志（debug 级，不弹界面），并清零重新统计（TK-81）。 */
+  /** 每 5 分钟把按来源的子进程次数与耗时写进 `logs/exec.log`（有大小上限），并清零重新统计（TK-81 / TK-577）。 */
   startExecStatsLog(): void {
     this.execLogTimer ??= setInterval(() => {
       const snap = takeLogWindow()
-      if (snap.total > 0) console.debug(`[exec] ${formatExecStats(snap)}`)
+      if (snap.total === 0) return
+      const line = formatExecStats(snap, 30)
+      console.debug(`[exec] ${line}`)
+      void appendExecLog(this.h.deps.paths.dataDir, line, new Date()).catch((e: unknown) => console.error('[exec] 写统计日志失败：', e instanceof Error ? e.message : String(e)))
     }, EXEC_LOG_MS)
   }
 }

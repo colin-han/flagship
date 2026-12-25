@@ -105,3 +105,35 @@ describe('checkReleases', () => {
     expect(a.released).toEqual([])
   })
 })
+
+describe('checkReleases：发布分支没动就不重复查 (TK-577)', () => {
+  const board = { recordMergeInfo: () => Promise.resolve(), markReleased: (ids: string[]) => Promise.resolve(ids) }
+  const setup = () => {
+    const state = { release: 'r1', included: new Set<string>() }
+    const d = deps((a) => (a[0] === 'rev-parse' ? `${state.release}\n` : a[0] === 'rev-list' ? (state.included.has(a[2]?.split('..')[1] ?? '') ? '0\n' : '1\n') : undefined))
+    const memo = new Map<string, string>()
+    const run = () => checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [task('TK-1', { mergeCommit: 'c1' }), task('TK-2', { mergeCommit: 'c2' })], board, deps: d, memo })
+    const revLists = () => d.calls.filter((c) => c.startsWith('rev-list')).length
+    return { state, d, run, revLists }
+  }
+
+  it('第二轮只解析一次发布分支；分支一动立即用新提交重新判定', async () => {
+    const { state, d, run, revLists } = setup()
+    expect(await run()).toEqual([])
+    expect(revLists()).toBe(2)
+    d.calls.length = 0
+    expect(await run()).toEqual([])
+    expect(d.calls).toEqual(['rev-parse --verify main^{commit}'])
+    state.release = 'r2'
+    state.included.add('c1')
+    d.calls.length = 0
+    expect(await run()).toEqual(['TK-1'])
+    expect(revLists()).toBe(2)
+  })
+
+  it('解析不出发布分支时本轮跳过，不用旧结果', async () => {
+    const d = deps(() => undefined)
+    expect(await checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [task('TK-1', { mergeCommit: 'c1' })], board, deps: d, memo: new Map() })).toEqual([])
+    expect(d.calls).toHaveLength(1)
+  })
+})

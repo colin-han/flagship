@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { withExecScope } from '../execStats'
 import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
@@ -20,6 +21,8 @@ export type ReleaseGitServiceHost = Pick<AppController, 'contexts' | 'deps' | 'i
 export class ReleaseGitService {
   private checkingReleased = false
   releasedTimer: ReturnType<typeof setInterval> | undefined
+  /** 发布判定里已查过、还没进发布分支的提交（TK-577） */
+  private readonly releaseMemo = new Map<string, string>()
   /** 项目 → 上次自动 fetch 的时间 */
   private readonly lastAutoFetch = new Map<string, number>()
   /** 项目:任务 → 改动摘要缓存（TK-213） */
@@ -27,7 +30,7 @@ export class ReleaseGitService {
 
   /** 定期检查已合并任务是否已发布（约 15 秒，只检查 merged 任务，开销小）。 */
   startReleasedChecks(): void {
-    this.releasedTimer ??= setInterval(() => void this.checkReleased(), 15_000)
+    this.releasedTimer ??= setInterval(() => void withExecScope('发布判定', () => this.checkReleased()), 15_000)
   }
 
   private readonly h: ReleaseGitServiceHost
@@ -49,7 +52,7 @@ export class ReleaseGitService {
         const releaseBranch = effectiveReleaseBranch(ctx.cfg)
         if (!releaseBranch) continue
         try {
-          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps() })
+          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps(), memo: this.releaseMemo })
         } catch (e) {
           console.error(`[发布判定] 项目 ${ctx.cfg.slug} 失败：`, errMsg(e))
         }
@@ -142,7 +145,7 @@ export class ReleaseGitService {
         cwdKind: s.cwd as 'worktree' | 'integration',
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
-    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
+    return withExecScope('Git 段', () => snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps()))
   }
 
   /** 任务改动摘要（TK-213）：按任务缓存到分支 / 合并提交变化；git 只读，打开详情时才取。 */
