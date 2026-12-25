@@ -160,3 +160,16 @@ describe('最近访问', () => {
     expect(resolveRecent(many, docs)).toHaveLength(10)
   })
 })
+
+describe('子任务命中时带着主任务（TK-574）', () => {
+  const docs = [doc({ kind: 'task', key: 'TK-1', title: '换实现' }), doc({ kind: 'task', key: 'TK-2', title: '缓存模块', parentKey: 'TK-1' }), doc({ kind: 'task', key: 'TK-3', title: '缓存界面', parentKey: 'TK-1' })]
+  const hits = (q: string): string[] => searchDocs(docs, q, 'task').groups.flatMap((g) => g.hits.map((h) => `${h.under ? '└' : ''}${h.doc.key}`))
+
+  it('主任务没命中也列出，子任务排在它下面', () => {
+    expect(hits('缓存模块')).toEqual(['TK-1', '└TK-2'])
+  })
+
+  it('主任务只列一次', () => {
+    expect(hits('缓存')).toEqual(['TK-1', '└TK-2', '└TK-3'])
+  })
+})

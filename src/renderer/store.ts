@@ -25,7 +25,7 @@ import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
 import { DRAWER_PINNED_KEY, EMPTY_DETAIL_NAV, detailPinTarget, isFocusInDrawer, loadDrawerPinned, pushDetailNav, stepDetailNav, type DetailNav } from './drawerLogic'
-import { loadPanelTabFor, resolvePanelTabShortcut, savePanelTabFor, type PanelTab } from './rightPanelLogic'
+import { loadPanelTabFor, resolvePanelTabShortcut, loadMainFoldsFor, saveMainFoldsFor, savePanelTabFor, type PanelTab } from './rightPanelLogic'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
@@ -199,6 +199,9 @@ interface UiState {
   /** 右栏当前页签（TK-512）：按项目记忆，没有取过的项目读 localStorage；切换时写回 */
   rightTabs: Record<string, PanelTab>
   setRightTab(slug: string, tab: PanelTab): void
+  /** 主任务分组的折叠记录，按项目（任务号 → 是否收起）；没取过的项目读 localStorage */
+  mainFolds: Record<string, Record<string, boolean>>
+  setMainFold(slug: string, taskId: string, collapsed: boolean): void
   /** 页签快捷键（⇧⌘B / G / F）：当前页签且右栏展开 → 收起右栏；否则展开右栏并切到该页签 */
   pressPanelTab(tab: PanelTab): void
   setDraft(id: string, text: string): void
@@ -340,6 +343,7 @@ export const useStore = create<UiState>((set, get) => {
     detailNav: EMPTY_DETAIL_NAV,
     panelsCollapsed: loadPanelsCollapsed({ getItem: (k) => localStorage.getItem(k) }),
     rightTabs: {},
+    mainFolds: {},
     detailPinned: loadDrawerPinned({ getItem: (k) => localStorage.getItem(k) }), // 无 localStorage（单测环境 / 存储被禁）时 loadDrawerPinned 内部捕获并按未钉住处理
     focusRequest: null,
     shortcutsOpen: false,
@@ -792,6 +796,11 @@ export const useStore = create<UiState>((set, get) => {
     setRightTab(slug, tab) {
       set((s) => ({ rightTabs: { ...s.rightTabs, [slug]: tab } }))
       savePanelTabFor({ setItem: (k, v) => localStorage.setItem(k, v) }, slug, tab)
+    },
+    setMainFold(slug, taskId, collapsed) {
+      const next = { ...(get().mainFolds[slug] ?? loadMainFoldsFor({ getItem: (k) => localStorage.getItem(k) }, slug)), [taskId]: collapsed }
+      set((s) => ({ mainFolds: { ...s.mainFolds, [slug]: next } }))
+      saveMainFoldsFor({ setItem: (k, v) => localStorage.setItem(k, v) }, slug, next)
     },
     pressPanelTab(tab) {
       const s = get()

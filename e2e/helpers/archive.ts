@@ -13,20 +13,20 @@ interface McpConfig {
   headers: Record<string, string>
 }
 
-function architectMcp(app: AppInstance, slug: string): McpConfig | undefined {
+function sessionMcp(app: AppInstance, slug: string, file: RegExp): McpConfig | undefined {
   const dir = join(app.env.dataDir, 'projects', slug, 'mcp')
   if (!existsSync(dir)) return undefined
-  const file = readdirSync(dir).find((f) => /architect\.json$/.test(f))
-  if (!file) return undefined
-  return (JSON.parse(readFileSync(join(dir, file), 'utf8')) as { mcpServers: { flagship: McpConfig } }).mcpServers.flagship
+  const found = readdirSync(dir).find((f) => file.test(f))
+  if (!found) return undefined
+  return (JSON.parse(readFileSync(join(dir, found), 'utf8')) as { mcpServers: { flagship: McpConfig } }).mcpServers.flagship
 }
 
 let rpcSeq = 0
 
-/** 以 architect 身份调一个 flagship MCP 工具，返回文本结果；工具报错时抛出。 */
-export async function architectCall(app: AppInstance, slug: string, name: string, args: Record<string, unknown>): Promise<string> {
-  await expect.poll(() => architectMcp(app, slug) !== undefined, { message: 'architect 会话的 MCP 配置应已写出', timeout: 60_000 }).toBe(true)
-  const mcp = architectMcp(app, slug) as McpConfig
+/** 以某个会话的身份调一个 flagship MCP 工具（按它的 MCP 配置文件名找），返回文本结果；工具报错时抛出。 */
+export async function sessionCall(app: AppInstance, slug: string, file: RegExp, name: string, args: Record<string, unknown>): Promise<string> {
+  await expect.poll(() => sessionMcp(app, slug, file) !== undefined, { message: '会话的 MCP 配置应已写出', timeout: 60_000 }).toBe(true)
+  const mcp = sessionMcp(app, slug, file) as McpConfig
   const res = await fetch(mcp.url, {
     method: 'POST',
     headers: { ...mcp.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
@@ -37,6 +37,9 @@ export async function architectCall(app: AppInstance, slug: string, name: string
   if (body.error || body.result?.isError) throw new Error(`${name} 失败：${text}`)
   return text
 }
+
+/** 以 architect 身份调用。 */
+export const architectCall = (app: AppInstance, slug: string, name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, slug, /architect\.json$/, name, args)
 
 /** 等到项目有进行中的归档请求（点「归档」后），返回请求号与讨论号。 */
 export async function activeArchiveRequest(app: AppInstance, slug: string): Promise<{ id: string; discussionId: string }> {

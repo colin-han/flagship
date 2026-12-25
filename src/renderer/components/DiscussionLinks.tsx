@@ -1,6 +1,6 @@
 import { Fragment, useMemo } from 'react'
 import type { Discussion, Task } from '@shared/types'
-import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLinkedTo } from '@flagship/board-core'
+import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLinkedTo, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { useStore } from '../store'
 import { Who, useHumanize } from '../useNames'
 import { Markdown } from './Markdown'
@@ -41,7 +41,7 @@ export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): Rea
         {linked.map((t: Task) => (
           <li key={t.id} data-testid={`linked-task-${t.id}`}>
             <RefLink id={t.id} /> <span className="linked-title">{t.title}</span>
-            <span className="tag tag-neutral">{TASK_STATUS_LABEL[t.status]}</span>
+            <span className="tag tag-neutral">{unmergedToMain(t, tasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]}</span>
             {t.assignee ? (
               <span className="linked-who">
                 <Who name={t.assignee} />

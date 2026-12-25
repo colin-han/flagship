@@ -65,7 +65,7 @@ function taskStatusOf(e: FlagshipEvent): string | undefined {
     case 'merge_requested':
       return 'review'
     case 'merge_result':
-      return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? 'merged' : undefined
+      return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? (e.text.includes('合入主任务') ? '已合入主任务' : 'merged') : undefined
     case 'task_updated': {
       // 认领即开工：新事件"认领任务 … 并开始执行"直接是 in_progress；历史事件只有"认领任务"，按 claimed。
       if (e.text.startsWith('认领任务')) return e.text.includes('并开始执行') ? 'in_progress' : 'claimed'
@@ -283,7 +283,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
         if (id) tasks.set(id, taskStatusOf(e) ?? tasks.get(id))
         if (e.kind === 'merge_result') {
           if (e.text.includes('被驳回')) rejected++
-          else if (e.text.startsWith('已合并')) merged++
+          else if (e.text.startsWith('已合并') && !e.text.includes('合入主任务')) merged++
         }
         break
       }

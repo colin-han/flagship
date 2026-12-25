@@ -1,4 +1,4 @@
-import { answeredForms, entryFormKey, formatMinute, isTaskClosed, mainStepOf, parseAnswer, parseDiscussionBody, parseForm, renderFormBlock, subtasksOf, type DiscussionEntry, type FormQuestion } from '@flagship/board-core'
+import { answeredForms, CONFIRM_QUESTION_ID, entryFormKey, formatMinute, isTaskClosed, mainStepOf, parseAnswer, parseDiscussionBody, parseForm, renderFormBlock, subtasksOf, type DiscussionEntry, type FormQuestion } from '@flagship/board-core'
 import type { Discussion, Rejection, Task } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
 import { parseNumstat } from '../git/taskChanges'
@@ -40,7 +40,7 @@ export interface DispatchHold {
 /** 确认讨论里最多列这么多改动的文件。 */
 const MAX_FILES = 40
 
-const DECISION = 'decision'
+const DECISION = CONFIRM_QUESTION_ID
 const CHOICES = ['land', 'rework', 'abandon'] as const
 type Choice = (typeof CHOICES)[number]
 

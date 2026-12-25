@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@flagship/board-core'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { stressGate, stressGateText } from '@shared/stress'
 import { useStore } from '../store'
 import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadmapExchanges, roadmapTargetLabel, startDisabledReason } from '../phaseLogic'
@@ -266,7 +266,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
                 <div key={t.id} className="phase-task">
                   <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
                   <span className="phase-task-title">{t.title}</span>
-                  <span className="tag tag-neutral">{TASK_STATUS_LABEL[t.status]}</span>
+                  <span className="tag tag-neutral">{unmergedToMain(t, tasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]}</span>
                 </div>
               ))}
             </>
