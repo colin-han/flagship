@@ -51,7 +51,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   // ---------- 只走 git 对象 / 仓库级管理 ----------
   'src/main/git/gitService.ts': { count: 46, category: 'git-objects', reason: 'assertRepoAndBranch / baseBranchOptions / createBranch / ensureWorktree（含 TK-65 竞态重验与并发重试；含本机看板 TK-66 清理没建完的 worktree、TK-72 清理已登记但目录缺失的残留：rev-parse --git-common-dir 定位登记目录、worktree list / ls-tree 等仓库级操作）/ resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写仓库目录的工作区文件' },
   'src/main/monitor/ensureCwd.ts': { count: 1, category: 'git-objects', reason: 'Monitor 脚本的工作目录被删后重建 worktree（TK-525）：仓库目录只作 ensureWorktree 的仓库参数；目录本身由 resolveSessionCwd 给出（集成类会话 = 集成目录）' },
-  'src/main/git/gitStatus.ts': { count: 3, category: 'git-objects', reason: 'branchVsRemote / diffOf：rev-parse、rev-list、log；另读公共 git 目录下 FETCH_HEAD 的修改时间' },
+  'src/main/git/gitStatus.ts': { count: 7, category: 'git-objects', reason: 'branchVsRemote / diffOf / 快照：rev-parse、rev-list、log（含主工作分支与发布分支的提交号解析、按提交号复用的缓存键）；另读公共 git 目录下 FETCH_HEAD 的修改时间' },
   'src/main/git/taskChanges.ts': { count: 6, category: 'git-objects', reason: '任务改动摘要：diff --numstat、rev-list、rev-parse' },
   'src/main/git/worktreeSetup.ts': { count: 3, category: 'git-objects', reason: 'ensureWorktree 的仓库参数与传给会话的环境变量字符串；钩子在各自 worktree 里执行' },
   'src/main/git/projectArchive.ts': { count: 26, category: 'git-objects', reason: '归档 / 恢复：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录；未提交改动的保存与放回只在各 worktree（含集成目录）里进行' },
