@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { seedEvents } from './helpers/timeline'
 
 /** 主入口显示方式（D-99，TK-473 / TK-511）：对话分组（默认）与时间线；有新回应时整组移到底部。 */
 
@@ -62,7 +63,7 @@ test('对话分组（默认）：回应紧跟输入，新回应使整组移到�
   // 切回默认（清空设置）：甲又有新回应时整组移到底部（在无关联的主动汇报之后）
   await setView(null)
   await expect.poll(order).toEqual(['问题甲', '回应甲', '问题乙', '回应乙', '主动汇报'])
-  appendFileSync(join(projectDir, 'events.jsonl'), `${ev(900, 'eta-dev-architect', 'message_to_user', '回应甲（新）', { inputSeq: 1 })}\n`)
+  seedEvents(projectDir, [JSON.parse(ev(900, 'eta-dev-architect', 'message_to_user', '回应甲（新）', { inputSeq: 1 }))])
   await window.reload()
   await expect(window.getByText('回应甲（新）')).toBeVisible({ timeout: 30_000 })
   await expect.poll(order).toEqual(['问题乙', '回应乙', '主动汇报', '问题甲', '回应甲', '回应甲'])
@@ -87,13 +88,13 @@ test('对话分组：追问某组里的回应，追问与它的回应并入该�
   await expect.poll(order).toEqual(['问题乙', '回应乙', '主动汇报', '问题甲', '回应甲', '回应甲'])
   await window.screenshot({ path: screenshotPath('482-before-followup') })
   // 用户在「回应乙」（seq 6）上追问：带 replyTo；随后 architect 回应追问（seq 取大值，避开 app 运行中自己追加的会话事件）
-  appendFileSync(
-    join(projectDir, 'events.jsonl'),
+  seedEvents(
+    projectDir,
     [
       ev(5001, 'user', 'user_input', '追问乙：具体是哪天？', { mentions: [a], ts: '2026-01-01T01:01:00.000Z', replyTo: { seq: 6, actor: a, excerpt: '回应乙' } }),
       ev(5002, 'flagship-app', 'routed', `→ ${a}: 由 triage 转发`, { inputSeq: 5001, ts: '2026-01-01T01:01:01.000Z' }),
       ev(5003, a, 'message_to_user', '回应追问：下周三', { inputSeq: 5001, ts: '2026-01-01T01:02:00.000Z' })
-    ].join('\n') + '\n'
+    ].map((e) => JSON.parse(e))
   )
   await window.reload()
   await expect(window.getByText('回应追问：下周三')).toBeVisible({ timeout: 30_000 })

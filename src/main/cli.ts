@@ -156,7 +156,7 @@ function appRunning(): Promise<boolean> {
   })
 }
 
-/** 导出（docs/requirements/unified-timeline.md §6）：不经过 app，直接读写数据目录，所以要求 app 已退出。 */
+/** 导出（docs/requirements/unified-timeline.md §10）：不经过 app，直接读写数据目录，所以要求 app 已退出。 */
 async function runExport(v: ParsedArgs['values']): Promise<string> {
   if (!v.project || !/^[a-z0-9][a-z0-9-]*$/.test(v.project)) throw new UsageError('缺少 --project，或项目标识不合法')
   const dir = appPaths().projectDir(v.project)

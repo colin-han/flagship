@@ -94,6 +94,8 @@ interface Row {
   data: string
 }
 
+const NO_FILES: Attachment[] = []
+
 /** 重复很多的短字符串共用一份，事件缓存占的内存比逐行新建少得多。 */
 class Interner {
   private readonly seen = new Map<string, string>()
@@ -328,13 +330,27 @@ export class TimelineDb {
       files.set(seq, [...(files.get(seq) ?? []), { ...rest }])
     }
     const it = (s: string): string => this.intern.get(s)
-    for (const row of this.db.prepare('SELECT seq, ts, kind, author, body, data FROM entries ORDER BY seq').iterate()) {
-      const r = row as unknown as Row
-      const data = JSON.parse(r.data) as EntryData
-      if (!data.event) continue
-      if (typeof data.event.ref === 'string') data.event.ref = it(data.event.ref)
-      const e = decodeEvent({ seq: r.seq, ts: r.ts, kind: it(r.kind), author: it(r.author), body: bodyOf(r, data), data, attachments: files.get(r.seq) ?? [] })
-      if (e) yield e
+    // data 大多只有一个 ref，重复很多：相同的只解析一次。带嵌套内容的不共用，免得不同事件指向同一个对象
+    const parsed = new Map<string, EntryData>()
+    const parse = (text: string): EntryData => {
+      const hit = parsed.get(text)
+      if (hit) return hit
+      const d = JSON.parse(text) as EntryData
+      if (typeof d.event?.ref === 'string') d.event.ref = it(d.event.ref)
+      if (text.length < 100 && text.lastIndexOf('{') <= 9 && !text.includes('[')) parsed.set(text, d)
+      return d
+    }
+    const page = this.sql('SELECT seq, ts, kind, author, body, data FROM entries WHERE seq > ? ORDER BY seq LIMIT 4000')
+    page.setReturnArrays(true)
+    for (let after = 0; ; ) {
+      const rows = page.all(after) as unknown as [number, string, string, string, string, string][]
+      for (const [seq, ts, kind, author, body, text] of rows) {
+        const data = parse(text)
+        const e = decodeEvent({ seq, ts, kind: it(kind), author: it(author), body: bodyOf({ body }, data), data, attachments: files.get(seq) ?? NO_FILES })
+        if (e) yield e
+      }
+      if (rows.length < 4000) return
+      after = rows[rows.length - 1]?.[0] ?? after
     }
   }
 

@@ -375,7 +375,9 @@ async function cleanup(dir: string, db: TimelineDb, step: NonNullable<MigrationO
  */
 export async function ensureTimeline(dir: string, opts: MigrationOptions = {}): Promise<MigrationReport | undefined> {
   const step = opts.step ?? (() => undefined)
-  if (timelineOf(dir)) {
+  const db = timelineOf(dir)
+  if (db) {
+    if (db.getMeta('cleaned') === '1' && existsSync(join(dir, TIMELINE_MARKER))) return undefined
     await withLock(join(dir, 'board.lock'), async () => cleanup(dir, timelineOf(dir) as TimelineDb, step), { maxHoldMs: LOCK_HOLD_MS })
     return undefined
   }

@@ -34,7 +34,7 @@ import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
-import { openTimeline } from '../store/timeline/openTimeline'
+import { openTimeline, type TimelineNote } from '../store/timeline/openTimeline'
 import { closeTimeline } from '../store/timeline/timelineStore'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
@@ -214,6 +214,8 @@ export class ProjectLifecycleService {
             reconcile: async (setupResults) => {
               // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
               if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
+              // 新项目一开始就用消息数据库（TK-559）；建不成时照常使用文件，下次打开再试
+              await this.reportTimeline(ctx, await openTimeline(ctx.dir))
               this.h.contexts.set(cfg.slug, ctx)
               if (windowId !== undefined) this.bind(windowId, ctx)
               else {
@@ -308,6 +310,14 @@ export class ProjectLifecycleService {
     })
   }
 
+  /** 消息数据库的迁移结果：写日志；需要用户知道的问题记到时间线上。 */
+  private async reportTimeline(ctx: ProjectContext, notes: readonly TimelineNote[]): Promise<void> {
+    for (const n of notes) {
+      console.log(`[消息数据库] 项目 ${ctx.cfg.slug}：${n.text}`)
+      if (n.problem) await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text: n.text })
+    }
+  }
+
   /** 载入项目上下文（还没有则新建）：取消归档、补默认会话、迁移配置、写出提示词；不绑定窗口、不激活。 */
   private async loadContext(slug: string, onStage?: (patch: Partial<LoadingState>) => void, progress?: (label: string) => void): Promise<{ ctx: ProjectContext; added: ProjectConfig['sessions'] }> {
     let ctx = this.h.contexts.get(slug)
@@ -337,7 +347,7 @@ export class ProjectLifecycleService {
     // 消息和事件迁移到数据库（TK-559）：在读看板之前；已迁移的项目立即返回
     progress?.('openTimeline（消息数据库）')
     const timelineNotes = await openTimeline(this.h.deps.paths.projectDir(slug), (note) => {
-      onStage?.({ stage: 'loading-board', note })
+      onStage?.({ note })
       progress?.(note)
     })
     onStage?.({ note: undefined })
@@ -345,10 +355,7 @@ export class ProjectLifecycleService {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
     } else for (const session of added) ctx.sessions.addSession(session)
-    for (const n of timelineNotes) {
-      console.log(`[消息数据库] 项目 ${slug}：${n.text}`)
-      if (n.problem) await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text: n.text })
-    }
+    await this.reportTimeline(ctx, timelineNotes)
     // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))

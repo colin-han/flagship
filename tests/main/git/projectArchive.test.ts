@@ -381,6 +381,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
 
   it('消息数据库随包保存（TK-559）：最新写入也在包里；打包期间有别处读它不影响；恢复后内容一致', async () => {
     await fs.rm(path.join(projectDir, 'events.jsonl'))
+    await fs.rmdir(path.join(projectDir, 'board.lock'))
     await ensureTimeline(projectDir)
     const log = new EventLog(projectDir)
     for (let i = 0; i < 50; i++) await log.append({ actor: 'user', kind: 'user_input', text: `消息 ${i}` })
@@ -403,6 +404,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
 
   it('打包期间有新消息写入：按打包失败处理，数据不动', async () => {
     await fs.rm(path.join(projectDir, 'events.jsonl'))
+    await fs.rmdir(path.join(projectDir, 'board.lock'))
     await ensureTimeline(projectDir)
     const log = new EventLog(projectDir)
     const tar = {
@@ -419,6 +421,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
 
   it('旧的归档包（没有数据库）：恢复后打开时迁移', async () => {
     await fs.writeFile(path.join(projectDir, 'events.jsonl'), '{"seq":1,"ts":"t","actor":"user","kind":"user_input","text":"旧消息"}\n')
+    await fs.rmdir(path.join(projectDir, 'board.lock'))
     await archiveProjectData(project(), ops())
     await restoreProjectData(project(), { projectDir, setup: async () => ({ ok: true }) })
     expect(await ensureTimeline(projectDir)).toMatchObject({ events: 1 })

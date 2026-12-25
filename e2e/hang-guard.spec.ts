@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createProjectViaUi, launchApp, NO_WINDOW_RESTORE_ARGS, terminateProcess, type AppInstance } from './helpers/app'
 import { disposeE2eEnv } from './helpers/env'
+import { readTimeline } from './helpers/timeline'
 
 /**
  * 卡死守护（TK-564）：真实的 app 主进程被卡住 → 守护留证 → 结束并重新打开 → 时间线说明；claude 会话不受影响；正常退出后没有残留。
@@ -66,8 +67,8 @@ for (const [name, freeze] of [
 
       const dir = readdirSync(join(env.dataDir, 'logs')).find((f) => /^hang-\d/.test(f)) as string
       expect(read(join(env.dataDir, 'logs', dir, 'sample.txt'))).toContain('Call graph')
-      await expect.poll(() => read(join(project, 'events.jsonl')), { timeout: 40_000 }).toContain('没有响应')
-      expect(read(join(project, 'events.jsonl'))).toContain(dir)
+      await expect.poll(() => readTimeline(project), { timeout: 40_000 }).toContain('没有响应')
+      expect(readTimeline(project)).toContain(dir)
       expect(sessions()).toBe(before) // 会话没有被停掉，也没有重新启动
 
       process.kill(newPid, 'SIGTERM')

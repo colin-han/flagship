@@ -98,8 +98,8 @@ export function encodeEvent(e: FlagshipEvent): Entry {
 export function decodeEvent(r: Pick<Entry, 'seq' | 'ts' | 'kind' | 'author' | 'body' | 'data' | 'attachments'>): FlagshipEvent | undefined {
   const ev = r.data.event
   if (!ev) return undefined
-  const { kind, ...rest } = ev
-  const out: Record<string, unknown> = { seq: r.seq, ts: r.ts, actor: r.author, kind: kind ?? r.kind, ...rest }
+  const out: Record<string, unknown> = { seq: r.seq, ts: r.ts, actor: r.author, kind: r.kind }
+  for (const k in ev) out[k] = ev[k]
   if (out.text === undefined || out.text === null) out.text = r.body
   if (out.attachments === null) out.attachments = r.attachments
   return out as unknown as FlagshipEvent
@@ -205,6 +205,9 @@ export function joinLog(base: string, entries: SplitLog['entries']): string {
 
 /** 讨论文件里第一条记录之前的部分（记录存进数据库后，文件只留这一段）。 */
 export const logBase = (body: string): string => {
+  // 平时文件里已经只有这一段，不必逐行切分
+  const at = body.indexOf(HEADING)
+  if (at < 0 || !body.includes('\n### ', at)) return body
   const s = splitLog(body)
   return s ? `${s.base}\n` : body
 }
