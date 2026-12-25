@@ -21,7 +21,7 @@ function SvgLightbox({ svg, onClose }: { svg: string; onClose(): void }): React.
 }
 
 /** ```mermaid 代码块：渲染成图；失败显示源码与错误；图下可切换“查看源码”，点击图放大。 */
-export function MermaidBlock({ source }: { source: string }): React.JSX.Element {
+export function MermaidBlock({ source, marks }: { source: string; marks?: Record<string, string> }): React.JSX.Element {
   const rid = useId().replace(/[^A-Za-z0-9]/g, '')
   const [result, setResult] = useState<DiagramResult | null>(null)
   const [showSource, setShowSource] = useState(false)
@@ -38,17 +38,17 @@ export function MermaidBlock({ source }: { source: string }): React.JSX.Element 
       live = false
     }
   }, [source, rid])
-  if (!result) return <div className="mermaid-block hint">图渲染中…</div>
+  if (!result) return <div className="mermaid-block hint" {...marks}>图渲染中…</div>
   if (!result.ok) {
     return (
-      <div className="mermaid-block mermaid-failed" data-testid="mermaid-failed">
+      <div className="mermaid-block mermaid-failed" data-testid="mermaid-failed" {...marks}>
         <div className="hint">mermaid 图渲染失败：{result.error}</div>
         <CodeBlock source={source}>{source}</CodeBlock>
       </div>
     )
   }
   return (
-    <div className="mermaid-block" data-testid="mermaid-block">
+    <div className="mermaid-block" data-testid="mermaid-block" {...marks}>
       <div className="mermaid-svg" title="点击放大" onClick={() => setOpen(true)} dangerouslySetInnerHTML={{ __html: result.svg }} />
       <div className="mermaid-actions">
         <button type="button" className="link-btn" onClick={() => setShowSource((v) => !v)}>
