@@ -78,6 +78,7 @@ flagship 仓库自己的检查分三层，见 §7。
 - **合并时不跑**：reviewer 只跑轻量段。任务合并（`merge_result merged=true`）后，标记了 `stressCheck` 且项目声明了压力段命令时，app 在任务上记 `stressPending`（含合并提交），即进入**待跑清单**。没声明压力段的项目不记。
 - **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在自己的 worktree 里切到主工作分支最新提交（`git switch --detach`，不占用集成目录，TK-514）用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
 - **app 自动合并打开时**：不通知 reviewer，由 app 在没有合并排队时补跑，失败重跑一次；来了合并请求就停下让路，之后重跑，同一批最多让路 3 次。失败用例从 Playwright / Vitest 的输出里识别，认不出时以命令本身作为失败项。`stress_run` 工具不再使用。
+- **中止与收尾（本机看板 TK-575）**：让路、取消、超时、关开关、app 退出时，结束检查命令的全部后代（含单独成组的，如 Playwright 启动的 Electron）；命令正常结束后和 app 重启后，靠启动时给它的环境变量标记 `FLAGSHIP_CHECK_TOKEN` 找到残留。worktree 初始化钩子只在中止 / 超时时这样清理，成功后保留它启动的后台进程。e2e 模式（`FLAGSHIP_E2E=1`）的 app 发现输出管道断开就直接退出。
 - **结果**：通过 → 清掉覆盖的待跑项。失败 → **不打回、不回滚**，同样清掉覆盖项；新出现的失败用例由 app 建一个 P0、2 级的修复任务（正文含失败用例、截图、输出末尾、覆盖的任务；本身也标记 `stressCheck`，合并后再补跑一次验证）；已在未完成修复任务里的用例算已知失败，只在那个任务上追加进展。每次开始 / 结束都写一条 `stress_check` 时间线事件（覆盖的任务、结果、耗时）。
 - **重启恢复**：正在跑的那一次存在项目数据目录 `stress-run.json`；reviewer 重启后 `stress_run(action="status")` 可查，重新 `start` 沿用编号。
 - **门槛**：待跑清单不为空，或有未收尾的修复任务时，压力段「未清零」：

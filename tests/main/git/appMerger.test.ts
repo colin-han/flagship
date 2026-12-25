@@ -299,6 +299,17 @@ describe('合并与检查', () => {
     await expectClean()
   })
 
+  it('app 停下时：检查命令拉起的单独成组子进程也结束（本机看板 TK-575）', async () => {
+    const script = `const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});require('fs').writeFileSync('${tmp}/pid',String(c.pid))`
+    checks = { commands: [`"${process.execPath}" -e "${script}"; sleep 300`] }
+    await reviewTask('src/b.ts', 'b\n')
+    const a = await boot()
+    const pid = await pidOf()
+    a.merger.stop()
+    await waitFor(() => expect(alive(pid)).toBe(false))
+    await a.merger.stopped()
+  })
+
   it('检查命令改了受版本管理的文件：不合入', async () => {
     checks = { commands: ['echo 改了 >> README.md'] }
     const t = await reviewTask('src/b.ts', 'b\n')

@@ -34,3 +34,17 @@ export function installE2eDialogStubs(dialogApi: DialogStubTarget, env: { FLAGSH
   dialogApi.showOpenDialog = (): Promise<Electron.OpenDialogReturnValue> => Promise.resolve({ canceled: true, filePaths: [] })
   return true
 }
+
+/**
+ * e2e 模式的保险（本机看板 TK-575）：测试进程被中止后输出管道的另一端关闭，下一次 `console.log` 报 EPIPE，
+ * 成了未捕获异常并弹出系统报错框。测试用的 app 这时直接退出；正式版不装任何处理。
+ */
+export function installE2ePipeGuard(streams: ReadonlyArray<{ on(event: 'error', cb: (e: NodeJS.ErrnoException) => void): unknown }>, exit: () => void, env: { FLAGSHIP_E2E?: string | undefined } = process.env): boolean {
+  if (!isE2eMode(env)) return false
+  for (const s of streams)
+    s.on('error', (e) => {
+      if (e.code !== 'EPIPE') throw e
+      exit()
+    })
+  return true
+}
