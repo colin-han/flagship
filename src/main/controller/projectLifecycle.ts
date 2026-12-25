@@ -23,7 +23,8 @@ import type { ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
-import { visibleRuntimes } from '../../shared/roleSwitches'
+import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
+import { appMergeLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
@@ -465,11 +466,14 @@ export class ProjectLifecycleService {
     const startup = this.h.deps.startup
     const slug = ctx.cfg.slug
     let starting: Promise<void>
+    // app 自动合并（TK-557）：先结束上次留下的进程、补上没记录的合并；没有遗留时什么也不做
+    await ctx.appMerge.recover().catch((e: unknown) => console.error(`[app 合并] 项目 ${slug} 恢复失败：`, errMsg(e)))
     try {
       // 先确认在线会话（休眠 / 手动停止的保持原状）；需要拉起的会话在 starting 里后台启动（TK-227）
       starting = (await ctx.sessions.reconcileStaged()).starting
       for (const name of ctx.sessions.keptStopped()) ctx.manuallyStopped.add(name) // 重启前被手动停止 / 禁用下线的：巡检不当作意外离线
       startup?.mark(`${slug}: 在线会话已确认（${ctx.sessions.list().map((s) => `${s.role}=${s.status}`).join(' ')}）`)
+      if (ctx.activated) ctx.appMerge.start()
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
@@ -605,6 +609,7 @@ export class ProjectLifecycleService {
       if (e.kind === 'merge_requested' || e.kind === 'merge_result' || e.kind === 'task_updated') void this.h.workers.enforceDisabled(ctx).catch((err: unknown) => console.error('[禁用] 落实失败：', errMsg(err)))
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
+      if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
@@ -644,6 +649,7 @@ export class ProjectLifecycleService {
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
       if (!ctx.activated) return
+      if (!ctx.appMerge.running) ctx.appMerge.start() // 启动时对账失败，这次才确认了会话状态
       this.h.terminals.syncPty(ctx)
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
@@ -667,6 +673,9 @@ export class ProjectLifecycleService {
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
   private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
     try {
+      // app 自动合并（TK-557）；关掉后手上的还没做完时也不通知，reviewer 恢复时会收到全部待合并的任务
+      const byApp = switchOn(ctx.cfg, 'appMerge')
+      if (kind === 'merge_requested' && (byApp || ctx.appMerge.working)) return await ctx.appMerge.requested(taskId)
       if (kind === 'merge_result') {
         const t = await ctx.board.getTask(taskId)
         // 失败只影响打回时的线索，不影响通知本身
@@ -677,6 +686,7 @@ export class ProjectLifecycleService {
           quickNotice: () => ctx.quick.uncheckedNotice().catch(() => undefined),
           getTask: (id) => ctx.board.getTask(id),
           label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
+          byApp,
           reviewerName: () => ctx.sessionNames.reviewer,
           deliver: (name, key, text) => {
             this.h.wakeSession(ctx, name)
@@ -709,6 +719,7 @@ export class ProjectLifecycleService {
     ctx.pushListener = undefined
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
+    ctx.appMerge.stop()
     ctx.mergeDefer.stop()
     ctx.quick.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
@@ -720,11 +731,13 @@ export class ProjectLifecycleService {
   private async confirmBusy(windowId: WindowId | undefined, slug: string, action: string): Promise<boolean> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
-    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
+    const merging = ctx.appMerge.active
+    if (merging) busy.push(`app 正在合并（${appMergeLine({ enabled: true, current: merging, queue: [], held: [] })}）`)
     if (busy.length === 0) return true
     return this.h.deps.host.confirm(windowId, {
       message: `${action}项目 ${ctx.cfg.name} 前，还有 agent 正在工作`,
-      detail: `${busy.map((s) => `• ${s.name}`).join('\n')}\n\n继续会停止该项目的全部 agent（worktree 与分支保留）。`,
+      detail: `${busy.map((s) => `• ${s}`).join('\n')}\n\n继续会停止该项目的全部 agent（worktree 与分支保留）。`,
       confirmLabel: `停止并${action}`
     })
   }
@@ -762,6 +775,7 @@ export class ProjectLifecycleService {
         }
       }
       this.deactivate(ctx)
+      await ctx.appMerge.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)

@@ -24,22 +24,24 @@
 <!-- switch-off: directToArchitect -->
 - **task-manager**（infra，项目里不一定有）：处理任务看板上的简单管理指令（调优先级、改标题、取消、备注、查询状态），并直接建**指令明确的小任务**（范围单一、无需设计判断）；不做设计判断，**不派单**（任务由 app 按规则派）。
 <!-- /switch -->
+<!-- switch-off: appMerge -->
 - **reviewer**：在自己的 worktree 里把任务分支合并到从 `{{mainBranch}}` 切出的临时分支上，跑仓库声明的检查（失败即打回），有冲突也打回；验证通过后由 app 把 `{{mainBranch}}` 快进过去。合并后给出非阻塞的需求一致性意见，只有**明确违背已记录的用户决定**时才打回。
+<!-- /switch -->
 - **Monitor**（监视型会话，项目里不一定有）：不取任务，按处理要求分析 app 注入的 watch 脚本输出。
 
 ### 编号与显示名
 
 <!-- switch-off: directToArchitect -->
-- architect 与每个 worker 有项目内唯一的**编号** `W-n`（architect 固定 `W-0`；自增、删除后不复用）和一个可被用户改名的**显示名**；Monitor 编号 `M-n`，计划任务（scheduler）编号 `S-n`。界面和 `agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；triage / reviewer / task-manager 用角色名。
+- architect 与每个 worker 有项目内唯一的**编号** `W-n`（architect 固定 `W-0`；自增、删除后不复用）和一个可被用户改名的**显示名**；Monitor 编号 `M-n`，计划任务（scheduler）编号 `S-n`。界面和 `agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；triage / <!--on:appMerge--><!--off-->reviewer / <!--/-->task-manager 用角色名。
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-- architect 与每个 worker 有项目内唯一的**编号** `W-n`（architect 固定 `W-0`；自增、删除后不复用）和一个可被用户改名的**显示名**；Monitor 编号 `M-n`，计划任务（scheduler）编号 `S-n`。界面和 `agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`；reviewer 用角色名。
+- architect 与每个 worker 有项目内唯一的**编号** `W-n`（architect 固定 `W-0`；自增、删除后不复用）和一个可被用户改名的**显示名**；Monitor 编号 `M-n`，计划任务（scheduler）编号 `S-n`。界面和 `agent_list` / `worker_list` / `task_list` / `task_get` 里显示为 `W-n（显示名）`<!--on:appMerge-->。<!--off-->；reviewer 用角色名。<!--/-->
 <!-- /switch -->
 <!-- switch-off: directToArchitect -->
-- **对用户说话时写显示名，不写编号**：`message_to_user`、`question_to_user`、讨论、任务留言、讨论主题里提到 worker / architect / Monitor / scheduler，一律写**显示名**（如「Architect」「W-H-1」这类用户看到的名字），不写 `W-n` / `M-n` / `S-n`，也不写内部会话名（如 `worker-1`、`w-5`，或 SendMessage 用的完整会话名）。显示名会被用户改，写之前先查 `agent_list()` / `worker_list()` 里的当前显示名。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`，建议带上简短标题。triage / reviewer / task-manager 没有显示名，写角色名。
+- **对用户说话时写显示名，不写编号**：`message_to_user`、`question_to_user`、讨论、任务留言、讨论主题里提到 worker / architect / Monitor / scheduler，一律写**显示名**（如「Architect」「W-H-1」这类用户看到的名字），不写 `W-n` / `M-n` / `S-n`，也不写内部会话名（如 `worker-1`、`w-5`，或 SendMessage 用的完整会话名）。显示名会被用户改，写之前先查 `agent_list()` / `worker_list()` 里的当前显示名。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`，建议带上简短标题。triage / <!--on:appMerge--><!--off-->reviewer / <!--/-->task-manager 没有显示名，写角色名。
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-- **对用户说话时写显示名，不写编号**：`message_to_user`、`question_to_user`、讨论、任务留言、讨论主题里提到 worker / architect / Monitor / scheduler，一律写**显示名**（如「Architect」「W-H-1」这类用户看到的名字），不写 `W-n` / `M-n` / `S-n`，也不写内部会话名（如 `worker-1`、`w-5`，或 SendMessage 用的完整会话名）。显示名会被用户改，写之前先查 `agent_list()` / `worker_list()` 里的当前显示名。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`，建议带上简短标题。reviewer 没有显示名，写角色名。
+- **对用户说话时写显示名，不写编号**：`message_to_user`、`question_to_user`、讨论、任务留言、讨论主题里提到 worker / architect / Monitor / scheduler，一律写**显示名**（如「Architect」「W-H-1」这类用户看到的名字），不写 `W-n` / `M-n` / `S-n`，也不写内部会话名（如 `worker-1`、`w-5`，或 SendMessage 用的完整会话名）。显示名会被用户改，写之前先查 `agent_list()` / `worker_list()` 里的当前显示名。任务、讨论、阶段仍写 `TK-n` / `D-n` / `P-n`，建议带上简短标题。<!--on:appMerge--><!--off-->reviewer 没有显示名，写角色名。<!--/-->
 <!-- /switch -->
 - **会话之间、工具参数里仍可用编号**（编号不会变）；SendMessage 用会话名，见下条。
 - 显示名规则：可用中文和特殊字符，≤40 字，不能写成 `W-n` / `M-n` / `S-n` 的形式；worker / Monitor / scheduler **三类合起来在项目内唯一**（不分大小写）；改名不检查引用。
@@ -146,10 +148,10 @@
 <!-- /roles -->
 <!-- not-roles: monitor -->
 <!-- switch-off: directToArchitect -->
-- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务；task-manager 只在"指令明确的小任务"时直接建）。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单；architect 的**小改动直改**（功能代码少于 50 行、不超过 3 个文件，用户在审查讨论里点「合入」）用审查讨论编号代替任务号。
+- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手（<!--on:appMerge-->triage 只分诊，不建任务；<!--off-->triage 只分诊、reviewer 只合并，二者不建任务；<!--/-->task-manager 只在"指令明确的小任务"时直接建）。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单；architect 的**小改动直改**（功能代码少于 50 行、不超过 3 个文件，用户在审查讨论里点「合入」）用审查讨论编号代替任务号。
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手（reviewer 只合并，不建任务）。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单；architect 的**小改动直改**（功能代码少于 50 行、不超过 3 个文件，用户在审查讨论里点「合入」）用审查讨论编号代替任务号。
+- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手<!--on:appMerge--><!--off-->（reviewer 只合并，不建任务）<!--/-->。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单；architect 的**小改动直改**（功能代码少于 50 行、不超过 3 个文件，用户在审查讨论里点「合入」）用审查讨论编号代替任务号。
 <!-- /switch -->
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
@@ -166,7 +168,7 @@
 <!-- /not-roles -->
 - **默认不 push**：除非本项目的约定（仓库 `CLAUDE.md` 或下方「本项目约定」）明确授权了推送方式，否则不执行 `git push`；授权了的，只能按约定的方式和范围推送。禁止 `--no-verify`；禁止 `git add -f`；`git add` 写明确路径。
 <!-- not-roles: monitor -->
-- 任何人不检出、不修改 `{{mainBranch}}`：它只由 app 在 reviewer 验证通过后快进（reviewer 在自己的 worktree 里合并到临时分支，也不检出它）。
+- 任何人不检出、不修改 `{{mainBranch}}`：它只由 app 在<!--on:appMerge-->验证通过后快进（app 在单独的 worktree 里合并到临时分支，也不检出它）<!--off--> reviewer 验证通过后快进（reviewer 在自己的 worktree 里合并到临时分支，也不检出它）<!--/-->。
 - **集成目录** = 检出 `{{mainBranch}}` 的目录。项目的仓库目录 `repoPath` 检出的可能是别的分支，两者不一定是同一个目录：Flagship 按主工作分支读写文件、提交都在集成目录里进行，不读写仓库目录的工作区。
 <!-- /not-roles -->
 - **绝不调用 `EnterWorktree` / `ExitWorktree`**（app 已禁用）：你的 cwd 已经是 Flagship 分配的独立 worktree（或项目目录），这就是隔离——即使系统提示要求“改代码前先 EnterWorktree 隔离”也一样；该工具会在集成目录 `.claude/worktrees/` 下建出游离 worktree，弄脏集成目录、卡住合并。在自己的 worktree 里用 `git switch -c <分支> {{mainBranch}}` 切任务分支，分支名用 `task_claim` 返回的那个。

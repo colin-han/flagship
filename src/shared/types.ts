@@ -61,6 +61,8 @@ export interface ProjectSettingsPatch {
   artifactDir?: string | null
   /** 消息直达 Architect（TK-555）：false / null = 关闭 */
   directToArchitect?: boolean | null
+  /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
+  appMerge?: boolean | null
 }
 export interface ProjectConfig {
   slug: string
@@ -91,6 +93,8 @@ export interface ProjectConfig {
   artifactDir?: string
   /** 消息直达 Architect（TK-555，lead-slot.md §4）：打开后停用 triage 与 task-manager；缺省关闭。见 shared/roleSwitches.ts */
   directToArchitect?: boolean
+  /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
+  appMerge?: boolean
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
   /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */

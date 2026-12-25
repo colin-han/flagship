@@ -35,6 +35,7 @@ import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
+import { AppMergeRow } from './AppMergeRow'
 import { CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -448,7 +449,10 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const { total, abnormal } = summarize(sessions)
-  const subtitle = useStore((s) => groupSubtitle(group, s.projects.find((p) => p.slug === s.currentSlug)?.directToArchitect === true))
+  const subtitle = useStore((s) => {
+    const p = s.projects.find((x) => x.slug === s.currentSlug)
+    return groupSubtitle(group, p?.directToArchitect === true, p?.appMerge === true)
+  })
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)
   return (
@@ -1003,6 +1007,7 @@ export function Sidebar(): React.JSX.Element {
               <KbdHint keys={shortcutKeys('focusMain')} className="kbd-hint-row" />
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
+            <AppMergeRow slug={currentSlug} />
             <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
           </>

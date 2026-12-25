@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { failedTestNames } from '../../src/main/review/stressFailures'
+import { groupSubtitle } from '../../src/renderer/sessionGroups'
+import { stallHint } from '../../src/renderer/attention'
+import { appMergeLine, type AppMergeView } from '../../src/shared/appMerge'
+import type { Task } from '../../src/shared/types'
+
+const view = (over: Partial<AppMergeView>): AppMergeView => ({ enabled: true, queue: [], held: [], ...over })
+
+describe('app 自动合并的界面文字（TK-557）', () => {
+  it('左栏一行：当前任务、步骤、后面还有几个', () => {
+    expect(appMergeLine(view({ current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', startedAt: 0 }, queue: ['TK-2', 'TK-3'] }))).toBe('TK-1 · 检查 2/4，后面还有 2 个')
+    expect(appMergeLine(view({ current: { kind: 'stress', taskIds: ['TK-1', 'TK-2'], step: '第 1/1 条', startedAt: 0 } }))).toBe('压力段（TK-1 +1） · 第 1/1 条')
+    expect(appMergeLine(view({ queue: ['TK-2'], waiting: '资源被独占' }))).toBe('1 个待合并：资源被独占')
+    expect(appMergeLine(view({ held: [{ taskId: 'TK-4', reason: 'x' }] }))).toContain('TK-4 已停下')
+    expect(appMergeLine(view({}))).toBe('空闲')
+  })
+
+  it('停用的角色不再出现在组头副标题与停滞提示里', () => {
+    expect(groupSubtitle('infra', false)).toBe('分诊 · 合并 · 看板管理')
+    expect(groupSubtitle('infra', true)).toBe('合并')
+    expect(groupSubtitle('infra', false, true)).toBe('分诊 · 看板管理')
+    expect(groupSubtitle('infra', true, true)).toBeUndefined()
+    expect(stallHint({ status: 'review' } as Task, 40 * 60_000, true)).not.toContain('reviewer')
+  })
+})
+
+describe('从输出里认出失败的用例', () => {
+  it('Playwright：只取失败的，不含 flaky；去掉行列号和颜色', () => {
+    const out = ['\u001b[31m  1) [ui] › e2e/a.spec.ts:3:1 › 打开设置 ────\u001b[39m', '  1 failed', '    [ui] › e2e/a.spec.ts:3:1 › 打开设置 ────', '  1 flaky', '    [ui] › e2e/b.spec.ts:9:1 › 偶发 ────', '  3 passed (1.2m)'].join('\n')
+    expect(failedTestNames(out)).toEqual(['e2e/a.spec.ts › 打开设置'])
+  })
+  it('Vitest：FAIL 行，同一用例只算一次；认不出返回空', () => {
+    expect(failedTestNames(' FAIL  tests/a.test.ts > 甲 > 乙\n FAIL  |unit| tests/b.test.ts > 丙\n FAIL  tests/a.test.ts > 甲 > 乙')).toEqual(['tests/a.test.ts > 甲 > 乙', 'tests/b.test.ts > 丙'])
+    expect(failedTestNames('make: *** [stress] Error 1')).toEqual([])
+  })
+})

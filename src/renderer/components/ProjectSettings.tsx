@@ -66,7 +66,7 @@ export function ProjectSettings(): React.JSX.Element | null {
       setForm(settingsFormOf(next))
       // 附加提示词 / 合并检查变化：受影响的会话需重启才会读到新提示词（合并检查写进 reviewer 与 worker 的提示词）
       const keys = changedExtraKeys(project.extraPrompts, next.extraPrompts)
-      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', 'reviewer')
+      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', ...(next.appMerge ? [] : ['reviewer']))
       const roles = new Set(keys.flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
     } catch (err) {
@@ -289,13 +289,23 @@ export function ProjectSettings(): React.JSX.Element | null {
               <Hint
                 short={
                   <>
-                    reviewer 合并前在集成目录按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。<strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。
+                    {form.appMerge ? 'app' : 'reviewer'} 合并前按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。
+                    {form.appMerge ? null : <><strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。</>}
                   </>
                 }
-                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启 reviewer 与 worker 会话生效。"
+                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
               />
               <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
               {restartHint}
+              <h3>自动合并</h3>
+              <label className="row">
+                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving} data-testid="setting-app-merge" />
+                <span>app 自动合并</span>
+              </label>
+              <Hint
+                short="停用 reviewer，由 app 自己合并、执行上面的检查和压力段。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
+                more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
+              />
               <h3>集成目录隔离区</h3>
               <Hint short="集成目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">

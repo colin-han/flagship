@@ -143,7 +143,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     PROJECT_UPDATE_TOOL,
     {
-      description: `修改本项目设置（R1；含 worktreeSetup 或 mergeChecks 时整个请求为 R2，因为它们会执行命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。`,
+      description: `修改本项目设置（R1；含 worktreeSetup、mergeChecks 或 appMerge 时整个请求为 R2，因为它们会执行命令）。${COMMON}只传要改的字段，null = 清除该设置，与当前值相同的忽略。`,
       inputSchema: {
         name: z.string().optional(),
         goal: z.string().optional(),
@@ -156,6 +156,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
         directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
+        appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开'),
         reason: reasonParam,
         project: projectParam
       }

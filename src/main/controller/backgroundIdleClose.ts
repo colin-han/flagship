@@ -16,7 +16,7 @@ export interface BackgroundActivity {
   schedulers: number
   /** 启用中的 Monitor 数（停用、归档的不算） */
   monitors: number
-  /** 正在忙（busy / starting）的会话数 */
+  /** 正在忙（busy / starting）的会话数；app 自己在合并时加一（TK-557） */
   busySessions: number
 }
 
@@ -32,7 +32,7 @@ export async function inspectBackground(ctx: ProjectContext): Promise<Background
     openTasks: tasks.filter((t) => OPEN_TASK.has(t.status)).length,
     schedulers: schedulers.filter((x) => x.enabled && !x.archived).length,
     monitors: monitors.filter((m) => m.config.enabled && !m.config.archived).length,
-    busySessions: ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').length
+    busySessions: ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').length + (ctx.appMerge.working ? 1 : 0)
   }
 }
 

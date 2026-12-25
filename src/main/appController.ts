@@ -74,8 +74,9 @@ import { ResourceOps } from './controller/resourceOps'
 import { ExternalOps } from './controller/externalOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
-import { directToArchitectHooks, RoleSwitchService } from './controller/roleSwitch'
+import { appMergeHooks, directToArchitectHooks, RoleSwitchService } from './controller/roleSwitch'
 import { activeSessionNames, switchOn, visibleRuntimes } from '../shared/roleSwitches'
+import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -217,7 +218,7 @@ export class AppController {
     this.search = new SearchService(this)
     this.releaseGit = new ReleaseGitService(this)
     this.workers = new WorkerConfigService(this)
-    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this) })
+    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this), appMerge: appMergeHooks(() => this) })
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
@@ -444,7 +445,7 @@ export class AppController {
       projects: () =>
         [...this.contexts.values()]
           .filter((ctx) => ctx.activated)
-          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(switchOn(ctx.cfg, 'appMerge') ? { appMerge: ctx.appMerge.view() } : {}), ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
@@ -1053,6 +1054,11 @@ export class AppController {
   saveRepoProjectSettings(...a: Parameters<WorkerConfigService['saveRepoProjectSettings']>): ReturnType<WorkerConfigService['saveRepoProjectSettings']> { return this.workers.saveRepoProjectSettings(...a) }
   applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
   /** 「知道了」（本机看板 TK-27）：标记问题已知晓（窗口绑定的项目），重复报告降为提示 */
+  /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
+  appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
+  async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
+  appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
+  appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }
   updateSession(...a: Parameters<WorkerConfigService['updateSession']>): ReturnType<WorkerConfigService['updateSession']> { return this.workers.updateSession(...a) }
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }

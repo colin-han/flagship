@@ -1,0 +1,8 @@
+/* app 自动合并（TK-557）：左栏「合并」行与弹窗 */
+.app-merge-row .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-merge-dialog { width: 720px; max-width: 90vw; max-height: 80vh; overflow: auto; }
+.app-merge-current { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.app-merge-command { font-size: 12px; overflow-wrap: anywhere; }
+.app-merge-list { list-style: none; margin: 0; padding: 0; }
+.app-merge-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.app-merge-log { max-height: 320px; overflow: auto; margin: 4px 0; padding: 8px; border: 1px solid var(--border, #ddd); border-radius: 5px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

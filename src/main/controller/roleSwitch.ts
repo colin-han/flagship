@@ -1,7 +1,10 @@
 import { IPC_PUSH } from '../../shared/ipc'
 import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, visibleRuntimes, type RoleSwitchKey } from '../../shared/roleSwitches'
-import type { SessionStatus } from '../../shared/types'
+import type { SessionConfig, SessionStatus } from '../../shared/types'
+import { labelOfSessionName } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
+import { taskOfReviewBranch } from '../git/reviewLanding'
+import { mergeRequestMessage } from '../project/mergeNotice'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 
@@ -27,6 +30,12 @@ export interface RoleSwitchHooks {
   drained: (ctx: ProjectContext, role: string) => Promise<boolean>
   /** 会话已停止：接手它没做完的（正常收尾时没有） */
   takeOver?: (ctx: ProjectContext, role: string) => Promise<void>
+  /** 关闭后、重新启动会话前要等的事（在后台等，不挡设置保存） */
+  beforeRestore?: (ctx: ProjectContext) => Promise<void>
+  /** 收尾最多等多久；缺省 {@link RETIRE_MAX_WAIT_MS} */
+  maxWaitMs?: number
+  /** 手上还有没做完的、但会话一直空闲：满这么久就不再等；缺省 2 × {@link RETIRE_IDLE_MS} */
+  stalledMs?: number
 }
 
 /**
@@ -73,6 +82,17 @@ export class RoleSwitchService {
       ctx.manuallyStopped.delete(ctx.sessionNames[role])
     }
     if (!ctx.activated) return
+    const { beforeRestore } = this.hooks[key]
+    if (beforeRestore) {
+      void beforeRestore(ctx)
+        .then(() => {
+          if (ctx.activated && !switchOn(ctx.cfg, key)) this.restore(ctx, back)
+        })
+        .catch((e: unknown) => console.error('[开关] 恢复前的收尾失败：', errMsg(e)))
+    } else this.restore(ctx, back)
+  }
+
+  private restore(ctx: ProjectContext, back: readonly string[]): void {
     // 启动要几十秒，不挡住设置保存；期间发来的消息照旧排队
     const alive = new Set(ctx.sessions.list().filter((r) => ALIVE.has(r.status)).map((r) => r.role)) // 还没停下就关掉了：继续用
     for (const role of back) if (!alive.has(role)) void ctx.sessions.start(role).catch((e: unknown) => console.error(`[开关] 恢复 ${role} 失败：`, errMsg(e)))
@@ -133,9 +153,10 @@ export class RoleSwitchService {
     if (st === 'idle') this.idleSince.set(id, this.idleSince.get(id) ?? now)
     else this.idleSince.delete(id)
     const idleFor = now - (this.idleSince.get(id) ?? now)
-    const overdue = now - (this.since.get(id) ?? now) >= RETIRE_MAX_WAIT_MS
+    const maxWait = hooks.maxWaitMs ?? RETIRE_MAX_WAIT_MS
+    const overdue = now - (this.since.get(id) ?? now) >= maxWait
     // 空闲够久而输入仍没转发：它不会再处理了，停下后由 takeOver 接手
-    const finished = st === 'idle' && idleFor >= (drained ? RETIRE_IDLE_MS : 2 * RETIRE_IDLE_MS)
+    const finished = st === 'idle' && idleFor >= (drained ? RETIRE_IDLE_MS : (hooks.stalledMs ?? 2 * RETIRE_IDLE_MS))
     if (!finished && !overdue) return false
     if (!switchOn(ctx.cfg, key)) return false // 等待期间又关掉了
     ctx.manuallyStopped.add(name)
@@ -143,7 +164,7 @@ export class RoleSwitchService {
     await hooks.takeOver?.(ctx, role)
     this.forget(ctx, role)
     this.done.add(id)
-    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${role} 已停止（「${ROLE_SWITCHES[key].label}」已打开${finished ? '' : '，等待收尾超过 10 分钟'}）` })
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${role} 已停止（「${ROLE_SWITCHES[key].label}」已打开${finished ? '' : `，等待收尾超过 ${maxWait / 60_000} 分钟`}）` })
     return true
   }
 }
@@ -199,5 +220,51 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
     if (!q || key === 'task-review' || key === 'memory-updated') continue
     h.wakeSession(ctx, architect)
     h.injectorFor(ctx, architect).enqueueOnce(q.key, q.text, { durable: true })
+  }
+}
+
+/** app 合并用的目录就是 reviewer 的 worktree；没有 reviewer 会话的项目用同样的位置。 */
+export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
+
+/** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
+export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
+
+export const APP_MERGE_ON_NOTICE =
+  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个（合并或压力段）按原来的方式做完并记录结果，然后停下；其余待合并的任务和压力段不用处理，由 app 接手。'
+
+/** 「app 自动合并」的专属步骤（TK-557）。 */
+export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
+  /** 还没开始的合并请求与压力段不再交给它，由 app 接手 */
+  const cancelQueued = (ctx: ProjectContext): void => {
+    const inj = ctx.injectors.get(ctx.sessionNames['reviewer'])
+    for (const key of inj?.keys() ?? []) if (/^(merge-request|merge-resume|stress|review-wake):/.test(key)) inj?.cancel(key)
+  }
+  return {
+    // 一次合并含全部检查，可能要一两个小时；它等后台命令时也会显示空闲
+    maxWaitMs: 2 * 60 * 60_000,
+    stalledMs: 20 * 60_000,
+    check: (ctx) => {
+      if (mergeSessionConfig(ctx).cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree，不能打开「app 自动合并」')
+    },
+    onEnabled: async (ctx) => {
+      cancelQueued(ctx)
+      if (reviewerAlive(ctx)) h().injectorFor(ctx, ctx.sessionNames['reviewer']).enqueueOnce(`app-merge-on:${Date.now()}`, APP_MERGE_ON_NOTICE)
+      ctx.appMerge.kick()
+    },
+    drained: async (ctx) => {
+      cancelQueued(ctx)
+      if (await ctx.stress.running()) return false
+      const branch = await ctx.mergeWorktreeBranch()
+      const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
+      if (taskId === undefined || ctx.mergeDefer.landings.includes(taskId)) return true
+      return (await ctx.board.getTask(taskId).catch(() => undefined))?.status !== 'review'
+    },
+    takeOver: async (ctx) => ctx.appMerge.kick(),
+    beforeRestore: async (ctx) => {
+      await ctx.appMerge.drain()
+      const reviewer = ctx.sessionNames['reviewer']
+      if (reviewer === undefined || ctx.cfg.appMerge) return
+      for (const t of await ctx.board.listTasks('review')) h().injectorFor(ctx, reviewer).enqueueOnce(`merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'))
+    }
   }
 }
