@@ -29,6 +29,8 @@ interface MergeChecks {
 
 上面的 `commands` / `tiers` 是**轻量段**：每次合并都跑。
 
+flagship 仓库自己的检查分三层，见 §7。
+
 - **选档规则**：用 `git diff --name-only <主工作分支>...<任务分支>` 列出改动的文件；按 `tiers` 的顺序逐个看，第一个「改动文件**全部**命中它的某条 glob」的档生效，都不命中用默认档 `commands`。glob 里 `*` 匹配不含 `/` 的任意字符，`**` 匹配任意多层目录（如 `docs/**`、`**/*.md`）。分档用来替代以前写死在 reviewer 模板里的「只改文档时只跑 X」。
 - **直改检查 `quick`（可选，D-122 / TK-552）**：`{commands?, testCommand?, testFiles?}`，只用于 Architect 的小改动直改（[quick-change.md](quick-change.md) §5），由 **app** 执行，不进 reviewer / worker 的提示词。
   - `commands`：直改检查，按顺序执行，任一失败就不能合入；不填 = 不检查。
@@ -83,3 +85,27 @@ interface MergeChecks {
   - **阶段**：阶段完成检测与 autoAdvance 不触发，`phase_update(status="done")` 被拒绝；路线图上进行中的阶段显示「压力段未清零」。
 - **界面**：左栏 reviewer 行显示「压力段：覆盖 TK-a +N（已 n 分钟）」（app 自动合并时在「合并」一行显示）；巡检超过合并超时阈值提示「压力段长时间未完成」。
 - **代码**：`src/shared/stress.ts`（门槛判定，主进程与界面共用）、`src/main/project/stressRuns.ts`（`StressService`）、`src/main/mcp/tools.ts`（`stress_run`、`stressCheck`）、`scripts/release.sh`。
+
+## 7. flagship 仓库的三层检查（D-127 / TK-572）
+
+一次合并检查曾要约 8 分钟，其中 6 分钟是要启动真实 git 和脚本的耗时测试（vitest 的 `real-process` 组）。用户在 D-127 决定：这些测试合并时只跑与改动有关的，其余放进压力段；发布前仍跑全部。
+
+| 层 | 命令 | 内容 |
+|---|---|---|
+| worker 提交前 | `yarn check:merge --related` | lint、类型检查、与改动有关的普通测试和耗时测试 |
+| 每次合并 | `yarn check:merge` | lint、类型检查、**全部**普通测试、与改动有关的耗时测试 |
+| 压力段 | `yarn test:slow`、`yarn e2e` | 全部耗时测试、端到端测试 |
+| 发布前 | `yarn test` | 全部测试；发布脚本与安装脚本固定用它 |
+
+`yarn check:merge`（`scripts/check-merge.mjs`，规则在 `scripts/check-merge-lib.mjs`）：
+
+1. lint 与两项类型检查同时跑，都结束后才往下；然后是普通测试、耗时测试。任何一项失败就停下、以退出码 1 结束，输出末尾是失败那一项的输出和名字。
+2. **改动列表** = 工作区与「HEAD 和主工作分支的共同祖先」相比的差异，加上未跟踪的文件。因此在任务分支上、试合并还没提交时、合并提交之后都能用。主工作分支默认 `develop`（没有本地分支时用 `origin/develop`），用 `FLAGSHIP_CHECK_BASE` 改。
+3. **选耗时测试**，任何一条命中就跑：
+   - 测试文件自己改了；
+   - 测试直接或间接 import 了改动的文件（vitest 的依赖图；仅类型的 import 不算，由类型检查覆盖）；
+   - 对应表 `PATH_TESTS`：测试按路径执行、没有导入关系的文件（bash 脚本、命令行入口）。`scripts/` 和 `resources/bin/` 下的文件都要登记，漏登记、或测试提到了脚本却没对应上，`tests/scripts/checkMergeRules.test.ts` 会失败。
+4. **拿不准就全跑**：取不到改动列表、列表为空、判断不了导入关系；改了 `package.json`、锁文件、yarn / vitest / tsconfig 配置、`tests/helpers/`、`check-merge` 自己；改了不认识的路径。
+5. 输出写明跑了哪些、跳过了哪些，以及全跑的原因。
+
+代价：相关性判断漏掉的问题会晚一些才发现，最迟在发布前被拦下。项目设置里的命令由 Architect 修改，用户确认后生效。

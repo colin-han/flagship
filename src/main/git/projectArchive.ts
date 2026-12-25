@@ -4,6 +4,7 @@ import path from 'node:path'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
+import { closeTimeline, sealTimeline, TIMELINE_FILE, TIMELINE_MARKER } from '../store/timeline/timelineStore'
 import {
   archiveFileName,
   detachedRefName,
@@ -74,7 +75,7 @@ const exists = (p: string): Promise<boolean> =>
 
 /** 打包 / 列出 / 解包（系统 tar；macOS 为 bsdtar）。可注入以测试失败路径。 */
 export interface TarOps {
-  /** 把 srcDir 的内容（不含 *.lock）打包为 gzip 压缩的 outFile */
+  /** 把 srcDir 的内容（不含 *.lock 与数据库附属文件）打包为 gzip 压缩的 outFile */
   create(srcDir: string, outFile: string): Promise<void>
   /** 列出压缩包里的条目（路径，目录以 / 结尾） */
   list(file: string): Promise<string[]>
@@ -84,7 +85,7 @@ export interface TarOps {
 export const systemTar: TarOps = {
   async create(srcDir, outFile) {
     recordExec('tar:create')
-    await execBounded('tar', ['-czf', outFile, '--exclude', '*.lock', '-C', srcDir, '.'], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
+    await execBounded('tar', ['-czf', outFile, '--exclude', '*.lock', ...SQLITE_SIDE_FILES.flatMap((f) => ['--exclude', f]), '-C', srcDir, '.'], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
   },
   async list(file) {
     recordExec('tar:list')
@@ -210,11 +211,19 @@ async function scanWorktrees(cfg: ProjectConfig): Promise<ScannedWorktree[]> {
   return out
 }
 
-/** 递归统计要打包的文件数（不含 *.lock 与清单本身；符号链接算一个条目）。 */
+/** 时间线数据库的附属文件：归档前内容已并入主文件 */
+const SQLITE_SIDE_FILES: readonly string[] = [`${TIMELINE_FILE}-wal`, `${TIMELINE_FILE}-shm`]
+
+const timelineWritten = async (dir: string): Promise<boolean> => {
+  const st = await fs.stat(path.join(dir, `${TIMELINE_FILE}-wal`)).catch(() => undefined)
+  return st !== undefined && st.size > 0
+}
+
+/** 递归统计要打包的文件数（不含 *.lock、数据库附属文件与清单本身；符号链接算一个条目）。 */
 async function countFiles(dir: string, top = true): Promise<number> {
   let n = 0
   for (const d of await fs.readdir(dir, { withFileTypes: true })) {
-    if (d.name.endsWith('.lock')) continue
+    if (d.name.endsWith('.lock') || SQLITE_SIDE_FILES.includes(d.name)) continue
     if (top && d.name === MANIFEST_FILE) continue
     if (d.isDirectory()) n += await countFiles(path.join(dir, d.name), false)
     else n += 1
@@ -396,7 +405,10 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion, { extras, cleanup: (plan?.cleanup ?? []).map((c) => ({ path: c.path, reason: c.reason })) })
     await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     progress('packing', finalPath)
+    // 消息数据库并成一个完整的文件再打包；打包期间别处读它会重新产生附属文件，那里没有新内容，不打包（TK-559）
+    sealTimeline(ops.projectDir)
     await tar.create(ops.projectDir, partial)
+    if (await timelineWritten(ops.projectDir)) throw new Error('打包期间有新消息写入，请重试')
     progress('verifying')
     const listed = tarFiles(await tar.list(partial))
     if (!listed.hasManifest || listed.files !== files) throw new Error(`压缩包校验失败：应有 ${files} 个文件和清单，实际 ${listed.files} 个文件${listed.hasManifest ? '' : '、缺少清单'}`)
@@ -433,6 +445,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   }
 
   progress('cleaning')
+  closeTimeline(ops.projectDir)
+  await fs.rm(path.join(ops.projectDir, TIMELINE_MARKER), { force: true })
   for (const d of await fs.readdir(ops.projectDir)) {
     if (d === PROJECT_FILE || d.endsWith('.lock')) continue
     await fs.rm(path.join(ops.projectDir, d), { recursive: true, force: true }).catch((e: unknown) => failed.push({ path: path.join(ops.projectDir, d), reason: errText(e) }))

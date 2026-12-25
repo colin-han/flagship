@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import { ACCESS_FILE, EXIT, EXTERNAL_PATH, parseDuration, type CliAccess, type ExitCode, type SendRequest, type SendResult, type SessionsResult } from '../shared/externalMessages'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 
@@ -17,6 +18,7 @@ const USAGE = `用法：
   flagship send --pid <进程号> --from <来源名称> --message <文字>
   flagship send --project <项目> --to <成员> --from <来源名称> --message <文字>
   flagship sessions [--json]
+  flagship export --project <项目> [--out <目录>]
 
 send 的参数：
   --pid <进程号>        会话的进程号，或它启动的任何子进程的进程号
@@ -28,15 +30,23 @@ send 的参数：
   --retry-after <时长>  到时间后再提醒会话一次
   --json                用 JSON 输出结果
 
+export：把项目的消息数据库写回原来的文件格式（events.jsonl、讨论记录、任务留言）。先退出 Flagship 再运行。
+  --project <项目>      项目标识（数据目录 projects/ 下的目录名）
+  --out <目录>          只在这个空目录里写一份，项目不变；不给则改回旧格式，之后可以用旧版 Flagship 打开
+
 退出码：0 已写入（或已排队，见 JSON 的 status） 2 参数错误 3 找不到会话 4 Flagship 没在运行
-        5 来源未获允许 6 发得太频繁 7 会话休眠或离线，没有送达`
+        5 来源未获允许 6 发得太频繁 7 会话休眠或离线，没有送达 8 导出失败`
 
 class UsageError extends Error {}
 
-const SEND_FLAGS = new Set(['pid', 'project', 'to', 'from', 'message', 'key', 'expires', 'retry-after'])
+const FLAGS = {
+  send: new Set(['pid', 'project', 'to', 'from', 'message', 'key', 'expires', 'retry-after']),
+  export: new Set(['project', 'out']),
+  sessions: new Set<string>()
+}
 
 export interface ParsedArgs {
-  command: 'send' | 'sessions' | 'help'
+  command: 'send' | 'sessions' | 'export' | 'help'
   json: boolean
   values: Partial<Record<string, string>>
 }
@@ -44,7 +54,7 @@ export interface ParsedArgs {
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv
   if (command === '--help' || command === '-h' || command === 'help') return { command: 'help', json: false, values: {} }
-  if (command !== 'send' && command !== 'sessions') throw new UsageError(command === undefined ? '缺少命令' : `未知命令：${command}`)
+  if (command !== 'send' && command !== 'sessions' && command !== 'export') throw new UsageError(command === undefined ? '缺少命令' : `未知命令：${command}`)
   const out: ParsedArgs = { command, json: false, values: {} }
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] as string
@@ -54,7 +64,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       continue
     }
     const m = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(arg)
-    if (!m || command !== 'send' || !SEND_FLAGS.has(m[1] as string)) throw new UsageError(`未知参数：${arg}`)
+    if (!m || !FLAGS[command].has(m[1] as string)) throw new UsageError(`未知参数：${arg}`)
     const name = m[1] as string
     const value = m[2] ?? rest[++i]
     if (value === undefined) throw new UsageError(`--${name} 缺少值`)
@@ -90,9 +100,12 @@ export function buildSendRequest(v: ParsedArgs['values'], callerPid: number, std
   }
 }
 
+const appPaths = (): ReturnType<typeof resolveAppPaths> =>
+  resolveAppPaths({ appDataDir: resolveAppDataRoot(process.env, join(homedir(), 'Library', 'Application Support')), isPackaged: process.env.FLAGSHIP_CLI_CHANNEL !== 'dev' })
+
 /** 正在运行的 app 的端口与凭证；没有凭证文件返回 undefined。 */
 function readAccess(): CliAccess | undefined {
-  const { dataDir } = resolveAppPaths({ appDataDir: resolveAppDataRoot(process.env, join(homedir(), 'Library', 'Application Support')), isPackaged: process.env.FLAGSHIP_CLI_CHANNEL !== 'dev' })
+  const { dataDir } = appPaths()
   try {
     return JSON.parse(readFileSync(join(dataDir, ACCESS_FILE), 'utf8')) as CliAccess
   } catch {
@@ -131,6 +144,33 @@ function post<T>(path: string, body: unknown): Promise<T> {
   })
 }
 
+/** 本机端口有人应答就认为 app 在运行（凭证文件在 app 退出后可能还留着）。 */
+function appRunning(): Promise<boolean> {
+  const access = readAccess()
+  if (!access) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const s = connect({ host: '127.0.0.1', port: access.port })
+    s.setTimeout(2000, () => (s.destroy(), resolve(true)))
+    s.once('connect', () => (s.destroy(), resolve(true)))
+    s.once('error', () => resolve(false))
+  })
+}
+
+/** 导出（docs/requirements/unified-timeline.md §10）：不经过 app，直接读写数据目录，所以要求 app 已退出。 */
+async function runExport(v: ParsedArgs['values']): Promise<string> {
+  if (!v.project || !/^[a-z0-9][a-z0-9-]*$/.test(v.project)) throw new UsageError('缺少 --project，或项目标识不合法')
+  const dir = appPaths().projectDir(v.project)
+  if (!existsSync(join(dir, 'project.json'))) throw new UsageError(`没有项目 ${v.project}`)
+  const out = v.out === undefined ? undefined : resolvePath(v.out)
+  if (out !== undefined && existsSync(out) && readdirSync(out).length > 0) throw new UsageError(`${out} 不是空目录`)
+  if (await appRunning()) throw new Error('Flagship 正在运行，先退出再导出')
+  // Node 对 node:sqlite 的实验功能提示，对用户没有意义
+  process.removeAllListeners('warning')
+  const { exportTimeline } = await import('./store/timeline/timelineMigration')
+  const r = await exportTimeline(dir, out)
+  return `已导出：事件 ${r.events} 条、讨论记录 ${r.entries} 条、任务留言 ${r.comments} 条，写到 ${out ?? dir}${out === undefined ? '。项目已改回旧格式；数据库移到了 timeline-backup 目录' : ''}`
+}
+
 function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -150,13 +190,24 @@ async function main(argv: readonly string[]): Promise<void> {
   const fail = (code: ExitCode, status: string, message: string): void =>
     json ? finish(code, JSON.stringify({ code, status, message })) : finish(code, `flagship：${message}`, true)
   let waitingStdin = false
-  setTimeout(
+  const timer = setTimeout(
     () => (waitingStdin ? fail(EXIT.badArgs, 'invalid', '读取标准输入超时') : fail(EXIT.notRunning, 'not_running', 'Flagship 没有及时答复')),
     Math.max(0, TOTAL_MS - process.uptime() * 1000)
   )
   try {
     const args = parseArgs(argv)
     if (args.command === 'help') return finish(EXIT.ok, USAGE)
+    if (args.command === 'export') {
+      // 导出按数据多少需要几秒到几十秒，不受发消息的时限约束
+      clearTimeout(timer)
+      return await runExport(args.values).then(
+        (text) => finish(EXIT.ok, json ? JSON.stringify({ code: EXIT.ok, status: 'exported', message: text }) : text),
+        (e: unknown) => {
+          if (e instanceof UsageError) throw e
+          fail(EXIT.failed, 'export_failed', `没有导出：${e instanceof Error ? e.message : String(e)}`)
+        }
+      )
+    }
     if (args.command === 'sessions') {
       const r = await post<SessionsResult>(EXTERNAL_PATH.sessions, { callerPid: process.pid })
       if (r.code !== EXIT.ok) return fail(r.code, 'self_refused', r.message ?? '')

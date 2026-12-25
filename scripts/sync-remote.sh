@@ -117,13 +117,13 @@ fetch_once() {
   git fetch --prune "$REMOTE" >"$tmp_err" 2>&1
 }
 
-# fetch 失败：分类报错（认证 / 网络 / 其他），网络类等 5 秒自动重试一次（认证类不重试），
+# fetch 失败：分类报错（认证 / 网络 / 其他），网络类等 5 秒自动重试一次（认证类不重试；测试用 FLAGSHIP_SYNC_RETRY_SEC 缩短），
 # 第二次仍失败才报 SYNC_ISSUE；报错内容经脱敏后附在说明里（TK-44）
 if ! fetch_once; then
   kind="$(classify_fetch_err "$tmp_err")"
   if [ "$kind" = network ]; then
     retried=1
-    sleep 5
+    sleep "${FLAGSHIP_SYNC_RETRY_SEC:-5}"
     if ! fetch_once; then
       fetch_issue "$(classify_fetch_err "$tmp_err")" "$(first_err "$tmp_err")"
     fi

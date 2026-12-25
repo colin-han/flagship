@@ -31,7 +31,7 @@ function harness(projectDir: string, chat: SetupChatLog | undefined = log) {
     windowState: { serial: <T>(fn: () => Promise<T>) => fn(), saveState: () => undefined },
     setupAssistants: { seedFor: () => ({ seed: { discussions: [], tasks: [] }, sessionName: 'flagship-dev-setup-1', repoPath: '/repo/demo' }), exportChatLog: () => chat, created },
     contexts: new Map(),
-    contexts_: { buildContext: () => ({}) },
+    contexts_: { buildContext: () => ({ cfg }) },
     deps: { paths: { projectDir: () => projectDir } },
     settingsOps: { recordCustomModel: () => Promise.resolve() },
     store: {},

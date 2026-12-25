@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
@@ -16,6 +16,7 @@ import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
 import type { Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
+import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -28,7 +29,7 @@ const APP = 'flagship'
 let tmp: string
 let repo: string
 let wt: string
-let work: string
+let template: string
 let data: string
 let board: BoardStore
 let events: EventLog
@@ -48,14 +49,13 @@ const put = async (dir: string, rel: string, content: string): Promise<void> => 
   await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true })
   await fs.writeFile(path.join(dir, rel), content)
 }
-const commitTo = async (branch: string, rel: string, content: string): Promise<string> => {
-  git(work, 'switch', '-q', branch)
-  await put(work, rel, content)
-  git(work, 'add', '.')
-  git(work, 'commit', '-qm', `改 ${rel}`)
-  const sha = git(work, 'rev-parse', 'HEAD')
-  git(work, 'switch', '-q', '--detach', 'HEAD')
-  return sha
+/** 在任务分支上提交一个文件（分支不存在就从集成分支建）；一次 fast-import，不检出、不触发钩子。 */
+const commitTo = (branch: string, rel: string, content: string): void => {
+  const ref = `refs/heads/${branch}`
+  const from = existsSync(path.join(repo, '.git', ref)) ? ref : `refs/heads/${MAIN}`
+  const data = (text: string): string => `data ${Buffer.byteLength(text)}\n${text}\n`
+  const input = `commit ${ref}\ncommitter test <test@example.invalid> ${Math.floor(Date.now() / 1000)} +0000\n${data(`改 ${rel}`)}from ${from}^0\nM 100644 inline ${rel}\n${data(content)}\n`
+  execFileSync('git', ['fast-import', '--quiet'], { cwd: repo, input })
 }
 /** 集成分支往前走一个提交（检出在 repo 里）。 */
 const advance = async (rel: string, content: string): Promise<void> => {
@@ -67,8 +67,7 @@ const advance = async (rel: string, content: string): Promise<void> => {
 const reviewTask = async (rel: string, content: string, over: { discussions?: string[]; stressCheck?: true } = {}): Promise<Task> => {
   const t = await board.createTask({ title: `改 ${rel}`, body: '## 背景\n\n说明', priority: 'P1', createdBy: 'user', level: 3, ...over })
   const branch = `task/${t.id}`
-  git(repo, 'branch', branch, MAIN)
-  await commitTo(branch, rel, content)
+  commitTo(branch, rel, content)
   await board.dispatchTask(t.id, 'demo-worker-1')
   await board.claimTask(t.id, 'demo-worker-1', branch)
   await request(t.id)
@@ -189,25 +188,31 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
   return app
 }
 
+/** 仓库与合并用的 worktree 只建一次，每个用例拷贝一份。 */
+beforeAll(async () => {
+  template = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'app-merge-tpl-')))
+  const r = path.join(template, 'repo')
+  await fs.mkdir(r)
+  git(r, 'init', '-q', '-b', MAIN)
+  git(r, 'config', 'user.email', 'test@example.invalid')
+  git(r, 'config', 'user.name', 'test')
+  await put(r, 'README.md', '# demo\n')
+  await put(r, 'src/a.ts', 'export const a = 1\n')
+  git(r, 'add', '.')
+  git(r, 'commit', '-qm', 'init')
+  git(r, 'worktree', 'add', '-q', '--detach', path.join(template, 'wts', 'reviewer'), MAIN)
+  await fs.mkdir(path.join(template, 'hooks'))
+  await fs.mkdir(path.join(template, 'data'))
+})
+afterAll(() => fs.rm(template, { recursive: true, force: true, maxRetries: 5 }))
+
 beforeEach(async () => {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'app-merge-')))
   repo = path.join(tmp, 'repo')
   wt = path.join(tmp, 'wts', 'reviewer')
-  work = path.join(tmp, 'wts', 'work')
   data = path.join(tmp, 'data')
-  await fs.mkdir(repo)
-  await fs.mkdir(data)
-  git(repo, 'init', '-q', '-b', MAIN)
-  git(repo, 'config', 'user.email', 'test@example.invalid')
-  git(repo, 'config', 'user.name', 'test')
-  await fs.mkdir(path.join(tmp, 'hooks'))
-  git(repo, 'config', 'core.hooksPath', path.join(tmp, 'hooks'))
-  await put(repo, 'README.md', '# demo\n')
-  await put(repo, 'src/a.ts', 'export const a = 1\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-qm', 'init')
-  git(repo, 'worktree', 'add', '-q', '--detach', wt, MAIN)
-  git(repo, 'worktree', 'add', '-q', '--detach', work, MAIN)
+  await copyRepoTemplate(template, tmp, 'repo', ['wts/reviewer'])
+  await fs.appendFile(path.join(repo, '.git/config'), `[core]\n\thooksPath = ${path.join(tmp, 'hooks')}\n`)
   events = new EventLog(data)
   board = new BoardStore(data, events)
   checks = { commands: [LOG('full')], tiers: [{ name: 'docs', when: ['**/*.md'], commands: [LOG('docs')] }] }
@@ -305,9 +310,7 @@ describe('合并与检查', () => {
 
   it('提交钩子拦下：打回并附钩子输出，不绕过', async () => {
     await fs.writeFile(path.join(tmp, 'hooks', 'pre-commit'), '#!/bin/sh\necho 命中敏感词\nexit 1\n', { mode: 0o755 })
-    git(repo, 'config', 'core.hooksPath', '/dev/null')
     const t = await reviewTask('src/b.ts', 'b\n')
-    git(repo, 'config', 'core.hooksPath', path.join(tmp, 'hooks'))
     const before = main()
     await boot()
     await reaches(t.id, 'rejected')
@@ -349,7 +352,7 @@ describe('作废', () => {
     const t = await reviewTask('src/b.ts', 'b\n')
     await boot()
     const pid = await pidOf()
-    await commitTo(t.branch as string, 'src/c.ts', 'c\n')
+    commitTo(t.branch as string, 'src/c.ts', 'c\n')
     clock.advance(APP_MERGE_TICK_MS)
     await waitFor(() => expect(alive(pid)).toBe(false))
     await release()
@@ -430,7 +433,7 @@ describe('锁与集成目录', () => {
     const t = await reviewTask('src/b.ts', 'b\n')
     const app = await boot()
     await waits(app, t.id)
-    await commitTo(t.branch as string, 'src/c.ts', 'c\n')
+    commitTo(t.branch as string, 'src/c.ts', 'c\n')
     await fs.rm(lock)
     await app.tracker.tick()
     await reaches(t.id, 'merged')

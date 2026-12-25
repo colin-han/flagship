@@ -39,6 +39,18 @@ describe('任务留言', () => {
     expect(unhandledUserComments((await board.getTask('TK-1')).comments ?? [])).toHaveLength(0)
   })
 
+  it('只回了一句（ack）的用户留言仍算未处理；ack 随留言和事件保存（TK-567）', async () => {
+    await board.addComment('TK-1', USER_AUTHOR, 'q')
+    await board.addComment('TK-1', 'w1', '我先查一下', { replyTo: 1, ack: true })
+    const t = await board.getTask('TK-1')
+    expect(t.comments?.[1]).toMatchObject({ ack: true, replyTo: 1 })
+    expect(unhandledUserComments(t.comments)).toHaveLength(1)
+    const log = new EventLog(dir)
+    expect((await log.list()).findLast((e) => e.kind === 'task_commented')).toMatchObject({ ack: true })
+    await board.addComment('TK-1', 'w1', '查到了', { replyTo: 1 })
+    expect(unhandledUserComments((await board.getTask('TK-1')).comments)).toHaveLength(0)
+  })
+
   it('认领前的待送达留言在认领时改为随认领送达', async () => {
     await board.addComment('TK-1', USER_AUTHOR, 'q', { delivery: DELIVERY_PENDING })
     await board.dispatchTask('TK-1', 'w1')
