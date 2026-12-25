@@ -401,9 +401,32 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | 讨论 | 结论 | 落地 |
 |---|---|---|
 | D-110 M1 试用与是否开始 M2 | 用户自己按 `packages/dsh-plugin` 的 README 装上试用；M2 等用户试用满意并提出后再写方案，architect 不主动推进 | — |
-| D-111 把另一个项目的工作流引擎集成进 Flagship（业务 step 以外挂插件包提供） | 待用户回答（needs-user） | — |
+| D-111 把另一个项目的工作流引擎集成进 Flagship（业务 step 以外挂插件包提供） | 用户 12-23 决定先不做，讨论已关闭；设计稿 v4 与待定问题留在讨论里 | — |
 | D-112 `@flagship/dsh-plugin` 安装（绑定 README） | 安装报 `declares no dsh.bundle`：补 bundle 声明，版本放宽到 `0.2.3-alpha.4 \|\| 0.3.0-rc.1`；用户 12-21 在 DSH Desktop 上实测可安装、「讨论」tab 可用；写操作、SSE 推送、提问接管在 Desktop 上未逐项验证 | TK-526 / 529 |
 | D-113 用户输入二次转交的用例盘点与 triage 提示词优化 | 6 条建议全部采纳：task-manager 改白名单 + 排除项、`[to:]` 只转一次不抄送、关于 Flagship 自身 / triage 规则的指令转 architect、重发照常转发、转发后不给自己记 route_note、Jev 路由同步；提示词生效后删除各项目 triage memory 里的重复条目；发错项目窗口的情况不改动 | TK-528 |
+
+### D-114 ~ D-129（2026-12-21 ~ 12-25）
+
+| 讨论 | 结论 | 落地 |
+|---|---|---|
+| D-114 能否用 ZCode 代替 Claude Code | 不换执行环境，不建抽象层；需要 GLM 时继续走 Model Provider，见 [zcode-runtime.md](zcode-runtime.md) | — |
+| D-115 用真实项目介绍 Flagship 的交互式演示 | 做成单文件网页，采用第 2 版（8 幕 40 步）；真实剧本只放本机，仓库里只有播放器和中性示例 | TK-534 / 535 / 542 |
+| D-116 “可能卡住”告警没有人被通知 | 忙碌无输出超过 60 分钟通知 task-manager，超过 3 小时通知用户；不自动结束进程 | TK-537 / 538 |
+| D-117 外部程序给会话发消息 | 提供 `flagship send` / `sessions`，只限本机；新来源首次要用户允许；消息只作参考，见 [external-messages.md](external-messages.md) | TK-539 |
+| D-118 左栏显示成员正在做什么 | 用 Haiku 总结，所有成员显示，默认打开；忙碌且有新活动时最多每分钟一次，主窗口关闭时不总结 | TK-540 / 543 |
+| D-119 互斥资源 | 新增用户自建的互斥资源，到用时申请，拿不到就挂起任务，见 [mutex-resources.md](mutex-resources.md) | TK-544 / 545 |
+| D-120 task-manager 的 memory 膨胀 | 走查事件带上次走查时间，不再写进 memory；同时定下「Flagship 是项目无关的工具」 | TK-546 / 547 |
+| D-121 一份 v1.0.3 fork 的借鉴 | 只借鉴「小改动直改」和「主脑 + 工位」的思路，不搬代码 | D-122 / D-124 |
+| D-122 小改动直改 | 由用户在审查讨论里点「合入」，见 [quick-change.md](quick-change.md) | TK-551 / 552 |
+| D-123 多引擎 | 暂不做，讨论已关闭 | — |
+| D-124 主脑 + 工位 | 先做第 1、2 步（消息直达 Architect、app 自动合并），各有开关、默认关闭；试用一周后再定第 3、4 步，见 [lead-slot.md](lead-slot.md)。讨论未定论 | TK-555 ~ 558、566、567 |
+| D-125 统一主时间线 | 消息和事件存进每个项目一个的 SQLite，主时间线与详情面板共用一个组件，见 [unified-timeline.md](unified-timeline.md) | TK-559 / 560 / 561 |
+| D-126 直改合入后先删分支再标记「已合入」（审查） | 已合入 | TK-565 |
+| D-127 合并太慢 | 主因是测试写文件、起进程太多：改用内存与假 git；合并时只跑有关的耗时测试，其余放进压力段；发布前仍跑全部 | TK-572 / 576 / 577 |
+| D-128 长线任务 | 采用「主任务 + 子任务」，不引入「长线分支」；尝试性的主任务合回主线前由用户确认，见 [subtasks.md](subtasks.md) | TK-573 / 574 |
+| D-129 每日体检重复触发 | 不改监视脚本，重复的直接跳过 | — |
+
+其他：手机远程（P-6）的全部代码已按用户要求移除（TK-562）。
 
 ### D-1 追问（2026-12-11，用户答复）
 
@@ -415,14 +438,17 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-373（项目设置修改主分支目录） | 取消，以后需要时再提 |
 | 接下来的方向 | 等 D-103 方案定了，再排「组件化 / 接入 DSH」阶段；期间按需求走随时通道 |
 
-### 当前待定（2026-12-21）
+### 当前待定（2026-12-25）
 
-- **M2 是否开始**（看板与 Team 任务镜像）：用户已在 DSH Desktop 装上 M1；等用户试用满意并提出后再排（D-110）。
-- **D-111**（另一个项目的工作流引擎集成进 Flagship）：14 题等待用户回答。
-- **TK-528 发布后**：architect 删除各项目 triage memory 里已被提示词覆盖的重复条目（D-113）。
-- **TK-531**（P0）：主工作分支未检出的项目无法定论入库，待修复。
+- **D-124 试用**：flagship 项目已打开「app 自动合并」，「消息直达 Architect」还没打开。试用一周后由 Architect 给出前后对比，用户再定是否推广、是否做第 3、4 步。
+- **TK-561**（统一主时间线 3/3）：因本机计算资源被独占而挂起，资源回到共享后自动恢复。
+- **TK-573 / TK-574**（主任务与子任务）：依次等 TK-561、TK-573。
+- **压力段暂停中**：TK-561 合并后由 Architect 恢复项目设置里的压力段命令与自测说明（需用户允许），再同步 `CLAUDE.md` 与 [merge-checks.md](merge-checks.md)。
+- **TK-577 的实际效果**：等发布更新后用日志核对。
+- **M2 是否开始**（看板与 Team 任务镜像）：等用户试用 M1 满意并提出后再排（D-110）。
+- **D-113 收尾**：TK-528 已发布，各项目 triage memory 里已被提示词覆盖的重复条目是否删完，尚未核实。
 - **P-8 遗留**：真实环境补走链路的结果待回填 [onboarding.md](onboarding.md) §6。
-- **P-10 遗留**：尚未在真实的夜间可独占期跑过（用户决定不专门演练）。
+- **P-10 遗留**：12-25 20:00 起已有真实的夜间独占在运行，本项目的任务按规则让出；结束后核对恢复是否正常。
 - 当前没有进行中或计划中的阶段，需求走随时通道。
 
 ## 5. 任务索引
@@ -869,7 +895,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-410 同步各 remote 到 develop（scheduler 生成，12-07） | P1 | done |
 | TK-411 docs: roadmap.md 补到 TK-410 | P2 | released |
 
-### 任务索引（续，TK-411 起；状态截至 2026-12-10）
+### 任务索引（续，TK-411 起；状态截至 2026-12-25）
 
 | 任务 | 优先级 | 状态 |
 |---|---|---|
@@ -989,12 +1015,58 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-524 归档前由项目 architect 与用户沟通打包 / 清理清单 | P1 | released |
 | TK-525 Monitor 工作目录不存在时启动前自动重建，spawn 失败报出真实原因 | P1 | released |
 | TK-526 dsh-plugin 声明 dsh.bundle，支持从 DSH 插件页安装（D-112） | P0 | released |
-| TK-527 同步各 remote 到 develop（scheduler 生成，12-19） | P1 | merged |
-| TK-528 triage 提示词与 Jev 路由：task-manager 改白名单 + 排除项等（D-113） | P1 | merged |
-| TK-529 dsh-plugin README 补记 DSH Desktop 实测可用（D-112） | P2 | merged |
+| TK-527 同步各 remote 到 develop（scheduler 生成，12-19） | P1 | released |
+| TK-528 triage 提示词与 Jev 路由：task-manager 改白名单 + 排除项等（D-113） | P1 | released |
+| TK-529 dsh-plugin README 补记 DSH Desktop 实测可用（D-112） | P2 | released |
 | TK-530 同步各 remote 到 develop（scheduler 生成，12-21） | P1 | done |
-| TK-531 修复：主工作分支未检出时讨论定论入库失败（按需创建集成目录，长期不可用立即报错） | P0 | todo |
-| TK-532 docs: roadmap.md 补到 TK-531、D-110 ~ D-113 | P2 | in_progress |
+| TK-531 修复：主工作分支未检出时讨论定论入库失败（按需创建集成目录，长期不可用立即报错） | P0 | released |
+| TK-532 docs: roadmap.md 补到 TK-531、D-110 ~ D-113 | P2 | released |
+| TK-533 同步各 remote 到 develop（scheduler 生成，12-22） | P1 | done |
+| TK-534 交互式演示（一）：网页播放器与第 1 幕（D-115） | P0 | released |
+| TK-535 交互式演示（二）：章节编号与第 2~8 幕（D-115） | P0 | released |
+| TK-536 同步各 remote 到 develop（scheduler 生成，12-23） | P1 | done |
+| TK-537 “可能卡住”超时升级：60 分钟通知 task-manager，3 小时通知用户（D-116） | P2 | released |
+| TK-538 长时间卡住通知里的会话名只写显示名 | P2 | released |
+| TK-539 命令行接口：flagship send / sessions（D-117） | P0 | released |
+| TK-540 左栏成员名字下面显示“正在做什么”（D-118） | P0 | released |
+| TK-541 修复 e2e 偶发失败：detail-pin.spec.ts | P2 | released |
+| TK-542 交互式演示（三）：按最新进展更新一版（D-115） | P0 | done |
+| TK-543 左栏：reviewer 显示正在合并哪个任务；“正在做什么”最多两行 | P0 | released |
+| TK-544 互斥资源（一）：锁管理、申请 / 释放、挂起与自动恢复（D-119） | P0 | released |
+| TK-545 互斥资源（二）：设置页管理与任务等待状态（D-119） | P0 | released |
+| TK-546 例行走查事件带上次走查时间，不再写进 memory（D-120） | P2 | released |
+| TK-547 清除仓库里与特定项目相关的字样 | P2 | released |
+| TK-548 实测：多 worker 跑测试时资源监控能否通知会话降低并发 | P0 | done |
+| TK-549 同步各 remote 到 develop（scheduler 生成，12-24） | P1 | done |
+| TK-550 巡检“命令长时间运行”排除 git fsmonitor；命令摘要不带变量赋值 | P2 | released |
+| TK-551 「审查」讨论：看 diff、按行提意见（D-122） | P0 | released |
+| TK-552 小改动直改（D-122） | P0 | released |
+| TK-553 修复 e2e 偶发失败：skill 补全后旧内容又回来 | P2 | released |
+| TK-554 同步各 remote 到 develop（scheduler 生成，12-25） | P1 | done |
+| TK-555 消息直达 Architect：开关打开后停用 triage 与 task-manager（D-124） | P0 | released |
+| TK-556 一次性审查会话：核对改动是否违背用户决定（D-124） | P0 | released |
+| TK-557 app 自动合并：开关打开后停用常驻 reviewer（D-124） | P0 | released |
+| TK-558 状态窗口：成本窗口改名，新增「运行状态」页（D-124） | P0 | released |
+| TK-559 统一主时间线 1/3：消息和事件存入 SQLite（D-125） | P0 | merged |
+| TK-560 统一主时间线 2/3：消息归属、来源追溯、统一编号（D-125） | P0 | merged |
+| TK-561 统一主时间线 3/3：主时间线与详情面板共用消息组件（D-125） | P0 | blocked |
+| TK-562 移除手机远程的全部代码 | P0 | released |
+| TK-563 任务挂起等 Architect 时由 app 通知并唤醒它 | P0 | released |
+| TK-564 主进程整夜卡死：查明原因，自动留证、重启和通知 | P0 | released |
+| TK-565 修复压力段 #44（quick-change.spec.ts，D-126） | P0 | done |
+| TK-566 Architect 提示词：先回一句再处理，费时间的工作转出（D-124） | P0 | released |
+| TK-567 状态窗口：增加「从发消息到给出结果」的时间（D-124） | P0 | merged |
+| TK-568 启动宽限期从 `cli.start` 返回后起算 | P2 | released |
+| TK-569 一键复制：代码块、讨论的主题和回复、时间线消息 | P0 | merged |
+| TK-570 讨论主题显示改动标记，对比基准可选 | P0 | merged |
+| TK-571 右栏文件页显示文件类型图标 | P0 | merged |
+| TK-572 合并检查提速：耗时测试只在相关时跑，其余放进压力段（D-127） | P0 | merged |
+| TK-573 主任务与子任务 1/2：独立分支、派单与合并、验收后合回主线（D-128） | P0 | blocked |
+| TK-574 主任务与子任务 2/2：任务面板层级与合回确认（D-128） | P0 | blocked |
+| TK-575 压力段中止后残留测试用的 Electron | P0 | merged |
+| TK-576 减轻测试负担：少启动进程、少写临时文件（D-127） | P0 | merged |
+| TK-577 减少平时运行时启动的 git 进程（D-127） | P1 | merged |
+| TK-578 docs: roadmap.md 补到 TK-577、D-111 ~ D-129 | P2 | in_progress |
 | TK-30（本机看板）自动更新启动超时先弹确认框：由用户选「回滚到上一版」还是「继续等待」，无人应答才自动回滚 | P0 | merged |
 | TK-31（本机看板）右栏分页（一）：页签骨架——现有讨论 / 任务归为「看板」页，Git 移到独立的「Git」页，「文件」页占位 | P0 | merged |
 | TK-32（本机看板）右栏分页（二）：「文件」页——集成目录文件树，点文件在详情面板预览；md / html 直接打开关联讨论 | P0 | merged |
