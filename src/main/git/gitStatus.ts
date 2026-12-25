@@ -157,29 +157,66 @@ async function refExists(deps: GitDeps, cwd: string, ref: string): Promise<boole
   }
 }
 
-/** 本地分支 / 远端分支的差异；left = base 独有，right = head 独有。 */
-async function diffOf(deps: GitDeps, cwd: string, base: string, head: string): Promise<GitDiff> {
-  if (!(await refExists(deps, cwd, base))) return { ahead: 0, behind: 0, missing: true }
+/**
+ * 只由提交号决定的结果（ahead/behind、提交说明）跨快照复用（TK-577）：提交号不变结果就不变，引用一动键就变。
+ * 按 deps 分开存放；超过上限丢最早的。
+ */
+const DERIVED_MAX = 500
+const derivedCache = new WeakMap<GitDeps, Map<string, unknown>>()
+
+async function derived<T>(deps: GitDeps, key: string, load: () => Promise<T>): Promise<T> {
+  let cache = derivedCache.get(deps)
+  if (!cache) derivedCache.set(deps, (cache = new Map()))
+  if (cache.has(key)) return cache.get(key) as T
+  const value = await load()
+  cache.set(key, value)
+  if (cache.size > DERIVED_MAX) cache.delete(cache.keys().next().value as string)
+  return value
+}
+
+/** 引用当前指向的完整提交号；不存在返回 undefined。 */
+async function oidOf(deps: GitDeps, cwd: string, ref: string): Promise<string | undefined> {
+  try {
+    return (await deps.run(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function countsBetween(deps: GitDeps, cwd: string, base: string, head: string): Promise<GitDiff> {
   const { left, right } = parseLeftRight(await deps.run(cwd, ['rev-list', '--left-right', '--count', `${base}...${head}`, '--']))
   return { ahead: right, behind: left }
 }
 
-/** 一个仓库（工作目录）的状态：分支、工作区计数与文件、相对 mainBranch 的 ahead/behind、最近提交。出错只影响该项。 */
-export async function repoStatus(dir: string, mainBranch: string, deps: GitDeps = realDeps): Promise<RepoStatus> {
+/** 本地分支 / 远端分支的差异；left = base 独有，right = head 独有。 */
+async function diffOf(deps: GitDeps, cwd: string, base: string, head: string): Promise<GitDiff> {
+  if (!(await refExists(deps, cwd, base))) return { ahead: 0, behind: 0, missing: true }
+  return countsBetween(deps, cwd, base, head)
+}
+
+/**
+ * 一个仓库（工作目录）的状态：分支、工作区计数与文件、相对 mainBranch 的 ahead/behind、最近提交。出错只影响该项。
+ * 工作区状态每次都读；传了 mainOid（同一仓库的多个 worktree 共用一次解析）时，差异与最近提交按提交号复用。
+ */
+export async function repoStatus(dir: string, mainBranch: string, deps: GitDeps = realDeps, mainOid?: Promise<string | undefined>): Promise<RepoStatus> {
   const base: RepoStatus = { path: dir, branch: null, counts: { staged: 0, modified: 0, untracked: 0, conflicted: 0 }, files: [] }
+  let head: string | undefined
   try {
-    const parsed = parseStatusV2(await deps.run(dir, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal']))
-    Object.assign(base, parsed)
+    const out = await deps.run(dir, ['status', '--porcelain=v2', '--branch', '--untracked-files=normal'])
+    Object.assign(base, parseStatusV2(out))
+    head = /^# branch\.oid ([0-9a-z]{40,})$/m.exec(out)?.[1]
   } catch (e) {
     return { ...base, error: errMsg(e) }
   }
+  const main = head === undefined ? undefined : await mainOid
   try {
-    base.vsMain = await diffOf(deps, dir, mainBranch, 'HEAD')
+    base.vsMain = head !== undefined && main !== undefined ? await derived(deps, `counts\0${dir}\0${main}\0${head}`, () => countsBetween(deps, dir, main, head)) : await diffOf(deps, dir, mainBranch, 'HEAD')
   } catch (e) {
     base.error = errMsg(e)
   }
   try {
-    const [c] = parseCommits(await deps.run(dir, ['log', '-1', '--format=%h%x09%p%x09%s%x09%ct']))
+    const last = async (): Promise<GitCommit | undefined> => parseCommits(await deps.run(dir, ['log', '-1', '--format=%h%x09%p%x09%s%x09%ct']))[0]
+    const c = head === undefined ? await last() : await derived(deps, `last\0${dir}\0${head}`, last)
     if (c) base.last = c
   } catch {
     // 空仓库没有提交：不算错误
@@ -207,8 +244,8 @@ export async function findNestedRepos(root: string, deps: GitDeps = realDeps, ma
 }
 
 /** worktree 的状态：根目录 + 嵌套子仓库（与同名主工作分支比较，子仓库没有该分支时 vsMain.missing）。 */
-export async function worktreeStatus(dir: string, mainBranch: string, deps: GitDeps = realDeps): Promise<WorktreeStatus> {
-  const [self, rels] = await Promise.all([repoStatus(dir, mainBranch, deps), findNestedRepos(dir, deps)])
+export async function worktreeStatus(dir: string, mainBranch: string, deps: GitDeps = realDeps, mainOid?: Promise<string | undefined>): Promise<WorktreeStatus> {
+  const [self, rels] = await Promise.all([repoStatus(dir, mainBranch, deps, mainOid), findNestedRepos(dir, deps)])
   const nested: NestedRepoStatus[] = await Promise.all(rels.map(async (rel) => ({ ...(await repoStatus(path.join(dir, rel), mainBranch, deps)), rel })))
   return { ...self, nested }
 }
@@ -276,6 +313,9 @@ const worktreeCache = new Map<string, { at: number; p: Promise<WorktreeStatus> }
 export async function snapshotProject(input: SnapshotInput, deps: GitDeps = realDeps): Promise<GitSnapshot> {
   const cache = new Map<string, Promise<WorktreeStatus>>()
   const now = input.now ?? Date.now()
+  // 各会话的 worktree 同属项目仓库，主工作分支的提交号整个快照只解析一次（嵌套子仓库各查各的）
+  let main: Promise<string | undefined> | undefined
+  const mainOid = (): Promise<string | undefined> => (main ??= oidOf(deps, input.repoPath, input.mainBranch))
   const statusOf = (dir: string): Promise<WorktreeStatus> => {
     let p = cache.get(dir)
     if (!p) {
@@ -284,7 +324,7 @@ export async function snapshotProject(input: SnapshotInput, deps: GitDeps = real
       const hit = input.cacheMs ? worktreeCache.get(key) : undefined
       if (hit && now - hit.at < (input.cacheMs ?? 0)) p = hit.p
       else {
-        p = worktreeStatus(dir, input.mainBranch, deps)
+        p = worktreeStatus(dir, input.mainBranch, deps, mainOid())
         if (input.cacheMs) {
           worktreeCache.set(key, { at: now, p })
           p.catch(() => worktreeCache.delete(key))
@@ -301,7 +341,10 @@ export async function snapshotProject(input: SnapshotInput, deps: GitDeps = real
       if (!rb || rb === input.mainBranch) return undefined
       try {
         assertRefName(rb)
-        return { branch: rb, diff: await diffOf(deps, input.repoPath, rb, input.mainBranch) }
+        const [base, head] = await Promise.all([oidOf(deps, input.repoPath, rb), mainOid()])
+        // 拿不到提交号（分支不存在等）就走原来的查法，不缓存
+        if (base === undefined || head === undefined) return { branch: rb, diff: await diffOf(deps, input.repoPath, rb, input.mainBranch) }
+        return { branch: rb, diff: await derived(deps, `counts\0${input.repoPath}\0${base}\0${head}`, () => countsBetween(deps, input.repoPath, base, head)) }
       } catch (e) {
         return { branch: rb, error: errMsg(e) }
       }

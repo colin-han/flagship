@@ -386,7 +386,7 @@ export interface ExecStatsView {
   since: number
   elapsedMs: number
   total: number
-  bySource: Array<{ source: string; count: number }>
+  bySource: Array<{ source: string; count: number; ms?: number }>
 }
 
 export interface SystemLoadInfo {

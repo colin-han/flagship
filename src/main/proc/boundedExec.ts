@@ -1,4 +1,5 @@
 import { execFile, type ChildProcess, type ExecFileException } from 'node:child_process'
+import { execLabel, recordExecTime } from '../execStats'
 
 /**
  * 有上限的子进程执行（TK-564）：保证在限定时间内一定返回，不论子进程怎样。
@@ -43,6 +44,7 @@ export function execBounded(file: string, args: readonly string[], opts?: Bounde
 export function execBounded(file: string, args: readonly string[], opts: BoundedExecOptions & { encoding?: 'buffer' } = {}): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> {
   const { timeout = DEFAULT_EXEC_TIMEOUT_MS, killGraceMs = EXEC_KILL_GRACE_MS, input, encoding, ...rest } = opts
   const empty = encoding === 'buffer' ? Buffer.alloc(0) : ''
+  const started = Date.now()
   return new Promise((resolve, reject) => {
     let timer: NodeJS.Timeout | undefined
     let timedOut = false
@@ -51,6 +53,7 @@ export function execBounded(file: string, args: readonly string[], opts: Bounded
 
     const child: ChildProcess = execFile(file, [...args], { ...rest, encoding: encoding === 'buffer' ? 'buffer' : 'utf8' }, (err, stdout, stderr) => {
       clearTimeout(timer)
+      recordExecTime(execLabel(file, args), Date.now() - started)
       if (timedOut) reject(Object.assign(timeoutError(), { stdout, stderr }))
       else if (err) reject(Object.assign(err, { stdout, stderr }))
       else resolve({ stdout, stderr })
