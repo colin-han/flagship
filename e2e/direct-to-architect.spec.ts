@@ -22,8 +22,12 @@ test.afterAll(async () => {
 test('打开开关后停用两个角色，消息由 app 直接送给 Architect；关闭后恢复', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Delta', repoPath: app.env.repoPath })
-  const side = page.locator('.sidebar')
-  await expect(side.getByText('task-manager', { exact: true })).toBeVisible({ timeout: 30_000 })
+  const rowOf = (role: string) => page.locator('.session-row').filter({ has: page.locator(`[data-role="${role}"]`) })
+  const infra = page.getByTestId('group-head-infra')
+  await expect(infra).toBeVisible({ timeout: 30_000 })
+  if ((await infra.getAttribute('aria-expanded')) !== 'true') await infra.click()
+  await expect(rowOf('triage')).toBeVisible({ timeout: 30_000 })
+  await expect(rowOf('task-manager')).toBeVisible()
 
   const toggle = async (on: boolean): Promise<void> => {
     await page.getByRole('button', { name: '项目菜单' }).click()
@@ -34,14 +38,14 @@ test('打开开关后停用两个角色，消息由 app 直接送给 Architect�
     if (on) await page.screenshot({ path: screenshotPath('555-direct-setting') })
     await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
     await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
-    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '返回' }).click()
     await expect(form).toHaveCount(0)
   }
 
   await toggle(true)
-  await expect(side.getByText('triage', { exact: true })).toHaveCount(0)
-  await expect(side.getByText('task-manager', { exact: true })).toHaveCount(0)
-  await expect(side.getByText('reviewer', { exact: true })).toBeVisible()
+  await expect(rowOf('triage')).toHaveCount(0)
+  await expect(rowOf('task-manager')).toHaveCount(0)
+  await expect(rowOf('reviewer')).toBeVisible()
 
   const box = page.locator('.composer textarea')
   await box.fill('把按钮改成蓝色')
@@ -52,6 +56,6 @@ test('打开开关后停用两个角色，消息由 app 直接送给 Architect�
   await page.screenshot({ path: screenshotPath('555-direct-timeline') })
 
   await toggle(false)
-  await expect(side.getByText('triage', { exact: true })).toBeVisible()
-  await expect(side.getByText('task-manager', { exact: true })).toBeVisible()
+  await expect(rowOf('triage')).toBeVisible()
+  await expect(rowOf('task-manager')).toBeVisible()
 })
