@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm'
 import { classifyImageSrc } from '@shared/attachments'
 import { InlineImage, SentThumb } from './Attachments'
 import { MermaidBlock } from './MermaidBlock'
-import { mermaidSourceOf } from '../mermaidLogic'
+import { codeSourceOf, mermaidSourceOf } from '../mermaidLogic'
+import { CodeBlock } from './CodeBlock'
 import { REF_HREF_PREFIX, remarkRefLinks } from '../refLinks'
 import { useRefIndex } from '../useNames'
 import { useStore } from '../store'
@@ -58,7 +59,9 @@ const components: Components = {
   // ```mermaid 围栏代码块渲染成图（TK-225）；其他代码块照常
   pre({ node, children }) {
     const source = mermaidSourceOf(node)
-    return source !== undefined ? <MermaidBlock source={source} /> : <pre>{children}</pre>
+    if (source !== undefined) return <MermaidBlock source={source} />
+    const code = codeSourceOf(node)
+    return code !== undefined ? <CodeBlock source={code}>{children}</CodeBlock> : <pre>{children}</pre>
   },
   img({ alt, src }) {
     // 只加载项目附件目录里的图片（TK-225 白名单）：`attachments/<文件名>`（agent 附图）与 `file://`（用户粘贴的附件，TK-168，main 校验在附件目录内）；

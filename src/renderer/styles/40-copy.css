@@ -1,0 +1,19 @@
+/* 一键复制按钮（TK-569）：平时淡显，悬停或键盘聚焦时变清楚；按钮文字不参与手动选区 */
+.copy-btn { user-select: none; -webkit-user-select: none; cursor: pointer; opacity: 0.6; }
+.copy-btn:hover, .copy-btn:focus-visible { opacity: 1; }
+.code-block:hover .copy-btn, .dcard:hover .copy-btn, .event:hover .copy-btn { opacity: 1; }
+.copy-btn.code-copy, .copy-btn.copy-head { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: 11px; line-height: 16px; padding: 0 6px; flex: none; }
+.copy-btn.code-copy { align-self: flex-start; margin: 6px 6px 0 0; min-width: 52px; }
+.qdiff-legend > .copy-btn { margin-left: 8px; }
+/* 回复的标题行：可折叠的标题占满，复制按钮在它右侧 */
+.dcard-headrow { display: flex; align-items: center; gap: 8px; }
+.dcard-headrow > .dcard-head { flex: 1; min-width: 0; }
+
+/* 代码块：按钮在滚动区之外，不遮挡代码，横向滚动时不动 */
+.markdown .code-block { display: flex; margin: 1em 0; background: var(--bg); border-radius: 4px; }
+.markdown > .code-block:first-child { margin-top: 4px; }
+.markdown > .code-block:last-child { margin-bottom: 4px; }
+.markdown .code-block > pre { flex: 1; min-width: 0; margin: 0; }
+.mermaid-actions { display: flex; gap: 12px; align-items: center; }
+.mermaid-actions .copy-btn { opacity: 1; }
+.mermaid-failed .code-block { width: 100%; }

@@ -1,5 +1,6 @@
 import type { FlagshipEvent } from '@shared/types'
 import { isReplyable } from '@shared/reply'
+import { copyableBody } from '@flagship/board-core'
 
 /** 消息菜单里最多列几个引用（TK-n / D-n / P-n）的"打开详情"。 */
 export const MAX_REF_ITEMS = 3
@@ -13,6 +14,14 @@ export type MessageMenuAction =
   | { type: 'open-ref'; ref: string }
   | { type: 'open-session'; name: string }
   | { type: 'ack-issue' }
+
+/** 带复制按钮的消息种类（TK-569）：用户的消息、agent 发给用户的消息和提问；状态事件不加。 */
+const COPYABLE_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set(['user_input', 'message_to_user', 'post_to_user', 'question_to_user'])
+
+/** 时间线消息复制按钮的内容，与右键菜单「拷贝为 Markdown」一致；不带按钮的种类返回 undefined。 */
+export function eventCopyMarkdown(event: Pick<FlagshipEvent, 'kind' | 'text'>): string | undefined {
+  return COPYABLE_KINDS.has(event.kind) ? copyableBody(event.text) : undefined
+}
 
 export interface MessageMenuItem {
   key: string

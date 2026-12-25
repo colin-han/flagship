@@ -56,6 +56,7 @@ const api: FlagshipApi = {
   listDiscussions: () => ipcRenderer.invoke(IPC.listDiscussions),
   discussionQuestionHistory: (id) => ipcRenderer.invoke(IPC.discussionQuestionHistory, id),
   discussionTopicInfo: (id, version) => ipcRenderer.invoke(IPC.discussionTopicInfo, id, version),
+  discussionTopicHtml: (id, version) => ipcRenderer.invoke(IPC.discussionTopicHtml, id, version),
   listTasks: () => ipcRenderer.invoke(IPC.listTasks),
   replyDiscussion: (id, body, status) => ipcRenderer.invoke(IPC.replyDiscussion, id, body, status),
   reviewView: (id, version, mode) => ipcRenderer.invoke(IPC.reviewView, id, version, mode),

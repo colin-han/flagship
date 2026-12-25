@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { FlagshipEvent } from '@shared/types'
+import { copyableBody } from '@flagship/board-core'
 import { useStore } from '../store'
 import { markdownToPlainText, messageMenuItems, type MessageMenuAction } from '../messageMenu'
 import { useLabel } from '../useNames'
@@ -51,9 +52,9 @@ export function MessageMenu({
   const run = (a: MessageMenuAction): void => {
     switch (a.type) {
       case 'copy-text':
-        return copy(markdownToPlainText(event.text))
+        return copy(markdownToPlainText(copyableBody(event.text)))
       case 'copy-markdown':
-        return copy(event.text)
+        return copy(copyableBody(event.text))
       case 'reply':
         return onReply(event)
       case 'resend':

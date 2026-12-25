@@ -120,6 +120,15 @@ export function stripForm(text: string): string {
   return out.trim()
 }
 
+/** 复制用的正文（TK-569）：保留原文和表单的可读部分（题目、选项、所选答案），只去掉隐藏注释。 */
+export function copyableBody(text: string): string {
+  return text
+    .replace(/^[ \t]*<!--\s*\/?flagship-form-readable\s*-->[ \t]*\n?/gm, '')
+    .replace(new RegExp(FORM_RE, 'g'), '')
+    .replace(new RegExp(ANSWER_RE, 'g'), '')
+    .replace(/^\n+|\s+$/g, '')
+}
+
 /** 初始作答状态：建议项预选。 */
 export function initialAnswers(questions: readonly FormQuestion[]): FormAnswers {
   return Object.fromEntries(questions.map((q) => [q.id, { picked: [...(q.recommended ?? [])], text: '' }]))

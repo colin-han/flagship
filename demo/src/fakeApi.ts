@@ -139,6 +139,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     getTaskChanges: async () => null,
     archiveInfo: async () => null,
     discussionTopicInfo: async () => null,
+    discussionTopicHtml: async () => null,
     discussionRepoVersion: async () => null,
     discussionTextTopic: async () => null,
     reviewView: idle,
