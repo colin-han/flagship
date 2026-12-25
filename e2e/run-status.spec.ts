@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { appendFileSync, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { seedEvents } from './helpers/timeline'
 
 /**
  * 状态窗口「运行状态」页（TK-558）：往项目的事件流里追加合成的用户消息与答复，打开 `#cost`，
@@ -27,20 +28,19 @@ test.afterAll(async () => {
 test('平均响应时间与未答复数；切换小时 / 天与项目', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Mu', repoPath: app.env.repoPath })
-  const file = join(app.env.dataDir, 'projects', 'mu', 'events.jsonl')
-  await expect.poll(() => existsSync(file)).toBe(true)
+  const project = join(app.env.dataDir, 'projects', 'mu')
+  await expect.poll(() => existsSync(join(project, 'timeline.db'))).toBe(true)
   const now = Date.now()
-  const line = (seq: number, secondsAgo: number, actor: string, kind: string, extra: object = {}): string =>
-    JSON.stringify({ seq, ts: new Date(now - secondsAgo * 1000).toISOString(), actor, kind, text: `合成消息 ${seq}`, ...extra }) + '\n'
+  const line = (seq: number, secondsAgo: number, actor: string, kind: string, extra: object = {}): Parameters<typeof seedEvents>[1][number] =>
+    ({ seq, ts: new Date(now - secondsAgo * 1000).toISOString(), actor, kind, text: `合成消息 ${seq}`, ...extra })
   // 两条已答复（60 秒、120 秒），一条未答复
-  appendFileSync(
-    file,
-    line(9001, 300, 'user', 'user_input') +
-      line(9002, 240, 'mu-architect', 'message_to_user', { inputSeq: 9001 }) +
-      line(9003, 200, 'user', 'user_input') +
-      line(9004, 80, 'mu-architect', 'message_to_user', { inputSeq: 9003 }) +
-      line(9005, 30, 'user', 'user_input')
-  )
+  seedEvents(project, [
+    line(9001, 300, 'user', 'user_input'),
+    line(9002, 240, 'mu-architect', 'message_to_user', { inputSeq: 9001 }),
+    line(9003, 200, 'user', 'user_input'),
+    line(9004, 80, 'mu-architect', 'message_to_user', { inputSeq: 9003 }),
+    line(9005, 30, 'user', 'user_input')
+  ])
 
   await page.goto(`${page.url().split('#')[0]}#cost`)
   await page.reload()

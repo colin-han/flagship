@@ -11,6 +11,8 @@ export interface LoadingState {
   /** reconciling-sessions 阶段：已连接 / 总会话数 */
   connected?: number
   total?: number
+  /** 当前阶段里耗时较长的一步（如迁移消息数据库）：代替阶段文案显示 */
+  note?: string
   /** 任一阶段失败：错误信息；设置后 stage 保持失败时所在阶段 */
   error?: string
 }
@@ -41,6 +43,7 @@ export function loadingProgress(s: Pick<LoadingState, 'stage' | 'connected' | 't
 
 /** 阶段文案。 */
 export function loadingMessage(s: LoadingState): string {
+  if (s.note) return s.note
   switch (s.stage) {
     case 'starting':
       return '正在启动…'

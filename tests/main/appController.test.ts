@@ -209,7 +209,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
       if (d.name.endsWith('.lock')) continue
       const p = join(dir, d.name)
       if (d.isDirectory()) Object.assign(out, await walk(p, base))
-      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'utf8')
+      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'base64')
     }
     return out
   }
@@ -223,7 +223,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
         for (const [rel, text] of Object.entries(JSON.parse(await readFile(file, 'utf8')) as Record<string, string>)) {
           const p = join(dest, rel)
           await mkdir(dirname(p), { recursive: true })
-          await writeFile(p, text)
+          await writeFile(p, text, 'base64')
         }
       }
     }
@@ -3475,13 +3475,14 @@ describe('回复主入口消息 (TK-147)', () => {
   it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
     await controller.openProject(2, 'beta')
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], seq)
+    // 另外 @ 一个会话：只发给原发送者的追问会直达并记为已转发，那种不能重发
+    await controller.sendUserInput(1, '@reviewer 追问', [], seq)
     const input = await lastInput()
     expect(input).toBeDefined()
     ptyWrites.length = 0
     await controller.resendInput(1, input?.seq ?? 0)
     await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
-    expect(triageText()).toContain('[to: alpha-architect]')
+    expect(triageText()).toContain('[to: alpha-architect, alpha-reviewer]')
     await controller.moveUserInput(1, input?.seq ?? 0, 'beta')
     const moved = (await events(2)).find((e) => e.kind === 'user_input')
     expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
