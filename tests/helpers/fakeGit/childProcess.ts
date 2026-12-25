@@ -7,10 +7,12 @@ import { PassThrough } from 'node:stream'
 import { promisify } from 'node:util'
 import { inMemory } from '../memory/tmpFs'
 import { runGit } from './commands'
+import { isShell, runDu, runShell, runTar } from './shell'
 
 /**
  * 普通测试不启动任何进程（TK-576）：`child_process` 里的函数换成进程内的实现，git 由假 git 应答，
- * 其他命令按「找不到命令」失败，并记入 blockedCommands，由 setup.ts 让用例失败。
+ * 异步启动的 bash、tar、du 有只够用例使用的简易实现（shell.ts）；其他命令按「找不到命令」失败，
+ * 并由 takeBlockedCommands 交给 setup.ts 让用例失败。
  */
 
 interface Outcome {
@@ -49,6 +51,7 @@ function run(call: string, file: string, args: readonly string[], opts: Options,
   const cwd = opts.cwd === undefined ? process.cwd() : String(opts.cwd)
   // 工作目录不存在时，真的也不会启动进程
   if (!fs.existsSync(cwd)) return fail(enoent(call, file, args))
+  if ((file === 'tar' || file === 'du') && inMemory(args.find((a) => a.startsWith('/')))) return { code: 0, stdout: Buffer.from(file === 'tar' ? runTar(args) : runDu(args)), stderr: Buffer.alloc(0) }
   if (basename(file) !== 'git' || opts.shell || inRealRepo(cwd)) {
     blocked.push(`${[file, ...args].join(' ').slice(0, 200)}（目录 ${cwd}）`)
     return fail(enoent(call, file, args))
@@ -92,6 +95,9 @@ function start(call: string, file: string, args: readonly string[], opts: Option
       return
     }
     child.exitCode = o.code
+    // stdio 里给的是文件描述符时，输出写进那个文件
+    const fd = Array.isArray(opts.stdio) ? (opts.stdio[1] as unknown) : undefined
+    if (typeof fd === 'number' && o.stdout.length + o.stderr.length > 0) fs.writeSync(fd, Buffer.concat([o.stdout, o.stderr]))
     child.stdout.end(o.stdout)
     child.stderr.end(o.stderr)
     child.emit('exit', o.code, child.signalCode)
@@ -102,15 +108,20 @@ function start(call: string, file: string, args: readonly string[], opts: Option
     }
     setImmediate(() => child.emit('close', o.code, child.signalCode))
   }
-  const go = (): void => {
+  const nothing = { code: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
+  const go = async (): Promise<void> => {
     if (child.signalCode !== null || opts.signal?.aborted) {
       const error = opts.signal?.aborted ? Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' }) : undefined
-      const base = { code: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
-      return finish(error ? { ...base, error } : base)
+      return finish(error ? { ...nothing, error } : nothing)
     }
     let out: Outcome
     try {
-      out = run(call, file, args, opts, chunks.length > 0 ? Buffer.concat(chunks) : undefined)
+      const cwd = String(opts.cwd ?? '')
+      const script = args.at(-1)
+      if (isShell(file) && inMemory(cwd) && fs.existsSync(cwd) && args.length === 2 && script !== undefined) {
+        const r = await runShell(script, cwd, () => child.signalCode !== null, opts.env)
+        out = child.signalCode === null ? { code: r.code, stdout: Buffer.from(r.out), stderr: Buffer.alloc(0) } : nothing
+      } else out = run(call, file, args, opts, chunks.length > 0 ? Buffer.concat(chunks) : undefined)
     } catch (e) {
       // 假 git 不支持的用法：当成命令失败会被被测代码吞掉，所以同时记下来让用例失败
       blocked.push((e as Error).message)
@@ -119,8 +130,8 @@ function start(call: string, file: string, args: readonly string[], opts: Option
     finish(out)
   }
   // 需要从 stdin 读内容的子命令等输入写完再执行
-  if (args.includes('fast-import') || args.includes('--stdin')) child.stdin.on('end', go)
-  else setImmediate(go)
+  if (args.includes('fast-import') || args.includes('--stdin')) child.stdin.on('end', () => void go())
+  else setImmediate(() => void go())
   return child as unknown as ChildProcess
 }
 

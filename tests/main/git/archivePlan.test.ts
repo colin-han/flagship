@@ -3,9 +3,10 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import { PlanError, validateArchivePlan, within, type PlanScope } from '../../../src/main/git/archivePlan'
+import { both, it } from '../../helpers/realGit'
 
 // 真实（临时）git 仓库：check-ignore / ls-files 的行为以真实 git 为准。
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
@@ -98,7 +99,7 @@ describe('归档清单白名单', () => {
     expect(r.include.find((i) => i.path === claude)?.reason).toBe('会话记录')
   })
 
-  it('拒绝：清理已跟踪文件 / 含已跟踪文件的目录、.git、主仓库目录本身、worktree 根目录、仓库外路径、不存在的路径、缺理由', async () => {
+  both('拒绝：清理已跟踪文件 / 含已跟踪文件的目录、.git、主仓库目录本身、worktree 根目录、仓库外路径、不存在的路径、缺理由', async () => {
     const ps = await problems(
       validateArchivePlan(
         {

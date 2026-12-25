@@ -124,6 +124,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
   - **普通测试不启动进程、不写真实磁盘**：`tests/helpers/memory/setup.ts` 把 `tmpdir()` 下的文件和消息数据库放进内存，git 由 `tests/helpers/fakeGit/` 应答，用例照常 `import 'node:fs'` 和 `child_process`，不用改写。启动其他命令、或写到 `tmpdir()` 之外的用例会直接失败。
   - 只是**用到** git 的测试写成普通测试。假 git 不支持的命令会报错，补上时要在 `tests/main/git/fakeGit.test.ts` 加对照步骤（同一组步骤对真假两边各跑一遍，结果必须一致）。
   - 只有真的在验证 git、脚本、进程或磁盘行为（合并、快进、冲突、工作区清理、发布脚本、崩溃恢复）时才放进耗时测试，每种关键行为留一条，不重复场景。
+  - 用到 git 的测试文件列在 `vitest.config.ts` 的 `BOTH_GROUPS_FILES`，两组都会跑它：默认的 `it` 只在普通测试里用假 git 跑，关键用例写 `both`（真假各跑一遍）或 `realOnly`（依赖真实进程、钩子），见 `tests/helpers/realGit.ts`。
   - 耗时测试每个文件启动的进程数有上限（`tests/helpers/processLimit.ts`），超过就失败。先想办法减少，确实需要再调整上限。
 - 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 120 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。不要放进 `unit` 组：那里并发 4、超时 30 秒，机器忙时启动进程变慢就会偶发超时。
 - 测试进程的 git 由 `tests/helpers/gitEnv.ts` 设置（TK-572）：macOS 上绕过 `/usr/bin/git` 转发程序直接用真正的 git，并关掉落盘与后台清理，只对测试进程生效。每个用例都要建仓库时，先建一次再用 `tests/helpers/repoTemplate.ts` 拷贝（例：`tests/main/git/appMerger.test.ts`）。被测脚本里的等待时长要能由环境变量缩短，不要让用例等真实时间。

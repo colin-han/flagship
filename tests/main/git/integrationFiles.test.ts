@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { IntegrationDirtyOps } from '../../../src/main/controller/integrationDirtyOps'
 import { projectFileRoot } from '../../../src/main/controller/integration'
@@ -9,6 +9,7 @@ import type { ProjectConfig } from '../../../src/shared/types'
 import type { ProjectContext } from '../../../src/main/controller/types'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { makeSplitRepo } from './splitRepo'
+import { both, it } from '../../helpers/realGit'
 
 /**
  * 文件树 / 文件预览 / 文件引用 / 在 Finder 中显示（SessionIoService）与集成目录脏检查（IntegrationDirtyOps）
@@ -45,7 +46,7 @@ function rigOf(cfg: Partial<ProjectConfig> & Pick<ProjectConfig, 'repoPath' | 'm
 }
 
 describe('文件树 / 预览 / 文件引用针对集成目录（本机看板 TK-47）', () => {
-  it(
+  both(
     '仓库目录检出 main、主工作分支 feature/x 在另一个 worktree：文件树、预览、文件链接、Finder 显示都是 feature/x 的文件',
     async () => {
       const r = await makeSplitRepo()

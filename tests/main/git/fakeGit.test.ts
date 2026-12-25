@@ -149,8 +149,25 @@ describe('假 git 与真 git 结果一致', () => {
       g('worktree add -b w1 ../wt/one main'), g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree add ../wt/two w1'), g('worktree add -q --detach ../wt/two HEAD'), g('worktree add -b w1 ../wt/x'), g('worktree add ../wt/one w1'), g('worktree add ../wt/x nope'),
       at('../wt/one', 'rev-parse --path-format=absolute --git-common-dir'), at('../wt/one', 'rev-parse --git-dir'), at('../wt/one', 'rev-parse --path-format=absolute --git-path MERGE_HEAD'), at('../wt/one', 'branch --show-current'), at('../wt/two', 'status --porcelain=v2 --branch'), at('../wt/one', 'branch'),
       put('../wt/one/new.txt', 'x\n'), g('worktree remove ../wt/one'), at('../wt/one', 'add -A'), at('../wt/one', 'commit -q -m', 'w1'), g('switch w1'), g('branch -D w1'), g('worktree remove ../wt/one'), g('branch -D w1'),
-      { del: '../wt/two' }, g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree prune'), g('worktree list --porcelain'), g('worktree add ../wt/two'), g('worktree remove --force --force ../wt/two'), g('worktree remove ../wt/none'), g('worktree remove .')
+      { del: '../wt/two' }, g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree prune'), g('worktree list --porcelain'), g('worktree add ../wt/two'), g('worktree remove --force --force ../wt/two'), g('worktree remove ../wt/none'), g('worktree remove .'),
+      g('worktree add -q ../wt/three'), g('worktree move ../wt/three ../wt/four'), g('worktree list --porcelain'), at('../wt/four', 'status --porcelain=v2 --branch'), g('hash-object -w a.txt docs/b.md')
     ])
+  })
+
+  it('移动、提交摘要与统计', () => {
+    compare([
+      ...start,
+      put('src/deep/x.ts', lines(60)), put('src/run.sh', 'a\n'), g('add -A'), g('commit -m', '新增'),
+      g('mv docs/b.md docs/c.md'), g('mv docs/c.md nope/c.md'), g('mv docs/c.md a.txt'), g('mv none x'), g('mv src/deep src/moved'), g('status --porcelain'), g('commit -m', '移动'),
+      put('a.txt', lines(200)), put('src/moved/x.ts', lines(60, { 3: '改' })), put('bin', Buffer.from([0, 1])), put('src/run.sh', 'a\n', 0o755), g('add -A'), g('commit -m', '大改动'),
+      g('log -1 --stat --format=%h'), g('show --stat --format= HEAD~1'), g('mv src/moved docs'), g('commit -q -am', '移进目录'), g('ls-files'), g('rev-parse --absolute-git-dir'),
+      g('switch -q -c side HEAD~1'), put('side.txt', 's\n'), g('add -A'), g('commit -q -m', 'side'), g('merge --no-edit main'), g('switch -q main'), g('merge side')
+    ])
+  })
+
+  it('应用补丁、清空暂存区', () => {
+    const patch = 'diff --git a/a.txt b/a.txt\nindex 0000000..1111111 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n 第1行\n-第2行\n+改\n 第3行\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\nindex 0000000..2222222\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+新\n\\ No newline at end of file\n'
+    compare([...start, put('a.txt', '第1行\n第2行\n第3行\n第4行\n'), g('add -A'), g('commit -q -m', 'x'), put('.git/p', patch), g('apply --whitespace=nowarn .git/p'), g('diff'), g('status --porcelain'), g('apply --whitespace=nowarn .git/p'), g('read-tree --empty'), g('ls-files'), g('status --porcelain')])
   })
 
   it('改名识别、补丁、删除、还原', () => {

@@ -10,7 +10,16 @@ import { afterAll, expect } from 'vitest'
  * 确实需要这么多的，在 LIMITS 里写明；用例减少后把数字调低。脚本里再启动的进程不计。
  */
 const DEFAULT_LIMIT = 200
-const LIMITS: Record<string, number> = {}
+const LIMITS: Record<string, number> = {
+  // 每一步都要真 git 跑一遍，才能与假 git 对照
+  'tests/main/git/fakeGit.test.ts': 320,
+  // 合并、超时、崩溃恢复等关键用例：每条是一次完整的真实合并
+  'tests/main/git/appMerger.test.ts': 750,
+  'tests/main/git/quickChange.test.ts': 350,
+  // 发布与同步脚本：每条都要建带远端的真实仓库再执行脚本
+  'tests/main/update/releaseScript.test.ts': 350,
+  'tests/scripts/syncRemote.test.ts': 320
+}
 
 let started = 0
 type AnyFn = (this: unknown, ...args: unknown[]) => unknown

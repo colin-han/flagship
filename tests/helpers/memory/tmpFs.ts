@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { join, resolve } from 'node:path'
@@ -151,7 +152,6 @@ const DB_MARK = 'flagship-memory-db:'
 function installMemorySqlite(memory: typeof fs): void {
   const sqlite = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
   const Real = sqlite.DatabaseSync
-  let next = 0
   /** 共享内存库在最后一个连接关闭时消失：留一个连接，直到文件被删 */
   const anchors = new Map<string, { db: InstanceType<typeof Real>; path: string }>()
   const uri = (id: string): string => `file:flagship-${id}?mode=memory&cache=shared`
@@ -177,7 +177,8 @@ function installMemorySqlite(memory: typeof fs): void {
       if (mark !== '' && !mark.startsWith(DB_MARK)) throw new Error('file is not a database')
       if (mark === '') {
         release()
-        const id = String(++next)
+        // 各测试线程共用一个进程的内存库，编号必须全局唯一
+        const id = randomUUID()
         anchors.set(id, { db: new Real(uri(id)), path: file })
         mark = DB_MARK + id
         memory.writeFileSync(file, mark)

@@ -127,13 +127,29 @@ function withRenames(list: Delta[]): Delta[] {
 const letter = (d: Delta): string => (d.from !== undefined ? 'R' : !d.a ? 'A' : !d.b ? 'D' : (d.a.mode === '120000') !== (d.b.mode === '120000') ? 'T' : 'M')
 
 interface Format {
-  mode: 'patch' | 'name-only' | 'name-status' | 'numstat' | 'stat' | 'raw' | 'none'
+  mode: 'patch' | 'name-only' | 'name-status' | 'numstat' | 'stat' | 'shortstat' | 'raw' | 'none'
   z: boolean
   quote: (p: string) => string
 }
 /** 提交、合并后的摘要：--stat 加新增与删除的文件 */
-const summary = (list: readonly Delta[], quote: (p: string) => string): string =>
-  render(list, { mode: 'stat', z: false, quote }) + list.filter((d) => !d.a || !d.b).map((d) => ` ${d.a ? 'delete' : 'create'} mode ${(d.a ?? d.b)?.mode} ${quote(d.path)}\n`).join('')
+const summary = (list: readonly Delta[], quote: (p: string) => string, mode: 'stat' | 'shortstat' = 'stat'): string =>
+  render(list, { mode, z: false, quote }) +
+  list
+    .map((d) => {
+      if (d.from !== undefined) return ` rename ${renameName(d.from, d.path)} (${d.score}%)\n`
+      if (!d.a || !d.b) return ` ${d.a ? 'delete' : 'create'} mode ${(d.a ?? d.b)?.mode} ${quote(d.path)}\n`
+      return d.a.mode === d.b.mode ? '' : ` mode change ${d.a.mode} => ${d.b.mode} ${quote(d.path)}\n`
+    })
+    .join('')
+/** 改名的简写：`src/{a.ts => b.ts}` */
+function renameName(from: string, to: string): string {
+  let head = 0
+  for (let i = 0; i < from.length && from[i] === to[i]; i++) if (from[i] === '/') head = i + 1
+  let tail = 0
+  for (let i = 1; from.length - i >= Math.max(0, head - 1) && to.length - i >= Math.max(0, head - 1) && from.at(-i) === to.at(-i); i++) if (from.at(-i) === '/') tail = i
+  const mid = (s: string): string => (s.length - tail > head ? s.slice(head, s.length - tail) : '')
+  return head + tail === 0 ? `${from} => ${to}` : `${from.slice(0, head)}{${mid(from)} => ${mid(to)}}${tail === 0 ? '' : from.slice(-tail)}`
+}
 function render(list: readonly Delta[], f: Format): string {
   const end = f.z ? '\0' : '\n'
   const name = (p: string): string => (f.z ? p : f.quote(p))
@@ -154,16 +170,30 @@ function render(list: readonly Delta[], f: Format): string {
     }
     case 'numstat':
       return list.map((d) => `${counts(d)?.added ?? '-'}\t${counts(d)?.removed ?? '-'}\t${name(d.path)}${end}`).join('')
-    case 'stat': {
+    case 'stat':
+    case 'shortstat': {
       if (list.length === 0) return ''
-      const rows = list.map((d) => ({ n: name(d.path), c: counts(d) }))
-      if (rows.some((x) => !x.c || x.c.added + x.c.removed > 40) || list.some((d) => d.from)) throw new Error('假 git 的 --stat 只支持少量文本改动')
+      const rows = list.map((d) => ({ n: d.from === undefined ? name(d.path) : renameName(d.from, d.path), c: counts(d), d }))
       const w = Math.max(...rows.map((x) => x.n.length))
-      const digits = Math.max(...rows.map((x) => String((x.c?.added ?? 0) + (x.c?.removed ?? 0)).length))
+      const most = Math.max(...rows.map((x) => (x.c ? x.c.added + x.c.removed : 0)))
+      const digits = Math.max(String(most).length, rows.some((x) => !x.c) ? 3 : 0)
+      const room = 80 - w - digits - 6
+      if (f.mode === 'stat' && (room < 10 || rows.some((x) => /[^\x20-\x7e]/.test(x.n)))) throw new Error('假 git 的 --stat 不支持很长或非 ASCII 的文件名')
+      const scale = (n: number): number => (most <= room ? n : n === 0 ? 0 : 1 + Math.floor((n * (room - 1)) / most))
+      const bar = ({ added, removed }: { added: number; removed: number }): string => {
+        let total = scale(added + removed)
+        if (most > room && total < 2 && added > 0 && removed > 0) total = 2
+        const plus = added < removed ? scale(added) : total - scale(removed)
+        return '+'.repeat(plus) + '-'.repeat(total - plus)
+      }
       const sum = (k: 'added' | 'removed'): number => rows.reduce((n, x) => n + (x.c?.[k] ?? 0), 0)
       const part = (n: number, word: string, sign: string): string => (n > 0 ? `, ${n} ${word}${n === 1 ? '' : 's'}(${sign})` : '')
       const tail = sum('added') + sum('removed') === 0 ? ', 0 insertions(+), 0 deletions(-)' : part(sum('added'), 'insertion', '+') + part(sum('removed'), 'deletion', '-')
-      return `${rows.map((x) => { const { added, removed } = x.c as { added: number; removed: number }; return ` ${x.n.padEnd(w)} | ${String(added + removed).padStart(digits)}${added + removed ? ' ' : ''}${'+'.repeat(added)}${'-'.repeat(removed)}\n` }).join('')} ${rows.length} file${rows.length === 1 ? '' : 's'} changed${tail}\n`
+      const row = (x: (typeof rows)[number]): string => {
+        const n = x.c ? x.c.added + x.c.removed : 0
+        return ` ${x.n.padEnd(w)} | ${x.c ? `${String(n).padStart(digits)}${n > 0 ? ' ' : ''}${bar(x.c)}` : `${'Bin'.padStart(digits)} ${text(x.d.a).length} -> ${text(x.d.b).length} bytes`}\n`
+      }
+      return `${f.mode === 'stat' ? rows.map(row).join('') : ''} ${rows.length} file${rows.length === 1 ? '' : 's'} changed${tail}\n`
     }
     case 'patch':
       return list
@@ -197,8 +227,10 @@ function formatOf(f: Flags, quote: (p: string) => string, fallback: Format['mode
 
 const identity = (r: Repo, who: 'AUTHOR' | 'COMMITTER'): string => {
   const c = r.config()
-  const name = r.env[`GIT_${who}_NAME`] || c.get('user.name')
-  const email = r.env[`GIT_${who}_EMAIL`] || c.get('user.email')
+  // 没有另指全局配置时，当作本机配好了身份（真 git 会读用户的全局配置）
+  const fallback = r.env.GIT_CONFIG_GLOBAL === undefined
+  const name = r.env[`GIT_${who}_NAME`] || c.get('user.name') || (fallback ? 'test' : undefined)
+  const email = r.env[`GIT_${who}_EMAIL`] || c.get('user.email') || (fallback ? 'test@example.invalid' : undefined)
   if (!name || !email) throw new GitError(128, `${who === 'AUTHOR' ? 'Author' : 'Committer'} identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email "you@example.com"\n  git config --global user.name "Your Name"\n\nfatal: unable to auto-detect email address\n`)
   const offset = -new Date().getTimezoneOffset()
   const zone = `${offset < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}${String(Math.abs(offset) % 60).padStart(2, '0')}`
@@ -398,7 +430,7 @@ function merge(r: Repo, args: readonly string[]): GitResult | string {
     checkoutTree(r, ours, incoming, 'merge')
     assertNoHook(r, ['post-merge'])
     r.moveHead(theirs)
-    return quiet ? '' : `Updating ${head.slice(0, 7)}..${theirs.slice(0, 7)}\nFast-forward\n${summary(compare(ours, incoming), quoteOf(r))}`
+    return quiet ? '' : `Updating ${head.slice(0, 7)}..${theirs.slice(0, 7)}\nFast-forward\n${summary(withRenames(compare(ours, incoming)), quoteOf(r))}`
   }
   if (f.has('--ff-only')) throw new GitError(128, `${DIVERGED}fatal: Not possible to fast-forward, aborting.\n`)
   const index = r.readIndex()
@@ -428,7 +460,7 @@ function merge(r: Repo, args: readonly string[]): GitResult | string {
   assertNoHook(r, ['pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-merge'])
   const tree = writeTree(r.indexTree(m.index))
   r.moveHead(writeCommit({ tree, parents: [head, theirs], author: identity(r, 'AUTHOR'), committer: identity(r, 'COMMITTER'), message: cleanMessage(message) }))
-  return quiet ? '' : `${m.log}Merge made by the 'ort' strategy.\n${summary(compare(ours, readTree(tree)), quoteOf(r))}`
+  return quiet ? '' : `${m.log}Merge made by the 'ort' strategy.\n${summary(withRenames(compare(ours, readTree(tree))), quoteOf(r))}`
 }
 const DIVERGED = 'hint: Diverging branches can\'t be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nhint: Disable this message with "git config set advice.diverging false"\n'
 
@@ -510,8 +542,8 @@ function commit(r: Repo, args: readonly string[], literal: boolean): string {
   r.moveHead(done)
   clearMerge(r)
   if (f.has('-q', '--quiet')) return ''
-  const deltas = compare(readTree(parentTree), tree)
-  const sum = deltas.length === 0 ? '' : summary(deltas, quoteOf(r)).split('\n').slice(deltas.length).join('\n')
+  const deltas = withRenames(compare(readTree(parentTree), tree))
+  const sum = deltas.length === 0 ? '' : summary(deltas, quoteOf(r), 'shortstat')
   const where = r.branch() ?? 'detached HEAD'
   return `[${where}${head ? '' : ' (root-commit)'} ${done.slice(0, 7)}] ${subject(message)}\n${sum}`
 }
@@ -650,6 +682,14 @@ function worktree(r: Repo, args: readonly string[]): GitResult | string {
       fs.rmSync(path, { recursive: true })
     }
     fs.rmSync(known.gitDir, { recursive: true })
+    return ''
+  }
+  if (sub === 'move') {
+    if (!known) return fatal(`'${f.rest[0]}' is not a working tree`)
+    const to = real(resolve(r.cwd, f.rest[1] as string))
+    if (fs.existsSync(to)) return fatal(`target '${f.rest[1]}' already exists`)
+    fs.renameSync(path, to)
+    fs.writeFileSync(join(known.gitDir, 'gitdir'), `${to}/.git\n`)
     return ''
   }
   if (sub !== 'add') return unsupported(args)
@@ -839,7 +879,7 @@ function diff(r: Repo, args: readonly string[], literal: boolean): GitResult | s
 }
 
 function revParse(r: Repo, args: readonly string[]): string {
-  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name')
+  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir')
   const absolute = f.get('--path-format') === 'absolute'
   // 相对路径的写法：在仓库根目录时是 .git，其余给出绝对路径或 ../
   const show = (p: string): string => (absolute ? p : p.startsWith(`${r.root}/.git`) ? relative(r.cwd, p) || '.' : p)
@@ -849,6 +889,7 @@ function revParse(r: Repo, args: readonly string[]): string {
     if (a === '--git-common-dir') out += `${show(r.commonDir)}\n`
     // --git-dir 在子目录里给绝对路径
     else if (a === '--git-dir') out += `${r.cwd === r.root || absolute ? show(r.gitDir) : r.gitDir}\n`
+    else if (a === '--absolute-git-dir') out += `${r.gitDir}\n`
     else if (a === '--show-toplevel') out += `${r.root}\n`
     else if (a === '--is-inside-work-tree') out += 'true\n'
   }
@@ -1113,6 +1154,24 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       if (!f.has('-r') || !b) return unsupported(args)
       return render(f.has('-M') ? withRenames(compare(a, b)) : compare(a, b), formatOf(f, quoteOf(r), 'raw'))
     }
+    case 'hash-object': {
+      const f = parse(args, '-w')
+      return f.rest.map((p) => `${writeObject('blob', fs.readFileSync(resolve(r.cwd, p)))}\n`).join('')
+    }
+    case 'read-tree':
+      if (args[1] !== '--empty' || args.length !== 2) return unsupported(args)
+      r.writeIndex(new Map())
+      return ''
+    case 'apply': return apply(r, args)
+    case 'update-index': {
+      const f = parse(args, '--add --cacheinfo=')
+      const [mode = '', oid = '', ...path] = (f.get('--cacheinfo') ?? unsupported(args)).split(',')
+      const index = r.readIndex()
+      index.set(path.join(','), [{ mode, oid }])
+      r.writeIndex(index)
+      return ''
+    }
+    case 'mv': return move(r, args)
     case 'write-tree': return `${writeTree(r.indexTree())}\n`
     case 'commit-tree': {
       const tree = r.rev(args[1] as string) as string
@@ -1133,6 +1192,63 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'fast-import': return fastImport(r, input ?? Buffer.alloc(0))
     default: return unsupported(args)
   }
+}
+
+/** 只支持本假 git 自己产生的文本补丁：上下文必须原样吻合，任何一处不符就整个不动 */
+function apply(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '--whitespace=')
+  const patch = fs.readFileSync(resolve(r.cwd, f.rest[0] ?? unsupported(args)), 'utf8')
+  const work = new Map<string, TreeFile | undefined>()
+  for (const part of patch.split(/^(?=diff --git )/m).filter((x) => x !== '')) {
+    const [head = '', ...rest] = part.split(/^(?=@@ )/m)
+    const path = /^diff --git a\/(.+) b\/\1$/m.exec(head)?.[1]
+    if (path === undefined || /^(rename|Binary|GIT binary)/m.test(head)) throw new Error('假 git 的 apply 只支持文本改动')
+    const created = /^new file mode (\d+)$/m.exec(head)?.[1]
+    const old = created ? undefined : r.workFile(path)
+    if (!created && !old) throw new GitError(1, `error: ${path}: No such file or directory\n`)
+    if (created && r.workFile(path)) throw new GitError(1, `error: ${path}: already exists in working directory\n`)
+    const src = old ? blobOf(old.oid).toString().split(/(?<=\n)/) : []
+    const out: string[] = []
+    let at = 0
+    for (const h of rest) {
+      const start = Number(/^@@ -(\d+)/.exec(h)?.[1])
+      const body = h.split(/(?<=\n)/).slice(1)
+      const lines = body.flatMap((l, i) => (l.startsWith('\\') ? [] : [body[i + 1]?.startsWith('\\') ? l.slice(0, -1) : l]))
+      const before = lines.filter((l) => !l.startsWith('+')).map((l) => l.slice(1))
+      const from = before.length === 0 ? start : start - 1
+      if (src.slice(from, from + before.length).join('') !== before.join('')) throw new GitError(1, `error: patch failed: ${path}:${start}\nerror: ${path}: patch does not apply\n`)
+      out.push(...src.slice(at, from), ...lines.filter((l) => !l.startsWith('-')).map((l) => l.slice(1)))
+      at = from + before.length
+    }
+    out.push(...src.slice(at))
+    const mode = created ?? /^new mode (\d+)$/m.exec(head)?.[1] ?? old?.mode ?? '100644'
+    work.set(path, /^deleted file mode/m.test(head) ? undefined : { mode, oid: writeObject('blob', Buffer.from(out.join(''))) })
+  }
+  for (const [p, file] of work) r.writeWork(p, file)
+  return ''
+}
+
+function move(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '-f -k')
+  const [from = '', to = '', ...more] = [...f.rest, ...(f.paths ?? [])]
+  if (more.length > 0) return unsupported(args)
+  const src = r.toRel(from)
+  let dst = r.toRel(to)
+  if (fs.existsSync(r.abs(dst)) && fs.statSync(r.abs(dst)).isDirectory()) dst = join(dst, basename(src))
+  const index = r.readIndex()
+  const hits = [...index.keys()].filter((p) => p === src || p.startsWith(`${src}/`))
+  const where = `source=${src}, destination=${dst}`
+  if (!fs.existsSync(r.abs(src))) return fatal(`bad source, ${where}`)
+  if (hits.length === 0) return fatal(`not under version control, ${where}`)
+  if (fs.existsSync(r.abs(dst))) return fatal(`destination exists, ${where}`)
+  if (!fs.existsSync(join(r.abs(dst), '..'))) return fatal(`renaming '${src}' failed: No such file or directory`)
+  fs.renameSync(r.abs(src), r.abs(dst))
+  for (const p of hits) {
+    index.set(dst + p.slice(src.length), index.get(p) as IndexEntry[])
+    index.delete(p)
+  }
+  r.writeIndex(index)
+  return ''
 }
 
 /** 只支持测试辅助用的那一种写法：在一个分支上提交若干内联文件 */

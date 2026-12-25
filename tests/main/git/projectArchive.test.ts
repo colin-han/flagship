@@ -3,7 +3,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { archiveProjectData, buildManifest, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, systemTar, type ArchiveOps } from '../../../src/main/git/projectArchive'
@@ -11,6 +11,7 @@ import { archiveFileName, archivePreviewSummary, detachedRefName, extraArchivedP
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
 import type { ResolvedPlan } from '../../../src/main/git/archivePlan'
+import { both, it, realOnly } from '../../helpers/realGit'
 
 // 真实（临时）git 仓库 + 系统 tar：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
@@ -136,7 +137,7 @@ const listTar = async (file: string): Promise<string[]> => (await systemTar.list
 describe('未提交改动随包保存（TK-521）', () => {
   const wt1 = (): string => path.join(wtRoot, 'worker-1')
 
-  it('有改动的 worktree：patch + 未跟踪文件进压缩包，被忽略的不进；干净的没有；归档后两个 worktree 都删除；恢复后状态与内容一致', async () => {
+  both('有改动的 worktree：patch + 未跟踪文件进压缩包，被忽略的不进；干净的没有；归档后两个 worktree 都删除；恢复后状态与内容一致', async () => {
     // 已跟踪文件的暂存改动 + 未暂存改动 + 子目录里的未跟踪文件 + 被忽略的文件
     await fs.writeFile(path.join(wt1(), 'staged.txt'), 's\n')
     await git(wt1(), 'add', 'staged.txt')
@@ -334,7 +335,7 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
 })
 
 describe('归档 → 恢复（真实 git + tar）', () => {
-  it('2 个 worktree（一个有未提交改动）：归档释放 worktree 与数据，恢复后回到原分支、原 HEAD，数据全部还原，压缩包改名为 .restored', async () => {
+  both('2 个 worktree（一个有未提交改动）：归档释放 worktree 与数据，恢复后回到原分支、原 HEAD，数据全部还原，压缩包改名为 .restored', async () => {
     const before = await snapshot(projectDir)
     const dirtyStatus = await git(path.join(wtRoot, 'worker-1'), 'status', '--porcelain')
     const head1 = await git(path.join(wtRoot, 'worker-1'), 'rev-parse', 'HEAD')
@@ -402,7 +403,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
     log.close()
   })
 
-  it('打包期间有新消息写入：按打包失败处理，数据不动', async () => {
+  realOnly('打包期间有新消息写入：按打包失败处理，数据不动', async () => {
     await fs.rm(path.join(projectDir, 'events.jsonl'))
     await fs.rmdir(path.join(projectDir, 'board.lock'))
     await ensureTimeline(projectDir)
@@ -430,7 +431,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
     log.close()
   })
 
-  it('打包失败：不删任何 worktree 或数据，不留 partial 与清单', async () => {
+  both('打包失败：不删任何 worktree 或数据，不留 partial 与清单', async () => {
     const before = await snapshot(projectDir)
     const failingTar = { ...systemTar, create: async () => Promise.reject(new Error('disk full')) }
     await expect(archiveProjectData(project(), ops({ tar: failingTar }))).rejects.toThrow('未删除任何 worktree 或数据')
@@ -467,7 +468,7 @@ describe('归档 → 恢复（真实 git + tar）', () => {
     ])
   })
 
-  it('detached HEAD 且提交不在任何分支上：建保护 ref，恢复时用它检出并删除 ref', async () => {
+  both('detached HEAD 且提交不在任何分支上：建保护 ref，恢复时用它检出并删除 ref', async () => {
     const wt = path.join(wtRoot, 'worker-2')
     await git(wt, 'checkout', '--detach')
     await fs.writeFile(path.join(wt, 'orphan.txt'), 'o\n')

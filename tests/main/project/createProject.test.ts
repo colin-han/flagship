@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import { WorktreeSetupService } from '../../../src/main/git/worktreeSetup'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
@@ -16,6 +16,7 @@ import { EventLog } from '../../../src/main/store/eventLog'
 import { ProjectStore, defaultSessions } from '../../../src/main/store/projectStore'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { fillMissingIdentities } from '../../../src/shared/workerIdentity'
+import { both, it, realOnly } from '../../helpers/realGit'
 
 // 用例里 beforeEach 初始化真实 git 仓库、createProject 创建真实 worktree：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
@@ -96,7 +97,7 @@ const exists = async (p: string): Promise<boolean> =>
   )
 
 describe('createProject + worktreeSetup', () => {
-  it('配置了初始化命令：每个新建 worktree 中真实执行一次，标记文件与日志可查；结果交给 reconcile；再次创建不重跑', async () => {
+  realOnly('配置了初始化命令：每个新建 worktree 中真实执行一次，标记文件与日志可查；结果交给 reconcile；再次创建不重跑', async () => {
     const cfg: ProjectConfig = {
       ...project(),
       worktreeSetup: { command: 'echo "$FLAGSHIP_ROLE@$FLAGSHIP_PROJECT ci=$CI" > .setup-marker && echo hello-log' }
@@ -127,7 +128,7 @@ describe('createProject + worktreeSetup', () => {
     expect(reconcile.mock.calls[0][0]).toEqual({})
   })
 
-  it('初始化命令失败不阻止项目创建：失败结果交给 reconcile', async () => {
+  realOnly('初始化命令失败不阻止项目创建：失败结果交给 reconcile', async () => {
     const cfg: ProjectConfig = { ...project(), worktreeSetup: { command: 'echo boom; exit 7' } }
     await createProject(cfg, { ...deps(), setup: new WorktreeSetupService({ paths, env: process.env, shellArgs: NON_LOGIN_SHELL }) })
     expect(reconcile).toHaveBeenCalledTimes(1)
@@ -161,7 +162,7 @@ describe('createProject', () => {
     expect(reconcile).not.toHaveBeenCalled()
   })
 
-  it('creates worktrees, saves config, writes prompts, then reconciles', async () => {
+  both('creates worktrees, saves config, writes prompts, then reconciles', async () => {
     const cfg = project()
     await createProject(cfg, deps())
     expect(trusted).toEqual([repo])

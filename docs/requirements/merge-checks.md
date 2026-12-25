@@ -102,6 +102,8 @@ flagship 仓库自己的检查分三层，见 §7。
 
 - **普通测试**不启动进程、不写真实磁盘：临时目录和消息数据库在内存里，git 由进程内的假实现应答（`tests/helpers/memory/`、`tests/helpers/fakeGit/`）。违反的用例会失败。
 - **耗时测试**只留真正验证 git、脚本、进程和磁盘行为的用例，每个文件启动的进程数有上限（`tests/helpers/processLimit.ts`）。
+- 用到 git 的测试文件两组都跑（`vitest.config.ts` 的 `BOTH_GROUPS_FILES`）：大多数用例只用假 git，标了 `both` / `realOnly` 的关键用例（合并、快进、冲突、清理、归档等）在耗时测试里用真 git 跑。
+- 普通测试每个文件用一个线程，不再各启动一个进程。
 - 假 git 与真 git 的一致性由 `tests/main/git/fakeGit.test.ts` 保证：同一组步骤两边各跑一遍，逐步比较退出码、输出和文件内容。
 
 `yarn check:merge`（`scripts/check-merge.mjs`，规则在 `scripts/check-merge-lib.mjs`）：

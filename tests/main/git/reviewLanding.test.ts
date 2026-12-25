@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { readFile, rm, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { cleanupReviewBranches, landReviewedCommit, reviewBranchName, taskOfReviewBranch, type LandingDeps } from '../../../src/main/git/reviewLanding'
 import { MergeDeferTracker, STALE_LANDING_HINT, type PendingLanding } from '../../../src/main/project/mergeNotice'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
+import { both, it } from '../../helpers/realGit'
 
 /**
  * reviewer 在自己的 worktree 合并、app 快进主工作分支（TK-514）：真实 git 临时仓库。
@@ -52,7 +53,8 @@ async function setup(): Promise<{
     taskBranch: (branch, file, content) => {
       sgit('switch', '-q', '--detach', 'develop')
       sgit('switch', '-q', '-c', branch)
-      execFileSync('sh', ['-c', `mkdir -p "$(dirname "${file}")" && printf '%s' "$1" > "${file}"`, 'sh', content], { cwd: scratch })
+      mkdirSync(dirname(join(scratch, file)), { recursive: true })
+      writeFileSync(join(scratch, file), content)
       sgit('add', file)
       sgit('commit', '-q', '-m', `feat: ${branch}`)
       sgit('switch', '-q', '--detach', 'develop')
@@ -76,7 +78,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
     expect(taskOfReviewBranch('task/TK-12-x')).toBeUndefined()
   })
 
-  it(
+  both(
     '正常合并：验证期间集成目录不动（无半合并状态）；快进到临时分支 HEAD，删除临时分支，reviewer worktree 回到 detached',
     async () => {
       const s = await setup()
@@ -107,7 +109,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
     REAL_PROCESS_TIMEOUT_MS
   )
 
-  it(
+  both(
     '冲突 / 检查失败：reviewer 丢弃临时分支，集成目录的 HEAD 与文件始终不变',
     async () => {
       const s = await setup()
@@ -137,7 +139,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
     REAL_PROCESS_TIMEOUT_MS
   )
 
-  it(
+  both(
     '验证期间主工作分支前进：拒绝快进并列出主工作分支新增的改动；合入最新主工作分支后重新快进成功',
     async () => {
       const s = await setup()
@@ -163,7 +165,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
     REAL_PROCESS_TIMEOUT_MS
   )
 
-  it(
+  both(
     '发布锁 / 文档锁存在：快进暂缓，主工作分支不动；集成目录未提交改动挡住 ff-only 时按 dirty 暂缓',
     async () => {
       const s = await setup()
