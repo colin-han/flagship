@@ -63,6 +63,19 @@ export function pendingInMain(t: Node, all: readonly Node[]): boolean {
   return main !== undefined && !isTaskClosed(main)
 }
 
+/** 子任务合进了主任务分支、但没进主工作分支（主任务没合回，取消了的也算）：界面上不能显示成已合并 / 待发布。 */
+export function unmergedToMain(t: Node, all: readonly Pick<Task, 'id' | 'status'>[]): boolean {
+  if (t.parentId === undefined || t.status !== 'merged') return false
+  const main = all.find((x) => x.id === t.parentId)
+  return main !== undefined && !LANDED.has(main.status) && main.status !== 'done'
+}
+
+export const IN_MAIN_LABEL = '已合入主任务'
+
+/** 尝试性主任务确认表单里的题号与「放弃」的选项下标。 */
+export const CONFIRM_QUESTION_ID = 'decision'
+export const CONFIRM_ABANDON_PICK = 2
+
 /** 还没开工：没有分支、没有派过。 */
 export const isUntouched = (t: Pick<Task, 'status' | 'assignee' | 'lastAssignee'> & { branch?: string }): boolean =>
   (t.status === 'todo' || t.status === 'blocked') && t.assignee === undefined && t.lastAssignee === undefined && t.branch === undefined

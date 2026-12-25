@@ -8,7 +8,7 @@ import { copyValueItems, taskBodyItems } from '../boardMenu'
 import { quoteInto } from '../quoteInto'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion } from '@flagship/board-core'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -50,9 +50,11 @@ import { GitDetail } from './GitDetail'
 import { FileDetail } from './FileDetail'
 import { fileRefTitle, parseFileRef } from '@shared/fileRefs'
 import { parseGitRef } from '../gitLogic'
-import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
+import { formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { TASK_STATUS_LABEL } from './labels'
+import { taskStatusText } from '../mainView'
+import { MainConfirmCard, MainTaskLine, ParentTaskLine, SubtaskList } from './MainTaskSection'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -431,6 +433,10 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const allTasks = useStore((s) => s.tasks)
   const openDetail = useStore((s) => s.openDetail)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
+  const depStatusText = (id: string, status: Task['status']): string => {
+    const x = allTasks.find((a) => a.id === id)
+    return x && unmergedToMain(x, allTasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[status]
+  }
   const phases = useStore((s) => s.phases)
   const phaseNote = taskPhaseNote(t, phases)
   const [phaseError, setPhaseError] = useState<string | null>(null)
@@ -445,7 +451,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
     <>
       <div className="task-summary" data-testid="task-summary">
         <div className="task-summary-chips">
-          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{stageLabel(displayStatus(t), hasRelease)}</span>
+          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{taskStatusText(t, allTasks, hasRelease)}</span>
           <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
           {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
           {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
@@ -473,12 +479,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
                 <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
                   {i.id}
                 </a>
-                （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
+                （{i.status === undefined ? '不存在' : depStatusText(i.id, i.status)}）
               </span>
             ))}
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <ParentTaskLine t={t} />
+        <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
         {t.status === 'todo' && t.pausedReason ? (
           <div className="task-summary-line" data-testid="task-paused">
@@ -510,7 +518,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <Markdown>{humanize(t.reviewNote)}</Markdown>
           </details>
         ) : null}
-        {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
+        {t.status === 'merged' && hasRelease && t.mergeUnknown && !unmergedToMain(t, allTasks) ? (
           <div className="drawer-review-note">
             <div className="field-label">无法判定合并提交</div>
             <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
@@ -530,6 +538,8 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {markError ? <div className="composer-error">{markError}</div> : null}
           </div>
         ) : null}
+        <MainConfirmCard t={t} />
+        <SubtaskList t={t} />
         <MenuZone build={() => taskBodyItems(t.body)}>
           <div data-testid="task-body">
             <Markdown>{humanize(t.body)}</Markdown>
@@ -563,7 +573,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
           </TaskFold>
           <TaskResourceSection t={t} />
-          <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
+          <TaskChangesSection
+            taskId={t.id}
+            status={t.status}
+            branch={t.branch}
+            mergeCommit={t.mergeCommit}
+            version={t.updatedAt}
+            {...(t.main ? { title: '整体改动（相对主工作分支）' } : t.parentId ? { title: '本子任务的改动' } : {})}
+          />
         </div>
         <div className="task-comments" data-testid="task-comments">
           <div className="field-label">留言与动态</div>

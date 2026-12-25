@@ -1,4 +1,5 @@
 import type { Discussion, BoardTask as Task } from './types'
+import { unmergedToMain } from './mainTasks'
 import { dependencyState, DEPENDENCY_DONE, type DepInfo } from './dependencies'
 
 /** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；讨论号与自由文本原因存在 blockedOn。 */
@@ -77,6 +78,11 @@ export interface BlockedAction {
 export function planBlockedReconcile(tasks: readonly Task[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): BlockedAction[] {
   const dStatus = new Map(discussions.map((d) => [d.id, d.status]))
   const byId = new Map(tasks.map((t) => [t.id, t]))
+  const mergedVerb = (id: string): string => {
+    const x = byId.get(id)
+    if (x && unmergedToMain(x, tasks)) return '已合入主任务'
+    return x?.status === 'merged' ? '已合并' : '已完成'
+  }
   const out: BlockedAction[] = []
   for (const t of tasks) {
     if (t.status === 'todo' && t.dependsOn?.length) {
@@ -100,7 +106,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
       const fresh = [...st.doneTasks, ...st.doneDiscussions].filter((id) => !noted.has(id))
       if (fresh.length > 0) {
         const still = [...st.pendingTasks, ...st.pendingDiscussions]
-        const verb = (id: string): string => (id.startsWith('D-') ? '已定论' : byId.get(id)?.status === 'merged' ? '已合并' : '已完成')
+        const verb = (id: string): string => (id.startsWith('D-') ? '已定论' : mergedVerb(id))
         out.push({ id: t.id, to: 'note', noted: fresh, note: `${fresh.map((id) => `${id} ${verb(id)}`).join('；')}；仍在等 ${still.join('、')}` })
       }
       continue
@@ -110,7 +116,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
       if (!(t.blockedOn?.noted ?? []).includes(REASON_NOTED)) out.push({ id: t.id, to: 'note', noted: [REASON_NOTED], note: `依赖 / 讨论已满足，仍在等：${w.reason}` })
       continue
     }
-    const done = w.tasks.map((id) => `${id} 已${byId.get(id)?.status === 'merged' ? '合并' : '完成'}`)
+    const done = w.tasks.map((id) => `${id} ${mergedVerb(id)}`)
     const settled = w.discussions.map((d) => `${d} 已定论`)
     out.push({ id: t.id, to: 'todo', note: `挂起解除：${[...done, ...settled].join(' / ')}` })
   }

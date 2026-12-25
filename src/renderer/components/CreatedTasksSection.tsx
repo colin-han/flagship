@@ -3,7 +3,7 @@ import type { Task } from '@shared/types'
 import { effectiveReleaseBranch } from '@shared/release'
 import { tasksCreatedBy, visibleCreatedTasks } from '@shared/createdTasks'
 import { useStore } from '../store'
-import { displayStatus, stageLabel } from '../taskDisplay'
+import { taskStatusText } from '../mainView'
 
 /**
  * 概览里的「创建的任务」区块（TK-304）：列出由某个 Monitor / scheduler 创建的任务，创建时间倒序，默认最近 20 条；
@@ -13,6 +13,7 @@ export function CreatedTasksSection({ owners, testId }: { owners: readonly strin
   const tasks = useStore((st) => st.tasks)
   const openDetail = useStore((st) => st.openDetail)
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
+  const allTasks = useStore((st) => st.tasks)
   const [showAll, setShowAll] = useState(false)
   const all = tasksCreatedBy(tasks, owners)
   const { shown, hidden } = visibleCreatedTasks(all, showAll)
@@ -34,7 +35,7 @@ export function CreatedTasksSection({ owners, testId }: { owners: readonly strin
               <button type="button" className="created-task-row" data-testid="created-task" onClick={() => openDetail(t.id)}>
                 <span className="mono item-id">{t.id}</span>
                 <span className="created-task-title">{t.title}</span>
-                <span className={`tag status-${t.status}`}>{stageLabel(displayStatus(t), hasRelease)}</span>
+                <span className={`tag status-${t.status}`}>{taskStatusText(t, allTasks, hasRelease)}</span>
                 <span className="sch-dim">
                   {t.priority}
                   {t.level !== undefined ? ` · L${t.level}` : ''}

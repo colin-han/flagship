@@ -1,5 +1,5 @@
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
-import { canComment, PHASE_STATUS_LABEL, sortPhases } from '@flagship/board-core'
+import { canComment, PHASE_STATUS_LABEL, sortPhases, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import type { RepoFileSearch } from '@shared/discussionRepo'
 import type { MentionObjectKind } from '@shared/mentionObject'
 import type { MonitorView } from '@shared/monitor'
@@ -87,7 +87,9 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const ts = [...(o.tasks ?? [])].sort(byNum)
   for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
     const closed = !canComment(t.status)
-    out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${TASK_STATUS_LABEL[t.status]}（留言已关闭）` : TASK_STATUS_LABEL[t.status], ...(closed ? { disabled: true } : {}) })
+    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]
+    const owner = t.parentId === undefined ? status : `${t.parentId} 的子任务 · ${status}`
+    out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${owner}（留言已关闭）` : owner, ...(closed ? { disabled: true } : {}) })
   }
   const ps = sortPhases(o.phases ?? [])
   for (const p of [...ps.filter((x) => x.status === 'active' || x.status === 'planned'), ...ps.filter((x) => x.status !== 'active' && x.status !== 'planned')]) {

@@ -2,12 +2,13 @@ import type { NameBook } from './workerNames'
 import type { Phase, Task, TaskStatus } from '@shared/types'
 import { GLOSSARY, type GlossaryKey } from '@shared/glossary'
 import { LEVEL_HINT, levelOf, notReadyReason, tiersFor, type RunMode } from '@shared/dispatchRules'
-import { isRejectionAlert, isStalled } from './attention'
+import { IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
+import { isRejectionAlert, isStalled, isTaskDone } from './attention'
 
 /** 右栏任务条目的纯逻辑（TK-200）：主状态、执行者短名、组内排序、次要信息折叠。 */
 
 /** 第 2 行唯一的主状态标签。 */
-export type MainStatusKind = 'blocked' | 'paused' | 'rejected' | 'stalled' | 'running' | 'review' | 'todo' | 'pending' | 'done' | 'cancelled'
+export type MainStatusKind = 'blocked' | 'paused' | 'rejected' | 'stalled' | 'running' | 'review' | 'todo' | 'pending' | 'done' | 'cancelled' | 'inMain' | 'confirm'
 export interface MainStatus {
   kind: MainStatusKind
   label: string
@@ -26,6 +27,8 @@ const STATUS_GLOSSARY: Record<MainStatusKind, GlossaryKey> = {
   todo: 'taskTodo',
   pending: 'pendingRelease',
   done: 'taskDone',
+  inMain: 'taskInMain',
+  confirm: 'mainConfirm',
   cancelled: 'taskCancelled'
 }
 
@@ -39,7 +42,8 @@ export const statusGlossaryHint = (kind: MainStatusKind): string => {
  * 每个任务只显示一个主状态，按优先级取：挂起 > 已暂停 > 打回 > 停滞 > 执行中 > 待合并 > 待派单 > 待发布 > 已完成。
  * 打回连续多次 / 久未处理（isRejectionAlert）用红色，普通打回中性；`shown` 是 displayStatus 的结果。
  */
-export function mainStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean): MainStatus {
+export function mainStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[] = []): MainStatus {
+  if (unmergedToMain(t, all)) return { kind: 'inMain', label: IN_MAIN_LABEL, tone: 'neutral' }
   if (t.status === 'blocked') return { kind: 'blocked', label: '挂起', tone: 'blocked' }
   if (t.status === 'todo' && t.pausedReason) return { kind: 'paused', label: '已暂停', tone: 'neutral' }
   if (t.status === 'rejected') return { kind: 'rejected', label: '打回', tone: isRejectionAlert(t, now) ? 'alert' : 'neutral' }
@@ -91,9 +95,10 @@ export const taskNumber = (id: string): number => {
   return m ? Number(m[1]) : 0
 }
 
-/** 未收尾组内排序：先按状态档，同档按优先级，再按任务号倒序。不修改入参。 */
-export function sortOpenTasks(tasks: readonly Task[], now: number): Task[] {
-  return [...tasks].sort((a, b) => openRank(a, now) - openRank(b, now) || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || taskNumber(b.id) - taskNumber(a.id))
+/** 未收尾组内排序：先按状态档，同档按优先级，再按任务号倒序；主任务按自己和未收尾子任务里最紧要的一个排。不修改入参。 */
+export function sortOpenTasks(tasks: readonly Task[], now: number, childrenOf: (id: string) => readonly Task[] = () => []): Task[] {
+  const rank = (t: Task): number => Math.min(openRank(t, now), ...childrenOf(t.id).filter((c) => !isTaskDone(c)).map((c) => openRank(c, now)))
+  return [...tasks].sort((a, b) => rank(a) - rank(b) || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || taskNumber(b.id) - taskNumber(a.id))
 }
 
 export interface Chip {

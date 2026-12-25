@@ -44,6 +44,8 @@ export interface SearchDoc {
   label: string
   /** 编号数字（编号模式前缀匹配用）；没有编号为 undefined */
   num?: number
+  /** 子任务所属主任务的 key：命中子任务时主任务一起列出 */
+  parentKey?: string
   /** 名字（agent / Monitor / scheduler 显示名、阶段名）与其拼音首字母（小写） */
   name?: string
   nameInitials?: string
@@ -82,6 +84,8 @@ export interface SearchHit {
   /** 命中位置（内容 / 历史记录），如“正文”“进展记录 · 11-25” */
   where?: string
   snippet?: SearchSnippet
+  /** 排在所属主任务下面的子任务 */
+  under?: boolean
 }
 
 export interface SearchGroup {
@@ -262,6 +266,21 @@ export function toHit(s: Pick<Scored, 'doc' | 'tier' | 'where' | 'snippet'>): Se
   return { doc, tier: s.tier, ...(s.where ? { where: s.where } : {}), ...(s.snippet ? { snippet: s.snippet } : {}) }
 }
 
+/** 子任务和它的主任务排在一起：主任务（命中与否）在前，取组内第一个相关命中的位置。 */
+function withParents(hits: readonly Scored[], docs: readonly SearchDoc[]): SearchHit[] {
+  const byKey = new Map(docs.filter((d) => d.kind === 'task').map((d) => [d.key, d]))
+  const found = new Map(hits.map((h) => [h.doc.key, h]))
+  const done = new Set<string>()
+  return hits.flatMap((h) => {
+    if (done.has(h.doc.key)) return []
+    const parent = h.doc.parentKey === undefined ? undefined : byKey.get(h.doc.parentKey)
+    const head = parent ?? h.doc
+    const family = hits.filter((x) => x.doc.parentKey === head.key && !done.has(x.doc.key))
+    for (const x of [head.key, ...family.map((f) => f.doc.key)]) done.add(x)
+    return [toHit(found.get(head.key) ?? { doc: head, tier: h.tier }), ...family.map((f) => ({ ...toHit(f), under: true }))]
+  })
+}
+
 /**
  * 搜索：返回按类型分组的结果。「全部」页签每组最多 {@link GROUP_LIMIT} 条（total 为总数，界面据此显示「更多」）；
  * 单类型页签只有一组，最多 {@link TAB_LIMIT} 条。空输入返回空分组（界面改显示最近访问）。
@@ -288,7 +307,7 @@ export function searchDocs(docs: readonly SearchDoc[], raw: string, requestedTab
   const groups: SearchGroup[] = []
   for (const kind of tab === 'all' ? SEARCH_KINDS : [tab]) {
     const all = scored.filter((s) => s.doc.kind === kind)
-    if (all.length > 0) groups.push({ kind, hits: all.slice(0, limit).map(toHit), total: all.length })
+    if (all.length > 0) groups.push({ kind, hits: kind === 'task' ? withParents(all.slice(0, limit), pool) : all.slice(0, limit).map(toHit), total: all.length })
   }
   // 编号模式：编号精确命中的对象所在的组排到最前
   if (q.id && q.id.digits !== '') {
