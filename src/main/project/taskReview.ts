@@ -66,6 +66,8 @@ export interface SessionInjectorOptions {
     add: (entry: { key: string; text: string; createdAt: number; immediate?: true }) => void
     remove: (key: string) => void
   }
+  /** 入队后、写出前回调 */
+  onQueued?: (key: string) => void
   /** 一条消息成功写出后回调（跨项目沟通据此确认对方已接收，TK-361） */
   onDelivered?: (key: string, info: { busy: boolean; immediate: boolean }) => void | Promise<void>
   now?: () => number
@@ -104,6 +106,7 @@ export class SessionInjector {
     // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
     const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, createdAt: (this.opts.now ?? Date.now)() }
     this.push(entry)
+    this.opts.onQueued?.(key)
     if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}) })
     this.flush()
     return true

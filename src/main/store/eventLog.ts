@@ -23,6 +23,9 @@ export class EventLog extends EventEmitter {
     this.file = new EventFile(projectDir)
   }
 
+  /** 写入数据库前补上触发者与答复关系（见 TimelineLinks）；不能抛错 */
+  enrich?: (items: readonly NewItem[]) => Promise<readonly NewItem[]>
+
   /** 已启用数据库时返回它；没有迁移返回 undefined；损坏或不见了抛错。 */
   timeline(): TimelineDb | undefined {
     return timelineOf(this.projectDir)
@@ -34,8 +37,8 @@ export class EventLog extends EventEmitter {
     return super.on(eventName, listener as (...args: unknown[]) => void)
   }
 
-  async append(e: NewEvent): Promise<FlagshipEvent> {
-    const [event] = await this.commit([{ event: e }])
+  async append(e: NewEvent, more: Omit<NewItem, 'event' | 'record' | 'sourceKey'> = {}): Promise<FlagshipEvent> {
+    const [event] = await this.commit([{ event: e, ...more }])
     return event as FlagshipEvent
   }
 
@@ -45,9 +48,10 @@ export class EventLog extends EventEmitter {
    * 旧文件：先写看板文件、再逐条追加事件；讨论记录和留言已经在看板文件里，不另外写。
    */
   async commit(items: readonly NewItem[], file?: { path: string; content: string }): Promise<FlagshipEvent[]> {
+    const linked = this.timeline() && this.enrich ? await this.enrich(items) : items
     const db = this.timeline()
     if (db) {
-      const events = await commitTimeline(this.projectDir, db, items, file)
+      const events = await commitTimeline(this.projectDir, db, linked, file)
       for (const e of events) this.notify(e)
       return events
     }

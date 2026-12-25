@@ -48,6 +48,10 @@ import { collectRestoreScene } from './restoreDiagnostics'
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
+/** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
+const AGENT_MESSAGE_MS = 30_000
+const readAgentMessages = (ctx: ProjectContext): void => void ctx.agentMessages.collect().catch((e: unknown) => console.error('[agent 消息] 读取失败：', errMsg(e)))
+
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
   private readonly h: ProjectLifecycleServiceHost
@@ -653,6 +657,9 @@ export class ProjectLifecycleService {
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
     void ctx.runLog.start()
+    readAgentMessages(ctx)
+    ctx.agentMessageTimer = setInterval(() => readAgentMessages(ctx), AGENT_MESSAGE_MS)
+    ctx.agentMessageTimer.unref?.()
     ctx.sessions.on('change', (all: SessionRuntime[]) => {
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
@@ -735,6 +742,7 @@ export class ProjectLifecycleService {
     ctx.activated = false
     if (this.h.started.remove(ctx.cfg.slug)) this.broadcastRunning()
     ctx.sessions.stopPolling()
+    clearInterval(ctx.agentMessageTimer)
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)

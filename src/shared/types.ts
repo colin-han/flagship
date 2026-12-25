@@ -279,6 +279,8 @@ export type EventKind =
   | 'session_interrupted'
   /** 外部程序经 `flagship send` 发给会话的消息（D-117）：来源、收件会话、正文、是否送达；ref = 会话名 */
   | 'external_message'
+  /** 本项目会话之间的消息（TK-560）：从发送方的会话记录读到，actor 发给 to */
+  | 'agent_message'
 /** 用户消息的图片附件：n 是消息内的编号（文本中的 `[Image #n]`），path 是 app 保存的绝对路径。 */
 export interface Attachment {
   n: number
@@ -307,6 +309,8 @@ export interface FlagshipEvent {
   configTargets?: ConfigTarget[]
   /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
   targetRef?: string
+  /** agent_message 事件：收件会话名 */
+  to?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */
   movedTo?: string
   /** misroute 事件：收件人把用户输入转交给别的会话（TK-300），供 health-monitor 统计分诊盲区 */

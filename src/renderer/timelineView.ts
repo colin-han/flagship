@@ -47,6 +47,7 @@ const KIND_CATEGORY: Partial<Record<EventKind, EventCategory>> = {
   login: 'session',
   intervention: 'session',
   routed: 'session',
+  agent_message: 'session',
   error: 'alert',
   notice: 'alert',
   session_env_mismatch: 'alert'

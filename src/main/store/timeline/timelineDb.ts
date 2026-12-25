@@ -83,10 +83,16 @@ export interface NewItem {
   replyTo?: number
   /** 由哪一条触发；新建对象据此追溯来源 */
   cause?: number
+  /** 事件的 actor 不是会话时，实际是哪个会话做的（如手动运行计划任务） */
+  by?: string
+  /** 由这条产生的对象：把它的来源（用户请求，没有则是它自己）关联过去 */
+  originFor?: readonly string[]
   /** 另外属于哪些对象 */
   objects?: Entry['objects']
   /** 防止重复记录：已有相同标识的记录时整条跳过 */
   sourceKey?: string
+  /** 写入时已经知道送到了谁那里 */
+  delivered?: readonly { session: string; at: string }[]
 }
 
 export type DeliveryState = 'queued' | 'delivered' | 'failed'
@@ -269,11 +275,20 @@ export class TimelineDb {
     if (e.type === 'message' && e.replyTo !== undefined && e.author !== 'user') {
       for (const o of this.objectsOf(e.replyTo)) this.own(e.seq, o.object, o.role === 'origin' ? 'origin' : 'reply')
     }
-    const created = CREATED_KINDS.has(e.kind) && e.cause !== undefined ? e.objects.find((o) => o.role === 'about') : undefined
-    const origin = created && this.originOf(e.cause as number)
-    if (!created || origin === undefined) return
-    this.own(origin, created.object, 'origin')
-    for (const r of this.sql("SELECT seq FROM entries WHERE reply_to = ? AND type = 'message' AND author <> 'user'").all(origin) as { seq: number }[]) this.own(r.seq, created.object, 'origin')
+    const created = CREATED_KINDS.has(e.kind) ? e.objects.find((o) => o.role === 'about') : undefined
+    if (created && e.cause !== undefined) this.adopt(created.object, e.cause)
+  }
+
+  /** 从 from 向上找到来源，连同对它的答复一起关联到新对象。 */
+  private adopt(object: string, from: number): void {
+    const origin = this.originOf(from)
+    if (origin === undefined) return
+    this.own(origin, object, 'origin')
+    for (const r of this.sql("SELECT seq FROM entries WHERE reply_to = ? AND type = 'message' AND author <> 'user'").all(origin) as { seq: number }[]) this.own(r.seq, object, 'origin')
+  }
+
+  brief(seq: number): { type: string; kind: string; author: string; body: string } | undefined {
+    return this.sql('SELECT type, kind, author, body FROM entries WHERE seq = ?').get(seq) as { type: string; kind: string; author: string; body: string } | undefined
   }
 
   // ---------- 送达（§5 ③） ----------
@@ -292,6 +307,26 @@ export class TimelineDb {
   deliveries(seq?: number): Delivery[] {
     const rows = this.sql('SELECT seq, session, state, queued_at, delivered_at, note FROM deliveries WHERE ? IS NULL OR seq = ? ORDER BY seq, session').all(seq ?? null, seq ?? null) as unknown as { seq: number; session: string; state: DeliveryState; queued_at: string | null; delivered_at: string | null; note: string | null }[]
     return rows.map((r) => ({ seq: r.seq, session: r.session, state: r.state, ...(r.queued_at !== null ? { queuedAt: r.queued_at } : {}), ...(r.delivered_at !== null ? { deliveredAt: r.delivered_at } : {}), ...(r.note !== null ? { note: r.note } : {}) }))
+  }
+
+  /**
+   * 某会话在 at 这一刻正在处理哪一条：最近送达它的那条。之后又收到过对不上记录的 app 通知时返回 undefined——
+   * 不能把由那条通知引起的动作算到更早的用户消息上。
+   */
+  triggerOf(session: string, at: string): number | undefined {
+    const r = this.sql("SELECT seq, delivered_at AS at FROM deliveries WHERE session = ? AND state = 'delivered' AND delivered_at <= ? ORDER BY delivered_at DESC, seq DESC LIMIT 1").get(session, at) as { seq: number; at: string } | undefined
+    const other = this.getMeta(`turn:${session}`)
+    return r && !(other !== undefined && other > r.at && other <= at) ? r.seq : undefined
+  }
+
+  /** 会话收到了一条不在时间线里的通知。 */
+  noteOtherTurn(session: string, at: string): void {
+    this.setMeta(`turn:${session}`, at)
+  }
+
+  /** 与某个对象有关的最近一条。 */
+  latestAbout(object: string): number | undefined {
+    return (this.sql('SELECT MAX(seq) AS seq FROM entry_objects WHERE object = ?').get(object) as { seq: number | null }).seq ?? undefined
   }
 
   hasSource(key: string): boolean {
@@ -367,6 +402,8 @@ export class TimelineDb {
     if (full.cause === full.replyTo) delete full.cause
     this.insertEntry(full, it.sourceKey)
     this.link(full)
+    for (const o of it.originFor ?? []) this.adopt(o, e.seq)
+    for (const d of it.delivered ?? []) this.recordDelivery({ seq: e.seq, session: d.session, state: 'delivered', at: d.at })
   }
 
   fileWritten(ids: readonly number[]): void {

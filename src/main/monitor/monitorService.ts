@@ -1,6 +1,7 @@
 import { internalMonitorName, monitorLabel, resolveMonitor } from '../../shared/monitorIdentity'
 import { validateDisplayName } from '../../shared/workerIdentity'
 import type { EventLog } from '../store/eventLog'
+import type { NewItem } from '../store/timeline/timelineDb'
 import type { MonitorConfig, MonitorDetail, MonitorFileKind, MonitorStatus, MonitorView } from '../../shared/monitor'
 import type { MonitorRunner } from './monitorRunner'
 import { MONITOR_DEFAULTS, type MonitorStore, type MonitorUpdate } from './monitorStore'
@@ -40,6 +41,9 @@ export interface MonitorCreateInput {
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** 项目级 Monitor 服务：配置存储 + 脚本运行器 + 会话创建 / 移除 + 时间线事件，MCP 工具与界面 IPC 共用。 */
+/** 事件的 ref 是内部名；时间线按编号 M-n 归属。 */
+const about = (c: MonitorConfig): Pick<NewItem, 'objects'> => (c.monitorId === undefined ? {} : { objects: [{ object: `M-${c.monitorId}`, role: 'about' }] })
+
 export class MonitorService {
   constructor(private readonly d: MonitorServiceDeps) {}
 
@@ -124,7 +128,7 @@ export class MonitorService {
       kind: 'monitor_created',
       ref: name,
       text: `创建 Monitor ${monitorLabel(name, config)}（待用户批准后启动脚本；debounce ${config.debounceSec}s，最小间隔 ${config.minIntervalSec}s，每批最多 ${config.maxBatchLines} 行）`
-    })
+    }, about(config))
     return this.view(name, config)
   }
 
@@ -146,7 +150,7 @@ export class MonitorService {
     const problem = validateDisplayName(next, await this.otherNames(name))
     if (problem) throw new Error(`Monitor 显示名不合法：${problem}`)
     const { config, before } = await this.d.store.rename(name, next)
-    if (before !== next) await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 把 Monitor ${monitorLabel(name, config).replace(/（.*）$/, '')} 的显示名由「${before}」改为「${next}」` })
+    if (before !== next) await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 把 Monitor ${monitorLabel(name, config).replace(/（.*）$/, '')} 的显示名由「${before}」改为「${next}」` }, about(config))
     return this.view(name, config)
   }
 
@@ -162,7 +166,7 @@ export class MonitorService {
     if (patch.instructions !== undefined && !patch.instructions.trim()) throw new Error('处理要求不能为空')
     const r = await this.d.store.update(name, patch)
     if (r.summary.length > 0) {
-      await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 修改 Monitor ${name}：${r.summary.join('；')}` })
+      await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 修改 Monitor ${name}：${r.summary.join('；')}` }, about(r.config))
     }
     if (r.instructionsChanged) await this.d.refreshPrompt(name)
     await this.sync(name, r.config, r.scriptChanged)
@@ -178,7 +182,7 @@ export class MonitorService {
   async approve(name: string, actor: string): Promise<MonitorView> {
     const before = (await this.d.store.get(name)).config
     const config = await this.d.store.approve(name)
-    if (!before.approved) await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 批准了 Monitor ${name}，脚本开始运行` })
+    if (!before.approved) await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 批准了 Monitor ${name}，脚本开始运行` }, about(config))
     await this.sync(name, config, false)
     return this.view(name, config)
   }
@@ -193,7 +197,7 @@ export class MonitorService {
   async restart(name: string, actor: string): Promise<MonitorView> {
     const { config } = await this.d.store.get(name)
     if (!MonitorService.runnable(config)) throw new Error(`monitor ${name} 当前不会运行（${this.summaryOf(config, this.d.runner.status(name))}）`)
-    await this.d.events.append({ actor, kind: 'monitor_run', ref: name, text: `${actor} 重启 Monitor ${name} 的脚本` })
+    await this.d.events.append({ actor, kind: 'monitor_run', ref: name, text: `${actor} 重启 Monitor ${name} 的脚本` }, about(config))
     await this.d.runner.restart(name)
     return this.view(name, config)
   }
@@ -205,7 +209,7 @@ export class MonitorService {
     this.d.runner.stop(name)
     await this.d.store.archive(name)
     await this.d.removeSession(name)
-    await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 归档了 Monitor ${name}（停止脚本与会话，文件保留）` })
+    await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 归档了 Monitor ${name}（停止脚本与会话，文件保留）` }, about(cur.config))
   }
 
   private async sync(name: string, config: MonitorConfig, scriptChanged: boolean): Promise<void> {
