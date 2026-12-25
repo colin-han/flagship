@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   assertRefName,
   branchVsRemote,
@@ -14,6 +14,7 @@ import {
   type GitDeps,
   type GitRun
 } from '../../../src/main/git/gitStatus'
+import { both, it } from '../../helpers/realGit'
 
 const STATUS = [
   '# branch.oid 0123456789abcdef',
@@ -95,7 +96,7 @@ describe('repoStatus', () => {
     if (a[0] === 'log') return 'abc1234\tp\tlast commit\t1700000000\n'
     return undefined
   }
-  it('相对主工作分支 ahead=right behind=left，含最近提交', async () => {
+  both('相对主工作分支 ahead=right behind=left，含最近提交', async () => {
     const s = await repoStatus('/w', 'develop', deps(handler))
     expect(s.vsMain).toEqual({ ahead: 4, behind: 2 })
     expect(s.last?.subject).toBe('last commit')

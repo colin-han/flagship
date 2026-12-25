@@ -1,9 +1,10 @@
 import { rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect } from 'vitest'
 import { ARTIFACT_LOCK, commitPaths, realGit, RELEASE_LOCK, withArtifactLock, type ArtifactGitDeps } from '../../../src/main/artifacts/artifactGit'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
+import { both, it } from '../../helpers/realGit'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -28,7 +29,7 @@ function fakeDeps(onSleep: (n: number) => Promise<void> | void = () => undefined
 }
 
 describe('Artifact 提交到集成目录（TK-339）', () => {
-  it(
+  both(
     '只提交给定路径；没有变化时不提交；删除的路径一并提交',
     async () => {
       const r = await makeRepo()

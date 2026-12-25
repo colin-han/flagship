@@ -3,7 +3,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi } from 'vitest'
 import { realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { QuickChangeService } from '../../../src/main/review/quickChangeService'
@@ -17,6 +17,7 @@ import type { ReviewAction } from '../../../src/shared/review/types'
 import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
+import { both, it, realOnly } from '../../helpers/realGit'
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -140,7 +141,7 @@ const act = async (app: App, id: string, a: ReviewAction): Promise<string> => ap
 const FIX = { 'src/a.ts': 'one\n2\nthree\n' }
 
 describe('直改：发起、检查、合入', () => {
-  it('改一行：不建任务、不跑命令；合入后主工作分支快进到用户看的提交，讨论定论，分支清理', async () => {
+  both('改一行：不建任务、不跑命令；合入后主工作分支快进到用户看的提交，讨论定论，分支清理', async () => {
     const app = boot()
     const { id, branch } = await startWith(app, FIX)
     expect(branch).toBe(`quick/${id}-fix-label`)
@@ -210,7 +211,7 @@ describe('直改：发起、检查、合入', () => {
     expect(v?.checks.tests).toEqual([{ command: "echo test 'spec/a b.ts'", status: 'passed', output: 'test spec/a b.ts\n' }])
   })
 
-  it('改了测试但没有命令：要求给出；失败、命令不存在、超时都不开审查', async () => {
+  realOnly('改了测试但没有命令：要求给出；失败、命令不存在、超时都不开审查', async () => {
     const app = boot()
     const { id } = await startWith(app, { 'tests/a.test.ts': 'x\n' })
     await expect(app.quick.submit(id, { body: 'x' })).rejects.toThrow('testCommand')
@@ -250,7 +251,7 @@ describe('直改：不会合入用户没看过的内容', () => {
     expect(d.body).toContain('内容在你看过第 1 版之后又变了')
   })
 
-  it('主工作分支前进、改动没变：Architect 合入最新后自动合入', async () => {
+  both('主工作分支前进、改动没变：Architect 合入最新后自动合入', async () => {
     const app = boot()
     const { id } = await startWith(app, FIX)
     await submit(app, id)
@@ -432,7 +433,7 @@ describe('直改：转为任务、放弃、撤销、线索', () => {
     expect(await trunk()).toBe(before)
   })
 
-  it('撤销：反向改动再走一次审查，合入后内容还原', async () => {
+  realOnly('撤销：反向改动再走一次审查，合入后内容还原', async () => {
     const app = boot()
     const { id } = await startWith(app, FIX)
     await submit(app, id)

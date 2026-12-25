@@ -14,6 +14,7 @@ import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
 import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
+import { withLock } from '../../src/main/store/atomicFile'
 import { EventLog } from '../../src/main/store/eventLog'
 import { loadSettings } from '../../src/main/settings'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
@@ -2184,6 +2185,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     const innerTar = inner.tar!
     const notes: string[] = []
     const scenes: string[] = []
+    // 看门狗只报一次：用真实的短时限时，机器一慢就会在更早的阶段先报掉，等不到要验证的那一步
+    const clock = manualClock()
     controller = makeController({
       archiveIo: {
         ...inner,
@@ -2201,6 +2204,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
       startup: { mark: () => undefined, span: () => undefined, note: (l) => void notes.push(l) },
       restoreWatchdog: {
         timeoutMs: 20,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
         collect: async (stage) => ({ stage, locks: [`${join(paths.dataDir, 'demo.lock')}（持有进程：123 git status）`], processes: ['456 claude -p --input-format stream-json'] })
       }
     })
@@ -2209,6 +2214,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
     block = true
     const restoring = controller.lifecycle.restoreProject(1, 'alpha')
+    await waitFor(() => expect(scenes).toHaveLength(1))
+    clock.advance(20)
     await waitFor(() => expect(broadcasts.some((b) => b.channel === IPC_PUSH.appError && String(b.args[0]).includes('卡住'))).toBe(true))
     release()
     await restoring
@@ -2232,6 +2239,27 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(existsSync(paths.projectDir('alpha'))).toBe(false)
     expect(existsSync(join(paths.projectDir('beta'), 'project.json'))).toBe(true)
     expect((await controller.listProjects()).map((p) => p.slug)).toEqual(['beta'])
+  })
+
+  it('删除：等后台还没写完的内容写完再删目录，不会删到一半又被建出来（TK-576）', async () => {
+    await controller.openProject(1, 'alpha')
+    const dir = paths.projectDir('alpha')
+    let finish!: () => void
+    const gate = new Promise<void>((r) => (finish = r))
+    let existedAtWrite = false
+    const late = withLock(join(dir, 'late.lock'), async () => {
+      await gate
+      existedAtWrite = existsSync(join(dir, 'project.json'))
+      await writeFile(join(dir, 'late.txt'), 'x')
+    })
+    const deleting = controller.deleteProject(1, 'alpha', 'Project alpha', { worktrees: false, branches: false })
+    await waitFor(() => expect(stopped).toHaveLength(ROLES.length))
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    finish()
+    await late
+    expect(await deleting).toMatchObject({ ok: true, report: { items: [{ kind: 'data', ok: true }] } })
+    expect(existedAtWrite).toBe(true)
+    expect(existsSync(dir)).toBe(false)
   })
 
   it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {

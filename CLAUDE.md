@@ -120,6 +120,12 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。
 - 测试不得依赖真实耗时：需要"过一段时间"的用例用注入的时钟 / 定时器（`tests/helpers/clock.ts` 的 `manualClock`，或 `vi.useFakeTimers`），等待异步结果用 `tests/helpers/waitFor.ts` 的 `waitFor`（上限 20 秒，条件满足即返回），不要 `sleep` 一个"应该够了"的时长，也不要用 `vi.waitFor` 默认的 1 秒。
+- **测试尽量少启动进程、少写临时文件（TK-576）**：机器忙时，慢下来的正是这两类操作，数量多了整台电脑都会卡。
+  - **普通测试不启动进程、不写真实磁盘**：`tests/helpers/memory/setup.ts` 把 `tmpdir()` 下的文件和消息数据库放进内存，git 由 `tests/helpers/fakeGit/` 应答，用例照常 `import 'node:fs'` 和 `child_process`，不用改写。启动其他命令、或写到 `tmpdir()` 之外的用例会直接失败。
+  - 只是**用到** git 的测试写成普通测试。假 git 不支持的命令会报错，补上时要在 `tests/main/git/fakeGit.test.ts` 加对照步骤（同一组步骤对真假两边各跑一遍，结果必须一致）。
+  - 只有真的在验证 git、脚本、进程或磁盘行为（合并、快进、冲突、工作区清理、发布脚本、崩溃恢复）时才放进耗时测试，每种关键行为留一条，不重复场景。
+  - 用到 git 的测试文件列在 `vitest.config.ts` 的 `BOTH_GROUPS_FILES`，两组都会跑它：默认的 `it` 只在普通测试里用假 git 跑，关键用例写 `both`（真假各跑一遍）或 `realOnly`（依赖真实进程、钩子），见 `tests/helpers/realGit.ts`。
+  - 耗时测试每个文件启动的进程数有上限（`tests/helpers/processLimit.ts`），超过就失败。先想办法减少，确实需要再调整上限。
 - 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 120 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。不要放进 `unit` 组：那里并发 4、超时 30 秒，机器忙时启动进程变慢就会偶发超时。
 - 测试进程的 git 由 `tests/helpers/gitEnv.ts` 设置（TK-572）：macOS 上绕过 `/usr/bin/git` 转发程序直接用真正的 git，并关掉落盘与后台清理，只对测试进程生效。每个用例都要建仓库时，先建一次再用 `tests/helpers/repoTemplate.ts` 拷贝（例：`tests/main/git/appMerger.test.ts`）。被测脚本里的等待时长要能由环境变量缩短，不要让用例等真实时间。
 - **看板编号撞号（D-5）**：本机看板独立于主开发机的看板，两边 TK-n / D-n / P-n 编号各自计数、互相撞号（主开发机看板编号已用到 TK-332 ~ TK-399+，本机编号较小且从 TK-1 重新开始）。文档或提交说明里引用**本机**看板的对象时写明「本机看板 TK-n」；引用主开发机看板的编号（如上文多处 `TK-nnn`）视语境可写「主看板 TK-n」以区分。

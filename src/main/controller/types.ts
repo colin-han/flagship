@@ -237,8 +237,8 @@ export interface AppControllerDeps {
   locateTranscript?: (cwd: string, sessionId: string) => Promise<string | undefined>
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
-  /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */
-  restoreWatchdog?: { timeoutMs?: number; collect?: (stage: string) => RestoreScene | Promise<RestoreScene> }
+  /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）、现场收集（缺省扫锁文件 + lsof / ps）与定时器；测试注入以免跑真实命令、依赖真实耗时 */
+  restoreWatchdog?: { timeoutMs?: number; collect?: (stage: string) => RestoreScene | Promise<RestoreScene>; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
 }
 
 export interface ProjectContext {

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { MIGRATION_COMMIT_MESSAGE, migrateArtifacts } from '../../../src/main/discussionRepo/artifactMigration'
 import { RepoDocService } from '../../../src/main/discussionRepo/repoDocService'
@@ -12,6 +12,7 @@ import { repoBindingState, repoDocTitle } from '../../../src/shared/discussionRe
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
 import { MAIN_README, makeSplitRepo } from './splitRepo'
+import { both, it } from '../../helpers/realGit'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -109,7 +110,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
     T
   )
 
-  it(
+  both(
     '更新主题只存本机（草稿，仓库没有新提交）；定论后主工作分支恰好多一个 docs(discussion) 提交，文件内容等于主题',
     async () => {
       const t = await setup()
@@ -148,7 +149,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
     T
   )
 
-  it(
+  both(
     '草稿期间文件被别的提交修改：定论失败、文件不被覆盖、状态不变；合并后重新定论成功',
     async () => {
       const t = await setup()
@@ -313,7 +314,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
     T
   )
 
-  it(
+  both(
     '改路径：git mv 并立即提交，草稿不受影响；新路径已有文件则拒绝；解除绑定后不再同步',
     async () => {
       const t = await setup()

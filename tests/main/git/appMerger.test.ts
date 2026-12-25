@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
@@ -19,8 +19,9 @@ import { manualClock, type ManualClock } from '../../helpers/clock'
 import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
+import { both, isRealGroup, it, realOnly } from '../../helpers/realGit'
 
-/** app 自动合并（TK-557）：真实 git 仓库 + 真实命令；集成分支故意不叫 develop。 */
+/** app 自动合并（TK-557）；集成分支故意不叫 develop。 */
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -109,9 +110,23 @@ const alive = (pid: number): boolean => {
   }
 }
 /** 记下执行过、把 pid 写出来再一直等到 go 文件出现的命令。 */
-const HANG = (): string => `echo hang >> "${tmp}/ran"; echo $$ > "${tmp}/pid"; while [ ! -f "${tmp}/go" ]; do sleep 0.05; done`
+const HANG = (): string => `echo hang >> "${tmp}/ran"; echo ${isRealGroup ? '$$' : 'started'} > "${tmp}/pid"; while [ ! -f "${tmp}/go" ]; do sleep 0.05; done`
 const LOG = (name: string): string => `echo ${name} >> "${tmp}/ran"`
 const release = (): Promise<void> => fs.writeFile(path.join(tmp, 'go'), '')
+
+/** 普通测试里没有真进程：结束命令时直接让假的 bash 停下，也不去查后代进程 */
+const inProcess = (): Partial<Parameters<typeof runSetupCommand>[0]> => {
+  let child: ChildProcess | undefined
+  return {
+    sweep: false,
+    onSpawn: undefined,
+    spawn: (cmd, args, o) => {
+      child = spawn(cmd, args, { cwd: o.cwd, stdio: ['ignore', o.stdout, o.stdout] })
+      return Object.assign(child, { pid: 0 })
+    },
+    kill: () => void child?.kill('SIGKILL')
+  }
+}
 
 interface App {
   merger: AppMerger
@@ -165,7 +180,7 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
     repo: () => ({ path: repo, mainBranch: MAIN }),
     worktree: async () => wt,
     mergeChecks: () => checks,
-    exec: live((o) => runSetupCommand({ ...o, timeoutSec: over.timeoutSec ?? o.timeoutSec, env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })),
+    exec: live((o) => runSetupCommand({ ...o, ...(isRealGroup ? {} : inProcess()), timeoutSec: over.timeoutSec ?? o.timeoutSec, env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })),
     review: live((i, s) => { reviewCalls++; return review(i, s) }),
     land: (id, l) => tracker.landOrDefer(id, l),
     dropLanding: (id) => tracker.drop(id),
@@ -237,7 +252,7 @@ afterEach(async () => {
 const mkDiscussion = async (): Promise<string> => (await board.createDiscussion({ title: '导出格式', body: '用哪种格式？', createdBy: 'user', status: 'discussing' } as Parameters<BoardStore['createDiscussion']>[0])).id
 
 describe('合并与检查', () => {
-  it('正常合并：按请求先后逐个处理，按改动选档，提交后快进，不留临时分支', async () => {
+  both('正常合并：按请求先后逐个处理，按改动选档，提交后快进，不留临时分支', async () => {
     const a = await reviewTask('src/b.ts', 'b\n')
     const b = await reviewTask('docs/x.md', 'x\n')
     await boot()
@@ -253,7 +268,7 @@ describe('合并与检查', () => {
     await expectClean()
   })
 
-  it('冲突：打回并列出文件，集成分支不动', async () => {
+  both('冲突：打回并列出文件，集成分支不动', async () => {
     const t = await reviewTask('src/a.ts', 'export const a = 2\n')
     await advance('src/a.ts', 'export const a = 3\n')
     const before = main()
@@ -288,7 +303,7 @@ describe('合并与检查', () => {
     expect(notices[0]).toContain('once')
   })
 
-  it('超时：结束整个进程组，重跑仍超时就打回', async () => {
+  realOnly('超时：结束整个进程组，重跑仍超时就打回', async () => {
     checks = { commands: [`sleep 300 & echo $! > "${tmp}/pid"; wait`] }
     const t = await reviewTask('src/b.ts', 'b\n')
     await boot({ timeoutSec: 1 })
@@ -299,7 +314,7 @@ describe('合并与检查', () => {
     await expectClean()
   })
 
-  it('app 停下时：检查命令拉起的单独成组子进程也结束（本机看板 TK-575）', async () => {
+  realOnly('app 停下时：检查命令拉起的单独成组子进程也结束（本机看板 TK-575）', async () => {
     const script = `const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});require('fs').writeFileSync('${tmp}/pid',String(c.pid))`
     checks = { commands: [`"${process.execPath}" -e "${script}"; sleep 300`] }
     await reviewTask('src/b.ts', 'b\n')
@@ -319,7 +334,7 @@ describe('合并与检查', () => {
     await expectClean()
   })
 
-  it('提交钩子拦下：打回并附钩子输出，不绕过', async () => {
+  realOnly('提交钩子拦下：打回并附钩子输出，不绕过', async () => {
     await fs.writeFile(path.join(tmp, 'hooks', 'pre-commit'), '#!/bin/sh\necho 命中敏感词\nexit 1\n', { mode: 0o755 })
     const t = await reviewTask('src/b.ts', 'b\n')
     const before = main()
@@ -344,7 +359,7 @@ describe('合并与检查', () => {
 })
 
 describe('作废', () => {
-  it('集成分支前进：重新合并并验证后才合入', async () => {
+  both('集成分支前进：重新合并并验证后才合入', async () => {
     checks = { commands: [HANG()] }
     const t = await reviewTask('src/b.ts', 'b\n')
     await boot()
@@ -466,7 +481,7 @@ describe('锁与集成目录', () => {
     await reaches(t.id, 'merged')
   })
 
-  it('本机被独占：不开始；正在跑的到宽限期停下，之后重新验证', async () => {
+  realOnly('本机被独占：不开始；正在跑的到宽限期停下，之后重新验证', async () => {
     busy = '资源被独占'
     checks = { commands: [HANG()] }
     const t = await reviewTask('src/b.ts', 'b\n')
@@ -489,7 +504,7 @@ describe('锁与集成目录', () => {
 })
 
 describe('退出后恢复', () => {
-  it('检查时被强制结束：重启后结束残余进程，重新验证，只合并一次', async () => {
+  realOnly('检查时被强制结束：重启后结束残余进程，重新验证，只合并一次', async () => {
     checks = { commands: [HANG()] }
     const t = await reviewTask('src/b.ts', 'b\n')
     const first = await boot()
@@ -504,7 +519,7 @@ describe('退出后恢复', () => {
     await expectClean()
   })
 
-  it('正常退出：正在跑的命令立即结束，重启后重新验证', async () => {
+  realOnly('正常退出：正在跑的命令立即结束，重启后重新验证', async () => {
     checks = { commands: [HANG()] }
     const t = await reviewTask('src/b.ts', 'b\n')
     const first = await boot()
@@ -690,7 +705,7 @@ describe('压力段', () => {
     expect((await ran()).filter((x) => x === 'hang')).toHaveLength(STRESS_MAX_YIELDS + 1)
   })
 
-  it('本机被独占时不跑，要让出时立即停下', async () => {
+  realOnly('本机被独占时不跑，要让出时立即停下', async () => {
     checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
     const t = await pending()
     const { merger } = last()
@@ -703,7 +718,7 @@ describe('压力段', () => {
     expect((await ran()).filter((x) => x === 'hang')).toHaveLength(1)
   })
 
-  it('跑到一半 app 被强制结束：重启后重新跑，不留残余进程', async () => {
+  realOnly('跑到一半 app 被强制结束：重启后重新跑，不留残余进程', async () => {
     checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
     const t = await pending()
     const pid = await pidOf()

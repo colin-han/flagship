@@ -3,10 +3,11 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { cleanupProject, deletableDataDir, projectWorktreeDirs, removeMergedTaskBranches, removeWorktrees } from '../../../src/main/git/projectCleanup'
+import { both, it } from '../../helpers/realGit'
 
 // 全部用例都在真实（临时）git 仓库上操作：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
@@ -106,7 +107,7 @@ describe('worktree 清理', () => {
     expect(projectWorktreeDirs(project()).sort()).toEqual([path.join(wtRoot, 'integration'), path.join(wtRoot, 'worker-1'), path.join(wtRoot, 'worker-2')].sort())
   })
 
-  it('干净的删除，不干净的跳过并说明原因；主仓库与不存在的目录跳过', async () => {
+  both('干净的删除，不干净的跳过并说明原因；主仓库与不存在的目录跳过', async () => {
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-1', path.join(wtRoot, 'worker-1'), 'develop')
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-2', path.join(wtRoot, 'worker-2'), 'develop')
     await fs.writeFile(path.join(wtRoot, 'worker-2', 'wip.txt'), 'wip\n')
@@ -136,7 +137,7 @@ describe('worktree 清理', () => {
 })
 
 describe('task 分支清理', () => {
-  it('只删已合入主工作分支的 task/*；未合入、被检出的跳过；主分支不动', async () => {
+  both('只删已合入主工作分支的 task/*；未合入、被检出的跳过；主分支不动', async () => {
     await seedBranches()
     await git(repo, 'branch', 'task/TK-3-checked', 'develop')
     await git(repo, 'worktree', 'add', path.join(tmp, 'co'), 'task/TK-3-checked')
@@ -151,7 +152,7 @@ describe('task 分支清理', () => {
 })
 
 describe('cleanupProject：完整删除流程', () => {
-  it('勾选两项：删干净的 worktree、已合入分支与数据目录；跳过项列出原因；主仓库、主分支与其他项目不受影响', async () => {
+  both('勾选两项：删干净的 worktree、已合入分支与数据目录；跳过项列出原因；主仓库、主分支与其他项目不受影响', async () => {
     await seedBranches()
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-1', path.join(wtRoot, 'worker-1'), 'develop')
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-2', path.join(wtRoot, 'worker-2'), 'develop')
