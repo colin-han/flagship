@@ -11,10 +11,6 @@ packages/dsh-plugin/lib/
 test-results/
 playwright-report/
 
-# 手机远程中继的 FC 打包产物
-relay/dist-fc/
-relay/flagship-relay.zip
-relay/data/
 
 # Claude Code 工作树（本地隔离目录，不入库）
 .claude/worktrees/

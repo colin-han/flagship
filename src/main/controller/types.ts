@@ -7,7 +7,6 @@ import type { ArchiveOps } from '../git/projectArchive'
 import type { IntegrationLocation } from '../git/integrationDir'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { FetchFn } from '../remote/relayClient'
 import type { JevFetch } from '../project/jevRouter'
 import type { Activity } from '../activity/extract'
 import type { Summarize } from '../activity/summarizer'
@@ -150,8 +149,6 @@ export interface AppControllerDeps {
   archiveIo?: Pick<ArchiveOps, 'tar' | 'dirBytes' | 'freeBytes'>
   /** 密钥加密（Electron safeStorage）；缺省 = 不可用，设置页无法保存密钥（测试注入假实现） */
   secretCipher?: SecretCipher
-  /** 手机远程访问中继用的 fetch（TK-267）；缺省用全局 fetch（测试注入） */
-  remoteFetch?: FetchFn
   /** Jev 路由用的 fetch（TK-432 / TK-467）；缺省用全局 fetch（测试注入） */
   jevFetch?: JevFetch
   /** Jev 路由超时用的定时器（TK-467）；缺省 setTimeout（测试注入手动时钟）：到点回调，返回取消函数 */
@@ -228,6 +225,8 @@ export interface AppControllerDeps {
   artifactGit?: ArtifactGitDeps
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
+  /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
+  readTranscriptTail?: (cwd: string, sessionId: string, maxBytes: number) => Promise<string | undefined>
   /** 终止全部 agent 并退出 app（TK-333 智能 Profile 确认被取消时）；main 接到关闭协调器 */
   quitStopAll?: () => void
   /** 恢复看门狗（TK-24）：超时阈值（默认 60 秒）与现场收集（缺省扫锁文件 + lsof / ps）；测试注入以免跑真实命令 */

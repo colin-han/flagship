@@ -1,6 +1,6 @@
 /**
- * Claude 账号 5 小时 / 周额度的读数（TK-266，docs/requirements/mobile.md 第 8 节）。
- * 纯函数与类型：不依赖 Electron / 文件系统，主进程、总览窗口与手机快照共用。
+ * Claude 账号 5 小时 / 周额度的读数（TK-266）。
+ * 纯函数与类型：不依赖 Electron / 文件系统，主进程与总览窗口共用。
  * 这里只有数字和说明文字——任何凭据、token 都不会出现在这些类型里。
  */
 import { quotaResetText } from './quota'
@@ -42,14 +42,6 @@ export interface QuotaUsage {
   error?: string
   /** 取不到数字、但官方账号处于限额状态：显示「已触顶，预计 hh:mm 重置」 */
   limited?: QuotaUsageLimit
-}
-
-/** 给手机快照的额度（只有数字和来源；没有任何数字时不提供）。 */
-export interface RemoteQuota {
-  fiveHour?: QuotaWindow
-  weekly?: QuotaWindow
-  updatedAt: string
-  source: string
 }
 
 export const QUOTA_NOT_CONNECTED = '额度未接入'
@@ -108,10 +100,4 @@ export function quotaFallbackText(u: QuotaUsage, now: number): string {
     return reset === undefined ? '已触顶，重置时间未知' : `已触顶，预计 ${quotaResetText(reset, now)} 重置`
   }
   return u.error ? `${QUOTA_NOT_CONNECTED}：${u.error}` : QUOTA_NOT_CONNECTED
-}
-
-/** 手机快照用：只含数字与来源；两个窗口都没有时返回 undefined（快照省略 quota）。 */
-export function toRemoteQuota(u: QuotaUsage): RemoteQuota | undefined {
-  if (!u.fiveHour && !u.weekly) return undefined
-  return { ...(u.fiveHour ? { fiveHour: u.fiveHour } : {}), ...(u.weekly ? { weekly: u.weekly } : {}), updatedAt: u.updatedAt, source: u.source }
 }

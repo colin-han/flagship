@@ -8,11 +8,10 @@ describe('帮助面板内容（TK-458）', () => {
     expect(PROJECT_FLOW_MERMAID).toContain(':::user')
   })
 
-  it('FAQ 包含登录、worker 没动、手机远程（可选）、重开欢迎页，id 唯一', () => {
+  it('FAQ 包含登录、worker 没动、重开欢迎页，id 唯一', () => {
     const ids = FAQ.map((f) => f.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toEqual(expect.arrayContaining(['faq-login', 'faq-worker-idle', 'faq-mobile', 'faq-welcome']))
-    expect(FAQ.find((f) => f.id === 'faq-mobile')?.answer).toContain('可选')
+    expect(ids).toEqual(expect.arrayContaining(['faq-login', 'faq-worker-idle', 'faq-welcome']))
     const idle = FAQ.find((f) => f.id === 'faq-worker-idle')?.answer ?? ''
     for (const s of ['运行模式', '档位', '阶段', '挂起']) expect(idle).toContain(s)
   })
@@ -27,7 +26,6 @@ describe('帮助面板内容（TK-458）', () => {
   it('搜索匹配名称 / 解释 / FAQ 文本，不区分大小写', () => {
     expect(searchHelp('TRIAGE').glossary.map((e) => e.key)).toContain('mainEntry')
     expect(searchHelp('挂起').glossary.map((e) => e.key)).toContain('blocked')
-    expect(searchHelp('中继').faq.map((f) => f.id)).toEqual(['faq-mobile'])
     expect(searchHelp('这个词不存在zzz')).toEqual({ glossary: [], faq: [] })
   })
 

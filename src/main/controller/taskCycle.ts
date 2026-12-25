@@ -5,6 +5,8 @@ import { autoAdvanceMessage } from '../../shared/phases'
 import { stressCleared, stressGate } from '../../shared/stress'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
+import { DependencyNotices, dependencyMessage, findDependencyIssues } from '../project/dependencyCheck'
+import { switchOn } from '../../shared/roleSwitches'
 import { formatWindow, inWindow } from '../../shared/schedule'
 import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
 import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
@@ -332,9 +334,24 @@ export class TaskCycleService {
     }
   }
 
+  /** 依赖检查（TK-555）：打开「消息直达 Architect」后代替例行走查；发现新问题才通知 architect。 */
+  private async checkDependencies(ctx: ProjectContext): Promise<void> {
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) return
+    const issues = await new DependencyNotices(ctx.dir).takeNew(findDependencyIssues(await ctx.board.listTasks()))
+    if (issues.length === 0) return
+    this.h.wakeSession(ctx, architect)
+    this.h.injectorFor(ctx, architect).enqueueOnce(`dependency:${issues.map((i) => i.key).join('|')}`, dependencyMessage(issues), { durable: true })
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'task_review', ref: architect, text: `依赖检查发现 ${issues.length} 个问题，已通知 ${architect}：${issues.map((i) => i.text).join('；')}` })
+  }
+
   private async reviewTasksOf(ctx: ProjectContext, now: number, intervalMin: number): Promise<void> {
     // 项目已休眠：例行走查不唤醒任何会话（有新活动时由对应路径唤醒后再走查）
     if (isProjectHibernated(ctx.sessions.list())) return
+    if (switchOn(ctx.cfg, 'directToArchitect')) {
+      this.reviewState.delete(ctx.cfg.slug) // 关掉开关后重新计时，不为期间的变化补一次走查
+      return this.checkDependencies(ctx)
+    }
     const name = ctx.sessionNames['task-manager']
     const events = await ctx.events.list()
     const lastSeq = events.at(-1)?.seq ?? 0

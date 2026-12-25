@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseUsageResponse, quotaFallbackText, quotaWindowText, sanitizeReason, toRemoteQuota, QUOTA_NOT_CONNECTED, type QuotaUsage } from '../../src/shared/quotaUsage'
+import { parseUsageResponse, quotaFallbackText, quotaWindowText, sanitizeReason, QUOTA_NOT_CONNECTED, type QuotaUsage } from '../../src/shared/quotaUsage'
 
 const usage = (o: Partial<QuotaUsage> = {}): QuotaUsage => ({ updatedAt: '2026-11-21T10:00:00.000Z', source: 'none', ...o })
 
@@ -54,14 +54,5 @@ describe('展示文字', () => {
     const reset = new Date(2026, 10, 21, 13, 5, 0).toISOString()
     expect(quotaFallbackText(usage({ limited: { kind: '5h', resetsAt: reset }, error: '网络超时' }), now)).toBe('已触顶，预计 13:05 重置')
     expect(quotaFallbackText(usage({ limited: { kind: 'other' } }), now)).toBe('已触顶，重置时间未知')
-  })
-})
-
-describe('toRemoteQuota：给手机快照只有数字', () => {
-  it('有数字时只含窗口、updatedAt、source；没有数字（含只有限额事件）返回 undefined', () => {
-    const q = usage({ fiveHour: { usedPct: 5 }, source: 'oauth-usage', error: 'x', limited: { kind: '5h' } })
-    expect(toRemoteQuota(q)).toEqual({ fiveHour: { usedPct: 5 }, updatedAt: '2026-11-21T10:00:00.000Z', source: 'oauth-usage' })
-    expect(toRemoteQuota(usage({ limited: { kind: '5h' } }))).toBeUndefined()
-    expect(toRemoteQuota(usage())).toBeUndefined()
   })
 })

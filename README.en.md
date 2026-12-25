@@ -50,7 +50,6 @@ Roles collaborate through the MCP server built into Flagship. The main tools are
 - **Self-update and hot update**: when the main branch moves forward, the app builds, installs and restarts automatically. Releases that only touch the frontend are hot-updated: windows reload their UI in place without affecting running sessions.
 - **Agents operating Flagship**: the architect can modify project configuration, sessions, workers and so on through MCP. Every change first enters a pending-confirmation queue and only runs after you approve it.
 - **Cross-project communication**: architects of different projects can ask questions or request tasks from each other, relayed by the app.
-- **Mobile remote** (optional): check progress, answer discussions and send messages from a phone, via a self-hosted relay service and a PWA.
 
 ## Requirements
 
@@ -118,8 +117,6 @@ src/
 tests/         Vitest unit tests
 e2e/           Playwright end-to-end tests
 scripts/       release, install, hot-update, signing, git hook scripts, etc.
-mobile/        mobile remote PWA
-relay/         mobile remote relay service (zero-dependency single Node file)
 resources/     packaging resources such as icons
 docs/
   requirements/  requirement and design documents
@@ -139,6 +136,5 @@ Requirement and design documents live in [`docs/requirements/`](docs/requirement
 - [worker-identity.md](docs/requirements/worker-identity.md): worker numbers and display names
 - [agent-control.md](docs/requirements/agent-control.md): tools and confirmation protocol for agents operating Flagship
 - [cross-project.md](docs/requirements/cross-project.md): cross-project communication
-- [mobile.md](docs/requirements/mobile.md): mobile remote
 - [project-archive.md](docs/requirements/project-archive.md): project archiving
 - [open-source.md](docs/requirements/open-source.md): open-source decisions

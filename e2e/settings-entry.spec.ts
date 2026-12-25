@@ -28,7 +28,7 @@ test('左栏底部「设置」按钮打开全局设置；常用页没有开发�
   await page.screenshot({ path: screenshotPath('187-sidebar-footer-settings') })
   await btn.click()
   await expect(page.locator('.settings-panel')).toBeVisible()
-  // 高级默认折叠：会话 / 高级与诊断 / 手机远程 不在导航里
+  // 高级默认折叠：会话 / 高级与诊断 不在导航里
   await expect(page.locator('[data-testid="settings-advanced-toggle"]')).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.settings-nav-item', { hasText: '高级与诊断' })).toHaveCount(0)
   // 常用页里没有签名 / app 自身项目 / claude 路径

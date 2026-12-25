@@ -32,7 +32,7 @@ import { MODEL_SLOTS } from '../../shared/modelProfiles'
  * - 调用方校验：只有 architect；只能改调用者所在的项目（创建新项目除外）——不满足直接拒绝，不进入确认；
  * - 生成待确认请求 C-n 后立即返回；用户在界面允许后由 app 执行，结果以 `[flagship-event] C-n …` 注入调用会话；
  * - R1 在免确认授权期内直接执行，结果同步返回。
- * 工具与级别见 docs/requirements/agent-control.md §3；R3（读取密钥明文、手机远程配对、删除项目数据 / worktree / 分支、向其他终端写入、发布）故意不提供工具。
+ * 工具与级别见 docs/requirements/agent-control.md §3；R3（读取密钥明文、删除项目数据 / worktree / 分支、向其他终端写入、发布）故意不提供工具。
  */
 
 export interface AgentToolContext {
@@ -155,6 +155,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         modelProfile: z.string().nullable().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
+        directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
         reason: reasonParam,
         project: projectParam
       }
