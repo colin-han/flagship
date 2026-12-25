@@ -58,7 +58,7 @@ export class ProjectSearchIndex {
     const label = (name: string): string => labelOfSessionName(name, src.cfg.sessions, src.sessionNames)
     const [tasks, discussions, phases, schedulers, monitors] = await Promise.all([src.listTasks(), src.listDiscussions(), src.listPhases(), src.listSchedulers(), src.listMonitors()])
     const monitorDocs = await Promise.all(monitors.map(async (m) => monitorDoc(m, await src.monitorInstructions(m.name).catch(() => undefined))))
-    this.docs = [...tasks.map((t) => taskDoc(t, label)), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
+    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks)), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
     this.builtAt = this.now()
   }
 

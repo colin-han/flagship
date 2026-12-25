@@ -188,7 +188,7 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
                   </div>
                 ) : (
                   <div
-                    className={`search-row${i === highlight ? ' active' : ''}${row.sub > 0 ? ' search-sub' : ''}${row.hit.doc.done ? ' done' : ''}`}
+                    className={`search-row${i === highlight ? ' active' : ''}${row.sub > 0 ? ' search-sub' : ''}${row.hit.under ? ' search-under' : ''}${row.hit.doc.done ? ' done' : ''}`}
                     data-testid="search-row"
                     data-key={`${row.hit.doc.label}:${row.action.type === 'terminal' ? 'terminal' : 'detail'}`}
                     onMouseMove={() => setHighlight(i)}
@@ -196,7 +196,7 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
                   >
                     {row.sub === 0 ? (
                       <>
-                        <span className="search-id">{row.hit.doc.label}</span>
+                        <span className="search-id">{row.hit.under ? `└ ${row.hit.doc.label}` : row.hit.doc.label}</span>
                         <span className="search-title">{titleOf(row.hit)}</span>
                       </>
                     ) : (

@@ -47,3 +47,4 @@
 @import './styles/40-copy.css'; /* 一键复制按钮 */
 @import './styles/41-topic-diff.css'; /* 讨论主题改动标记与对比基准 */
 @import './styles/42-timeline.css'; /* 时间线：对象分组、所属标签、长内容折叠（主入口与各详情共用） */
+@import './styles/43-subtasks.css'; /* 主任务与子任务：层级、详情、合回确认（TK-574） */
