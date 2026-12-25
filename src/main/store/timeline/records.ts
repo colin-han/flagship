@@ -20,6 +20,8 @@ export interface LogData {
   /** 任务留言：回复的那条留言找不到时保存它的序号 */
   replyToNo?: number
   delivery?: string
+  /** 任务留言：只是先回一句 */
+  ack?: boolean
 }
 
 export interface EntryData {

@@ -6,6 +6,7 @@ import { deliveredWhileBusy, type Routing } from './routing'
  * - routed：已转交给收件人（还没有回应，收件人也不忙）；
  * - working：收件人正忙，且这条输入之后还没有回应；
  * - busy：app 直接送达时收件人正忙，它还没停下来（TK-555）；
+ * - processing：收件人只先回了一句（ack），还没给结果（seq = 那句话，TK-567）；
  * - replied：收件人发出了回应（seq = 回应事件，点击滚动过去）；
  * - created：已转成讨论 / 任务（ref = D-n / TK-n，点击打开详情）。
  */
@@ -13,6 +14,7 @@ export type InputStatus =
   | { kind: 'routed'; target: string }
   | { kind: 'working'; target: string }
   | { kind: 'busy'; target: string }
+  | { kind: 'processing'; target: string; seq: number }
   | { kind: 'replied'; target: string; seq: number }
   | { kind: 'created'; target: string; ref: string; seq: number }
 
@@ -45,11 +47,14 @@ export function responsesByInput(events: readonly FlagshipEvent[], routing: Pick
       out.set(input.seq, exp)
       continue
     }
-    const guess = loose.find((e) => e.seq > last.seq && e.actor === last.target && !consumed.has(e.seq))
-    if (guess) {
-      consumed.add(guess.seq)
-      out.set(input.seq, [guess])
-    }
+    const next = (after: number, pick: (e: FlagshipEvent) => boolean): FlagshipEvent | undefined => loose.find((e) => e.seq > after && e.actor === last.target && !consumed.has(e.seq) && pick(e))
+    const guess = next(last.seq, () => true)
+    if (!guess) continue
+    consumed.add(guess.seq)
+    // 认到的是「先回一句」时，接着认它之后的第一条结果
+    const result = guess.ack ? next(guess.seq, (e) => !e.ack) : undefined
+    if (result) consumed.add(result.seq)
+    out.set(input.seq, result ? [guess, result] : [guess])
   }
   return out
 }
@@ -70,8 +75,10 @@ export function deriveInputStatuses(events: readonly FlagshipEvent[], routing: P
     const last = routing.routes.get(input.seq)?.at(-1)
     if (!last) continue
     const target = last.target
-    const res = responses.get(input.seq)?.at(-1) // 同一输入多条回应时取最新一条
-    if (res) out.set(input.seq, toStatus(res, res.inputSeq === undefined ? target : res.actor || target))
+    const all = responses.get(input.seq)
+    const res = all?.findLast((e) => !e.ack) ?? all?.at(-1) // 同一输入多条回应时取最新的结果；只有「先回一句」时取最新一句
+    const who = res?.inputSeq === undefined ? target : res.actor || target
+    if (res) out.set(input.seq, res.ack ? { kind: 'processing', target: who, seq: res.seq } : toStatus(res, who))
     else out.set(input.seq, busy.has(target) ? { kind: deliveredWhileBusy(last) ? 'busy' : 'working', target } : { kind: 'routed', target })
   }
   return out

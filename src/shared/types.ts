@@ -303,6 +303,8 @@ export interface FlagshipEvent {
   ref?: string
   /** routed 事件：被转发的那条 user_input 的 seq（输入 id）；message_to_user / question_to_user / discussion_created / task_created：回应的是哪条用户输入（D-96 M3） */
   inputSeq?: number
+  /** message_to_user / discussion_replied / task_commented：只是先说接下来要做什么，还没给结果（TK-567） */
+  ack?: boolean
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
   /** @ 的是 Monitor / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 Monitor 会话 */

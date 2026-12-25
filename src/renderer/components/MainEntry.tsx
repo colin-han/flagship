@@ -87,6 +87,13 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
       </button>
     )
   }
+  if (status.kind === 'processing') {
+    return (
+      <button type="button" className="input-status state-working" {...common} onClick={() => reply.jumpTo(status.seq)}>
+        ⏳ {who} 处理中 ↓
+      </button>
+    )
+  }
   if (status.kind === 'created') {
     const ref = status.ref
     return (
@@ -105,7 +112,7 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
 /** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
 const AGENT_REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user'])
 
-const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', processing: '只先回了一句，还没给结果，点击跳到那句话', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
 
 /** 当前项目是否打开了「消息直达 Architect」（TK-555）。 */
 const useDirectMode = (): boolean => useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.directToArchitect === true)

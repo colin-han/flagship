@@ -92,10 +92,10 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     const at = ts(e)
     if ((e.kind === 'discussion_replied' && DISCUSSION_REPLY.test(e.text)) || e.kind === 'discussion_created') {
       if (isReviewSubmit(e.ref, at)) continue
-      drafts.push({ project, source: 'discussion', sentAt: at, ref: e.ref, preview: clip(`${e.ref} ${titles.get(e.ref) ?? ''}`), inferred: false, seq: e.seq })
+      drafts.push({ project, source: 'discussion', sentAt: at, ref: e.ref, preview: clip(`${e.ref} ${titles.get(e.ref) ?? ''}`), inferred: false, resultInferred: false, seq: e.seq })
     } else if (e.kind === 'task_commented') {
       const no = COMMENT_NO.exec(e.text)?.[1]
-      drafts.push({ project, source: 'task', sentAt: at, ref: e.ref, preview: `${e.ref} 留言 #${no ?? '?'}`, inferred: false, seq: e.seq, ...(no ? { commentNo: Number(no) } : {}) })
+      drafts.push({ project, source: 'task', sentAt: at, ref: e.ref, preview: `${e.ref} 留言 #${no ?? '?'}`, inferred: false, resultInferred: false, seq: e.seq, ...(no ? { commentNo: Number(no) } : {}) })
     }
   }
 
@@ -110,7 +110,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
       continue
     }
     const source: MessageSource = 'main'
-    drafts.push({ project, source, sentAt: at, ref: e.targetRef && /^(D|TK)-\d+$/.test(e.targetRef) ? e.targetRef : `#${e.seq}`, preview: clip(e.text), inferred: false, seq: e.seq, inputSeq: e.seq })
+    drafts.push({ project, source, sentAt: at, ref: e.targetRef && /^(D|TK)-\d+$/.test(e.targetRef) ? e.targetRef : `#${e.seq}`, preview: clip(e.text), inferred: false, resultInferred: false, seq: e.seq, inputSeq: e.seq })
   }
 
   // ---- 按行意见 ----
@@ -119,27 +119,27 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     t.entries.forEach((entry, i) => {
       if (entry.author !== USER || entry.body.trim() === '') return
       const reply = t.entries.slice(i + 1).find((x) => x.author !== USER && !APP_ACTORS.has(x.author) && (x.body.trim() !== '' || x.resolve))
-      out.push({ project, source: 'review', sentAt: entry.at, ref: t.discussion, preview: clip(entry.body), inferred: false, seq: 0, ...(reply ? { repliedAt: reply.at } : {}), ...(t.resolved && !reply ? { noReply: 'closed' as const } : {}) })
+      out.push({ project, source: 'review', sentAt: entry.at, ref: t.discussion, preview: clip(entry.body), inferred: false, resultInferred: false, seq: 0, ...(reply ? { repliedAt: reply.at, resultAt: reply.at } : {}), ...(t.resolved && !reply ? { noReply: 'closed' as const } : {}) })
     })
   }
 
   // ---- 答复 ----
-  const explicit = new Map<number, FlagshipEvent>()
+  const explicit = new Map<number, FlagshipEvent[]>()
   for (const e of events) {
     if (e.inputSeq === undefined || !REPLY_KINDS.has(e.kind) || !isAgent(e.actor)) continue
-    if (!explicit.has(e.inputSeq)) explicit.set(e.inputSeq, e)
+    explicit.set(e.inputSeq, [...(explicit.get(e.inputSeq) ?? []), e])
   }
   const routing = buildRouting([...events])
   const guessed = responsesByInput(events, routing, REPLY_KINDS)
   const agentReplies = new Map<string, FlagshipEvent[]>()
-  const commentReplies = new Map<string, FlagshipEvent>()
+  const commentReplies = new Map<string, FlagshipEvent[]>()
   const closedAt = new Map<string, number[]>()
   for (const e of events) {
     if (e.ref === undefined) continue
     if (e.kind === 'discussion_replied' && isAgent(e.actor) && DISCUSSION_REPLY.test(e.text)) agentReplies.set(e.ref, [...(agentReplies.get(e.ref) ?? []), e])
     else if (e.kind === 'task_commented' && isAgent(e.actor)) {
       const n = COMMENT_REPLY.exec(e.text)?.[1]
-      if (n && !commentReplies.has(`${e.ref}#${n}`)) commentReplies.set(`${e.ref}#${n}`, e)
+      if (n) commentReplies.set(`${e.ref}#${n}`, [...(commentReplies.get(`${e.ref}#${n}`) ?? []), e])
     } else if (e.kind === 'discussion_status') {
       const s = DISCUSSION_STATUS.exec(e.text)?.[1]
       if (s === 'settled' || s === 'closed') closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
@@ -176,33 +176,50 @@ export function extractMessages(input: MessageInput): StatMessage[] {
 
   /** 同一讨论里同一条回复答复了多条留言时，记下最早的那条，其余（没有送达记录的）标为推测。 */
   const answeredBy = new Set<number>()
+  const resultBy = new Set<number>()
+  type Candidate = { at: number; inferred: boolean }
   for (const m of drafts) {
-    const candidates: Array<{ at: number; inferred: boolean }> = []
-    const direct = m.inputSeq === undefined ? undefined : explicit.get(m.inputSeq)
-    if (direct) candidates.push({ at: ts(direct), inferred: false })
-    if (m.source === 'main' && !direct && m.inputSeq !== undefined) {
-      const guess = guessed.get(m.inputSeq)?.[0]
-      if (guess && guess.inputSeq === undefined && ts(guess) - m.sentAt <= GUESS_MAX_MS) candidates.push({ at: ts(guess), inferred: true })
-    }
-    if (m.source === 'discussion') {
-      // 还没送达的不算被答复：有送达记录时，答复必须晚于送达
-      const r = agentReplies.get(m.ref)?.find((e) => e.seq > m.seq && (m.deliveredAt === undefined || ts(e) >= m.deliveredAt))
-      if (r) {
-        candidates.push({ at: ts(r), inferred: m.deliveredAt === undefined && (answeredBy.has(r.seq) || ts(r) - m.sentAt > DISCUSSION_SURE_MS) })
-        answeredBy.add(r.seq)
+    /** 针对这条消息的首个答复；resultOnly = 跳过「先回一句」。两种口径各算一次，规则相同。 */
+    const find = (resultOnly: boolean, seen: Set<number>): Candidate | undefined => {
+      const wanted = (e: FlagshipEvent): boolean => !resultOnly || !e.ack
+      const all = m.inputSeq === undefined ? undefined : explicit.get(m.inputSeq)
+      const direct = all?.find(wanted)
+      if (direct) return { at: ts(direct), inferred: false }
+      // 带 inputSeq 回过就不再推测（与主入口的处理状态一致）
+      if (m.source === 'main' && !all && m.inputSeq !== undefined) {
+        const guess = guessed.get(m.inputSeq)?.find((e) => e.inputSeq === undefined && wanted(e))
+        if (guess && ts(guess) - m.sentAt <= GUESS_MAX_MS) return { at: ts(guess), inferred: true }
       }
+      if (m.source === 'discussion') {
+        // 还没送达的不算被答复：有送达记录时，答复必须晚于送达
+        const r = agentReplies.get(m.ref)?.find((e) => e.seq > m.seq && wanted(e) && (m.deliveredAt === undefined || ts(e) >= m.deliveredAt))
+        if (r) {
+          const inferred = m.deliveredAt === undefined && (seen.has(r.seq) || ts(r) - m.sentAt > DISCUSSION_SURE_MS)
+          seen.add(r.seq)
+          return { at: ts(r), inferred }
+        }
+      }
+      if (m.source === 'task' && m.commentNo !== undefined) {
+        const r = commentReplies.get(`${m.ref}#${m.commentNo}`)?.find(wanted)
+        if (r) return { at: ts(r), inferred: false }
+      }
+      return undefined
     }
-    if (m.source === 'task' && m.commentNo !== undefined) {
-      const r = commentReplies.get(`${m.ref}#${m.commentNo}`)
-      if (r) candidates.push({ at: ts(r), inferred: false })
-    }
-    const first = candidates.sort((a, b) => a.at - b.at)[0]
+    const first = find(false, answeredBy)
+    const result = find(true, resultBy)
     if (first) {
       m.repliedAt = Math.max(first.at, m.sentAt)
       m.inferred = first.inferred
     } else {
       const reason = noReplyReason(m, closedAt, input.isFormOnly, now)
       if (reason) m.noReply = reason
+    }
+    if (result) {
+      m.resultAt = Math.max(result.at, m.sentAt)
+      m.resultInferred = result.inferred
+    } else if (first) {
+      const reason = noReplyReason(m, closedAt, undefined, now)
+      if (reason) m.noResult = reason
     }
   }
 

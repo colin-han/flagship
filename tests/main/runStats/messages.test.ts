@@ -138,3 +138,75 @@ describe('任务留言与按行意见', () => {
     expect(out.map(mins)).toEqual([8, undefined])
   })
 })
+
+describe('先回一句（ack）与给出结果（TK-567）', () => {
+  const ack = (e: FlagshipEvent): FlagshipEvent => ({ ...e, ack: true })
+  const result = (m: { resultAt?: number; sentAt: number }): number | undefined => (m.resultAt === undefined ? undefined : (m.resultAt - m.sentAt) / MIN)
+  const userComment = (min: number, id: string, n: number): FlagshipEvent => ev(min, 'user', 'task_commented', `用户 在 ${id} 留言 #${n}`, { ref: id })
+  const agentComment = (min: number, id: string, n: number, to: number): FlagshipEvent => ev(min, 'demo-architect', 'task_commented', `demo-architect 在 ${id} 留言 #${n}（回复 #${to}）`, { ref: id })
+
+  it('主入口：只有 ack / ack 后给结果（可多次 ack）/ 直接给结果', () => {
+    const i = input(0)
+    const only = run([i, routed(0, i.seq), ack(reply(1, i.seq))])[0]!
+    expect([mins(only), result(only), only.noResult]).toEqual([1, undefined, undefined])
+    const then = run([i, routed(0, i.seq), ack(reply(1, i.seq)), ack(reply(5, i.seq)), reply(20, i.seq)])[0]!
+    expect([mins(then), result(then)]).toEqual([1, 20])
+    const direct = run([i, routed(0, i.seq), reply(3, i.seq)])[0]!
+    expect([mins(direct), result(direct)]).toEqual([3, 3])
+  })
+
+  it('先回一句后建任务（以告知任务号的回复为准）或转为讨论', () => {
+    const i = input(0)
+    const task = run([i, ack(reply(1, i.seq)), ev(2, 'demo-architect', 'task_created', '创建任务', { ref: 'TK-1', inputSeq: i.seq }), reply(3, i.seq)])[0]!
+    expect([mins(task), result(task)]).toEqual([1, 3])
+    const discussion = run([i, ack(reply(1, i.seq)), ev(4, 'demo-architect', 'discussion_created', '创建讨论', { ref: 'D-1', inputSeq: i.seq })])[0]!
+    expect([mins(discussion), result(discussion)]).toEqual([1, 4])
+  })
+
+  it('几条消息交错答复', () => {
+    const a = input(0, '甲')
+    const b = input(1, '乙')
+    const out = run([a, b, ack(reply(2, a.seq)), ack(reply(3, b.seq)), reply(6, b.seq), reply(11, a.seq)])
+    expect(out.map(mins)).toEqual([2, 2])
+    expect(out.map(result)).toEqual([11, 5])
+  })
+
+  it('推测对应：没带 inputSeq 的 ack 之后，再推测结果；超过上限的不认', () => {
+    const i = input(0)
+    const out = run([i, routed(0, i.seq), ack(reply(2)), reply(8)])[0]!
+    expect(out).toMatchObject({ inferred: true, resultInferred: true })
+    expect([mins(out), result(out)]).toEqual([2, 8])
+    const late = run([i, routed(0, i.seq), ack(reply(2)), reply(GUESS_MAX_MS / MIN + 1)])[0]!
+    expect(late.resultAt).toBeUndefined()
+  })
+
+  it('带 inputSeq 回过的消息，不再用没带 inputSeq 的消息推测结果', () => {
+    const i = input(0)
+    expect(run([i, routed(0, i.seq), ack(reply(2, i.seq)), reply(8)])[0]!.resultAt).toBeUndefined()
+  })
+
+  it('讨论与任务留言：ack 只算第一个答复', () => {
+    const d = [ev(0, 'user', 'discussion_created', '创建讨论：合成话题', { ref: 'D-1' }), ack(comment(2, 'demo-architect', 'D-1'))]
+    expect([mins(run(d)[0]!), result(run(d)[0]!)]).toEqual([2, undefined])
+    const done = run([...d, comment(9, 'demo-architect', 'D-1')])[0]!
+    expect([mins(done), result(done)]).toEqual([2, 9])
+    const t = [userComment(0, 'TK-1', 1), ack(agentComment(1, 'TK-1', 2, 1))]
+    expect([mins(run(t)[0]!), result(run(t)[0]!)]).toEqual([1, undefined])
+    const t2 = run([...t, agentComment(7, 'TK-1', 3, 1)])[0]!
+    expect([mins(t2), result(t2)]).toEqual([1, 7])
+  })
+
+  it('只回了一句、之后讨论定论或超过 7 天：不再列为「还没给结果」', () => {
+    const d = [ev(0, 'user', 'discussion_created', '创建讨论：合成话题', { ref: 'D-1' }), ack(comment(2, 'demo-architect', 'D-1')), ev(5, 'user', 'discussion_status', '讨论 D-1 状态变为 settled', { ref: 'D-1' })]
+    expect(run(d)[0]!.noResult).toBe('closed')
+    const i = input(0)
+    expect(run([i, ack(reply(1, i.seq))], { now: at(8 * 24 * 60) })[0]!.noResult).toBe('expired')
+  })
+
+  it('没有标记的旧记录：两项相同', () => {
+    const i = input(0)
+    const out = run([i, routed(0, i.seq), reply(4)])[0]!
+    expect(out.resultAt).toBe(out.repliedAt)
+    expect(out.resultInferred).toBe(out.inferred)
+  })
+})
