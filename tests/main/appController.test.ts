@@ -22,6 +22,10 @@ import type { ProjectContext as ProjectContextT } from '../../src/main/controlle
 import { manualClock } from '../helpers/clock'
 import { fakeCipher } from '../helpers/fakeCipher'
 import { waitFor } from '../helpers/waitFor'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { registerTools } from '../../src/main/mcp/tools'
 
 const project = (slug: string): ProjectConfig => ({
   slug,
@@ -3481,6 +3485,74 @@ describe('回复主入口消息 (TK-147)', () => {
     const moved = (await events(2)).find((e) => e.kind === 'user_input')
     expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
     expect(moved?.movedFrom).toBe('Project alpha')
+  })
+})
+
+describe('挂起等 architect：通知与不休眠（TK-563）', () => {
+  const MIN = 60_000
+  const architectText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:')).join('\n')
+  const allDormant = async (): Promise<boolean> => (await controller.getSessions(1)).every((s) => s.status === 'dormant')
+
+  async function setup(): Promise<{ id: string; call: (role: string, args: Record<string, unknown>) => Promise<void> }> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-architect')
+    ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t = await ctx.board.createTask({ title: '示例任务', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await ctx.board.dispatchTask(t.id, 'alpha-worker-1')
+    await ctx.board.claimTask(t.id, 'alpha-worker-1', 'task/demo')
+    const call = async (role: string, args: Record<string, unknown>): Promise<void> => {
+      const mcp = await controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)
+      if (!mcp) throw new Error('resolveMcp 失败')
+      const server = new McpServer({ name: 't', version: '0' })
+      registerTools(server, mcp)
+      const [a, b] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: 'c', version: '0' })
+      await Promise.all([server.connect(a), client.connect(b)])
+      const r = (await client.callTool({ name: 'task_update', arguments: { id: t.id, ...args } })) as { content: Array<{ text: string }>; isError?: boolean }
+      await client.close()
+      await server.close()
+      if (r.isError) throw new Error(r.content[0].text)
+    }
+    return { id: t.id, call }
+  }
+
+  it('worker 带原因挂起：architect 收到通知，12 分钟后项目没有休眠；处理过后恢复休眠', async () => {
+    const { id, call } = await setup()
+    await call('worker-1', { status: 'blocked', waitFor: { reason: '等决定接口' }, note: '做到一半' })
+    await waitFor(() => expect(architectText()).toContain(`${id}《示例任务》`))
+    await call('worker-1', { note: '补充一句' }) // 同一次挂起的重复更新：不重复通知
+    expect(architectText().split(`${id}《示例任务》`)).toHaveLength(2)
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 12 * MIN)
+    expect(await allDormant()).toBe(false)
+    await call('architect', { note: '接口按方案一，等外部环境' })
+    await controller.checkHibernate(t0 + 13 * MIN)
+    await controller.checkHibernate(t0 + 24 * MIN)
+    expect(await allDormant()).toBe(true)
+  })
+
+  it('architect 自己挂起、只等讨论或依赖：不通知，照常休眠', async () => {
+    const { id, call } = await setup()
+    await call('architect', { status: 'blocked', waitFor: { reason: '全局暂停' } })
+    const ctx = controller.contexts.get('alpha')
+    const dep = await ctx?.board.createTask({ title: '前置', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await ctx?.board.updateTask(dep?.id ?? '', 'alpha-architect', { status: 'blocked', waitFor: { reason: '外部' } })
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 12 * MIN)
+    expect(await allDormant()).toBe(true)
+    expect(architectText()).not.toContain(`${id}《示例任务》`)
+  })
+
+  it('worker 只等依赖：不通知', async () => {
+    const { id, call } = await setup()
+    const dep = await controller.contexts.get('alpha')?.board.createTask({ title: '前置', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await call('worker-1', { status: 'blocked', dependsOn: [dep?.id], note: '等前置' })
+    expect(await controller.contexts.get('alpha')?.architectWaits.pendingIds(await controller.contexts.get('alpha')!.board.listTasks())).toEqual([])
+    expect(architectText()).not.toContain(`${id}《`)
   })
 })
 
