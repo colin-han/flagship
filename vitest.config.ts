@@ -14,6 +14,8 @@ import { REAL_PROCESS_TIMEOUT_MS, REAL_PROCESS_WAIT_MS } from './tests/helpers/t
 const REAL_PROCESS_FILES = [
   'tests/main/git/**/*.test.ts',
   'tests/main/proc/boundedExec.test.ts',
+  // 检查命令的进程清理：真实进程树（本机看板 TK-575）
+  'tests/main/proc/checkTree.test.ts',
   'tests/scripts/hangGuard.test.ts',
   'tests/main/project/createProject.test.ts',
   'tests/main/resources/mutexCheck.test.ts',

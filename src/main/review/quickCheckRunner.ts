@@ -28,7 +28,7 @@ export function quickCheckRunner(o: { logDir: string; env: (cwd: string) => Node
   let n = 0
   return async ({ command, cwd, signal }) => {
     const logFile = join(o.logDir, `quick-check-${Date.now()}-${++n}.log`)
-    const r = await runSetupCommand({ command, cwd, signal, env: o.env(cwd), logFile, timeoutSec: o.timeoutSec ?? QUICK_CHECK_TIMEOUT_SEC, ...(o.shellArgs ? { shellArgs: o.shellArgs } : {}) })
+    const r = await runSetupCommand({ command, cwd, signal, env: o.env(cwd), logFile, sweep: true, timeoutSec: o.timeoutSec ?? QUICK_CHECK_TIMEOUT_SEC, ...(o.shellArgs ? { shellArgs: o.shellArgs } : {}) })
     const output = await tailOf(logFile).catch(() => '')
     await unlink(logFile).catch(() => undefined)
     return r.ok ? { status: 'passed', output } : { status: 'failed', output: `${output.trimEnd()}\n[${r.error}]`.trimStart() }

@@ -18,7 +18,8 @@ import type { EventLog } from '../store/eventLog'
 import { collectEvidence } from './decisionEvidence'
 import type { DecisionReviewer } from './decisionReview'
 import type { Violation } from './decisionVerdict'
-import { clearMarker, killGroup, killLeftover, markProcess } from './leftoverProcess'
+import { killProcessTree } from '../proc/killTree'
+import { clearMarker, killLeftover, markProcess } from './leftoverProcess'
 import { failedTestNames, stripAnsi } from './stressFailures'
 
 /**
@@ -77,7 +78,7 @@ export interface AppMergerDeps {
   worktree: (create: boolean) => Promise<string>
   mergeChecks: () => MergeChecks | undefined
   /** 执行一条命令，输出追加到 logFile */
-  exec: (o: { command: string; cwd: string; signal: AbortSignal; logFile: string; timeoutSec: number; onSpawn: (pid: number) => void }) => Promise<SetupResult>
+  exec: (o: { command: string; cwd: string; signal: AbortSignal; logFile: string; timeoutSec: number; onSpawn: (pid: number, token?: string) => void }) => Promise<SetupResult>
   review: DecisionReviewer
   /** 快进；被锁挡住时登记等待，原因解除后自动重试（MergeDeferTracker.landOrDefer） */
   land: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
@@ -763,16 +764,16 @@ export class AppMerger {
     }
   }
 
-  /** 登记进程组，结束后把还留着的子进程一起结束。 */
-  private async tracked<T>(fn: (onSpawn: (pid: number) => void) => Promise<T>): Promise<T> {
-    let pid: number | undefined
+  /** 登记进程组，结束后把还留着的后代一起结束（含单独成组的，本机看板 TK-575）。 */
+  private async tracked<T>(fn: (onSpawn: (pid: number, token?: string) => void) => Promise<T>): Promise<T> {
+    let child: { pgid: number; token?: string } | undefined
     try {
-      return await fn((p) => {
-        pid = p
-        markProcess(this.procFile, p, Date.now())
+      return await fn((pid, token) => {
+        child = { pgid: pid, token }
+        markProcess(this.procFile, pid, Date.now(), token)
       })
     } finally {
-      if (pid !== undefined) killGroup(pid)
+      if (child) killProcessTree(child)
       clearMarker(this.procFile)
     }
   }

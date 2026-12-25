@@ -1,10 +1,12 @@
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { recordExec } from '../execStats'
 import { mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
 import type { AppPaths } from '../paths'
+import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
 import { logName, withToolPath } from '../update/selfUpdate'
 
 export const DEFAULT_SETUP_TIMEOUT_SEC = 900
@@ -23,14 +25,6 @@ export type KillGroup = (pid: number, signal: NodeJS.Signals) => void
 const defaultSpawn: SetupSpawn = (cmd, args, opts): ChildProcess => {
   recordExec('worktree-setup')
   return realSpawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', opts.stdout, opts.stdout] })
-}
-
-const defaultKill: KillGroup = (pid, signal) => {
-  try {
-    process.kill(-pid, signal) // 负 pid：整个进程组
-  } catch {
-    /* 进程已退出 */
-  }
 }
 
 /** 钩子脚本的环境：补全 volta / homebrew 的 PATH，非 TTY，加上 FLAGSHIP_* 上下文。 */
@@ -65,8 +59,10 @@ export async function runSetupCommand(opts: {
   shellArgs?: readonly string[]
   /** 中止时结束整个进程组，结果为失败 */
   signal?: AbortSignal
-  /** 进程启动后立即回调（pid 也是进程组号） */
-  onSpawn?: (pid: number) => void
+  /** 进程启动后立即回调（pid 也是进程组号；token 是它和后代环境里的标记，见 proc/killTree.ts） */
+  onSpawn?: (pid: number, token: string) => void
+  /** 命令结束后把它留下的后台进程也结束（检查命令用；worktree 初始化钩子可能有意启动后台服务，默认保留） */
+  sweep?: boolean
   spawn?: SetupSpawn
   kill?: KillGroup
 }): Promise<SetupResult> {
@@ -77,22 +73,27 @@ export async function runSetupCommand(opts: {
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
     try {
-      const child = (opts.spawn ?? defaultSpawn)('bash', [...(opts.shellArgs ?? DEFAULT_SETUP_SHELL_ARGS), opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
-      if (child.pid !== undefined) opts.onSpawn?.(child.pid)
+      const token = randomUUID()
+      const env = { ...opts.env, [CHECK_TOKEN_ENV]: token }
+      const child = (opts.spawn ?? defaultSpawn)('bash', [...(opts.shellArgs ?? DEFAULT_SETUP_SHELL_ARGS), opts.command], { cwd: opts.cwd, env, stdout: handle.fd })
+      if (child.pid !== undefined) opts.onSpawn?.(child.pid, token)
+      // 中止 / 超时：连同单独成组的后代一起结束
+      const kill: KillGroup = opts.kill ?? ((pid) => void killProcessTree({ pgid: pid, token }))
       let timedOut = false
       onAbort = () => {
-        if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')
+        if (child.pid !== undefined) kill(child.pid, 'SIGKILL')
       }
       if (opts.signal?.aborted) onAbort()
       opts.signal?.addEventListener('abort', onAbort)
       timer = setTimeout(() => {
         timedOut = true
-        if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')
+        if (child.pid !== undefined) kill(child.pid, 'SIGKILL')
       }, opts.timeoutSec * 1000)
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once('error', reject)
         child.once('close', (c) => resolve(c))
       })
+      if (opts.sweep && child.pid !== undefined) killProcessTree({ pgid: child.pid, token })
       if (timedOut) return { ok: false, logFile, error: `超过 ${opts.timeoutSec} 秒未完成，已终止`, timedOut: true }
       return code === 0 ? { ok: true, logFile } : { ok: false, logFile, error: `退出码 ${String(code)}`, timedOut: false }
     } finally {
