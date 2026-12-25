@@ -886,6 +886,8 @@ export class SessionManager extends EventEmitter {
       // 预防游离会话：旧的 bgId 还没确认停止（如上次启动超时判为失败但进程其实还在）时，先停掉它再启动新的，避免同名双开。
       if (rt.bgId) await this.stopQuietly(rt.bgId)
       const { bgId } = await this.deps.cli.start(spec)
+      // 启动命令本身可能耗时很久（机器忙）：宽限只用于等守护进程登记 pid，从 cli.start 返回后重新计时。
+      this.startedAt.set(role, Date.now())
       rt.bgId = bgId
       rt.promptStale = undefined
       await this.updateRecord(name, (prev) => {
