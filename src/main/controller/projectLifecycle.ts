@@ -33,6 +33,8 @@ import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
+import { openTimeline } from '../store/timeline/openTimeline'
+import { closeTimeline } from '../store/timeline/timelineStore'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
 import { notifyMergeEvent } from '../project/mergeNotice'
@@ -331,10 +333,21 @@ export class ProjectLifecycleService {
     const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
     const cwdMoved = await this.h.workers.migrateRepoSessionsToIntegration(reviewerMoved.cfg)
     const cfg = cwdMoved.cfg
+    // 消息和事件迁移到数据库（TK-559）：在读看板之前；已迁移的项目立即返回
+    progress?.('openTimeline（消息数据库）')
+    const timelineNotes = await openTimeline(this.h.deps.paths.projectDir(slug), (note) => {
+      onStage?.({ stage: 'loading-board', note })
+      progress?.(note)
+    })
+    onStage?.({ note: undefined })
     if (!ctx) {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
     } else for (const session of added) ctx.sessions.addSession(session)
+    for (const n of timelineNotes) {
+      console.log(`[消息数据库] 项目 ${slug}：${n.text}`)
+      if (n.problem) await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text: n.text })
+    }
     // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
@@ -994,6 +1007,7 @@ export class ProjectLifecycleService {
     if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
     const { failed } = await this.closeNow(slug)
+    closeTimeline(this.h.deps.paths.projectDir(slug))
     const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts))
     const skipped = report.items.filter((i) => !i.ok)
     console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)

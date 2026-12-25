@@ -8,6 +8,8 @@ import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { archiveProjectData, buildManifest, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, systemTar, type ArchiveOps } from '../../../src/main/git/projectArchive'
 import { archiveFileName, archivePreviewSummary, detachedRefName, extraArchivedPath, formatBytes, restoredName } from '../../../src/shared/projectArchive'
+import { EventLog } from '../../../src/main/store/eventLog'
+import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
 import type { ResolvedPlan } from '../../../src/main/git/archivePlan'
 
 // 真实（临时）git 仓库 + 系统 tar：见 tests/helpers/timeouts.ts。
@@ -375,6 +377,54 @@ describe('归档 → 恢复（真实 git + tar）', () => {
     expect(existsSync(u.restoredArchivePath)).toBe(true)
     expect(existsSync(r.info.archivePath)).toBe(false)
     expect(await readArchiveInfo(projectDir)).toBeUndefined()
+  })
+
+  it('消息数据库随包保存（TK-559）：最新写入也在包里；打包期间有别处读它不影响；恢复后内容一致', async () => {
+    await fs.rm(path.join(projectDir, 'events.jsonl'))
+    await ensureTimeline(projectDir)
+    const log = new EventLog(projectDir)
+    for (let i = 0; i < 50; i++) await log.append({ actor: 'user', kind: 'user_input', text: `消息 ${i}` })
+    const before = await log.list()
+    const tar = {
+      ...systemTar,
+      create: async (src: string, out: string) => {
+        expect(await new EventLog(src).list()).toHaveLength(50)
+        await systemTar.create(src, out)
+      }
+    }
+    const r = await archiveProjectData(project(), ops({ tar }))
+    expect((await systemTar.list(r.info.archivePath)).filter((f) => f.includes('timeline.db'))).toEqual(['./timeline.db'])
+    expect(await fs.readdir(projectDir)).not.toContain('timeline.db')
+    expect(await log.list()).toEqual([])
+    await restoreProjectData(project(), { projectDir, setup: async () => ({ ok: true }) })
+    expect(await log.list()).toEqual(before)
+    log.close()
+  })
+
+  it('打包期间有新消息写入：按打包失败处理，数据不动', async () => {
+    await fs.rm(path.join(projectDir, 'events.jsonl'))
+    await ensureTimeline(projectDir)
+    const log = new EventLog(projectDir)
+    const tar = {
+      ...systemTar,
+      create: async (src: string, out: string) => {
+        await systemTar.create(src, out)
+        await log.append({ actor: 'user', kind: 'user_input', text: '迟到的消息' })
+      }
+    }
+    await expect(archiveProjectData(project(), ops({ tar }))).rejects.toThrow('打包期间有新消息写入')
+    expect(await log.list()).toHaveLength(1)
+    log.close()
+  })
+
+  it('旧的归档包（没有数据库）：恢复后打开时迁移', async () => {
+    await fs.writeFile(path.join(projectDir, 'events.jsonl'), '{"seq":1,"ts":"t","actor":"user","kind":"user_input","text":"旧消息"}\n')
+    await archiveProjectData(project(), ops())
+    await restoreProjectData(project(), { projectDir, setup: async () => ({ ok: true }) })
+    expect(await ensureTimeline(projectDir)).toMatchObject({ events: 1 })
+    const log = new EventLog(projectDir)
+    expect((await log.list()).map((e) => e.text)).toEqual(['旧消息'])
+    log.close()
   })
 
   it('打包失败：不删任何 worktree 或数据，不留 partial 与清单', async () => {

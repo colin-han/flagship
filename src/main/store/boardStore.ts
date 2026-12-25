@@ -16,7 +16,7 @@ import type {
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
-import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, textTopicData, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -26,6 +26,8 @@ import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog, NewEvent } from './eventLog'
+import { joinLog, logBase, splitLog, type SplitLog } from './timeline/records'
+import type { NewItem } from './timeline/timelineDb'
 import { parseDoc, serializeDoc } from './markdownDoc'
 
 /** 去掉负责人（释放 / 挂起 / 收回 / 升档）：记下原负责人与时间（派单亲和），清除派单标记。 */
@@ -78,8 +80,9 @@ export { ALLOWED_TRANSITIONS, InvalidTransitionError, normalizeTargetDate, parse
 const withPending = withPendingQuestions
 
 /**
- * 写入顺序约定：先原子写实体文件，再 append 事件，不做回滚。
- * 事件 append 失败会向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
+ * 看板：讨论、任务、阶段的主题 / 正文 / 状态存 markdown 文件；讨论记录、任务留言和事件存时间线数据库（TK-559）。
+ * 两边用 EventLog.commit 一起写：都生效或都不生效。还没迁移的项目全部存文件：先原子写实体文件，再追加事件，
+ * 追加失败向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
  */
 export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent> {
   private readonly discussionsDir: string
@@ -173,14 +176,45 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const path = await this.findFile(this.discussionsDir, 'D', id)
     if (path === undefined) throw new Error(`讨论 ${id} 不存在`)
     const { meta, body } = parseDoc<DiscussionMeta>(await readFile(path, 'utf8'))
-    return { path, doc: withPending({ ...meta, body }) }
+    return { path, doc: withPending({ ...meta, body: this.withLog(body, this.events.timeline()?.discussionLogs(id).get(id)) }) }
   }
 
-  private async saveDiscussion(path: string, d: Discussion): Promise<void> {
+  /**
+   * 文件里的正文 + 数据库里的讨论记录 = 完整正文，与以前全部存在文件里时逐字相同（TK-559）。
+   * 数据库里没有这个讨论的记录时用文件里的：没有启用数据库，或文件是从外面放进来的（下次写入时收进数据库）。
+   */
+  private withLog(body: string, entries: SplitLog['entries'] | undefined): string {
+    return entries && entries.length > 0 ? joinLog(logBase(body), entries) : body
+  }
+
+  /**
+   * 保存讨论，连同相应的事件一起提交。log.added 是这次新增的讨论记录（d.body 已经包含它们），log.prior 是加上它们之前的正文；
+   * merge = 第一条新增记录与第一条事件是同一件事，合成一条。
+   */
+  private async saveDiscussion(
+    path: string,
+    d: Discussion,
+    events: readonly NewEvent[] = [],
+    log: { prior: string; added: ReadonlyArray<{ at: string; author: string; body: string; ts?: string }>; merge?: boolean } = { prior: d.body, added: [] }
+  ): Promise<void> {
     // pendingQuestions 是读取时计算的值，不落盘
     const { body, ...meta } = d
     delete meta.pendingQuestions
-    await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
+    const db = this.events.timeline()
+    if (!db) return void (await this.events.commit(events.map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) }))
+
+    const stored = db.discussionLogs(d.id).get(d.id) ?? []
+    const loose = stored.length === 0 ? splitLog(log.prior) : undefined
+    const records: NewItem[] = (loose?.entries ?? []).map(({ at, author, body: text, raw, lead }, i) => ({
+      record: { object: d.id, no: i + 1, author, body: text, log: { at, ...(raw !== undefined ? { raw } : {}), ...(lead !== undefined ? { lead } : {}) } },
+      ts: parseEntryTime(at)?.toISOString()
+    }))
+    const first = Math.max(stored.length, records.length) + 1
+    for (const [i, a] of log.added.entries()) records.push({ record: { object: d.id, no: first + i, author: a.author, body: a.body, log: { at: a.at } }, ...(a.ts ? { ts: a.ts } : {}), ...(log.merge && i === 0 ? { event: events[0] } : {}) })
+    const tail = joinLog('', stored)
+    const base = loose ? `${loose.base}\n` : stored.length === 0 ? log.prior : log.prior.endsWith(tail) ? `${log.prior.slice(0, -tail.length)}\n` : logBase(log.prior)
+    const rest = (log.merge ? events.slice(1) : events).map((event) => ({ event }))
+    await this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), base) })
   }
 
   async createDiscussion(input: {
@@ -214,6 +248,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const id = input.id ?? `D-${await this.nextDiscussion()}`
       if (input.id !== undefined && (await this.findFile(this.discussionsDir, 'D', id)) !== undefined) throw new Error(`讨论 ${id} 已经存在`)
       const now = new Date().toISOString()
+      const prior = `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n`
+      const added = [...(input.entries ?? []), ...(input.questionEntry ? [{ at: now, author: input.createdBy, body: input.questionEntry }] : [])].map((e) => ({ at: formatMinute(new Date(e.at)), ts: new Date(e.at).toISOString(), author: e.author, body: e.body.trimEnd() }))
       const d: Discussion = {
         id,
         title: input.title,
@@ -227,17 +263,16 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         ...(input.review ? { review: true } : {}),
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
+        body: `${prior}${added.map((e) => `\n### ${e.at} · ${e.author}\n\n${e.body}\n`).join('')}`
       }
       await input.prepare?.(id)
-      await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d)
-      await this.events.append({
+      await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d, [{
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建${input.review ? '审查' : '讨论'}：${input.title}`
-      })
+      }], { prior, added })
       return withPending(d)
     })
   }
@@ -283,8 +318,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         const now = new Date()
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${id} 已关闭（${reason}），任务仍保持挂起，请 architect 决定改条件、解除或取消\n`
         doc.updatedAt = now.toISOString()
-        await this.saveTask(path, doc)
-        await this.events.append({ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的讨论 ${id} 已关闭` })
+        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的讨论 ${id} 已关闭` }])
         ids.push(t.id)
       }
       return ids
@@ -305,27 +339,17 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       // 「确认」自动升级（D-98）与回复后的状态判定（D-73 §3.3）：规则在看板核心包；读状态与写入在同一把锁内，避免与 agent 的状态更新撞车
       const upgradeNote = quickUpgradeNote(doc, author, body)
       if (upgradeNote) delete doc.quick
+      const prior = doc.body
       doc.body = `${doc.body.trimEnd()}\n\n${discussionEntry(now, author, body)}`
       status = replyStatus(doc, author, body, status, opts)
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
-      await this.saveDiscussion(path, doc)
-      await this.events.append({
-        actor: author,
-        kind: 'discussion_replied',
-        ref: id,
-        text: `回复讨论 ${id}`
-      })
-      if (upgradeNote) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
-      if (statusChanged) {
-        await this.events.append({
-          actor: author,
-          kind: 'discussion_status',
-          ref: id,
-          text: `讨论 ${id} 状态变为 ${status}`
-        })
-      }
+      const events: NewEvent[] = [{ actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}` }]
+      if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
+      if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}` })
+      // 第一条事件就是这条回复本身
+      await this.saveDiscussion(path, doc, events, { prior, added: [{ at: formatMinute(now), author, body: body.trimEnd() }], merge: true })
       return withPending(doc)
     })
   }
@@ -432,15 +456,16 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         await removeTopicDir(topicDir)
         delete doc.topicFormat
       }
-      const entry = `### ${formatMinute(now)} · ${author}\n\n${questionEditedText(version, reason)}\n`
-      doc.body = opts.silent ? `${next}\n\n${parts.log.trimEnd()}\n` : `${next}\n\n${parts.log.trimEnd()}\n\n${entry}`
+      const prior = `${next}\n\n${parts.log.trimEnd()}\n`
+      const note = { at: formatMinute(now), author, body: questionEditedText(version, reason) }
+      doc.body = opts.silent ? prior : `${prior}\n### ${note.at} · ${author}\n\n${note.body}\n`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
       if (opts.source) doc.topicSource = opts.source
       else delete doc.topicSource
       opts.patch?.(doc)
-      await this.saveDiscussion(path, doc)
-      if (!opts.silent) await this.events.append({ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` })
+      if (opts.silent) await this.saveDiscussion(path, doc)
+      else await this.saveDiscussion(path, doc, [{ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` }], { prior, added: [note], merge: true })
       return withPending(doc)
     })
   }
@@ -492,13 +517,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const { path, doc } = await this.readDiscussion(id)
       doc.status = status
       doc.updatedAt = new Date().toISOString()
-      await this.saveDiscussion(path, doc)
-      await this.events.append({
+      await this.saveDiscussion(path, doc, [{
         actor,
         kind: 'discussion_status',
         ref: id,
         text: `讨论 ${id} 状态变为 ${status}`
-      })
+      }])
       return doc
     })
   }
@@ -513,8 +537,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if ((doc.pinned ?? false) === pinned) return doc
       if (pinned) doc.pinned = true
       else delete doc.pinned
-      await this.saveDiscussion(path, doc)
-      await this.events.append({ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` })
+      await this.saveDiscussion(path, doc, [{ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` }])
       return doc
     })
   }
@@ -615,15 +638,17 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           try {
             const { meta, body } = parseDoc<DiscussionMeta>(await readFile(join(this.discussionsDir, f), 'utf8'))
             if (typeof meta.id !== 'string' || meta.id === '' || typeof meta.title !== 'string') return undefined // 半截文件：跳过（TK-54）
-            return withPending({ ...meta, body } as Discussion)
+            return { ...meta, body } as Discussion
           } catch {
             return undefined
           }
         })
       )
     ).filter((d) => d !== undefined)
+    const logs = this.events.timeline()?.discussionLogs()
     return all
       .filter((d) => status === undefined || d.status === status)
+      .map((d) => withPending({ ...d, body: this.withLog(d.body, logs?.get(d.id)) }))
       .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   }
 
@@ -800,12 +825,33 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const path = await this.findFile(this.tasksDir, 'TK', id)
     if (path === undefined) throw new Error(`任务 ${id} 不存在`)
     const { meta, body } = parseDoc<TaskMeta & LegacyDispatchMeta>(await readFile(path, 'utf8'))
-    return { path, doc: toTask(meta, body) }
+    return { path, doc: this.withComments(toTask(meta, body), this.events.timeline()?.taskComments(id).get(id)) }
   }
 
-  private async saveTask(path: string, t: Task): Promise<void> {
+  /** 留言存在数据库里（TK-559）；数据库里没有时用文件里的，规则同 {@link withLog}。 */
+  private withComments(t: Task, comments: TaskComment[] | undefined): Task {
+    return comments && comments.length > 0 ? { ...t, comments } : t
+  }
+
+  /** 保存任务，连同相应的事件一起提交；commentNo = 第一条事件记的就是这条留言，合成一条。 */
+  private async saveTask(path: string, t: Task, events: readonly NewEvent[] = [], commentNo?: number): Promise<void> {
     const { body, ...meta } = t
-    await writeFileAtomic(path, serializeDoc(stripUndefined(meta), body))
+    const db = this.events.timeline()
+    if (!db) return void (await this.events.commit(events.map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) }))
+
+    const stored = new Map((db.taskComments(t.id).get(t.id) ?? []).map((c) => [c.n, c]))
+    const records: NewItem[] = []
+    for (const c of t.comments ?? []) {
+      const old = stored.get(c.n)
+      if (!old) {
+        const { n, at, author, body: text, replyTo, delivery } = c
+        records.push({ record: { object: t.id, no: n, author, body: text, log: { at, ...(delivery !== undefined ? { delivery } : {}) }, ...(replyTo !== undefined ? { replyToNo: replyTo } : {}) }, ts: parseEntryTime(at)?.toISOString(), ...(n === commentNo ? { event: events[0] } : {}) })
+      } else if (c.delivery !== undefined && c.delivery !== old.delivery) db.setDelivery(t.id, c.n, c.delivery)
+    }
+    // 留个空的 comments 表示留言在数据库里，也保持字段的先后（导出时与原文件一致）
+    if (meta.comments) meta.comments = []
+    const rest = (commentNo !== undefined ? events.slice(1) : events).map((event) => ({ event }))
+    await this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), body) })
   }
 
   async createTask(input: Parameters<BoardStore['createTaskRaw']>[0]): Promise<Task> {
@@ -871,14 +917,13 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
       }
-      await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t)
-      await this.events.append({
+      await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t, [{
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}`
-      })
+      }])
       return t
     })
   }
@@ -901,8 +946,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：确认接受派单并开始执行\n`
         doc.updatedAt = now.toISOString()
         doc.branch ??= branch
-        await this.saveTask(path, doc)
-        await this.events.append({ actor: session, kind: 'task_updated', ref: id, text: `确认接受派单 ${id}（分支 ${doc.branch}${resumed ? '，沿用已有分支' : ''}）` })
+        await this.saveTask(path, doc, [{ actor: session, kind: 'task_updated', ref: id, text: `确认接受派单 ${id}（分支 ${doc.branch}${resumed ? '，沿用已有分支' : ''}）` }])
       } else if (doc.branch === undefined) {
         doc.branch = branch
         await this.saveTask(path, doc)
@@ -928,8 +972,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       delete doc.notBefore
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：派给 ${worker}${note ? `（${note}）` : ''}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc)
-      await this.events.append({ actor: 'flagship', kind: 'task_updated', ref: id, text: `派单 ${id} → ${worker}${note ? `（${note}）` : ''}` })
+      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `派单 ${id} → ${worker}${note ? `（${note}）` : ''}` }])
       return doc
     })
   }
@@ -945,8 +988,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.status = 'todo'
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：收回派单（${worker ?? '?'}）：${reason}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc)
-      await this.events.append({ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}` })
+      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}` }])
       return doc
     })
   }
@@ -974,8 +1016,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       delete doc.notBefore
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：升级难度 ${from} 级 → ${to} 级：${reason}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc)
-      await this.events.append({ actor, kind: 'task_updated', ref: id, text: `升级难度 ${id}：${from} 级 → ${to} 级（${reason}）` })
+      await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: id, text: `升级难度 ${id}：${from} 级 → ${to} 级（${reason}）` }])
       return doc
     })
     return this.afterChange(escalated)
@@ -1212,7 +1253,6 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${line}\n`
       }
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc)
       const parts: string[] = []
       if (doc.status !== from) parts.push(`状态 ${from} → ${doc.status}${doc.status === 'blocked' ? `（挂起：${waitingText(doc)}）` : ''}${doc.status === 'todo' && from !== 'blocked' ? `（释放：${doc.pausedReason ?? ''}${doc.notBefore ? `；${doc.notBefore} 之前不派` : ''}）` : ''}`)
       if (doc.priority !== fromPriority) parts.push(`优先级 ${fromPriority} → ${doc.priority}`)
@@ -1225,12 +1265,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (stressFlagChanged) parts.push('修改压力段标记')
       if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
       if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
-      await this.events.append({
+      await this.saveTask(path, doc, [{
         actor,
         kind: 'task_updated',
         ref: id,
         text: `更新任务 ${id}：${parts.join('，') || '无变化'}`
-      })
+      }])
       return doc
     })
   }
@@ -1262,13 +1302,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       }
       doc.comments = [...list, comment]
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc)
-      await this.events.append({
+      await this.saveTask(path, doc, [{
         actor: author,
         kind: 'task_commented',
         ref: id,
         text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${opts.replyTo !== undefined ? `（回复 #${opts.replyTo}）` : ''}`
-      })
+      }], comment.n)
       return { task: doc, comment }
     })
   }
@@ -1392,8 +1431,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         }
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}\n`
         doc.updatedAt = now.toISOString()
-        await this.saveTask(path, doc)
-        await this.events.append({ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` })
+        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` }])
         if (a.to !== 'note') changed.push(a.id)
       }
       return changed
@@ -1413,12 +1451,18 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   async putDiscussion(d: Discussion): Promise<void> {
     await mkdir(this.discussionsDir, { recursive: true })
-    await withLock(this.lockFile, async () => this.saveDiscussion(await this.pathFor(this.discussionsDir, 'D', d.id, d.title), d))
+    await withLock(this.lockFile, async () => {
+      this.events.timeline()?.dropRecords(d.id)
+      await this.saveDiscussion(await this.pathFor(this.discussionsDir, 'D', d.id, d.title), d)
+    })
   }
 
   async putTask(t: Task): Promise<void> {
     await mkdir(this.tasksDir, { recursive: true })
-    await withLock(this.lockFile, async () => this.saveTask(await this.pathFor(this.tasksDir, 'TK', t.id, t.title), t))
+    await withLock(this.lockFile, async () => {
+      this.events.timeline()?.dropRecords(t.id)
+      await this.saveTask(await this.pathFor(this.tasksDir, 'TK', t.id, t.title), t)
+    })
   }
 
   async putPhase(p: Phase): Promise<void> {
@@ -1446,8 +1490,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         })
       )
     ).filter((t) => t !== undefined)
+    const comments = this.events.timeline()?.taskComments()
     return all
       .filter((t) => status === undefined || t.status === status)
+      .map((t) => this.withComments(t, comments?.get(t.id)))
       .sort((a, b) => Number(a.id.slice(3)) - Number(b.id.slice(3)))
   }
 }
