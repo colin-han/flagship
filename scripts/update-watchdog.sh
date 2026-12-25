@@ -9,7 +9,8 @@
 #
 # 用法：bash scripts/update-watchdog.sh <dataDir> <commit> <appPath> <prevPath> [<timeoutSec>=90]
 # 仅测试用：FLAGSHIP_WATCHDOG_PROMPT_TIMEOUT_SEC（确认框无人应答时限，默认 120）、
-#          FLAGSHIP_WATCHDOG_EXTRA_WAIT_SEC（继续等待的时长，默认 300）、FLAGSHIP_WATCHDOG_POLL_SEC（轮询间隔，默认 2）。
+#          FLAGSHIP_WATCHDOG_EXTRA_WAIT_SEC（继续等待的时长，默认 300）、FLAGSHIP_WATCHDOG_POLL_SEC（轮询间隔，默认 2）、
+#          FLAGSHIP_WATCHDOG_NAP_SEC（每轮实际睡多久，默认等于轮询间隔；等待时长按轮数累计，调小它只是跑得快，经过的轮数不变）。
 set -uo pipefail
 
 DATA_DIR="${1:?缺少 dataDir}"
@@ -20,6 +21,7 @@ TIMEOUT="${5:-90}"
 PROMPT_TIMEOUT="${FLAGSHIP_WATCHDOG_PROMPT_TIMEOUT_SEC:-120}"
 EXTRA_WAIT="${FLAGSHIP_WATCHDOG_EXTRA_WAIT_SEC:-300}"
 POLL="${FLAGSHIP_WATCHDOG_POLL_SEC:-2}"
+NAP="${FLAGSHIP_WATCHDOG_NAP_SEC:-$POLL}"
 LOG="$DATA_DIR/logs/update-watchdog.log"
 mkdir -p "$DATA_DIR/logs"
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
@@ -32,7 +34,7 @@ watch_window() {
   local waited=0
   while [ "$waited" -lt "$1" ]; do
     if check_launch; then return 0; fi
-    sleep "$POLL"
+    sleep "$NAP"
     waited=$((waited + POLL))
     waited_total=$((waited_total + POLL))
   done
@@ -123,7 +125,7 @@ while [ "$attempts" -lt 3 ]; do
       log "新版本已启动成功（共等待 ${waited_total}s），守护结束"
       exit 0
     fi
-    sleep "$POLL"
+    sleep "$NAP"
     pwait=$((pwait + POLL))
     waited_total=$((waited_total + POLL))
   done
