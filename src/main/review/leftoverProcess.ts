@@ -1,0 +1,79 @@
+import { execFile } from 'node:child_process'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
+import { recordExec } from '../execStats'
+
+/**
+ * 登记 app 启动的检查 / 审查进程组：app 意外退出后，独立进程组里的命令会继续跑，重启时据此结束它们。
+ * 只结束能确认是自己启动的：组长还在时核对启动时间；组长已退出时核对进程的工作目录在合并目录里。
+ */
+interface Marker {
+  pid: number
+  /** 启动时间（毫秒） */
+  at: number
+}
+
+/** 进程启动的同一刻调用，同步落盘：写完之前 app 退出的窗口尽量小。 */
+export const markProcess = (file: string, pid: number, at: number): void => writeFileSync(file, JSON.stringify({ pid, at } satisfies Marker))
+export const clearMarker = (file: string): void => rmSync(file, { force: true })
+
+/** 结束整个进程组；已经没有了返回 false。 */
+export function killGroup(pid: number): boolean {
+  try {
+    process.kill(-pid, 'SIGKILL')
+    return true
+  } catch {
+    return false
+  }
+}
+
+const run = (cmd: string, args: string[]): Promise<string> =>
+  new Promise((resolve) => {
+    recordExec(cmd)
+    execFile(cmd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (_e, stdout) => resolve(String(stdout)))
+  })
+
+interface Proc {
+  pid: number
+  startedAt: number
+}
+
+async function groupMembers(pgid: number): Promise<Proc[]> {
+  const out: Proc[] = []
+  for (const line of (await run('ps', ['-axo', 'pid=,pgid=,lstart='])).split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line)
+    if (m && Number(m[2]) === pgid) out.push({ pid: Number(m[1]), startedAt: Date.parse(m[3]) })
+  }
+  return out
+}
+
+/** ps 的启动时间只精确到秒 */
+const START_TOLERANCE_MS = 5000
+
+async function ours(m: Marker, members: readonly Proc[], dir: string): Promise<boolean> {
+  const leader = members.find((p) => p.pid === m.pid)
+  if (leader) return Math.abs(leader.startedAt - m.at) <= START_TOLERANCE_MS
+  const root = await realpath(dir).catch(() => dir)
+  const cwds = (await run('lsof', ['-a', '-p', members.map((p) => p.pid).join(','), '-d', 'cwd', '-Fn'])).split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1))
+  return cwds.some((c) => c === root || c.startsWith(`${root}/`))
+}
+
+/** 结束上次 app 退出时留下的进程组，等它们真的退出（最多约 3 秒）。返回是否结束过。 */
+export async function killLeftover(file: string, dir: string): Promise<boolean> {
+  let m: Marker
+  try {
+    m = JSON.parse(readFileSync(file, 'utf8')) as Marker
+  } catch {
+    return false
+  }
+  let killed = false
+  if (Number.isInteger(m.pid) && m.pid > 1) {
+    const members = await groupMembers(m.pid)
+    if (members.length > 0 && (await ours(m, members, dir))) {
+      killed = killGroup(m.pid)
+      for (let i = 0; i < 30 && (await groupMembers(m.pid)).length > 0; i++) await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+  clearMarker(file)
+  return killed
+}

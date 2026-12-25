@@ -1,0 +1,800 @@
+import { createHash } from 'node:crypto'
+import { appendFile, mkdir, open, readdir, readFile, stat, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { linkedDiscussionIds } from '@flagship/board-core'
+import type { AppMergeCurrent, AppMergeLog, AppMergeView } from '../../shared/appMerge'
+import { tierOf, type MergeChecks } from '../../shared/mergeChecks'
+import { truncateCheckOutput } from '../../shared/rejection'
+import type { Rejection, Task } from '../../shared/types'
+import type { GitResult } from '../artifacts/artifactGit'
+import { dropReviewBranch, reviewBranchName, taskOfReviewBranch, worktreeBranches, type LandingDeps, type LandingResult } from '../git/reviewLanding'
+import type { SetupResult } from '../git/worktreeSetup'
+import { recordMerged } from '../project/mergeRecord'
+import type { PendingLanding } from '../project/mergeNotice'
+import type { StressService } from '../project/stressRuns'
+import { withLock, writeFileAtomic } from '../store/atomicFile'
+import type { BoardStore } from '../store/boardStore'
+import type { EventLog } from '../store/eventLog'
+import { collectEvidence } from './decisionEvidence'
+import type { DecisionReviewer } from './decisionReview'
+import type { Violation } from './decisionVerdict'
+import { clearMarker, killGroup, killLeftover, markProcess } from './leftoverProcess'
+import { failedTestNames, stripAnsi } from './stressFailures'
+
+/**
+ * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在它原来的 worktree 里一次处理一个任务。
+ *
+ * 切临时分支 → 试合并 → 按改动文件选档执行检查 → 关联了讨论的做一次性审查 → 正常提交（提交钩子照跑）→ 快进。
+ *
+ * - 队列就是看板上待合并（review）的任务，按请求合并的先后；不另存一份。
+ * - 任务分支有新提交、任务离开待合并、关联讨论里有用户的新回复：这次验证作废。集成分支前进：重新合并并验证。
+ * - `app-merge.json` 只记正在处理的这一个和停下的任务。app 重启后没做完的重新验证；
+ *   已经快进、没来得及记录的只补记录（依据是记下的提交已在集成分支里），不会重复合并。
+ */
+
+export const APP_MERGE_FILE = 'app-merge.json'
+const PROC_FILE = 'app-merge-proc.json'
+/** 每条检查命令（与提交钩子）的时长上限。 */
+export const CHECK_TIMEOUT_SEC = 20 * 60
+/** 压力段每条命令的时长上限：完整的端到端测试可能很久。 */
+export const STRESS_TIMEOUT_SEC = 2 * 60 * 60
+/** 审查没能完成时，隔这么久再试；用完就停下并通知用户。 */
+export const REVIEW_RETRY_MS: readonly number[] = [30_000, 120_000]
+/** 同一批压力段最多给合并让路几次。 */
+export const STRESS_MAX_YIELDS = 3
+/** 有任务在处理或排队时的检查间隔。 */
+export const APP_MERGE_TICK_MS = 15_000
+/** 压力段因环境问题没跑成，隔这么久再试。 */
+const STRESS_RETRY_MS = 30 * 60_000
+const OUTPUT_TAIL = 100_000
+const LOG_TAIL = 200_000
+const KEEP_LOGS = 20
+
+interface RunState {
+  kind: 'merge' | 'stress'
+  taskId?: string
+  reviewBranch?: string
+  /** 验证通过、准备快进的提交 */
+  commit?: string
+  note?: string
+}
+
+interface State {
+  run?: RunState
+  held: Record<string, string>
+  stressYields: number
+}
+
+export interface AppMergerDeps {
+  /** 项目数据目录 */
+  dir: string
+  board: BoardStore
+  events: EventLog
+  git: (cwd: string, args: readonly string[]) => Promise<GitResult>
+  repo: () => { path: string; mainBranch: string }
+  exists: (path: string) => Promise<boolean>
+  /** 合并用的 worktree；create 时不存在就创建并初始化，否则可能返回还不存在的目录 */
+  worktree: (create: boolean) => Promise<string>
+  mergeChecks: () => MergeChecks | undefined
+  /** 执行一条命令，输出追加到 logFile */
+  exec: (o: { command: string; cwd: string; signal: AbortSignal; logFile: string; timeoutSec: number; onSpawn: (pid: number) => void }) => Promise<SetupResult>
+  review: DecisionReviewer
+  /** 快进；被锁挡住时登记等待，原因解除后自动重试（MergeDeferTracker.landOrDefer） */
+  land: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
+  dropLanding: (taskId: string) => void
+  /** 已经在等快进的任务（reviewer 停用前验证好的），不重复处理 */
+  landings: () => readonly string[]
+  stress: StressService
+  /** 开关是否打开 */
+  enabled: () => boolean
+  /** 现在不能开始的原因（reviewer 还在收尾） */
+  hold: () => string | undefined
+  /** 本机计算资源被独占时的说明 */
+  busy: () => string | undefined
+  notifyArchitect: (key: string, text: string) => void
+  notifyUser: (taskId: string | undefined, text: string) => Promise<void>
+  onChange: () => void
+  appActor: string
+  now: () => number
+  setTimer: (fn: () => void, ms: number) => unknown
+  clearTimer: (t: unknown) => void
+  log: (m: string) => void
+}
+
+/** 这次处理为什么中止。 */
+type Stop = 'stop' | 'cancel' | 'left' | 'moved' | 'said' | 'yield' | 'busy' | 'off'
+
+interface Current extends AppMergeCurrent {
+  ctl: AbortController
+  why?: Stop
+  dir?: string
+  logFile: string
+  /** 处理前就有的未跟踪文件：之后多出来的由 app 清掉 */
+  untracked?: Set<string>
+  /** 正在验证的任务分支与它的提交 */
+  source?: { branch: string; head: string }
+  /** 审查时用户原话的指纹 */
+  said?: string
+}
+
+class Aborted extends Error {}
+/** 合并目录现在用不了：不是某个任务的问题，整个队列等它恢复。 */
+class NotReady extends Error {}
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const lines = (s: string): string[] => s.split('\0').filter((x) => x !== '')
+const tail = (s: string, n: number): string => (s.length > n ? s.slice(-n) : s)
+
+interface CommandResult {
+  ok: boolean
+  output: string
+}
+
+export class AppMerger {
+  private started = false
+  private cur: Current | undefined
+  private pumping: Promise<void> | undefined
+  private again = false
+  private timer: unknown
+  private state: State = { held: {}, stressYields: 0 }
+  private queue: string[] = []
+  private waiting: string | undefined
+  /** 已经为合并目录用不了通知过用户 */
+  private notReadyTold = false
+  private stressRetryAt = 0
+  /** 压力段刚让过路：下一个先给合并 */
+  private yielded = false
+  private lastLog: { title: string; file: string } | undefined
+  private n = 0
+
+  constructor(private readonly d: AppMergerDeps) {}
+
+  // ---------- 生命周期 ----------
+
+  /** 接着上次：结束残余进程，补上没记录的合并，清理临时分支。会话启动前调用；没有遗留时什么也不做。 */
+  async recover(): Promise<void> {
+    if (this.started) return
+    await this.pumping
+    this.state = await this.read()
+    const run = this.state.run
+    const dir = await this.d.worktree(false).catch(() => undefined)
+    if (dir !== undefined) await killLeftover(this.procFile, dir)
+    if (!run) return
+    this.d.log(`[app 合并] 上次没有做完：${run.taskId ?? '压力段'}`)
+    if (run.kind === 'stress') await this.d.stress.abandon(this.d.appActor, 'app 重启')
+    if (run.taskId !== undefined && run.commit !== undefined && (await this.isMerged(run.commit))) await this.ensureRecorded(run.taskId, run.commit, run.note)
+    if (dir !== undefined && (await this.d.exists(dir))) await this.cleanWorktree(dir, run)
+    await this.save((s) => void delete s.run)
+  }
+
+  /** 开始处理队列（会话对账完成后调用）。 */
+  start(): void {
+    this.started = true
+    this.kick()
+  }
+
+  /** 停下（项目关闭、app 退出）：结束正在执行的命令，状态留给下次 recover。 */
+  stop(): void {
+    this.started = false
+    this.abort('stop')
+    this.disarm()
+  }
+
+  /** 正在合并或跑压力段：项目不能算空闲。 */
+  get active(): AppMergeCurrent | undefined {
+    if (!this.cur) return undefined
+    const { kind, taskId, taskIds, step, command, startedAt } = this.cur
+    return { kind, step, startedAt, ...(taskId ? { taskId } : {}), ...(taskIds ? { taskIds } : {}), ...(command ? { command } : {}) }
+  }
+
+  /** 正在执行，或队列里还有能处理的。 */
+  get working(): boolean {
+    return this.cur !== undefined || this.pumping !== undefined
+  }
+
+  /** 等手上的做完（关掉开关后，reviewer 启动前）。 */
+  async drain(): Promise<void> {
+    if (this.cur?.kind === 'stress') this.abort('off')
+    while (this.pumping) await this.pumping
+  }
+
+  view(): AppMergeView {
+    const current = this.active
+    return {
+      enabled: this.d.enabled(),
+      ...(current ? { current } : {}),
+      queue: this.queue.filter((id) => id !== current?.taskId),
+      held: Object.entries(this.state.held).map(([taskId, reason]) => ({ taskId, reason })),
+      ...(this.waiting !== undefined ? { waiting: this.waiting } : {})
+    }
+  }
+
+  heldReason(taskId: string): string | undefined {
+    return this.state.held[taskId]
+  }
+
+  async log(): Promise<AppMergeLog | undefined> {
+    const l = this.cur ? { title: this.cur.taskId ?? '压力段', file: this.cur.logFile } : this.lastLog
+    if (!l) return undefined
+    const size = await stat(l.file).then((s) => s.size, () => 0)
+    return { title: l.title, text: stripAnsi(await this.readFrom(l.file, Math.max(0, size - LOG_TAIL))), truncated: size > LOG_TAIL }
+  }
+
+  // ---------- 外部触发 ----------
+
+  /** 有任务请求合并：停下过的重新排队；压力段给它让路。 */
+  async requested(taskId: string): Promise<void> {
+    if (this.state.held[taskId] !== undefined) await this.save((s) => void delete s.held[taskId])
+    if (this.cur?.kind === 'stress' && this.state.stressYields < STRESS_MAX_YIELDS) this.abort('yield')
+    this.kick()
+  }
+
+  /** 用户取消当前合并：任务留在待合并，等手动重试。 */
+  cancel(taskId: string): void {
+    if (this.cur?.kind !== 'merge' || this.cur.taskId !== taskId) throw new Error(`${taskId} 没有在合并`)
+    this.abort('cancel')
+  }
+
+  /** 用户重试停下的任务。 */
+  async retry(taskId: string): Promise<void> {
+    if (this.state.held[taskId] === undefined) throw new Error(`${taskId} 没有停下，不需要重试`)
+    await this.requested(taskId)
+  }
+
+  /** 本机计算资源要让出：压力段立即停下；force（宽限期已到）时合并也停下，之后重新验证。 */
+  yieldResource(force: boolean): void {
+    if (this.cur && (force || this.cur.kind === 'stress')) this.abort('busy')
+  }
+
+  /** 看看有没有要做的（幂等）。 */
+  kick(): void {
+    if (!this.started) return
+    if (this.pumping) {
+      this.again = true
+      return
+    }
+    this.pumping = this.pump()
+      .catch((e: unknown) => this.d.log(`[app 合并] 处理队列出错：${errText(e)}`))
+      .finally(() => {
+        this.pumping = undefined
+        this.changed()
+        this.arm()
+      })
+  }
+
+  private async pump(): Promise<void> {
+    do {
+      this.again = false
+      while (await this.next());
+    } while (this.again && this.started)
+  }
+
+  /** 队列不空或正在处理时定期检查：作废条件、等待的原因是否解除。 */
+  private arm(): void {
+    if (!this.started || this.timer !== undefined) return
+    if (!this.cur && this.queue.length === 0 && this.waiting === undefined) return
+    this.timer = this.d.setTimer(() => {
+      this.timer = undefined
+      void this.tick().finally(() => this.arm())
+    }, APP_MERGE_TICK_MS)
+  }
+
+  private disarm(): void {
+    if (this.timer !== undefined) this.d.clearTimer(this.timer)
+    this.timer = undefined
+  }
+
+  private async tick(): Promise<void> {
+    const cur = this.cur
+    if (cur) await this.validate(cur).catch(() => undefined)
+    if (this.cur) await this.refreshQueue().catch(() => undefined)
+    else this.kick()
+    this.changed()
+  }
+
+  /** 看板变化时立即检查当前任务是否还有效。 */
+  async taskChanged(taskId: string): Promise<void> {
+    if (this.cur?.taskId === taskId) await this.validate(this.cur).catch(() => undefined)
+    else if (this.state.held[taskId] !== undefined) this.kick()
+  }
+
+  /** 讨论有新内容：正在处理的任务可能要重新核对。 */
+  async discussionChanged(): Promise<void> {
+    if (this.cur?.kind === 'merge') await this.validate(this.cur).catch(() => undefined)
+  }
+
+  private changed(): void {
+    this.d.onChange()
+  }
+
+  private abort(why: Stop): void {
+    if (!this.cur || this.cur.why !== undefined) return
+    this.cur.why = why
+    this.cur.ctl.abort()
+  }
+
+  // ---------- 状态 ----------
+
+  private get file(): string {
+    return join(this.d.dir, APP_MERGE_FILE)
+  }
+
+  private get procFile(): string {
+    return join(this.d.dir, PROC_FILE)
+  }
+
+  private get logDir(): string {
+    return join(this.d.dir, 'logs', 'app-merge')
+  }
+
+  private async read(): Promise<State> {
+    try {
+      const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<State>
+      return { ...(s.run ? { run: s.run } : {}), held: s.held ?? {}, stressYields: s.stressYields ?? 0 }
+    } catch {
+      return { held: {}, stressYields: 0 }
+    }
+  }
+
+  private async save(fn: (s: State) => void): Promise<void> {
+    fn(this.state)
+    await withLock(`${this.file}.lock`, () => writeFileAtomic(this.file, JSON.stringify(this.state, null, 2)))
+  }
+
+  /** 待合并的任务，按最近一次请求合并的先后。 */
+  private async refreshQueue(): Promise<void> {
+    const review = (await this.d.board.listTasks()).filter((t) => t.status === 'review').map((t) => t.id)
+    const gone = Object.keys(this.state.held).filter((id) => !review.includes(id))
+    if (gone.length > 0) await this.save((s) => gone.forEach((id) => delete s.held[id]))
+    const landing = new Set(this.d.landings())
+    const at = new Map<string, number>()
+    for (const e of await this.d.events.list()) if (e.kind === 'merge_requested' && e.ref) at.set(e.ref, e.seq)
+    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
+  }
+
+  // ---------- 队列 ----------
+
+  /** 处理一项；没有可做的返回 false。 */
+  private async next(): Promise<boolean> {
+    if (!this.started || !this.d.enabled()) {
+      this.queue = []
+      this.waiting = undefined
+      return false
+    }
+    await this.refreshQueue()
+    const stress = this.d.now() >= this.stressRetryAt && (await this.d.stress.hasPending())
+    this.waiting = this.queue.length > 0 || stress ? (this.d.hold() ?? this.d.busy()) : undefined
+    if (this.waiting !== undefined) return false
+    const [first] = this.queue
+    // 让路次数用完的压力段先跑完，不能一直跑不成
+    if (stress && (first === undefined || (!this.yielded && this.state.stressYields >= STRESS_MAX_YIELDS))) return this.process('stress')
+    return first === undefined ? false : this.process('merge', first)
+  }
+
+  private async process(kind: 'merge' | 'stress', taskId?: string): Promise<boolean> {
+    const at = this.d.now()
+    const cur: Current = { kind, ...(taskId ? { taskId } : {}), step: '准备', startedAt: at, ctl: new AbortController(), logFile: join(this.logDir, `${taskId ?? 'stress'}-${at}-${++this.n}.log`) }
+    this.cur = cur
+    if (kind === 'merge') this.yielded = false
+    this.changed()
+    this.arm()
+    let ready = true
+    try {
+      await this.prepareLog(cur)
+      const dir = await this.d.worktree(true)
+      await this.prepareWorktree(dir)
+      cur.dir = dir
+      cur.untracked = new Set(await this.untracked(dir))
+      this.notReadyTold = false
+      if (taskId !== undefined) await this.merge(cur, taskId, dir)
+      else await this.runStress(cur, dir)
+    } catch (e) {
+      ready = await this.failed(cur, e)
+    } finally {
+      if (cur.why !== 'stop') await this.finish(cur)
+      this.lastLog = { title: taskId ?? '压力段', file: cur.logFile }
+      this.cur = undefined
+      this.changed()
+    }
+    return ready && this.started
+  }
+
+  /** 出错或中止：返回是否可以接着处理队列。 */
+  private async failed(cur: Current, e: unknown): Promise<boolean> {
+    const id = cur.taskId
+    if (cur.why !== undefined) {
+      if (cur.why === 'cancel' && id !== undefined) await this.holdTask(id, '你取消了合并')
+      this.d.log(`[app 合并] ${id ?? '压力段'} 停下：${cur.why}`)
+      return true
+    }
+    const msg = errText(e)
+    this.d.log(`[app 合并] ${id ?? '压力段'} 出错：${msg}`)
+    if (e instanceof NotReady) {
+      this.waiting = msg
+      if (!this.notReadyTold) await this.d.notifyUser(undefined, `app 自动合并停下了：${msg}。处理好后会自动继续。`)
+      this.notReadyTold = true
+      return false
+    }
+    if (id === undefined) {
+      this.stressRetryAt = this.d.now() + STRESS_RETRY_MS
+      this.d.notifyArchitect(`app-stress-error:${this.d.now()}`, `[flagship-event] 压力段没能跑起来：${msg}。app 半小时后再试`)
+      return true
+    }
+    await this.holdTask(id, msg, true)
+    return true
+  }
+
+  /** 任务留在待合并，等手动重试。 */
+  private async holdTask(taskId: string, reason: string, tell = false): Promise<void> {
+    await this.save((s) => void (s.held[taskId] = reason))
+    await this.d.board.updateTask(taskId, this.d.appActor, { note: `合并停下：${reason}。任务仍在待合并，可以在左栏「合并」里重试` }).catch((e: unknown) => this.d.log(`[app 合并] 写入 ${taskId} 进展失败：${errText(e)}`))
+    if (tell) await this.d.notifyUser(taskId, `${taskId} 没有合并成：${reason}。任务仍在待合并，处理好后在左栏「合并」里点「重试」。`)
+  }
+
+  /** 收尾：丢掉临时分支与这次执行留下的文件。 */
+  private async finish(cur: Current): Promise<void> {
+    if (cur.why === 'yield') {
+      this.yielded = true
+      await this.save((s) => void s.stressYields++)
+    }
+    if (cur.kind === 'stress') await this.d.stress.abandon(this.d.appActor, STOP_TEXT[cur.why ?? 'stop']).catch(() => false)
+    if (cur.taskId !== undefined) this.d.dropLanding(cur.taskId)
+    try {
+      if (cur.dir !== undefined) {
+        if (this.state.run) await this.cleanWorktree(cur.dir, this.state.run)
+        const before = cur.untracked
+        if (before) for (const f of await this.untracked(cur.dir)) if (!before.has(f)) await unlink(join(cur.dir, f)).catch(() => undefined)
+      }
+    } catch (e) {
+      this.d.log(`[app 合并] 清理合并目录失败：${errText(e)}`)
+    }
+    if (this.state.run) await this.save((s) => void delete s.run)
+  }
+
+  // ---------- git ----------
+
+  private get landing(): LandingDeps {
+    return { git: this.d.git, exists: this.d.exists, now: this.d.now }
+  }
+
+  private async out(cwd: string, args: readonly string[]): Promise<string> {
+    const r = await this.d.git(cwd, args)
+    if (r.code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-') && !a.includes('=')) ?? ''} 失败：${r.stderr.trim() || r.stdout.trim()}`)
+    return r.stdout.trim()
+  }
+
+  private async tip(branch: string): Promise<string | undefined> {
+    const r = await this.d.git(this.d.repo().path, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])
+    return r.code === 0 ? r.stdout.trim() : undefined
+  }
+
+  private async mainTip(): Promise<string> {
+    const { mainBranch } = this.d.repo()
+    const tip = await this.tip(mainBranch)
+    if (tip === undefined) throw new Error(`集成分支 ${mainBranch} 不存在`)
+    return tip
+  }
+
+  private async isMerged(commit: string): Promise<boolean> {
+    const { path, mainBranch } = this.d.repo()
+    return (await this.d.git(path, ['merge-base', '--is-ancestor', commit, `refs/heads/${mainBranch}`])).code === 0
+  }
+
+  private untracked = async (dir: string): Promise<string[]> => lines((await this.d.git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout)
+  private dirty = async (dir: string): Promise<string> => this.out(dir, ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=no'])
+
+  /** 合并目录必须干净。停在临时分支上的是上次合并的残留，可以丢掉；其他改动不知道是谁的，不动它。 */
+  private async prepareWorktree(dir: string): Promise<void> {
+    if (!(await this.d.exists(dir))) throw new NotReady(`合并目录 ${dir} 不存在`)
+    const branch = (await this.out(dir, ['branch', '--show-current']).catch(() => '')) || undefined
+    if (branch !== undefined && taskOfReviewBranch(branch) !== undefined) await this.cleanWorktree(dir, { kind: 'merge', reviewBranch: branch })
+    const left = await this.dirty(dir)
+    if (left !== '') throw new NotReady(`合并目录 ${dir} 有未提交的改动：${left.split('\n').slice(0, 5).join('、')}`)
+  }
+
+  /**
+   * 丢掉这次处理留在合并目录里的东西，回到集成分支的最新提交。
+   * 开始前确认过目录是干净的，所以已跟踪文件的改动都来自合并和检查命令；仍要核对停在自己的临时分支（或压力段的游离提交）上才丢。
+   */
+  private async cleanWorktree(dir: string, run: RunState): Promise<void> {
+    const main = await this.mainTip()
+    const at = await this.out(dir, ['branch', '--show-current'])
+    if (at === (run.reviewBranch ?? '')) {
+      // 提交途中被强制结束会留下索引锁；这个目录只有 app 在用，执行中的命令也已结束
+      await unlink(await this.out(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'])).catch(() => undefined)
+      const mergeHead = await this.out(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])
+      if (await this.d.exists(mergeHead)) await this.d.git(dir, ['merge', '--abort'])
+      if ((await this.dirty(dir)) !== '') await this.out(dir, ['reset', '--hard', '--quiet', 'HEAD'])
+      await this.out(dir, ['switch', '--quiet', '--detach', main])
+    }
+    if (run.reviewBranch !== undefined && (await this.tip(run.reviewBranch)) !== undefined) {
+      const where = (await worktreeBranches(this.landing, this.d.repo().path)).find((w) => w.branch === run.reviewBranch)?.dir
+      await dropReviewBranch(this.landing, this.d.repo().path, run.reviewBranch, main, where)
+    }
+  }
+
+  // ---------- 合并一个任务 ----------
+
+  private step(cur: Current, step: string, command?: string): void {
+    this.alive(cur)
+    cur.step = step
+    if (command === undefined) delete cur.command
+    else cur.command = command
+    this.changed()
+  }
+
+  private alive(cur: Current): void {
+    if (cur.ctl.signal.aborted) throw new Aborted(cur.why)
+  }
+
+  /** 验证还有没有效：任务仍待合并、任务分支没有新提交、关联讨论里没有用户的新回复。无效就中止。 */
+  private async validate(cur: Current): Promise<boolean> {
+    if (cur.kind !== 'merge' || cur.taskId === undefined || cur.ctl.signal.aborted) return !cur.ctl.signal.aborted
+    const t = await this.d.board.getTask(cur.taskId)
+    if (t.status !== 'review') this.abort('left')
+    else if (cur.source && (t.branch !== cur.source.branch || (await this.tip(cur.source.branch)) !== cur.source.head)) this.abort('moved')
+    else if (cur.said !== undefined && (await this.saidOf(cur.taskId)) !== cur.said) this.abort('said')
+    return !cur.ctl.signal.aborted
+  }
+
+  private async check(cur: Current): Promise<void> {
+    await this.validate(cur)
+    this.alive(cur)
+  }
+
+  /** 用户在这个任务的关联讨论、留言里说过的话的指纹。 */
+  private async saidOf(taskId: string): Promise<string> {
+    const { statements } = await collectEvidence(this.d.board, taskId, async () => undefined)
+    return createHash('sha256').update(JSON.stringify(statements.map((s) => s.text))).digest('hex')
+  }
+
+  private async merge(cur: Current, taskId: string, dir: string): Promise<void> {
+    const t = await this.d.board.getTask(taskId)
+    if (t.status !== 'review') return
+    const head = t.branch === undefined ? undefined : await this.tip(t.branch)
+    if (t.branch === undefined || head === undefined) return this.reject(cur, t, { reason: 'other', note: t.branch === undefined ? '任务没有记录分支' : `任务分支 ${t.branch} 不存在` })
+    cur.source = { branch: t.branch, head }
+    const main = await this.mainTip()
+    if (await this.isMerged(head)) return this.record(taskId, main, '分支无新提交，无需合并')
+
+    this.step(cur, '试合并')
+    const reviewBranch = reviewBranchName(taskId, new Date(this.d.now()))
+    await this.save((s) => void (s.run = { kind: 'merge', taskId, reviewBranch }))
+    await this.out(dir, ['switch', '--quiet', '-c', reviewBranch, main])
+    const m = await this.d.git(dir, ['merge', '--no-ff', '--no-commit', t.branch])
+    if (m.code !== 0) {
+      const conflicts = lines((await this.d.git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout)
+      if (conflicts.length === 0) throw new Error(`git merge 失败：${m.stderr.trim() || m.stdout.trim()}`)
+      return this.reject(cur, t, { reason: 'conflict', conflicts })
+    }
+    if ((await this.out(dir, ['rev-parse', 'MERGE_HEAD'])) !== head) this.abort('moved')
+    this.alive(cur)
+    const tree = await this.out(dir, ['write-tree'])
+    const files = lines((await this.d.git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z'])).stdout)
+
+    if (!(await this.runChecks(cur, t, dir, files))) return
+    const changed = await this.out(dir, ['-c', 'core.quotePath=false', 'diff', '--name-only'])
+    if (changed !== '' || (await this.out(dir, ['write-tree'])) !== tree) {
+      return this.reject(cur, t, { reason: 'checks_failed', note: `检查命令改动了受版本管理的文件，检查的内容和要合入的不一致：${changed.split('\n').slice(0, 10).join('、') || '暂存区'}` })
+    }
+
+    const opinions = linkedDiscussionIds(t).length > 0 ? await this.reviewDecisions(cur, t, dir, main, tree) : []
+    if (!opinions) return
+    await this.check(cur)
+
+    this.step(cur, '提交')
+    const c = await this.run(cur, dir, 'git commit --no-edit', CHECK_TIMEOUT_SEC)
+    this.alive(cur)
+    if (!c.ok) return this.reject(cur, t, { reason: 'other', note: '提交被钩子拦下', checkOutput: c.output })
+    const commit = await this.out(dir, ['rev-parse', 'HEAD'])
+    if ((await this.out(dir, ['rev-parse', 'HEAD^{tree}'])) !== tree) return this.reject(cur, t, { reason: 'other', note: '提交钩子改动了文件，提交的内容和检查过的不一致', checkOutput: c.output })
+    const note = opinions.join('\n')
+    await this.save((s) => void (s.run = { kind: 'merge', taskId, reviewBranch, commit, note }))
+    await this.check(cur)
+    await this.landCommit(cur, taskId, commit, note)
+  }
+
+  /** 按改动的文件选档，依次执行；没通过时已打回，返回 false。 */
+  private async runChecks(cur: Current, t: Task, dir: string, files: readonly string[]): Promise<boolean> {
+    const mc = this.d.mergeChecks()
+    if (!mc || mc.commands.length === 0) throw new Error('项目没有设置合并检查')
+    const commands = (tierOf(mc, files) ?? mc).commands
+    for (const [i, command] of commands.entries()) {
+      const label = `检查 ${i + 1}/${commands.length}`
+      const r = await this.runTwice(cur, dir, command, label, CHECK_TIMEOUT_SEC)
+      await this.check(cur)
+      if (!r.ok) {
+        await this.reject(cur, t, { reason: 'checks_failed', note: `${command}（重跑一次仍失败）`, checkOutput: `$ ${command}\n${r.output}` })
+        return false
+      }
+      if (r.first === undefined) continue
+      await this.d.board.updateTask(t.id, this.d.appActor, { note: `检查偶发失败，重跑后通过：${command}` })
+      this.d.notifyArchitect(`app-merge-flaky:${t.id}:${this.d.now()}`, flakyMessage(t.id, command, r.first))
+    }
+    return true
+  }
+
+  /** 失败只重跑一次；first 是重跑后通过时第一次的失败输出。 */
+  private async runTwice(cur: Current, dir: string, command: string, label: string, timeoutSec: number): Promise<CommandResult & { first?: string }> {
+    this.step(cur, label, command)
+    const a = await this.run(cur, dir, command, timeoutSec)
+    this.alive(cur)
+    if (a.ok) return a
+    await this.check(cur)
+    this.step(cur, `${label}（失败，重跑）`, command)
+    const b = await this.run(cur, dir, command, timeoutSec)
+    this.alive(cur)
+    return b.ok ? { ...b, first: a.output } : b
+  }
+
+  /** 审查是否明确违背用户决定。返回意见；已打回返回 undefined；一直没能完成就抛错（任务停在待合并）。 */
+  private async reviewDecisions(cur: Current, t: Task, dir: string, main: string, tree: string): Promise<string[] | undefined> {
+    // 合并还没提交：用暂存内容造一个不属于任何分支的提交给审查用
+    const head = await this.out(dir, ['commit-tree', tree, '-p', main, '-m', `review ${t.id}`])
+    for (let i = 0; ; i++) {
+      this.step(cur, i === 0 ? '核对用户决定' : `核对用户决定（第 ${i + 1} 次）`)
+      cur.said = await this.saidOf(t.id)
+      const r = await this.tracked((onSpawn) => this.d.review({ taskId: t.id, cwd: dir, base: main, head, onSpawn }, cur.ctl.signal))
+      await this.check(cur)
+      if (r.verdict === 'ok') return r.opinions
+      if (r.verdict === 'violation') {
+        await this.reject(cur, t, { reason: 'other', note: violationNote(r.violations, r.opinions) })
+        return undefined
+      }
+      const delay = r.retryable ? REVIEW_RETRY_MS[i] : undefined
+      if (delay === undefined) throw new Error(`核对用户决定没能完成（${r.reason}）`)
+      await appendFile(cur.logFile, `核对用户决定没能完成：${r.reason}，${Math.round(delay / 1000)} 秒后重试\n`)
+      this.step(cur, '核对没能完成，等待重试')
+      await this.sleep(cur, delay)
+    }
+  }
+
+  private sleep(cur: Current, ms: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const { signal } = cur.ctl
+      const onAbort = (): void => {
+        this.d.clearTimer(timer)
+        reject(new Aborted(cur.why))
+      }
+      const timer = this.d.setTimer(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  private async landCommit(cur: Current, taskId: string, commit: string, note: string): Promise<void> {
+    this.step(cur, '合入')
+    let settle: (r: 'landed' | 'dropped') => void = () => undefined
+    const settled = new Promise<'landed' | 'dropped'>((resolve) => (settle = resolve))
+    const onAbort = (): void => settle('dropped')
+    cur.ctl.signal.addEventListener('abort', onAbort, { once: true })
+    const r = await this.d.land(taskId, { commit, actor: this.d.appActor, ...(note !== '' ? { note } : {}), valid: () => this.validate(cur), onSettled: (x) => settle(x) })
+    if (r.kind === 'landed') return this.ensureRecorded(taskId, commit, note)
+    if (r.kind === 'invalid') throw new Error(r.message)
+    if (r.kind === 'stale') return this.d.log(`[app 合并] ${taskId}：集成分支已前进，重新合并并验证`)
+    this.step(cur, `等待合入：${r.detail.split('\n')[0]}`)
+    this.arm()
+    await this.d.board.updateTask(taskId, this.d.appActor, { note: `验证通过，合入暂缓：${r.detail}（原因解除后自动合入）` })
+    if ((await settled) === 'landed') return this.ensureRecorded(taskId, commit, note)
+    // 快进和中止同时发生时，以集成分支里有没有这个提交为准
+    if (await this.isMerged(commit)) return this.ensureRecorded(taskId, commit, note)
+    this.alive(cur)
+  }
+
+  // ---------- 结果 ----------
+
+  private async record(taskId: string, mergeCommit: string, note: string): Promise<void> {
+    await recordMerged({ board: this.d.board, events: this.d.events }, this.d.appActor, { taskId, mergeCommit, ...(note !== '' ? { note } : {}) })
+  }
+
+  /** 已经快进：没记录就补上记录，只缺合并事件就补事件。 */
+  private async ensureRecorded(taskId: string, commit: string, note = ''): Promise<void> {
+    const t = await this.d.board.getTask(taskId)
+    if (t.status === 'review') return this.record(taskId, commit, note)
+    if (t.status !== 'merged' || t.mergeCommit !== commit) return
+    const last = (await this.d.events.list()).findLast((e) => e.ref === taskId && (e.kind === 'merge_requested' || e.kind === 'merge_result'))
+    if (last?.kind !== 'merge_result') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: taskId, text: `已合并 ${taskId}` })
+  }
+
+  private async reject(cur: Current, t: Task, r: Omit<Rejection, 'at'>): Promise<void> {
+    await this.check(cur)
+    const conflicts = r.conflicts ?? []
+    const lastRejection: Rejection = { ...r, at: new Date(this.d.now()).toISOString(), ...(r.checkOutput?.trim() ? { checkOutput: truncateCheckOutput(r.checkOutput) } : {}) }
+    await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts, lastRejection, ...(r.note ? { note: r.note } : {}) })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}` })
+  }
+
+  // ---------- 压力段 ----------
+
+  private async runStress(cur: Current, dir: string): Promise<void> {
+    await this.save((s) => void (s.run = { kind: 'stress' }))
+    await this.out(dir, ['switch', '--quiet', '--detach', await this.mainTip()])
+    await this.d.stress.start(this.d.appActor)
+    cur.taskIds = (await this.d.stress.running())?.taskIds ?? []
+    const commands = this.d.mergeChecks()?.stress?.commands ?? []
+    let failure: { command: string; output: string } | undefined
+    for (const [i, command] of commands.entries()) {
+      const r = await this.runTwice(cur, dir, command, `第 ${i + 1}/${commands.length} 条`, STRESS_TIMEOUT_SEC)
+      if (!r.ok) {
+        failure = { command, output: r.output }
+        break
+      }
+      if (r.first !== undefined) this.d.notifyArchitect(`app-stress-flaky:${this.d.now()}`, flakyMessage('压力段', command, r.first))
+    }
+    this.alive(cur)
+    const names = failure ? failedTestNames(failure.output) : []
+    await this.d.stress.finish(
+      failure ? { passed: false, failedTests: names.length > 0 ? names : [`命令失败：${failure.command}`], output: failure.output, note: `失败的命令（重跑一次仍失败）：${failure.command}` } : { passed: true },
+      this.d.appActor
+    )
+    await this.save((s) => void (s.stressYields = 0))
+  }
+
+  // ---------- 执行命令 ----------
+
+  private async prepareLog(cur: Current): Promise<void> {
+    await mkdir(this.logDir, { recursive: true })
+    const files = (await readdir(this.logDir)).filter((f) => f.endsWith('.log'))
+    const at = (f: string): number => Number(/-(\d+)-\d+\.log$/.exec(f)?.[1] ?? 0)
+    for (const f of files.sort((a, b) => at(b) - at(a)).slice(KEEP_LOGS - 1)) await unlink(join(this.logDir, f)).catch(() => undefined)
+    await appendFile(cur.logFile, '')
+  }
+
+  private async readFrom(file: string, from: number): Promise<string> {
+    const h = await open(file, 'r').catch(() => undefined)
+    if (!h) return ''
+    try {
+      const { size } = await h.stat()
+      const start = Math.max(from, size - LOG_TAIL)
+      const buf = Buffer.alloc(Math.max(0, size - start))
+      await h.read(buf, 0, buf.length, start)
+      return buf.toString('utf8')
+    } finally {
+      await h.close()
+    }
+  }
+
+  /** 登记进程组，结束后把还留着的子进程一起结束。 */
+  private async tracked<T>(fn: (onSpawn: (pid: number) => void) => Promise<T>): Promise<T> {
+    let pid: number | undefined
+    try {
+      return await fn((p) => {
+        pid = p
+        markProcess(this.procFile, p, Date.now())
+      })
+    } finally {
+      if (pid !== undefined) killGroup(pid)
+      clearMarker(this.procFile)
+    }
+  }
+
+  private async run(cur: Current, cwd: string, command: string, timeoutSec: number): Promise<CommandResult> {
+    await appendFile(cur.logFile, `$ ${command}\n`)
+    const from = (await stat(cur.logFile)).size
+    const r = await this.tracked((onSpawn) => this.d.exec({ command, cwd, signal: cur.ctl.signal, logFile: cur.logFile, timeoutSec, onSpawn }))
+    const output = tail(stripAnsi(await this.readFrom(cur.logFile, from)), OUTPUT_TAIL).trimEnd()
+    await appendFile(cur.logFile, r.ok ? '\n[通过]\n\n' : `\n[${r.error}]\n\n`)
+    return r.ok ? { ok: true, output } : { ok: false, output: `${output}\n[${r.error}]`.trimStart() }
+  }
+}
+
+const STOP_TEXT: Record<Stop, string> = {
+  stop: '没有跑完',
+  cancel: '已取消',
+  left: '没有跑完',
+  moved: '没有跑完',
+  said: '没有跑完',
+  yield: '给合并让路',
+  busy: '本机计算资源要让出',
+  off: '「app 自动合并」已关闭'
+}
+
+function violationNote(violations: readonly Violation[], opinions: readonly string[]): string {
+  const items = violations.map((v) => `违背用户决定：“${v.quote}”（${v.origin}）；违背处：${v.file}:${v.line}；${v.explanation}`)
+  return [...items, ...opinions.map((o) => `其他意见：${o}`)].join('\n')
+}
+
+const flakyMessage = (what: string, command: string, output: string): string =>
+  `[flagship-event] ${what} 的检查偶发失败，重跑后通过，已照常继续。命令：${command}\n请判断要不要建任务修它。第一次失败的输出末尾：\n${tail(output.trim(), 1500)}`
