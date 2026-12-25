@@ -120,6 +120,10 @@ describe('标签和 @', () => {
     expect(cornerObjects(e, undefined)).toEqual(['D-12'])
     expect(cornerObjects(e, 'D-12')).toEqual([])
   })
+  it('agent 自己写的 @编号 不隐藏标签（TK-580）', () => {
+    const e = talk(1, { body: '看 @TK-3 和 @D-12', objects: [{ object: 'TK-3', role: 'about' }, { object: 'D-12', role: 'mention' }] })
+    expect(cornerObjects(e, undefined)).toEqual(['TK-3', 'D-12'])
+  })
   it('没有记下是用 @ 选中的（点「回复」发的、以前的消息）：不补 @，用标签', () => {
     const e = mine('同意', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'mention' }] })
     expect(shownText(e)).toBe('同意')

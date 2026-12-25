@@ -119,9 +119,9 @@ export function layoutTimeline(o: LayoutInput): Layout {
 
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 角落里的所属对象标签：不含面板自己的（scope），也不含正文里已经写了 @ 的。 */
+/** 角落里的所属对象标签：不含面板自己的（scope），也不含用户自己在正文里 @ 出来的（agent 写的 @编号 照样带标签）。 */
 export function cornerObjects(e: TimelineEntry, scope: string | undefined): string[] {
-  const text = shownText(e)
+  const text = e.actor === 'user' ? shownText(e) : ''
   return (e.objects ?? []).map((o) => o.object).filter((o) => o !== scope && !new RegExp(`@${escaped(o)}(?!\\d)`, 'i').test(text))
 }
 
