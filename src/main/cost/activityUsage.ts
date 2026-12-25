@@ -7,7 +7,7 @@ import type { UsageRecord } from './transcriptReader'
 
 /**
  * 「活动总结」调用记账（TK-540）：`claude -p --no-session-persistence` 不落会话记录，每次调用在项目目录追加一条 jsonl，
- * 成本面板把它转成与 transcript 同形的记录，单独记在「活动总结」名下。
+ * 状态窗口把它转成与 transcript 同形的记录，单独记在「活动总结」名下。
  */
 
 export interface ActivityUsageEntry extends SummaryUsage {
@@ -47,12 +47,13 @@ export async function readActivityUsage(file: string): Promise<ActivityUsageEntr
   return out
 }
 
-export function activityEntriesToRecords(entries: readonly ActivityUsageEntry[]): UsageRecord[] {
+/** 同样形状的记账文件还有一次性审查的（TK-556），用 session 区分归到谁名下。 */
+export function activityEntriesToRecords(entries: readonly ActivityUsageEntry[], session: string = ACTIVITY_SESSION): UsageRecord[] {
   return entries.map((e, i) => ({
     t: Date.parse(e.t),
-    id: `activity-${i}`,
-    sid: ACTIVITY_SESSION,
-    n: ACTIVITY_SESSION,
+    id: `${session}-${i}`,
+    sid: session,
+    n: session,
     m: e.model,
     i: e.inputTokens,
     o: e.outputTokens ?? 0,
@@ -61,4 +62,7 @@ export function activityEntriesToRecords(entries: readonly ActivityUsageEntry[])
   }))
 }
 
-export const activityMinuteRows = (entries: readonly ActivityUsageEntry[]): MinuteRow[] => aggregateMinutes(activityEntriesToRecords(entries))
+export const activityMinuteRows = (entries: readonly ActivityUsageEntry[], session: string = ACTIVITY_SESSION): MinuteRow[] => aggregateMinutes(activityEntriesToRecords(entries, session))
+
+/** 一次性审查调用记录（项目目录下，TK-556） */
+export const reviewUsageFile = (projectDir: string): string => join(projectDir, 'review-usage.jsonl')

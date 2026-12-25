@@ -5,8 +5,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 成本面板「未归属」行（TK-475）：建项目助手没建成项目时留下的会话费用，在「全部项目」视图里单独成行。
- * 播种助手会话登记（<数据目录>/cost/setup-sessions.json）与它在临时 HOME 里的 transcript，打开成本面板 `#cost`。
+ * 状态窗口「未归属」行（TK-475）：建项目助手没建成项目时留下的会话费用，在「全部项目」视图里单独成行。
+ * 播种助手会话登记（<数据目录>/cost/setup-sessions.json）与它在临时 HOME 里的 transcript，打开状态窗口 `#cost`。
  */
 
 let app: AppInstance

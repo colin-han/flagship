@@ -12,7 +12,7 @@
 @import './styles/07-groups-cards.css'; /* 左栏分组、时间线折叠组、提问 / 跨项目卡片、打回卡片、memory */
 @import './styles/08-settings-app.css'; /* 应用设置页与模型 Profile */
 @import './styles/09-session-status.css'; /* 会话行状态、重启阻塞、context、附件、Git 状态段、登录与卡住提示 */
-@import './styles/10-cost.css'; /* 成本面板、过载提示 */
+@import './styles/10-cost.css'; /* 状态窗口、过载提示 */
 @import './styles/11-terminal-status.css'; /* 终端只读 / 干预、休眠 */
 @import './styles/12-project-icon.css'; /* 项目图标、讨论 Pin */
 @import './styles/13-task-scheduler.css'; /* 任务执行时段、运行记录、讨论修改记录 */

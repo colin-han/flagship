@@ -15,7 +15,7 @@
 | 任务详情、讨论详情、Roadmap | ✅ | [06](onboarding/06-task-detail.png)、[07](onboarding/07-discussion-detail.png)、[08](onboarding/08-roadmap.png) |
 | 项目菜单、项目设置 | ✅ | [11](onboarding/11-project-menu.png)、[12](onboarding/12-project-settings.png) |
 | 全局设置：通用 / 模型 / 任务与巡检 / 更新与发布 / 手机远程 | ✅ | [13-01](onboarding/13-settings-01.png)、[13-02](onboarding/13-settings-02.png)、[13-04](onboarding/13-settings-04.png)、[13-05](onboarding/13-settings-05.png)、[13-07](onboarding/13-settings-07.png) |
-| 总览窗口、成本面板 | ✅ | [14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png) |
+| 总览窗口、状态窗口 | ✅ | [14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png) |
 | 主入口输入需求 → triage 分诊 → architect 讨论 → worker 执行 → 合并 → 发布 | ❌ 未走 | 走查环境用 stub claude，不会有真实会话回复；这条链路只能按读界面代码与已有需求文档推断，下面标「待验证」的条目需要在真实环境补走 |
 | 批准 Monitor、确认 C-n（agent 修改配置）、回答带选择题的讨论表单 | ❌ 未触发 | 同上，标「待验证」 |
 
@@ -49,7 +49,7 @@
 **O-5　全局设置只有应用菜单一个入口**（[11](onboarding/11-project-menu.png)）
 - 现状：左栏项目头的 ⚙ 打开的是**项目菜单**（项目设置 / 重启全部会话 / 停止并关闭窗口 / 归档 / 删除…）。全局设置（模型 Provider、运行模式、手机远程…）只能从 macOS 应用菜单「设置…」（⌘,）进入；界面内唯一的另一个入口是更新 / 重启提示条。
 - 困惑：新人想配置模型密钥、改运行模式时在界面里找不到入口；「模型」相关的设置还分散在新建项目表单（Profile）、项目设置的「模型」页、全局设置的「模型」页三处。
-- 建议：左栏底部（总览 / 成本面板 / ＋新项目 旁）加一个「设置」按钮；项目设置 / 全局设置的「模型」页互相放跳转链接。
+- 建议：左栏底部（总览 / 状态窗口 / ＋新项目 旁）加一个「设置」按钮；项目设置 / 全局设置的「模型」页互相放跳转链接。
 
 **O-6　「需要我操作」的事缺少统一的醒目入口**（[05](onboarding/05-project-seeded-main.png)；调查与实现见 TK-457）
 - 已有的好做法：右栏讨论的红色「等待回答」标签 + 组头红色计数角标；总览里「等你回答」红字分组（[14](onboarding/14-overview.png)）。
@@ -88,9 +88,9 @@
 - Model Provider / Model Profile 两个 tab，「套用 GLM 模板」「从 coser 导入」「context 上限」「价格覆盖」。新人只想用官方 Claude 时，页面只有一张「claude-official 内置只读，被 Profile Claude Official、9 个会话使用」，既没说明「默认无需配置」，也没说明什么时候才需要新增 provider。
 - 建议：页顶加一句「只用官方 Claude 登录时无需配置；要接其他模型服务时再新增 provider」，高级项（context 上限、价格覆盖）折叠。
 
-**O-12　总览与成本面板的空态不说明数据从哪来**（[14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png)）
-- 总览顶部「Claude 额度　额度未接入」没有「如何接入」；成本面板空态只说「所选范围内没有成本数据」，也没说「会话运行后才有数据」。
-- 总览 / 成本面板 / ＋新项目三个并列按钮的重要性不同（新项目是主操作、另两个是低频查看），视觉权重一致。
+**O-12　总览与状态窗口的空态不说明数据从哪来**（[14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png)）
+- 总览顶部「Claude 额度　额度未接入」没有「如何接入」；状态窗口空态只说「所选范围内没有成本数据」，也没说「会话运行后才有数据」。
+- 总览 / 状态窗口 / ＋新项目三个并列按钮的重要性不同（新项目是主操作、另两个是低频查看），视觉权重一致。
 - 建议：空态补一句原因与下一步；额度行加「了解如何接入」链接；＋新项目用主按钮样式。
 
 **O-13　术语不一致**（跨截图）
@@ -141,7 +141,7 @@
 5. **看「任务」推进**：任务按 待派单 → 执行中 → 待合并 → 待发布 → 已完成 流转；P0/P1/P2 是优先级，L1–L5 是难度（1 最难），决定由哪个档位（H/M/L）的 worker 接。你可以在任务详情里留言，worker 会逐条回复。
 6. **用 Roadmap 管节奏**：把相关任务归到「阶段」，当前阶段之外的任务暂不开工；想调整就在 Roadmap 面板里告诉 architect。
 7. **需要你操作的事**：红色标签 / 角标 / 系统通知，包括：回答讨论、批准 Monitor、确认 agent 对配置的修改。其余时间可以放着不管。
-8. **进阶（可选，不在首次引导里讲）**：Monitor（持续监视）、Scheduler（定时任务）、运行模式、手机远程、总览与成本面板。
+8. **进阶（可选，不在首次引导里讲）**：Monitor（持续监视）、Scheduler（定时任务）、运行模式、手机远程、总览与状态窗口。
 
 ## 4. 概念清单（帮助面板 / tooltip 的术语表草稿）
 

@@ -17,7 +17,7 @@ export type InjectionServiceHost = Pick<AppController, 'ptyHub' | 'quota' | 'ter
 export class InjectionService {
   private readonly h: InjectionServiceHost
   /** 某条注入成功写出后回调（slug 为所属项目；跨项目沟通据此确认接收，TK-361） */
-  onDelivered?: (slug: string, key: string) => void
+  onDelivered?: (slug: string, key: string, session: string) => void
 
   constructor(h: InjectionServiceHost) {
     this.h = h
@@ -35,7 +35,7 @@ export class InjectionService {
         isReady: () => this.h.terminals.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
         wake: () => this.wakeSession(ctx, sessionName),
-        onDelivered: (key) => this.onDelivered?.(ctx.cfg.slug, key),
+        onDelivered: (key) => this.onDelivered?.(ctx.cfg.slug, key, sessionName),
         persist: {
           add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
           remove: (key) => void ctx.pending.remove(sessionName, key)

@@ -46,7 +46,7 @@ Roles collaborate through the MCP server built into Flagship. The main tools are
 - **Main entry timeline**: search, filter, reply to a message, @-mention sessions / discussions / tasks / phases / repo files, call skills with `/`, paste images.
 - **Session management**: view each session's terminal (read-only by default, can switch to intervention mode), the model actually in use, and context usage. Idle projects hibernate automatically and wake on demand; when a token limit is hit, work is suspended and resumes when the quota recovers.
 - **Model Profiles and Model Providers**: define Providers (official Claude, third-party compatible endpoints, proxies, etc.) and Profile slots globally; a project only references one Profile. Profiles can switch automatically based on the network environment.
-- **Cost panel**: parses each session's transcript and reports token usage and equivalent cost by project / agent / task, with a live consumption curve.
+- **Status window**: the Cost page parses each session's transcript and reports token usage and equivalent cost by project / agent / task, with a live consumption curve.
 - **Self-update and hot update**: when the main branch moves forward, the app builds, installs and restarts automatically. Releases that only touch the frontend are hot-updated: windows reload their UI in place without affecting running sessions.
 - **Agents operating Flagship**: the architect can modify project configuration, sessions, workers and so on through MCP. Every change first enters a pending-confirmation queue and only runs after you approve it.
 - **Cross-project communication**: architects of different projects can ask questions or request tasks from each other, relayed by the app.
@@ -64,7 +64,7 @@ Roles collaborate through the MCP server built into Flagship. The main tools are
 - **macOS only**: windows, the system keychain (used to encrypt secrets), code signing and self-update all depend on macOS. There is currently no build for other platforms.
 - **Chinese UI**: the interface text is not yet localized (i18n is a separate project).
 - **Depends on the local Claude Code login**: log in to `claude` in a terminal first, or configure the matching Model Provider in the app.
-- **Uses Claude Code quota**: every role session consumes quota, and larger projects consume more; the cost panel helps you keep an eye on it.
+- **Uses Claude Code quota**: every role session consumes quota, and larger projects consume more; the status window helps you keep an eye on it.
 
 ## Build and run from source
 

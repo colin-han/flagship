@@ -2,6 +2,7 @@ import type { WorkerTier } from '../dispatchRules'
 import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
 import type { SchedulerUpdateInput } from '../scheduler'
+import type { RunStats, RunStatsQuery } from '../runStats'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
@@ -213,8 +214,12 @@ export interface FlagshipApi {
   listIconCandidates(slug: string, repoPath: string): Promise<string[]>
   /** 文件选择对话框（默认目录同 previewIconFile 的目录口径）；选中的文件必须在仓库内。取消返回 undefined */
   pickIconFile(slug: string, repoPath: string): Promise<{ path: string } | { error: string } | undefined>
-  /** 打开（或聚焦）成本面板独立窗口 */
+  /** 打开（或聚焦）状态窗口独立窗口 */
   openCostWindow(): Promise<void>
+  /** 状态窗口「运行状态」页的数据（TK-558） */
+  getRunStats(q: RunStatsQuery): Promise<RunStats>
+  /** 打开某条消息：ref 为 TK-n / D-n / `#seq`（主入口） */
+  openRunStatMessage(project: string, ref: string): Promise<void>
   /** 在对应项目的窗口中打开任务详情（项目窗口未打开就先打开） */
   openTaskInProject(project: string, taskId: string): Promise<void>
   /** 保存粘贴的图片（png / jpeg / gif / webp，≤10MB）到项目附件目录，返回绝对路径 */
