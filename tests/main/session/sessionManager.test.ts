@@ -1446,6 +1446,30 @@ describe('SessionManager', () => {
     expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('triage'))).toBe(true)
   })
 
+  it('TK-568 cli.start 本身耗时很久：宽限从 cli.start 返回后起算，返回后 10 秒仍无 pid 保持 starting', async () => {
+    fake()
+    const slowCli = {
+      ...cli,
+      start: async (spec: StartSpec): Promise<{ bgId: string }> => {
+        vi.setSystemTime(Date.now() + 25_000) // 启动命令慢：返回时已过 25 秒
+        starts.push(spec)
+        return { bgId: `bg-${spec.name}` }
+      }
+    }
+    const m = make({ cli: slowCli })
+    await m.start('triage')
+    m.startPolling()
+    await tick(m)
+    expect(statusOf(m)).toBe('starting') // 刚返回：宽限未过
+    vi.setSystemTime(Date.now() + 10_000) // 返回后 10 秒，仍未见 pid
+    await tick(m)
+    expect(statusOf(m)).toBe('starting')
+    vi.setSystemTime(Date.now() + 31_000) // 返回后超过 30 秒仍无 pid，才判失败
+    await tick(m)
+    m.stopPolling()
+    expect(m.list().find((s) => s.role === 'triage')).toMatchObject({ status: 'failed' })
+  })
+
   it('failed sessions.json refresh is retried next tick and does not abort other roles', async () => {
     await seedRecords('flagship-triage', 'flagship-architect')
     fake()
