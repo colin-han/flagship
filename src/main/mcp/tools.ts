@@ -1,3 +1,4 @@
+import { relatedText } from './relatedMessages'
 import type { ArchitectWaits } from '../project/architectWait'
 import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
 import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
@@ -181,7 +182,7 @@ function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expe
 }
 
 /** 回应的是哪条用户输入（处理带 `[input #n]` 的消息时传 n；主入口时间线据此显示处理状态，D-96 M3） */
-const inputSeqParam = z.number().int().positive().optional().describe('回应的用户输入编号：处理带 [input #n] 的消息时传 n')
+const inputSeqParam = z.number().int().positive().optional().describe('回应的用户消息编号：处理带 [input #n] 的消息（主入口、讨论回复、任务留言都带）时传 n')
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 /** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
 const formQuestions = z.array(
@@ -560,14 +561,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息：文档 docs(discussion): D-n <标题>，其余文本文件 chore(discussion): D-n <标题>），成功后才定论；主题是 text 格式（绑定了文本文件，本机看板 D-7）时不检查结论段——不能往文件原文里加 `## 结论`，结论就写在这次回复的 body 里，app 会把它记进关联任务的进展；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
-      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, ack: ackParam }
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, inputSeq: inputSeqParam, ack: ackParam }
     },
-    ({ id, body, status, questions, images, ack }) =>
+    ({ id, body, status, questions, images, inputSeq, ack }) =>
       guarded(async () => {
         if (ack && status !== undefined) throw new Error('ack=true（只是先回一句）时不能同时改状态：给出结果时再改')
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
         if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
-        const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status, ...(ack ? [{ ack }] : []))
+        const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status, { ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
         return `已回复讨论 ${d.id}（${d.status}）${committed}`
       })
@@ -697,7 +698,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const log = d.topicFormat === 'text' ? (splitDiscussionBody(d.body)?.log ?? `## 讨论记录\n${d.body}`) : d.body
         const full = text === undefined ? '' : `===== 文件原文开始 =====\n${text}\n===== 文件原文结束 =====\n\n`
         const review = d.review && ctx.reviews ? `\n\n${await ctx.reviews.summary(d.id)}` : ''
-        return `# ${d.id} ${d.title}\n\n状态：${d.status}${d.review ? `（${REVIEW_STATUS_LABEL[d.status]}）` : ''} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}${review}\n\n${full}${annotateQuestionComments(log)}`
+        return `# ${d.id} ${d.title}\n\n状态：${d.status}${d.review ? `（${REVIEW_STATUS_LABEL[d.status]}）` : ''} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}${review}\n\n${full}${annotateQuestionComments(log)}${relatedText(ctx.events, d.id, labelOf)}`
       })
   )
 
@@ -881,7 +882,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           )
         }
         const comments = commentsText(t.comments)
-        return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}`
+        return `${lines.join('\n')}\n\n${t.body}${comments ? `\n\n${comments}` : ''}${relatedText(ctx.events, t.id, labelOf)}`
       })
   )
 
@@ -1168,7 +1169,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         `未来 3 次触发：${upcomingText(s)}`,
         `## 任务正文模板\n\n${template}`,
         `## 运行记录\n\n${log || '（尚无）'}`
-      ].join('\n\n')
+      ].join('\n\n') + relatedText(ctx.events, s.id, labelOf)
     })
   )
 
@@ -1284,7 +1285,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `历史版本：${w.history.length === 0 ? '（无）' : w.history.slice(0, 5).map((h) => `${h.kind}@${h.version}`).join('、')}`,
           `## watch.sh\n\n\`\`\`bash\n${w.script.trimEnd()}\n\`\`\``,
           `## instructions.md\n\n${w.instructions.trimEnd()}`
-        ].join('\n\n')
+        ].join('\n\n') + (w.config.monitorId === undefined ? '' : relatedText(ctx.events, `M-${w.config.monitorId}`, labelOf))
       })
     )
 
@@ -1335,17 +1336,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_comment',
     {
       description:
-        '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（#n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
-      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, ack: ackParam }
+        '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（留言 #k，不是 [input #n] 的 n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
+      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, inputSeq: inputSeqParam, ack: ackParam }
     },
-    ({ id, body, replyTo, images, ack }) =>
+    ({ id, body, replyTo, images, inputSeq, ack }) =>
       guarded(async () => {
         const t = await board.getTask(id)
         const me = callerRole()
         const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
         if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
-        const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}), ...(ack ? { ack } : {}) })
-        return `已在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
+        const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
+        return `已在 ${id} 留言 #${comment.n}${comment.replyTo !== undefined ? `（回复 #${comment.replyTo}）` : ''}`
       })
   )
 
@@ -1661,9 +1662,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (targetRole === 'triage') throw new Error('不能把输入转交回 triage')
         const all = await events.list()
         const input = all.find((e) => e.seq === inputSeq && e.kind === 'user_input')
-        if (!input) throw new Error(`找不到用户输入 #${inputSeq}`)
+        if (!input) throw new Error(all.some((e) => e.seq === inputSeq && e.actor === 'user' && ['discussion_replied', 'task_commented'].includes(e.kind)) ? `#${inputSeq} 是用户在讨论或任务里说的话，不能转交：在原处答复，需要别的会话处理就用 SendMessage` : `找不到用户输入 #${inputSeq}`)
         // 只能转交自己收到的输入：triage 的 route_note（或此前的转交）记录里目标是我，或用户直接 @ 了我
-        const received = (input.mentions ?? []).includes(session) || all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && parseRoute(e).target === session)
+        const received = (input.mentions ?? []).includes(session) || (input.deliveredTo ?? []).some((d) => d.session === session) || all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && parseRoute(e).target === session)
         if (!received) throw new Error(`用户输入 #${inputSeq} 不是转给你的，不能转交（triage 的 route_note 还没落账时，稍后重试）`)
         const targetName = ctx.sessionNames[targetRole]
         if (targetName === undefined) throw new Error(`会话 ${to} 不存在`)

@@ -1,5 +1,6 @@
 import type { Discussion } from '../../shared/types'
 import { isAppActor } from '../../shared/actors'
+import { inputKey } from './directInput'
 
 /**
  * 用户回复讨论 / 讨论停在 answered 的提醒由 app 直接投递给订阅者（D-84 q1，TK-426），triage 不再中转。
@@ -29,20 +30,16 @@ export const discussionNeedsUserStaleMessage = (d: Pick<Discussion, 'id' | 'titl
 export const discussionClosedMessage = (id: string, reason: string, taskIds: readonly string[]): string =>
   `[flagship-event] ${id} 已被关闭（作废）：${reason}${taskIds.length > 0 ? `\n正在等它的挂起任务：${taskIds.join('、')}——它们不会自动解除（已追加备注），请决定改等待条件、解除挂起或取消。` : ''}`
 
-let counter = 0
-/** 每次回复一个新 key（同一讨论连续两次回复不能被「排队中去重」吞掉）。 */
-export const nextReplyKey = (id: string): string => `discussion-reply:${id}:${++counter}`
-
 export interface DiscussionNoticeDeps {
   sessionNames: Readonly<Record<string, string>>
   /** 休眠先唤醒、忙碌时排队后写出（同 key 排队中不重复） */
   deliver: (sessionName: string, key: string, text: string) => void
 }
 
-/** 用户回复了讨论：投递给每个订阅者会话（没有可用订阅者回退 architect），返回收件会话名。triage 不再收到这类事件。 */
-export function dispatchDiscussionReplied(deps: DiscussionNoticeDeps, d: Pick<Discussion, 'id' | 'title' | 'subscribers'>, body: string): string[] {
+/** 用户回复了讨论（seq = 这条回复的编号）：首行带 `[input #n]`，投递给每个订阅者会话（没有可用订阅者回退 architect），返回收件会话名。triage 不再收到这类事件。 */
+export function dispatchDiscussionReplied(deps: DiscussionNoticeDeps, d: Pick<Discussion, 'id' | 'title' | 'subscribers'>, body: string, seq: number): string[] {
   const to = discussionRecipients(d, deps.sessionNames)
-  for (const name of to) deps.deliver(name, nextReplyKey(d.id), discussionRepliedMessage(d, body))
+  for (const name of to) deps.deliver(name, inputKey(seq), `[input #${seq}]\n${discussionRepliedMessage(d, body)}`)
   return to
 }
 

@@ -1,3 +1,4 @@
+import { enableTimeline } from '../helpers/timelineBackend'
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
 import { existsSync } from 'node:fs'
 import { workerTier } from '../../src/shared/dispatchRules'
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
+import { buildRouting } from '../../src/shared/routing'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
@@ -137,6 +139,8 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     secretCipher: fakeCipher(),
     // 不跑真实的 ps：进程快照为空、负载正常
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
+    // 不读本机真实的会话记录
+    locateTranscript: async () => undefined,
     ...extra,
     paths,
     settings: { claudePath: '/bin/claude', ...extra.settings },
@@ -3375,6 +3379,25 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     expect(c.configTargets).toBeUndefined()
   })
 
+  it('消息归属（TK-560）：@ 的算 mention，在详情里发的算 posted；都交 architect，读取工具里看得到', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
+    enableTimeline(paths.projectDir('alpha'))
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点')
+    await controller.sendToObject(1, 'scheduler', s.id, '周末不跑')
+    await controller.sendToObject(1, 'monitor', 'M-1', '阈值调高')
+    await expect(controller.sendToObject(1, 'scheduler', 'S-99', 'x')).rejects.toThrow('不存在')
+    const db = ctx.events.timeline()
+    const got = (await inputs()).slice(-3)
+    expect(got.map((e) => db?.objectsOf(e.seq))).toEqual([[{ object: s.id, role: 'mention' }], [{ object: s.id, role: 'posted' }], [{ object: 'M-1', role: 'posted' }]])
+    expect(got.every((e) => e.mentions?.join() === 'alpha-architect')).toBe(true)
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 Monitor m-1]') && w.includes('阈值调高'))).toBe(true))
+    // 答复跟着问题走
+    const reply = await ctx.events.append({ actor: 'alpha-architect', kind: 'message_to_user', text: '改好了', inputSeq: got[1]?.seq })
+    expect(db?.relatedMessages(s.id).at(-1)).toMatchObject({ seq: reply.seq, role: 'reply' })
+  })
+
   it('@ Monitor 名：只送 architect，不送 Monitor 会话；Monitor 会话不出现在会话收件人里', async () => {
     const ctx = await open()
     await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
@@ -4586,7 +4609,8 @@ describe('消息直达 Architect（TK-555）', () => {
   const turnOn = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: true })
   const turnOff = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: null })
   const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
-  const routed = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed')
+  /** 每条输入送给了谁：直接送达看送达记录（TK-560），其余看 routed 事件 */
+  const routed = async (): Promise<{ inputSeq: number; text: string }[]> => [...buildRouting(await controller.listEvents(1)).routes].flatMap(([inputSeq, list]) => list.map((r) => ({ inputSeq, text: `→ ${r.target}: ${r.summary}` })))
   const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
   /** 收尾：空闲满宽限期后停止两个角色（时间由参数给，不等真实时间） */
   const settleAll = async (): Promise<void> => {

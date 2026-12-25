@@ -33,8 +33,13 @@ interface Rig {
   woken: string[]
 }
 
+type Input = { text: string; mentions?: string[] }
+
 function makeRig(existingBound: boolean, direct = false): Rig {
   const events: FlagshipEvent[] = []
+  /** 看板写入讨论记录时，同时记下主入口的那条输入 */
+  const save = (targetRef: string, input: Input): number =>
+    events.push({ seq: events.length + 1, ts: '2026-12-09T10:00:00.000Z', actor: 'user', kind: 'user_input', targetRef, entryNo: 1, ...input })
   const rig: Rig = { svc: undefined as unknown as UserInputService, openForFile: [], replies: [], created: [], events, bridge: [], injected: [], woken: [] }
   const cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', sessions: [], ...(direct ? { directToArchitect: true } : {}) } as unknown as ProjectConfig
   const ctx = {
@@ -42,31 +47,29 @@ function makeRig(existingBound: boolean, direct = false): Rig {
     sessionNames: { architect: 'demo-architect', triage: 'demo-triage' },
     bridge: { userInput: (text: string, seq?: number) => void rig.bridge.push(`${seq}:${text}`) },
     board: {
-      createDiscussion: async (input: Record<string, unknown>) => {
+      createDiscussion: async (input: Record<string, unknown> & { input: Input; onSaved: (seq: number) => void }) => {
         rig.created.push(input)
+        input.onSaved(save('D-7', input.input))
         return { id: 'D-7', repoPath: undefined }
       }
     },
     repoDocs: {
-      openForFile: async (path: string, comment: string, subscriber: string) => {
+      openForFile: async (path: string, comment: string, subscriber: string, input: Input) => {
         rig.openForFile.push({ path, comment, subscriber })
-        return { discussion: { id: existingBound ? 'D-3' : 'D-9', repoPath: path }, created: !existingBound, fileExists: true }
+        return { discussion: { id: existingBound ? 'D-3' : 'D-9', repoPath: path }, created: !existingBound, seq: existingBound ? 0 : save('D-9', input), fileExists: true }
       }
     },
-    events: {
-      append: async (e: Partial<FlagshipEvent>) => {
-        const ev = { seq: events.length + 1, ts: '2026-12-09T10:00:00.000Z', ...e } as FlagshipEvent
-        events.push(ev)
-        return ev
-      }
-    }
+    events: {}
   }
   const host = {
     requireBound: () => ctx,
     hibernate: { noteUserMessage: () => undefined },
     injectorFor: (_c: unknown, session: string) => ({ enqueueOnce: (_key: string, text: string) => void rig.injected.push({ session, text }) }),
     wakeSession: (_c: unknown, name: string) => void rig.woken.push(name),
-    replyDiscussion: async (_w: number, id: string, body: string) => void rig.replies.push({ id, body })
+    replyDiscussion: async (_w: number, id: string, body: string, _s: undefined, input: Input) => {
+      rig.replies.push({ id, body })
+      save(id, input)
+    }
   } as unknown as UserInputServiceHost
   rig.svc = new UserInputService(host)
   return rig

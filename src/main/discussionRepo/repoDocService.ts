@@ -20,7 +20,7 @@ import { FILE_PREVIEW_MAX_BYTES, invisibleCharsReason, stripBom } from '../../sh
 import { commitPaths, gitMove, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import { gitFnRunner, integrationLocationOf, type IntegrationCfg, type IntegrationLocation } from '../git/integrationDir'
 import { integrationDirMissing } from '../../shared/integrationDir'
-import type { BoardStore, CurrentTopic } from '../store/boardStore'
+import type { BoardStore, CurrentTopic, MainInput } from '../store/boardStore'
 import { topicMainOfDir, type TopicFile, type TopicFileInput } from '../store/discussionTopic'
 import { lastCommitOf, listRepoDocs, readRepoBytes, readRepoHtml, readRepoText, repoFileState, symlinkProblem, textFileProblem, worktreeBlocked, type RepoFileState } from './repoGit'
 
@@ -757,12 +757,12 @@ export class RepoDocService {
    * 用户 @ 了一个文件（§4）：已绑定讨论 → 返回它；否则新建讨论并绑定（标题取文档标题，用户的话是第一条评论，状态 discussing，订阅者为 architect）。
    * 文件不存在时主题为空，由 architect 起草。
    */
-  async openForFile(rawPath: string, comment: string, subscriber: string): Promise<{ discussion: Discussion; created: boolean; fileExists: boolean; uncommitted?: boolean; bindError?: string }> {
+  async openForFile(rawPath: string, comment: string, subscriber: string, input?: MainInput): Promise<{ discussion: Discussion; created: boolean; /** 新建时，用户那条话的编号 */ seq: number; fileExists: boolean; uncommitted?: boolean; bindError?: string }> {
     const norm = normalizeRepoPath(rawPath)
     if ('error' in norm) throw new Error(norm.error)
     return this.serial(async () => {
       const existing = await this.boundTo(norm.path)
-      if (existing) return { discussion: existing, created: false, fileExists: !repoBindingState(existing)?.missing }
+      if (existing) return { discussion: existing, created: false, seq: 0, fileExists: !repoBindingState(existing)?.missing }
       const { path, kind } = await this.checkPathIn(norm.path)
       const st = await this.state(path, kind)
       // 标题：文档取 md 第一个一级标题 / html <title>；文本文件（代码、配置）取文件名（去扩展名）
@@ -773,13 +773,16 @@ export class RepoDocService {
         const text = await readRepoText(this.repo, path).catch(() => undefined)
         if (text !== undefined) title = repoDocTitle(path, text)
       }
+      let seq = 0
       const created = await this.d.board.createDiscussion({
         title,
         body: '',
         needsUser: false,
         createdBy: USER_AUTHOR,
         subscribers: [subscriber],
-        entries: [{ at: new Date(this.d.now()).toISOString(), author: USER_AUTHOR, body: comment }]
+        entries: [{ at: new Date(this.d.now()).toISOString(), author: USER_AUTHOR, body: comment }],
+        ...(input ? { input } : {}),
+        onSaved: (n) => (seq = n)
       })
       this.hasBound = true
       // 讨论已建好（用户的话已记下）：绑定失败不丢讨论，把原因带给 architect 处理
@@ -789,7 +792,7 @@ export class RepoDocService {
       )
       this.index = undefined
       this.d.onChange()
-      return { discussion: await this.d.board.getDiscussion(created.id), created: true, fileExists: st.exists, ...(uncommitted ? { uncommitted } : {}), ...(bindError ? { bindError } : {}) }
+      return { discussion: await this.d.board.getDiscussion(created.id), created: true, seq, fileExists: st.exists, ...(uncommitted ? { uncommitted } : {}), ...(bindError ? { bindError } : {}) }
     }, { create: true })
   }
 

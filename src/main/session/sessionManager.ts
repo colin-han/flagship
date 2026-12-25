@@ -571,6 +571,16 @@ export class SessionManager extends EventEmitter {
     return r?.sessionId && r.cwd ? { cwd: r.cwd, sessionId: r.sessionId } : undefined
   }
 
+  /** 各会话在 since 之后用过的会话记录（正在用的，以及之后才被取代的）。 */
+  async transcriptsSince(since: string): Promise<Array<{ session: string; cwd: string; sessionId: string }>> {
+    await this.loadRecords()
+    return Object.entries(this.records).flatMap(([session, r]) => {
+      const ids = new Set((r.history ?? []).filter((h) => h.to === undefined || h.to >= since).map((h) => h.sessionId))
+      if (r.sessionId) ids.add(r.sessionId)
+      return [...ids].map((sessionId) => ({ session, cwd: r.cwd, sessionId }))
+    })
+  }
+
   /** 首次调用时读入 sessions.json（之后沿用内存副本）；MCP 鉴权用它取得令牌，不要求已开始轮询。 */
   async loadRecords(): Promise<void> {
     if (this.recordsLoaded) return

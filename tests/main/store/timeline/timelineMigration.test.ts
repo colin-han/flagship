@@ -159,7 +159,7 @@ describe('迁移', () => {
   it('迁移后导出与原文件逐字相同；导出包含迁移之后的新消息，之后仍可再次迁移', async () => {
     await seed()
     const old = await files()
-    await ensureTimeline(dir)
+    const loose = (await ensureTimeline(dir))?.looseEntries
     const out = join(root, 'out')
     await exportTimeline(dir, out)
     expect(await files(out)).toEqual(old)
@@ -167,13 +167,18 @@ describe('迁移', () => {
     await board.replyDiscussion('D-2', 'user', '迁移后的新回复')
     await board.addComment('TK-1', 'user', '迁移后的留言', {})
     await events.append({ actor: 'user', kind: 'user_input', text: '迁移后的消息' })
+    // 主入口发到讨论、任务里的话只有一条事件，同时是那里的记录
+    await board.replyDiscussion('D-2', 'user', '主入口发到讨论的', undefined, { input: { text: '主入口发到讨论的' } })
+    await board.addComment('TK-1', 'user', '主入口发到任务的', { input: { text: '主入口发到任务的' } })
     const before = await snapshot()
     await exportTimeline(dir)
     expect(existsSync(join(dir, 'timeline.db'))).toBe(false)
     const text = Object.values(await files()).join('')
     for (const t of ['迁移后的新回复', '迁移后的留言', '迁移后的消息']) expect(text).toContain(t)
     expect(await snapshot()).toBe(before)
-    await ensureTimeline(dir)
+    expect((await ensureTimeline(dir))?.looseEntries).toBe(loose)
+    const direct = (await events.list()).filter((e) => e.entryNo !== undefined)
+    expect(direct.map((e) => [e.text, timelineOf(dir)?.objectsOf(e.seq).map((o) => [o.object, o.no])])).toEqual([['主入口发到讨论的', [['D-2', direct[0]?.entryNo]]], ['主入口发到任务的', [['TK-1', direct[1]?.entryNo]]]])
     expect(await snapshot()).toBe(before)
   })
 

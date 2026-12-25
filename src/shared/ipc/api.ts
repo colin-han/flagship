@@ -5,7 +5,7 @@ import type { SchedulerUpdateInput } from '../scheduler'
 import type { RunStats, RunStatsQuery } from '../runStats'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
-import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
+import type { AppLocationInfo, ConfigTarget, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { ReviewAction, ReviewAnchor, ReviewMode, ReviewView } from '../review/types'
 import type { DiscussionTopicInfo } from '../discussionTopic'
@@ -154,7 +154,7 @@ export interface FlagshipApi {
   /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`） */
   /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
   sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
-  sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
+  sendToObject(kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments?: Attachment[]): Promise<void>
   /**
    * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（md / html 文档，或其余文本文件）。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
    * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）

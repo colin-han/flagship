@@ -136,7 +136,7 @@ async function fileExists(file: string): Promise<boolean> {
 }
 
 /** 按 `<projectsDir>/<cwd 编码>/<sessionId>.jsonl` 定位 transcript；编码对不上时退而在各项目目录里按 sessionId 找。 */
-function createTranscriptLocator(deps: ContextReaderDeps): (cwd: string, sessionId: string) => Promise<string | undefined> {
+export function createTranscriptLocator(deps: ContextReaderDeps): (cwd: string, sessionId: string) => Promise<string | undefined> {
   const projectsDir = deps.projectsDir ?? join(homedir(), '.claude', 'projects')
   const exists = deps.exists ?? fileExists
   const listDirs = deps.listDirs ?? ((d: string) => readdir(d))
