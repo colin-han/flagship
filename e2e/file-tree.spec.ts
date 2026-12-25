@@ -12,6 +12,9 @@ import { screenshotPath } from './helpers/env'
 
 let app: AppInstance
 
+/** 文件树行的类型图标种类（TK-571）：读 data-kind，等待渲染完成由调用方 expect.poll 处理。 */
+const iconKindOf = (page: Page, path: string): Promise<string | null> => page.locator(`[data-path="${path}"] .file-tree-icon`).first().getAttribute('data-kind')
+
 const doc = (meta: Record<string, string | number | string[] | undefined>, body: string): string =>
   ['---', ...Object.entries(meta).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), '---', '', body, ''].join('\n')
 
@@ -37,6 +40,7 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   // src/main/controller 是连续单目录链（TK-39 合并行）；notes.md 用来验证自动定位展开链
   writeFileSync(join(app.env.repoPath, 'notes.txt'), '普通文本内容\n')
   mkdirSync(join(app.env.repoPath, 'docs', 'guide'), { recursive: true })
+  writeFileSync(join(app.env.repoPath, 'docs', 'settings.yaml'), 'mode: demo\n') // 类型图标（TK-571）：配置文件与 md 图标不同
   mkdirSync(join(app.env.repoPath, 'src', 'main', 'controller'), { recursive: true })
   writeFileSync(join(app.env.repoPath, 'docs', 'bound.md'), '# 绑定文档\n\n正文\n')
   writeFileSync(join(app.env.repoPath, 'docs', 'guide', 'deep.md'), '# 二级目录\n')
@@ -67,7 +71,13 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await expect(boundRow).toBeVisible()
   await expect(boundRow.locator('.file-tree-bound')).toHaveText('D-11')
   await expect(window.locator('[data-path="docs/guide/deep.md"]')).toHaveCount(0)
+  // 类型图标（TK-571）：文件夹收起 / 展开图标不同；不同类型的文件图标不同；图标对读屏隐藏
+  await expect.poll(() => iconKindOf(window, 'docs/guide')).toBe('folder')
+  await expect(window.locator('[data-path="docs/guide"] .file-tree-icon')).toHaveAttribute('aria-hidden', 'true')
+  expect(await iconKindOf(window, 'docs/settings.yaml')).toBe('config')
+  expect(await iconKindOf(window, 'docs/bound.md')).toBe('markdown')
   await window.locator('[data-path="docs/guide"]').click()
+  await expect.poll(() => iconKindOf(window, 'docs/guide')).toBe('folder-open')
   await expect(window.locator('[data-path="docs/guide/deep.md"]')).toBeVisible()
 
   // 点普通文本文件：详情面板显示只读预览
@@ -87,7 +97,15 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await window.getByTestId('file-tree-filter').fill('BOUND')
   await expect(window.getByTestId('file-tree-filter-info')).toContainText('1 个路径')
   await expect(window.locator('[data-path="docs/bound.md"]')).toBeVisible()
+  expect(await iconKindOf(window, 'docs/bound.md')).toBe('markdown') // 筛选结果也有图标（TK-571）
   await window.getByTestId('file-tree-filter').fill('')
+  // 图标截图（TK-571 验收）：深色是 app 实际界面；app 目前只有深色，浅色截图临时注入一套浅色配色变量预览图标在浅底上的效果（仅截图，不做断言）
+  await window.screenshot({ path: screenshotPath('file-tree-icons-dark') })
+  const lightPreview = await window.addStyleTag({
+    content: ':root { --bg: #ffffff; --bg-panel: #f6f7f9; --bg-hover: #eceef2; --bg-active: #dfe3ea; --border: #d5d9e0; --text: #1f2328; --text-dim: #667085; }'
+  })
+  await window.screenshot({ path: screenshotPath('file-tree-icons-light') })
+  await lightPreview.evaluate((el) => el.parentNode?.removeChild(el))
 
   // ── 层级缩进（TK-39）：子行缩进参考线大于父行，名称不被挤没 ──
   const guidesWidthOf = async (loc: ReturnType<typeof window.locator>): Promise<number> =>
