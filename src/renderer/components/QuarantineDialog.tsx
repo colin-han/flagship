@@ -43,7 +43,7 @@ function QuarantineBody(): React.JSX.Element {
     setError(null)
     try {
       const r = await window.flagship.integrationQuarantine()
-      setInfo(`已移到隔离区（批次 ${r.batch.id}，${r.batch.entries.length} 个文件）${r.clean ? '；集成目录已干净，已通知 reviewer 继续合并' : '；集成目录仍有其他改动'}`)
+      setInfo(`已移到隔离区（批次 ${r.batch.id}，${r.batch.entries.length} 个文件）${r.clean ? '；集成目录已干净，合并会自动继续' : '；集成目录仍有其他改动'}`)
       setConfirming(false)
       await load()
     } catch (e) {

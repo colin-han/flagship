@@ -74,6 +74,8 @@ export interface StressDeps {
   notifyReviewer: (key: string, text: string) => void
   /** 资源锁（TK-492）：本机计算资源不处于共享状态时的说明；共享返回 undefined。不共享时不通知补跑、不允许开始，回到共享后补跑 */
   resourceBusy?: () => string | undefined
+  /** 打开「app 自动合并」时由 app 自己补跑：有待跑项时回调，不再通知 reviewer */
+  app?: { active: () => boolean; onPending: () => void }
   log?: (m: string) => void
 }
 
@@ -160,7 +162,7 @@ export class StressService {
       }
       await this.deps.board.updateTask(taskId, this.deps.appActor, {
         stressPending: { ...(t.mergeCommit ? { commit: t.mergeCommit } : {}), at: new Date(this.deps.now()).toISOString() },
-        note: '已合并，进入待跑压力段清单（reviewer 空闲时补跑）'
+        note: `已合并，进入待跑压力段清单（${this.deps.app?.active() ? '没有合并排队时由 app 补跑' : 'reviewer 空闲时补跑'}）`
       })
       await this.syncMarkerNow()
       await this.notifyNow()
@@ -174,6 +176,7 @@ export class StressService {
 
   private async notifyNow(): Promise<void> {
     if (this.deps.stressCommands().length === 0) return
+    if (this.deps.app?.active()) return this.deps.app.onPending()
     const tasks = await this.deps.board.listTasks()
     const { pending } = stressGate(tasks)
     if (pending.length === 0) return
@@ -214,6 +217,22 @@ export class StressService {
         '',
         '全部通过：stress_run(action="finish", passed=true)；失败：stress_run(action="finish", passed=false, failedTests=[失败用例名], output=<输出末尾>, screenshots=[截图路径], note=<失败的命令>)。失败不打回、不回滚，修复任务由 app 建。'
       ].join('\n')
+    })
+  }
+
+  /** 有没有待跑项（项目声明了压力段时）。 */
+  async hasPending(): Promise<boolean> {
+    return this.deps.stressCommands().length > 0 && stressGate(await this.deps.board.listTasks()).pending.length > 0
+  }
+
+  /** 没跑完就停下：待跑清单不变，之后重新跑。没有正在跑的返回 false。 */
+  abandon(actor: string, why: string): Promise<boolean> {
+    return this.serial(async () => {
+      const f = await this.read()
+      if (!f.running) return false
+      await this.write({ seq: Math.max(f.seq, f.running.n) })
+      await this.deps.appendEvent({ actor, kind: 'stress_check', text: `压力段 #${f.running.n} 停下（${why}），之后重新跑` })
+      return true
     })
   }
 
@@ -356,7 +375,7 @@ function fixBody(x: { run: StressRun; fresh: readonly string[]; known: readonly 
   }
   if (input.note?.trim()) {
     out.push('')
-    out.push(`reviewer 说明：${input.note.trim()}`)
+    out.push(`说明：${input.note.trim()}`)
   }
   out.push('')
   out.push('## 要做什么')
@@ -364,6 +383,6 @@ function fixBody(x: { run: StressRun; fresh: readonly string[]; known: readonly 
   out.push('')
   out.push('## 验收条件')
   out.push(`- 压力段命令 ${x.commands.map((c) => `\`${c}\``).join('、')} 通过，上面列出的用例全部通过`)
-  out.push('- 本任务标记了需要压力段：合并后 reviewer 会再补跑一次压力段，通过后发布与阶段门槛解除')
+  out.push('- 本任务标记了需要压力段：合并后会再补跑一次压力段，通过后发布与阶段门槛解除')
   return out.join('\n')
 }

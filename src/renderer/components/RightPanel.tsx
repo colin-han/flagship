@@ -188,6 +188,7 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
   const status = mainStatusOf(t, shown, now, hasRelease)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
+  const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)
   const waitCtx = { tasks: allTasks, discussions: allDiscussions }
   const blockedShort = t.status === 'blocked' ? blockedWaitLabel(t, 60, waitCtx, slug, mutexes) : ''
   const blockedFull = t.status === 'blocked' ? blockedWaitLabel(t, 200, waitCtx, slug, mutexes) : ''
@@ -254,8 +255,8 @@ function TaskItem({ t, now, n, showPhase }: { t: Task; now: number; n?: number; 
         </div>
       ) : null}
       {stalledMs === undefined ? null : (
-        <div className="task-note" title={stallHint(t, stalledMs)} data-testid="stall-hint">
-          停滞 {formatStall(stalledMs)}：{stallHint(t, stalledMs)}
+        <div className="task-note" title={stallHint(t, stalledMs, appMerge)} data-testid="stall-hint">
+          停滞 {formatStall(stalledMs)}：{stallHint(t, stalledMs, appMerge)}
         </div>
       )}
     </div>

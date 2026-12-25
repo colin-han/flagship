@@ -26,6 +26,8 @@ import {
   writePromptFiles
 } from '../../../src/main/project/prompts'
 
+import { guideTopics, readGuide } from '../../../src/main/project/guides'
+
 const sessionNames = {
   triage: 'flagship-triage',
   architect: 'flagship-architect',
@@ -717,7 +719,7 @@ describe('worker 改版（D-80，TK-420）', () => {
   const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
   it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加讨论回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
     // 按项目开关取舍后的两种结果都要在上限内（TK-555）
-    for (const on of [[], ['directToArchitect']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
     for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
   })
   it('被打回分三类处理；提交被钩子拦下不绕过；等待 / 暂停 / 挂起合成一张表', () => {
@@ -1303,7 +1305,7 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
   it('不超过 16.4KB（TK-63 增加讨论回贴结论规则后由 16KB 放宽）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    for (const on of [[], ['directToArchitect']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(16_800)
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(16_800)
     for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
     expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })
@@ -1395,5 +1397,39 @@ describe('按项目开关取舍的段落（TK-555）', () => {
     expect(() => readGuide('board', 'architect', vars(false))).toThrow('没有名为 board')
     expect(guideIndex(vars(true))).toContain('- board')
     expect(readGuide('board', 'architect', vars(true))).toContain('session_restart')
+  })
+})
+
+describe('app 自动合并（TK-557）', () => {
+  const cfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions(), mergeChecks: { commands: ['make check'], stress: { commands: ['make stress'] } } }
+  const names = Object.fromEntries(cfg.sessions.map((s) => [s.role, `demo-${s.role}`]))
+  const render = (role: string, over: Partial<ProjectConfig>): string => renderPrompt(role, promptVarsFor({ ...cfg, ...over }, names))
+
+  it('打开后 worker / architect / triage 的提示词不再提到 reviewer，关闭时照旧', () => {
+    for (const role of ['worker-1', 'architect', 'triage']) {
+      expect(render(role, {})).toContain('reviewer')
+      expect(render(role, { appMerge: true })).not.toContain('reviewer')
+      expect(render(role, { appMerge: true, directToArchitect: true })).not.toContain('reviewer')
+      expect(render(role, { appMerge: true })).not.toContain('<!--')
+    }
+    const worker = render('worker-1', { appMerge: true })
+    expect(worker).toContain('app 合并前会按下面的检查执行')
+    expect(worker).toContain('压力段在合并后由 app 补跑')
+  })
+
+  it('guide：合并细节只在有 reviewer 时列出，其余按开关取舍', () => {
+    const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...cfg, ...(on ? { appMerge: true } : {}) }, names)
+    expect(guideTopics(vars(false))).toContain('review-landing')
+    expect(guideTopics(vars(true))).not.toContain('review-landing')
+    expect(readGuide('resources', 'worker-1', vars(false))).toContain('## reviewer')
+    expect(readGuide('resources', 'worker-1', vars(true))).not.toContain('reviewer')
+  })
+
+  it('行内开关：可以写在开关段落里；写错时报错', () => {
+    const t = '<!-- switch-on: directToArchitect -->\n甲<!--on:appMerge-->乙<!--off-->丙<!--/-->\n<!-- /switch -->'
+    expect(applySwitchSections(t, ['directToArchitect'])).toBe('甲丙')
+    expect(applySwitchSections(t, ['directToArchitect', 'appMerge'])).toBe('甲乙')
+    expect(() => applySwitchSections('<!--on:appMerge-->乙<!--/-->')).toThrow('没有闭合')
+    expect(() => applySwitchSections('<!--on:nope-->乙<!--off--><!--/-->')).toThrow('不认识的开关')
   })
 })

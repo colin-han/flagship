@@ -6,7 +6,9 @@ import type { ProjectConfig, SessionConfig } from './types'
  */
 export const ROLE_SWITCHES = {
   /** 消息直达 Architect（TK-555）：停用 triage 与 task-manager */
-  directToArchitect: { label: '消息直达 Architect', roles: ['triage', 'task-manager'] }
+  directToArchitect: { label: '消息直达 Architect', roles: ['triage', 'task-manager'] },
+  /** app 自动合并（TK-557）：停用 reviewer，由 app 自己执行合并、检查与压力段 */
+  appMerge: { label: 'app 自动合并', roles: ['reviewer'] }
 } as const satisfies Record<string, { label: string; roles: readonly string[] }>
 
 export type RoleSwitchKey = keyof typeof ROLE_SWITCHES

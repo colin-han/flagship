@@ -22,6 +22,8 @@ volta run yarn typecheck
 volta run yarn test
 ```
 
+项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
+
 项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。检查分两段：
 
 - **轻量段**：每次合并都跑，即上面的四条命令（默认档）。分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。

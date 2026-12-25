@@ -20,6 +20,7 @@ import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
+import type { AppMerger } from '../review/appMerger'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
@@ -297,6 +298,10 @@ export interface ProjectContext {
   reviewHousekeeping?: () => Promise<void>
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
+  /** app 自动合并（TK-557）：开关关闭时不处理队列 */
+  appMerge: AppMerger
+  /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
+  mergeWorktreeBranch: () => Promise<string | undefined>
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
   /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */

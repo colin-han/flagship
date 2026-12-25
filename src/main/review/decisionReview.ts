@@ -79,6 +79,8 @@ export interface DecisionReviewInput {
   cwd: string
   base: string
   head: string
+  /** 审查进程启动后立即回调（pid 也是进程组号） */
+  onSpawn?: (pid: number) => void
 }
 
 export interface DecisionReviewDeps {
@@ -109,9 +111,10 @@ interface ClaudeRun {
 }
 
 /** 超时 / 取消时结束整个进程组（claude 自己拉起的子进程一起结束）。 */
-function runClaude(binary: string, args: string[], input: string, opts: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal }): Promise<ClaudeRun> {
+function runClaude(binary: string, args: string[], input: string, opts: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; onSpawn?: (pid: number) => void }): Promise<ClaudeRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
+    if (child.pid !== undefined) opts.onSpawn?.(child.pid)
     let stdout = ''
     let failure: Incomplete | undefined
     const kill = (why: Incomplete): void => {
@@ -193,7 +196,7 @@ function buildInput(evidence: Evidence, files: readonly ChangedFile[], opts: { d
 }
 
 export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReviewer {
-  return async ({ taskId, cwd, base, head }, signal) => {
+  return async ({ taskId, cwd, base, head, onSpawn }, signal) => {
     let usage: SummaryUsage[] = []
     let secrets: string[] = []
     let tmp: string | undefined
@@ -231,7 +234,8 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
         cwd,
         env: decisionReviewEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
         timeoutMs: deps.timeoutMs ?? REVIEW_TIMEOUT_MS,
-        signal
+        signal,
+        ...(onSpawn ? { onSpawn } : {})
       })
       const out = parseOutput(run.stdout)
       usage = usageOf(out)
