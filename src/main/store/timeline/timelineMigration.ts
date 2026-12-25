@@ -277,27 +277,45 @@ function numbered(src: Sources): { events: FlagshipEvent[]; renumbered: Map<Flag
 async function writeDb(file: string, src: Sources, events: readonly FlagshipEvent[], planned: readonly Planned[], progress: (p: number) => void): Promise<void> {
   const db = TimelineDb.create(file)
   try {
-    const merged = new Set(planned.flatMap((p) => (p.event ? [p.event] : [])))
-    const plain = events.filter((e) => !merged.has(e))
-    const total = events.length + planned.length
-    let done = 0
-    const batches = async <T>(items: readonly T[], one: (x: T) => void): Promise<void> => {
-      for (let i = 0; i < items.length; i += BATCH) {
-        db.tx(() => items.slice(i, i + BATCH).forEach(one))
-        done += Math.min(BATCH, items.length - i)
-        progress(done / Math.max(1, total))
-        await pause()
-      }
-    }
-    await batches(plain, (e) => db.insertEntry(encodeEvent(e)))
-    let seq = events.reduce((m, e) => Math.max(m, e.seq), 0)
-    await batches(planned, (p) => db.insertEntry(db.toEntry(p.record, p.event?.seq ?? ++seq, p.ts, p.event)))
-    db.tx(() => {
-      for (const l of src.lines) if (l.raw) db.addUnreadableLine(l.line, l.raw)
-    })
+    await fillDb(db, src, events, planned, progress)
   } finally {
     db.close()
   }
+}
+
+/** 没能启用数据库的项目：把旧文件读进内存里的库，界面照常显示。不写任何文件。 */
+export async function previewTimeline(dir: string): Promise<TimelineDb> {
+  const src = await readSources(dir)
+  const { events } = numbered(src)
+  const db = TimelineDb.create(':memory:')
+  try {
+    await fillDb(db, src, events, plan(src, events), () => undefined)
+    return db
+  } catch (e) {
+    db.close()
+    throw e
+  }
+}
+
+async function fillDb(db: TimelineDb, src: Sources, events: readonly FlagshipEvent[], planned: readonly Planned[], progress: (p: number) => void): Promise<void> {
+  const merged = new Set(planned.flatMap((p) => (p.event ? [p.event] : [])))
+  const plain = events.filter((e) => !merged.has(e))
+  const total = events.length + planned.length
+  let done = 0
+  const batches = async <T>(items: readonly T[], one: (x: T) => void): Promise<void> => {
+    for (let i = 0; i < items.length; i += BATCH) {
+      db.tx(() => items.slice(i, i + BATCH).forEach(one))
+      done += Math.min(BATCH, items.length - i)
+      progress(done / Math.max(1, total))
+      await pause()
+    }
+  }
+  await batches(plain, (e) => db.insertEntry(encodeEvent(e)))
+  let seq = events.reduce((m, e) => Math.max(m, e.seq), 0)
+  await batches(planned, (p) => db.insertEntry(db.toEntry(p.record, p.event?.seq ?? ++seq, p.ts, p.event)))
+  db.tx(() => {
+    for (const l of src.lines) if (l.raw) db.addUnreadableLine(l.line, l.raw)
+  })
 }
 
 /** 从临时库读回来，与原文件逐条比较；不一致抛错。 */

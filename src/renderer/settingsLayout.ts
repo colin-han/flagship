@@ -98,7 +98,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
   { id: 'releaseBranch', section: 'advanced', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
-  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：用户的一条输入和 agent 对它的回应排成一组，回应紧跟在输入下方，有新回应时整组移到底部。时间线：消息按时间顺序排列。没有关联到输入的消息（agent 主动汇报、app 事件）两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
+  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：同一个讨论、任务、计划任务、Monitor 或阶段的消息合成一组；其余的，你的一条输入和 agent 对它的回应排成一组。有新消息时整组移到底部。时间线：消息按时间顺序排列。不属于任何对象、也没有关联到输入的消息两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
 

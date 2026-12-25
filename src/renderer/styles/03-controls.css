@@ -21,7 +21,7 @@
 /* overflow-anchor: none（本机看板 TK-53）：新事件渲染时浏览器的滚动锚定会微调 scrollTop（亚像素到几像素），
    这条 scroll 会触发右键菜单的「滚动即关闭」（PopMenu 捕获监听），菜单刚打开就被关掉；TK-35 的贴底暂停闸门
    只挡得住程序主动赋值 scrollTop，挡不住浏览器锚定。时间线只往底部追加、往上分页加载已有手动 scrollTop
-   补偿（timelineFollow / MainEntry 的 growFrom），关掉锚定无副作用。 */
+   补偿（timeline/useTimelineScroll），关掉锚定无副作用。 */
 .timeline { flex: 1; overflow-y: auto; overflow-anchor: none; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .event { border-left: 3px solid var(--blue); padding: 4px 10px; background: var(--bg-panel); border-radius: 0 4px 4px 0; }
 .event-head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--text-dim); }

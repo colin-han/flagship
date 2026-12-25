@@ -28,6 +28,21 @@ const refOfKey = (key: string): string | undefined => /(?:^|:)((?:D|TK|S|M|P)-\d
 /** 转交用户输入的通知 `handoff:<seq>:…`：收到的就是那条输入。 */
 const seqOfKey = (key: string): number | undefined => inputSeqOfKey(key) ?? (/^handoff:\d+:/.test(key) ? Number(key.split(':')[1]) : undefined)
 
+/**
+ * 会话在 at 这一刻处理的那条。这一轮收到了不止一条就分不清，留空，不猜；
+ * triage 转发来的用户消息就是那条用户消息。
+ */
+export function triggerOf(db: TimelineDb, session: string, at: string): number | undefined {
+  const real = new Set(
+    db.candidatesOf(session, at).map((seq) => {
+      const e = seq === undefined ? undefined : db.brief(seq)
+      const forwarded = e?.kind === 'agent_message' ? FORWARDED.exec(e.body)?.[1] : undefined
+      return forwarded !== undefined && db.hasEntry(Number(forwarded)) ? Number(forwarded) : seq
+    })
+  )
+  return real.size === 1 ? [...real][0] : undefined
+}
+
 export class TimelineLinks {
   constructor(private readonly d: TimelineLinksDeps) {}
 
@@ -69,12 +84,13 @@ export class TimelineLinks {
     }
   }
 
-  /** 会话此刻在处理的那条；triage 转发来的用户消息就是那条用户消息。 */
-  private triggerOf(db: TimelineDb, session: string): number | undefined {
-    const seq = db.triggerOf(session, this.at())
-    const e = seq === undefined ? undefined : db.brief(seq)
-    const forwarded = e?.kind === 'agent_message' ? FORWARDED.exec(e.body)?.[1] : undefined
-    return forwarded !== undefined && db.hasEntry(Number(forwarded)) ? Number(forwarded) : seq
+  /** 会话做完一轮、闲下来时调用：之后送达的算新的一轮。 */
+  idle(session: string): void {
+    try {
+      this.d.timeline()?.noteIdle(session, this.at())
+    } catch (e) {
+      this.d.log(`[送达记录] ${session} 闲置时间写入失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   /** 提交前调用。失败只记日志，不影响写入。 */
@@ -93,7 +109,7 @@ export class TimelineLinks {
       const db = this.d.timeline()
       if (!db) return items
       return items.map((it) => {
-        const trigger = wanted(it) ? this.triggerOf(db, actorOf(it) as string) : undefined
+        const trigger = wanted(it) ? triggerOf(db, actorOf(it) as string, this.at()) : undefined
         if (trigger === undefined) return it
         const kind = it.event?.kind ?? ''
         const from = db.brief(trigger)

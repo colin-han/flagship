@@ -3,7 +3,7 @@ import { AGENT_NOTIFY_REF_PREFIX } from '@shared/agentControl'
 import { boundDiscussionOf } from '@shared/fileRefs'
 import type { MonitorView } from '@shared/monitor'
 import type { SigningInfo } from '@shared/signing'
-import type { DiscussionReads } from '@flagship/board-core'
+import type { DiscussionReads, FormAnswers } from '@flagship/board-core'
 import type { SleepGuardInfo, AppLocationInfo, Attachment, Discussion, FlagshipEvent, ProjectConfig, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { IDLE_GATE, type GateView } from '@shared/restartGate'
 import type { RestartProgress, RestartScope } from '@shared/restartPlan'
@@ -18,7 +18,9 @@ import { escFocusTarget, reduceIntervention, terminalFocusRef, type Intervention
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
-import { helpRef } from './components/labels'
+import { helpRef, monitorRef, PHASE_REF_RE, ROADMAP_REF } from './components/labels'
+import { feedBoardChanged, feedEvent, resetFeeds } from './timelineFeed'
+import { wantsPanelEvent } from '@shared/timeline'
 import { applyEvents, withDraftBlockers, upsertProject } from './storeLogic'
 import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMainDraftBlockers, type MainDraft } from './mainDraft'
 import { terminalRef, type SearchTab } from '@shared/search'
@@ -46,6 +48,7 @@ interface UiState {
   dispatchWaits: Record<string, Record<string, string>>
   currentSlug: string | null
   sessions: SessionRuntime[]
+  /** 右栏、memory、Roadmap 面板要用的少数事件（@shared/timeline 的 wantsPanelEvent）；时间线的内容见 timelineFeed */
   events: FlagshipEvent[]
   discussions: Discussion[]
   /** 讨论已读状态（TK-306）：讨论 id → 已读到的最新 agent 消息序号 */
@@ -164,6 +167,14 @@ interface UiState {
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
   openDetail(ref: string): void
+  /** 打开某个对象（D-n / TK-n / S-n / M-n / P-n）的详情；给了 seq 则定位到那条消息 */
+  openObject(object: string, seq?: number): void
+  /** 详情要定位到的消息；详情处理后清空 */
+  detailJump: { object: string; seq: number } | null
+  clearDetailJump(): void
+  /** 没提交的选择题答案（键 = 讨论编号:题目位置）：主时间线和讨论详情共用 */
+  formDrafts: Record<string, FormDraft>
+  setFormDraft(key: string, draft: FormDraft | undefined): void
   /** 要滚动到的主入口消息 seq（状态窗口点开某条消息，TK-558）；主入口处理后清空 */
   mainJump: number | null
   clearMainJump(): void
@@ -242,6 +253,12 @@ interface UiState {
   refreshProjects(): Promise<void>
 }
 
+/** 没提交的选择题答案 */
+export interface FormDraft {
+  answers: FormAnswers
+  note: string
+}
+
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** 主入口草稿的防抖写入（每个项目一个定时器）。 */
@@ -283,7 +300,7 @@ export const useStore = create<UiState>((set, get) => {
   async function loadProjectData(): Promise<void> {
     try {
       const api = window.flagship
-      const [events, discussions, discussionReads, tasks, schedulers, monitors, phases] = await Promise.all([api.listEvents(), api.listDiscussions(), api.discussionReads(), api.listTasks(), api.listSchedulers(), api.listMonitors(), api.listPhases()])
+      const [events, discussions, discussionReads, tasks, schedulers, monitors, phases] = await Promise.all([api.panelEvents(), api.listDiscussions(), api.discussionReads(), api.listTasks(), api.listSchedulers(), api.listMonitors(), api.listPhases()])
       set((s) => applyEvents(s, events))
       set((s) => ({ discussions, discussionReads, tasks, schedulers, monitors, phases, boardRev: s.boardRev + 1 }))
     } catch (e) {
@@ -348,6 +365,8 @@ export const useStore = create<UiState>((set, get) => {
     heldMods: null,
     drafts: {},
     detailImages: {},
+    formDrafts: {},
+    detailJump: null,
     commentSeen: loadSeen(),
     mainDrafts: {},
     newProjectOpen: false,
@@ -476,11 +495,14 @@ export const useStore = create<UiState>((set, get) => {
       const applyProject = (project: ProjectConfig): void => {
         const changed = get().currentSlug !== project.slug
         // 换项目会收起详情面板：同时取消钉住（TK-363）
-        if (changed) persistDrawerPinned(false)
+        if (changed) {
+          persistDrawerPinned(false)
+          resetFeeds()
+        }
         set((s) => ({
           projects: upsertProject(s.projects, project),
           currentSlug: project.slug,
-          ...(changed ? { selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
+          ...(changed ? { selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, formDrafts: {}, detailJump: null, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], newProjectOpen: false, projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } } : {})
         }))
         if (changed) {
           get().loadMainDraft(project.slug) // 恢复该项目上次没发出的主入口草稿（切换项目 / 重启后）
@@ -495,8 +517,9 @@ export const useStore = create<UiState>((set, get) => {
       /** 本窗口的项目被关闭 / 归档 / 删除（TK-209）：回到"未打开项目"并清空该项目的视图数据。 */
       const applyClosed = (slug: string): void => {
         if (get().currentSlug !== slug) return
+        resetFeeds()
         persistDrawerPinned(false)
-        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
+        set((s) => ({ currentSlug: null, selected: 'main', detailRef: null, detailNav: EMPTY_DETAIL_NAV, detailPinned: false, focusRequest: null, drafts: {}, detailImages: {}, formDrafts: {}, detailJump: null, restartBlockers: withMainDraftBlockers(withDraftBlockers(s.restartBlockers, {}), s.mainDrafts), events: [], discussions: [], discussionReads: {}, tasks: [], schedulers: [], monitors: [], phases: [], sessions: [], projectSettingsOpen: false, boardLoaded: false, login: EMPTY_LOGIN_VIEW, git: { snapshot: null, error: null, refreshing: false, fetching: false } }))
       }
       // 窗口（重新）加载：主进程按窗口记录的干预状态不持久化，这里先复位。
       api.setIntervention(null).catch(() => undefined)
@@ -555,8 +578,14 @@ export const useStore = create<UiState>((set, get) => {
         }),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
         api.onSessions((sessions) => set({ sessions })),
-        api.onEvent((event) => set((s) => applyEvents(s, [event]))),
-        api.onBoardChanged(() => void get().refreshBoard()),
+        api.onEvent((event) => {
+          feedEvent(event)
+          set((s) => (wantsPanelEvent(s.events, event) ? applyEvents(s, [event]) : s))
+        }),
+        api.onBoardChanged(() => {
+          feedBoardChanged()
+          void get().refreshBoard()
+        }),
         api.onAppError((message) => get().reportError(message))
       ]
       void (async () => {
@@ -677,6 +706,24 @@ export const useStore = create<UiState>((set, get) => {
     mainJump: null,
     clearMainJump() {
       set({ mainJump: null })
+    },
+    openObject(object, seq) {
+      const m = /^M-(\d+)$/.exec(object)
+      const monitor = m ? get().monitors.find((x) => x.config.monitorId === Number(m[1])) : undefined
+      if (m && !monitor) return get().reportError(`${object} 不存在或已归档`)
+      get().openDetail(monitor ? monitorRef(monitor.name) : PHASE_REF_RE.test(object) ? ROADMAP_REF : object)
+      if (seq !== undefined) set({ detailJump: { object, seq } })
+    },
+    clearDetailJump() {
+      set({ detailJump: null })
+    },
+    setFormDraft(key, draft) {
+      set((s) => {
+        const formDrafts = { ...s.formDrafts }
+        if (draft === undefined) delete formDrafts[key]
+        else formDrafts[key] = draft
+        return { formDrafts }
+      })
     },
     openDetail(ref) {
       // `#seq`：主入口里的某条消息，不开详情面板

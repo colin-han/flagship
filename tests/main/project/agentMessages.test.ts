@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentMessageCollector, type TranscriptRef } from '../../../src/main/project/agentMessages'
+import { triggerOf } from '../../../src/main/project/timelineLinks'
 import { TimelineDb } from '../../../src/main/store/timeline/timelineDb'
 
 let dir: string
 let db: TimelineDb
 let refs: TranscriptRef[]
+let sessions: string[]
 const START = Date.parse('2026-01-01T00:00:00.000Z')
 const at = (min: number): string => new Date(START + min * 60_000).toISOString()
 const file = (id: string): string => join(dir, `${id}.jsonl`)
@@ -25,7 +27,8 @@ const collector = (): AgentMessageCollector =>
     commit: async (items) => db.commit(items),
     transcripts: async () => refs,
     locate: async (_cwd, id) => file(id),
-    sessions: () => new Set(['demo-architect', 'demo-worker-1']),
+    sessions: () => new Set(sessions),
+    resolve: (to) => (to === 'W-1' || to === '小王' ? 'demo-worker-1' : undefined),
     now: () => START,
     log: (m) => {
       throw new Error(m)
@@ -37,6 +40,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'agent-messages-'))
   db = TimelineDb.create(join(dir, 'timeline.db'))
   refs = [{ session: 'demo-architect', sessionId: 'a1', cwd: '/repo' }]
+  sessions = ['demo-architect', 'demo-worker-1']
 })
 afterEach(async () => {
   db.close()
@@ -48,6 +52,21 @@ describe('agent 之间的消息', () => {
     await writeFile(file('a1'), sent('t0', 'demo-worker-1', '升级前的', -5) + sent('t1', 'demo-worker-1', '请看任务', 1) + sent('t2', 'other-architect', '别的项目', 2) + use('t3', 'demo-worker-1', '没送到', 3) + result('t3', false))
     await collector().collect()
     expect(messages()).toEqual(['demo-architect→demo-worker-1: 请看任务'])
+  })
+
+  it('收件人写成编号、显示名或带后缀：都认得，记成会话名', async () => {
+    await writeFile(file('a1'), sent('t1', 'W-1', '一', 1) + sent('t2', '小王', '二', 2) + sent('t3', 'demo-worker-1 [ab12]', '三', 3) + sent('t4', 'other-worker-1 [cd34]', '别的项目', 4))
+    await collector().collect()
+    expect(messages()).toEqual(['一', '二', '三'].map((x) => `demo-architect→demo-worker-1: ${x}`))
+  })
+
+  it('读到时收件人已经移除：照样记下', async () => {
+    await writeFile(file('a1'), '')
+    await collector().collect()
+    sessions = ['demo-architect']
+    await appendFile(file('a1'), sent('t1', 'demo-worker-1', '一', 1))
+    await collector().collect()
+    expect(messages()).toHaveLength(1)
   })
 
   it('重启后接着读：不重复、不遗漏；停在发送与结果之间也不丢', async () => {
@@ -97,19 +116,22 @@ describe('agent 之间的消息', () => {
     db.recordDelivery({ seq: request, session: 'demo-architect', state: 'delivered', at: at(1) })
     await writeFile(file('a1'), sent('t1', 'demo-worker-1', '请查', 2))
     await collector().collect()
-    const trigger = db.triggerOf('demo-worker-1', at(3)) as number
+    const trigger = triggerOf(db, 'demo-worker-1', at(3)) as number
     expect(db.events().find((e) => e.seq === trigger)?.kind).toBe('agent_message')
     expect(db.originOf(trigger)).toBe(request)
   })
 })
 
 describe('这一轮由哪条触发', () => {
-  it('先后收到两条用户消息时取后一条；之后来了对不上的通知就不再算到用户消息上', () => {
+  it('同一轮收到两条就留空；闲下来之后收到的重新算；来了对不上的通知也留空', () => {
     const [a, b] = ['一', '二'].map((text) => db.commit([{ event: { actor: 'user', kind: 'user_input', text } }]).seqs[0] as number)
     db.recordDelivery({ seq: a as number, session: 's', state: 'delivered', at: at(1) })
     db.recordDelivery({ seq: b as number, session: 's', state: 'delivered', at: at(2) })
-    expect([db.triggerOf('s', at(0)), db.triggerOf('s', at(1)), db.triggerOf('s', at(3))]).toEqual([undefined, a, b])
+    const now = (min: number): number | undefined => triggerOf(db, 's', at(min))
+    expect([now(0), now(1), now(3)]).toEqual([undefined, a, undefined])
+    db.noteIdle('s', at(1.5))
+    expect([now(1), now(3)]).toEqual([a, b])
     db.noteOtherTurn('s', at(4))
-    expect([db.triggerOf('s', at(3)), db.triggerOf('s', at(5))]).toEqual([b, undefined])
+    expect([now(3), now(5)]).toEqual([b, undefined])
   })
 })

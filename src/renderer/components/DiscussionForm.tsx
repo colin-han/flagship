@@ -64,8 +64,11 @@ export function FormFields({ questions, answers, readOnly, onChange }: { questio
  */
 export function DiscussionForm({ discussionId, formKey, questions, answered }: { discussionId: string; formKey: string; questions: readonly FormQuestion[]; answered?: FormAnswers }): React.JSX.Element {
   const reportError = useStore((s) => s.reportError)
-  const [answers, setAnswers] = useState<FormAnswers>(() => initialAnswers(questions))
-  const [note, setNote] = useState('')
+  // 主时间线和讨论详情里是同一张表单：没提交的答案放在 store 里，两边一致，重新排版也不会丢
+  const key = `${discussionId}:${formKey}`
+  const draft = useStore((s) => s.formDrafts[key])
+  const setDraft = useStore((s) => s.setFormDraft)
+  const { answers, note } = draft ?? { answers: initialAnswers(questions), note: '' }
   const hint = useMultilineHint()
   const [busy, setBusy] = useState(false)
   const readOnly = answered !== undefined
@@ -74,12 +77,13 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
     setBusy(true)
     window.flagship
       .replyDiscussion(discussionId, assembleAnswer(formKey, questions, answers, note))
+      .then(() => setDraft(key, undefined))
       .catch((e: unknown) => reportError(`提交答复失败：${errMsg(e)}`))
       .finally(() => setBusy(false))
   }
   return (
     <div className={`dform${readOnly ? ' dform-done' : ''}`} data-testid="discussion-form" data-answered={readOnly}>
-      <FormFields questions={questions} answers={readOnly ? answered : answers} readOnly={readOnly} onChange={(id, next) => setAnswers((cur) => ({ ...cur, [id]: next }))} />
+      <FormFields questions={questions} answers={readOnly ? answered : answers} readOnly={readOnly} onChange={(id, next) => setDraft(key, { answers: { ...answers, [id]: next }, note })} />
       {readOnly ? (
         <div className="hint">已作答</div>
       ) : (
@@ -91,7 +95,7 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
               rows={2}
               value={note}
               placeholder="补充说明（可选，Enter 提交答复，Shift+Enter 换行）"
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => setDraft(key, { answers, note: e.target.value })}
               onKeyDown={(e) => {
                 hint.noteKey(composerKeyOf(e), note)
                 // 单行 Enter 提交（题目没答完 / 提交中时只吞掉回车；补充说明为空时 Enter 不提交）；多行 ⌘/Ctrl+Enter 提交（TK-255）

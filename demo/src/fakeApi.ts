@@ -8,10 +8,12 @@ import { phaseSummaryStats, type DiscussionReads, type Phase } from '@flagship/b
 import { EMPTY_LOGIN_VIEW } from '@shared/login'
 import type { CliInstallState } from '@shared/externalMessages'
 import type { FlagshipApi } from '@shared/ipc'
+import { entryBody, panelEvents } from '@shared/timeline'
 import type { Scheduler } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
 import { EMPTY_SETTINGS } from './emptySettings'
 import type { DemoFrame, DemoWorld } from './state'
+import { demoEntries, demoPage } from './timeline'
 
 type Returned<K extends keyof FlagshipApi> = FlagshipApi[K] extends (...args: never[]) => infer R ? R : never
 /** 没有返回值的写操作与 on* 订阅。 */
@@ -20,7 +22,7 @@ type Answered = Omit<FlagshipApi, Silent>
 
 /** 演示会用到的方法：调用时不记日志。 */
 const EXPECTED = new Set<string>([
-  'listProjects', 'getCurrentProject', 'getSessions', 'listEvents', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
+  'listProjects', 'getCurrentProject', 'getSessions', 'panelEvents', 'timelinePage', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
   'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'appMergeLog', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
@@ -72,7 +74,13 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     listProjects: async () => (world().project ? [project()] : []),
     getCurrentProject: async () => world().project,
     getSessions: async () => world().sessions,
-    listEvents: async (after = 0) => world().events.filter((e) => e.seq > after),
+    panelEvents: async () => panelEvents(world().events),
+    timelinePage: async (req) => demoPage(world(), req),
+    timelineGroup: async () => demoPage(world(), {}),
+    timelineUpdate: async () => ({ entries: [], counts: {}, upTo: 0 }),
+    timelineSearch: async (_where, query) => demoEntries(world()).filter((e) => entryBody(e).toLowerCase().includes(query.trim().toLowerCase())).map((e) => e.seq),
+    timelineUnread: async () => ({ count: 0 }),
+    timelineActors: async () => [...new Set(world().events.map((e) => e.actor))],
     listDiscussions: async () => world().discussions,
     discussionReads: async () => (frame ? readsOf(frame) : {}),
     listTasks: async () => world().tasks,

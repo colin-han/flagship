@@ -72,7 +72,8 @@ export function encodeEvent(e: FlagshipEvent): Entry {
   const message = MESSAGE_KINDS.has(kind)
   const plain = isPlainAttachments(attachments)
   const objects: Entry['objects'] = []
-  if (typeof e.targetRef === 'string' && OBJECT_REF.test(e.targetRef)) objects.push({ object: e.targetRef, role: text.includes(`@${e.targetRef}`) ? 'mention' : 'posted' })
+  // 用户用 @ 选中的算 mention；点「回复」、在详情里发的，以及没记下来源的旧消息算 posted
+  if (typeof e.targetRef === 'string' && OBJECT_REF.test(e.targetRef)) objects.push({ object: e.targetRef, role: e.viaMention === true ? 'mention' : 'posted' })
   if (typeof e.ref === 'string' && OBJECT_REF.test(e.ref) && !objects.some((o) => o.object === e.ref)) objects.push({ object: e.ref, role: 'about' })
   const replyTo = kind === 'user_input' ? e.replyTo?.seq : message ? e.inputSeq : undefined
   const event: Record<string, unknown> = message ? { kind } : {}

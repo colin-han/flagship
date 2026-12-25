@@ -104,6 +104,10 @@ export function describeBlocker(key: string, ctx?: BlockerContext): BlockerDescr
     const closed = task !== undefined && !canComment(task.status)
     return { label: closed ? `任务 ${taskId} 的留言草稿（留言已关闭）` : `任务 ${taskId} 的留言输入框`, target: { kind: 'detail', ref: taskId }, focusKey: key }
   }
+  if (key.startsWith('object-message:')) {
+    const ref = key.slice('object-message:'.length)
+    return { label: `${ref.startsWith('S-') ? `计划任务 ${ref}` : `Monitor ${ref.slice('monitor:'.length)}`} 里未发送的消息`, target: { kind: 'detail', ref }, focusKey: key }
+  }
   if (key.startsWith('main-draft:')) return { label: '主入口里未发送的草稿', target: { kind: 'main', slug: key.slice('main-draft:'.length) }, focusKey: 'main-entry' }
   if (key.startsWith('discussion-draft:')) {
     const id = key.slice('discussion-draft:'.length)
@@ -114,6 +118,7 @@ export function describeBlocker(key: string, ctx?: BlockerContext): BlockerDescr
       const closed = task !== undefined && !canComment(task.status)
       return { label: closed ? `任务 ${taskId} 有未发送的留言草稿（留言已关闭）` : `任务 ${taskId} 里未发送的留言`, target: { kind: 'detail', ref: taskId }, focusKey: `task-comment:${taskId}` }
     }
+    if (id.startsWith('S-') || id.startsWith('monitor:')) return describeBlocker(`object-message:${id}`)
     if (ctx?.loaded && !ctx.discussions.some((d) => d.id === id)) return { label: `讨论 ${id}（已不存在）里未发送的草稿`, orphanDraftId: id }
     return { label: `讨论 ${id} 里未发送的草稿`, target: { kind: 'detail', ref: id }, focusKey: `discussion-reply:${id}` }
   }

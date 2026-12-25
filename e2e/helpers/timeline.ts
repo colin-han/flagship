@@ -20,14 +20,17 @@ interface SeedEvent {
   text: string
 }
 
+/** 与 app 的写入一致：这几类是沟通消息，其余是进展 */
+const MESSAGE_KINDS = new Set(['user_input', 'message_to_user', 'post_to_user'])
+
 /** 追加事件；replace = 先清空已有内容。 */
 export function seedEvents(projectDir: string, events: readonly SeedEvent[], opts: { replace?: boolean } = {}): void {
   const db = open(projectDir)
   try {
     db.exec('BEGIN IMMEDIATE')
     if (opts.replace) db.exec('DELETE FROM entry_objects; DELETE FROM attachments; DELETE FROM entries')
-    const insert = db.prepare("INSERT INTO entries (seq, ts, type, kind, author, body, data) VALUES (?, ?, 'event', ?, ?, ?, ?)")
-    for (const { seq, ts, actor, kind, text, ...rest } of events) insert.run(seq, ts, kind, actor, text, JSON.stringify({ event: rest }))
+    const insert = db.prepare("INSERT INTO entries (seq, ts, type, kind, author, body, data) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    for (const { seq, ts, actor, kind, text, ...rest } of events) insert.run(seq, ts, MESSAGE_KINDS.has(kind) ? 'message' : 'event', kind, actor, text, JSON.stringify({ event: rest }))
     db.exec('COMMIT')
   } finally {
     db.close()

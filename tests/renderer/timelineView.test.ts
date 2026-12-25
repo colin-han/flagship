@@ -4,24 +4,8 @@ import { join } from 'node:path'
 import { EventLog } from '../../src/main/store/eventLog'
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
-import { groupTimeline } from '../../src/renderer/timelineGroups'
-import {
-  actorsOf,
-  categoryOf,
-  EMPTY_FILTER,
-  filterEvents,
-  highlightParts,
-  isFilterActive,
-  itemIndexOfSeq,
-  limitToInclude,
-  loadLastSeen,
-  PAGE_SIZE,
-  saveLastSeen,
-  searchEvents,
-  stepHit,
-  unreadSince,
-  windowItems
-} from '../../src/renderer/timelineView'
+import { groupTimeline } from '../helpers/groupTimeline'
+import { categoryOf, criteriaOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, loadLastSeen, saveLastSeen, searchCriteria, stepHit } from '../../src/renderer/timelineView'
 
 let seq = 0
 function ev(kind: EventKind, text: string, actor = 'flagship-triage', extra: Partial<FlagshipEvent> = {}): FlagshipEvent {
@@ -90,28 +74,32 @@ describe('timelineView 过滤（TK-212）', () => {
     expect(filterEvents(es, { actors: new Set(['flagship-worker-1']), categories: new Set(['task']) }).map((e) => e.text)).toEqual(['c'])
   })
 
-  it('会话列表按出现次数降序', () => {
+  it('只看某个对象：属于它的才留下', () => {
     seq = 0
-    const es = [ev('task_created', '', 'b'), ev('task_created', '', 'a'), ev('task_created', '', 'a'), ev('task_created', '', 'c')]
-    expect(actorsOf(es)).toEqual(['a', 'b', 'c'])
+    const es = [{ ...ev('user_input', 'a', 'user'), objects: [{ object: 'D-1', role: 'mention' }] }, ev('user_input', 'b', 'user')]
+    const f = { ...EMPTY_FILTER, object: 'D-1' }
+    expect(isFilterActive(f)).toBe(true)
+    expect(filterEvents(es, f).map((e) => e.text)).toEqual(['a'])
   })
+
+  it('读取条件：没归类的类型都算「其他」，要用排除法', () => {
+    expect(criteriaOf(EMPTY_FILTER)).toEqual({})
+    expect(criteriaOf({ actors: new Set(['b', 'a']), categories: new Set(['merge']), object: 'TK-1' })).toEqual({ actors: ['a', 'b'], kinds: ['merge_requested', 'merge_result', 'stress_check'], object: 'TK-1' })
+    const other = criteriaOf({ actors: new Set(), categories: new Set(['other']) })
+    expect(other.kinds).toEqual([])
+    expect(other.exceptKinds).toContain('user_input')
+    expect(other.exceptKinds).not.toContain('release')
+  })
+
 })
 
 describe('timelineView 搜索（TK-212）', () => {
-  it('不区分大小写、多词全部命中；只搜用户消息 / 汇报 / 任务 / 讨论 / 合并', () => {
-    seq = 0
-    const es = [
-      ev('user_input', '请修复 Login 页面', 'user'),
-      ev('message_to_user', '登录页面已修复，见 TK-12', 'flagship-worker-1'),
-      ev('session_status', 'login 会话状态 busy', 'flagship'),
-      ev('task_updated', '状态 todo → in_progress', 'flagship-worker-1', { ref: 'TK-12' }),
-      ev('discussion_replied', '关于 login 的讨论', 'flagship-architect', { ref: 'D-3' })
-    ]
-    expect(searchEvents(es, 'login')).toEqual([1, 5])
-    expect(searchEvents(es, '  LOGIN  页面 ')).toEqual([1])
-    expect(searchEvents(es, 'tk-12')).toEqual([2, 4])
-    expect(searchEvents(es, '')).toEqual([])
-    expect(searchEvents(es, '不存在')).toEqual([])
+  it('只搜用户消息 / 汇报 / 任务 / 讨论 / 合并，并沿用当前的过滤', () => {
+    const all = searchCriteria(EMPTY_FILTER)
+    expect(all?.kinds).toEqual(expect.arrayContaining(['user_input', 'message_to_user', 'task_updated', 'discussion_replied', 'merge_result']))
+    expect(all?.kinds).not.toContain('session_status')
+    expect(searchCriteria({ actors: new Set(['a']), categories: new Set(['task', 'session']), object: 'D-1' })).toMatchObject({ actors: ['a'], object: 'D-1', kinds: expect.not.arrayContaining(['user_input', 'agent_message']) as string[] })
+    expect(searchCriteria({ actors: new Set(), categories: new Set(['session']) })).toBeUndefined()
   })
 
   it('命中跳转循环前进 / 后退', () => {
@@ -136,40 +124,7 @@ describe('timelineView 搜索（TK-212）', () => {
   })
 })
 
-describe('timelineView 分页窗口（TK-212）', () => {
-  it('只渲染最后 limit 个条目', () => {
-    seq = 0
-    const items = groupTimeline(Array.from({ length: 10 }, (_, i) => ev('user_input', `m${i}`, 'user')))
-    const w = windowItems(items, 4)
-    expect(w.hiddenBefore).toBe(6)
-    expect(w.visible.map((it) => (it.type === 'event' ? it.event.text : ''))).toEqual(['m6', 'm7', 'm8', 'm9'])
-    expect(windowItems(items, 100).hiddenBefore).toBe(0)
-  })
-
-  it('定位事件所在条目（含折叠组）并算出需要的 limit', () => {
-    seq = 0
-    const es = [ev('user_input', 'u1', 'user'), ev('task_created', 't1'), ev('task_updated', 't2'), ev('user_input', 'u2', 'user')]
-    const items = groupTimeline(es)
-    expect(items.map((i) => i.type)).toEqual(['event', 'group', 'event'])
-    expect(itemIndexOfSeq(items, 3)).toBe(1)
-    expect(itemIndexOfSeq(items, 99)).toBe(-1)
-    expect(limitToInclude(1000, 999, 200)).toBe(200)
-    expect(limitToInclude(1000, 700, 200)).toBe(400)
-    expect(limitToInclude(1000, 0, 200)).toBe(1000)
-    expect(limitToInclude(1000, -1, 200)).toBe(200)
-  })
-})
-
 describe('timelineView 未读（TK-212）', () => {
-  it('上次看到之后别人发来的消息才算未读；首次打开不算', () => {
-    seq = 0
-    const es = [ev('user_input', 'a', 'user'), ev('message_to_user', 'b', 'w'), ev('user_input', 'c', 'user'), ev('task_updated', 'd', 'w')]
-    expect(unreadSince(es, undefined)).toEqual({ count: 0 })
-    expect(unreadSince(es, 1)).toEqual({ count: 2, firstSeq: 2 })
-    expect(unreadSince(es, 2)).toEqual({ count: 1, firstSeq: 4 })
-    expect(unreadSince(es, 4)).toEqual({ count: 0 })
-  })
-
   it('按项目记住位置，只前进不后退；存储不可用时不报错', () => {
     const st = memStorage()
     expect(loadLastSeen(st, 'p')).toBeUndefined()
@@ -191,27 +146,15 @@ describe('timelineView 未读（TK-212）', () => {
 })
 
 describe('timelineView 5000 条事件的性能（TK-212 验收）', () => {
-  it('搜索、过滤、分组与分页窗口都在 1 秒内完成，首屏条目数与总数无关', () => {
+  it('过滤与分组都在 1 秒内完成', () => {
     const es = bigDataset(5000)
     const t0 = performance.now()
-    const hits = searchEvents(es, '独一无二')
-    const t1 = performance.now()
     const filtered = filterEvents(es, { actors: new Set(['flagship-worker-1']), categories: new Set(['task', 'merge']) })
-    const items = groupTimeline([...es])
-    const { visible } = windowItems(items, PAGE_SIZE)
-    const idx = itemIndexOfSeq(items, hits[0])
-    const limit = limitToInclude(items.length, idx, PAGE_SIZE)
-    const t2 = performance.now()
-    expect(hits).toEqual([4323])
+    const items = groupTimeline(es)
     expect(filtered.length).toBe(1000)
-    expect(visible.length).toBeLessThanOrEqual(PAGE_SIZE)
-    expect(windowItems(items, limit).visible.some((it) => it.type === 'group' && it.events.some((e) => e.seq === 4323))).toBe(true)
+    expect(items.length).toBeGreaterThan(1000)
     // 真实耗时约几毫秒到几十毫秒；上限给足余量，只防止退化成数量级更慢的实现
-    expect(t1 - t0).toBeLessThan(1000)
-    expect(t2 - t0).toBeLessThan(1000)
-    // 首屏渲染量与事件总数无关：10000 条时可见条目同样不超过 PAGE_SIZE
-    const big = groupTimeline(bigDataset(10000))
-    expect(windowItems(big, PAGE_SIZE).visible.length).toBe(PAGE_SIZE)
+    expect(performance.now() - t0).toBeLessThan(1000)
   })
 })
 

@@ -44,6 +44,18 @@ describe('类别派生（D-98）', () => {
   })
 })
 
+describe('同一组题目两边都能作答（TK-561）', () => {
+  it('先到的算数：第二次提交被拒绝，讨论不变；文字回复照常', async () => {
+    const a = await quickAsk()
+    await board.replyDiscussion(a.id, 'user', formAnswer())
+    const { body } = await board.getDiscussion(a.id)
+    await expect(board.replyDiscussion(a.id, 'user', formAnswer())).rejects.toThrow('已经回答过了')
+    expect((await board.getDiscussion(a.id)).body).toBe(body)
+    await board.replyDiscussion(a.id, 'user', '补充一句')
+    expect((await board.getDiscussion(a.id)).body).toContain('补充一句')
+  })
+})
+
 describe('自动升级（D-98）', () => {
   it('hasExtraText：纯文字 / 带补充算额外文字，纯表单答复不算', () => {
     expect(hasExtraText('好的')).toBe(true)
@@ -62,8 +74,9 @@ describe('自动升级（D-98）', () => {
     const a = await quickAsk()
     await board.replyDiscussion(a.id, 'user', formAnswer())
     expect((await board.getDiscussion(a.id)).quick).toBe(true)
-    await board.replyDiscussion(a.id, 'user', formAnswer('顺便说一下'))
-    expect((await board.getDiscussion(a.id)).quick).toBeUndefined()
+    const more = await quickAsk()
+    await board.replyDiscussion(more.id, 'user', formAnswer('顺便说一下'))
+    expect((await board.getDiscussion(more.id)).quick).toBeUndefined()
     const b = await quickAsk()
     await board.replyDiscussion(b.id, 'user', '我有别的想法')
     expect((await board.getDiscussion(b.id)).quick).toBeUndefined()

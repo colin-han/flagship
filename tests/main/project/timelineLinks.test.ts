@@ -70,12 +70,24 @@ describe('没有传 inputSeq', () => {
     expect(reply.inputSeq).toBeUndefined()
   })
 
-  it('一轮里先后收到两条：按收到的先后各算各的', async () => {
+  it('一轮里又收到一条：分不清是哪条，留空；做完一轮之后收到的重新算', async () => {
     const a = await input('第一件')
     const t1 = await task(ARCH)
     const b = await input('第二件')
-    const t2 = await task(ARCH)
-    expect([roles(a), roles(b)]).toEqual([{ [t1.id]: 'origin' }, { [t2.id]: 'origin' }])
+    await task(ARCH)
+    const reply = await events.append({ actor: ARCH, kind: 'message_to_user', text: '好了' })
+    expect([roles(a), roles(b), roles(reply.seq)]).toEqual([{ [t1.id]: 'origin' }, {}, {}])
+    links.idle(ARCH)
+    const c = await input('第三件')
+    const t3 = await task(ARCH)
+    expect([roles(b), roles(c)]).toEqual([{}, { [t3.id]: 'origin' }])
+  })
+
+  it('闲下来之后没有收到新的：接着算上一轮的', async () => {
+    const a = await input('做一下')
+    links.idle(ARCH)
+    const t = await task(ARCH)
+    expect(roles(a)).toEqual({ [t.id]: 'origin' })
   })
 
   it('讨论里的请求：在讨论里回复算答复；在别的讨论里说话不算', async () => {
@@ -191,9 +203,9 @@ it('主入口发到讨论、任务里的话只存一条，两边都能读到', a
   await board.replyDiscussion(d.id, ARCH, '第一条')
   const image = { n: 1, path: '/repo/a.png', mime: 'image/png' }
   let seq = 0
-  await board.replyDiscussion(d.id, 'user', `@${d.id} 看这里\n\n![图](a.png)`, undefined, { answerIfNeedsUser: true, input: { text: `@${d.id} 看这里`, attachments: [image] }, onSaved: (n) => (seq = n) })
+  await board.replyDiscussion(d.id, 'user', `@${d.id} 看这里\n\n![图](a.png)`, undefined, { answerIfNeedsUser: true, input: { text: `@${d.id} 看这里`, attachments: [image], viaMention: true }, onSaved: (n) => (seq = n) })
   const mine = (await events.list()).filter((e) => e.actor === 'user')
-  expect(mine).toEqual([expect.objectContaining({ seq, kind: 'user_input', text: `@${d.id} 看这里`, targetRef: d.id, entryNo: 2, attachments: [image] })])
+  expect(mine).toEqual([expect.objectContaining({ seq, kind: 'user_input', text: `@${d.id} 看这里`, targetRef: d.id, viaMention: true, entryNo: 2, attachments: [image] })])
   expect(db().objectsOf(seq)).toEqual([{ object: d.id, role: 'mention', no: 2 }])
   expect((await board.getDiscussion(d.id)).body).toContain('看这里\n\n![图](a.png)')
   const t = await task(ARCH)

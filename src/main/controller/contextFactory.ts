@@ -70,7 +70,7 @@ import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
 import type { AppController } from '../appController'
 import { humanizeNames } from '../../shared/humanizeNames'
-import { workerRef } from '../../shared/workerIdentity'
+import { resolveSession, workerRef } from '../../shared/workerIdentity'
 
 /** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
@@ -126,6 +126,14 @@ export class ContextFactory {
       transcripts: (since) => ctx.sessions.transcriptsSince(since),
       locate: this.h.deps.locateTranscript ?? createTranscriptLocator({}),
       sessions: sessionSet,
+      resolve: (to) => {
+        try {
+          const role = resolveSession(to, ctx.cfg.sessions, ctx.sessionNames)?.role
+          return role === undefined ? undefined : ctx.sessionNames[role]
+        } catch {
+          return undefined // 显示名重复，分不清是谁
+        }
+      },
       now: Date.now,
       log: (m) => console.error(m)
     })

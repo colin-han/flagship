@@ -81,7 +81,8 @@ test('先回一句显示「处理中」，给出结果后状态改变，两项�
   await expect(status).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: screenshotPath('98-ack-processing') })
 
-  seedEvents(project, [line(9104, 60, 'mu-architect', 'message_to_user', '查到了', { inputSeq: 9101 })])
+  // 9103 之后的编号 app 随时可能用掉，隔开一段
+  seedEvents(project, [line(9900, 60, 'mu-architect', 'message_to_user', '查到了', { inputSeq: 9101 })])
   await page.reload()
   await expect(page.getByTestId('input-status').filter({ hasText: '已回复' }).last()).toBeVisible({ timeout: 30_000 })
   await expect(status).toHaveCount(0)

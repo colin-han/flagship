@@ -18,14 +18,10 @@
 .scheduler-off { color: var(--text-dim); }
 .dlog { display: flex; flex-direction: column; gap: 10px; }
 .dcard { border: 1px solid var(--border); border-left: 3px solid var(--gray); border-radius: 6px; padding: 6px 10px; background: var(--bg-panel); }
-.dcard-user { border-left-color: var(--accent); background: var(--bg-active); }
 .dcard-question { border-left-color: var(--yellow); }
 .dcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-size: 12px; }
 .dcard-author { font-weight: 700; }
-.dcard-user .dcard-author { color: var(--accent); }
 .dcard-time { color: var(--text-dim); }
-.dcard-body.clamped { max-height: 11em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
-.entry-body .markdown h1, .entry-body .markdown h2, .entry-body .markdown h3, .entry-body .markdown h4, .entry-body .markdown h5, .entry-body .markdown h6,
 .dcard-question .markdown h1, .dcard-question .markdown h2, .dcard-question .markdown h3, .dcard-question .markdown h4 { font-size: 13px; font-weight: 700; margin: 8px 0 4px; }
 .restart-notice.clickable { cursor: pointer; }
 .restart-notice.clickable:hover { background: var(--bg-hover); }
@@ -61,10 +57,6 @@
 .sch-task-title { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sch-task-link .sch-task-status, .sch-task-link .sch-dim { flex: none; margin-left: 0; white-space: nowrap; }
 .scheduler-row .row-title, .scheduler-row .row-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dlog-tools { display: flex; justify-content: flex-end; margin-bottom: -4px; font-size: 12px; }
-.dcard-head-toggle { cursor: pointer; user-select: none; }
-.dcard-folded { padding-bottom: 4px; }
-.dcard-preview { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .monitor-state { font-size: 11px; border-radius: 9px; padding: 0 7px; border: 1px solid var(--border); color: var(--text-dim); }
 .monitor-state.pending { color: var(--orange); border-color: var(--orange); }
 .monitor-state.listening, .monitor-state.starting { color: var(--green); border-color: var(--green); }
@@ -87,6 +79,7 @@
 .monitor-throttle label { display: flex; flex-direction: column; gap: 2px; }
 .monitor-throttle input { width: 9em; }
 .wf-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 12px; }
+.task-comments > .field-label { width: auto; }
 .task-comments { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 
 /* 讨论问题陈述的修改记录（TK-131 / TK-297）：颜色只用主题变量与半透明叠色，亮暗主题都可读 */

@@ -18,13 +18,17 @@ export const isMainEntryView = (v: unknown): v is MainEntryView => v === 'timeli
  * 被引用消息不属于任何组（agent 主动汇报、app 事件）时以它为组首另起一组；链式回复递归归到根组；
  * 被引用消息不在 events 里（已归档 / 被过滤 / 已移走）时，这条输入照旧自成一组。
  *
- * 返回新数组（不修改入参），并给出被排到组内的消息 seq 集合 grouped（界面据此缩进、不折叠）与其中的追问输入 followUps（界面加连接标记）。入参需按 seq 升序。
+ * 返回新数组（不修改入参），并给出被排到组内的消息 seq 集合 grouped（界面据此缩进、不折叠）、其中的追问输入 followUps（界面加连接标记），
+ * 以及每条所在的位置 at（它或它的组排在入参的第几个）。入参需按时间升序。
+ * settled 给出时，组的位置只看其中满足它的成员：用户正在看旧消息时，新来的回应不会把整组挪走。
  */
 export function arrangeConversations(
   events: readonly FlagshipEvent[],
-  responses: ReadonlyMap<number, readonly FlagshipEvent[]>
-): { ordered: FlagshipEvent[]; grouped: Set<number>; followUps: Set<number> } {
-  const present = new Set(events.map((e) => e.seq))
+  responses: ReadonlyMap<number, readonly FlagshipEvent[]>,
+  settled?: (e: FlagshipEvent) => boolean
+): { ordered: FlagshipEvent[]; grouped: Set<number>; followUps: Set<number>; at: Map<number, number> } {
+  const present = new Map(events.map((e, i) => [e.seq, i]))
+  const index = (seq: number): number => present.get(seq) ?? -1
   const rootOf = new Map<number, number>() // 成员 seq → 组首 seq
   const members = new Map<number, Set<number>>() // 组首 seq → 成员（含组首）
   const ensure = (root: number): Set<number> => {
@@ -51,7 +55,7 @@ export function arrangeConversations(
   const followUps = new Set<number>()
   for (const e of events) {
     const target = e.kind === 'user_input' ? e.replyTo?.seq : undefined
-    if (target === undefined || target >= e.seq || !present.has(target)) continue
+    if (target === undefined || !present.has(target) || index(target) >= index(e.seq)) continue
     const root = rootOf.get(target) ?? target
     ensure(root)
     // 这条输入自己已有的组（它的回应）整体并入
@@ -63,16 +67,19 @@ export function arrangeConversations(
     add(root, e.seq)
     followUps.add(e.seq)
   }
-  const key = new Map<number, number>() // 成员 seq → 组位置（组内最大 seq）
+  const at = new Map(present)
   const grouped = new Set<number>()
   for (const [root, set] of members) {
     if (set.size < 2) continue
-    const last = Math.max(...set)
+    const all = [...set]
+    const old = settled ? all.filter((m) => settled(events[index(m)] as FlagshipEvent)) : all
+    const last = Math.max(...(old.length > 0 ? old : all).map(index))
     for (const m of set) {
-      key.set(m, last)
+      at.set(m, last)
       if (m !== root) grouped.add(m)
     }
   }
-  const ordered = [...events].sort((a, b) => (key.get(a.seq) ?? a.seq) - (key.get(b.seq) ?? b.seq) || a.seq - b.seq)
-  return { ordered, grouped, followUps }
+  const place = (e: FlagshipEvent): number => at.get(e.seq) as number
+  const ordered = [...events].sort((a, b) => place(a) - place(b) || index(a.seq) - index(b.seq))
+  return { ordered, grouped, followUps, at }
 }
