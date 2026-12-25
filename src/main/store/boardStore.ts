@@ -331,7 +331,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     author: string,
     body: string,
     status?: DiscussionStatus,
-    opts: { answerIfNeedsUser?: boolean; /** 审查结束（合入 / 放弃 / 转为任务）时由 app 写入，见 ReviewService.finish */ reviewFinish?: boolean } = {}
+    opts: { answerIfNeedsUser?: boolean; /** 只是先回一句（TK-567） */ ack?: boolean; /** 审查结束（合入 / 放弃 / 转为任务）时由 app 写入，见 ReviewService.finish */ reviewFinish?: boolean } = {}
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
@@ -345,7 +345,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
-      const events: NewEvent[] = [{ actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}` }]
+      const events: NewEvent[] = [{ actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, ...(opts.ack ? { ack: true } : {}) }]
       if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
       if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}` })
       // 第一条事件就是这条回复本身
@@ -844,8 +844,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     for (const c of t.comments ?? []) {
       const old = stored.get(c.n)
       if (!old) {
-        const { n, at, author, body: text, replyTo, delivery } = c
-        records.push({ record: { object: t.id, no: n, author, body: text, log: { at, ...(delivery !== undefined ? { delivery } : {}) }, ...(replyTo !== undefined ? { replyToNo: replyTo } : {}) }, ts: parseEntryTime(at)?.toISOString(), ...(n === commentNo ? { event: events[0] } : {}) })
+        const { n, at, author, body: text, replyTo, delivery, ack } = c
+        records.push({ record: { object: t.id, no: n, author, body: text, log: { at, ...(delivery !== undefined ? { delivery } : {}), ...(ack ? { ack } : {}) }, ...(replyTo !== undefined ? { replyToNo: replyTo } : {}) }, ts: parseEntryTime(at)?.toISOString(), ...(n === commentNo ? { event: events[0] } : {}) })
       } else if (c.delivery !== undefined && c.delivery !== old.delivery) db.setDelivery(t.id, c.n, c.delivery)
     }
     // 留个空的 comments 表示留言在数据库里，也保持字段的先后（导出时与原文件一致）
@@ -1279,7 +1279,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
    * 追加一条留言（TK-130）：提交合并（review）及之后的状态拒绝，被打回（rejected）重新开放。
    * replyTo 必须是已有的用户留言序号（回复即视为该条已处理）。写 task_commented 事件（界面据此刷新）。
    */
-  async addComment(id: string, author: string, body: string, opts: { replyTo?: number; delivery?: string } = {}): Promise<{ task: Task; comment: TaskComment }> {
+  async addComment(id: string, author: string, body: string, opts: { replyTo?: number; delivery?: string; ack?: boolean } = {}): Promise<{ task: Task; comment: TaskComment }> {
     const text = body.trim()
     if (!text) throw new Error('留言不能为空')
     return withLock(this.lockFile, async () => {
@@ -1298,7 +1298,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         author,
         body: text,
         ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
-        ...(opts.delivery ? { delivery: opts.delivery } : {})
+        ...(opts.delivery ? { delivery: opts.delivery } : {}),
+        ...(opts.ack ? { ack: true } : {})
       }
       doc.comments = [...list, comment]
       doc.updatedAt = now.toISOString()
@@ -1306,6 +1307,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor: author,
         kind: 'task_commented',
         ref: id,
+        ...(opts.ack ? { ack: true } : {}),
         text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${opts.replyTo !== undefined ? `（回复 #${opts.replyTo}）` : ''}`
       }], comment.n)
       return { task: doc, comment }

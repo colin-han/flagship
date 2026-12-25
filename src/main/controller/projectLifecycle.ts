@@ -652,7 +652,7 @@ export class ProjectLifecycleService {
       .catch((e: unknown) => console.error(`[派单] 项目 ${slug} 迁移旧任务失败：`, errMsg(e)))
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
-    void ctx.runLog.start()
+    void ctx.runLog.start(APP_VERSION)
     ctx.sessions.on('change', (all: SessionRuntime[]) => {
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)

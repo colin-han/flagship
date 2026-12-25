@@ -5,7 +5,7 @@ import type { EventKind, FlagshipEvent } from '../../../src/shared/types'
 
 const MIN = 60_000
 const local = (d: number, h: number, m = 0): number => new Date(2026, 0, d, h, m).getTime()
-const msg = (sentAt: number, repliedAt?: number, o: Partial<StatMessage> = {}): StatMessage => ({ project: 'demo', source: 'main', sentAt, ref: '#1', preview: 'p', inferred: false, ...(repliedAt !== undefined ? { repliedAt } : {}), ...o })
+const msg = (sentAt: number, repliedAt?: number, o: Partial<StatMessage> = {}): StatMessage => ({ project: 'demo', source: 'main', sentAt, ref: '#1', preview: 'p', inferred: false, resultInferred: false, ...(repliedAt !== undefined ? { repliedAt, resultAt: repliedAt } : {}), ...o })
 let seq = 0
 const ev = (t: number, kind: EventKind, text: string, ref?: string): FlagshipEvent => ({ seq: ++seq, ts: new Date(t).toISOString(), actor: 'flagship', kind, text, ...(ref ? { ref } : {}) })
 const query = { days: 3, granularity: 'day' as const, excludeInferred: false, deductSleep: true }
@@ -54,6 +54,21 @@ describe('分桶与汇总', () => {
     expect(r.deliver).toMatchObject({ count: 1, avgMs: 4 * MIN })
     expect(r.respond).toMatchObject({ count: 1, avgMs: 6 * MIN })
     expect(r.busyAtDelivery).toEqual({ busy: 1, known: 1 })
+  })
+
+  it('给出结果的时间单独统计；只回了一句的单独列出并附已等多久；旧记录两项相同', () => {
+    const messages = [
+      msg(local(5, 1), local(5, 1, 2), { resultAt: local(5, 1, 20) }),
+      msg(local(5, 2), local(5, 2, 4), { resultAt: undefined }),
+      msg(local(5, 3), local(5, 3, 1), { resultAt: undefined, noResult: 'closed' })
+    ]
+    const r = latencyStats({ messages, sleep: [], now: local(5, 4), query })
+    expect(r.total).toMatchObject({ count: 3 })
+    expect(r.result).toMatchObject({ count: 1, avgMs: 20 * MIN })
+    expect(r.pending.map((p) => p.ms)).toEqual([120 * MIN])
+    expect(r.buckets.at(-1)).toMatchObject({ avgMs: (7 / 3) * MIN, resultAvgMs: 20 * MIN })
+    const old = latencyStats({ messages: [msg(local(5, 1), local(5, 1, 2))], sleep: [], now: local(5, 4), query })
+    expect(old.result).toEqual(old.total)
   })
 
   it('分位数', () => {

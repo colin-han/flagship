@@ -35,9 +35,9 @@ export class RunLogWriter {
   }
 
   /** 项目启动时调用：此前没闭合的忙碌区间作废。 */
-  start(): Promise<void> {
+  start(version?: string): Promise<void> {
     this.busy.clear()
-    return this.append({ type: 'busy', at: this.now(), start: true })
+    return this.append({ type: 'busy', at: this.now(), start: true, ...(version ? { version } : {}) })
   }
 
   /** 会话列表变化时调用：只在忙闲切换时写一行。 */

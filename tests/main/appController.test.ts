@@ -3558,6 +3558,47 @@ describe('挂起等 architect：通知与不休眠（TK-563）', () => {
   })
 })
 
+describe('先回一句 ack（TK-567）', () => {
+  it('message_to_user / task_comment 记下 ack；discussion_reply 带 ack 不能改状态；只有 ack 的任务留言仍拦合并', async () => {
+    await controller.openProject(1, 'alpha')
+    const mcp = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const ctx = controller.contexts.get('alpha')
+    if (!mcp || !ctx) throw new Error('项目未加载')
+    const server = new McpServer({ name: 't', version: '0' })
+    registerTools(server, mcp)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'c', version: '0' })
+    await Promise.all([server.connect(a), client.connect(b)])
+    const call = async (name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => {
+      const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+      return { text: r.content[0]!.text, isError: r.isError === true }
+    }
+    const last = async (kind: string): Promise<FlagshipEvent | undefined> => (await ctx.events.list()).findLast((e) => e.kind === kind)
+
+    await call('message_to_user', { markdown: '我先查一下', inputSeq: 1, ack: true })
+    expect(await last('message_to_user')).toMatchObject({ ack: true, inputSeq: 1 })
+    await call('message_to_user', { markdown: '查到了', inputSeq: 1 })
+    expect((await last('message_to_user'))?.ack).toBeUndefined()
+
+    const d = await ctx.board.createDiscussion({ title: '示例', body: '正文', needsUser: false, createdBy: 'alpha-architect' })
+    const rejected = await call('discussion_reply', { id: d.id, body: '先看看', ack: true, status: 'settled' })
+    expect(rejected.isError).toBe(true)
+    expect(rejected.text).toContain('ack=true')
+    await call('discussion_reply', { id: d.id, body: '先看看', ack: true })
+    expect(await last('discussion_replied')).toMatchObject({ ack: true, ref: d.id })
+
+    const t = await ctx.board.createTask({ title: '任务', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await ctx.board.addComment(t.id, 'user', '这里怎么处理？')
+    await call('task_comment', { id: t.id, body: '我看一下', replyTo: 1, ack: true })
+    expect(await last('task_commented')).toMatchObject({ ack: true })
+    const merge = await call('merge_request', { taskId: t.id })
+    expect(merge.isError).toBe(true)
+    expect(merge.text).toContain('留言')
+    await client.close()
+    await server.close()
+  })
+})
+
 describe('项目空闲自动休眠（TK-133）', () => {
   const MIN = 60_000
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status

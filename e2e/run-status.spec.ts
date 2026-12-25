@@ -63,3 +63,36 @@ test('平均响应时间与未答复数；切换小时 / 天与项目', async ()
     await page.screenshot({ path: screenshotPath(`97-run-status-${scheme}`) })
   }
 })
+
+test('先回一句显示「处理中」，给出结果后状态改变，两项时间不同（TK-567）', async () => {
+  const page = app.window
+  const project = join(app.env.dataDir, 'projects', 'mu')
+  await page.goto(page.url().split('#')[0]!)
+  const now = Date.now()
+  const line = (seq: number, secondsAgo: number, actor: string, kind: string, text: string, extra: object = {}): Parameters<typeof seedEvents>[1][number] =>
+    ({ seq, ts: new Date(now - secondsAgo * 1000).toISOString(), actor, kind, text, ...extra })
+  seedEvents(project, [
+    line(9101, 600, 'user', 'user_input', '合成问题甲'),
+    line(9102, 599, 'mu-triage', 'routed', '→ mu-architect: 合成', { inputSeq: 9101 }),
+    line(9103, 570, 'mu-architect', 'message_to_user', '我先查一下', { inputSeq: 9101, ack: true })
+  ])
+  await page.reload()
+  const status = page.getByTestId('input-status').filter({ hasText: '处理中' })
+  await expect(status).toBeVisible({ timeout: 30_000 })
+  await page.screenshot({ path: screenshotPath('98-ack-processing') })
+
+  seedEvents(project, [line(9104, 60, 'mu-architect', 'message_to_user', '查到了', { inputSeq: 9101 })])
+  await page.reload()
+  await expect(page.getByTestId('input-status').filter({ hasText: '已回复' }).last()).toBeVisible({ timeout: 30_000 })
+  await expect(status).toHaveCount(0)
+
+  await page.goto(`${page.url().split('#')[0]}#cost`)
+  await page.reload()
+  await page.getByRole('tab', { name: '运行状态' }).click()
+  const view = page.getByTestId('run-status')
+  const average = view.getByTestId('run-avg').locator('.cost-card-value')
+  const result = view.getByTestId('run-result-avg').locator('.cost-card-value')
+  await expect(result).not.toHaveText('—')
+  expect(await result.innerText()).not.toBe(await average.innerText())
+  await page.screenshot({ path: screenshotPath('98-ack-run-status') })
+})

@@ -92,13 +92,18 @@ export function latencyStats({ messages, sleep, now, query, architectBusy }: Lat
   const msOf = (m: StatMessage): number => duration(m.sentAt, m.repliedAt ?? now, cut)
   const item = (m: StatMessage): StatItem => ({ project: m.project, source: m.source, ref: m.ref, preview: m.preview, sentAt: m.sentAt, ms: msOf(m), inferred: m.inferred })
 
-  const acc = new Map<string, { count: number; values: number[] }>()
-  for (const t of starts) acc.set(bucketOf(t, query.granularity), { count: 0, values: [] })
+  const results = inRange.filter((m) => m.resultAt !== undefined && !(query.excludeInferred && m.resultInferred))
+  const resultMs = (m: StatMessage): number => duration(m.sentAt, m.resultAt ?? now, cut)
+
+  const acc = new Map<string, { count: number; values: number[]; results: number[] }>()
+  for (const t of starts) acc.set(bucketOf(t, query.granularity), { count: 0, values: [], results: [] })
   for (const m of inRange) {
     const b = acc.get(bucketOf(m.sentAt, query.granularity))
     if (b) b.count++
   }
   for (const m of counted) acc.get(bucketOf(m.sentAt, query.granularity))?.values.push(msOf(m))
+  for (const m of results) acc.get(bucketOf(m.sentAt, query.granularity))?.results.push(resultMs(m))
+  const mean = (v: number[]): number | null => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : null)
 
   const noReply: Record<NoReplyReason, number> = { closed: 0, form: 0, expired: 0 }
   for (const m of inRange) if (m.repliedAt === undefined && m.noReply) noReply[m.noReply]++
@@ -121,7 +126,12 @@ export function latencyStats({ messages, sleep, now, query, architectBusy }: Lat
 
   return {
     total: summarize(counted.map(msOf)),
-    buckets: [...acc].map(([bucket, b]) => ({ bucket, count: b.count, answered: b.values.length, avgMs: b.values.length ? b.values.reduce((x, y) => x + y, 0) / b.values.length : null })),
+    result: summarize(results.map(resultMs)),
+    pending: inRange
+      .filter((m) => m.repliedAt !== undefined && m.resultAt === undefined && !m.noResult)
+      .map((m) => ({ ...item(m), ms: duration(m.sentAt, now, cut) }))
+      .sort((a, b) => a.sentAt - b.sentAt),
+    buckets: [...acc].map(([bucket, b]) => ({ bucket, count: b.count, answered: b.values.length, avgMs: mean(b.values), resultAvgMs: mean(b.results) })),
     messages: inRange.length,
     inferredCount: answered.filter((m) => m.inferred).length,
     answeredCount: answered.length,
@@ -143,7 +153,7 @@ export function latencyStats({ messages, sleep, now, query, architectBusy }: Lat
 // ---- 忙碌 ----
 
 /** 忙闲记录：会话状态变为 / 离开 busy；`start` 是 app 启动标记（之前没闭合的区间在此丢弃）。 */
-export type BusyRecord = { at: number; session: string; busy: boolean } | { at: number; start: true }
+export type BusyRecord = { at: number; session: string; busy: boolean } | { at: number; start: true; version?: string }
 
 export function busyIntervals(records: readonly BusyRecord[], now: number): Map<string, Interval[]> {
   const out = new Map<string, Interval[]>()

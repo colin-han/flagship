@@ -225,7 +225,7 @@ function plan(src: Sources, events: readonly FlagshipEvent[]): Planned[] {
     const hit = matchComments(t.id, t.comments, byRef.get(`task_commented|${t.id}`) ?? [])
     t.comments.forEach((c, i) => {
       const event = hit.get(i)
-      const log: LogData = { at: c.at, ...(c.delivery !== undefined ? { delivery: c.delivery } : {}) }
+      const log: LogData = { at: c.at, ...(c.delivery !== undefined ? { delivery: c.delivery } : {}), ...(c.ack ? { ack: true } : {}) }
       out.push({ record: { object: t.id, no: c.n, author: c.author, body: c.body, log, ...(c.replyTo !== undefined ? { replyToNo: c.replyTo } : {}) }, ts: event?.ts ?? looseTime(c.at), ...(event ? { event } : {}) })
     })
   }

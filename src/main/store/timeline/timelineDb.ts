@@ -387,7 +387,7 @@ export class TimelineDb {
     return TimelineDb.group(this.logRows(id === undefined ? 'o.object GLOB ?' : 'o.object = ?', id ?? 'TK-*'), (r: Row & { no: number; replyNo: number | null }): TaskComment => {
       const d = JSON.parse(r.data) as EntryData
       const replyTo = r.replyNo ?? d.log?.replyToNo
-      return { n: r.no, at: d.log?.at ?? '', author: r.author, body: bodyOf(r, d), ...(replyTo !== undefined ? { replyTo } : {}), ...(d.log?.delivery !== undefined ? { delivery: d.log.delivery } : {}) }
+      return { n: r.no, at: d.log?.at ?? '', author: r.author, body: bodyOf(r, d), ...(replyTo !== undefined ? { replyTo } : {}), ...(d.log?.delivery !== undefined ? { delivery: d.log.delivery } : {}), ...(d.log?.ack ? { ack: true } : {}) }
     })
   }
 
