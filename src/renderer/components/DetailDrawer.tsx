@@ -19,7 +19,9 @@ import { ReviewPanel } from './ReviewPanel'
 import { ReviewActions } from './ReviewActions'
 import { useReview } from '../useReview'
 import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
-import { HtmlTopicBlock, HtmlTopicHistory, TextTopicBlock, TextTopicHistory, useTopicInfo } from './HtmlTopic'
+import { HtmlTopicBlock, TextTopicBlock, useTopicInfo } from './HtmlTopic'
+import { TopicCompare } from './TopicVersionViews'
+import { useTopicVersions } from '../useTopicVersions'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
 import { PopMenu, type PopMenuItem } from './PopMenu'
 import { canCompareWithRepo } from '../repoDocLogic'
@@ -162,38 +164,21 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   // html 主题（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
   const topicInfo = useTopicInfo(d)
   const slug = useStore((s) => s.currentSlug) ?? ''
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
-  const [topicHistory, setTopicHistory] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
   const version = d.questionVersion ?? 1
-  const histKey = `${d.id}:${version}`
-  useEffect(() => {
-    if ((d.topicFormat !== 'html' && d.topicFormat !== 'text') || version <= 1) return
-    let alive = true
-    window.flagship
-      .discussionQuestionHistory(d.id)
-      .then((items) => alive && setTopicHistory({ key: histKey, items }))
-      .catch(() => alive && setTopicHistory({ key: histKey, items: [] }))
-    return () => {
-      alive = false
-    }
-  }, [d.id, d.topicFormat, version, histKey])
-  const topicHistoryItems = topicHistory?.key === histKey ? topicHistory.items : []
-  const topicUpdatedAt = topicHistoryItems.length > 0 ? (topicHistoryItems[topicHistoryItems.length - 1] as QuestionVersion).editedAt : d.createdAt
+  // html / 文本主题不在讨论正文组件里渲染，版本与对比基准在这里管（TK-570）
+  const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
+  const [jump, setJump] = useState(0)
+  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
       <>
-        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} /> : <div className="hint">主题加载中…</div>}
+        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">主题加载中…</div>}
       </>
     ) : d.topicFormat === 'text' ? (
-      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} />
+      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} jump={jump} />
     ) : null
-  const historyNode =
-    historyOpen && d.topicFormat === 'html' ? (
-      <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
-    ) : historyOpen && d.topicFormat === 'text' ? (
-      <TextTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
-    ) : null
+  const historyNode = d.topicFormat === 'html' || d.topicFormat === 'text' ? <TopicCompare d={d} topic={topic} /> : null
   const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
@@ -343,7 +328,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           }
           afterTopic={d.review ? <ReviewPanel review={review} open={reviewing} /> : undefined}
           topicSource={d.topicSource}
-          onHtmlRevision={() => setHistoryOpen(true)}
+          onShowChange={(baseline) => {
+            topic.setBaseline(baseline)
+            topic.setComparing(true)
+            setJump((v) => v + 1)
+          }}
         />
       </div>
       <div className="drawer-reply">

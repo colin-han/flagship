@@ -92,7 +92,6 @@
 /* 讨论问题陈述的修改记录（TK-131 / TK-297）：颜色只用主题变量与半透明叠色，亮暗主题都可读 */
 .qedited { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; padding: 4px 8px; border-radius: 4px; font-size: 12px; color: var(--text-dim); background: color-mix(in srgb, var(--yellow) 12%, transparent); }
 .qedited-text { min-width: 0; overflow-wrap: anywhere; }
-.qedited .btn { flex: none; }
 .qhistory { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; }
 .qhistory-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .qh-list { list-style: none; margin: 0 0 8px; padding: 0 0 0 6px; border-left: 2px solid var(--border); }

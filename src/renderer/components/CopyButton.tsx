@@ -17,7 +17,7 @@ export function CopyButton({ text, label, idle = '复制', className }: { /** �
       data-testid="copy-button"
       aria-label={label}
       title={label}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && e.stopPropagation()}
       onClick={(e) => {
         e.preventDefault()
         e.stopPropagation()

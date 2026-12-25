@@ -27,7 +27,7 @@ import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { writeCliAccess } from './external/access'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
-import { installE2eDialogStubs, isE2eHeadless, isE2eMode } from './e2eMode'
+import { installE2eDialogStubs, installE2ePipeGuard, isE2eHeadless, isE2eMode } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
@@ -203,6 +203,8 @@ function guardFrames(win: BrowserWindow, id: number): void {
 const e2eHeadless = isE2eHeadless(process.env)
 // e2e 模式：原生对话框装默认桩（自动确认），避免隐藏窗口里的确认框卡住测试（TK-445）
 installE2eDialogStubs(dialog)
+// e2e 模式：跑测试的进程被中止后直接退出，不弹 write EPIPE 报错框
+installE2ePipeGuard([process.stdout, process.stderr], () => app.exit(0))
 // e2e 用 app.exit(0) 直接退出，不经过 before-quit：让测试辅助先收尾终端，避免退出时崩溃
 if (isE2eMode(process.env)) Object.assign(globalThis, { flagshipDrainPtys: () => ptys.drain() })
 

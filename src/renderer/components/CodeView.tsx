@@ -7,7 +7,7 @@ import { requestHighlight, type CodeToken } from '../codeHighlightClient'
  * 语法着色（TK-38）：`language`（来自 codeLanguageOf）非空时在 Web Worker 里着色，纯文本先行、token 就绪后换上；
  * 认不出的语言不着色（纯文本，不报错）。行号、指定行高亮、复制纯文本、分段渲染行为都不变。
  */
-export function CodeView({ text, line, maxLines, testid, language }: { text: string; line?: number; maxLines?: number; testid?: string; language?: string }): React.JSX.Element {
+export function CodeView({ text, line, maxLines, testid, language, gutter }: { text: string; line?: number; maxLines?: number; testid?: string; language?: string; /** 行左侧的附加标记（主题改动标记，TK-570），行号 1 起 */ gutter?(line: number): React.ReactNode }): React.JSX.Element {
   const limit = maxLines ?? TEXT_PREVIEW_MAX_LINES
   const { shown, rest } = useMemo(() => truncateLines(text, limit), [text, limit])
   const [showAll, setShowAll] = useState(false)
@@ -37,6 +37,7 @@ export function CodeView({ text, line, maxLines, testid, language }: { text: str
         const t = tokens?.[i]
         return (
           <div key={i} ref={line === i + 1 ? hitRef : undefined} className={`file-code-line${line === i + 1 ? ' hit' : ''}`} data-line={i + 1} data-testid={line === i + 1 ? 'file-code-hit' : undefined}>
+            {gutter?.(i + 1)}
             <span className="file-code-no">{i + 1}</span>
             {t !== undefined ? (
               <code>

@@ -835,7 +835,12 @@ export class AppController {
     this.backgroundIdle.dispose()
     this.updater.stop()
     this.restartGate.dispose()
-    for (const ctx of this.contexts.values()) ctx.login.dispose()
+    for (const ctx of this.contexts.values()) {
+      ctx.login.dispose()
+      // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
+      ctx.appMerge.stop()
+      ctx.quick.stop()
+    }
     if (this.userInput.undeliveredTimer) clearInterval(this.userInput.undeliveredTimer)
     this.userInput.undeliveredTimer = undefined
     if (this.releaseGit.releasedTimer) clearInterval(this.releaseGit.releasedTimer)
