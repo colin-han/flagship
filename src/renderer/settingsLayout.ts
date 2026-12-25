@@ -70,6 +70,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'showActivity', section: 'general', label: '显示成员正在做什么', hint: '成员忙碌时用官方 Claude 的 Haiku 总结最近活动，显示在左栏名字下面；每个成员最多每分钟一次，每次约 0.0004 美元（全员持续忙碌时每天最多约 0.3 美元，走订阅时消耗额度）。发送的内容只有会话说的话、操作说明与文件名，不含你的输入原文、命令与输出、文件内容', fields: ['showActivity'], keys: ['showActivity'], words: ['haiku', '活动', 'activity'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
+  { id: 'hangGuard', section: 'general', label: '没有响应时自动重启', hint: 'Flagship 连续 3 分钟没有响应时，先保存当时的调用栈和内存情况，再自动重启；agent 不受影响。1 小时内最多自动重启 2 次，之后只发通知', fields: ['hangGuard'], keys: ['hangGuard'], words: ['卡死', '守护', '无响应'] },
   { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
   { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },

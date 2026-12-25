@@ -113,6 +113,12 @@ describe('parseSettings 校验', () => {
     expect(SETTING_EFFECTS['hotUpdate']).toBe('immediate')
   })
 
+  it('hangGuard（TK-564）：缺省开启，类型校验', () => {
+    expect(parseSettings({}, f).hangGuard).toBeUndefined()
+    expect(parseSettings({ hangGuard: false }, f)).toMatchObject({ hangGuard: false })
+    expect(() => parseSettings({ hangGuard: 'no' }, f)).toThrow('hangGuard')
+  })
+
   it('preventIdleSleep / sleepGuardNotBeforeHours（TK-98）：类型校验', () => {
     expect(parseSettings({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 }, f)).toMatchObject({ preventIdleSleep: false, sleepGuardNotBeforeHours: 3 })
     expect(parseSettings({}, f).preventIdleSleep).toBeUndefined()

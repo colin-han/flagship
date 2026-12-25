@@ -8,6 +8,8 @@ import { defineConfig } from 'vitest/config'
  */
 const REAL_PROCESS_FILES = [
   'tests/main/git/**/*.test.ts',
+  'tests/main/proc/boundedExec.test.ts',
+  'tests/scripts/hangGuard.test.ts',
   'tests/main/project/createProject.test.ts',
   'tests/main/resources/mutexCheck.test.ts',
   'tests/main/session/sessionManager.test.ts',

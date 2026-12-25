@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process'
+import { execBounded } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ArchivePlanItem } from '../../shared/archiveRequest'
 
@@ -12,8 +11,6 @@ import type { ArchivePlanItem } from '../../shared/archiveRequest'
  * - 绝不清理：已跟踪文件、`.git`、主仓库目录本身、worktree 根目录（默认就删）、仓库外的其他路径。
  * 每一项都按真实路径（realpath）判断，符号链接不能把路径带出白名单。
  */
-
-const execFileAsync = promisify(execFile)
 
 export interface PlanScope {
   /** 主仓库目录 */
@@ -40,7 +37,7 @@ export type PlanGit = (cwd: string, args: string[]) => Promise<{ code: number; s
 const realGit: PlanGit = async (cwd, args) => {
   recordExec(`git:${args[0] ?? ''}`)
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 })
+    const { stdout } = await execBounded('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 })
     return { code: 0, stdout }
   } catch (e) {
     const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'number' ? e.code : 128

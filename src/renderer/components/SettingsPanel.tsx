@@ -345,6 +345,7 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
               </Field>
             ) : null}
+            {show('hangGuard') ? <Check id="hangGuard" effect={eff('hangGuard')} checked={form.hangGuard} onChange={(v) => patchForm({ hangGuard: v })} /> : null}
             {show('theme') ? <ThemeRow /> : null}
           </SectionBlock>
 
