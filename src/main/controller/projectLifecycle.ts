@@ -215,7 +215,9 @@ export class ProjectLifecycleService {
               // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
               if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
               // 新项目一开始就用消息数据库（TK-559）；建不成时照常使用文件，下次打开再试
-              await this.reportTimeline(ctx, await openTimeline(ctx.dir))
+              await openTimeline(this.h.deps.paths.projectDir(cfg.slug))
+                .then((notes) => this.reportTimeline(ctx, notes))
+                .catch((e: unknown) => console.error(`[消息数据库] 新项目 ${cfg.slug} 启用失败：`, errMsg(e)))
               this.h.contexts.set(cfg.slug, ctx)
               if (windowId !== undefined) this.bind(windowId, ctx)
               else {
