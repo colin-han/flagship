@@ -125,6 +125,8 @@ export interface FlagshipApi {
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
   /** html 主题的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；主题不是 html / 版本不存在时为 null */
   discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
+  /** html 主题主文件的源码（TK-569，复制页面文字用）；取不到返回 null */
+  discussionTopicHtml(id: string, version?: number): Promise<string | null>
   /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
   discussionReads(): Promise<DiscussionReads>
   /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */

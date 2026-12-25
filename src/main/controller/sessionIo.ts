@@ -7,7 +7,8 @@ import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, Sessi
 
 import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
@@ -130,6 +131,12 @@ export class SessionIoService {
     const current = (await ctx.board.getDiscussion(id)).questionVersion ?? 1
     const docId = info.version === current ? `discussion:${id}` : `discussion:${id}@v${info.version}`
     return { url: artifactUrl(ctx.cfg.slug, docId, info.main), main: info.main, layout: info.layout, version: info.version }
+  }
+
+  /** html 主题主文件的源码（TK-569）：version 缺省 = 当前版本；取不到返回 null。 */
+  async discussionTopicHtml(windowId: WindowId, id: string, version?: number): Promise<string | null> {
+    const info = await this.h.requireBound(windowId).board.topicInfo(id, version)
+    return info ? readFile(join(info.dir, info.main), 'utf8').catch(() => null) : null
   }
 
   /** 预览协议用：讨论 html 主题的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */

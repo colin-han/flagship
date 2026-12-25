@@ -1124,6 +1124,7 @@ export class AppController {
   listEvents(...a: Parameters<SessionIoService['listEvents']>): ReturnType<SessionIoService['listEvents']> { return this.sessionIo.listEvents(...a) }
   listDiscussions(...a: Parameters<SessionIoService['listDiscussions']>): ReturnType<SessionIoService['listDiscussions']> { return this.sessionIo.listDiscussions(...a) }
   discussionTopicInfo(...a: Parameters<SessionIoService['discussionTopicInfo']>): ReturnType<SessionIoService['discussionTopicInfo']> { return this.sessionIo.discussionTopicInfo(...a) }
+  discussionTopicHtml(...a: Parameters<SessionIoService['discussionTopicHtml']>): ReturnType<SessionIoService['discussionTopicHtml']> { return this.sessionIo.discussionTopicHtml(...a) }
   /** 预览协议：讨论 html 主题的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
   discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> { return this.sessionIo.discussionTopicBaseDir(slug, docId) }
   discussionBind(...a: Parameters<SessionIoService['discussionBind']>): ReturnType<SessionIoService['discussionBind']> { return this.sessionIo.discussionBind(...a) }

@@ -32,6 +32,8 @@ import { pendingApprovalSeqs, monitorEventAction } from '../monitorLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
 import { MessageMenu } from './MessageMenu'
+import { CopyButton } from './CopyButton'
+import { eventCopyMarkdown } from '../messageMenu'
 import { TIMELINE_HIDDEN_KINDS } from '@shared/misroute'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
@@ -472,6 +474,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
     menuFollow.open()
     setMenu(menuAnchor.current)
   }
+  const copyText = eventCopyMarkdown(event)
   return (
     <div id={`ev-${event.seq}`} ref={rowRef} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
@@ -504,6 +507,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
               {repliedBy.length} 条回复
             </button>
           ) : null}
+          {copyText ? <CopyButton text={copyText} label="复制这条消息" className="copy-head" /> : null}
           {isReplyable(event) && movedTo === undefined ? (
             <button type="button" className="reply-btn" data-testid="reply-btn" title={AGENT_REPLY_KINDS.has(event.kind) ? '追问：直接发给这条消息的发送者，不再经过分诊' : '回复这条消息'} onClick={() => reply.onReply(event)}>
               ↩ {AGENT_REPLY_KINDS.has(event.kind) ? '追问' : '回复'}
