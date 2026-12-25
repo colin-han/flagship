@@ -191,6 +191,9 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
     notifyArchitect: (_k, t) => void notices.push(t),
     notifyUser: async (_id, t) => void told.push(t),
     onChange: () => undefined,
+    mainBranchName: async (t) => `task/${t.id}`,
+    onSynced: () => undefined,
+    onFixLanded: () => undefined,
     appActor: APP, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
     log: () => undefined
   }

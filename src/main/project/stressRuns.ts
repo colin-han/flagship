@@ -156,6 +156,8 @@ export class StressService {
     return this.serial(async () => {
       const t = await this.deps.board.getTask(taskId).catch(() => undefined)
       if (!t || t.status !== 'merged' || !t.stressCheck || t.stressPending) return
+      // 子任务还不在主工作分支里，主任务的压力段在验收时跑过了：都不进清单，也就不会拦截发布
+      if (t.parentId !== undefined || t.main) return
       if (this.deps.stressCommands().length === 0) {
         this.deps.log?.(`[压力段] ${taskId} 标记了需要压力段，但项目没有声明压力段命令，不进入待跑清单`)
         return

@@ -23,6 +23,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { AppMerger } from '../review/appMerger'
+import type { MainTasks } from '../review/mainTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
@@ -309,6 +310,8 @@ export interface ProjectContext {
   stress: StressService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
+  /** 主任务与子任务：派单前同步主线、合回前的用户确认 */
+  mainTasks: MainTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
   mergeWorktreeBranch: () => Promise<string | undefined>
   /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */

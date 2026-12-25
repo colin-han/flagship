@@ -640,6 +640,8 @@ export class ProjectLifecycleService {
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
+      // 尝试性主任务的确认：请求合并、任务变化、讨论里有回复或状态变化
+      if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
@@ -718,7 +720,7 @@ export class ProjectLifecycleService {
       if (kind === 'merge_result') {
         const t = await ctx.board.getTask(taskId)
         // 失败只影响打回时的线索，不影响通知本身
-        if (t.status === 'merged' && t.mergeCommit) await ctx.quick.onTaskMerged(t.mergeCommit).catch((e: unknown) => console.error('[直改] 更新未检查清单失败：', errMsg(e)))
+        if (t.status === 'merged' && t.mergeCommit && t.parentId === undefined) await ctx.quick.onTaskMerged(t.mergeCommit).catch((e: unknown) => console.error('[直改] 更新未检查清单失败：', errMsg(e)))
       }
       await notifyMergeEvent(
         {

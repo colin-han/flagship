@@ -1,5 +1,9 @@
+import type { Task } from '../../shared/types'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
+
+/** 时间线文字；开头的「已合并」有多处代码依赖，不要改。 */
+export const mergedText = (t: Pick<Task, 'id' | 'parentId'>): string => `已合并 ${t.id}${t.parentId ? `（合入主任务 ${t.parentId} 的分支）` : ''}`
 
 /**
  * 记录「已合并」（merge_result merged=true；TK-514 起也用于 app 在快进暂缓解除后自动完成的合并）：
@@ -11,14 +15,14 @@ export async function recordMerged(
   input: { taskId: string; mergeCommit?: string; note?: string }
 ): Promise<string> {
   const { taskId, mergeCommit, note } = input
-  await deps.board.updateTask(taskId, actor, {
+  const t = await deps.board.updateTask(taskId, actor, {
     status: 'merged',
     ...(mergeCommit ? { mergeCommit } : {}),
     conflicts: [],
     note,
     ...(note?.trim() ? { reviewNote: note.trim() } : {})
   })
-  const detail = `已合并 ${taskId}`
+  const detail = mergedText(t)
   await deps.events.append({ actor, kind: 'merge_result', ref: taskId, text: detail })
   return detail
 }

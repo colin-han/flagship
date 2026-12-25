@@ -1,4 +1,5 @@
 import type { BoardTask as Task, Discussion, TaskStatus } from './types'
+import type { DepInfo } from './dependencies'
 import { hasWaitCondition, waitingFor, waitingStatus } from './blocked'
 
 // 任务的状态迁移与字段校验规则（D-108 M0，自 Flagship 的 BoardStore 抽出）。
@@ -76,7 +77,7 @@ function resourcesText(ids: readonly string[]): string {
   return [requests.length ? `独占申请 ${requests.join('、')}` : '', mutex.length ? `互斥资源 ${mutex.join('、')}` : ''].filter(Boolean).join('；')
 }
 
-export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'>, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
+export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, ctx?: { tasks: readonly DepInfo[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
   const w = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, resources: t.blockedOn?.resources ?? [], reason: t.blockedOn?.reason } : waitingFor(t)
   return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', resourcesText(w.resources), w.reason ?? ''].filter(Boolean).join('；')
 }

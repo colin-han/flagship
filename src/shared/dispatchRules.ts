@@ -1,6 +1,6 @@
 import type { Phase, SessionStatus, Task, TaskSchedule } from './types'
 import type { ModelPrice } from './cost'
-import { dependencyState, isHeldByPhase, type TaskLevel } from '@flagship/board-core'
+import { dependencyState, isHeldByPhase, type TaskLevel, readyToVerify, subtaskProgress, subtasksOf } from '@flagship/board-core'
 import { formatWindow, inWindow } from './schedule'
 
 // 任务分配规则（D-32 / D-40，docs/requirements/dispatch.md）：纯函数，主进程派单引擎与界面共用。
@@ -226,6 +226,12 @@ const fmtMs = (iso: string): string => iso.replace('T', ' ').slice(0, 16)
 
 /** 任务本身不可派的原因（依赖 / 暂停 / 执行时段 / 阶段）；可派返回 undefined。 */
 export function notReadyReason(t: Task, all: readonly Task[], now: number, phases?: readonly Pick<Phase, 'id' | 'status'>[]): string | undefined {
+  if (t.main && !readyToVerify(t.id, all)) {
+    const { finished, total } = subtaskProgress(t.id, all)
+    return total === 0 ? '还没有子任务' : `等子任务完成（${finished}/${total}）`
+  }
+  const parent = t.parentId === undefined ? undefined : all.find((x) => x.id === t.parentId)
+  if (parent && !dependencyState(parent, all).satisfied) return `主任务 ${parent.id} 在等依赖 ${dependencyState(parent, all).unmet.join('、')}`
   const dep = dependencyState(t, all)
   if (dep.cancelled.length > 0) return `依赖 ${dep.cancelled.join('、')} 已取消`
   if (!dep.satisfied) return `等依赖 ${dep.unmet.join('、')}`
@@ -254,6 +260,7 @@ function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly Dispa
  * 一轮派单计划（纯函数，D-40）：
  * 1. 亲和：原负责人能做该级别且空闲 → 先派给他；原负责人不空闲且释放不满 15 分钟 → 留给他（等待）；
  * 2. 其余空闲 worker 从便宜到贵依次挑（L → M → H，同档按模型单价从低到高，单价相同空闲最久的先；TK-263），各自在能做的级别里按档位偏好挑一个任务；
+ *    主任务的验收优先派给没做过它的子任务的 worker；没有别人能接时照常派，不死等；
  * 3. 并发上限内派发；派不出去的写等待原因。
  */
 export function planDispatch(input: DispatchInput): DispatchPlan {
@@ -290,11 +297,18 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     assignments.push({ taskId: t.id, worker: w.name, tier: w.tier, text: `${t.id}（${levelOf(t)} 级）→ ${w.name}（${w.tier} 档${how ? `，${how}` : ''}）` })
   }
 
+  /** 验收主任务时，做过它的子任务的 worker 先让给别人 */
+  const doers = (t: Task): ReadonlySet<string | undefined> => new Set(t.main ? subtasksOf(t.id, tasks).filter((x) => x.status !== 'cancelled').map((x) => x.assignee ?? x.lastAssignee) : [])
+  const shouldYield = (t: Task, name: string): boolean => {
+    const did = doers(t)
+    return did.has(name) && free.some((x) => !did.has(x.name) && canDo(x.tier, levelOf(t), mode))
+  }
+
   // 1. 亲和
   for (const t of ready) {
     const owner = t.lastAssignee
     const ownerTier = owner ? tierOf.get(owner) : undefined
-    if (!owner || ownerTier === undefined || !canDo(ownerTier, levelOf(t), mode)) continue
+    if (!owner || ownerTier === undefined || !canDo(ownerTier, levelOf(t), mode) || shouldYield(t, owner)) continue
     const w = free.find((x) => x.name === owner)
     if (w) {
       if (active < limit) assign(t, w, '原负责人')
@@ -305,9 +319,11 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   }
 
   // 2. 从便宜到贵依次挑（L → M → H，同档按单价），各自按偏好挑；派发记录注明「比 H 便宜」
-  for (const w of [...free]) {
+  // 第二轮不再避让：该避让的人都接了别的任务，验收就照常派
+  for (const w of [...free, ...free]) {
     if (active >= limit) break
-    const pick = [...remaining].filter((t) => canDo(w.tier, levelOf(t), mode)).sort(compareForTier(w.tier))[0]
+    if (!free.includes(w)) continue
+    const pick = [...remaining].filter((t) => canDo(w.tier, levelOf(t), mode) && !shouldYield(t, w.name)).sort(compareForTier(w.tier))[0]
     if (!pick) continue
     // 当时还空闲、也能做这个任务、但排在后面（更贵）的 worker：说明优先了便宜的
     const costlier = free.filter((x) => x !== w && canDo(x.tier, levelOf(pick), mode) && cheaperThan(w, x))

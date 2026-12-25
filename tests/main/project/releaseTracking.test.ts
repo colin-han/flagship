@@ -81,6 +81,16 @@ describe('checkReleases', () => {
     expect(r).toEqual(['TK-1', 'TK-3'])
     expect(released).toEqual([['TK-1', 'TK-3', 'main', 'f00dfee']])
   })
+  it('主任务没合回时，已合入它分支的子任务不算已发布，也不去查；合回并发布后一起标记', async () => {
+    const main = (status: Task['status']): Task => task('TK-1', { status, main: { tentative: false }, ...(status === 'merged' ? { mergeCommit: 'c1' } : {}) })
+    const sub = task('TK-3', { parentId: 'TK-1', mergeCommit: 'c3' })
+    const run = async (m: Task): Promise<[string[], string[]]> => {
+      const d = deps(h)
+      return [await checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [m, sub], board: fakeBoard().board, deps: d }), d.calls]
+    }
+    expect(await run(main('todo'))).toEqual([[], []])
+    expect((await run(main('merged')))[0]).toEqual(['TK-1', 'TK-3'])
+  })
   it('缺 mergeCommit 的先回填再判定；回填不到的标记无法判定并跳过；已标记过的不再回填', async () => {
     const { board, info, released } = fakeBoard()
     const d = deps((a) => (a[0] === 'log' ? (a.some((x) => x.includes('TK-1')) ? 'm1\n' : '') : h(a)))

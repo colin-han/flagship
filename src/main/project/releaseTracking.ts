@@ -63,7 +63,10 @@ export interface ReleaseCheckInput {
  */
 export async function checkReleases(input: ReleaseCheckInput): Promise<string[]> {
   const deps = input.deps ?? realDeps
-  const merged = input.tasks.filter((t) => t.status === 'merged')
+  const status = new Map(input.tasks.map((t) => [t.id, t.status]))
+  // 主任务还没合回（或被取消）的子任务只在主任务分支上，不参与发布判定
+  const landed = (t: Task): boolean => t.parentId === undefined || status.get(t.parentId) === 'merged' || status.get(t.parentId) === 'released'
+  const merged = input.tasks.filter((t) => t.status === 'merged' && landed(t))
   if (merged.length === 0) return []
   const ready: string[] = []
   // 有 memo 时每轮只解析一次发布分支（总是最新的）；「提交是否在某个发布提交里」不会变，发布分支没动就不用再查

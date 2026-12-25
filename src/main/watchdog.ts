@@ -7,6 +7,7 @@ import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
+import { needsConfirm } from '@flagship/board-core'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
@@ -443,7 +444,9 @@ export class Watchdog {
     const mergedInReview = new Set<string>()
     for (const x of tasks) {
       if (x.status !== 'review') continue
-      const merged = x.branch ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
+      if (needsConfirm(x)) continue // 等用户确认，没答复就一直等
+      // 子任务合入的是主任务分支，不能拿主工作分支判断
+      const merged = x.branch && x.parentId === undefined ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
       const mk = `${p.slug}:${x.id}`
       if (merged === true) {
         const since = this.reviewMergedSince.get(mk) ?? now
@@ -492,6 +495,8 @@ export class Watchdog {
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
+      const parent = x.parentId === undefined ? undefined : tasks.find((p) => p.id === x.parentId)?.status
+      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在主任务分支上
       // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)

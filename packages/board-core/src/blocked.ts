@@ -1,5 +1,5 @@
 import type { Discussion, BoardTask as Task } from './types'
-import { dependencyState, DEPENDENCY_DONE } from './dependencies'
+import { dependencyState, DEPENDENCY_DONE, type DepInfo } from './dependencies'
 
 /** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；讨论号与自由文本原因存在 blockedOn。 */
 export interface WaitingFor {
@@ -27,7 +27,7 @@ export interface WaitingStatus {
   reason?: string
 }
 
-export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'>, tasks: readonly Pick<Task, 'id' | 'status'>[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): WaitingStatus {
+export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, tasks: readonly DepInfo[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): WaitingStatus {
   const w = waitingFor(t)
   const dep = dependencyState(t, tasks)
   const dStatus = new Map(discussions.map((d) => [d.id, d.status]))
@@ -45,7 +45,7 @@ export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'>, tasks: r
 export const hasWaitCondition = (w: Pick<WaitingFor, 'tasks' | 'discussions' | 'reason'> & { resources?: readonly string[] }): boolean => w.tasks.length > 0 || w.discussions.length > 0 || (w.resources?.length ?? 0) > 0 || !!w.reason?.trim()
 
 /** 列表 / 详情里的"等什么"文案：⛓ TK-x、💬 D-n、原因摘要。 */
-export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'>, max = 40, ctx?: { tasks: readonly Pick<Task, 'id' | 'status'>[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
+export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, max = 40, ctx?: { tasks: readonly DepInfo[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
   const w: WaitingFor = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, resources: t.blockedOn?.resources ?? [], ...(t.blockedOn?.reason ? { reason: t.blockedOn.reason } : {}) } : waitingFor(t)
   const parts: string[] = []
   if (w.tasks.length > 0) parts.push(`⛓ ${w.tasks.join(', ')}`)

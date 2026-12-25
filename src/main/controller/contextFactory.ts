@@ -65,6 +65,9 @@ import { MonitorRunner } from '../monitor/monitorRunner'
 import { MonitorService } from '../monitor/monitorService'
 import { MonitorStore } from '../monitor/monitorStore'
 import { EventLog } from '../store/eventLog'
+import { freeBranchName } from '../git/branchName'
+import { MainTasks } from '../review/mainTasks'
+import { slugify } from '@flagship/board-core'
 import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
@@ -76,7 +79,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'sleeps' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'sleeps' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -299,7 +302,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -355,11 +358,16 @@ export class ContextFactory {
       this.h.wakeSession(ctx, a)
       this.h.injectorFor(ctx, a).enqueueOnce(key, text)
     }
-    /** 把主工作分支快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的集成目录 */
-    const landMain = async (commit: string): Promise<LandingResult> => {
-      const r = await landReviewedCommit(ctx.cfg.repoPath, ctx.cfg.mainBranch, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
+    /** 把主工作分支（或 target：主任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的集成目录 */
+    const landMain = async (commit: string, target = ctx.cfg.mainBranch): Promise<LandingResult> => {
+      const r = await landReviewedCommit(ctx.cfg.repoPath, target, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
       if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
       return r
+    }
+    const tellOwner = (name: string | undefined, key: string, text: string): void => {
+      if (name === undefined) return
+      this.h.wakeSession(ctx, name)
+      this.h.injectorFor(ctx, name).enqueueOnce(key, text)
     }
     const appMergeOn = (): boolean => switchOn(ctx.cfg, 'appMerge')
     /** 打开「app 自动合并」后不再有 reviewer：该继续的合并由 app 接着做 */
@@ -497,7 +505,8 @@ export class ContextFactory {
         return resolved.dir
       },
       mergeChecks: () => ctx.cfg.mergeChecks,
-      exec: (o) => runSetupCommand({ ...o, env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }) }),
+      // 合入主任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
+      exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
       review: createDecisionReviewer({
         board,
         binary: () => this.h.claudeRuntime.claudeBinary(),
@@ -522,12 +531,31 @@ export class ContextFactory {
         this.h.pushProject(cfg.slug, IPC_PUSH.appMerge, ctx.appMerge.view())
         this.h.overview.changed()
       },
+      mainBranchName: (t) => freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.cfg.slug, (branch) => this.h.patrol.branchExists(ctx.cfg.slug, branch)),
+      onSynced: () => void this.h.checkDispatch(),
+      onFixLanded: (t) => tellOwner(t.assignee, `main-synced:${t.id}:${Date.now()}`, `[flagship-event] 你解决的主工作分支冲突已合入主任务 ${t.parentId ?? ''} 的分支，${t.id} 回到执行中：接着在原分支上做这个子任务的内容，做完再 merge_request`),
       appActor: APP_EVENT_ACTOR,
       now: Date.now,
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       log: (m) => console.log(m)
     })
+    ctx.mainTasks = new MainTasks({
+      board,
+      events,
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      requestSync: (id) => ctx.appMerge.requestSync(id),
+      syncBlocked: (id) => ctx.appMerge.syncBlocked(id),
+      onConfirmed: () => ctx.appMerge.kick(),
+      architect: () => ctx.sessionNames['architect'],
+      notifyArchitect,
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      log: (m) => console.log(m)
+    })
+    board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '主任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
+    board.onTaskWithdrawn = (id, owner, why) => tellOwner(owner, `task-withdrawn:${id}:${Date.now()}`, `[flagship-event] ${id} 不再归你：${why}。请提交现有改动到它的分支，然后等下一个派单`)
     // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
     events.on('event', (e) => {
       if (e.kind === 'merge_result' && e.ref) {
