@@ -1,6 +1,7 @@
 import { AgentMessageCollector } from '../project/agentMessages'
 import { inputKey } from '../project/directInput'
 import { TimelineLinks } from '../project/timelineLinks'
+import { TRIAGE_NOTE } from '../store/timeline/timelineDb'
 import { createTranscriptLocator } from '../session/contextUsage'
 import { ArchitectWaits } from '../project/architectWait'
 import { RunLogWriter } from '../runStats/runLog'
@@ -128,7 +129,7 @@ export class ContextFactory {
       now: Date.now,
       log: (m) => console.error(m)
     })
-    const links = new TimelineLinks({ timeline: () => events.timeline(), collect: () => agentMessages.collect(), sessions: sessionSet, now: Date.now, log: (m) => console.error(m) })
+    const links = new TimelineLinks({ timeline: () => events.timeline(), collect: () => agentMessages.collect(), sessions: sessionSet, now: Date.now, updated: (e) => this.h.pushProject(ctx.cfg.slug, IPC_PUSH.event, e), log: (m) => console.error(m) })
     events.enrich = (items) => links.enrich(items)
     // 系统通知：不依赖是否有窗口，监听每个项目的事件流（用户自己的操作不通知）。
     events.on('event', (e) => {
@@ -207,7 +208,7 @@ export class ContextFactory {
       // 回调只会在构造完成之后触发，此时 ctx 已初始化。
       onError: (e) => this.onBridgeError(ctx, e),
       wake: () => this.h.wakeSession(ctx, triageName),
-      onWritten: (seq) => links.delivered(triageName, inputKey(seq)),
+      onWritten: (seq) => void links.delivered(triageName, inputKey(seq), TRIAGE_NOTE),
       // 没能立即写出的消息落盘（TK-296）：限额 / 休眠期间排队的用户输入，app 重启后不丢
       persist: {
         add: (e) => void ctx.pending.add({ session: triageName, ...e }),

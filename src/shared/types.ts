@@ -311,6 +311,12 @@ export interface FlagshipEvent {
   configTargets?: ConfigTarget[]
   /** user_input 事件：@ 选中的目标对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
   targetRef?: string
+  /** user_input 事件：直接写进讨论 / 任务时（TK-560），它就是 targetRef 里的第几条记录 */
+  entryNo?: number
+  /** 读取时补上、不存在事件里：已经送达哪些会话（用户的消息）。note 只有 app 直接送达主入口消息时才有 */
+  deliveredTo?: { session: string; at: string; note?: string }[]
+  /** 读取时补上、不存在事件里：没带 inputSeq 时，这条答复的是哪一条。guessed = 按送达先后推断的 */
+  answers?: { seq: number; guessed?: true }
   /** agent_message 事件：收件会话名 */
   to?: string
   /** input_moved 事件：被移走的那条 user_input 移到了哪个项目（项目名） */

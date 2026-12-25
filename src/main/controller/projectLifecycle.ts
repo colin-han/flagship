@@ -626,7 +626,8 @@ export class ProjectLifecycleService {
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
-      if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
+      // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
+      if (BOARD_KINDS.has(e.kind) || e.entryNo !== undefined) this.h.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
       // 请求合并也会让任务离开执行中：有互斥资源时要立即释放（TK-544）

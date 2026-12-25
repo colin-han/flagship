@@ -1,8 +1,10 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  Attachment,
   Discussion,
   DiscussionStatus,
+  FlagshipEvent,
   Phase,
   PhaseStatus,
   Priority,
@@ -84,6 +86,14 @@ const withPending = withPendingQuestions
  * 两边用 EventLog.commit 一起写：都生效或都不生效。还没迁移的项目全部存文件：先原子写实体文件，再追加事件，
  * 追加失败向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
  */
+/** 用户在主入口点选讨论或任务后发的话：正文与图片按主入口的写法保存。 */
+export interface MainInput {
+  text: string
+  attachments?: Attachment[]
+  mentions?: string[]
+}
+const inputEvent = (ref: string, i: MainInput): NewEvent => ({ actor: USER_AUTHOR, kind: 'user_input', text: i.text, targetRef: ref, ...(i.mentions ? { mentions: i.mentions } : {}), ...(i.attachments?.length ? { attachments: i.attachments } : {}) })
+
 export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent> {
   private readonly discussionsDir: string
   private readonly tasksDir: string
@@ -188,20 +198,21 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * 保存讨论，连同相应的事件一起提交。log.added 是这次新增的讨论记录（d.body 已经包含它们），log.prior 是加上它们之前的正文；
-   * merge = 第一条新增记录与第一条事件是同一件事，合成一条。
+   * 保存讨论，连同相应的事件一起提交，返回这些事件。log.added 是这次新增的讨论记录（d.body 已经包含它们），log.prior 是加上它们之前的正文；
+   * merge = 第一条新增记录与第一条事件是同一件事，合成一条；它是用户输入时，补上自己是第几条记录。
    */
   private async saveDiscussion(
     path: string,
     d: Discussion,
     events: readonly NewEvent[] = [],
     log: { prior: string; added: ReadonlyArray<{ at: string; author: string; body: string; ts?: string }>; merge?: boolean } = { prior: d.body, added: [] }
-  ): Promise<void> {
+  ): Promise<FlagshipEvent[]> {
     // pendingQuestions 是读取时计算的值，不落盘
     const { body, ...meta } = d
     delete meta.pendingQuestions
     const db = this.events.timeline()
-    if (!db) return void (await this.events.commit(events.map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) }))
+    const numbered = (no: number): readonly NewEvent[] => (log.merge && events[0]?.kind === 'user_input' ? [{ ...events[0], entryNo: no }, ...events.slice(1)] : events)
+    if (!db) return this.events.commit(numbered((splitLog(log.prior)?.entries.length ?? 0) + 1).map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) })
 
     const stored = db.discussionLogs(d.id).get(d.id) ?? []
     const loose = stored.length === 0 ? splitLog(log.prior) : undefined
@@ -210,11 +221,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       ts: parseEntryTime(at)?.toISOString()
     }))
     const first = Math.max(stored.length, records.length) + 1
-    for (const [i, a] of log.added.entries()) records.push({ record: { object: d.id, no: first + i, author: a.author, body: a.body, log: { at: a.at } }, ...(a.ts ? { ts: a.ts } : {}), ...(log.merge && i === 0 ? { event: events[0] } : {}) })
+    for (const [i, a] of log.added.entries()) records.push({ record: { object: d.id, no: first + i, author: a.author, body: a.body, log: { at: a.at } }, ...(a.ts ? { ts: a.ts } : {}), ...(log.merge && i === 0 ? { event: numbered(first)[0] } : {}) })
     const tail = joinLog('', stored)
     const base = loose ? `${loose.base}\n` : stored.length === 0 ? log.prior : log.prior.endsWith(tail) ? `${log.prior.slice(0, -tail.length)}\n` : logBase(log.prior)
     const rest = (log.merge ? events.slice(1) : events).map((event) => ({ event }))
-    await this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), base) })
+    return this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), base) })
   }
 
   async createDiscussion(input: {
@@ -229,6 +240,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     subscribers?: string[]
     /** 预置的讨论记录（按给定时间与发言人写入；用户 @ 文件时的第一条评论、Artifact 迁移导入的记录） */
     entries?: ReadonlyArray<{ at: string; author: string; body: string }>
+    /** 第一条预置记录就是用户在主入口发的这条输入：合成一条 */
+    input?: MainInput
+    /** 写成后回调，input 那一条的编号 */
+    onSaved?: (seq: number) => void
     /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
     status?: DiscussionStatus
     pinned?: boolean
@@ -266,13 +281,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         body: `${prior}${added.map((e) => `\n### ${e.at} · ${e.author}\n\n${e.body}\n`).join('')}`
       }
       await input.prepare?.(id)
-      await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d, [{
+      const saved = await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d, [...(input.input ? [inputEvent(id, input.input)] : []), {
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建${input.review ? '审查' : '讨论'}：${input.title}`
-      }], { prior, added })
+      }], { prior, added, ...(input.input ? { merge: true } : {}) })
+      input.onSaved?.((saved[0] as FlagshipEvent).seq)
       return withPending(d)
     })
   }
@@ -331,7 +347,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     author: string,
     body: string,
     status?: DiscussionStatus,
-    opts: { answerIfNeedsUser?: boolean; /** 只是先回一句（TK-567） */ ack?: boolean; /** 审查结束（合入 / 放弃 / 转为任务）时由 app 写入，见 ReviewService.finish */ reviewFinish?: boolean } = {}
+    opts: { answerIfNeedsUser?: boolean; /** 只是先回一句（TK-567） */ ack?: boolean; /** 答复的是哪一条 [input #n] */ inputSeq?: number; /** 用户在主入口发的：这条记录同时就是主入口的那条输入 */ input?: MainInput; /** 写成后回调，这条回复的编号 */ onSaved?: (seq: number) => void; /** 审查结束（合入 / 放弃 / 转为任务）时由 app 写入，见 ReviewService.finish */ reviewFinish?: boolean } = {}
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
@@ -345,11 +361,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
-      const events: NewEvent[] = [{ actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, ...(opts.ack ? { ack: true } : {}) }]
+      const events: NewEvent[] = [opts.input ? inputEvent(id, opts.input) : { actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}), ...(opts.ack ? { ack: true } : {}) }]
       if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
       if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}` })
       // 第一条事件就是这条回复本身
-      await this.saveDiscussion(path, doc, events, { prior, added: [{ at: formatMinute(now), author, body: body.trimEnd() }], merge: true })
+      const saved = await this.saveDiscussion(path, doc, events, { prior, added: [{ at: formatMinute(now), author, body: body.trimEnd() }], merge: true })
+      opts.onSaved?.((saved[0] as FlagshipEvent).seq)
       return withPending(doc)
     })
   }
@@ -834,10 +851,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /** 保存任务，连同相应的事件一起提交；commentNo = 第一条事件记的就是这条留言，合成一条。 */
-  private async saveTask(path: string, t: Task, events: readonly NewEvent[] = [], commentNo?: number): Promise<void> {
+  private async saveTask(path: string, t: Task, events: readonly NewEvent[] = [], commentNo?: number): Promise<FlagshipEvent[]> {
     const { body, ...meta } = t
     const db = this.events.timeline()
-    if (!db) return void (await this.events.commit(events.map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) }))
+    if (!db) return this.events.commit(events.map((event) => ({ event })), { path, content: serializeDoc(stripUndefined(meta), body) })
 
     const stored = new Map((db.taskComments(t.id).get(t.id) ?? []).map((c) => [c.n, c]))
     const records: NewItem[] = []
@@ -851,7 +868,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     // 留个空的 comments 表示留言在数据库里，也保持字段的先后（导出时与原文件一致）
     if (meta.comments) meta.comments = []
     const rest = (commentNo !== undefined ? events.slice(1) : events).map((event) => ({ event }))
-    await this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), body) })
+    return this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), body) })
   }
 
   async createTask(input: Parameters<BoardStore['createTaskRaw']>[0]): Promise<Task> {
@@ -1277,19 +1294,22 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   /**
    * 追加一条留言（TK-130）：提交合并（review）及之后的状态拒绝，被打回（rejected）重新开放。
-   * replyTo 必须是已有的用户留言序号（回复即视为该条已处理）。写 task_commented 事件（界面据此刷新）。
+   * replyTo 必须是已有的用户留言序号（回复即视为该条已处理）；只给了 inputSeq、且它就是这里的一条用户留言时，等同于回复那条。
+   * 写 task_commented 事件（界面据此刷新）；input = 用户在主入口发的，这条留言同时就是主入口的那条输入。返回的 seq 是它的编号。
    */
-  async addComment(id: string, author: string, body: string, opts: { replyTo?: number; delivery?: string; ack?: boolean } = {}): Promise<{ task: Task; comment: TaskComment }> {
+  async addComment(id: string, author: string, body: string, opts: { replyTo?: number; inputSeq?: number; delivery?: string; ack?: boolean; input?: MainInput } = {}): Promise<{ task: Task; comment: TaskComment; seq: number }> {
     const text = body.trim()
     if (!text) throw new Error('留言不能为空')
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       if (!canComment(doc.status)) throw new Error(commentClosedReason(id, doc.status))
       const list = doc.comments ?? []
-      if (opts.replyTo !== undefined) {
-        const target = list.find((c) => c.n === opts.replyTo)
-        if (!target) throw new Error(`任务 ${id} 没有留言 #${opts.replyTo}`)
-        if (target.author !== USER_AUTHOR) throw new Error(`留言 #${opts.replyTo} 不是用户留言，replyTo 只能指向用户留言`)
+      const own = opts.inputSeq === undefined ? undefined : this.events.timeline()?.objectsOf(opts.inputSeq).find((o) => o.object === id)?.no
+      const replyTo = opts.replyTo ?? (list.find((c) => c.n === own)?.author === USER_AUTHOR ? own : undefined)
+      if (replyTo !== undefined) {
+        const target = list.find((c) => c.n === replyTo)
+        if (!target) throw new Error(`任务 ${id} 没有留言 #${replyTo}`)
+        if (target.author !== USER_AUTHOR) throw new Error(`留言 #${replyTo} 不是用户留言，replyTo 只能指向用户留言`)
       }
       const now = new Date()
       const comment: TaskComment = {
@@ -1297,20 +1317,21 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         at: formatMinute(now),
         author,
         body: text,
-        ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+        ...(replyTo !== undefined ? { replyTo } : {}),
         ...(opts.delivery ? { delivery: opts.delivery } : {}),
         ...(opts.ack ? { ack: true } : {})
       }
       doc.comments = [...list, comment]
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc, [{
+      const saved = await this.saveTask(path, doc, [opts.input ? { ...inputEvent(id, opts.input), entryNo: comment.n } : {
         actor: author,
         kind: 'task_commented',
         ref: id,
+        ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}),
         ...(opts.ack ? { ack: true } : {}),
-        text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${opts.replyTo !== undefined ? `（回复 #${opts.replyTo}）` : ''}`
+        text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
       }], comment.n)
-      return { task: doc, comment }
+      return { task: doc, comment, seq: (saved[0] as FlagshipEvent).seq }
     })
   }
 

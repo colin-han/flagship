@@ -81,6 +81,8 @@ export interface NewItem {
   ts?: string
   /** 答复的是哪一条；所属对象随之继承（§3） */
   replyTo?: number
+  /** replyTo 是按送达先后推断的 */
+  guessed?: true
   /** 由哪一条触发；新建对象据此追溯来源 */
   cause?: number
   /** 事件的 actor 不是会话时，实际是哪个会话做的（如手动运行计划任务） */
@@ -94,6 +96,9 @@ export interface NewItem {
   /** 写入时已经知道送到了谁那里 */
   delivered?: readonly { session: string; at: string }[]
 }
+
+/** 送达记录的说明：只是交给 triage 分诊，还没到处理它的会话。 */
+export const TRIAGE_NOTE = '交给 triage 分诊'
 
 export type DeliveryState = 'queued' | 'delivered' | 'failed'
 export interface Delivery {
@@ -293,15 +298,49 @@ export class TimelineDb {
 
   // ---------- 送达（§5 ③） ----------
 
-  /** 排队或失败不会覆盖已经送达的记录。 */
-  recordDelivery(d: Omit<Delivery, 'queuedAt' | 'deliveredAt'> & { at: string }): void {
-    if (!this.hasEntry(d.seq)) return
+  /** 排队或失败不会覆盖已经送达的记录。用户消息刚送达时返回更新后的事件，供推给界面。 */
+  recordDelivery(d: Omit<Delivery, 'queuedAt' | 'deliveredAt'> & { at: string }): FlagshipEvent | undefined {
+    if (!this.hasEntry(d.seq)) return undefined
     const done = d.state === 'delivered'
     this.sql(
       `INSERT INTO deliveries (seq, session, state, queued_at, delivered_at, note) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (seq, session) DO UPDATE SET state = excluded.state, delivered_at = excluded.delivered_at, note = COALESCE(excluded.note, note)
        WHERE deliveries.state <> 'delivered'`
     ).run(d.seq, d.session, d.state, d.at, done ? d.at : null, d.note ?? null)
+    const i = done ? (this.cache?.findLastIndex((e) => e.seq === d.seq) ?? -1) : -1
+    const old = this.cache?.[i]
+    if (!old || !this.cache) return undefined
+    const e = this.withLinks(old)
+    if ((e.deliveredTo?.length ?? 0) <= (old.deliveredTo?.length ?? 0)) return undefined
+    this.cache[i] = e
+    return e
+  }
+
+  /** 事件加上送达记录和答复关系（见 FlagshipEvent.deliveredTo / answers），只用于读取。给编号只查这一条。 */
+  private readLinks(seq?: number): (e: FlagshipEvent) => FlagshipEvent {
+    const only = seq ?? null
+    const delivered = new Map<number, NonNullable<FlagshipEvent['deliveredTo']>>()
+    for (const r of this.sql(
+      `SELECT d.seq, d.session, d.delivered_at AS at, d.note FROM deliveries d JOIN entries e ON e.seq = d.seq
+       WHERE (? IS NULL OR d.seq = ?) AND d.state = 'delivered' AND d.note IS NOT ? AND e.author = 'user' ORDER BY d.seq, d.delivered_at`
+    ).all(only, only, TRIAGE_NOTE) as unknown as { seq: number; session: string; at: string; note: string | null }[]) {
+      delivered.set(r.seq, [...(delivered.get(r.seq) ?? []), { session: r.session, at: r.at, ...(r.note !== null ? { note: r.note } : {}) }])
+    }
+    const answers = new Map<number, NonNullable<FlagshipEvent['answers']>>()
+    for (const r of this.sql(
+      `SELECT seq, reply_to, instr(data, '"guessed":true') AS guessed FROM entries WHERE (? IS NULL OR seq = ?) AND reply_to IS NOT NULL AND type = 'message' AND author <> 'user'`
+    ).all(only, only) as unknown as { seq: number; reply_to: number; guessed: number }[]) {
+      answers.set(r.seq, { seq: r.reply_to, ...(r.guessed > 0 ? { guessed: true } : {}) })
+    }
+    return (e) => {
+      const to = delivered.get(e.seq)
+      const answer = e.inputSeq === undefined ? answers.get(e.seq) : undefined
+      return to || answer ? { ...e, ...(to ? { deliveredTo: to } : {}), ...(answer ? { answers: answer } : {}) } : e
+    }
+  }
+
+  private withLinks(e: FlagshipEvent): FlagshipEvent {
+    return this.readLinks(e.seq)(e)
   }
 
   deliveries(seq?: number): Delivery[] {
@@ -389,8 +428,9 @@ export class TimelineDb {
       }
       if (file) pending = Number(this.sql('INSERT INTO pending_files (path, content) VALUES (?, ?)').run(file.path, file.content).lastInsertRowid)
     })
-    this.cache?.push(...events)
-    return { events, seqs, ...(pending !== undefined ? { pending } : {}) }
+    const linked = events.map((e) => this.withLinks(e))
+    this.cache?.push(...linked)
+    return { events: linked, seqs, ...(pending !== undefined ? { pending } : {}) }
   }
 
   private add(e: Entry, it: NewItem): void {
@@ -400,6 +440,7 @@ export class TimelineDb {
     const objects = [...e.objects, ...(it.objects ?? []).filter((o) => !e.objects.some((x) => x.object === o.object))]
     const full: Entry = { ...e, objects, ...(replyTo !== undefined ? { replyTo } : {}), ...(cause !== undefined ? { cause } : {}) }
     if (full.cause === full.replyTo) delete full.cause
+    if (it.guessed && replyTo !== undefined && replyTo === it.replyTo) full.data = { ...full.data, guessed: true }
     this.insertEntry(full, it.sourceKey)
     this.link(full)
     for (const o of it.originFor ?? []) this.adopt(o, e.seq)
@@ -461,7 +502,7 @@ export class TimelineDb {
   /** 全部事件，按编号升序；返回的是内部缓存，调用方不能改。 */
   events(): readonly FlagshipEvent[] {
     this.refresh()
-    this.cache ??= [...this.readEvents()]
+    this.cache ??= Array.from(this.readEvents(), this.readLinks())
     return this.cache
   }
 
@@ -525,7 +566,8 @@ export class TimelineDb {
   taskComments(id?: string): Map<string, TaskComment[]> {
     return TimelineDb.group(this.logRows(id === undefined ? 'o.object GLOB ?' : 'o.object = ?', id ?? 'TK-*'), (r: Row & { no: number; replyNo: number | null }): TaskComment => {
       const d = JSON.parse(r.data) as EntryData
-      const replyTo = r.replyNo ?? d.log?.replyToNo
+      // 推断的答复关系不算「已回复」：要 agent 明确指明
+      const replyTo = d.guessed ? undefined : (r.replyNo ?? d.log?.replyToNo)
       return { n: r.no, at: d.log?.at ?? '', author: r.author, body: bodyOf(r, d), ...(replyTo !== undefined ? { replyTo } : {}), ...(d.log?.delivery !== undefined ? { delivery: d.log.delivery } : {}), ...(d.log?.ack ? { ack: true } : {}) }
     })
   }

@@ -5,9 +5,9 @@ import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
-import { inputSeqOfKey, transcriptHasInput } from '../project/directInput'
+import { inputKey, inputSeqOfKey, transcriptHasInput } from '../project/directInput'
 import { activeSessionNames, retiredRoles } from '../../shared/roleSwitches'
-import { directRouteText, parseRoute } from '../../shared/routing'
+import { directRouteText, directSummary, parseRoute } from '../../shared/routing'
 import { createTranscriptTailReader } from '../session/contextUsage'
 import { APP_ACTOR } from '../../shared/actors'
 import { WAKE_WAIT_MS, errMsg } from './constants'
@@ -45,10 +45,10 @@ export class InjectionService {
         wake: () => this.wakeSession(ctx, sessionName),
         onQueued: (key) => ctx.links.queued(sessionName, key),
         onDelivered: (key, info) => {
-          ctx.links.delivered(sessionName, key)
-          this.onDelivered?.(ctx.cfg.slug, key, sessionName)
           const seq = info.immediate ? inputSeqOfKey(key) : undefined
-          return seq === undefined ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy)
+          const recorded = ctx.links.delivered(sessionName, key, seq === undefined ? undefined : directSummary(info.busy))
+          this.onDelivered?.(ctx.cfg.slug, key, sessionName)
+          return seq === undefined || recorded ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy)
         },
         persist: {
           add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
@@ -60,20 +60,21 @@ export class InjectionService {
     return inj
   }
 
-  /** 用户消息已直接写给某会话（TK-555）：记 routed 事件，时间线据此显示「→ 收件人」。 */
+  /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */
   private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean): Promise<void> {
     await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
   }
 
-  /** 落盘的用户消息其实已经送达：有 routed 记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
+  /** 落盘的用户消息其实已经送达：有送达记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
   private async alreadyDelivered(ctx: ProjectContext, target: string, seq: number): Promise<boolean> {
     if ((await ctx.events.list()).some((e) => e.kind === 'routed' && e.inputSeq === seq && parseRoute(e).target === target)) return true
+    if (ctx.events.timeline()?.deliveries(seq).some((d) => d.session === target && d.state === 'delivered')) return true
     const rec = await ctx.sessions.transcriptOf(target)
     if (!rec) return false
     const read = this.h.deps.readTranscriptTail ?? createTranscriptTailReader()
     const tail = await read(rec.cwd, rec.sessionId, TRANSCRIPT_CHECK_BYTES)
     if (tail === undefined || !transcriptHasInput(tail, seq)) return false
-    await this.noteDirect(ctx, target, seq, false)
+    if (!ctx.links.delivered(target, inputKey(seq), directSummary(false))) await this.noteDirect(ctx, target, seq, false)
     return true
   }
 
@@ -120,10 +121,10 @@ export class InjectionService {
   }
 
   /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
-  notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string): string[] {
+  notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string, seq: number): string[] {
     // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
     ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
-    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body)
+    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body, seq)
   }
 
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */

@@ -14,7 +14,7 @@ import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, ty
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
-import { buildRouting, findTriageUnforwarded, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
+import { buildRouting, directRoutes, findTriageUnforwarded, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import { attachmentSection } from '../../shared/attachments'
 import { APP_ACTOR } from '../../shared/actors'
@@ -168,7 +168,7 @@ export class UserInputService {
     const events = await ctx.events.list()
     const handled = new Set(events.filter((e) => e.inputSeq !== undefined && !['input_resent', 'error'].includes(e.kind)).map((e) => e.inputSeq))
     const queued = this.queuedDirect(ctx)
-    return events.filter((e) => e.kind === 'user_input' && !(e.targetRef !== undefined && e.mentions === undefined) && !handled.has(e.seq) && !queued.has(e.seq) && match(e))
+    return events.filter((e) => e.kind === 'user_input' && !(e.targetRef !== undefined && e.mentions === undefined) && !handled.has(e.seq) && directRoutes(e).length === 0 && !queued.has(e.seq) && match(e))
   }
 
   /** 停用 triage 的收尾（TK-555）：还没写给它的输入由 app 直接送达；返回它手上是否已经没有未转发的输入。 */
@@ -262,7 +262,7 @@ export class UserInputService {
    * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
    * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
    * - 计划任务 / Monitor：交 architect 调整它（TK-560）。
-   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标。图片以「附件：」小节附在正文后（路径供 agent 读取）。
+   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标；发到讨论、任务的，它同时就是那里的回复或留言，只存一份（TK-560）。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
   async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = []): Promise<void> {
     const ctx = this.h.requireBound(windowId)
@@ -273,11 +273,11 @@ export class UserInputService {
     const body = text + attachmentMarkdown(checked)
     if (kind === 'discussion') {
       await ctx.board.getDiscussion(ref)
-      await this.h.replyDiscussion(windowId, ref, body)
+      await this.h.replyDiscussion(windowId, ref, body, undefined, { text, attachments: checked })
     } else if (kind === 'task') {
       const task = await ctx.board.getTask(ref)
       if (!canComment(task.status)) throw new Error(commentClosedReason(ref, task.status))
-      await this.h.addTaskComment(windowId, ref, body)
+      await this.h.addTaskComment(windowId, ref, body, { text, attachments: checked })
     } else {
       await ctx.board.getPhase(ref)
       const architect = ctx.sessionNames['architect']
@@ -286,9 +286,7 @@ export class UserInputService {
       const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
       this.handOver(ctx, `${phaseMessagePrefix(ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
-      return
     }
-    await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
   }
 
   /**
@@ -323,16 +321,14 @@ export class UserInputService {
     const body = text + attachmentMarkdown(checked)
     const ids: string[] = []
     for (const path of unique) {
-      const r = await ctx.repoDocs.openForFile(path, body, architect)
+      const r = await ctx.repoDocs.openForFile(path, body, architect, { text, attachments: checked, mentions: [architect] })
       const d = r.discussion
       ids.push(d.id)
       if (!r.created) {
-        await this.h.replyDiscussion(windowId, d.id, body)
-        await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, ...(checked.length > 0 ? { attachments: checked } : {}) })
+        await this.h.replyDiscussion(windowId, d.id, body, undefined, { text, attachments: checked })
         continue
       }
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
       const note = r.bindError
         ? `（已新建讨论 ${d.id}，但绑定文件失败：${r.bindError}。请处理后用 discussion_bind 绑定）`
@@ -341,7 +337,7 @@ export class UserInputService {
           : r.uncommitted
             ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
             : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
-      this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
+      this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, r.seq, { mentions: [architect], attachments: checked })
     }
     return ids
   }
@@ -372,18 +368,20 @@ export class UserInputService {
     const firstLine = text.split('\n')[0]?.trim() ?? ''
     const title = firstLine !== '' && firstLine.length <= 40 ? firstLine : `关于 ${file.path.split('/').pop()}`
     const body = text + attachmentMarkdown(checked)
+    let seq = 0
     const d = await ctx.board.createDiscussion({
       title,
       body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。该文件是图片，不能绑定到讨论，需要时请直接读取集成目录里的文件。`,
       needsUser: false,
       createdBy: USER,
       subscribers: [architect],
-      entries: [{ at: new Date().toISOString(), author: USER, body }]
+      entries: [{ at: new Date().toISOString(), author: USER, body }],
+      input: { text, attachments: checked, mentions: [architect] },
+      onSaved: (n) => (seq = n)
     })
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
-    this.handOver(ctx, `${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
+    this.handOver(ctx, `${fileMessagePrefix(d.id, ref)}\n${text}`, seq, { mentions: [architect], attachments: checked })
     return d.id
   }
 

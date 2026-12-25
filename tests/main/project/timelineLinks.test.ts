@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TimelineLinks } from '../../../src/main/project/timelineLinks'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
-import type { TimelineDb } from '../../../src/main/store/timeline/timelineDb'
+import { TRIAGE_NOTE, type TimelineDb } from '../../../src/main/store/timeline/timelineDb'
+import type { FlagshipEvent } from '../../../src/shared/types'
+import { unhandledUserComments } from '@flagship/board-core'
 import { enableTimeline } from '../../helpers/timelineBackend'
 
 /** 送达 → 会话随后的动作：没有传 inputSeq 时的来源与答复关系。 */
@@ -16,6 +18,7 @@ let events: EventLog
 let board: BoardStore
 let links: TimelineLinks
 let clock: number
+let pushed: FlagshipEvent[]
 /** collect 时才读到的 agent 消息 */
 let late: Array<() => Promise<unknown>>
 const db = (): TimelineDb => events.timeline() as TimelineDb
@@ -27,6 +30,7 @@ beforeEach(async () => {
   board = new BoardStore(dir, events)
   clock = Date.parse('2026-01-01T00:00:00.000Z')
   late = []
+  pushed = []
   links = new TimelineLinks({
     timeline: () => events.timeline(),
     collect: async () => {
@@ -34,6 +38,7 @@ beforeEach(async () => {
     },
     sessions: () => new Set([ARCH, WORKER]),
     now: () => (clock += 1000),
+    updated: (e) => void pushed.push(e),
     log: (m) => {
       throw new Error(m)
     }
@@ -128,4 +133,73 @@ it('排队和送达分别记时间', async () => {
   const d = db().deliveries(e.seq)[0]
   expect(d?.state).toBe('delivered')
   expect((d?.deliveredAt ?? '') > (d?.queuedAt ?? '')).toBe(true)
+})
+
+describe('读到的事件带送达记录和答复关系', () => {
+  const at = async (seq: number): Promise<FlagshipEvent | undefined> => (await events.list()).find((e) => e.seq === seq)
+
+  it('送达后马上更新，并通知界面；交给 triage 的不算', async () => {
+    const e = await events.append({ actor: 'user', kind: 'user_input', text: '在吗' })
+    links.delivered('demo-triage', `input:${e.seq}`, TRIAGE_NOTE)
+    expect((await at(e.seq))?.deliveredTo).toBeUndefined()
+    links.delivered(ARCH, `input:${e.seq}`, '直接送达')
+    expect((await at(e.seq))?.deliveredTo).toEqual([{ session: ARCH, at: expect.any(String), note: '直接送达' }])
+    expect(pushed.map((x) => x.seq)).toEqual([e.seq])
+    // 重新打开后一样
+    const before = await events.list()
+    events.close()
+    expect(await events.list()).toEqual(before)
+  })
+
+  it('没传 inputSeq 的答复：带上推断的关系；传了的以它为准', async () => {
+    const u = await input('在吗')
+    const guessed = await events.append({ actor: ARCH, kind: 'message_to_user', text: '在' })
+    const given = await events.append({ actor: ARCH, kind: 'message_to_user', text: '在', inputSeq: u })
+    expect(guessed.answers).toEqual({ seq: u, guessed: true })
+    expect(given.answers).toBeUndefined()
+  })
+
+  it('转交来的输入：收到的就是那条', async () => {
+    const u = await input('查一下', WORKER)
+    links.delivered(ARCH, `handoff:${u}:worker-1:architect`)
+    expect((await events.append({ actor: ARCH, kind: 'message_to_user', text: '好' })).answers).toEqual({ seq: u, guessed: true })
+  })
+
+  it('讨论回复带 inputSeq：答复的是那一条，跟着它归属', async () => {
+    const u = await input('做一下')
+    const d = await board.createDiscussion({ title: '一', body: '主题', createdBy: 'flagship-app', needsUser: false })
+    await board.replyDiscussion(d.id, ARCH, '先看看', undefined, { inputSeq: u, ack: true })
+    const t = await board.createTask({ title: 'x', body: '', priority: 'P1', level: 3, createdBy: ARCH, inputSeq: u })
+    expect(await at(await last() - 1)).toMatchObject({ kind: 'discussion_replied', inputSeq: u, ack: true })
+    expect(roles((await last()) - 1)).toEqual({ [d.id]: 'posted', [t.id]: 'origin' })
+  })
+
+  it('任务留言：给 inputSeq 等同于回复那条留言；推断出来的不算已回复', async () => {
+    const t = await task('user')
+    const ask = await board.addComment(t.id, 'user', '改一下')
+    links.delivered(ARCH, `input:${ask.seq}`)
+    await board.addComment(t.id, ARCH, '看到了')
+    expect(unhandledUserComments((await board.getTask(t.id)).comments).map((c) => c.n)).toEqual([1])
+    const { comment } = await board.addComment(t.id, ARCH, '改好了', { inputSeq: ask.seq })
+    expect(comment.replyTo).toBe(1)
+    expect(unhandledUserComments((await board.getTask(t.id)).comments)).toEqual([])
+  })
+})
+
+it('主入口发到讨论、任务里的话只存一条，两边都能读到', async () => {
+  const d = await board.createDiscussion({ title: '一', body: '主题', createdBy: ARCH, needsUser: false })
+  await board.replyDiscussion(d.id, ARCH, '第一条')
+  const image = { n: 1, path: '/repo/a.png', mime: 'image/png' }
+  let seq = 0
+  await board.replyDiscussion(d.id, 'user', `@${d.id} 看这里\n\n![图](a.png)`, undefined, { answerIfNeedsUser: true, input: { text: `@${d.id} 看这里`, attachments: [image] }, onSaved: (n) => (seq = n) })
+  const mine = (await events.list()).filter((e) => e.actor === 'user')
+  expect(mine).toEqual([expect.objectContaining({ seq, kind: 'user_input', text: `@${d.id} 看这里`, targetRef: d.id, entryNo: 2, attachments: [image] })])
+  expect(db().objectsOf(seq)).toEqual([{ object: d.id, role: 'mention', no: 2 }])
+  expect((await board.getDiscussion(d.id)).body).toContain('看这里\n\n![图](a.png)')
+  const t = await task(ARCH)
+  const c = await board.addComment(t.id, 'user', '快点', { input: { text: '快点' } })
+  expect((await events.list()).at(-1)).toMatchObject({ seq: c.seq, kind: 'user_input', targetRef: t.id, entryNo: 1 })
+  expect((await board.getTask(t.id)).comments).toMatchObject([{ n: 1, author: 'user', body: '快点' }])
+  // 读讨论时不会在「相关对话」里再列一遍
+  expect(db().relatedMessages(d.id)).toEqual([])
 })

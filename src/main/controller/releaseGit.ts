@@ -9,6 +9,8 @@ import { getTaskChanges, taskChangesKey } from '../git/taskChanges'
 
 import { GIT_CACHE_MS, USER, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
+import { inputKey } from '../project/directInput'
+import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** ReleaseGitService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -115,14 +117,14 @@ export class ReleaseGitService {
    * 其余可留言的状态（todo 含已暂停、blocked、没有负责人的 in_progress / rejected）→ 立即注入给 architect（TK-508），
    * 项目里没有 architect 会话时退回「只记录，认领时在 task_claim 的返回里提示」；review 及之后 → 拒绝（留言已关闭）。
    */
-  async addTaskComment(windowId: WindowId, taskId: string, body: string): Promise<void> {
+  async addTaskComment(windowId: WindowId, taskId: string, body: string, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
     const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
-    const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING })
-    if (to) this.h.injectorFor(ctx, to).enqueueOnce(`task-comment:${taskId}:${comment.n}`, target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment))
+    const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
+    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`)
   }
 
   gitDeps(): GitDeps | undefined {

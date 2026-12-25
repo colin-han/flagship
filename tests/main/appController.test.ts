@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
+import { buildRouting } from '../../src/shared/routing'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
@@ -4700,7 +4701,8 @@ describe('消息直达 Architect（TK-555）', () => {
   const turnOn = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: true })
   const turnOff = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: null })
   const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
-  const routed = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed')
+  /** 每条输入送给了谁：直接送达看送达记录（TK-560），其余看 routed 事件 */
+  const routed = async (): Promise<{ inputSeq: number; text: string }[]> => [...buildRouting(await controller.listEvents(1)).routes].flatMap(([inputSeq, list]) => list.map((r) => ({ inputSeq, text: `→ ${r.target}: ${r.summary}` })))
   const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
   /** 收尾：空闲满宽限期后停止两个角色（时间由参数给，不等真实时间） */
   const settleAll = async (): Promise<void> => {
