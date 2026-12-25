@@ -65,6 +65,8 @@ export async function runSetupCommand(opts: {
   shellArgs?: readonly string[]
   /** 中止时结束整个进程组，结果为失败 */
   signal?: AbortSignal
+  /** 进程启动后立即回调（pid 也是进程组号） */
+  onSpawn?: (pid: number) => void
   spawn?: SetupSpawn
   kill?: KillGroup
 }): Promise<SetupResult> {
@@ -76,6 +78,7 @@ export async function runSetupCommand(opts: {
     let onAbort: (() => void) | undefined
     try {
       const child = (opts.spawn ?? defaultSpawn)('bash', [...(opts.shellArgs ?? DEFAULT_SETUP_SHELL_ARGS), opts.command], { cwd: opts.cwd, env: opts.env, stdout: handle.fd })
+      if (child.pid !== undefined) opts.onSpawn?.(child.pid)
       let timedOut = false
       onAbort = () => {
         if (child.pid !== undefined) (opts.kill ?? defaultKill)(child.pid, 'SIGKILL')

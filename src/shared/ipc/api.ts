@@ -30,7 +30,6 @@ import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
 import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
-import type { RemotePairResult, RemoteStateView } from './remote'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
@@ -366,19 +365,6 @@ export interface FlagshipApi {
   importCoserProfile(file: string, opts?: { name?: string; overwriteSecrets?: boolean }): Promise<{ name: string; secretKeys: string[] }>
   /** 测试连接：用该 profile 的 env 向 <BASE_URL>/v1/messages 发一次最小请求 */
   testProfileConnection(name: string): Promise<ConnectionResult>
-  /** 手机远程（TK-267）：设置页状态（不含任何密钥） */
-  remoteState(): Promise<RemoteStateView>
-  /** 设置中继地址（https；空串清除）；已有配对时不允许更换 */
-  remoteSetRelay(url: string): Promise<RemoteStateView>
-  /** 中继管理口令：写入密钥库（空串清除），之后界面只显示"已配置" */
-  remoteSetAdminToken(token: string): Promise<RemoteStateView>
-  /** 配对新手机：返回二维码 SVG */
-  remotePair(label: string): Promise<RemotePairResult>
-  /** 撤销一台手机的配对 */
-  remoteRevoke(id: string): Promise<{ relayOk: boolean; message: string }>
-  /** 中继手机网页（/m/）的 SHA-256 */
-  remotePageHash(): Promise<string>
-  onRemoteState(cb: (s: RemoteStateView) => void): Unsubscribe
   /** 智能 Profile（TK-333）：当前网络与确认状态 */
   networkState(): Promise<NetworkStateView>
   /** 主入口 `/` 的可用 skill 列表（TK-337）：项目级 / 用户级 / .agents / 启用的插件；结果在 main 缓存约 30 秒 */
@@ -434,6 +420,14 @@ export interface FlagshipApi {
   mutexForceRelease(id: string): Promise<void>
   /** 试运行占用检查命令（可以是还没保存的）：只返回结果，不改变锁状态与 lastCheck */
   mutexTestCheck(command: string): Promise<import('../mutexResources').MutexCheckResult>
+  /** app 自动合并（TK-557）：当前项目的合并状态；没有打开项目时返回 null */
+  appMergeView(): Promise<import('../appMerge').AppMergeView | null>
+  /** 正在执行（或最近一次）的命令输出 */
+  appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>
+  /** 取消当前合并：任务留在待合并，等手动重试 */
+  appMergeCancel(taskId: string): Promise<void>
+  appMergeRetry(taskId: string): Promise<void>
+  onAppMerge(cb: (view: import('../appMerge').AppMergeView) => void): Unsubscribe
   onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
   onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */

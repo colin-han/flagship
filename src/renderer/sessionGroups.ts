@@ -8,6 +8,13 @@ export const GROUP_ORDER: readonly RoleGroup[] = ['worker', 'infra']
 export const GROUP_LABEL: Record<RoleGroup, string> = { worker: '团队', infra: 'Infra' }
 /** 组头副标题（折叠后也看得出里面有谁）；团队组不需要。 */
 export const GROUP_SUBTITLE: Partial<Record<RoleGroup, string>> = { infra: '分诊 · 合并 · 看板管理' }
+
+/** 组头副标题；打开「消息直达 Architect」（TK-555）/「app 自动合并」（TK-557）后去掉停用的角色。 */
+export function groupSubtitle(group: RoleGroup, direct: boolean, appMerge = false): string | undefined {
+  if (group !== 'infra' || (!direct && !appMerge)) return GROUP_SUBTITLE[group]
+  if (appMerge) return direct ? undefined : '分诊 · 看板管理'
+  return '合并'
+}
 /** 组头悬停提示（来自术语表）。 */
 export const GROUP_HINT: Record<RoleGroup, string> = { worker: glossaryHint('team'), infra: glossaryHint('infra') }
 

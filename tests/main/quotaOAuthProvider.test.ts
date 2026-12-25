@@ -82,7 +82,7 @@ describe('createOAuthUsageProvider（TK-266）', () => {
       })
       const svc = new QuotaUsageService({ provider, now: clock.now, officialLimit: () => undefined, log: (m) => void logs.push(m) })
       await svc.refresh()
-      const dump = JSON.stringify({ logs, usage: svc.get(), remote: svc.remote() })
+      const dump = JSON.stringify({ logs, usage: svc.get() })
       expect(dump).not.toContain(TOKEN)
       expect(dump).not.toContain('SECRETSECRET')
       expect(dump).not.toContain('REFRESHREFRESH')

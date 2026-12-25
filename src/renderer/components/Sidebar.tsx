@@ -35,6 +35,7 @@ import { sleepGuardView } from '../sleepGuardView'
 import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
+import { AppMergeRow } from './AppMergeRow'
 import { CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -46,7 +47,7 @@ import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionSt
 import { longRunBadge, mergingText } from '../loadLogic'
 import { glossaryHint } from '@shared/glossary'
 import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
-import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, GROUP_SUBTITLE, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
+import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, groupSubtitle, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
@@ -448,6 +449,10 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const { total, abnormal } = summarize(sessions)
+  const subtitle = useStore((s) => {
+    const p = s.projects.find((x) => x.slug === s.currentSlug)
+    return groupSubtitle(group, p?.directToArchitect === true, p?.appMerge === true)
+  })
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)
   return (
@@ -461,7 +466,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
     >
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
       <span className="group-title" title={GROUP_HINT[group]}>{GROUP_LABEL[group]}</span>
-      {GROUP_SUBTITLE[group] ? <span className="group-subtitle" data-testid={`group-subtitle-${group}`}>{GROUP_SUBTITLE[group]}</span> : null}
+      {subtitle ? <span className="group-subtitle" data-testid={`group-subtitle-${group}`}>{subtitle}</span> : null}
       <span className="count">{total}</span>
       {abnormal > 0 ? (
         <span className="badge group-abnormal" title="异常会话数（失败、离线或环境异常）">
@@ -721,7 +726,7 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         </button>
       </div>
       {current.collapsed ? null : list.length === 0 ? (
-        <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
+        <div className="empty-hint">在主入口说一句“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
           <div
@@ -1002,6 +1007,7 @@ export function Sidebar(): React.JSX.Element {
               <KbdHint keys={shortcutKeys('focusMain')} className="kbd-hint-row" />
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
+            <AppMergeRow slug={currentSlug} />
             <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
           </>

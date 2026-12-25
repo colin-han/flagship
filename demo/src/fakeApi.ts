@@ -22,7 +22,7 @@ type Answered = Omit<FlagshipApi, Silent>
 const EXPECTED = new Set<string>([
   'listProjects', 'getCurrentProject', 'getSessions', 'listEvents', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
-  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
+  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'appMergeLog', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
   'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
 ])
@@ -63,7 +63,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
   const empty = async (): Promise<never[]> => []
   const memory = { content: '', version: '0' }
   const noIcon = async (): Promise<{ ok: false; reason: string }> => ({ ok: false, reason: '演示中没有图标文件' })
-  const remote = async (): Promise<{ adminTokenSet: false; secretsAvailable: false; devices: never[]; acks: never[] }> => ({ adminTokenSet: false, secretsAvailable: false, devices: [], acks: [] })
   const settings = async (): Promise<typeof EMPTY_SETTINGS> => EMPTY_SETTINGS
   const network = async (): Promise<{ watching: false; confirmed: Record<string, never>; pending: never[] }> => ({ watching: false, confirmed: {}, pending: [] })
 
@@ -90,6 +89,8 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     getGitSnapshot: async () => ({ at: Date.now(), mainBranch: project().mainBranch, remote: { ahead: 0, behind: 0, noRemote: true }, sessions: [] }),
 
     resourcePendingList: async () => world().resources.pending,
+    appMergeView: async () => null,
+    appMergeLog: async () => null,
     resourceSnapshot: async () => world().resources.snapshot,
     externalSnapshot: async () => ({ sources: [], pending: [] }),
     getMemory: async (role) => world().memories[role] ?? memory,
@@ -151,8 +152,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     readClaudeMemory: async () => ({ dir: '', files: [] }),
     projectIconData: noIcon,
     previewIconFile: noIcon,
-    remoteState: remote,
-    remotePageHash: async () => '',
     getExecStats: async () => ({ since: Date.now(), elapsedMs: 0, total: 0, bySource: [] }),
     listOpenProjects: async () => ({ current: { slug: project().slug, name: project().name }, others: [] }),
     projectPreflight: empty,
@@ -190,8 +189,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     startRelease: async () => ({ status: 'cancelled' }),
     migrateProfileRefsToDefault: empty,
     networkConfirm: network,
-    remoteSetRelay: remote,
-    remoteSetAdminToken: remote,
 
     // ── 演示里到达不了的页面：保持等待 ──
     installUpdate: idle,
@@ -228,8 +225,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     archiveScheduler: idle<Scheduler>,
     importCoserProfile: idle,
     testProfileConnection: idle,
-    remotePair: idle,
-    remoteRevoke: idle,
     resourceDecide: idle,
     resourceCancel: idle,
     resourceUpdateDef: idle,

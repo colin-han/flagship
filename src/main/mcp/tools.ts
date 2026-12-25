@@ -1,3 +1,5 @@
+import type { ArchitectWaits } from '../project/architectWait'
+import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
 import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
 import { guideIndex, readGuide } from '../project/guides'
 import { promptVarsFor } from '../project/prompts'
@@ -112,6 +114,8 @@ export interface ToolContext {
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
   stress?: Pick<StressService, 'start' | 'finish' | 'status'>
+  /** 负责人带原因挂起任务时通知 architect 并跟踪到处理为止（TK-563） */
+  architectWaits?: Pick<ArchitectWaits, 'raise' | 'handled'>
   /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
   discussionGate?: (taskId: string, action: 'merge_request' | 'task_update') => Promise<void>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
@@ -262,16 +266,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 architect 可以设置或清除任务的执行时段')
   }
 
-  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage。 */
-  const RESTART_CALLERS: readonly string[] = ['task-manager', 'triage']
+  /** 打开「消息直达 Architect」（TK-555）：triage / task-manager 停用，它们的工具权限由 architect 接手 */
+  const direct = switchOn(ctx.project, 'directToArchitect')
+  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage（停用后为 architect）。 */
+  const RESTART_CALLERS: readonly string[] = direct ? ['task-manager', 'triage', 'architect'] : ['task-manager', 'triage']
+  const RESTART_CALLERS_TEXT = direct ? '只有 architect 可以调用' : '只有 task-manager 与 triage 可以调用'
   const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
   /** 会话参数解析（D-56）：W-n、显示名、角色名、会话名都认；返回内部角色名 */
   const resolveRole = (n: string): string => {
     const hit = resolveSession(n, ctx.project.sessions, ctx.sessionNames)
     if (!hit) {
-      const avail = ctx.project.sessions.map((x) => (x.workerId !== undefined ? `${sessionLabel(x)}` : x.role)).join('、')
+      const avail = activeSessionConfigs(ctx.project).map((x) => (x.workerId !== undefined ? `${sessionLabel(x)}` : x.role)).join('、')
       throw new Error(`未知的会话：${n}（可用：${avail}；W-n、显示名、角色名、会话名均可）`)
     }
+    if (retiredRoles(ctx.project).has(hit.role)) throw new Error(`会话 ${n} 已停用（项目打开了「消息直达 Architect」），请找 architect`)
     return hit.role
   }
   /** 会话名 → 对外标签 `W-n（显示名）`（任务负责人等存的是会话名，输出时映射） */
@@ -281,15 +289,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_restart',
     {
       description:
-        '重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话数组（W-n、显示名、角色名或会话名均可），或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。只有 task-manager 与 triage 可以调用；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）；triage 无论是否 fresh 重启都是新会话',
+        `重启会话（提示词 / 配置更新后让会话读到新内容）。names 为会话数组（W-n、显示名、角色名或会话名均可），或 "all" 表示全部；onlyIdle=true 时跳过正在忙的会话。${RESTART_CALLERS_TEXT}；调用者自己最后重启（在本次调用返回之后）。执行前请先用 agent_list / worker_list 查看忙闲，有忙碌会话时向用户确认是全部重启还是只重启空闲的。fresh=true 以新会话重启（丢弃对话历史、不带 --resume，会话需靠 task_list / task_get 接续手上的活；仅在用户明确要求时使用）${direct ? '' : '；triage 无论是否 fresh 重启都是新会话'}`,
       inputSchema: { names: z.union([z.literal('all'), z.array(z.string()).min(1)]), onlyIdle: z.boolean().optional(), fresh: z.boolean().optional() }
     },
     ({ names, onlyIdle, fresh }) =>
       guarded(async () => {
         const me = callerRole()
-        if (!me || !RESTART_CALLERS.includes(me)) throw new Error('只有 task-manager 与 triage 可以调用 session_restart')
+        if (!me || !RESTART_CALLERS.includes(me)) throw new Error(`${RESTART_CALLERS_TEXT} session_restart`)
         if (!ctx.restartSessions) throw new Error('当前环境不支持批量重启')
-        const roles = names === 'all' ? Object.keys(ctx.sessionNames) : names.map(resolveRole)
+        const roles = names === 'all' ? Object.keys(activeSessionNames(ctx.project, ctx.sessionNames)) : names.map(resolveRole)
         const report = await ctx.restartSessions({ roles: [...new Set(roles)], onlyIdle, callerRole: me, ...(fresh ? { fresh } : {}) })
         return describeReport(report)
       })
@@ -770,7 +778,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时 reviewer 只跑轻量段，标记的任务合并后进入待跑压力段，reviewer 空闲时补跑；${DISCUSSIONS_HELP}`,
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时只跑轻量段，标记的任务合并后进入待跑压力段，没有合并排队时补跑；${DISCUSSIONS_HELP}`,
       inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源，如 [{resource:"MX-1"}]，拿到才派单；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam }
     },
     ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, resources, discussions, worker, inputSeq }) =>
@@ -801,7 +809,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     },
     ({ topic }) =>
       guarded(async () => {
-        if (topic === undefined || topic.trim() === '') return guideIndex()
+        if (topic === undefined || topic.trim() === '') return guideIndex(promptVarsFor(ctx.project, ctx.sessionNames))
         const role = callerRole()
         if (role === undefined) throw new Error('无法识别调用者角色')
         return readGuide(topic.trim(), role, promptVarsFor(ctx.project, ctx.sessionNames))
@@ -939,11 +947,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
         }
+        let wasBlocked = false
         if (status === 'blocked' || waitFor !== undefined) {
           // 挂起（TK-159）：architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
           const cur = await board.getTask(id)
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以挂起任务或修改挂起条件')
+          wasBlocked = cur.status === 'blocked'
         }
         // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
         if (status === 'done' && ctx.discussionGate) await ctx.discussionGate(id, 'task_update')
@@ -962,6 +972,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(claims !== undefined ? { resources: claims } : {}),
           ...(discussions !== undefined ? { discussions } : {})
         })
+        // 挂起等 architect 的跟踪（TK-563）：architect 更新过或任务不再挂起 = 处理过；负责人带原因挂起 = 通知
+        if (ctx.architectWaits) {
+          const me = callerRole()
+          if (me === 'architect' || t.status !== 'blocked') await ctx.architectWaits.handled(id)
+          else if (me !== 'task-manager' && status === 'blocked' && !wasBlocked && t.blockedOn?.reason) await ctx.architectWaits.raise(t, labelOf(session))
+        }
         // 改成独占：提交独占申请（已有进行中申请的不重复）；改回共享的撤回由 app 在任务事件里处理
         let extra = ''
         if (resources !== undefined && ctx.resources && exclusiveClaim(t.resources, LOCAL_COMPUTE)) {
@@ -1332,7 +1348,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_request',
     {
       description:
-        '请求合并：任务进入 review。app 会自动向 reviewer 注入合并请求（休眠则先唤醒），合并结果也由 app 通知负责人（TK-422）。' +
+        '请求合并：任务进入 review。app 会自动安排检查与合并，合并结果也由 app 通知负责人（TK-422）。' +
         '任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在 merge_request 前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；用户留言也都回复之后才能请求合并',
       inputSchema: { taskId: z.string() }
     },
@@ -1551,7 +1567,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        '向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 triage 转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标',
+        `向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 ${direct ? 'app 直接' : 'triage '}转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标`,
       inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
     },
     ({ title, body, options, questions, images, quick, inputSeq }) =>
@@ -1559,7 +1575,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const split = splitQuestionBody(body, options, questions)
         const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
-        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会经 triage 转给你`
+        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你`
       })
   )
 
@@ -1653,7 +1669,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq })
         await events.append(buildMisrouteEvent(session, { inputSeq, from: me, to: targetRole, reason, text: input.text }))
         ctx.notifyTriage?.(handoffFeedback(inputSeq, me, targetRole, reason))
-        return `已把用户输入 #${inputSeq} 转交给 ${targetName}；已反馈给 triage。不要再自己回答用户。`
+        return `已把用户输入 #${inputSeq} 转交给 ${targetName}${direct ? '' : '；已反馈给 triage'}。不要再自己回答用户。`
       })
   )
 

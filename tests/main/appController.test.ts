@@ -1,4 +1,6 @@
+import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
 import { existsSync, rmSync } from 'node:fs'
+import { workerTier } from '../../src/shared/dispatchRules'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -17,12 +19,14 @@ import { execSnapshot, resetExecStats } from '../../src/main/execStats'
 import { IPC_PUSH } from '../../src/shared/ipc'
 import type { AgentListEntry, FlagshipEvent, ProjectConfig } from '../../src/shared/types'
 import type { ModelProfiles } from '../../src/shared/modelProfiles'
-import type { RemoteCommand } from '../../src/shared/remote'
-import { appendForm } from '@flagship/board-core'
 import type { ProjectContext as ProjectContextT } from '../../src/main/controller/types'
 import { manualClock } from '../helpers/clock'
 import { fakeCipher } from '../helpers/fakeCipher'
 import { waitFor } from '../helpers/waitFor'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { registerTools } from '../../src/main/mcp/tools'
 
 const project = (slug: string): ProjectConfig => ({
   slug,
@@ -2237,17 +2241,15 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
 describe('跨项目总览 (TK-211)', () => {
   const boardOf = async (slug: string) => (await controller.resolveMcp(slug, `${slug}-architect`, `tok-${slug}-architect`))?.board
 
-  it('额度（TK-266）：未接入时总览快照 source=none、手机快照无额度；注入 provider 后带数字', async () => {
+  it('额度（TK-266）：未接入时总览快照 source=none、注入 provider 后带数字', async () => {
     await seedProject('gamma')
     const snap = await controller.getOverview()
     expect(snap.quota.source).toBe('none')
     expect(snap.quota.fiveHour).toBeUndefined()
-    expect(controller.remoteQuota()).toBeUndefined()
     const withProvider = makeController({ quotaUsageProvider: { name: 'stub', read: async () => ({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 } }) } })
     await withProvider.getOverview() // 触发一次后台读取
-    await waitFor(() => withProvider.remoteQuota() !== undefined)
-    expect(withProvider.remoteQuota()).toMatchObject({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 }, source: 'stub' })
-    expect((await withProvider.getOverview()).quota.source).toBe('stub')
+    await waitFor(async () => (await withProvider.getOverview()).quota.source === 'stub')
+    expect((await withProvider.getOverview()).quota).toMatchObject({ fiveHour: { usedPct: 30 }, weekly: { usedPct: 55 }, source: 'stub' })
   })
 
   it('roadmap（TK-258）：已打开与已关闭的项目都带阶段进度；阶段 / 任务变化后推送 overviewChanged', async () => {
@@ -3487,6 +3489,74 @@ describe('回复主入口消息 (TK-147)', () => {
   })
 })
 
+describe('挂起等 architect：通知与不休眠（TK-563）', () => {
+  const MIN = 60_000
+  const architectText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:')).join('\n')
+  const allDormant = async (): Promise<boolean> => (await controller.getSessions(1)).every((s) => s.status === 'dormant')
+
+  async function setup(): Promise<{ id: string; call: (role: string, args: Record<string, unknown>) => Promise<void> }> {
+    await controller.openProject(1, 'alpha')
+    await watchTerminal('bg-alpha-architect')
+    ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('项目未加载')
+    const t = await ctx.board.createTask({ title: '示例任务', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    await ctx.board.dispatchTask(t.id, 'alpha-worker-1')
+    await ctx.board.claimTask(t.id, 'alpha-worker-1', 'task/demo')
+    const call = async (role: string, args: Record<string, unknown>): Promise<void> => {
+      const mcp = await controller.resolveMcp('alpha', `alpha-${role}`, `tok-alpha-${role}`)
+      if (!mcp) throw new Error('resolveMcp 失败')
+      const server = new McpServer({ name: 't', version: '0' })
+      registerTools(server, mcp)
+      const [a, b] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: 'c', version: '0' })
+      await Promise.all([server.connect(a), client.connect(b)])
+      const r = (await client.callTool({ name: 'task_update', arguments: { id: t.id, ...args } })) as { content: Array<{ text: string }>; isError?: boolean }
+      await client.close()
+      await server.close()
+      if (r.isError) throw new Error(r.content[0].text)
+    }
+    return { id: t.id, call }
+  }
+
+  it('worker 带原因挂起：architect 收到通知，12 分钟后项目没有休眠；处理过后恢复休眠', async () => {
+    const { id, call } = await setup()
+    await call('worker-1', { status: 'blocked', waitFor: { reason: '等决定接口' }, note: '做到一半' })
+    await waitFor(() => expect(architectText()).toContain(`${id}《示例任务》`))
+    await call('worker-1', { note: '补充一句' }) // 同一次挂起的重复更新：不重复通知
+    expect(architectText().split(`${id}《示例任务》`)).toHaveLength(2)
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 12 * MIN)
+    expect(await allDormant()).toBe(false)
+    await call('architect', { note: '接口按方案一，等外部环境' })
+    await controller.checkHibernate(t0 + 13 * MIN)
+    await controller.checkHibernate(t0 + 24 * MIN)
+    expect(await allDormant()).toBe(true)
+  })
+
+  it('architect 自己挂起、只等讨论或依赖：不通知，照常休眠', async () => {
+    const { id, call } = await setup()
+    await call('architect', { status: 'blocked', waitFor: { reason: '全局暂停' } })
+    const ctx = controller.contexts.get('alpha')
+    const dep = await ctx?.board.createTask({ title: '前置', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await ctx?.board.updateTask(dep?.id ?? '', 'alpha-architect', { status: 'blocked', waitFor: { reason: '外部' } })
+    const t0 = Date.now()
+    await controller.checkHibernate(t0)
+    await controller.checkHibernate(t0 + 12 * MIN)
+    expect(await allDormant()).toBe(true)
+    expect(architectText()).not.toContain(`${id}《示例任务》`)
+  })
+
+  it('worker 只等依赖：不通知', async () => {
+    const { id, call } = await setup()
+    const dep = await controller.contexts.get('alpha')?.board.createTask({ title: '前置', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await call('worker-1', { status: 'blocked', dependsOn: [dep?.id], note: '等前置' })
+    expect(await controller.contexts.get('alpha')?.architectWaits.pendingIds(await controller.contexts.get('alpha')!.board.listTasks())).toEqual([])
+    expect(architectText()).not.toContain(`${id}《`)
+  })
+})
+
 describe('项目空闲自动休眠（TK-133）', () => {
   const MIN = 60_000
   const statusOf = async (role: string): Promise<string | undefined> => (await controller.getSessions(1)).find((s) => s.role === role)?.status
@@ -3919,52 +3989,6 @@ describe('临时禁用 worker（TK-215）', () => {
   })
 })
 
-describe('手机远程指令路由（TK-267）', () => {
-  const base = (over: Record<string, unknown>): RemoteCommand => ({ id: 'cmd-0001-aaaa', ts: new Date().toISOString(), project: 'alpha', ...over }) as RemoteCommand
-  const ctxOf = (): ProjectContextT => {
-    const c = controller.contexts.get('alpha')
-    if (!c) throw new Error('no ctx')
-    return c
-  }
-
-  it('answer：表单答复走 assembleAnswer → 讨论回复（needs-user → answered）；纯文本回复；已作答的表单拒绝', async () => {
-    await controller.openProject(1, 'alpha')
-    const questions = [{ id: 'q1', prompt: '选哪个', type: 'single' as const, options: ['甲', '乙'] }]
-    const d = await ctxOf().board.createDiscussion({ title: '选型', body: appendForm('问题', questions), needsUser: true, createdBy: 'alpha-architect' })
-    await expect(controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, formKey: 'question', answers: { q1: { picked: [1] } }, text: '尽快' }))).resolves.toBe(`已回复 ${d.id}`)
-    const after = await ctxOf().board.getDiscussion(d.id)
-    expect(after.status).toBe('answered')
-    expect(after.body).toContain('1. 选哪个：选 B（乙）')
-    expect(after.body).toContain('补充：尽快')
-    await expect(controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, formKey: 'question', answers: { q1: { picked: [0] } } }))).rejects.toThrow(/已作答/)
-    await controller.remoteOps.execute(base({ type: 'answer', discussionId: d.id, text: '再补一句' }))
-    expect((await ctxOf().board.getDiscussion(d.id)).body).toContain('再补一句')
-  })
-
-  it('message：发到主入口（与界面同一路径）；提到别的已打开项目的名称也直接发（防发错检查已下线，TK-392）', async () => {
-    await controller.openProject(1, 'alpha')
-    await controller.openProject(2, 'beta')
-    await expect(controller.remoteOps.execute(base({ type: 'message', text: '手机上的消息' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
-    await expect(controller.remoteOps.execute(base({ type: 'message', text: '去看看 Project beta 的卡片' }))).resolves.toMatch(/^已发到主入口（#\d+）$/)
-    const events = await controller.listEvents(1)
-    expect(events.filter((e) => e.kind === 'user_input').map((e) => e.text)).toEqual(['手机上的消息', '去看看 Project beta 的卡片'])
-  })
-
-  it('session：worker 暂停 / 恢复 = 禁用 / 启用；重启走现有重启路径；非 worker 只能重启；审计事件写进时间线', async () => {
-    await controller.openProject(1, 'alpha')
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-worker-1', action: 'pause' }))).resolves.toContain('alpha-worker-1 已临时禁用')
-    expect(ctxOf().cfg.sessions.find((s) => s.role === 'worker-1')?.disabled).toMatchObject({ reason: '手机远程' })
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-worker-1', action: 'resume' }))).resolves.toContain('已启用')
-    expect(ctxOf().cfg.sessions.find((s) => s.role === 'worker-1')?.disabled).toBeUndefined()
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-reviewer', action: 'pause' }))).rejects.toThrow(/只支持重启/)
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'alpha-reviewer', action: 'restart' }))).resolves.toBe('已重启 alpha-reviewer')
-    await expect(controller.remoteOps.execute(base({ type: 'session', session: 'beta-worker-1', action: 'restart' }))).rejects.toThrow(/不属于项目 alpha/)
-    await expect(controller.remoteOps.execute(base({ project: 'beta', type: 'message', text: 'x' }))).rejects.toThrow(/未在电脑上打开/)
-    await controller.remoteOps.audit('alpha', '来自手机（我的手机）：重启会话 alpha-reviewer —— 已执行：已重启 alpha-reviewer')
-    expect((await controller.listEvents(1)).find((e) => e.kind === 'remote_command')).toMatchObject({ actor: 'user', text: expect.stringContaining('来自手机') })
-  })
-})
-
 describe('模型 Profile（TK-278）', () => {
   const cfgOf = async (): Promise<ProjectConfig | undefined> => new ProjectStore(paths).get('alpha')
   /** 6 槽位齐全的 Profile（worker-middle 用完整 id，triage 带 modelProvider 覆盖）。 */
@@ -4015,9 +4039,8 @@ describe('模型 Profile（TK-278）', () => {
     await controller.sessionAction(1, 'architect', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-architect', model: 'opus' })
     // 档位由槽位直接决定：worker-1 配置模型是 opus（推断 H），绑 worker-middle 后是 M
-    // 档位由槽位直接决定：worker-1 配置模型是 opus（推断 H），绑 worker-middle 后是 M（快照的 tier 字段）
-    const collected = await controller.remoteOps.collect()
-    expect(collected[0]?.sessions?.find((x) => x.name === 'alpha-worker-1')?.tier).toBe('M')
+    const worker = (await cfgOf())?.sessions.find((s) => s.role === 'worker-1')
+    expect(worker && workerTier(worker)).toBe('M')
   })
 
   it('切换 Profile 内容：绑定槽位的运行中会话标记重启，重启后用新模型；项目引用变更同样生效', async () => {
@@ -4596,5 +4619,341 @@ describe('项目设置保存到仓库（D-6 / TK-21）', () => {
     git('commit', '-q', '-m', 'bad settings')
     await expect(controller.applyRepoProjectSettings(1)).rejects.toThrow(/no-such-profile/)
     expect((await controller.getCurrentProject(1))?.name).toBe('Project alpha')
+  })
+})
+
+describe('消息直达 Architect（TK-555）', () => {
+  const ctxOf = (slug = 'alpha'): ProjectContextT => {
+    const c = controller.contexts.get(slug)
+    if (!c) throw new Error('no ctx')
+    return c
+  }
+  const ready = async (role: string, slug = 'alpha'): Promise<void> => {
+    await watchTerminal(`bg-${slug}-${role}`)
+    ptyData.get(`bg-${slug}-${role}`)?.('\x1b[?2004h')
+  }
+  const writesTo = (role: string, slug = 'alpha'): string[] => ptyWrites.filter((w) => w.startsWith(`bg-${slug}-${role}:`) && /\[input #\d+\]\n/.test(w))
+  const turnOn = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: true })
+  const turnOff = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: null })
+  const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
+  const routed = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed')
+  const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
+  /** 收尾：空闲满宽限期后停止两个角色（时间由参数给，不等真实时间） */
+  const settleAll = async (): Promise<void> => {
+    for (let i = 1; i <= 4; i++) await controller.roleSwitch.settle(ctxOf(), Date.now() + i * 61_000)
+  }
+
+  describe('每条入口', () => {
+    beforeEach(async () => {
+      await controller.openProject(1, 'alpha')
+      await turnOn()
+      await ready('architect')
+      await ready('worker-1')
+    })
+    afterEach(() => expect(writesTo('triage')).toEqual([]))
+
+    const expectOnly = async (role: string, tail: string): Promise<void> => {
+      const seq = (await inputs()).at(-1)?.seq
+      await waitFor(() => expect(writesTo(role).filter((w) => w.includes(`[input #${seq}]\n${tail}`))).toHaveLength(1))
+      await waitFor(async () => expect((await routed()).filter((e) => e.inputSeq === seq).map((e) => e.text)).toEqual([`→ alpha-${role}: 直接送达`]))
+    }
+
+    it('主入口：没有 @ → architect，原文一字不差', async () => {
+      await controller.sendUserInput(1, '改一下  卡片\n第二行 `code` <b>')
+      await expectOnly('architect', '用户消息：改一下  卡片\n第二行 `code` <b>')
+      expect(writesTo('worker-1')).toEqual([])
+    })
+
+    it('@ 一个会话 → 只给它；@ 多个 → 逐个送达；@ 已停用的角色 → architect', async () => {
+      await controller.sendUserInput(1, '@worker-1 先停一下')
+      await expectOnly('worker-1', '用户消息：@worker-1 先停一下')
+      expect(writesTo('architect')).toEqual([])
+      await controller.sendUserInput(1, '@worker-1 @architect 对一下')
+      const seq = (await inputs()).at(-1)?.seq
+      await waitFor(async () => expect((await routed()).filter((e) => e.inputSeq === seq).map((e) => e.text).sort()).toEqual(['→ alpha-architect: 直接送达', '→ alpha-worker-1: 直接送达']))
+      await controller.sendUserInput(1, '@task-manager 把 TK-1 提为 P0')
+      await expectOnly('architect', '用户消息：@task-manager 把 TK-1 提为 P0')
+    })
+
+    it('回复会话的消息 → 该会话（带引用）；回复已停用角色的消息 → architect', async () => {
+      const a = await ctxOf().events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
+      await controller.sendUserInput(1, '再改一处', [], a.seq)
+      const s1 = (await inputs()).at(-1)?.seq
+      await waitFor(() => expect(writesTo('worker-1').at(-1)).toMatch(new RegExp(`\\[input #${s1}\\]\\n\\[回复 #${a.seq} alpha-worker-1 .*："做完了"\\]\\n用户消息：再改一处`)))
+      const b = await ctxOf().events.append({ actor: 'alpha-task-manager', kind: 'message_to_user', text: '已提为 P0' })
+      await controller.sendUserInput(1, '谢谢，再查一下', [], b.seq)
+      const s2 = (await inputs()).at(-1)?.seq
+      await waitFor(() => expect(writesTo('architect').at(-1)).toMatch(new RegExp(`\\[input #${s2}\\]\\n\\[回复 #${b.seq} alpha-task-manager .*："已提为 P0"\\]\\n用户消息：谢谢，再查一下`)))
+    })
+
+    it('阶段、Roadmap：交 architect，保留对象标记', async () => {
+      const p = await ctxOf().board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+      await controller.sendToObject(1, 'phase', p.id, '改目标')
+      await expectOnly('architect', `用户消息：[关于阶段 ${p.id}]\n改目标`)
+      await controller.sendToRoadmap(1, undefined, '合并两个阶段')
+      await expectOnly('architect', '用户消息：[关于 Roadmap]\n合并两个阶段')
+    })
+
+    it('@ 计划任务 → architect，正文开头标明要调整的对象', async () => {
+      await ctxOf().schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task: { title: '合并', body: 'b', priority: 'P2' }, createdBy: 'alpha-architect' })
+      await controller.sendUserInput(1, '@daily-merge 改成 10 点')
+      await expectOnly('architect', '用户消息：[调整 scheduler daily-merge]\n@daily-merge 改成 10 点')
+    })
+
+    it('从别的项目移过来的消息也直接送达', async () => {
+      await controller.openProject(2, 'beta')
+      await controller.sendUserInput(2, '发错项目了')
+      const seq = (await controller.listEvents(2)).find((e) => e.kind === 'user_input')?.seq ?? 0
+      await controller.moveUserInput(2, seq, 'alpha')
+      await waitFor(() => expect(writesTo('architect').some((w) => w.includes('发错项目了'))).toBe(true))
+    })
+  })
+
+  /** 运行状态页（TK-558）据此算送达耗时 */
+  const runLog = async (): Promise<string[]> => (await readFile(join(paths.projectDir('alpha'), 'run-log.jsonl'), 'utf8')).split('\n').filter((l) => l.includes('"delivery"'))
+
+  it('收件人忙碌：用户消息立即写出并记「正忙」，app 事件仍等空闲', async () => {
+    alive = alive.map((a) => (a.name === 'alpha-architect' ? { ...a, status: 'busy' as const } : a))
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await ready('architect')
+    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步')
+    await controller.sendUserInput(1, '停')
+    await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
+    expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
+    await waitFor(async () => expect((await routed()).at(-1)?.text).toBe('→ alpha-architect: 已送达（收件人正忙）'))
+    const seq = (await routed()).at(-1)?.inputSeq
+    await waitFor(async () => expect((await runLog()).map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ key: `input:${seq}`, session: 'alpha-architect' })]))
+  })
+
+  it('送达前退出 app：重启后送达且只送一次', async () => {
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await controller.sendUserInput(1, '重启后还要在') // 终端没就绪，还没写出
+    const file = join(paths.projectDir('alpha'), 'pending-injections.json')
+    await waitFor(async () => expect(await readFile(file, 'utf8')).toContain('重启后还要在'))
+    expect(writesTo('architect')).toEqual([])
+    await controller.disposeAsync()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    await ready('architect')
+    await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
+    await waitFor(async () => expect(await readFile(file, 'utf8')).not.toContain('重启后还要在'))
+    expect(await routed()).toHaveLength(1)
+    await ready('architect')
+    expect(writesTo('architect')).toHaveLength(1)
+    expect(await runLog()).toHaveLength(1)
+  })
+
+  it('写进会话后、记账前退出：重启后从会话记录认出已送达，不再送第二次', async () => {
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await controller.sendUserInput(1, '已经写进去了')
+    const seq = (await inputs())[0].seq
+    const file = join(paths.projectDir('alpha'), 'pending-injections.json')
+    await waitFor(async () => expect(await readFile(file, 'utf8')).toContain('已经写进去了'))
+    await controller.disposeAsync()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController({ readTranscriptTail: async () => `{"type":"queue-operation","content":"[input #${seq}]\\n用户消息：已经写进去了"}` })
+    await controller.openProject(1, 'alpha')
+    await waitFor(async () => expect(await readFile(file, 'utf8')).not.toContain('已经写进去了'))
+    await ready('architect')
+    expect(writesTo('architect')).toEqual([])
+    expect((await routed()).map((e) => e.inputSeq)).toEqual([seq])
+  })
+
+  it('打开：立即隐藏，triage 队列里的输入改为直送，空闲后停止；重开项目保持；关闭后恢复', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.sendUserInput(1, '切换前发的') // triage 终端没就绪，还在它的队列里
+    const p = await ctxOf().board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
+    await controller.sendToObject(1, 'phase', p.id, '切换前的阶段消息')
+    await turnOn()
+    expect(await roles()).toEqual(['architect', 'worker-1', 'reviewer'])
+    await ready('architect')
+    await waitFor(() => expect(writesTo('architect')).toHaveLength(2))
+    expect(writesTo('architect')[0]).toContain('用户消息：切换前发的')
+    expect(writesTo('architect')[1]).toContain(`用户消息：[关于阶段 ${p.id}]\n切换前的阶段消息`)
+    expect(stopped).toEqual([])
+    await settleAll()
+    expect(stopped).toEqual(['bg-alpha-triage', 'bg-alpha-task-manager'])
+
+    await controller.disposeAsync()
+    started = []
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    expect(await roles()).toEqual(['architect', 'worker-1', 'reviewer'])
+    expect(started).toEqual([])
+
+    await turnOff()
+    await waitFor(() => expect(started.map((s) => s.name).sort()).toEqual(['alpha-task-manager', 'alpha-triage']))
+    expect(await roles()).toEqual(ROLES)
+    ptyWrites = []
+    ptyData = new Map()
+    await controller.sendUserInput(1, '关掉以后')
+    expect(writesTo('architect')).toEqual([])
+  })
+
+  it('triage 收到却没转发的输入：停止它之后由 app 送达，不丢不重', async () => {
+    await controller.openProject(1, 'alpha')
+    await ready('triage')
+    await controller.sendUserInput(1, '写给过 triage')
+    await waitFor(() => expect(writesTo('triage')).toHaveLength(1))
+    await turnOn()
+    await ready('architect')
+    expect(writesTo('architect')).toEqual([])
+    await settleAll()
+    await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
+    await waitFor(async () => expect(await routed()).toHaveLength(1))
+    await settleAll()
+    expect(writesTo('architect')).toHaveLength(1)
+  })
+
+  it('还没停下就关掉：不停止、不重启', async () => {
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await turnOff()
+    await settleAll()
+    expect(stopped).toEqual([])
+    expect(started).toEqual([])
+    expect(await roles()).toEqual(ROLES)
+  })
+
+  it('打开时通知 architect 并附上两个角色的 memory，原文件不动', async () => {
+    await controller.openProject(1, 'alpha')
+    await ctxOf().memory.append('triage', '用户喜欢简短的回复', 'user')
+    await turnOn()
+    await ready('architect')
+    await waitFor(() => expect(ptyWrites.some((w) => w.includes('用户打开了「消息直达 Architect」') && w.includes('用户喜欢简短的回复'))).toBe(true))
+    expect((await ctxOf().memory.read('triage')).content).toContain('用户喜欢简短的回复')
+  })
+
+  it('不再例行走查；依赖问题通知 architect，同一问题只通知一次', async () => {
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await ready('architect')
+    const { board } = ctxOf()
+    const a = await board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    const b = await board.createTask({ title: 'B', body: 'b', priority: 'P1', createdBy: 'alpha-architect', dependsOn: [a.id] })
+    await board.updateTask(a.id, 'alpha-architect', { status: 'cancelled' })
+    const notices = (): string[] => ptyWrites.filter((w) => w.includes('依赖检查发现'))
+    await controller.checkTaskReviews(Date.now())
+    await waitFor(() => expect(notices()).toHaveLength(1))
+    expect(notices()[0]).toContain(`${b.id}《B》依赖的 ${a.id} 已取消`)
+    await controller.checkTaskReviews(Date.now() + 60 * 60_000)
+    expect(notices()).toHaveLength(1)
+    expect(ptyWrites.some((w) => w.includes('例行走查'))).toBe(false)
+  })
+
+  it('超过 2 分钟没送达：标「未送达」；重新发送不会送两次', async () => {
+    await controller.openProject(1, 'alpha')
+    await turnOn()
+    await controller.sendUserInput(1, '等会话准备好')
+    const seq = (await inputs())[0].seq
+    await controller.checkUndelivered(Date.now() + 3 * 60_000)
+    expect((await controller.listEvents(1)).filter((e) => e.kind === 'error' && e.inputSeq === seq).map((e) => e.text)[0]).toContain('没有送达 alpha-architect')
+    await controller.resendInput(1, seq)
+    await ready('architect')
+    await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
+    await waitFor(async () => expect(await routed()).toHaveLength(1))
+  })
+
+  it('没有 architect 会话的项目不能打开', async () => {
+    await new ProjectStore(paths).save({ ...project('alpha'), sessions: project('alpha').sessions.filter((s) => s.role !== 'architect') })
+    await controller.openProject(1, 'alpha')
+    await expect(turnOn()).rejects.toThrow('没有 architect 会话')
+  })
+})
+
+describe('app 自动合并的开关（TK-557）', () => {
+  const ctxOf = (): ProjectContextT => {
+    const c = controller.contexts.get('alpha')
+    if (!c) throw new Error('no ctx')
+    return c
+  }
+  const checks = { commands: ['true'] }
+  const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
+  const settle = (ms: number): Promise<void> => controller.roleSwitch.settle(ctxOf(), Date.now() + ms)
+  const reviewerKeys = (): string[] => ctxOf().injectors.get('alpha-reviewer')?.keys() ?? []
+  const reviewing = async (): Promise<string> => {
+    const { board } = ctxOf()
+    const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'user', level: 3 })
+    await board.dispatchTask(t.id, 'alpha-worker-1')
+    await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    await board.updateTask(t.id, 'alpha-worker-1', { status: 'review' })
+    return t.id
+  }
+  const requested = (id: string): Promise<unknown> => ctxOf().events.append({ actor: 'alpha-worker-1', kind: 'merge_requested', ref: id, text: `请求合并 ${id}` })
+
+  beforeEach(async () => {
+    const store = new ProjectStore(paths)
+    const cfg = await store.get('alpha')
+    if (!cfg) throw new Error('no cfg')
+    await store.save({ ...cfg, sessions: cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'worktree' as const } : s)) })
+  })
+
+  it('没有合并检查时不能打开；打开后不能清除合并检查', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.updateProjectSettings(1, { appMerge: true })).rejects.toThrow('还没有设置合并检查')
+    expect(ctxOf().cfg.appMerge).toBeUndefined()
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await expect(controller.updateProjectSettings(1, { mergeChecks: null })).rejects.toThrow('不能清除合并检查')
+    expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
+  })
+
+  it('打开：reviewer 立即隐藏，做完手上的才停；期间 app 不动它的目录，新请求不再给它', async () => {
+    await controller.openProject(1, 'alpha')
+    const id = await reviewing()
+    await requested(id)
+    await waitFor(() => expect(reviewerKeys()).toContain(`merge-request:${id}`))
+    let branch: string | undefined = `review/${id}-20260101000000`
+    ctxOf().mergeWorktreeBranch = async () => branch
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    expect(await roles()).toEqual(ROLES.filter((r) => r !== 'reviewer'))
+    expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([]) // 没开始的收回
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual([]) // 手上的合并还没做完
+    await waitFor(() => expect(ctxOf().appMerge.view()).toMatchObject({ enabled: true, queue: [id], waiting: '等 reviewer 做完手上的' }))
+    await requested(id)
+    expect(ctxOf().appMerge.active).toBeUndefined()
+    expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([])
+    branch = undefined
+    await settle(62_000)
+    await settle(130_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+  })
+
+  it('关闭：先等 app 做完手上的，再启动 reviewer，并把待合并的任务交给它', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+    let finish = (): void => undefined
+    ctxOf().appMerge.drain = () => new Promise((resolve) => (finish = resolve))
+    const id = await reviewing()
+    await controller.updateProjectSettings(1, { appMerge: null }) // 不等合并做完就保存好
+    expect(started.map((s) => s.name)).toEqual([])
+    finish()
+    await waitFor(() => expect(started.map((s) => s.name)).toEqual(['alpha-reviewer']))
+    expect(reviewerKeys()).toContain(`merge-request:${id}`)
+  })
+
+  it('app 合并或跑压力段期间，项目不算空闲（休眠与后台自动关闭）', async () => {
+    await controller.openProject(1, 'alpha')
+    const idle = await inspectBackground(ctxOf())
+    const working = vi.spyOn(ctxOf().appMerge, 'working', 'get').mockReturnValue(true)
+    expect((await inspectBackground(ctxOf())).busySessions).toBe(idle.busySessions + 1)
+    const now = Date.now()
+    await controller.checkHibernate(now + 60 * 60_000)
+    await controller.checkHibernate(now + 120 * 60_000)
+    expect(ctxOf().sessions.list().some((s) => s.status === 'dormant')).toBe(false)
+    working.mockRestore()
+    await controller.checkHibernate(now + 180 * 60_000)
+    await controller.checkHibernate(now + 240 * 60_000)
+    expect(ctxOf().sessions.list().some((s) => s.status === 'dormant')).toBe(true)
   })
 })

@@ -21,7 +21,7 @@ function mainEntryPath(): string {
  * 禁用 macOS 窗口状态恢复（TK-307）：这两项以命令行参数传给 AppKit（NSUserDefaults 的参数域，只对这个进程生效，不写任何全局 defaults）。
  * 否则 e2e 进程被 SIGKILL / 崩溃后，下次启动同一个 Electron.app（bundle id com.github.Electron）时 macOS 会弹出系统模态框
  * “The last time you opened Electron, it unexpectedly quit while reopening windows…”，抢焦点，违反 e2e“默认无打扰”约定。
- * mobile.spec 的 host 进程同样要带上。
+ * demo-player.spec 的 host 进程同样要带上。
  */
 export const NO_WINDOW_RESTORE_ARGS = ['-ApplePersistenceIgnoreState', 'YES', '-NSQuitAlwaysKeepsWindows', 'NO'] as const
 
@@ -73,7 +73,13 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
   const proc = app.electronApp.process()
   if (proc.exitCode === null && proc.signalCode === null) {
     const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
-    await app.electronApp.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => undefined)
+    await app.electronApp
+      .evaluate(async ({ app: electronApp }) => {
+        // 先结束终端再退出，否则 node-pty 的退出回调会让进程在退出时崩溃（TK-564）
+        await (globalThis as { flagshipDrainPtys?: () => Promise<void> }).flagshipDrainPtys?.()
+        electronApp.exit(0)
+      })
+      .catch(() => undefined)
     let timer: NodeJS.Timeout | undefined
     const timedOut = await Promise.race([
       exited.then(() => false),

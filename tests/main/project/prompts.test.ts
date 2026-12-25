@@ -7,9 +7,12 @@ import commonTpl from '../../../resources/prompts/common.md?raw'
 import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import { BUILTIN_PROFILES } from '../../../src/main/session/modelProvider'
 import { MemoryStore } from '../../../src/main/store/memoryStore'
+import { defaultSessions } from '../../../src/main/store/projectStore'
+import type { ProjectConfig } from '../../../src/shared/types'
 import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import {
   applyRoleSections,
+  applySwitchSections,
   envKeysFor,
   initialPromptFor,
   MONITOR_NO_CHECK_PROMPT,
@@ -22,6 +25,8 @@ import {
   TRIAGE_RESUME_PROMPT,
   writePromptFiles
 } from '../../../src/main/project/prompts'
+
+import { guideTopics, readGuide } from '../../../src/main/project/guides'
 
 const sessionNames = {
   triage: 'flagship-triage',
@@ -713,7 +718,8 @@ describe('worker 改版（D-80，TK-420）', () => {
   // 模板原文（不含 common）：体积与残留词都按 worker.md 本身判断
   const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
   it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加讨论回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
-    expect(Buffer.byteLength(raw)).toBeLessThan(8000)
+    // 按项目开关取舍后的两种结果都要在上限内（TK-555）
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
     for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
   })
   it('被打回分三类处理；提交被钩子拦下不绕过；等待 / 暂停 / 挂起合成一张表', () => {
@@ -1295,11 +1301,30 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
   })
 })
 
+describe('architect 响应用户（TK-566）', () => {
+  const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
+
+  it('「响应用户」在启动与恢复之前；四种开关组合都有，且没有残留开关标记', () => {
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) {
+      const out = applySwitchSections(raw, on)
+      expect(out, JSON.stringify(on)).toContain('## 响应用户')
+      expect(out.indexOf('## 响应用户'), JSON.stringify(on)).toBeLessThan(out.indexOf('## 启动与恢复'))
+      expect(out, JSON.stringify(on)).not.toContain('<!-- switch')
+      for (const k of ['先回一句', '费时工作按性质分', '后台助手只查不改', '3 分钟兜底', '不卡在一步里', '新消息插进来']) expect(out, JSON.stringify(on)).toContain(k)
+    }
+  })
+
+  it('渲染结果含新段落；其他角色的模板不含这段', () => {
+    expect(renderPrompt('architect', vars)).toContain('## 响应用户')
+    expect(renderPrompt('worker-1', vars)).not.toContain('## 响应用户')
+  })
+})
+
 describe('architect 提示词改版（D-83 / TK-431）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
-  it('不超过 16.4KB（TK-63 增加讨论回贴结论规则后由 16KB 放宽）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    expect(Buffer.byteLength(raw, 'utf8')).toBeLessThanOrEqual(16_800)
+  it('不超过 18KB（TK-63 由 16KB 放宽到 16.4KB；TK-566 加入「响应用户」六条规则后放宽到 18KB）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(18_000)
     for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
     expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })
@@ -1355,5 +1380,75 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
   it('自建任务用 selfAssign；带 reason 的挂起不自动解除', () => {
     expect(raw).toContain('selfAssign=true')
     expect(raw).toContain('带 `reason` 的挂起不自动解除')
+  })
+})
+
+describe('按项目开关取舍的段落（TK-555）', () => {
+  const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...switchCfg, ...(on ? { directToArchitect: true } : {}) }, Object.fromEntries(switchCfg.sessions.map((s) => [s.role, `demo-${s.role}`])))
+  const switchCfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions() }
+
+  it('switch-on / switch-off 二选一，标记行不进结果；嵌套、未闭合、不认识的开关报错', () => {
+    const t = 'a\n<!-- switch-off: directToArchitect -->\nold\n<!-- /switch -->\n<!-- switch-on: directToArchitect -->\nnew\n<!-- /switch -->\nb'
+    expect(applySwitchSections(t)).toBe('a\nold\nb')
+    expect(applySwitchSections(t, ['directToArchitect'])).toBe('a\nnew\nb')
+    expect(() => applySwitchSections('<!-- switch-on: nope -->\n<!-- /switch -->')).toThrow('不认识的开关')
+    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\nx')).toThrow('没有闭合')
+    expect(() => applySwitchSections('<!-- /switch -->')).toThrow('多余')
+    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\n<!-- switch-off: directToArchitect -->')).toThrow('嵌套')
+  })
+
+  it('打开后，仍在用的角色的提示词不再提到 triage / task-manager；architect 有看板操作指引与查重叠的要求', () => {
+    for (const role of ['architect', 'worker-1', 'reviewer']) {
+      const on = renderPrompt(role, vars(true))
+      expect(on, role).not.toMatch(/triage|task-manager/)
+      expect(on, role).not.toContain('switch-o')
+      expect(renderPrompt(role, vars(false)), role).toMatch(/triage/)
+    }
+    const a = renderPrompt('architect', vars(true))
+    expect(a).toContain('guide(board)')
+    expect(a).toContain('建任务前查重叠和矛盾')
+    expect(renderPrompt('architect', vars(false))).not.toContain('guide(board)')
+  })
+
+  it('guide(board) 只在打开时列出和可读', async () => {
+    const { guideIndex, readGuide } = await import('../../../src/main/project/guides')
+    expect(guideIndex(vars(false))).not.toContain('- board')
+    expect(() => readGuide('board', 'architect', vars(false))).toThrow('没有名为 board')
+    expect(guideIndex(vars(true))).toContain('- board')
+    expect(readGuide('board', 'architect', vars(true))).toContain('session_restart')
+  })
+})
+
+describe('app 自动合并（TK-557）', () => {
+  const cfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions(), mergeChecks: { commands: ['make check'], stress: { commands: ['make stress'] } } }
+  const names = Object.fromEntries(cfg.sessions.map((s) => [s.role, `demo-${s.role}`]))
+  const render = (role: string, over: Partial<ProjectConfig>): string => renderPrompt(role, promptVarsFor({ ...cfg, ...over }, names))
+
+  it('打开后 worker / architect / triage 的提示词不再提到 reviewer，关闭时照旧', () => {
+    for (const role of ['worker-1', 'architect', 'triage']) {
+      expect(render(role, {})).toContain('reviewer')
+      expect(render(role, { appMerge: true })).not.toContain('reviewer')
+      expect(render(role, { appMerge: true, directToArchitect: true })).not.toContain('reviewer')
+      expect(render(role, { appMerge: true })).not.toContain('<!--')
+    }
+    const worker = render('worker-1', { appMerge: true })
+    expect(worker).toContain('app 合并前会按下面的检查执行')
+    expect(worker).toContain('压力段在合并后由 app 补跑')
+  })
+
+  it('guide：合并细节只在有 reviewer 时列出，其余按开关取舍', () => {
+    const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...cfg, ...(on ? { appMerge: true } : {}) }, names)
+    expect(guideTopics(vars(false))).toContain('review-landing')
+    expect(guideTopics(vars(true))).not.toContain('review-landing')
+    expect(readGuide('resources', 'worker-1', vars(false))).toContain('## reviewer')
+    expect(readGuide('resources', 'worker-1', vars(true))).not.toContain('reviewer')
+  })
+
+  it('行内开关：可以写在开关段落里；写错时报错', () => {
+    const t = '<!-- switch-on: directToArchitect -->\n甲<!--on:appMerge-->乙<!--off-->丙<!--/-->\n<!-- /switch -->'
+    expect(applySwitchSections(t, ['directToArchitect'])).toBe('甲丙')
+    expect(applySwitchSections(t, ['directToArchitect', 'appMerge'])).toBe('甲乙')
+    expect(() => applySwitchSections('<!--on:appMerge-->乙<!--/-->')).toThrow('没有闭合')
+    expect(() => applySwitchSections('<!--on:nope-->乙<!--off--><!--/-->')).toThrow('不认识的开关')
   })
 })

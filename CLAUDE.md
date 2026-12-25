@@ -22,6 +22,8 @@ volta run yarn typecheck
 volta run yarn test
 ```
 
+项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
+
 项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。检查分两段：
 
 - **轻量段**：每次合并都跑，即上面的四条命令（默认档）。分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck，涉及代码才跑全量（含 test）。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
@@ -32,7 +34,7 @@ volta run yarn test
 以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
-- **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `mobileHost.cjs`）也必须带这组参数。
+- **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `pageHost.cjs`）也必须带这组参数。
 - **原生对话框默认自动应答（TK-445）**：e2e 模式（`FLAGSHIP_E2E=1`）下主进程启动时给 `dialog.showMessageBox` 装默认桩：不弹窗，直接按第一个按钮（确认）作答并记日志；`dialog.showOpenDialog` 视为取消。窗口是隐藏的，没人点原生框会让主进程里等它的流程（停止 / 关闭项目的忙碌确认、退出确认、发布确认……）永远卡住，e2e 超时且 Electron 进程残留。需要断言 / 控制应答的用例照旧在测试里再次替换 `dialog.showMessageBox`（覆盖默认桩，见 `e2e/background-project.spec.ts`）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
@@ -106,6 +108,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
 - **仓库目录与集成目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**集成目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用集成目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
+- **主进程里启动一次性子进程一律用 `src/main/proc/boundedExec.ts` 的 `execBounded`**（TK-564），不直接用 `execFile`：后者没设超时会一直等，设了 `timeout` 也只发 SIGTERM，子进程不退出就永远不回调。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。

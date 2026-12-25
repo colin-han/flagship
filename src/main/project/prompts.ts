@@ -10,6 +10,7 @@ import monitorTpl from '../../../resources/prompts/monitor.md?raw'
 import workerTpl from '../../../resources/prompts/worker.md?raw'
 import { isMonitor, isWorker } from '../../shared/roles'
 import { monitorLabel } from '../../shared/monitorIdentity'
+import { ROLE_SWITCH_KEYS, switchOn, type RoleSwitchKey } from '../../shared/roleSwitches'
 import { sessionLabel } from '../../shared/workerIdentity'
 import { mergeChecksSection, type MergeChecks } from '../../shared/mergeChecks'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
@@ -40,6 +41,8 @@ export interface PromptVars {
   memories?: Record<string, string>
   /** Monitor 角色 → 当前处理要求（D-82：并入系统提示词，批次头只附版本号 v<n>；writePromptFiles 从 Monitor 存储读入） */
   monitorInstructions?: Record<string, MonitorInstructions>
+  /** 已打开的停用角色开关（TK-555）：决定模板里 switch-on / switch-off 段落的取舍 */
+  switches?: readonly RoleSwitchKey[]
 }
 
 /** Monitor 的处理要求全文与版本号（v<n> = 历史中处理要求的旧版本数 + 1）。 */
@@ -61,7 +64,8 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     monitorRoles: cfg.sessions.filter(isMonitor).map((s) => s.role),
     identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
-    ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {})
+    ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {}),
+    switches: ROLE_SWITCH_KEYS.filter((k) => switchOn(cfg, k))
   }
 }
 
@@ -114,6 +118,47 @@ export function applyRoleSections(text: string, kind: Template): string {
   return out.join('\n')
 }
 
+const INLINE_SWITCH_RE = /<!--on:([\w-]+)-->(.*?)<!--off-->(.*?)<!--\/-->/g
+
+/** 行内按开关取舍（TK-557）：`<!--on:开关-->打开时的文字<!--off-->关闭时的文字<!--/-->`，可以写在开关段落里面。 */
+function applyInlineSwitches(text: string, on: readonly RoleSwitchKey[]): string {
+  const out = text.replace(INLINE_SWITCH_RE, (_m, name: string, a: string, b: string) => {
+    const key = ROLE_SWITCH_KEYS.find((k) => k === name)
+    if (!key) throw new Error(`提示词模板：不认识的开关 ${name}（可用：${ROLE_SWITCH_KEYS.join(' / ')}）`)
+    return on.includes(key) ? a : b
+  })
+  if (/<!--(on:[^>]*|off|\/)-->/.test(out)) throw new Error('提示词模板：行内开关没有闭合或缺少 <!--off-->')
+  return out
+}
+
+const SWITCH_OPEN_RE = /^<!--\s*switch-(on|off):\s*([\w-]+)\s*-->$/
+const SWITCH_CLOSE_RE = /^<!--\s*\/switch\s*-->$/
+
+/**
+ * 按项目开关取舍的段落（TK-555）：单独成行的 `<!-- switch-on: <开关> -->` … `<!-- /switch -->` 只在开关打开时保留，
+ * `switch-off` 只在关闭时保留；标记行一律去掉。先于角色段落处理，可以写在角色段落里面，自身不能嵌套。
+ */
+export function applySwitchSections(template: string, on: readonly RoleSwitchKey[] = []): string {
+  const text = applyInlineSwitches(template, on)
+  const out: string[] = []
+  let open: { keep: boolean; line: number } | undefined
+  text.split('\n').forEach((raw, idx) => {
+    const line = raw.trim()
+    const o = SWITCH_OPEN_RE.exec(line)
+    if (o) {
+      if (open) throw new Error(`提示词模板第 ${idx + 1} 行：开关段落不能嵌套（第 ${open.line} 行的还没闭合）`)
+      const key = ROLE_SWITCH_KEYS.find((k) => k === o[2])
+      if (!key) throw new Error(`提示词模板第 ${idx + 1} 行：不认识的开关 ${o[2]}（可用：${ROLE_SWITCH_KEYS.join(' / ')}）`)
+      open = { keep: on.includes(key) === (o[1] === 'on'), line: idx + 1 }
+    } else if (SWITCH_CLOSE_RE.test(line)) {
+      if (!open) throw new Error(`提示词模板第 ${idx + 1} 行：多余的闭合标记 ${line}`)
+      open = undefined
+    } else if (!open || open.keep) out.push(raw)
+  })
+  if (open) throw new Error(`提示词模板第 ${open.line} 行：开关段落没有闭合`)
+  return out.join('\n')
+}
+
 const TEMPLATES: Record<Template, string> = {
   triage: triageTpl,
   architect: architectTpl,
@@ -163,11 +208,11 @@ export function fillPlaceholders(tpl: string, role: string, vars: PromptVars): s
 /** common.md + 角色模板（worker-N 共用 worker.md），替换全部占位符；有未知/残留占位符时抛错。 */
 export function renderPrompt(role: string, vars: PromptVars): string {
   const tplName = templateOf(role, vars)
-  const tpl = applyRoleSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, tplName)
+  const tpl = applyRoleSections(applySwitchSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, vars.switches), tplName)
   const out = fillPlaceholders(tpl, role, vars)
   const instr = tplName === 'monitor' ? monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
-  const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName)) : ''
+  const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
   return `${out}${instr}${checks}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
 }
 

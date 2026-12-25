@@ -346,6 +346,25 @@ describe('直改：重启', () => {
     expect((await app.reviews.data(id)).outcome).toMatchObject({ kind: 'merged', commit: landed })
   })
 
+  it('写「已合入」之前分支已删除；写结果时退出，重启补上记录', async () => {
+    let app = boot()
+    const { id, branch } = await startWith(app, FIX)
+    await submit(app, id)
+    const head = await git(wt, 'rev-parse', 'HEAD')
+    let left: string | undefined
+    app.reviews.finish = async () => {
+      left = await git(repo, 'branch', '--list', branch)
+      throw new Error('app 退出')
+    }
+    await expect(act(app, id, 'merge')).rejects.toThrow('app 退出')
+    expect(left).toBe('')
+    app = boot()
+    await app.quick.activate()
+    expect(await trunk()).toBe(head)
+    expect((await board.getDiscussion(id)).status).toBe('settled')
+    expect(await app.quick.list()).toEqual([])
+  })
+
   it('检查被中断：重启后重新检查并开审查', async () => {
     checks = { commands: [], quick: { commands: ['echo ok'] } }
     const real = runner

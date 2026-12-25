@@ -28,13 +28,15 @@ interface Rig {
   created: Array<Record<string, unknown>>
   events: FlagshipEvent[]
   bridge: string[]
+  /** 直接送达（TK-555） */
+  injected: Array<{ session: string; text: string }>
   woken: string[]
 }
 
-function makeRig(existingBound: boolean): Rig {
+function makeRig(existingBound: boolean, direct = false): Rig {
   const events: FlagshipEvent[] = []
-  const rig: Rig = { svc: undefined as unknown as UserInputService, openForFile: [], replies: [], created: [], events, bridge: [], woken: [] }
-  const cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', sessions: [] } as unknown as ProjectConfig
+  const rig: Rig = { svc: undefined as unknown as UserInputService, openForFile: [], replies: [], created: [], events, bridge: [], injected: [], woken: [] }
+  const cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', sessions: [], ...(direct ? { directToArchitect: true } : {}) } as unknown as ProjectConfig
   const ctx = {
     cfg,
     sessionNames: { architect: 'demo-architect', triage: 'demo-triage' },
@@ -62,12 +64,27 @@ function makeRig(existingBound: boolean): Rig {
   const host = {
     requireBound: () => ctx,
     hibernate: { noteUserMessage: () => undefined },
+    injectorFor: (_c: unknown, session: string) => ({ enqueueOnce: (_key: string, text: string) => void rig.injected.push({ session, text }) }),
     wakeSession: (_c: unknown, name: string) => void rig.woken.push(name),
     replyDiscussion: async (_w: number, id: string, body: string) => void rig.replies.push({ id, body })
   } as unknown as UserInputServiceHost
   rig.svc = new UserInputService(host)
   return rig
 }
+
+describe('打开「消息直达 Architect」（TK-555）', () => {
+  it('文档 / 图片预览里的输入直接送给 architect，标记与原文不变，不经 triage', async () => {
+    const rig = makeRig(false, true)
+    await rig.svc.sendToFilePreview(1, 'docs/a.md', undefined, '帮我看看')
+    await rig.svc.sendToFilePreview(1, 'logo.png', undefined, '换个颜色')
+    expect(rig.bridge).toEqual([])
+    expect(rig.injected.map((i) => i.session)).toEqual(['demo-architect', 'demo-architect'])
+    expect(rig.injected[0].text).toContain('用户消息：[关于文档 docs/a.md，讨论 D-9]')
+    expect(rig.injected[0].text).toMatch(/\n帮我看看$/)
+    expect(rig.injected[1].text).toContain('用户消息：[关于文件 logo.png，讨论 D-7]')
+    expect(rig.injected[1].text).toMatch(/\n换个颜色$/)
+  })
+})
 
 describe('sendToFilePreview', () => {
   it('md 文件已绑定讨论：作为该讨论的回复，不新建讨论', async () => {

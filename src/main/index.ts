@@ -1,3 +1,4 @@
+import './health/threadpool' // 必须最先：设置线程池大小
 import type { ModelProviderMigration } from './settings'
 import { readDaemonLogTail } from './session/daemonLog'
 import { spawn as spawnProcess } from 'node:child_process'
@@ -26,13 +27,16 @@ import { attachContextMenu } from './contextMenu'
 import { startMcpServer } from './mcp/mcpServer'
 import { writeCliAccess } from './external/access'
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
-import { installE2eDialogStubs, isE2eHeadless } from './e2eMode'
+import { installE2eDialogStubs, isE2eHeadless, isE2eMode } from './e2eMode'
 import { createOAuthUsageProvider } from './quotaOAuthProvider'
 import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { StartupLog } from './startupLog'
 import { writeLaunchOk } from './update/launchState'
 import { clearOverlays, overlayRoot, resolveOverlay } from './update/hotUpdate'
+import { HangGuard, hangReportText, takeHangReport } from './health/hangGuard'
+import { HealthMonitor } from './health/healthMonitor'
+import { PtyDrain } from './session/ptyDrain'
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -66,6 +70,8 @@ function toggleProjectSettings(id: number): void {
 let controller: AppController | undefined
 /** 关闭 / 退出 / 重启的统一流程（controller 就绪后创建） */
 let coordinator: CloseCoordinator | undefined
+/** 打开着的终端：退出前先结束它们（见 PtyDrain） */
+const ptys = new PtyDrain()
 /** 启动健康标记：MCP 已监听且首个窗口加载完成后写 launch-ok，回滚守护据此判断新版本是否启动成功。 */
 const launch = { mcpUp: false, windowLoaded: false, written: false, dataDir: '' }
 
@@ -197,6 +203,8 @@ function guardFrames(win: BrowserWindow, id: number): void {
 const e2eHeadless = isE2eHeadless(process.env)
 // e2e 模式：原生对话框装默认桩（自动确认），避免隐藏窗口里的确认框卡住测试（TK-445）
 installE2eDialogStubs(dialog)
+// e2e 用 app.exit(0) 直接退出，不经过 before-quit：让测试辅助先收尾终端，避免退出时崩溃
+if (isE2eMode(process.env)) Object.assign(globalThis, { flagshipDrainPtys: () => ptys.drain() })
 
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {
@@ -602,6 +610,22 @@ if (settings) {
   } else {
     const appSettings = settings
     let mcp: { close(): Promise<void> } | undefined
+    // 卡死守护与平时留痕（TK-564）。e2e 默认不启动守护，专门的用例用 FLAGSHIP_HANG_GUARD=1 打开
+    const guard = new HangGuard({
+      script: app.isPackaged ? join(process.resourcesPath, 'bin', 'hang-guard.sh') : join(__dirname, '../../resources/bin/hang-guard.sh'),
+      dataDir: paths.dataDir,
+      appPath: app.isPackaged ? appLocation.bundlePath : undefined,
+      relaunch: [process.execPath, ...process.argv.slice(1)],
+      onError: (m) => console.error(`[守护] ${m}`)
+    })
+    const refreshGuard = (): void => guard.refresh(appSettings.hangGuard !== false && (!isE2eMode(process.env) || process.env.FLAGSHIP_HANG_GUARD === '1'))
+    const health = new HealthMonitor({ dataDir: paths.dataDir, busy: () => controller?.isUpdatingOrReleasing() ?? false, terminals: () => ptys.size, onLog: refreshGuard })
+    try {
+      health.start()
+      refreshGuard()
+    } catch (e) {
+      console.error('[守护] 启动失败：', errMsg(e))
+    }
 
     app.on('second-instance', () => {
       const id = lastFocusedId ?? [...windows.keys()].at(-1)
@@ -661,7 +685,7 @@ if (settings) {
         isOnline: () => net.isOnline(),
         onBattery: () => powerMonitor.isOnBatteryPower(),
         session: { readDaemonLog: () => readDaemonLogTail() },
-        spawnPty: (file, args, opts) => pty.spawn(file, args, { name: 'xterm-256color', ...opts }),
+        spawnPty: (file, args, opts) => ptys.track(pty.spawn(file, args, { name: 'xterm-256color', ...opts })),
         // ico / icns 项目图标转 png（nativeImage 按路径读取，支持当前平台的原生图标格式）
         rasterizeIcon: (file) => {
           const img = nativeImage.createFromPath(file)
@@ -672,13 +696,13 @@ if (settings) {
         ...(process.env.FLAGSHIP_E2E === '1' ? {} : { quotaUsageProvider: createOAuthUsageProvider() }),
         // 智能 Profile（TK-333）：e2e 从 FLAGSHIP_GATEWAY_FILE 读网关，轮询与防抖缩短
         ...(process.env.FLAGSHIP_E2E === '1' ? { gateway: { pollMs: 300, confirmDelayMs: 100, allowFastPoll: true } } : {}),
+        onSettingsChanged: refreshGuard, // 卡死守护的开关立即生效
         // 智能 Profile 确认被取消：不再确认，停止全部项目的 agent 后退出
         quitStopAll: () => void coordinator?.requestQuit({ stopWithoutConfirm: true })
       })
       controller = c
       startup.mark('AppController 已创建（含读取设置 / 密钥库）')
       if (envMigration) void c.settingsOps.migrateModelProviders(envMigration)
-      c.remote.start() // 手机远程（TK-267）：没有配对时不发任何请求
       void c.workers.migrateAddLowWorker().catch((e: unknown) => console.error('[迁移] 添加 W-L-2 失败：', e instanceof Error ? e.message : String(e))) // TK-369
       void c.settingsOps.backfillRecentCustomModels() // TK-217：首次启动从已有项目补齐"用过的自定义模型"
       if (login.warning) c.reportAppError(login.warning)
@@ -749,6 +773,7 @@ if (settings) {
         if (suspendedAt === undefined) return
         const slept = Date.now() - suspendedAt
         suspendedAt = undefined
+        health.noteWake()
         void c.noteSystemSleep(slept)
         c.smartNetwork.trigger('系统唤醒') // 睡眠期间可能换了网络（TK-333）
       })
@@ -816,19 +841,30 @@ if (settings) {
       // 恢复上次各窗口打开的项目；没有可恢复的就开一个空窗口（项目选择页会列出后台运行中的项目）。
       const restore = await c.windowsToRestore()
       const background = await c.backgroundToRestore()
+      // 上次卡死被守护重启：恢复后在各项目时间线说明何时卡死、停了多久、证据在哪
+      const hang = await takeHangReport(paths.dataDir)
+      const hangText = hang && hangReportText(hang, paths.dataDir)
+      if (hangText) console.warn(`[守护] ${hangText}`)
+      const noteHang = (slug: string): void => {
+        if (hangText) c.noteHang(slug, hangText)
+      }
       if (restore.length === 0) createWindow()
       for (const w of restore) {
         const id = createWindow(w.geometry)
         startup.mark(`窗口 ${id} 已创建`)
-        if (w.slug !== null) void c.restoreProject(id, w.slug)
+        if (w.slug !== null) {
+          const slug = w.slug
+          void c.restoreProject(id, slug).then(() => noteHang(slug))
+        }
       }
       // 上次在后台运行（没有窗口）的项目仍以后台方式恢复（D-57）
       for (const slug of background) {
         startup.mark(`${slug}: 以后台方式恢复`)
-        void c.startInBackground(slug)
+        void c.startInBackground(slug).then(() => noteHang(slug))
       }
     })
 
+    let ptysDrained = false
     app.on('before-quit', (e) => {
       // Cmd+Q / 系统退出：先走 coordinator（忙碌 agent 确认、停止 agent），处理完它会再次 app.quit()。
       if (coordinator?.shouldInterceptQuit()) {
@@ -837,9 +873,18 @@ if (settings) {
         return
       }
       controller?.prepareQuit()
+      if (ptys.size > 0 && !ptysDrained) {
+        e.preventDefault()
+        void ptys.drain().finally(() => {
+          ptysDrained = true
+          app.quit()
+        })
+      }
     })
 
     app.on('will-quit', () => {
+      health.stop() // 先告诉守护这是正常退出
+      guard.stop()
       controller?.dispose()
       void mcp?.close().catch((e: unknown) => console.error('[MCP] 关闭服务失败：', errMsg(e)))
     })

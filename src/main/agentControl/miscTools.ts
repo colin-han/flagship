@@ -13,7 +13,7 @@ import type { AgentToolHandler } from './agentControlService'
  * - R1：`flagship_worker_add`；
  * - R2：`flagship_project_create`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、
  *   `flagship_sessions_restart_all`、`flagship_secret_set`。
- * R3（故意不开放，没有对应工具）：读取密钥明文、手机远程配对 / token、删除项目数据 / worktree / 分支、向其他终端写入、发布。
+ * R3（故意不开放，没有对应工具）：读取密钥明文、删除项目数据 / worktree / 分支、向其他终端写入、发布。
  * 写入都复用界面已有的实现（见 agentControlOps 的装配），这里只生成改动、校验参数与做执行适配。
  */
 

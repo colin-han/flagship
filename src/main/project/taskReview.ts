@@ -1,6 +1,6 @@
 import type { EventKind, FlagshipEvent, Phase, SessionStatus, Task } from '../../shared/types'
 import { isHeldByPhase } from '@flagship/board-core'
-import { sanitizeInput, wrapInput } from './triageBridge'
+import { sanitizeInput, StartupHold, wrapInput } from './triageBridge'
 
 /** 默认走查间隔（分钟）；settings.taskReviewIntervalMin 可改，0 = 关闭。 */
 export const DEFAULT_TASK_REVIEW_INTERVAL_MIN = 30
@@ -59,59 +59,100 @@ export interface SessionInjectorOptions {
   /** 会话休眠（空闲被守护进程回收）时唤醒它；唤醒后状态变 idle，由 flush 再次触发写出（TK-125） */
   wake?: () => void
   /**
-   * 持久化钩子（TK-140）：只用于 wake=false 的条目（"等收件人醒来再投递"，app 重启不能丢）。
+   * 持久化钩子（TK-140）：用于 wake=false 的条目（"等收件人醒来再投递"）与 immediate 的用户消息（TK-555），app 重启不能丢。
    * 入队时 add、投递成功后 remove；返回的 Promise 失败由钩子自己处理，不影响队列。
    */
   persist?: {
-    add: (entry: { key: string; text: string; createdAt: number }) => void
+    add: (entry: { key: string; text: string; createdAt: number; immediate?: true }) => void
     remove: (key: string) => void
   }
   /** 一条消息成功写出后回调（跨项目沟通据此确认对方已接收，TK-361） */
-  onDelivered?: (key: string) => void
+  onDelivered?: (key: string, info: { busy: boolean; immediate: boolean }) => void | Promise<void>
   now?: () => number
 }
+
+interface QueuedInjection {
+  key: string
+  text: string
+  wake: boolean
+  /** 用户消息：会话忙碌时也立即写出，并且一律落盘（TK-555） */
+  immediate: boolean
+  /** app 事件，但要落盘：app 重启后仍要送达（重启后不为它唤醒） */
+  durable: boolean
+  createdAt: number
+}
+
+const persisted = (q: QueuedInjection): boolean => q.immediate || q.durable || !q.wake
 
 /**
  * 向某个会话的 PTY 注入 app 事件（如走查）。与 TriageBridge 的区别：只在会话**空闲**时写出
  * （忙碌时排队，等空闲再发，不打断它手上的活）；同一 key 的消息排队中不重复入队。
+ * 例外是直接送达的用户消息（immediate）：忙碌时也写出。
  */
 export class SessionInjector {
-  private readonly queue: { key: string; text: string; wake: boolean; createdAt: number }[] = []
+  private readonly queue: QueuedInjection[] = []
   private flushing = false
+  private readonly hold: StartupHold
 
-  constructor(private readonly opts: SessionInjectorOptions) {}
+  constructor(private readonly opts: SessionInjectorOptions) {
+    this.hold = new StartupHold(() => this.flush(), opts.now)
+  }
 
   /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
-  enqueueOnce(key: string, text: string, opts: { wake?: boolean } = {}): boolean {
+  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
     // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
-    const entry = { key, text: sanitizeInput(text), wake: opts.wake !== false, createdAt: (this.opts.now ?? Date.now)() }
-    this.queue.push(entry)
-    if (!entry.wake) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt })
+    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, createdAt: (this.opts.now ?? Date.now)() }
+    this.push(entry)
+    if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}) })
     this.flush()
     return true
   }
 
-  /** 启动时把落盘的待投递条目放回队列（不唤醒、不重复落盘；同 key 已在队列中则忽略）。 */
-  restore(entry: { key: string; text: string; createdAt: number }): void {
+  /** 用户消息排在 app 事件前面，彼此之间保持先后。 */
+  private push(entry: QueuedInjection): void {
+    const at = entry.immediate ? this.queue.findIndex((q) => !q.immediate) : -1
+    if (at < 0) this.queue.push(entry)
+    else this.queue.splice(at, 0, entry)
+  }
+
+  /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。app 事件不唤醒收件人，用户消息（immediate）照常唤醒。 */
+  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean }): void {
     if (this.queue.some((q) => q.key === entry.key)) return
-    this.queue.push({ key: entry.key, text: entry.text, wake: false, createdAt: entry.createdAt })
+    const immediate = entry.immediate === true
+    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, createdAt: entry.createdAt })
     this.flush()
+  }
+
+  /** 排队中的 key；immediateOnly = 只要用户消息（未送达检测据此判断是否还没写出）。 */
+  keys(opts: { immediateOnly?: boolean } = {}): string[] {
+    return this.queue.filter((q) => !opts.immediateOnly || q.immediate).map((q) => q.key)
+  }
+
+  /** 撤回一条还没写出的条目（含落盘的那份）；已写出 / 不存在返回 undefined。 */
+  cancel(key: string): { key: string; text: string } | undefined {
+    const i = this.queue.findIndex((q) => q.key === key)
+    if (i < 0) return undefined
+    const [q] = this.queue.splice(i, 1)
+    if (persisted(q)) this.opts.persist?.remove(q.key)
+    return { key: q.key, text: q.text }
   }
 
   get pending(): number {
     return this.queue.length
   }
 
-  /** 按序写出队列；不会抛出。会话不是 idle 时保留在队列里。 */
+  /** 按序写出队列；不会抛出。app 事件只在 idle 时写出；用户消息（immediate）忙碌时也写出——claude 在两次工具调用之间读到它（TK-555 实测）。 */
   flush(): void {
     if (this.flushing) return
     this.flushing = true
     try {
+      this.hold.observe(this.opts.getStatus())
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
         if (status === 'dormant' && this.queue[0].wake) this.opts.wake?.()
-        if (status !== 'idle') return
+        const busyOk = this.queue[0].immediate && status === 'busy' && !this.hold.active(status)
+        if (status !== 'idle' && !busyOk) return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {
           this.opts.write(this.opts.sessionName, wrapInput(this.queue[0].text))
@@ -124,13 +165,19 @@ export class SessionInjector {
           return
         }
         const done = this.queue.shift()
-        if (done && !done.wake) this.opts.persist?.remove(done.key)
         if (done) {
+          // 用户消息先记账（写 routed）再删落盘的那份：两步之间退出 app，重启后能查出它已经送达
+          const forget = (): void => {
+            if (persisted(done)) this.opts.persist?.remove(done.key)
+          }
+          let noted: void | Promise<void> = undefined
           try {
-            this.opts.onDelivered?.(done.key)
+            noted = this.opts.onDelivered?.(done.key, { busy: status === 'busy', immediate: done.immediate })
           } catch {
             // 回调出错不能影响队列
           }
+          if (done.immediate && noted) void noted.then(forget, forget)
+          else forget()
         }
       }
     } finally {

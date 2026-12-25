@@ -165,7 +165,6 @@ export const IPC = {
   listCoserProfiles: 'flagship:listCoserProfiles',
   importCoserProfile: 'flagship:importCoserProfile',
   testProfileConnection: 'flagship:testProfileConnection',
-  remoteState: 'flagship:remoteState',
   networkState: 'flagship:networkState',
   openLocalNetworkSettings: 'flagship:openLocalNetworkSettings',
   listSkills: 'flagship:listSkills',
@@ -184,6 +183,11 @@ export const IPC = {
   cliUninstall: 'flagship:cliUninstall',
   /** 资源与独占锁（TK-492）：锁全貌 / 待确认申请 / 确认 / 撤回 / 修改定义 / 调整队列 / 立即结束独占 */
   resourceSnapshot: 'flagship:resourceSnapshot',
+  /** app 自动合并（TK-557）：状态 / 命令输出 / 取消当前合并 / 重试停下的任务 */
+  appMergeView: 'flagship:appMergeView',
+  appMergeLog: 'flagship:appMergeLog',
+  appMergeCancel: 'flagship:appMergeCancel',
+  appMergeRetry: 'flagship:appMergeRetry',
   resourcePendingList: 'flagship:resourcePendingList',
   resourceDecide: 'flagship:resourceDecide',
   resourceCancel: 'flagship:resourceCancel',
@@ -200,11 +204,6 @@ export const IPC = {
   agentRequestDecide: 'flagship:agentRequestDecide',
   agentGrantList: 'flagship:agentGrantList',
   agentGrantRevoke: 'flagship:agentGrantRevoke',
-  remoteSetRelay: 'flagship:remoteSetRelay',
-  remoteSetAdminToken: 'flagship:remoteSetAdminToken',
-  remotePair: 'flagship:remotePair',
-  remoteRevoke: 'flagship:remoteRevoke',
-  remotePageHash: 'flagship:remotePageHash',
   listOpenProjects: 'flagship:listOpenProjects',
   moveUserInput: 'flagship:moveUserInput',
   getUpdateStatus: 'flagship:getUpdateStatus',
@@ -267,14 +266,13 @@ export const IPC_PUSH = {
   archiveConfirm: 'flagship:push:archiveConfirm',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
-  /** 手机远程（TK-267）状态变化：设置页刷新 */
-  remoteState: 'flagship:push:remoteState',
   /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */
   agentRequestsChanged: 'flagship:push:agentRequestsChanged',
   /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
   resourceChanged: 'flagship:push:resourceChanged',
+  appMerge: 'flagship:push:appMerge',
   resourcePending: 'flagship:push:resourcePending',
   /** 外部程序的消息（D-117）：来源名单或待确认的新来源有变化 */
   externalChanged: 'flagship:push:externalChanged',

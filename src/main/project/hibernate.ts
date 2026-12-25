@@ -19,6 +19,8 @@ export interface HibernateInput {
   busyOperations: readonly string[]
   /** 讨论里"已回答"、等 agent 处理的数量 */
   answeredDiscussions: number
+  /** 挂起后还在等 architect 处理的任务号（TK-563） */
+  architectWaits?: readonly string[]
   /** 用户最近一次在主入口发消息（user_input）的时间（TK-353）；没有则不传 */
   lastUserMessageAt?: number
 }
@@ -48,6 +50,7 @@ export function hibernateBlockers(i: HibernateInput): string[] {
   })
   if (typing.length > 0) out.push(`用户正在操作：${typing.map((s) => s.name).join('、')}`)
   if (i.lastUserMessageAt !== undefined && i.now - i.lastUserMessageAt < i.idleMin * 60_000) out.push('用户最近发过消息')
+  if (i.architectWaits && i.architectWaits.length > 0) out.push(`有挂起任务在等 architect 处理：${i.architectWaits.join('、')}`)
   for (const op of i.busyOperations) out.push(op)
   if (i.answeredDiscussions > 0) out.push(`有 ${i.answeredDiscussions} 个已回答、待处理的讨论`)
   return out

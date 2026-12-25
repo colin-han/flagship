@@ -26,6 +26,8 @@ import { buildAgentEntries } from '../project/agents'
 import { cleanControl } from '../project/triageBridge'
 import { routeWithJev } from '../project/jevTriage'
 import { projectFileRoot } from './integration'
+import { directMessage, inputKey, inputSeqOfKey, targetMarkOf } from '../project/directInput'
+import { activeSessionNames, switchedOnText, switchOn } from '../../shared/roleSwitches'
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
@@ -48,7 +50,7 @@ export function replyDirectRecipient(
   return o.mentions.length === 1 && o.mentions[0] === to ? to : undefined
 }
 
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'quota' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
 
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -74,7 +76,7 @@ export class UserInputService {
     await this.sendUserInputTo(this.h.requireBound(windowId), text, attachments, replyToSeq)
   }
 
-  /** 同 {@link sendUserInput}，按项目上下文发送（手机远程的 message 指令走这里，TK-267）；返回写入的 user_input 事件 seq。 */
+  /** 同 {@link sendUserInput}，按项目上下文发送；返回写入的 user_input 事件 seq。 */
   async sendUserInputTo(ctx: ProjectContext, text: string, attachments: Attachment[] = [], replyToSeq?: number): Promise<number> {
     const checked = this.checkAttachments(ctx, attachments)
     let replyTo: ReplyTo | undefined
@@ -86,7 +88,7 @@ export class UserInputService {
     // @ 解析（含 Monitor / scheduler 交 architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
     const targets = await this.mentionTargetsOf(ctx, text)
     const configTargets = targets.configTargets
-    const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, ctx.sessionNames) : undefined, targets.recipients)
+    const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, activeSessionNames(ctx.cfg, ctx.sessionNames)) : undefined, targets.recipients)
     this.h.hibernate.noteUserMessage(ctx.cfg.slug) // 发消息重置项目空闲计时（TK-353）
     const event = await ctx.events.append({
       actor: USER,
@@ -108,7 +110,9 @@ export class UserInputService {
    * 置信度够就由 app 直接投递并记 routed 事件，不够 / 出错 / 超时回落给 triage。同一项目的 Jev 路由串行，保持输入顺序。
    */
   private deliverInput(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments: readonly Attachment[]; configTargets: readonly ConfigTarget[] }): void {
-    const viaTriage = (): void => ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
+    if (this.isDirect(ctx)) return this.handOver(ctx, text, seq, o)
+    // Jev 选收件人期间开关可能打开，所以到这一步才决定走哪条路
+    const viaTriage = (): void => this.handOver(ctx, text, seq, o)
     // 追问直达（D-96 M4）：回复 agent 的消息且没有别的 @ / 配置对象 / skill 时，直接投递给被回复消息的发送者，Haiku / Jev 两种模式都不再分诊
     const direct = replyDirectRecipient(ctx, text, o)
     if (direct !== undefined) return void this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
@@ -122,6 +126,74 @@ export class UserInputService {
       viaTriage()
     })
     this.jevChain.set(ctx.cfg.slug, next)
+  }
+
+  /** 本项目是否打开了「消息直达 Architect」（TK-555）。 */
+  private isDirect(ctx: ProjectContext): boolean {
+    return switchOn(ctx.cfg, 'directToArchitect')
+  }
+
+  /**
+   * 把一条已记账的用户输入交出去：默认写进 triage 会话由它转发；打开「消息直达 Architect」后由 app 直接送达——
+   * 有 @ / 回复对象时逐个送给它们，没有就送给 architect；收件人忙碌时也立即写出，没送达的落盘（TK-555）。
+   */
+  private handOver(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments?: readonly Attachment[]; configTargets?: readonly ConfigTarget[] }): void {
+    if (!this.isDirect(ctx)) return ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
+    const names = activeSessionNames(ctx.cfg, ctx.sessionNames)
+    const live = new Set(Object.values(names))
+    const wanted = o.mentions.filter((m) => live.has(m))
+    const to = wanted.length > 0 ? wanted : names['architect'] === undefined ? [] : [names['architect']]
+    const message = directMessage(seq, text, o)
+    for (const name of to) {
+      this.h.wakeSession(ctx, name)
+      this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), message, { immediate: true })
+    }
+  }
+
+  /** 还没写给收件人的用户输入（直接送达的队列）：编号 → 仍在等的收件人。 */
+  private queuedDirect(ctx: ProjectContext): Map<number, string[]> {
+    const out = new Map<number, string[]>()
+    for (const [name, inj] of ctx.injectors) {
+      for (const key of inj.keys({ immediateOnly: true })) {
+        const seq = inputSeqOfKey(key)
+        if (seq !== undefined) out.set(seq, [...(out.get(seq) ?? []), name])
+      }
+    }
+    return out
+  }
+
+  /** 没有任何处理记录、也不在直接送达队列里的输入（直接投递到讨论 / 任务的不经转发，不算）。 */
+  private async unhandledInputs(ctx: ProjectContext, match: (e: FlagshipEvent) => boolean): Promise<FlagshipEvent[]> {
+    const events = await ctx.events.list()
+    const handled = new Set(events.filter((e) => e.inputSeq !== undefined && !['input_resent', 'error'].includes(e.kind)).map((e) => e.inputSeq))
+    const queued = this.queuedDirect(ctx)
+    return events.filter((e) => e.kind === 'user_input' && !(e.targetRef !== undefined && e.mentions === undefined) && !handled.has(e.seq) && !queued.has(e.seq) && match(e))
+  }
+
+  /** 停用 triage 的收尾（TK-555）：还没写给它的输入由 app 直接送达；返回它手上是否已经没有未转发的输入。 */
+  async drainTriage(ctx: ProjectContext): Promise<boolean> {
+    const waiting = new Map(ctx.bridge.takeQueuedInputs().map((q) => [q.seq, q.text]))
+    if (waiting.size > 0) {
+      const events = await ctx.events.list()
+      const { routes } = buildRouting(events)
+      for (const e of events) {
+        const queued = waiting.get(e.seq)
+        if (e.kind === 'user_input' && queued !== undefined && !routes.has(e.seq)) await this.reinject(ctx, e, targetMarkOf(queued, e.text))
+      }
+    }
+    return (await this.unhandledInputs(ctx, (e) => ctx.bridge.writtenAt(e.seq) !== undefined)).length === 0
+  }
+
+  /**
+   * triage 已停止：打开开关之前发的、它收到了却没转发的输入由 app 直接送达。
+   * 「是否写给过 triage」只在内存里，收尾中途重启过 app 就不知道了，所以按时间线判断：近 30 分钟内、没有任何处理记录的都算。
+   */
+  async takeOverTriage(ctx: ProjectContext, now: number = Date.now()): Promise<void> {
+    await this.drainTriage(ctx)
+    const events = await ctx.events.list()
+    const on = events.findLast((e) => e.kind === 'session_status' && e.text.startsWith(switchedOnText('directToArchitect')))?.seq ?? 0
+    const unhandled = await this.unhandledInputs(ctx, (e) => e.seq < on && now - Date.parse(e.ts) < REQUEUE_WINDOW_MS)
+    for (const e of unhandled) await this.reinject(ctx, e)
   }
 
   /** app 直接把输入投递给某会话（不经 triage）：唤醒、排队注入，并记一条 routed 事件（时间线上显示「→ 收件人」）。 */
@@ -176,6 +248,7 @@ export class UserInputService {
       { roster, recent, board }
     )
     if (outcome.kind === 'fallback') return note(outcome.reason)
+    if (this.isDirect(ctx)) return viaTriage() // 选择期间打开了「消息直达 Architect」：改走直接送达
     const name = outcome.recipient
     this.h.wakeSession(ctx, name)
     this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n用户消息：${cleanControl(text)}${attachmentSection(attachments)}`)
@@ -209,7 +282,7 @@ export class UserInputService {
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
       const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
-      ctx.bridge.userInput(`${phaseMessagePrefix(ref)}\n${text}`, event.seq, [architect], checked, [])
+      this.handOver(ctx, `${phaseMessagePrefix(ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
       return
     }
     await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
@@ -228,7 +301,7 @@ export class UserInputService {
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
-    ctx.bridge.userInput(`${roadmapMessagePrefix()}\n${text}`, event.seq, [architect], checked, [])
+    this.handOver(ctx, `${roadmapMessagePrefix()}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
   }
 
   /**
@@ -265,7 +338,7 @@ export class UserInputService {
           : r.uncommitted
             ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
             : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
-      ctx.bridge.userInput(`${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, [architect], checked, [])
+      this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
     }
     return ids
   }
@@ -307,14 +380,14 @@ export class UserInputService {
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
-    ctx.bridge.userInput(`${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, [architect], checked, [])
+    this.handOver(ctx, `${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
     return d.id
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
-    return parseMentionTargets(text, ctx.sessionNames, { monitors: monitors.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions, monitorRefs: new Map(monitors.flatMap((w) => (w.config.monitorId === undefined ? [] : [[w.config.monitorId, w.name] as const]))), schedulerRefs: new Map(schedulers.map((s) => [Number(s.id.slice(2)), s.name] as const)) })
+    return parseMentionTargets(text, activeSessionNames(ctx.cfg, ctx.sessionNames), { monitors: monitors.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions, monitorRefs: new Map(monitors.flatMap((w) => (w.config.monitorId === undefined ? [] : [[w.config.monitorId, w.name] as const]))), schedulerRefs: new Map(schedulers.map((s) => [Number(s.id.slice(2)), s.name] as const)) })
   }
 
   /** 当前窗口的项目及"其他已打开项目"（绑定了窗口的）；「移到其他项目…」菜单据此列出目标。 */
@@ -357,7 +430,7 @@ export class UserInputService {
       ...(replyTo ? { replyTo } : {}),
       ...(copied.length > 0 ? { attachments: copied } : {})
     })
-    target.bridge.userInput(withReplyPrefix(text, replyTo), event.seq, mentions, copied, configTargets)
+    this.handOver(target, text, event.seq, { ...(replyTo ? { replyTo } : {}), mentions, attachments: copied, configTargets })
     this.h.deps.host.focus(targetWindow)
   }
 
@@ -378,6 +451,8 @@ export class UserInputService {
     await this.forwardUserInput(windowId, targetSlug, input.text, input.attachments ?? [], ctx.cfg.name, input.replyTo)
     const targetName = target?.cfg.name ?? targetSlug
     await ctx.events.append({ actor: USER, kind: 'input_moved', inputSeq, movedTo: targetName, text: `用户输入 #${inputSeq} 已移到 ${targetName}` })
+    // 还没写给收件人的那几份直接撤回（TK-555）
+    for (const inj of ctx.injectors.values()) if (inj.keys({ immediateOnly: true }).includes(inputKey(inputSeq))) inj.cancel(inputKey(inputSeq))
     const known = new Set(Object.values(ctx.sessionNames))
     for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
       const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
@@ -465,7 +540,9 @@ export class UserInputService {
       for (const ctx of this.h.contexts.values()) {
         if (!ctx.activated) continue
         try {
+          const direct = this.isDirect(ctx)
           const queued = ctx.bridge.queuedSeqs()
+          const queuedTo = this.queuedDirect(ctx)
           let events = await ctx.events.list()
           if (await this.fallbackToArchitect(ctx, events, now)) events = await ctx.events.list()
           for (const e of findUndelivered(events, now)) {
@@ -473,10 +550,16 @@ export class UserInputService {
             if (queued.has(e.seq)) continue
             const writtenAt = ctx.bridge.writtenAt(e.seq)
             if (writtenAt !== undefined && now - writtenAt < UNDELIVERED_MS) continue
+            // 直接送达（TK-555）：收件人账号限额中的等额度恢复后自动补送，不算未送达
+            const waiting = queuedTo.get(e.seq) ?? []
+            const roleOf = (name: string): string => Object.entries(ctx.sessionNames).find(([, n]) => n === name)?.[0] ?? name
+            if (waiting.length > 0 && waiting.every((n) => this.h.quota.limitOf(ctx, roleOf(n)))) continue
             // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 讨论在处理 → 保持 error（本机看板 TK-27）；
             // 同一输入的重复检查经 issueKey 合并为 notice，不再标红
             await ctx.issues.report({
-              text: `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`,
+              text: direct
+                ? `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有送达${waiting.length > 0 ? ` ${waiting.join('、')}（会话还没准备好，准备好后会自动送达）` : ''}，可在消息气泡上点"重新发送"`
+                : `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`,
               issueKey: `undelivered:${ctx.cfg.slug}:${e.seq}`,
               level: 'error',
               inputSeq: e.seq
@@ -498,6 +581,7 @@ export class UserInputService {
    * 返回是否有输入被兜底（调用方据此重读事件）。
    */
   private async fallbackToArchitect(ctx: ProjectContext, events: readonly FlagshipEvent[], now: number): Promise<boolean> {
+    if (this.isDirect(ctx)) return false // 由停用 triage 的收尾流程接手（TK-555）
     const status = ctx.sessions.list().find((r) => r.name === ctx.triageName)?.status
     if (status !== 'idle') this.triageIdleSince.delete(ctx.cfg.slug)
     else if (!this.triageIdleSince.has(ctx.cfg.slug)) this.triageIdleSince.set(ctx.cfg.slug, now)
@@ -531,10 +615,35 @@ export class UserInputService {
     await this.reinject(ctx, input)
   }
 
+  /** 补回发送时加的对象标记（阶段 / Roadmap / 文档；事件里只存了 targetRef 与原文）。 */
+  private async withTargetPrefix(ctx: ProjectContext, input: FlagshipEvent): Promise<string> {
+    const ref = input.targetRef
+    if (ref === undefined) return input.text
+    if (ref === ROADMAP_REF) return `${roadmapMessagePrefix()}\n${input.text}`
+    if (objectKindOf(ref) === 'phase') return `${phaseMessagePrefix(ref)}\n${input.text}`
+    if (objectKindOf(ref) !== 'discussion') return input.text
+    const d = await ctx.board.getDiscussion(ref).catch(() => undefined)
+    return `${d?.repoPath === undefined ? `[关于讨论 ${ref}]` : repoFileMessagePrefix(ref, d.repoPath)}\n${input.text}`
+  }
+
   /** 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析。同编号已在队列里则不重复入队。 */
-  private async reinject(ctx: ProjectContext, input: FlagshipEvent): Promise<void> {
+  private async reinject(ctx: ProjectContext, input: FlagshipEvent, mark?: string): Promise<void> {
     const parsed = input.mentions === undefined ? await this.mentionTargetsOf(ctx, input.text) : undefined
-    ctx.bridge.userInput(withReplyPrefix(input.text, input.replyTo), input.seq, input.mentions ?? parsed?.recipients ?? [], input.attachments, input.configTargets ?? parsed?.configTargets ?? [])
+    // 已在直接送达的队列里（会话还没准备好）：只补一次唤醒与写出，不重复入队
+    const waiting = this.queuedDirect(ctx).get(input.seq)
+    if (waiting) {
+      for (const name of waiting) {
+        this.h.wakeSession(ctx, name)
+        ctx.injectors.get(name)?.flush()
+      }
+      return
+    }
+    this.handOver(ctx, mark !== undefined ? `${mark}\n${input.text}` : this.isDirect(ctx) ? await this.withTargetPrefix(ctx, input) : input.text, input.seq, {
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+      mentions: input.mentions ?? parsed?.recipients ?? [],
+      ...(input.attachments ? { attachments: input.attachments } : {}),
+      configTargets: input.configTargets ?? parsed?.configTargets ?? []
+    })
   }
 
   /**
@@ -543,6 +652,7 @@ export class UserInputService {
    * 不写 input_resent 事件（用户没有操作）；已在队列里的（同编号）不重复入队。返回重新入队的条数。
    */
   async requeueUnrouted(ctx: ProjectContext, now: number = Date.now()): Promise<number> {
+    if (this.isDirect(ctx)) return 0 // triage 已停用，它没转发的由收尾流程接手（TK-555）
     const events = await ctx.events.list()
     const { routes } = buildRouting(events)
     const moved = movedInputs(events)

@@ -1,3 +1,4 @@
+import { ArchitectWaits } from '../project/architectWait'
 import { RunLogWriter } from '../runStats/runLog'
 import { QuickChangeService } from '../review/quickChangeService'
 import { quickCheckRunner } from '../review/quickCheckRunner'
@@ -13,6 +14,11 @@ import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
+import { AppMerger } from '../review/appMerger'
+import { createDecisionReviewer, decisionReviewRuntime } from '../review/decisionReview'
+import { reviewUsageFile } from '../cost/activityUsage'
+import { mergeSessionConfig, reviewerAlive } from './roleSwitch'
+import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { IssuesService } from './issues'
 import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../project/discussionTaskSync'
 import { TaskDiscussionSync } from '../project/taskDiscussionSync'
@@ -23,7 +29,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { IPC_PUSH } from '../../shared/ipc'
-import type { ProjectConfig } from '../../shared/types'
+import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { writeMcpConfig } from '../mcp/mcpServer'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import { sessionNamesOf } from '../project/createProject'
@@ -33,7 +39,7 @@ import { BatchSessionGate } from '../monitor/batchSessionGate'
 import { roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
-import { setupEnv } from '../git/worktreeSetup'
+import { runSetupCommand, setupEnv } from '../git/worktreeSetup'
 import { resolveProfile } from '../session/modelProvider'
 import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
@@ -65,7 +71,7 @@ import { workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -212,7 +218,8 @@ export class ContextFactory {
       sessions: async () => {
         const tasks = await ctx.board.listTasks().catch(() => [])
         const occupied = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
-        return ctx.sessions.list().map((s) => ({
+        // 停用中的角色不重启：它正在收尾，做完就停（TK-557）
+        return visibleRuntimes(ctx.cfg, ctx.sessions.list()).map((s) => ({
           name: s.name,
           role: s.role,
           status: s.status,
@@ -264,7 +271,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, runLog: new RunLogWriter(dir), issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -326,6 +333,15 @@ export class ContextFactory {
       if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
       return r
     }
+    const appMergeOn = (): boolean => switchOn(ctx.cfg, 'appMerge')
+    /** 打开「app 自动合并」后不再有 reviewer：该继续的合并由 app 接着做 */
+    const notifyReviewer = (key: string, text: string): void => {
+      if (appMergeOn()) return ctx.appMerge.kick()
+      const r = ctx.sessionNames['reviewer']
+      if (!r) return
+      this.h.wakeSession(ctx, r)
+      this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+    }
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,
       now: Date.now,
@@ -334,12 +350,7 @@ export class ContextFactory {
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       exists: (p) => stat(p).then(() => true, () => false),
       taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined),
-      notifyReviewer: (key, text) => {
-        const r = ctx.sessionNames['reviewer']
-        if (!r) return
-        this.h.wakeSession(ctx, r)
-        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
-      },
+      notifyReviewer,
       notifyArchitect,
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
@@ -380,7 +391,8 @@ export class ContextFactory {
     const discussionSync = new DiscussionTaskSync({
       board,
       appActor: APP_EVENT_ACTOR,
-      reviewer: () => ctx.sessionNames['reviewer'],
+      // app 自动合并在合入前自己核对最新内容（TK-557）
+      reviewer: () => (appMergeOn() ? undefined : ctx.sessionNames['reviewer']),
       wake: (n) => void this.h.wakeSession(ctx, n),
       enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),
       log: (m) => console.log(m)
@@ -401,6 +413,18 @@ export class ContextFactory {
       // 归档准备讨论定论（§11）：有清单 → 弹确认框；没有 → 提醒 architect 补交
       await this.h.archiveRequests.onDiscussionSettled(ctx.cfg.slug, d.id)
     }
+    ctx.architectWaits = new ArchitectWaits(dir, {
+      send: (key, text) => {
+        const a = ctx.sessionNames['architect']
+        if (!a) return
+        this.h.wakeSession(ctx, a)
+        this.h.injectorFor(ctx, a).enqueueOnce(key, text, { durable: true })
+      },
+      cancel: (key) => {
+        const a = ctx.sessionNames['architect']
+        if (a) ctx.injectors.get(a)?.cancel(key)
+      }
+    })
     ctx.stress = new StressService({
       dir,
       board,
@@ -417,12 +441,63 @@ export class ContextFactory {
       },
       stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
       resourceBusy: () => this.h.resources.service.busyText(),
-      notifyReviewer: (key, text) => {
-        const r = ctx.sessionNames['reviewer']
-        if (!r) return
-        this.h.wakeSession(ctx, r)
-        this.h.injectorFor(ctx, r).enqueueOnce(key, text)
+      app: { active: appMergeOn, onPending: () => ctx.appMerge.kick() },
+      notifyReviewer,
+      log: (m) => console.log(m)
+    })
+    const mergeCwd = async (): Promise<Awaited<ReturnType<ReturnType<ContextFactoryHost['gitOps']>['resolveSessionCwd']>>> => {
+      const s = mergeSessionConfig(ctx)
+      if (s.cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree')
+      return this.h.gitOps().resolveSessionCwd(ctx.cfg, s as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
+    }
+    const pathExists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
+    ctx.mergeWorktreeBranch = async () => {
+      const { dir: cwd } = await mergeCwd()
+      return (await pathExists(cwd)) ? (await docGit.git(cwd, ['branch', '--show-current'])).stdout.trim() || undefined : undefined
+    }
+    // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
+    ctx.appMerge = new AppMerger({
+      dir,
+      board,
+      events,
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      exists: pathExists,
+      worktree: async (create) => {
+        const resolved = await mergeCwd()
+        if (create) await ensureMonitorCwd({ cfg: ctx.cfg, session: mergeSessionConfig(ctx), resolved, git: this.h.gitOps(), setup: this.h.setup, log: (m) => console.warn(m) })
+        return resolved.dir
       },
+      mergeChecks: () => ctx.cfg.mergeChecks,
+      exec: (o) => runSetupCommand({ ...o, env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }) }),
+      review: createDecisionReviewer({
+        board,
+        binary: () => this.h.claudeRuntime.claudeBinary(),
+        baseEnv: () => this.h.baseEnv,
+        sessionEnv: () => this.h.sessionEnv,
+        runtime: () => decisionReviewRuntime({ sessions: ctx.cfg.sessions, profiles: this.h.deps.settings.modelProfiles, projectProfile: ctx.cfg.modelProfile, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults: this.h.smartNetwork.defaults() }),
+        usageFile: reviewUsageFile(dir),
+        log: (m) => console.log(m)
+      }),
+      land: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
+      dropLanding: (taskId) => ctx.mergeDefer.drop(taskId),
+      landings: () => ctx.mergeDefer.landings,
+      stress: ctx.stress,
+      enabled: appMergeOn,
+      hold: () => (reviewerAlive(ctx) ? '等 reviewer 做完手上的' : undefined),
+      busy: () => this.h.resources.service.busyText(),
+      notifyArchitect,
+      notifyUser: async (ref, text) => {
+        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref ? { ref } : {}), text })
+      },
+      onChange: () => {
+        this.h.pushProject(cfg.slug, IPC_PUSH.appMerge, ctx.appMerge.view())
+        this.h.overview.changed()
+      },
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       log: (m) => console.log(m)
     })
     // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记

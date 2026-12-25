@@ -2,8 +2,7 @@
  * 审查用的改动（TK-556）：两个提交之间的 diff，每行标上行号——模型照着引用，程序照着核对
  * 「文件和行确实在这次改动里」。新增 / 删除行标新文件里的行号；整个删掉的文件用旧行号。
  */
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { execBounded } from '../proc/boundedExec'
 
 export interface ChangedFile {
   path: string
@@ -57,10 +56,8 @@ export function parseDiff(diff: string): ChangedFile[] {
   return files
 }
 
-const exec = promisify(execFile)
-
 const git = async (cwd: string, args: string[], signal?: AbortSignal): Promise<string> =>
-  (await exec('git', ['-c', 'core.quotePath=false', ...args], { cwd, maxBuffer: 256 * 1024 * 1024, ...(signal ? { signal } : {}) })).stdout
+  (await execBounded('git', ['-c', 'core.quotePath=false', ...args], { cwd, maxBuffer: 256 * 1024 * 1024, ...(signal ? { signal } : {}) })).stdout
 
 /** 不跑外部 diff / textconv：改动内容不可信。 */
 export async function readChanges(cwd: string, base: string, head: string, signal?: AbortSignal): Promise<ChangedFile[]> {

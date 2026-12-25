@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process'
+import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projectRemoval'
@@ -14,11 +13,9 @@ import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projec
  * 主仓库目录本身与 develop / main 等主分支绝不触碰。
  */
 
-const execFileAsync = promisify(execFile)
-
 async function git(cwd: string, args: string[]): Promise<string> {
   recordExec(`git:${args[0] ?? ''}`)
-  const { stdout } = await execFileAsync('git', args, { cwd })
+  const { stdout } = await execBounded('git', args, { cwd, timeout: gitTimeout(args) })
   return stdout
 }
 

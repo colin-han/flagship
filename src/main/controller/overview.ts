@@ -1,3 +1,4 @@
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { IPC_PUSH } from '../../shared/ipc'
@@ -28,7 +29,7 @@ export class OverviewService {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** 退出后不再推送：收尾中仍在写入的事件会再次触发 changed() */
   private disposed = false
-  /** 主进程内的订阅者（手机远程上传等，TK-267）：与广播同一时机触发 */
+  /** 主进程内的订阅者（后台项目空闲检查）：与广播同一时机触发 */
   private readonly listeners = new Set<() => void>()
 
   constructor(h: OverviewServiceHost) {
@@ -81,7 +82,7 @@ export class OverviewService {
       try {
         if (ctx) {
           ;[discussions, tasks, monitors, phases, schedulers, discussionReads] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), ctx.schedulers.list(), ctx.board.discussionReads()])
-          sessions = ctx.sessions.list()
+          sessions = visibleRuntimes(ctx.cfg, ctx.sessions.list())
           for (const name of ctx.manuallyStopped) expectedOffline.add(name)
           for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
         } else {

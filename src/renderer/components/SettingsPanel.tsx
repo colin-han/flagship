@@ -7,7 +7,6 @@ import { RUN_MODES, RUN_MODE_LABEL, TIERS, tierLevelsText, type RunMode } from '
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { RemoteSettings } from './RemoteSettings'
 import { ModelProfilesSection } from './ModelProfilesSection'
 import { JevKeySettings } from './JevKeySettings'
 import { JEV_KEY_NAME } from '@shared/jev'
@@ -209,7 +208,7 @@ export function SettingsPanel(): React.JSX.Element {
   const dirtyList = dirtyFields(formOf(view), form)
   const dirtyCount = dirtyList.length
   const dirtyPages = dirtySections(dirtyList)
-  // 底部保存栏只管表单项；本页没有表单项（模型、手机远程）且没有别页的未保存修改时，只说明本页在卡片内保存
+  // 底部保存栏只管表单项；本页没有表单项（如模型页）且没有别页的未保存修改时，只说明本页在卡片内保存
   const barIdle = dirtyCount === 0 && !searching && !pageHasForm(active)
 
   const submit = async (): Promise<void> => {
@@ -346,6 +345,7 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.sleepGuardNotBeforeHours} onChange={(e) => patchForm({ sleepGuardNotBeforeHours: e.target.value })} inputMode="decimal" placeholder="2" />
               </Field>
             ) : null}
+            {show('hangGuard') ? <Check id="hangGuard" effect={eff('hangGuard')} checked={form.hangGuard} onChange={(v) => patchForm({ hangGuard: v })} /> : null}
             {show('theme') ? <ThemeRow /> : null}
           </SectionBlock>
 
@@ -492,10 +492,6 @@ export function SettingsPanel(): React.JSX.Element {
                 <input value={form.lineHeight} onChange={(e) => patchForm({ lineHeight: e.target.value })} inputMode="decimal" placeholder={String(d.terminal.lineHeight)} />
               </Field>
             ) : null}
-          </SectionBlock>
-
-          <SectionBlock on={sections} id="remote">
-            {show('remote') ? <RemoteSettings /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="resources">

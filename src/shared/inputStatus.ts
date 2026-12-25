@@ -1,16 +1,18 @@
 import type { FlagshipEvent } from './types'
-import type { Routing } from './routing'
+import { deliveredWhileBusy, type Routing } from './routing'
 
 /**
  * 主入口输入下方的处理状态（D-96 M3，纯显示，不改变投递）：
  * - routed：已转交给收件人（还没有回应，收件人也不忙）；
  * - working：收件人正忙，且这条输入之后还没有回应；
+ * - busy：app 直接送达时收件人正忙，它还没停下来（TK-555）；
  * - replied：收件人发出了回应（seq = 回应事件，点击滚动过去）；
  * - created：已转成讨论 / 任务（ref = D-n / TK-n，点击打开详情）。
  */
 export type InputStatus =
   | { kind: 'routed'; target: string }
   | { kind: 'working'; target: string }
+  | { kind: 'busy'; target: string }
   | { kind: 'replied'; target: string; seq: number }
   | { kind: 'created'; target: string; ref: string; seq: number }
 
@@ -70,7 +72,7 @@ export function deriveInputStatuses(events: readonly FlagshipEvent[], routing: P
     const target = last.target
     const res = responses.get(input.seq)?.at(-1) // 同一输入多条回应时取最新一条
     if (res) out.set(input.seq, toStatus(res, res.inputSeq === undefined ? target : res.actor || target))
-    else out.set(input.seq, busy.has(target) ? { kind: 'working', target } : { kind: 'routed', target })
+    else out.set(input.seq, busy.has(target) ? { kind: deliveredWhileBusy(last) ? 'busy' : 'working', target } : { kind: 'routed', target })
   }
   return out
 }

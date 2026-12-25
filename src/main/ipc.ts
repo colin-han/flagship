@@ -93,7 +93,9 @@ const projectSettingsPatch = z
     extraPrompts: z.record(z.string(), z.string().max(20_000)).nullable().optional(),
     autoHibernate: autoHibernateSchema.nullable().optional(),
     modelProfile: z.string().trim().max(100).nullable().optional(),
-    artifactDir: z.string().trim().max(500).nullable().optional()
+    artifactDir: z.string().trim().max(500).nullable().optional(),
+    directToArchitect: z.boolean().nullable().optional(),
+    appMerge: z.boolean().nullable().optional()
   })
   .strict()
 /** 一个可移植字段（主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表）：用设置文件的解析规则校验并规整。 */
@@ -417,12 +419,6 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     )
   )
   handle(IPC.testProfileConnection, (_e, name: unknown) => c.testProfileConnection(parse(profileNameSchema, name, 'name')))
-  handle(IPC.remoteState, () => c.remote.state())
-  handle(IPC.remoteSetRelay, (_e, u: unknown) => c.remote.setRelayUrl(parse(z.string().max(500), u, 'url')))
-  handle(IPC.remoteSetAdminToken, (_e, t: unknown) => c.remote.setAdminToken(parse(z.string().max(500), t, 'token')))
-  handle(IPC.remotePair, (_e, l: unknown) => c.remote.pair(parse(z.string().max(100), l, 'label')))
-  handle(IPC.remoteRevoke, (_e, id: unknown) => c.remote.revoke(parse(z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), id, 'id')))
-  handle(IPC.remotePageHash, () => c.remote.pageHash())
   // 主入口 `/` 的 skill 列表（TK-337）：只读扫描，缓存约 30 秒
   // 缓存按项目（slug）：每次重新扫描都重新解析集成目录的位置（本机看板 TK-48）
   const skillCache = new SkillCache(async (slug) => {
@@ -476,6 +472,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   // 资源与独占锁（TK-492）
   const resourceId = z.literal('local:compute')
   const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
+  handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))
+  handle(IPC.appMergeCancel, (e, t: unknown) => c.appMergeCancel(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
+  handle(IPC.appMergeRetry, (e, t: unknown) => c.appMergeRetry(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.resourceSnapshot, () => c.resources.snapshot())
   handle(IPC.resourcePendingList, () => c.resources.pendingCards())
   handle(IPC.resourceDecide, (_e, batch: unknown, d: unknown) => c.resources.service.decide(parse(z.string().regex(/^XR-\d+$/), batch, 'batch'), parse(z.enum(['approve', 'reject', 'approveFromNextNight']), d, 'decision')))

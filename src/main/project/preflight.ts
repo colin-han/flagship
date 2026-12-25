@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process'
+import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import {
   appendIgnoreEntries,
   claudeMdTemplate,
@@ -19,10 +18,8 @@ import {
 import { createBranch, ensureWorktree } from '../git/gitService'
 import { integrationLocationOf } from '../git/integrationDir'
 
-const run = promisify(execFile)
-
 async function git(cwd: string, args: string[]): Promise<string> {
-  return (await run('git', args, { cwd })).stdout
+  return (await execBounded('git', args, { cwd, timeout: gitTimeout(args) })).stdout
 }
 
 /** 把 git 的失败变成一句话（不吞 stderr）。 */

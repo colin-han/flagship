@@ -2,6 +2,7 @@ import { TIER_LABEL, workerTier } from '../../shared/dispatchRules'
 import { customProfiles } from '../session/modelProvider'
 import { groupOf, isMonitor, isWorker, type SessionGroup } from '../../shared/roles'
 import type { ProjectConfig, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
+import { activeSessionConfigs, type RoleSwitchKey } from '../../shared/roleSwitches'
 import { disabledText, idleWorkers } from './dispatch'
 import { quotaWaitText } from '../../shared/quota'
 import { sessionLabel } from '../../shared/workerIdentity'
@@ -40,14 +41,14 @@ export interface AgentEntry {
 
 /** 由项目配置与实时运行状态构造全部会话的条目（agent_list 与 project_info 同源）。 */
 export function buildAgentEntries(
-  cfg: Pick<ProjectConfig, 'sessions'>,
+  cfg: Pick<ProjectConfig, 'sessions' | RoleSwitchKey>,
   sessionNames: Readonly<Record<string, string>>,
   runtimes: readonly SessionRuntime[],
   tasks: readonly Task[],
   /** 自动重启是否开启：开启时待重启的 worker 不算闲置（TK-107） */
   autoRestartStale = true
 ): AgentEntry[] {
-  const all = cfg.sessions.map((s) => {
+  const all = activeSessionConfigs(cfg).map((s) => {
     const name = sessionNames[s.role] ?? s.role
     return { s, name, rt: runtimes.find((r) => r.name === name) }
   })

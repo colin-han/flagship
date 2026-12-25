@@ -23,9 +23,9 @@ export const mergeRequestMessage = (t: Pick<Task, 'id' | 'title' | 'branch'>, ow
 const tail = (s: string, n: number): string => (s.length > n ? `…${s.slice(s.length - n)}` : s)
 
 /** 合并结果：注入任务负责人（已合并 / 被打回）。 */
-export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'>): string {
+export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'>, opinionFrom = 'reviewer 意见'): string {
   if (t.status === 'merged') {
-    return `[flagship-event] ${t.id}${quoteTitle(t)} 已合并${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。reviewer 意见（非阻塞）：${t.reviewNote}` : ''}`
+    return `[flagship-event] ${t.id}${quoteTitle(t)} 已合并${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
   }
   const r = t.lastRejection
   const parts = [`原因 ${r?.reason ?? 'other'}`]
@@ -74,6 +74,10 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
+  /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
+  valid?: () => Promise<boolean>
+  /** 暂缓结束时回调（app 自动合并）：没有快进成的由它处理，不再通知 reviewer */
+  onSettled?: (r: 'landed' | 'dropped') => void
 }
 
 interface Deferral {
@@ -150,6 +154,16 @@ export class MergeDeferTracker {
     this.arm()
   }
 
+  /** 放弃等待快进（合并被取消 / 作废）。 */
+  drop(taskId: string): void {
+    this.entries.delete(taskId)
+  }
+
+  /** 正在等快进的任务（验证已通过）。 */
+  get landings(): readonly string[] {
+    return [...this.entries].filter(([, d]) => d.land).map(([id]) => id)
+  }
+
   get pending(): readonly string[] {
     return [...this.entries.keys()]
   }
@@ -179,7 +193,10 @@ export class MergeDeferTracker {
   async tick(): Promise<void> {
     const { path, mainBranch } = this.deps.repo()
     for (const id of [...this.entries.keys()]) {
-      if ((await this.deps.taskStatus(id)) !== 'review') this.entries.delete(id)
+      if ((await this.deps.taskStatus(id)) === 'review') continue
+      const land = this.entries.get(id)?.land
+      this.entries.delete(id)
+      land?.onSettled?.('dropped')
     }
     if (this.entries.size === 0) {
       this.dirtyAlerted = false
@@ -230,17 +247,32 @@ export class MergeDeferTracker {
 
   /** 重试一个暂缓的快进；仍被挡住返回 true（更新原因）。完成 / 失败时移除记录并记录合并结果或通知 reviewer。 */
   private async retryLanding(id: string, d: Deferral, landing: PendingLanding): Promise<boolean> {
+    if (landing.valid && !(await landing.valid())) {
+      this.entries.delete(id)
+      landing.onSettled?.('dropped')
+      return false
+    }
+    if (!this.entries.has(id)) return false // 等待期间被放弃
     const r = await this.landSerial(landing.commit)
     if (r.kind === 'blocked') {
+      if (!this.entries.has(id)) return false
       if (r.block !== d.reason) this.entries.set(id, { ...d, reason: r.block, detail: r.detail, since: this.deps.now() })
       else this.entries.set(id, { ...d, detail: r.detail })
       return true
     }
     this.entries.delete(id)
     if (r.kind === 'landed') {
-      await this.deps.onLanded?.(id, landing, r.commit)
+      try {
+        await this.deps.onLanded?.(id, landing, r.commit)
+      } catch (e) {
+        // app 自动合并会自己补记录；reviewer 的合并照旧抛出，由 tick 记日志
+        if (!landing.onSettled) throw e
+        this.deps.log?.(`[合并暂缓] ${id} 记录合并结果失败：${e instanceof Error ? e.message : String(e)}`)
+      }
       this.deps.log?.(`[合并暂缓] ${id} 已快进主工作分支到 ${r.commit.slice(0, 7)}`)
-    } else {
+      landing.onSettled?.('landed')
+    } else if (landing.onSettled) landing.onSettled('dropped')
+    else {
       const text = r.kind === 'stale' ? staleLandingText(r.main, r.files) : r.message
       this.deps.notifyReviewer(`merge-land:${id}:${this.deps.now()}`, staleLandingMessage(id, text))
     }
@@ -272,6 +304,8 @@ export interface MergeNotifyDeps {
   /** 会话名 → 对外标签 W-n（显示名） */
   label: (sessionName: string) => string
   reviewerName: () => string | undefined
+  /** 由 app 自动合并（TK-557） */
+  byApp?: boolean
   /** 唤醒（休眠时）并注入；同 key 排队中不重复 */
   deliver: (sessionName: string, key: string, text: string) => void
   /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
@@ -299,5 +333,5 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
   const owner = t.assignee ?? t.lastAssignee
   if (!owner) return
   const quick = t.status === 'rejected' && t.lastRejection?.reason === 'checks_failed' ? await deps.quickNotice?.() : undefined
-  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t)}${quick ? `。${quick}` : ''}`)
+  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t, deps.byApp ? '审查意见' : undefined)}${quick ? `。${quick}` : ''}`)
 }

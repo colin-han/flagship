@@ -33,6 +33,7 @@ const UI_PATCHES = {
   showActivity: false,
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
+  hangGuard: true,
   runMode: 'poor',
   triageRouter: 'jev',
   jevConfidence: 0.8,

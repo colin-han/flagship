@@ -55,6 +55,45 @@ const WRITTEN_KEEP_MS = 10 * 60_000
  */
 export const STARTUP_HOLD_MAX_MS = 20_000
 
+/** 冷启动保持期（TK-517）：TriageBridge 与直接送达的用户消息（SessionInjector immediate）共用。 */
+export class StartupHold {
+  private prevStatus: SessionStatus | undefined
+  /** 冷启动（starting / dormant → busy）后启动保持期的起点；不在保持期为 undefined。 */
+  private since: number | undefined
+  private timer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(
+    private readonly flush: () => void,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  /**
+   * 记录冷启动：状态从 starting / dormant 变成 busy 的时刻起算启动保持期（flush 在每次状态变化与轮询时都会调用，冷启动的 starting → busy 不会漏掉）。
+   * 其他状态变化（waiting → busy、app 重启时会话本来就在 busy 等）不触发保持，行为不变。
+   */
+  observe(status: SessionStatus | undefined): void {
+    const prev = this.prevStatus
+    this.prevStatus = status
+    if (status === 'busy' && (prev === 'starting' || prev === 'dormant')) this.since = this.now()
+    else if (status !== 'busy') this.since = undefined
+  }
+
+  /** 刚冷启动后仍 busy（启动提示还没处理完）：暂不写出，并在上限到点时再 flush 一次（轮询之外的兜底）。 */
+  active(status: SessionStatus | undefined): boolean {
+    if (status !== 'busy' || this.since === undefined) return false
+    const left = STARTUP_HOLD_MAX_MS - (this.now() - this.since)
+    if (left <= 0) return false
+    if (this.timer === undefined) {
+      this.timer = setTimeout(() => {
+        this.timer = undefined
+        this.flush()
+      }, left + 50)
+      this.timer.unref?.()
+    }
+    return true
+  }
+}
+
 /**
  * app 唯一的注入点：把用户输入和 app 事件写入 triage 的 PTY。
  * triage 不是 idle/busy（如 waiting 时注入会变成对话框答案、offline 时无处可写）时先入队，
@@ -66,12 +105,11 @@ export class TriageBridge {
   private readonly written = new Map<number, number>()
   private counter = 0
   private flushing = false
-  private prevStatus: SessionStatus | undefined
-  /** 冷启动（starting / dormant → busy）后启动保持期的起点；不在保持期为 undefined。 */
-  private holdSince: number | undefined
-  private holdTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly hold: StartupHold
 
-  constructor(private readonly opts: TriageBridgeOptions) {}
+  constructor(private readonly opts: TriageBridgeOptions) {
+    this.hold = new StartupHold(() => this.flush(), opts.now)
+  }
 
   /** 排队中还没写出的消息数。 */
   get pending(): number {
@@ -81,6 +119,13 @@ export class TriageBridge {
   /** 排队中还没写出的用户输入编号（TK-296：未送达检测与界面「排队中」据此判断）。 */
   queuedSeqs(): Set<number> {
     return new Set(this.queue.flatMap((q) => (q.seq === undefined ? [] : [q.seq])))
+  }
+
+  /** 取走全部还没写出的条目（含落盘的那份）：停用 triage 时由 app 接手直接送达，返回其中的用户输入编号与正文（TK-555）。 */
+  takeQueuedInputs(): { seq: number; text: string }[] {
+    const taken = this.queue.splice(0)
+    for (const q of taken) if (q.key) this.opts.persist?.remove(q.key)
+    return taken.flatMap((q) => (q.seq === undefined ? [] : [{ seq: q.seq, text: q.text }]))
   }
 
   /** 该用户输入最近一次写给 triage 的时间（epoch ms）；没写过或已过保留期返回 undefined。 */
@@ -136,12 +181,12 @@ export class TriageBridge {
     if (this.flushing) return // write 回调中同步触发的 flush（重入）由外层循环继续处理
     this.flushing = true
     try {
-      this.observeStatus(this.opts.getStatus())
+      this.hold.observe(this.opts.getStatus())
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
         if (status === 'dormant') this.opts.wake?.()
         if (status !== 'idle' && status !== 'busy') return
-        if (this.inStartupHold(status)) return
+        if (this.hold.active(status)) return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {
           this.opts.write(this.opts.triageName, wrapInput(this.queue[0].text))
@@ -160,32 +205,6 @@ export class TriageBridge {
     } finally {
       this.flushing = false
     }
-  }
-
-  /**
-   * 记录冷启动：状态从 starting / dormant 变成 busy 的时刻起算启动保持期（flush 在每次状态变化与轮询时都会调用，冷启动的 starting → busy 不会漏掉）。
-   * 其他状态变化（waiting → busy、app 重启时 triage 本来就在 busy 等）不触发保持，行为不变。
-   */
-  private observeStatus(status: SessionStatus | undefined): void {
-    const prev = this.prevStatus
-    this.prevStatus = status
-    if (status === 'busy' && (prev === 'starting' || prev === 'dormant')) this.holdSince = this.now()
-    else if (status !== 'busy') this.holdSince = undefined
-  }
-
-  /** 刚冷启动后仍 busy（启动提示还没处理完）：暂不写出，并在上限到点时再 flush 一次（轮询之外的兜底）。 */
-  private inStartupHold(status: SessionStatus | undefined): boolean {
-    if (status !== 'busy' || this.holdSince === undefined) return false
-    const left = STARTUP_HOLD_MAX_MS - (this.now() - this.holdSince)
-    if (left <= 0) return false
-    if (this.holdTimer === undefined) {
-      this.holdTimer = setTimeout(() => {
-        this.holdTimer = undefined
-        this.flush()
-      }, left + 50)
-      this.holdTimer.unref?.()
-    }
-    return true
   }
 
   private enqueue(text: string, seq?: number): void {
