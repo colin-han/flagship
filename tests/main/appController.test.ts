@@ -1,3 +1,4 @@
+import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
 import { existsSync, rmSync } from 'node:fs'
 import { workerTier } from '../../src/shared/dispatchRules'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -4791,5 +4792,96 @@ describe('消息直达 Architect（TK-555）', () => {
     await new ProjectStore(paths).save({ ...project('alpha'), sessions: project('alpha').sessions.filter((s) => s.role !== 'architect') })
     await controller.openProject(1, 'alpha')
     await expect(turnOn()).rejects.toThrow('没有 architect 会话')
+  })
+})
+
+describe('app 自动合并的开关（TK-557）', () => {
+  const ctxOf = (): ProjectContextT => {
+    const c = controller.contexts.get('alpha')
+    if (!c) throw new Error('no ctx')
+    return c
+  }
+  const checks = { commands: ['true'] }
+  const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
+  const settle = (ms: number): Promise<void> => controller.roleSwitch.settle(ctxOf(), Date.now() + ms)
+  const reviewerKeys = (): string[] => ctxOf().injectors.get('alpha-reviewer')?.keys() ?? []
+  const reviewing = async (): Promise<string> => {
+    const { board } = ctxOf()
+    const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'user', level: 3 })
+    await board.dispatchTask(t.id, 'alpha-worker-1')
+    await board.claimTask(t.id, 'alpha-worker-1', 'task/x')
+    await board.updateTask(t.id, 'alpha-worker-1', { status: 'review' })
+    return t.id
+  }
+  const requested = (id: string): Promise<unknown> => ctxOf().events.append({ actor: 'alpha-worker-1', kind: 'merge_requested', ref: id, text: `请求合并 ${id}` })
+
+  beforeEach(async () => {
+    const store = new ProjectStore(paths)
+    const cfg = await store.get('alpha')
+    if (!cfg) throw new Error('no cfg')
+    await store.save({ ...cfg, sessions: cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'worktree' as const } : s)) })
+  })
+
+  it('没有合并检查时不能打开；打开后不能清除合并检查', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.updateProjectSettings(1, { appMerge: true })).rejects.toThrow('还没有设置合并检查')
+    expect(ctxOf().cfg.appMerge).toBeUndefined()
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await expect(controller.updateProjectSettings(1, { mergeChecks: null })).rejects.toThrow('不能清除合并检查')
+    expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
+  })
+
+  it('打开：reviewer 立即隐藏，做完手上的才停；期间 app 不动它的目录，新请求不再给它', async () => {
+    await controller.openProject(1, 'alpha')
+    const id = await reviewing()
+    await requested(id)
+    await waitFor(() => expect(reviewerKeys()).toContain(`merge-request:${id}`))
+    let branch: string | undefined = `review/${id}-20260101000000`
+    ctxOf().mergeWorktreeBranch = async () => branch
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    expect(await roles()).toEqual(ROLES.filter((r) => r !== 'reviewer'))
+    expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([]) // 没开始的收回
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual([]) // 手上的合并还没做完
+    await waitFor(() => expect(ctxOf().appMerge.view()).toMatchObject({ enabled: true, queue: [id], waiting: '等 reviewer 做完手上的' }))
+    await requested(id)
+    expect(ctxOf().appMerge.active).toBeUndefined()
+    expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([])
+    branch = undefined
+    await settle(62_000)
+    await settle(130_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+  })
+
+  it('关闭：先等 app 做完手上的，再启动 reviewer，并把待合并的任务交给它', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+    let finish = (): void => undefined
+    ctxOf().appMerge.drain = () => new Promise((resolve) => (finish = resolve))
+    const id = await reviewing()
+    await controller.updateProjectSettings(1, { appMerge: null }) // 不等合并做完就保存好
+    expect(started.map((s) => s.name)).toEqual([])
+    finish()
+    await waitFor(() => expect(started.map((s) => s.name)).toEqual(['alpha-reviewer']))
+    expect(reviewerKeys()).toContain(`merge-request:${id}`)
+  })
+
+  it('app 合并或跑压力段期间，项目不算空闲（休眠与后台自动关闭）', async () => {
+    await controller.openProject(1, 'alpha')
+    const idle = await inspectBackground(ctxOf())
+    const working = vi.spyOn(ctxOf().appMerge, 'working', 'get').mockReturnValue(true)
+    expect((await inspectBackground(ctxOf())).busySessions).toBe(idle.busySessions + 1)
+    const now = Date.now()
+    await controller.checkHibernate(now + 60 * 60_000)
+    await controller.checkHibernate(now + 120 * 60_000)
+    expect(ctxOf().sessions.list().some((s) => s.status === 'dormant')).toBe(false)
+    working.mockRestore()
+    await controller.checkHibernate(now + 180 * 60_000)
+    await controller.checkHibernate(now + 240 * 60_000)
+    expect(ctxOf().sessions.list().some((s) => s.status === 'dormant')).toBe(true)
   })
 })

@@ -420,6 +420,14 @@ export interface FlagshipApi {
   mutexForceRelease(id: string): Promise<void>
   /** 试运行占用检查命令（可以是还没保存的）：只返回结果，不改变锁状态与 lastCheck */
   mutexTestCheck(command: string): Promise<import('../mutexResources').MutexCheckResult>
+  /** app 自动合并（TK-557）：当前项目的合并状态；没有打开项目时返回 null */
+  appMergeView(): Promise<import('../appMerge').AppMergeView | null>
+  /** 正在执行（或最近一次）的命令输出 */
+  appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>
+  /** 取消当前合并：任务留在待合并，等手动重试 */
+  appMergeCancel(taskId: string): Promise<void>
+  appMergeRetry(taskId: string): Promise<void>
+  onAppMerge(cb: (view: import('../appMerge').AppMergeView) => void): Unsubscribe
   onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
   onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe
   /** agent 操控（TK-356）：本窗口项目的写入类请求（新的在后，含已结束的） */

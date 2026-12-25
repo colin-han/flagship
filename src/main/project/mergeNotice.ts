@@ -23,9 +23,9 @@ export const mergeRequestMessage = (t: Pick<Task, 'id' | 'title' | 'branch'>, ow
 const tail = (s: string, n: number): string => (s.length > n ? `…${s.slice(s.length - n)}` : s)
 
 /** 合并结果：注入任务负责人（已合并 / 被打回）。 */
-export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'>): string {
+export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'>, opinionFrom = 'reviewer 意见'): string {
   if (t.status === 'merged') {
-    return `[flagship-event] ${t.id}${quoteTitle(t)} 已合并${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。reviewer 意见（非阻塞）：${t.reviewNote}` : ''}`
+    return `[flagship-event] ${t.id}${quoteTitle(t)} 已合并${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
   }
   const r = t.lastRejection
   const parts = [`原因 ${r?.reason ?? 'other'}`]
@@ -304,6 +304,8 @@ export interface MergeNotifyDeps {
   /** 会话名 → 对外标签 W-n（显示名） */
   label: (sessionName: string) => string
   reviewerName: () => string | undefined
+  /** 由 app 自动合并（TK-557） */
+  byApp?: boolean
   /** 唤醒（休眠时）并注入；同 key 排队中不重复 */
   deliver: (sessionName: string, key: string, text: string) => void
   /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
@@ -331,5 +333,5 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
   const owner = t.assignee ?? t.lastAssignee
   if (!owner) return
   const quick = t.status === 'rejected' && t.lastRejection?.reason === 'checks_failed' ? await deps.quickNotice?.() : undefined
-  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t)}${quick ? `。${quick}` : ''}`)
+  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t, deps.byApp ? '审查意见' : undefined)}${quick ? `。${quick}` : ''}`)
 }

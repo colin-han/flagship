@@ -330,6 +330,7 @@ export class WorkerConfigService {
         if (patch[k] === true) next[k] = true
         else delete next[k]
       }
+      if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
       return next
     })
     ctx.sessions.setProjectSettings(saved)

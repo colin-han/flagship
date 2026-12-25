@@ -180,14 +180,22 @@ export class AppMerger {
     this.disarm()
   }
 
-  /** 正在合并或跑压力段：项目不能算空闲。 */
+  /** stop 之后等正在收尾的 git 命令结束（重新打开项目前）。 */
+  async stopped(): Promise<void> {
+    await this.pumping
+  }
+
+  get running(): boolean {
+    return this.started
+  }
+
   get active(): AppMergeCurrent | undefined {
     if (!this.cur) return undefined
     const { kind, taskId, taskIds, step, command, startedAt } = this.cur
     return { kind, step, startedAt, ...(taskId ? { taskId } : {}), ...(taskIds ? { taskIds } : {}), ...(command ? { command } : {}) }
   }
 
-  /** 正在执行，或队列里还有能处理的。 */
+  /** 正在合并、审查或跑压力段：项目不能算空闲。 */
   get working(): boolean {
     return this.cur !== undefined || this.pumping !== undefined
   }
@@ -298,11 +306,6 @@ export class AppMerger {
     else if (this.state.held[taskId] !== undefined) this.kick()
   }
 
-  /** 讨论有新内容：正在处理的任务可能要重新核对。 */
-  async discussionChanged(): Promise<void> {
-    if (this.cur?.kind === 'merge') await this.validate(this.cur).catch(() => undefined)
-  }
-
   private changed(): void {
     this.d.onChange()
   }
@@ -381,7 +384,9 @@ export class AppMerger {
     let ready = true
     try {
       await this.prepareLog(cur)
-      const dir = await this.d.worktree(true)
+      const dir = await this.d.worktree(true).catch((e: unknown) => {
+        throw new NotReady(`合并目录不能用：${errText(e)}`)
+      })
       await this.prepareWorktree(dir)
       cur.dir = dir
       cur.untracked = new Set(await this.untracked(dir))
@@ -531,6 +536,8 @@ export class AppMerger {
   private async validate(cur: Current): Promise<boolean> {
     if (cur.kind !== 'merge' || cur.taskId === undefined || cur.ctl.signal.aborted) return !cur.ctl.signal.aborted
     const t = await this.d.board.getTask(cur.taskId)
+    // 快进后由暂缓跟踪记录合并，状态先变：不是别人把任务拿走了
+    if (t.status === 'merged' && this.state.run?.commit !== undefined && t.mergeCommit === this.state.run.commit) return true
     if (t.status !== 'review') this.abort('left')
     else if (cur.source && (t.branch !== cur.source.branch || (await this.tip(cur.source.branch)) !== cur.source.head)) this.abort('moved')
     else if (cur.said !== undefined && (await this.saidOf(cur.taskId)) !== cur.said) this.abort('said')

@@ -1,3 +1,4 @@
+import { switchOn } from '../../shared/roleSwitches'
 import { dependencyState, waitingFor } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import {
@@ -240,6 +241,7 @@ export class ResourceOps {
         if (this.sessionRunning(ctx, name)) n += 1
         else this.yielders.get(slug)?.delete(name)
       }
+      if (ctx.appMerge.active) n += 1
       const reviewer = ctx.sessionNames.reviewer
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }
@@ -274,6 +276,8 @@ export class ResourceOps {
             this.yielders.set(slug, set)
             this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin))
           }
+          ctx.appMerge.yieldResource(false)
+          if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
           // 已交给 reviewer 的合并请求：记为合并暂缓（资源回到共享后由暂缓机制通知继续），并让 reviewer 做完手上这个就停
           const reviewIds = (await ctx.board.listTasks('review')).map((t) => t.id)
           const reviewer = ctx.sessionNames.reviewer
@@ -287,6 +291,7 @@ export class ResourceOps {
       case 'interruptShared':
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
+          ctx.appMerge.yieldResource(true)
           for (const name of this.yielders.get(ctx.cfg.slug) ?? []) {
             if (!this.sessionRunning(ctx, name)) continue
             this.interruptSession(ctx, name, `让出宽限（${def.preemptGraceMin} 分钟）已到，${def.name}将被独占`)
@@ -335,6 +340,7 @@ export class ResourceOps {
         this.yielders.clear()
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
+          ctx.appMerge.kick()
           for (const t of await ctx.board.listTasks('blocked')) {
             if (!isYieldReason(t.blockedOn?.reason)) continue
             await ctx.board

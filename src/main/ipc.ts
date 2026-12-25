@@ -94,7 +94,8 @@ const projectSettingsPatch = z
     autoHibernate: autoHibernateSchema.nullable().optional(),
     modelProfile: z.string().trim().max(100).nullable().optional(),
     artifactDir: z.string().trim().max(500).nullable().optional(),
-    directToArchitect: z.boolean().nullable().optional()
+    directToArchitect: z.boolean().nullable().optional(),
+    appMerge: z.boolean().nullable().optional()
   })
   .strict()
 /** 一个可移植字段（主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表）：用设置文件的解析规则校验并规整。 */
@@ -471,6 +472,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   // 资源与独占锁（TK-492）
   const resourceId = z.literal('local:compute')
   const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
+  handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))
+  handle(IPC.appMergeCancel, (e, t: unknown) => c.appMergeCancel(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
+  handle(IPC.appMergeRetry, (e, t: unknown) => c.appMergeRetry(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.resourceSnapshot, () => c.resources.snapshot())
   handle(IPC.resourcePendingList, () => c.resources.pendingCards())
   handle(IPC.resourceDecide, (_e, batch: unknown, d: unknown) => c.resources.service.decide(parse(z.string().regex(/^XR-\d+$/), batch, 'batch'), parse(z.enum(['approve', 'reject', 'approveFromNextNight']), d, 'decision')))

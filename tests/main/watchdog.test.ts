@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, MergingInfo, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
 import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
+import type { AppMergeView } from '../../src/shared/appMerge'
 import {
   DEFAULT_WATCHDOG,
   Watchdog,
@@ -247,6 +248,31 @@ describe('reviewer 集成目录不干净', () => {
     expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: INTEGRATION_DIRTY_LABEL })
     expect(h.reports[0].detail).toContain('/repo')
     expect(h.reports[0].detail).toContain('快进会被暂缓')
+  })
+
+  it('app 自动合并（TK-557）：没有 reviewer 会话；进度看 app 的状态，集成目录不干净照样报', async () => {
+    const state: { dirty: boolean; view: AppMergeView } = { dirty: false, view: { enabled: true, queue: [], held: [], current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', command: 'yarn test', startedAt: T0 } } }
+    const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
+    const h = harness([session('worker-1', 'idle')], {
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: state.view }],
+      gitDirty: () => Promise.resolve(state.dirty),
+      tasks: () => Promise.resolve([review])
+    })
+    await h.wd.tick()
+    expect(h.reports).toEqual([]) // 正在合并，不报久未合并
+    h.clock.t = T0 + 24 * 60 * MIN
+    await h.wd.tick()
+    expect(h.reports.map((r) => r.label)).toEqual(['合并长时间未完成'])
+    expect(h.reports[0].detail).toContain('检查 2/4（yarn test）')
+    state.view = { enabled: true, queue: [], held: [{ taskId: 'TK-1', reason: '核对用户决定没能完成' }] }
+    state.dirty = true
+    await h.wd.tick()
+    h.clock.t += 60 * MIN
+    await h.wd.tick()
+    const texts = h.reports.map((r) => r.detail).join('\n')
+    expect(texts).toContain('合并停下：核对用户决定没能完成')
+    expect(h.reports.find((r) => r.label === INTEGRATION_DIRTY_LABEL)).toMatchObject({ session: 'p-architect' })
+    expect(texts).not.toContain('reviewer')
   })
 
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {

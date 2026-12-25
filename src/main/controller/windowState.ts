@@ -1,4 +1,5 @@
 
+import { appMergeLine } from '../../shared/appMerge'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
 import { loadAppState, serializeAppState, type AppState } from '../store/appState'
@@ -152,6 +153,7 @@ export class WindowStateService {
 
   private async infoOf(ctx: ProjectContext, windowId?: WindowId): Promise<CloseInfo> {
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    const merging = ctx.appMerge.active
     let tasks: Task[] = []
     if (busy.length > 0) {
       try {
@@ -164,10 +166,13 @@ export class WindowStateService {
       ...(windowId === undefined ? {} : { windowId }),
       slug: ctx.cfg.slug,
       projectName: ctx.cfg.name,
-      busy: busy.map((s) => {
-        const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
-        return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
-      })
+      busy: [
+        ...busy.map((s) => {
+          const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
+          return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
+        }),
+        ...(merging ? [{ session: 'app 合并', task: appMergeLine({ enabled: true, current: merging, queue: [], held: [] }) }] : [])
+      ]
     }
   }
 

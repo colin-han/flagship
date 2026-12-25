@@ -1,6 +1,7 @@
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
+import type { AppMergeView } from '../shared/appMerge'
 import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
@@ -53,6 +54,15 @@ export interface WatchdogProject {
   stuckRole?: string
   /** 集成目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「集成目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
   integrationDir?: string
+  /** 打开「app 自动合并」（TK-557）时 app 的合并状态：没有 reviewer 会话，合并进度以它为准 */
+  appMerge?: AppMergeView
+}
+
+/** 待合并很久的任务为什么没合并（app 自动合并）。 */
+const appMergeNote = (v: AppMergeView, taskId: string): string => {
+  const held = v.held.find((h) => h.taskId === taskId)
+  if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  return v.waiting ? `（${v.waiting}）` : '（在合并队列中）'
 }
 
 export interface WatchdogReport {
@@ -465,7 +475,7 @@ export class Watchdog {
           key: `task-review-merged:${x.id}`,
           session: x.assignee ?? p.anchor,
           label: '任务已合入但仍在 review',
-          detail: `${x.id} 的分支 ${x.branch} 已经合入主工作分支，但没有记录合并结果（reviewer 可能漏了 merge_result）`,
+          detail: `${x.id} 的分支 ${x.branch} 已经合入主工作分支，但没有记录合并结果${p.appMerge ? '' : '（reviewer 可能漏了 merge_result）'}`,
           taskIds: [x.id]
         })
         continue
@@ -476,7 +486,7 @@ export class Watchdog {
       // reviewer 休眠（TK-275）：worker 发给休眠会话的消息会丢，合并请求的唤醒又可能因额度被跳过。
       // 这里兜底：直接走统一唤醒入口（额度期间会登记为重置后唤醒）并补送合并请求；告警文案按实际原因区分
       const reviewer = p.sessions.find((s) => s.role === 'reviewer')
-      let reviewerNote = '（reviewer 可能没收到合并请求）'
+      let reviewerNote = p.appMerge ? appMergeNote(p.appMerge, x.id) : '（reviewer 可能没收到合并请求）'
       if (reviewer?.status === 'dormant') {
         const quotaWait = this.deps.quotaWait?.(p.slug, reviewer.name)
         if (quotaWait) reviewerNote = `（reviewer 所在账号额度用完，${quotaWait.replace(/^限额中，/, '')}，恢复后自动唤醒）`
@@ -786,8 +796,11 @@ export class Watchdog {
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
     const integ = p.integrationDir
-    if (!integ || !reviewer?.cwd || resolve(integ) === resolve(reviewer.cwd)) return this.reviewerProblem(p, now, t, true)
-    const busy = await this.reviewerProblem(p, now, t, false)
+    if (p.appMerge) {
+      const busy = this.appMergeProblem(p, p.appMerge, now, t)
+      if (busy || !integ) return busy
+    } else if (!integ || !reviewer?.cwd || resolve(integ) === resolve(reviewer.cwd)) return this.reviewerProblem(p, now, t, true)
+    const busy = p.appMerge ? undefined : await this.reviewerProblem(p, now, t, false)
     if (busy) return busy
     const key = `dirty:${p.slug}`
     if (!(await this.deps.gitDirty(integ))) {
@@ -800,9 +813,26 @@ export class Watchdog {
     const files = await this.deps.dirtyDetail?.(p.slug, integ).catch(() => undefined)
     return {
       key,
-      session: reviewer.name,
+      session: reviewer?.name ?? p.anchor,
       label: INTEGRATION_DIRTY_LABEL,
       detail: `${integ} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（主工作分支的快进会被暂缓，需要用户清理）${files ? `：\n${files}` : ''}`
+    }
+  }
+
+  /** app 自动合并（TK-557）：正在合并时不报「久未合并」，超过 mergeStaleMin 才提示并写明停在哪一步。 */
+  private appMergeProblem(p: WatchdogProject, view: AppMergeView, now: number, t: WatchdogThresholds): Problem | undefined {
+    this.mergingProjects.delete(p.slug)
+    const c = view.current
+    if (!c) return undefined
+    this.mergingProjects.add(p.slug)
+    const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
+    if (minutes < t.mergeStaleMin) return undefined
+    const what = c.kind === 'stress' ? `压力段（覆盖 ${(c.taskIds ?? []).join('、')}）` : `${c.taskId} 的合并`
+    return {
+      key: `merge-stale:${p.slug}`,
+      session: p.anchor,
+      label: c.kind === 'stress' ? '压力段长时间未完成' : '合并长时间未完成',
+      detail: `${what}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
     }
   }
 
