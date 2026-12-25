@@ -14,6 +14,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
+    "test:slow": "vitest run --project real-process",
+    "check:merge": "node scripts/check-merge.mjs",
     "e2e": "node scripts/resource-check.mjs && yarn build && playwright test",
     "e2e:headed": "node scripts/resource-check.mjs && yarn build && E2E_HEADED=1 playwright test",
     "demo:build": "node demo/build.mjs",

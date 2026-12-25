@@ -9,6 +9,7 @@
 # 用法：hang-guard.sh <dataDir> <pid> <App.app 路径 | ->      （- = 未打包，按 FLAGSHIP_HANG_RELAUNCH 重新启动）
 # 证据与日志只含数字、进程名与调用栈，不含命令行参数、环境变量、消息内容。
 # 兼容 macOS 自带的 bash 3.2；平时每轮只启动一个 sleep。
+# 仅测试用：FLAGSHIP_HANG_CLOCK = 时钟文件。时间由测试写进这个文件来推进，每处理完一轮把当时的时间写进 <文件>.done，不等真实时间。
 set -uo pipefail
 
 main() {
@@ -22,6 +23,11 @@ main() {
   WINDOW="${FLAGSHIP_HANG_WINDOW_SEC:-3600}"
   MAX="${FLAGSHIP_HANG_MAX_RESTARTS:-2}"
   VERIFY="${FLAGSHIP_HANG_VERIFY_SEC:-90}"
+  CLOCK="${FLAGSHIP_HANG_CLOCK:-}"
+  # 等待子进程时每秒检查几次、每次睡多久；等新实例时每次睡多久
+  PER_SEC=5 NAP=0.2 VERIFY_NAP=1
+  [ -n "$CLOCK" ] && PER_SEC=50 NAP=0.02 VERIFY_NAP=0.02
+  NOW=0
   KEEP=5
   DIR="$DATA_DIR/hang-guard"
   HB="$DIR/heartbeat"
@@ -32,32 +38,50 @@ main() {
   STARTED="$(identity)"
   [ -n "$STARTED" ] || exit 0
 
-  local last="" last_change=$SECONDS prev=$SECONDS limit
+  now
+  local last="" last_change=$NOW prev=$NOW limit
   EVIDENCE="" NOTIFIED=0
   while :; do
-    sleep "$POLL"
+    next_round
     kill -0 "$PID" 2>/dev/null || exit 0
     read_beat
     [ "$STATE" = quit ] && exit 0
     [ -n "$OWNER" ] && [ "$OWNER" != "$PID" ] && exit 0 # 已经是另一个实例
-    if [ $((SECONDS - prev)) -gt $((POLL + GAP)) ] || [ "$SECONDS" -lt "$prev" ]; then
-      last_change=$SECONDS # 系统休眠过（或本进程也没被调度）：重新计时
+    if [ $((NOW - prev)) -gt $((POLL + GAP)) ] || [ "$NOW" -lt "$prev" ]; then
+      last_change=$NOW # 系统休眠过（或本进程也没被调度）：重新计时
     fi
-    prev=$SECONDS
+    prev=$NOW
     if [ "$BEAT" != "$last" ]; then
       [ -n "$EVIDENCE" ] && log "主进程恢复响应"
-      last="$BEAT" last_change=$SECONDS EVIDENCE="" NOTIFIED=0
+      last="$BEAT" last_change=$NOW EVIDENCE="" NOTIFIED=0
       continue
     fi
     limit=$STALL
     [ "$STATE" = busy ] && limit=$BUSY_MAX
-    [ $((SECONDS - last_change)) -ge "$limit" ] || continue
+    [ $((NOW - last_change)) -ge "$limit" ] || continue
     on_hang "$last" "$last_change"
-    prev=$SECONDS # 留证用掉的时间不算休眠
+    now
+    prev=$NOW # 留证用掉的时间不算休眠
   done
 }
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
+# 当前秒数放进 NOW
+now() {
+  if [ -z "$CLOCK" ]; then NOW=$SECONDS; else read -r NOW 2>/dev/null < "$CLOCK"; fi
+  return 0
+}
+# 等到下一轮
+next_round() {
+  if [ -z "$CLOCK" ]; then
+    sleep "$POLL"
+    now
+    return 0
+  fi
+  local target=$((NOW + POLL))
+  echo "$NOW" > "$CLOCK.done"
+  while now && [ "$NOW" -lt "$target" ] && kill -0 "$PID" 2>/dev/null; do sleep "$NAP"; done
+}
 identity() { LC_ALL=C ps -o lstart= -p "$PID" 2>/dev/null; }
 
 # 读心跳到 BEAT / OWNER / STATE；正好读到写了一半的空文件时保留上一次的值
@@ -71,7 +95,7 @@ read_beat() {
 
 # 最多运行 $1 秒：内存不足时系统命令也可能很慢
 limited() {
-  local left=$(($1 * 5)) p
+  local left=$(($1 * PER_SEC)) p
   shift
   "$@" &
   p=$!
@@ -80,7 +104,7 @@ limited() {
       kill -9 "$p" 2>/dev/null
       break
     fi
-    sleep 0.2
+    sleep "$NAP"
     left=$((left - 1))
   done
   wait "$p" 2>/dev/null
@@ -128,11 +152,13 @@ capture() {
 
 # WINDOW 秒内自动重启过几次（restarts 每行一个时间戳）
 recent_restarts() {
-  local n=0 t now=$((BASE + SECONDS))
+  local n=0 t at
+  now
+  at=$((BASE + NOW))
   if [ -f "$DIR/restarts" ]; then
     while read -r t; do
       case "$t" in '' | *[!0-9]*) continue ;; esac
-      [ $((now - t)) -lt "$WINDOW" ] && n=$((n + 1))
+      [ $((at - t)) -lt "$WINDOW" ] && n=$((n + 1))
     done < "$DIR/restarts"
   fi
   echo "$n"
@@ -140,7 +166,8 @@ recent_restarts() {
 
 # 重启后的 app 读它，告诉用户何时卡死、停了多久、证据在哪
 write_report() {
-  printf '{"stalledAt":%s,"detectedAt":%s,"evidence":"%s","restarted":%s}\n' "$1" "$((BASE + SECONDS))" "$EVIDENCE" "$2" > "$DIR/last-hang.json.tmp" &&
+  now
+  printf '{"stalledAt":%s,"detectedAt":%s,"evidence":"%s","restarted":%s}\n' "$1" "$((BASE + NOW))" "$EVIDENCE" "$2" > "$DIR/last-hang.json.tmp" &&
     mv -f "$DIR/last-hang.json.tmp" "$DIR/last-hang.json"
 }
 
@@ -165,8 +192,8 @@ on_hang() {
   local beat="$1" since="$2" stalled i try scripts p
   stalled=$((BASE + since))
   if [ -z "$EVIDENCE" ]; then
-    log "主进程 ${PID} 已 $((SECONDS - since)) 秒没有响应"
-    capture "$((SECONDS - since))"
+    log "主进程 ${PID} 已 $((NOW - since)) 秒没有响应"
+    capture "$((NOW - since))"
   fi
   # 留证要几秒：动手前再确认一次仍是同一个进程、仍没有响应、也不是在退出 / 更新
   read_beat
@@ -183,15 +210,16 @@ on_hang() {
     fi
     return 0
   fi
-  echo "$((BASE + SECONDS))" >> "$DIR/restarts"
+  now
+  echo "$((BASE + NOW))" >> "$DIR/restarts"
   tail -n 20 "$DIR/restarts" > "$DIR/restarts.tmp" && mv -f "$DIR/restarts.tmp" "$DIR/restarts"
   write_report "$stalled" true
   log "结束主进程 ${PID} 并重新启动"
   scripts="$(monitor_scripts)"
   kill -9 "$PID" 2>/dev/null
   i=0
-  while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 50 ]; do
-    sleep 0.2
+  while kill -0 "$PID" 2>/dev/null && [ "$i" -lt $((10 * PER_SEC)) ]; do
+    sleep "$NAP"
     i=$((i + 1))
   done
   if kill -0 "$PID" 2>/dev/null; then
@@ -203,7 +231,7 @@ on_hang() {
     relaunch
     i=0
     while [ "$i" -lt "$VERIFY" ]; do
-      sleep 1
+      sleep "$VERIFY_NAP"
       i=$((i + 1))
       read_beat
       if [ "$OWNER" != "$PID" ]; then
