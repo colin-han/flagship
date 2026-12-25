@@ -17,7 +17,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'sleeps' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -251,7 +251,7 @@ export class TaskCycleService {
     const key = (name: string): string => `${slug}:${name}`
     // 1. 收回超时未确认的派单（2 分钟没确认 / 没开始执行）：任务回 todo，worker 暂标不可用并尝试拉起
     for (const t of await ctx.board.listTasks('in_progress')) {
-      if (!t.dispatchedAt || t.confirmedAt || !t.assignee || now - Date.parse(t.dispatchedAt) < DISPATCH_CONFIRM_MS) continue
+      if (!t.dispatchedAt || t.confirmedAt || !t.assignee || this.h.sleeps.awake(Date.parse(t.dispatchedAt), now) < DISPATCH_CONFIRM_MS) continue
       const worker = t.assignee
       if (await ctx.board.revokeDispatch(t.id, `${worker} 在 ${Math.round(DISPATCH_CONFIRM_MS / 60_000)} 分钟内没有确认（唤醒失败或会话无响应），已收回并改派`)) {
         this.unavailable.set(key(worker), now + UNAVAILABLE_MS)

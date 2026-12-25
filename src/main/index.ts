@@ -763,6 +763,7 @@ if (settings) {
       void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
       c.startActivitySummary()
+      c.sleeps.start() // 检测系统休眠，超时只计清醒时长（TK-579）
       c.startSleepGuard()
       c.startCost()
       c.smartNetwork.start() // 智能 Profile（TK-333）：有项目引用时才检测网络
