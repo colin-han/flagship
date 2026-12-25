@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { shortTime, type QuestionVersion } from '@flagship/board-core'
+import { copyableBody, shortTime, type QuestionVersion } from '@flagship/board-core'
 import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discussionTopic'
 import type { Discussion } from '@shared/types'
 import { Who } from '../useNames'
@@ -7,6 +7,8 @@ import { topicSourceLabel } from '../repoDocLogic'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
 import { codeLanguageOf } from '../codeLanguage'
 import { CodeView } from './CodeView'
+import { CopyButton } from './CopyButton'
+import { htmlToText } from '@shared/htmlText'
 
 /** html 主题的预览信息（D-73）：当前版本；版本号变化（主题被更新）时重新取。null = 不是 html / 取不到。 */
 export function useTopicInfo(d: Discussion): DiscussionTopicInfo | null {
@@ -68,6 +70,13 @@ function usePanelSize(ref: React.RefObject<HTMLElement | null>): { width: number
 /** 沙箱 iframe：只给 allow-scripts（不给 allow-same-origin，主题脚本拿不到 app 的任何权限）。 */
 export function TopicFrame({ info, title, style, frameRef, testid }: { info: DiscussionTopicInfo; title: string; style?: React.CSSProperties; frameRef?: React.Ref<HTMLIFrameElement>; testid?: string }): React.JSX.Element {
   return <iframe ref={frameRef} className="topic-frame" sandbox="allow-scripts" src={info.url} title={title} style={style} data-testid={testid ?? 'topic-frame'} data-layout={info.layout} />
+}
+
+/** html 主题某一版页面上的文字（TK-569）：读主文件源码后在本进程里提取，不碰沙箱 iframe、不执行脚本。 */
+const topicPageText = async (id: string, version?: number): Promise<string> => {
+  const html = await window.flagship.discussionTopicHtml(id, version)
+  if (html === null) throw new Error('读不到这一版主题的内容')
+  return htmlToText(html)
 }
 
 /** 流式：高度自动等于内容高度（接收 iframe 注入脚本的 postMessage）；5 秒无上报回退为面板高度 60%、内部滚动。 */
@@ -155,6 +164,7 @@ export function HtmlTopicBlock({
           {shortTime(updatedAt)}
         </time>
         <span className="topic-spacer" />
+        <CopyButton text={() => topicPageText(d.id)} label="复制主题" className="copy-head" />
         <button type="button" className="btn small" data-testid="topic-fullscreen" title="全屏显示主题（Esc 退出）" onClick={fullscreen}>
           全屏
         </button>
@@ -220,11 +230,18 @@ export function HtmlTopicHistory({ d, history, onClose }: { d: Discussion; histo
       {picked ? (
         <div className="topic-compare" data-testid="topic-compare">
           {[
-            { label: `v${picked.version}（修改前）`, info: cur?.left ?? null, md: picked.format !== 'html' ? picked.question : undefined },
-            { label: `v${picked.version + 1}${picked.version + 1 === current ? '（当前）' : ''}`, info: cur?.right ?? null, md: undefined }
+            { version: picked.version, label: `v${picked.version}（修改前）`, info: cur?.left ?? null, md: picked.format !== 'html' ? picked.question : undefined },
+            { version: picked.version + 1, label: `v${picked.version + 1}${picked.version + 1 === current ? '（当前）' : ''}`, info: cur?.right ?? null, md: undefined }
           ].map((side) => (
             <div key={side.label} className="topic-compare-side">
-              <div className="qdiff-legend">{side.label}</div>
+              <div className="qdiff-legend">
+                {side.label}
+                {side.info ? (
+                  <CopyButton text={() => topicPageText(d.id, side.version)} label={`复制 v${side.version}`} className="copy-head" />
+                ) : side.md !== undefined ? (
+                  <CopyButton text={copyableBody(side.md)} label={`复制 v${side.version}`} className="copy-head" />
+                ) : null}
+              </div>
               {side.info ? <TopicFrame info={side.info} title={side.label} testid="topic-compare-frame" /> : side.md !== undefined ? <pre className="topic-compare-md">{side.md}</pre> : <div className="hint">{cur ? '没有 html 副本' : '加载中…'}</div>}
             </div>
           ))}
@@ -253,6 +270,8 @@ export function TextTopicBlock({ d, updatedAt, historyOpen, onToggleHistory }: {
         <time className="dcard-time" title={updatedAt}>
           {shortTime(updatedAt)}
         </time>
+        <span className="topic-spacer" />
+        {typeof content === 'string' ? <CopyButton text={content} label="复制主题" className="copy-head" /> : null}
       </header>
       <div className="topic-body">
         {content === undefined ? <div className="hint" data-testid="text-topic-loading">主题加载中…</div> : content === null ? <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div> : <CodeView text={content} testid="text-topic-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
@@ -300,6 +319,7 @@ export function TextTopicHistory({ d, history, onClose }: { d: Discussion; histo
             <div className="qdiff-legend">
               v{picked.version}
               {picked.version === current ? '（当前）' : '（修改前）'} 全文
+              {typeof content === 'string' ? <CopyButton text={content} label={`复制 v${picked.version}`} className="copy-head" /> : null}
             </div>
             {content === undefined ? <div className="hint">加载中…</div> : content === null ? <div className="empty-hint">该版本的内容读不到。</div> : <CodeView text={content} testid="text-topic-version-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
           </div>

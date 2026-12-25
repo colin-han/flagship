@@ -234,6 +234,8 @@ export async function freeBranchName(base: string, projectSlug: string, exists?:
 /** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
 export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
+const ACK_HELP = 'true = 只是先回一句（说明接下来要做什么），还没给结果；给结果时不传'
+
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const mode = (): RunMode => ctx.runMode?.() ?? DEFAULT_RUN_MODE
   const { board, events, session } = ctx
@@ -551,18 +553,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  const ackParam = z.boolean().optional().describe(ACK_HELP)
+
   server.registerTool(
     'discussion_reply',
     {
       description:
         '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息：文档 docs(discussion): D-n <标题>，其余文本文件 chore(discussion): D-n <标题>），成功后才定论；主题是 text 格式（绑定了文本文件，本机看板 D-7）时不检查结论段——不能往文件原文里加 `## 结论`，结论就写在这次回复的 body 里，app 会把它记进关联任务的进展；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
-      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput }
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, ack: ackParam }
     },
-    ({ id, body, status, questions, images }) =>
+    ({ id, body, status, questions, images, ack }) =>
       guarded(async () => {
+        if (ack && status !== undefined) throw new Error('ack=true（只是先回一句）时不能同时改状态：给出结果时再改')
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
         if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
-        const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status)
+        const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status, ...(ack ? [{ ack }] : []))
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
         return `已回复讨论 ${d.id}（${d.status}）${committed}`
       })
@@ -1331,15 +1336,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（#n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
-      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput }
+      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, ack: ackParam }
     },
-    ({ id, body, replyTo, images }) =>
+    ({ id, body, replyTo, images, ack }) =>
       guarded(async () => {
         const t = await board.getTask(id)
         const me = callerRole()
         const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
         if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
-        const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}) })
+        const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}), ...(ack ? { ack } : {}) })
         return `已在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
       })
   )
@@ -1554,11 +1559,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'message_to_user',
     {
       description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展，也用来直接回答只读的简单问题）；需要用户回答或决策的事不要用它，改用 question_to_user。回应带 [input #n] 的用户消息时传 inputSeq=n',
-      inputSchema: { markdown: z.string(), inputSeq: inputSeqParam }
+      inputSchema: { markdown: z.string(), inputSeq: inputSeqParam, ack: ackParam }
     },
-    ({ markdown, inputSeq }) =>
+    ({ markdown, inputSeq, ack }) =>
       guarded(async () => {
-        await events.append({ actor: session, kind: 'message_to_user', text: markdown, ...(inputSeq !== undefined ? { inputSeq } : {}) })
+        await events.append({ actor: session, kind: 'message_to_user', text: markdown, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
         return '已发送给用户'
       })
   )

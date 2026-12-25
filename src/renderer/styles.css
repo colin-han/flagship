@@ -44,3 +44,4 @@
 @import './styles/37-external-messages.css'; /* 外部程序的消息：确认卡、设置页、时间线条目 */
 @import './styles/38-review.css'; /* 「审查」讨论：diff 与按行意见 */
 @import './styles/39-app-merge.css'; /* app 自动合并：左栏「合并」行与弹窗 */
+@import './styles/40-copy.css'; /* 一键复制按钮 */

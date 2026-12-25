@@ -16,11 +16,14 @@ interface Bar {
   value: number | null
   label?: string
   tip: string
+  /** 并排的第二组；undefined = 这张图只有一组 */
+  value2?: number | null
 }
 
-/** 柱状图：复用成本曲线的样式类与配色。 */
+/** 柱状图：复用成本曲线的样式类与配色。第二组数（value2）与第一组并排对比。 */
 function BarChart({ bars, format, max, label }: { bars: Bar[]; format: (v: number) => string; max?: number; label: string }): React.JSX.Element {
-  const top = max ?? niceMax(Math.max(0, ...bars.map((b) => b.value ?? 0)))
+  const top = max ?? niceMax(Math.max(0, ...bars.map((b) => Math.max(b.value ?? 0, b.value2 ?? 0))))
+  const paired = bars.some((b) => b.value2 !== undefined)
   const innerW = W - PAD.l - PAD.r
   const innerH = H - PAD.t - PAD.b
   const slot = innerW / Math.max(1, bars.length)
@@ -40,7 +43,12 @@ function BarChart({ bars, format, max, label }: { bars: Bar[]; format: (v: numbe
         {bars.map((b, i) => (
           <g key={b.bucket}>
             {b.value !== null ? (
-              <rect x={PAD.l + slot * i + slot * 0.15} y={y(b.value)} width={slot * 0.7} height={Math.max(1, PAD.t + innerH - y(b.value))} fill="var(--cost-c0)" data-testid="run-bar">
+              <rect x={PAD.l + slot * i + slot * 0.15} y={y(b.value)} width={slot * (paired ? 0.35 : 0.7)} height={Math.max(1, PAD.t + innerH - y(b.value))} fill="var(--cost-c0)" data-testid="run-bar">
+                <title>{b.tip}</title>
+              </rect>
+            ) : null}
+            {b.value2 !== undefined && b.value2 !== null ? (
+              <rect x={PAD.l + slot * i + slot * 0.5} y={y(b.value2)} width={slot * 0.35} height={Math.max(1, PAD.t + innerH - y(b.value2))} fill="var(--cost-c1)" data-testid="run-bar-result">
                 <title>{b.tip}</title>
               </rect>
             ) : null}
@@ -199,18 +207,33 @@ export function RunStatusView(): React.JSX.Element {
       ) : (
         <>
           <h2 className="run-h2">响应时间</h2>
+          <h3 className="run-h3">第一个答复（含「先回一句」）</h3>
           <div className="cost-cards">
             <Card label="平均响应时间" value={formatDuration(l.total.avgMs)} sub={`${l.total.count} 条已答复 / 共 ${l.messages} 条`} testId="run-avg" />
             <Card label="中位数" value={formatDuration(l.total.medianMs)} />
             <Card label="九成在此之内" value={formatDuration(l.total.p90Ms)} />
             <Card label="现在还没答复" value={String(l.unanswered.length)} sub={`不需要答复、未列出：已结束 ${l.noReply.closed} · 只答表单 ${l.noReply.form} · 超过 7 天 ${l.noReply.expired}`} testId="run-unanswered" />
           </div>
-          <div className="cost-disclaimer">
-            {excludeInferred ? '已排除按时间推测的对应关系；' : ''}已答复消息里推测对应的占 {percent(l.inferredCount, l.answeredCount)}（{l.inferredCount}/{l.answeredCount}）。柱上数字是该时段的消息条数。
+          <h3 className="run-h3">给出结果</h3>
+          <div className="cost-cards">
+            <Card label="平均给出结果时间" value={formatDuration(l.result.avgMs)} sub={`${l.result.count} 条已给结果`} testId="run-result-avg" />
+            <Card label="中位数" value={formatDuration(l.result.medianMs)} />
+            <Card label="九成在此之内" value={formatDuration(l.result.p90Ms)} />
+            <Card label="只回了一句、还没给结果" value={String(l.pending.length)} testId="run-pending" />
           </div>
-          <BarChart label="平均响应时间趋势" format={(v) => formatDuration(v)} bars={l.buckets.map((b) => ({ bucket: b.bucket, value: b.avgMs, label: String(b.count), tip: `${b.bucket}：平均 ${formatDuration(b.avgMs)}，${b.count} 条消息（已答复 ${b.answered}）` }))} />
+          <div className="cost-disclaimer">
+            {data.ackSince
+              ? `「先回一句」从 v${data.ackSince.version}（本机 ${formatTime(data.ackSince.at)} 起）开始区分；更早的消息没有标记，两项时间相同，并不代表当时答复即出结果。`
+              : '本机还没有「先回一句」的记录：两项时间相同。'}
+          </div>
+          <div className="cost-disclaimer">
+            {excludeInferred ? '已排除按时间推测的对应关系；' : ''}已答复消息里推测对应的占 {percent(l.inferredCount, l.answeredCount)}（{l.inferredCount}/{l.answeredCount}）。图中每个时段左柱是第一个答复、右柱是给出结果，柱上数字是消息条数。
+          </div>
+          <BarChart label="平均响应时间趋势" format={(v) => formatDuration(v)} bars={l.buckets.map((b) => ({ bucket: b.bucket, value: b.avgMs, value2: b.resultAvgMs, label: String(b.count), tip: `${b.bucket}：第一个答复平均 ${formatDuration(b.avgMs)}，给出结果平均 ${formatDuration(b.resultAvgMs)}，${b.count} 条消息（已答复 ${b.answered}）` }))} />
           <h3 className="run-h3">最慢的 10 条</h3>
           <ItemTable items={l.slowest} names={names} msLabel="响应时间" onOpen={open} testId="run-slowest" />
+          <h3 className="run-h3">只回了一句、还没给结果</h3>
+          <ItemTable items={l.pending} names={names} msLabel="已等" onOpen={open} testId="run-pending-list" />
           <h3 className="run-h3">还没答复</h3>
           <ItemTable items={l.unanswered} names={names} msLabel="已等" onOpen={open} testId="run-unanswered-list" />
 

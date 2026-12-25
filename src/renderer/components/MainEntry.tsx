@@ -32,6 +32,8 @@ import { pendingApprovalSeqs, monitorEventAction } from '../monitorLogic'
 import { AttachmentStrip, SentAttachments } from './Attachments'
 import { ingestFiles } from '../attachmentPaste'
 import { MessageMenu } from './MessageMenu'
+import { CopyButton } from './CopyButton'
+import { eventCopyMarkdown } from '../messageMenu'
 import { TIMELINE_HIDDEN_KINDS } from '@shared/misroute'
 import { dropMissingImages, EMPTY_MAIN_DRAFT, type DraftImage, type DraftReply } from '../mainDraft'
 import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry, type SkillTrigger } from '@shared/skills'
@@ -85,6 +87,13 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
       </button>
     )
   }
+  if (status.kind === 'processing') {
+    return (
+      <button type="button" className="input-status state-working" {...common} onClick={() => reply.jumpTo(status.seq)}>
+        ⏳ {who} 处理中 ↓
+      </button>
+    )
+  }
   if (status.kind === 'created') {
     const ref = status.ref
     return (
@@ -103,7 +112,7 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
 /** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
 const AGENT_REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user'])
 
-const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', processing: '只先回了一句，还没给结果，点击跳到那句话', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
 
 /** 当前项目是否打开了「消息直达 Architect」（TK-555）。 */
 const useDirectMode = (): boolean => useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.directToArchitect === true)
@@ -472,6 +481,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
     menuFollow.open()
     setMenu(menuAnchor.current)
   }
+  const copyText = eventCopyMarkdown(event)
   return (
     <div id={`ev-${event.seq}`} ref={rowRef} onMouseDownCapture={onMouseDownCapture} onContextMenu={onContextMenu} className={`event ${cls}${movedTo !== undefined ? ' moved' : ''}${inConversation ? ' in-conversation' : ''}${followUp ? ' follow-up' : ''}${reply.highlight === event.seq ? ' reply-highlight' : ''}${hitCls}`}>
       {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
@@ -504,6 +514,7 @@ function EventRow({ event, routes, pending, undelivered, level, movedTo, now, in
               {repliedBy.length} 条回复
             </button>
           ) : null}
+          {copyText ? <CopyButton text={copyText} label="复制这条消息" className="copy-head" /> : null}
           {isReplyable(event) && movedTo === undefined ? (
             <button type="button" className="reply-btn" data-testid="reply-btn" title={AGENT_REPLY_KINDS.has(event.kind) ? '追问：直接发给这条消息的发送者，不再经过分诊' : '回复这条消息'} onClick={() => reply.onReply(event)}>
               ↩ {AGENT_REPLY_KINDS.has(event.kind) ? '追问' : '回复'}

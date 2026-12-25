@@ -1301,11 +1301,30 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
   })
 })
 
+describe('architect 响应用户（TK-566）', () => {
+  const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
+
+  it('「响应用户」在启动与恢复之前；四种开关组合都有，且没有残留开关标记', () => {
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) {
+      const out = applySwitchSections(raw, on)
+      expect(out, JSON.stringify(on)).toContain('## 响应用户')
+      expect(out.indexOf('## 响应用户'), JSON.stringify(on)).toBeLessThan(out.indexOf('## 启动与恢复'))
+      expect(out, JSON.stringify(on)).not.toContain('<!-- switch')
+      for (const k of ['先回一句', '费时工作按性质分', '后台助手只查不改', '3 分钟兜底', '不卡在一步里', '新消息插进来']) expect(out, JSON.stringify(on)).toContain(k)
+    }
+  })
+
+  it('渲染结果含新段落；其他角色的模板不含这段', () => {
+    expect(renderPrompt('architect', vars)).toContain('## 响应用户')
+    expect(renderPrompt('worker-1', vars)).not.toContain('## 响应用户')
+  })
+})
+
 describe('architect 提示词改版（D-83 / TK-431）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
-  it('不超过 16.4KB（TK-63 增加讨论回贴结论规则后由 16KB 放宽）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(16_800)
+  it('不超过 18KB（TK-63 由 16KB 放宽到 16.4KB；TK-566 加入「响应用户」六条规则后放宽到 18KB）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(18_000)
     for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
     expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })

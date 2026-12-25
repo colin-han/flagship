@@ -38,13 +38,18 @@ export async function renderDiagram(source: string, load: () => Promise<MermaidL
   }
 }
 
-/** react-markdown 的 hast 节点里取 mermaid 代码块的源码；不是 mermaid 围栏代码返回 undefined。 */
-export function mermaidSourceOf(node: unknown): string | undefined {
-  const pre = node as { tagName?: string; children?: Array<{ tagName?: string; properties?: { className?: unknown }; children?: Array<{ type?: string; value?: string }> }> } | undefined
-  const code = pre?.children?.[0]
+type HastPre = { children?: Array<{ tagName?: string; properties?: { className?: unknown }; children?: Array<{ type?: string; value?: string }> }> }
+
+/** react-markdown 的 hast `pre` 节点里取代码原文（末尾不多出换行）；不是代码块返回 undefined。 */
+export function codeSourceOf(node: unknown): string | undefined {
+  const code = (node as HastPre | undefined)?.children?.[0]
   if (!code || code.tagName !== 'code') return undefined
-  const cls = code.properties?.className
-  const classes = Array.isArray(cls) ? cls : typeof cls === 'string' ? cls.split(/\s+/) : []
-  if (!classes.includes('language-mermaid')) return undefined
   return (code.children ?? []).map((c) => (c.type === 'text' ? (c.value ?? '') : '')).join('').replace(/\n$/, '')
+}
+
+/** mermaid 代码块的源码；不是 mermaid 围栏代码返回 undefined。 */
+export function mermaidSourceOf(node: unknown): string | undefined {
+  const cls = (node as HastPre | undefined)?.children?.[0]?.properties?.className
+  const classes = Array.isArray(cls) ? cls : typeof cls === 'string' ? cls.split(/\s+/) : []
+  return classes.includes('language-mermaid') ? codeSourceOf(node) : undefined
 }

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Who, useMentionDisplay } from '../useNames'
 import { decorateMentions } from '../mentionLogic'
-import { answeredForms, defaultExpanded, diffRows, editedVersionOf, entryFormKey, isEntryExpanded, isUserAuthor, parseDiscussionBody, parseForm, previewText, QUESTION_FORM_KEY, questionComments, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime, stripForm, type DiffRow, type QuestionVersion } from '@flagship/board-core'
+import { answeredForms, copyableBody, defaultExpanded, diffRows, editedVersionOf, entryFormKey, isEntryExpanded, isUserAuthor, parseDiscussionBody, parseForm, previewText, QUESTION_FORM_KEY, questionComments, questionEditedReason, questionRevisions, relativeTime, scrollTargetIndex, setAllOverrides, shortTime, stripForm, type DiffRow, type QuestionVersion } from '@flagship/board-core'
 import type { TopicSource } from '@shared/discussionRepo'
 import { topicSourceLabel } from '../repoDocLogic'
 import { DiscussionForm } from './DiscussionForm'
+import { CopyButton } from './CopyButton'
 import { Markdown } from './Markdown'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
@@ -154,6 +155,7 @@ export function DiscussionLog({
           </button>
           {latest ? <time className="dcard-time" title={latest.editedAt}>{shortTime(latest.editedAt)}</time> : null}
           <span className="topic-spacer" />
+          {copyableBody(parsed.question) !== '' ? <CopyButton text={copyableBody(parsed.question)} label="复制主题" className="copy-head" /> : null}
         </header>
         {questionVersion > 1 ? (
           <div className="qedited" data-testid="question-edited">
@@ -201,14 +203,18 @@ export function DiscussionLog({
         return (
           <MenuZone key={i} build={() => discussionEntryItems({ body: e.body, isQuestion: false, edited: false })} extra={(a) => (a.type === 'quote' ? (quoteIntoReply(a.text), true) : false)}>
           <div ref={i === target ? targetRef : undefined} className={`dcard${user ? ' dcard-user' : ''}${expanded ? '' : ' dcard-folded'}${qc ? (qc.answered ? ' dcard-qc-answered' : ' dcard-qc-pending') : ''}`} data-testid={qc ? 'question-comment' : 'entry-card'} data-qc={qc ? (qc.resolution ?? 'pending') : undefined} data-entry-index={i} data-author={e.author} data-expanded={expanded}>
-            <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
-              <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
-                <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
-              </span>
-              <time className="dcard-time" title={e.at}>
-                {relativeTime(e.at, new Date(now))}
-              </time>
-            </header>
+            {/* 复制按钮放在可折叠标题行之外：嵌在 role="button" 里读屏会忽略它 */}
+            <div className="dcard-headrow">
+              <header className="dcard-head dcard-head-toggle" role="button" tabIndex={0} aria-expanded={expanded} onClick={() => toggle(i)} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle(i))}>
+                <span className="dcard-author" style={user ? undefined : { color: `hsl(${authorHue(e.author)} 60% 68%)` }}>
+                  <span className="caret">{expanded ? '▾' : '▸'}</span> {user ? '你' : <Who name={e.author} />}
+                </span>
+                <time className="dcard-time" title={e.at}>
+                  {relativeTime(e.at, new Date(now))}
+                </time>
+              </header>
+                {copyableBody(e.body) !== '' ? <CopyButton text={copyableBody(e.body)} label="复制这条回复" className="copy-head" /> : null}
+            </div>
             {expanded ? (
               <div className="dcard-body entry-body">
                 <Markdown>{e.body === '' ? '（空）' : user ? decorateMentions(stripForm(e.body), mentionDisplay) || '（表单答复）' : stripForm(e.body) || '（表单答复）'}</Markdown>
@@ -362,6 +368,7 @@ function QuestionHistory({
             <>
               <div className="qdiff-legend">
                 <ins className="qdiff-add">新增</ins> <del className="qdiff-del">删除</del> · 第 {rev.n} 次修改前后两版的差异
+                <CopyButton text={copyableBody(rev.after)} label={`复制第 ${rev.n} 次修改后的版本`} className="copy-head" />
               </div>
               <div className="qdiff" data-testid="question-diff">
                 {diffRows(rev.before, rev.after).map((row, k) => (
@@ -371,14 +378,20 @@ function QuestionHistory({
             </>
           ) : (
             <>
-              <div className="qdiff-legend">第 {rev.n} 次修改之后的全文{rev.n === total ? '（即当前版本）' : ''}</div>
+              <div className="qdiff-legend">
+                第 {rev.n} 次修改之后的全文{rev.n === total ? '（即当前版本）' : ''}
+                <CopyButton text={copyableBody(rev.after)} label={`复制第 ${rev.n} 次修改后的版本`} className="copy-head" />
+              </div>
               <Markdown>{rev.after}</Markdown>
             </>
           )}
         </div>
       ) : sel === 'initial' && initial !== undefined ? (
         <div className="qhistory-view" data-testid="question-history-view">
-          <div className="qdiff-legend">最初版本全文</div>
+          <div className="qdiff-legend">
+            最初版本全文
+            <CopyButton text={copyableBody(initial)} label="复制最初版本" className="copy-head" />
+          </div>
           <Markdown>{initial}</Markdown>
         </div>
       ) : sel === 'current' ? (

@@ -12,7 +12,7 @@ const isUser = (c: Pick<TaskComment, 'author'>): boolean => c.author === USER_AU
 /** 尚未处理的用户留言：没有任何回复（replyTo 指向它）的用户留言。 */
 export function unhandledUserComments(comments: readonly TaskComment[] | undefined): TaskComment[] {
   const list = comments ?? []
-  const replied = new Set(list.filter((c) => !isUser(c) && c.replyTo !== undefined).map((c) => c.replyTo))
+  const replied = new Set(list.filter((c) => !isUser(c) && !c.ack && c.replyTo !== undefined).map((c) => c.replyTo))
   return list.filter((c) => isUser(c) && !replied.has(c.n))
 }
 

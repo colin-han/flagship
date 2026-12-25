@@ -2,22 +2,30 @@ import { EventEmitter } from 'node:events'
 import { appendFile, mkdir, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FlagshipEvent } from '../../shared/types'
-import { withLock } from './atomicFile'
+import { withLock, writeFileAtomic } from './atomicFile'
+import { closeTimeline, commitTimeline, timelineOf } from './timeline/timelineStore'
+import type { NewEvent, NewItem, TimelineDb } from './timeline/timelineDb'
+
+export type { NewEvent } from './timeline/timelineDb'
 
 /** 增量读取时核对已消费部分结尾的字节数 */
 const ANCHOR_BYTES = 64
 
-export type NewEvent = Omit<FlagshipEvent, 'seq' | 'ts'>
-
-/** 追加式事件流（events.jsonl）。只持有专用锁 events.lock，从不获取 board.lock，因此可安全地在看板锁内调用。 */
+/**
+ * 项目的事件流。存在 `timeline.db` 时读写数据库（TK-559，docs/requirements/unified-timeline.md）；
+ * 还没迁移（没打开过的旧项目、迁移失败的项目）时读写原来的 events.jsonl。两种情况下读到的内容相同。
+ */
 export class EventLog extends EventEmitter {
-  private readonly file: string
-  private readonly lockFile: string
+  private readonly file: EventFile
 
-  constructor(projectDir: string) {
+  constructor(private readonly projectDir: string) {
     super()
-    this.file = join(projectDir, 'events.jsonl')
-    this.lockFile = join(projectDir, 'events.lock')
+    this.file = new EventFile(projectDir)
+  }
+
+  /** 已启用数据库时返回它；没有迁移返回 undefined；损坏或不见了抛错。 */
+  timeline(): TimelineDb | undefined {
+    return timelineOf(this.projectDir)
   }
 
   override on(eventName: 'event', listener: (e: FlagshipEvent) => void): this
@@ -27,25 +35,32 @@ export class EventLog extends EventEmitter {
   }
 
   async append(e: NewEvent): Promise<FlagshipEvent> {
-    await mkdir(join(this.file, '..'), { recursive: true })
-    const event = await withLock(this.lockFile, async () => {
-      // 持锁后先按文件现状增量补齐缓存（他人写过则读到新增行），再用缓存里的最后 seq + 1，不整文件读取
-      await this.sync()
-      const seq = (this.events.length > 0 ? this.events[this.events.length - 1].seq : 0) + 1
-      const full: FlagshipEvent = { seq, ts: new Date().toISOString(), ...e }
-      // 文件末尾没有换行（崩溃留下 / 外部写入的最后一行）时先补换行，避免新事件拼到它后面
-      const line = (this.needsNewline ? '\n' : '') + JSON.stringify(full) + '\n'
-      await appendFile(this.file, line, 'utf8')
-      // 自己写的内容直接并入缓存，下次 sync 不必重新读它
-      this.events.push(full)
-      this.offset += Buffer.byteLength(line, 'utf8')
-      this.anchor = Buffer.concat([this.anchor, Buffer.from(line, 'utf8')]).subarray(-ANCHOR_BYTES)
-      this.lineNo += 1
-      this.needsNewline = false
-      return full
-    })
-    this.notify(event)
-    return event
+    const [event] = await this.commit([{ event: e }])
+    return event as FlagshipEvent
+  }
+
+  /**
+   * 写看板文件并记下相应的事件、讨论记录和留言；全部写成后才通知监听器。
+   * 数据库：记录与文件要么都生效、要么都不生效（中途退出时下次打开补写文件）。
+   * 旧文件：先写看板文件、再逐条追加事件；讨论记录和留言已经在看板文件里，不另外写。
+   */
+  async commit(items: readonly NewItem[], file?: { path: string; content: string }): Promise<FlagshipEvent[]> {
+    const db = this.timeline()
+    if (db) {
+      const events = await commitTimeline(this.projectDir, db, items, file)
+      for (const e of events) this.notify(e)
+      return events
+    }
+    if (file) await writeFileAtomic(file.path, file.content)
+    const events: FlagshipEvent[] = []
+    for (const it of items) {
+      if (!it.event) continue
+      // 等锁期间可能刚好迁移完：改写数据库，不能再新建 events.jsonl
+      const e = (await this.file.append(it.event, () => this.timeline() !== undefined)) ?? ((await commitTimeline(this.projectDir, this.timeline() as TimelineDb, [{ event: it.event }]))[0] as FlagshipEvent)
+      events.push(e)
+      this.notify(e)
+    }
+    return events
   }
 
   /**
@@ -67,9 +82,57 @@ export class EventLog extends EventEmitter {
   }
 
   async list(afterSeq = 0): Promise<FlagshipEvent[]> {
-    await this.sync()
     // 返回副本：调用方改动结果不会污染缓存
-    return this.events.filter((e) => e.seq > afterSeq)
+    const db = this.timeline()
+    if (db) return db.events().filter((e) => e.seq > afterSeq)
+    const events = await this.file.list()
+    // 读文件期间刚好迁移完、文件已移走
+    const now = this.timeline()
+    return (now ? now.events() : events).filter((e) => e.seq > afterSeq)
+  }
+
+  /** 关闭数据库连接（项目关闭、归档、删除时）；之后再读写会自动重新打开。 */
+  close(): void {
+    closeTimeline(this.projectDir)
+  }
+}
+
+/** 追加式事件流（events.jsonl）。只持有专用锁 events.lock，从不获取 board.lock，因此可安全地在看板锁内调用。 */
+class EventFile {
+  private readonly file: string
+  private readonly lockFile: string
+
+  constructor(projectDir: string) {
+    this.file = join(projectDir, 'events.jsonl')
+    this.lockFile = join(projectDir, 'events.lock')
+  }
+
+  /** 拿到锁后 moved() 为真（已经迁移到数据库）时不写，返回 undefined。 */
+  async append(e: NewEvent, moved: () => boolean): Promise<FlagshipEvent | undefined> {
+    await mkdir(join(this.file, '..'), { recursive: true })
+    return withLock(this.lockFile, async () => {
+      if (moved()) return undefined
+      // 持锁后先按文件现状增量补齐缓存（他人写过则读到新增行），再用缓存里的最后 seq + 1，不整文件读取
+      await this.sync()
+      const seq = (this.events.length > 0 ? this.events[this.events.length - 1].seq : 0) + 1
+      const full: FlagshipEvent = { seq, ts: new Date().toISOString(), ...e }
+      // 文件末尾没有换行（崩溃留下 / 外部写入的最后一行）时先补换行，避免新事件拼到它后面
+      const line = (this.needsNewline ? '\n' : '') + JSON.stringify(full) + '\n'
+      await appendFile(this.file, line, 'utf8')
+      // 自己写的内容直接并入缓存，下次 sync 不必重新读它
+      this.events.push(full)
+      this.offset += Buffer.byteLength(line, 'utf8')
+      this.anchor = Buffer.concat([this.anchor, Buffer.from(line, 'utf8')]).subarray(-ANCHOR_BYTES)
+      this.lineNo += 1
+      this.needsNewline = false
+      return full
+    })
+  }
+
+  /** 返回内部缓存，调用方不能改。 */
+  async list(): Promise<readonly FlagshipEvent[]> {
+    await this.sync()
+    return this.events
   }
 
   /** 已解析的事件缓存与读取进度（TK-330）：offset 是已消费的字节数（到最后一个换行为止），lineNo 是已消费的行数（含空行，用于损坏行报错）。 */

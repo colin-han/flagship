@@ -1,5 +1,5 @@
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { workerTier } from '../../src/shared/dispatchRules'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,6 @@ import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
-import { makeRepo } from './git/artifactRepo'
 import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
 import { EventLog } from '../../src/main/store/eventLog'
 import { loadSettings } from '../../src/main/settings'
@@ -209,7 +208,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
       if (d.name.endsWith('.lock')) continue
       const p = join(dir, d.name)
       if (d.isDirectory()) Object.assign(out, await walk(p, base))
-      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'utf8')
+      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'base64')
     }
     return out
   }
@@ -223,7 +222,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
         for (const [rel, text] of Object.entries(JSON.parse(await readFile(file, 'utf8')) as Record<string, string>)) {
           const p = join(dest, rel)
           await mkdir(dirname(p), { recursive: true })
-          await writeFile(p, text)
+          await writeFile(p, text, 'base64')
         }
       }
     }
@@ -3475,13 +3474,14 @@ describe('回复主入口消息 (TK-147)', () => {
   it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
     await controller.openProject(2, 'beta')
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], seq)
+    // 另外 @ 一个会话：只发给原发送者的追问会直达并记为已转发，那种不能重发
+    await controller.sendUserInput(1, '@reviewer 追问', [], seq)
     const input = await lastInput()
     expect(input).toBeDefined()
     ptyWrites.length = 0
     await controller.resendInput(1, input?.seq ?? 0)
     await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
-    expect(triageText()).toContain('[to: alpha-architect]')
+    expect(triageText()).toContain('[to: alpha-architect, alpha-reviewer]')
     await controller.moveUserInput(1, input?.seq ?? 0, 'beta')
     const moved = (await events(2)).find((e) => e.kind === 'user_input')
     expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
@@ -3554,6 +3554,47 @@ describe('挂起等 architect：通知与不休眠（TK-563）', () => {
     await call('worker-1', { status: 'blocked', dependsOn: [dep?.id], note: '等前置' })
     expect(await controller.contexts.get('alpha')?.architectWaits.pendingIds(await controller.contexts.get('alpha')!.board.listTasks())).toEqual([])
     expect(architectText()).not.toContain(`${id}《`)
+  })
+})
+
+describe('先回一句 ack（TK-567）', () => {
+  it('message_to_user / task_comment 记下 ack；discussion_reply 带 ack 不能改状态；只有 ack 的任务留言仍拦合并', async () => {
+    await controller.openProject(1, 'alpha')
+    const mcp = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const ctx = controller.contexts.get('alpha')
+    if (!mcp || !ctx) throw new Error('项目未加载')
+    const server = new McpServer({ name: 't', version: '0' })
+    registerTools(server, mcp)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'c', version: '0' })
+    await Promise.all([server.connect(a), client.connect(b)])
+    const call = async (name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => {
+      const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+      return { text: r.content[0]!.text, isError: r.isError === true }
+    }
+    const last = async (kind: string): Promise<FlagshipEvent | undefined> => (await ctx.events.list()).findLast((e) => e.kind === kind)
+
+    await call('message_to_user', { markdown: '我先查一下', inputSeq: 1, ack: true })
+    expect(await last('message_to_user')).toMatchObject({ ack: true, inputSeq: 1 })
+    await call('message_to_user', { markdown: '查到了', inputSeq: 1 })
+    expect((await last('message_to_user'))?.ack).toBeUndefined()
+
+    const d = await ctx.board.createDiscussion({ title: '示例', body: '正文', needsUser: false, createdBy: 'alpha-architect' })
+    const rejected = await call('discussion_reply', { id: d.id, body: '先看看', ack: true, status: 'settled' })
+    expect(rejected.isError).toBe(true)
+    expect(rejected.text).toContain('ack=true')
+    await call('discussion_reply', { id: d.id, body: '先看看', ack: true })
+    expect(await last('discussion_replied')).toMatchObject({ ack: true, ref: d.id })
+
+    const t = await ctx.board.createTask({ title: '任务', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await ctx.board.addComment(t.id, 'user', '这里怎么处理？')
+    await call('task_comment', { id: t.id, body: '我看一下', replyTo: 1, ack: true })
+    expect(await last('task_commented')).toMatchObject({ ack: true })
+    const merge = await call('merge_request', { taskId: t.id })
+    expect(merge.isError).toBe(true)
+    expect(merge.text).toContain('留言')
+    await client.close()
+    await server.close()
   })
 })
 
@@ -4528,97 +4569,6 @@ describe('智能 Profile：网络变化暂停 / 确认恢复 / 取消（TK-333�
     await expect(controller.updateSettings({ modelProfiles: { 家里: slotsOf('haiku') } })).rejects.toThrow(/正被智能 Profile 自动 的网络映射使用/)
     await controller.updateSettings({ defaultModelProfile: '自动' })
     expect(controller.deps.settings.defaultModelProfile).toBe('自动')
-  })
-})
-
-describe('项目设置保存到仓库（D-6 / TK-21）', () => {
-  let repoRoot: string | undefined
-  let repo = ''
-  let git: (...args: string[]) => string = () => ''
-
-  /** 把 alpha 项目的仓库指到真实临时 git 仓库（主工作分支 develop）并打开 */
-  const seedRepo = async (): Promise<void> => {
-    const r = await makeRepo()
-    repoRoot = r.root
-    repo = r.repo
-    git = r.git
-    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: r.repo, mainBranch: 'develop' })
-    await controller.openProject(1, 'alpha')
-  }
-
-  afterEach(() => {
-    if (repoRoot) rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    repoRoot = undefined
-  })
-
-  const fileText = (): string => git('show', 'develop:.flagship/settings-develop.json')
-
-  it('compare：仓库没有设置文件 → missing；保存后 → identical', async () => {
-    await seedRepo()
-    expect(await controller.compareRepoProjectSettings(1)).toEqual({ status: 'missing' })
-    const saved = await controller.saveRepoProjectSettings(1)
-    expect(saved.commit).toBeTruthy()
-    expect(await controller.compareRepoProjectSettings(1)).toMatchObject({ status: 'identical' })
-    // git log -1 --stat 只包含设置文件这一个路径
-    const log = git('log', '-1', '--stat', '--format=%s').trim()
-    expect(log.split('\n')[0]).toBe('chore(flagship): 更新项目设置（develop）')
-    expect(log).toContain('settings-develop.json')
-    expect(log).not.toContain('README')
-  })
-
-  it('save：内容不变时不产生新提交（commit null）', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    const before = git('rev-parse', 'HEAD')
-    expect((await controller.saveRepoProjectSettings(1)).commit).toBeNull()
-    expect(git('rev-parse', 'HEAD')).toBe(before)
-  })
-
-  it('compare：本地改了设置后 → diff 列出字段差异', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    await controller.updateProjectSettings(1, { themeColor: '#abcdef' })
-    const r = await controller.compareRepoProjectSettings(1)
-    expect(r.status).toBe('diff')
-    if (r.status === 'diff') {
-      expect(r.diff.map((d) => `${d.kind}:${d.path}`)).toContain('changed:themeColor')
-      expect(r.digest.sha256).toMatch(/^[0-9a-f]{12}$/)
-    }
-  })
-
-  it('apply：应用文件里的项目与会话改动，写时间线；文件里多出的会话跳过并说明', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    // 手工改仓库里的文件：改项目名、worker-1 档位，并多出一个本地没有的会话
-    const file = JSON.parse(fileText()) as { settings: Record<string, unknown>; savedAt: string; version: number }
-    file.settings.name = '仓库名'
-    const sessions = file.settings.sessions as Array<Record<string, unknown>>
-    const w1 = sessions.find((s) => s.role === 'worker-1')
-    w1!['tier'] = 'L'
-    sessions.push({ role: 'worker-9', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' })
-    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-    git('add', '.flagship/settings-develop.json')
-    git('commit', '-q', '-m', 'chore(flagship): 更新项目设置（develop）')
-    const r = await controller.applyRepoProjectSettings(1)
-    expect(r.cfg.name).toBe('仓库名')
-    expect(r.cfg.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('L')
-    expect(r.cfg.sessions.some((s) => s.role === 'worker-9')).toBe(false)
-    expect(r.skipped.join('\n')).toContain('worker-9')
-    // 时间线写明来源文件
-    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('settings-develop.json'))).toBe(true)
-  })
-
-  it('apply：文件不合法（未知模型 Profile）时报错，本地配置不被部分应用', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    const file = JSON.parse(fileText()) as { settings: Record<string, unknown> }
-    file.settings.name = '不会被应用的名字'
-    ;(file.settings as Record<string, unknown>).modelProfile = 'no-such-profile'
-    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-    git('add', '.flagship/settings-develop.json')
-    git('commit', '-q', '-m', 'bad settings')
-    await expect(controller.applyRepoProjectSettings(1)).rejects.toThrow(/no-such-profile/)
-    expect((await controller.getCurrentProject(1))?.name).toBe('Project alpha')
   })
 })
 

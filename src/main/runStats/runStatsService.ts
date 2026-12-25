@@ -137,10 +137,16 @@ export class RunStatsService {
       }
     }
 
+    // 带版本号的启动记录只有支持 ack 的版本会写：最早的一条就是开始区分的时间
+    const ackSince = loaded
+      .flatMap((p) => p.cache.runLog.busy.flatMap((r) => ('start' in r && r.version ? [{ at: r.at, version: r.version }] : [])))
+      .sort((a, b) => a.at - b.at)[0]
+
     const latency = latencyStats({ messages, sleep, now, query, architectBusy: (slug) => architects.get(slug) ?? { intervals: [] } })
     const sinces = [...architects.values()].flatMap((a) => (a.since === undefined ? [] : [a.since]))
     return {
       latency,
+      ...(ackSince ? { ackSince } : {}),
       architect: {
         ...(sinces.length ? { since: Math.min(...sinces) } : {}),
         buckets: busyBuckets(starts, now, query.granularity, [...architects.values()], cut),

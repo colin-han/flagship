@@ -4,7 +4,7 @@
  */
 
 /** `flagship` 命令的退出码（规格第 2 节）。 */
-export const EXIT = { ok: 0, badArgs: 2, notFound: 3, notRunning: 4, sourceNotAllowed: 5, rateLimited: 6, asleep: 7 } as const
+export const EXIT = { ok: 0, badArgs: 2, notFound: 3, notRunning: 4, sourceNotAllowed: 5, rateLimited: 6, asleep: 7, failed: 8 } as const
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT]
 
 export const EXTERNAL_BODY_MAX = 2000

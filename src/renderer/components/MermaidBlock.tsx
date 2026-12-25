@@ -1,4 +1,6 @@
 import { useEffect, useId, useState } from 'react'
+import { CodeBlock } from './CodeBlock'
+import { CopyButton } from './CopyButton'
 import { renderDiagram, type DiagramResult, type MermaidLike } from '../mermaidLogic'
 
 /** mermaid 按需动态加载：主入口首屏不引入（TK-225）。 */
@@ -41,16 +43,19 @@ export function MermaidBlock({ source }: { source: string }): React.JSX.Element 
     return (
       <div className="mermaid-block mermaid-failed" data-testid="mermaid-failed">
         <div className="hint">mermaid 图渲染失败：{result.error}</div>
-        <pre>{source}</pre>
+        <CodeBlock source={source}>{source}</CodeBlock>
       </div>
     )
   }
   return (
     <div className="mermaid-block" data-testid="mermaid-block">
       <div className="mermaid-svg" title="点击放大" onClick={() => setOpen(true)} dangerouslySetInnerHTML={{ __html: result.svg }} />
-      <button type="button" className="link-btn" onClick={() => setShowSource((v) => !v)}>
-        {showSource ? '隐藏源码' : '查看源码'}
-      </button>
+      <div className="mermaid-actions">
+        <button type="button" className="link-btn" onClick={() => setShowSource((v) => !v)}>
+          {showSource ? '隐藏源码' : '查看源码'}
+        </button>
+        <CopyButton text={source} label="复制 mermaid 源码" idle="复制源码" className="link-btn" />
+      </div>
       {showSource ? <pre>{source}</pre> : null}
       {open ? <SvgLightbox svg={result.svg} onClose={() => setOpen(false)} /> : null}
     </div>

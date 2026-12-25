@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { readTimeline } from './helpers/timeline'
 
 /**
  * 讨论表单的选填题（TK-404）：一道必答单选 + 一道选填 text 题，只答必答题就能提交；
@@ -64,7 +65,7 @@ test('只答必答题就能提交：选填题标「（选填）」不标红，�
   await expect(card).toHaveCount(0, { timeout: 20_000 })
   await expect(window.locator('[data-testid="timeline"], body').first()).toContainText('已回答')
   await expect
-    .poll(() => readFileSync(join(app.env.dataDir, 'projects', 'zeta', 'discussions', 'D-1-seed.md'), 'utf8'))
+    .poll(() => readTimeline(join(app.env.dataDir, 'projects', 'zeta')))
     .toMatch(/1\. 选哪个方案：选 A（方案甲）\n2\. 还有补充吗：（未作答）/)
   await window.screenshot({ path: screenshotPath('35-form-optional-submitted') })
 })

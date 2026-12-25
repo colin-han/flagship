@@ -61,7 +61,7 @@ function createSyncEnv(): SyncEnv {
     git(repo, 'commit', '-q', '-m', message)
   }
   const sync = (args: string[] = [], extraEnv: Record<string, string> = {}): { code: number; out: string; err: string } => {
-    const r = spawnSync('bash', [SCRIPT, ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, ...extraEnv } })
+    const r = spawnSync('bash', [SCRIPT, ...args], { cwd: repo, encoding: 'utf8', env: { ...process.env, FLAGSHIP_SYNC_RETRY_SEC: '0.1', ...extraEnv } })
     return { code: r.status ?? -1, out: r.stdout, err: r.stderr }
   }
   return { root, repo, remote, git, sha: (ref) => git(repo, 'rev-parse', ref), advanceRemote, commitLocal, sync, dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) }

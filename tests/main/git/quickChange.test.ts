@@ -3,7 +3,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { QuickChangeService } from '../../../src/main/review/quickChangeService'
@@ -14,6 +14,7 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
 import type { ReviewAction } from '../../../src/shared/review/types'
+import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -21,6 +22,7 @@ vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_T
 
 const run = promisify(execFile)
 const ARCH = 'demo-architect'
+let template: string
 let tmp: string
 let repo: string
 let wt: string
@@ -90,7 +92,21 @@ function boot(over: { crashAfterLand?: boolean } = {}): App {
   return { quick, reviews }
 }
 
-/** 仓库目录检出 main；主工作分支 trunk 没有检出；Architect 在自己的 worktree 里改。 */
+/** 仓库目录检出 main；主工作分支 trunk 没有检出；Architect 在自己的 worktree 里改。只建一次，每个用例拷贝一份。 */
+beforeAll(async () => {
+  template = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'flagship-quick-tpl-')))
+  const r = path.join(template, 'repo')
+  await fs.mkdir(r)
+  await git(r, 'init', '-b', 'main')
+  await git(r, 'config', 'user.name', 'Test')
+  await git(r, 'config', 'user.email', 'test@example.com')
+  await put(r, 'src/a.ts', 'one\ntwo\nthree\n')
+  await commit(r, 'init')
+  await git(r, 'branch', 'trunk')
+  await git(r, 'worktree', 'add', '-q', '--detach', path.join(template, 'wt'), 'trunk')
+})
+afterAll(() => fs.rm(template, { recursive: true, force: true }))
+
 beforeEach(async () => {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'flagship-quick-')))
   repo = path.join(tmp, 'repo')
@@ -101,14 +117,7 @@ beforeEach(async () => {
   notices = []
   timers = []
   runner = quickCheckRunner({ logDir: path.join(tmp, 'logs'), env: () => process.env, timeoutSec: 20, shellArgs: ['-c'] })
-  await fs.mkdir(repo)
-  await git(repo, 'init', '-b', 'main')
-  await git(repo, 'config', 'user.name', 'Test')
-  await git(repo, 'config', 'user.email', 'test@example.com')
-  await put(repo, 'src/a.ts', 'one\ntwo\nthree\n')
-  await commit(repo, 'init')
-  await git(repo, 'branch', 'trunk')
-  await git(repo, 'worktree', 'add', '-q', '--detach', wt, 'trunk')
+  await copyRepoTemplate(template, tmp, 'repo', ['wt'])
   board = new BoardStore(data, new EventLog(data))
 })
 afterEach(async () => {
