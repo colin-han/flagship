@@ -40,6 +40,8 @@ beforeEach(async () => {
     now: () => new Date(2026, 10, 17, 12, 0, 0).getTime(),
     secretCipher: fakeCipher(),
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
+    // 不读本机真实的会话记录
+    locateTranscript: async () => undefined,
     paths,
     settings: { claudePath: '/bin/claude' },
     host: {
