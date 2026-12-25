@@ -119,6 +119,8 @@ describe('标签和 @', () => {
     expect(shownText(e)).toBe('看 @D-123')
     expect(cornerObjects(e, undefined)).toEqual(['D-12'])
     expect(cornerObjects(e, 'D-12')).toEqual([])
+    // 手打的 @编号 不是用 @ 选中的：照样带标签
+    expect(cornerObjects(mine('看 @D-12', { targetRef: 'D-12', objects: [{ object: 'D-12', role: 'posted' }] }), undefined)).toEqual(['D-12'])
   })
   it('agent 自己写的 @编号 不隐藏标签（TK-580）', () => {
     const e = talk(1, { body: '看 @TK-3 和 @D-12', objects: [{ object: 'TK-3', role: 'about' }, { object: 'D-12', role: 'mention' }] })

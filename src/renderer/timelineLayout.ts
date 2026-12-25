@@ -119,10 +119,12 @@ export function layoutTimeline(o: LayoutInput): Layout {
 
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 角落里的所属对象标签：不含面板自己的（scope），也不含用户自己在正文里 @ 出来的（agent 写的 @编号 照样带标签）。 */
+/** 角落里的所属对象标签：不含面板自己的（scope），也不含用户用 @ 选中、正文里已显示 @ 的（手打的、agent 写的 @编号 照样带标签）。 */
 export function cornerObjects(e: TimelineEntry, scope: string | undefined): string[] {
   const text = e.actor === 'user' ? shownText(e) : ''
-  return (e.objects ?? []).map((o) => o.object).filter((o) => o !== scope && !new RegExp(`@${escaped(o)}(?!\\d)`, 'i').test(text))
+  return (e.objects ?? [])
+    .filter((o) => o.object !== scope && !(o.role === 'mention' && new RegExp(`@${escaped(o.object)}(?!\\d)`, 'i').test(text)))
+    .map((o) => o.object)
 }
 
 /** 显示的正文：在主入口用 @ 选中对象发的，发送时 @ 不在正文里，补在前面。 */
