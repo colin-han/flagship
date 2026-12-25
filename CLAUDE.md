@@ -120,6 +120,6 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
 - 与用户交互、文档与代码注释使用中文。
 - 测试不得依赖真实耗时：需要"过一段时间"的用例用注入的时钟 / 定时器（`tests/helpers/clock.ts` 的 `manualClock`，或 `vi.useFakeTimers`），等待异步结果用 `tests/helpers/waitFor.ts` 的 `waitFor`（上限 20 秒，条件满足即返回），不要 `sleep` 一个"应该够了"的时长，也不要用 `vi.waitFor` 默认的 1 秒。
-- 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 60 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。不要放进 `unit` 组：那里并发 4、超时 30 秒，机器忙时启动进程变慢就会偶发超时。
-- 测试进程的 git 由 `tests/helpers/gitEnv.ts` 设置（TK-572）：macOS 上绕过 `/usr/bin/git` 转发程序直接用真正的 git，并关掉落盘与后台清理，只对测试进程生效。每个用例都要建仓库时，先建一次再拷贝（例：`tests/main/git/appMerger.test.ts`）。被测脚本里的等待时长要能由环境变量缩短，不要让用例等真实时间。
+- 必须启动真实进程（git / bash / claude CLI）的测试，文件加进 `vitest.config.ts` 的 `REAL_PROCESS_FILES`（单独的 `real-process` 组：并发 2、在其余用例之后执行、超时 120 秒），并使用 `tests/helpers/timeouts.ts` 的 `REAL_PROCESS_TIMEOUT_MS`。不要放进 `unit` 组：那里并发 4、超时 30 秒，机器忙时启动进程变慢就会偶发超时。
+- 测试进程的 git 由 `tests/helpers/gitEnv.ts` 设置（TK-572）：macOS 上绕过 `/usr/bin/git` 转发程序直接用真正的 git，并关掉落盘与后台清理，只对测试进程生效。每个用例都要建仓库时，先建一次再用 `tests/helpers/repoTemplate.ts` 拷贝（例：`tests/main/git/appMerger.test.ts`）。被测脚本里的等待时长要能由环境变量缩短，不要让用例等真实时间。
 - **看板编号撞号（D-5）**：本机看板独立于主开发机的看板，两边 TK-n / D-n / P-n 编号各自计数、互相撞号（主开发机看板编号已用到 TK-332 ~ TK-399+，本机编号较小且从 TK-1 重新开始）。文档或提交说明里引用**本机**看板的对象时写明「本机看板 TK-n」；引用主开发机看板的编号（如上文多处 `TK-nnn`）视语境可写「主看板 TK-n」以区分。

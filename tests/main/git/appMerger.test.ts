@@ -16,6 +16,7 @@ import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
 import type { Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
+import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -187,7 +188,7 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
   return app
 }
 
-/** 仓库与合并用的 worktree 只建一次，每个用例拷贝一份：省去每个用例近十次 git。 */
+/** 仓库与合并用的 worktree 只建一次，每个用例拷贝一份。 */
 beforeAll(async () => {
   template = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'app-merge-tpl-')))
   const r = path.join(template, 'repo')
@@ -210,10 +211,7 @@ beforeEach(async () => {
   repo = path.join(tmp, 'repo')
   wt = path.join(tmp, 'wts', 'reviewer')
   data = path.join(tmp, 'data')
-  await fs.cp(template, tmp, { recursive: true, preserveTimestamps: true })
-  // worktree 与仓库互相记着绝对路径：改成拷贝后的位置
-  await fs.writeFile(path.join(wt, '.git'), `gitdir: ${path.join(repo, '.git/worktrees/reviewer')}\n`)
-  await fs.writeFile(path.join(repo, '.git/worktrees/reviewer/gitdir'), `${path.join(wt, '.git')}\n`)
+  await copyRepoTemplate(template, tmp, 'repo', ['wts/reviewer'])
   await fs.appendFile(path.join(repo, '.git/config'), `[core]\n\thooksPath = ${path.join(tmp, 'hooks')}\n`)
   events = new EventLog(data)
   board = new BoardStore(data, events)

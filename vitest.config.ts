@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import { testGitEnv } from './tests/helpers/gitEnv'
+import { REAL_PROCESS_TIMEOUT_MS, REAL_PROCESS_WAIT_MS } from './tests/helpers/timeouts'
 
 /**
  * 真实进程用例（git worktree / bash / claude CLI 探测）：机器繁忙时进程创建延迟会膨胀数百倍，
@@ -71,11 +72,11 @@ export default defineConfig({
         test: {
           name: 'real-process',
           environment: 'node',
-          env,
+          env: { ...env, FLAGSHIP_TEST_WAIT_MS: String(REAL_PROCESS_WAIT_MS) },
           include: REAL_PROCESS_FILES,
           maxWorkers: 2,
-          testTimeout: 60_000,
-          hookTimeout: 60_000,
+          testTimeout: REAL_PROCESS_TIMEOUT_MS,
+          hookTimeout: REAL_PROCESS_TIMEOUT_MS,
           // 在 unit 组全部跑完之后再执行：真实进程用例不与其余测试争抢 CPU。
           sequence: { groupOrder: 2 }
         }

@@ -103,7 +103,7 @@ const runScript = (timeoutSec: number): ReturnType<typeof spawnSync> =>
   spawnSync('bash', [SCRIPT, dataDir, COMMIT, app, prev, String(timeoutSec)], {
     env: testEnv(),
     encoding: 'utf8',
-    timeout: 50_000
+    timeout: 100_000
   })
 
 const argsOf = (cmd: string): string[] =>
@@ -170,7 +170,7 @@ describe('update-watchdog.sh（TK-30：超时先确认，再决定回滚或继�
   it('FLAGSHIP_E2E=1：不弹框直接回滚', () => {
     const env = testEnv()
     env['FLAGSHIP_E2E'] = '1'
-    const r = spawnSync('bash', [SCRIPT, dataDir, COMMIT, app, prev, '4'], { env, encoding: 'utf8', timeout: 50_000 })
+    const r = spawnSync('bash', [SCRIPT, dataDir, COMMIT, app, prev, '4'], { env, encoding: 'utf8', timeout: 100_000 })
     expect(r.status).toBe(0)
     expect(argsOf('osascript')).toEqual([])
     expect(readFileSync(join(app, 'Contents/MacOS/Flagship'), 'utf8')).toBe('PREV')
