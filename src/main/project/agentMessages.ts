@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { readNewLines } from '../cost/transcriptReader'
 import type { NewItem, TimelineDb } from '../store/timeline/timelineDb'
+import { triggerOf } from './timelineLinks'
 
 /**
  * agent 之间的消息（docs/requirements/unified-timeline.md §7）：app 拦截不到 SendMessage，只能从发送方的会话记录里读。
@@ -79,6 +80,8 @@ export interface AgentMessageDeps {
   locate: (cwd: string, sessionId: string) => Promise<string | undefined>
   /** 本项目现有的会话名 */
   sessions: () => ReadonlySet<string>
+  /** 编号、显示名、角色名 → 会话名；不是本项目的返回 undefined */
+  resolve?: (to: string) => string | undefined
   now: () => number
   log: (msg: string) => void
 }
@@ -86,6 +89,8 @@ export interface AgentMessageDeps {
 /** 没找到记录文件的，隔这么久再找：每次都要查遍全部项目目录 */
 const RETRY_MISSING_MS = 30_000
 const SINCE = 'agent-messages:since'
+/** 升级后出现过的本项目会话，包括后来移除的：读到记录时收件人可能已经不在了 */
+const NAMES = 'agent-messages:sessions'
 const offsetKey = (sessionId: string): string => `agent-messages:offset:${sessionId}`
 
 /** 增量读取各会话的记录，写成 agent_message 事件；读到哪里记在数据库里，重启后接着读。 */
@@ -118,6 +123,7 @@ export class AgentMessageCollector {
     this.start()
     const since = this.d.timeline()?.getMeta(SINCE)
     if (since === undefined) return // 还没有启用数据库的项目不记
+    this.rememberSessions()
     for (const t of await this.d.transcripts(since)) {
       try {
         await this.read(t, since)
@@ -125,6 +131,23 @@ export class AgentMessageCollector {
         this.d.log(`[agent 消息] 读取 ${t.session} 的会话记录失败：${e instanceof Error ? e.message : String(e)}`)
       }
     }
+  }
+
+  private names(): string[] {
+    return (JSON.parse(this.d.timeline()?.getMeta(NAMES) ?? '[]') as string[])
+  }
+
+  private rememberSessions(): void {
+    const old = this.names()
+    const all = [...new Set([...old, ...this.d.sessions()])]
+    if (all.length > old.length) this.d.timeline()?.setMeta(NAMES, JSON.stringify(all))
+  }
+
+  /** 收件人的会话名。写法可能带后缀 `[ref]`，或用了编号、显示名；不是本项目会话的返回 undefined。 */
+  private recipient(to: string): string | undefined {
+    const known = new Set([...this.names(), ...this.d.sessions()])
+    const bare = to.replace(/\s*\[[^\]]*\]\s*$/, '').trim()
+    return [to, bare].find((n) => known.has(n)) ?? this.d.resolve?.(bare)
   }
 
   private async read(t: TranscriptRef, since: string): Promise<void> {
@@ -139,8 +162,10 @@ export class AgentMessageCollector {
     if (size < state.offset) state = { offset: 0, parser: new SentMessageParser() } // 文件被重写：从头读，已记过的由 source_key 挡住
     const { lines, offset } = await readNewLines(file, state.offset)
     const sent = lines.flatMap((l) => state.parser.push(l) ?? [])
-    const known = this.d.sessions()
-    for (const m of sent) if (m.at >= since && m.to !== t.session && known.has(m.to)) await this.write(t.session, m)
+    for (const m of sent) {
+      const to = m.at >= since ? this.recipient(m.to) : undefined
+      if (to !== undefined && to !== t.session) await this.write(t.session, { ...m, to })
+    }
     this.files.set(t.sessionId, { offset, parser: state.parser })
     // 先写消息再记位置：中途退出最多重读一遍，不会漏
     if (state.parser.pending === 0) this.d.timeline()?.setMeta(offsetKey(t.sessionId), String(offset))
@@ -150,7 +175,7 @@ export class AgentMessageCollector {
     const db = this.d.timeline()
     const sourceKey = `send:${m.id}`
     if (!db || db.hasSource(sourceKey)) return
-    const cause = db.triggerOf(from, m.at)
+    const cause = triggerOf(db, from, m.at)
     await this.d.commit([{ event: { actor: from, kind: 'agent_message', text: m.text, to: m.to }, sourceKey, ...(cause !== undefined ? { cause } : {}), delivered: [{ session: m.to, at: m.at }] }])
   }
 }

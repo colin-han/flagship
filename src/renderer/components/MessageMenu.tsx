@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { FlagshipEvent } from '@shared/types'
+import { entryBody, type TimelineEntry } from '@shared/timeline'
 import { copyableBody } from '@flagship/board-core'
 import { useStore } from '../store'
 import { markdownToPlainText, messageMenuItems, type MessageMenuAction } from '../messageMenu'
@@ -10,7 +10,7 @@ import { monitorRef } from './labels'
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
- * 主入口时间线消息的右键菜单（TK-301）：只汇集已有功能（拷贝、回复、移到其他项目、重新发送、打开详情 / 会话），
+ * 时间线消息的右键菜单（TK-301）：只汇集已有功能（拷贝、回复、移到其他项目、重新发送、打开详情 / 会话），
  * 点击后的行为与行内入口一致。"移到其他项目…"在菜单内展开成其他已打开项目的列表。
  */
 export function MessageMenu({
@@ -25,7 +25,7 @@ export function MessageMenu({
   onClose
 }: {
   anchor: { x: number; y: number }
-  event: FlagshipEvent
+  event: TimelineEntry
   moved: boolean
   canMove: boolean
   resendable: boolean
@@ -33,7 +33,7 @@ export function MessageMenu({
   issueKey?: string
   /** 点了「知道了」后的界面即时反馈：该行立即改为非告警显示 */
   onAckIssue?(): void
-  onReply(e: FlagshipEvent): void
+  onReply(e: TimelineEntry): void
   onClose(): void
 }): React.JSX.Element {
   const sessions = useStore((s) => s.sessions)
@@ -52,9 +52,9 @@ export function MessageMenu({
   const run = (a: MessageMenuAction): void => {
     switch (a.type) {
       case 'copy-text':
-        return copy(markdownToPlainText(copyableBody(event.text)))
+        return copy(markdownToPlainText(copyableBody(entryBody(event))))
       case 'copy-markdown':
-        return copy(copyableBody(event.text))
+        return copy(copyableBody(entryBody(event)))
       case 'reply':
         return onReply(event)
       case 'resend':
@@ -91,7 +91,7 @@ export function MessageMenu({
       if (projects.length === 0) return [{ key: 'none', label: '没有其他已打开的项目', onClick: () => undefined }]
       return projects.map((p) => ({ key: `p:${p.slug}`, label: `→ ${p.name}`, onClick: () => move(p.slug, p.name), testId: 'message-menu-move-target' }))
     }
-    return messageMenuItems({ event, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey }).map((it) => ({
+    return messageMenuItems({ event: { ...event, text: entryBody(event) }, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey }).map((it) => ({
       key: it.key,
       label: it.label,
       separator: it.separator,

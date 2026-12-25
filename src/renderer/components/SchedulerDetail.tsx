@@ -11,13 +11,15 @@ import { displayStatus, stageLabel } from '../taskDisplay'
 import { cronFormatProblem, cronToText, lastRunSummary, nextRunText, parseRunLog, relativeToNow, RUN_KIND_LABEL, RUN_LOG_VISIBLE, schedulerBadge } from '../schedulerLogic'
 import { formatNotBefore } from '../taskDisplay'
 import { useNow } from '../useNow'
-import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
+import { DrawerTabBar, EffectTag, useDrawerTab, useOpensChat, type DrawerTab } from './DrawerTabs'
+import { ObjectChat } from './ObjectChat'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const person = (name: string): string => (isAppActor(name) ? '系统' : name)
 
 const SCHEDULER_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
+  { id: 'chat', label: '讨论' },
   { id: 'trigger', label: '触发规则' },
   { id: 'template', label: '任务模板' },
   { id: 'runs', label: '运行记录' },
@@ -250,7 +252,8 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const closeDetail = useStore((st) => st.closeDetail)
   const now = new Date(useNow())
-  const [tab, setTab] = useDrawerTab(SCHEDULER_TABS)
+  const chat = useOpensChat(sc.id)
+  const [tab, setTab] = useDrawerTab(SCHEDULER_TABS, chat ? 'chat' : undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
@@ -286,6 +289,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   return (
     <div className="drawer-body" data-testid="scheduler-detail">
       <DrawerTabBar tabs={SCHEDULER_TABS} active={tab} onChange={setTab} testIdPrefix="scheduler" />
+      {tab === 'chat' ? <ObjectChat kind="scheduler" object={sc.id} draftKey={sc.id} /> : null}
       {tab === 'overview' ? (
         <div className="drawer-scroll">
           <section className="dcard sch-summary" data-testid="scheduler-summary">

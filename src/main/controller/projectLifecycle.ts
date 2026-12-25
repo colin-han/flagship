@@ -664,7 +664,13 @@ export class ProjectLifecycleService {
     readAgentMessages(ctx)
     ctx.agentMessageTimer = setInterval(() => readAgentMessages(ctx), AGENT_MESSAGE_MS)
     ctx.agentMessageTimer.unref?.()
+    const lastStatus = new Map<string, SessionRuntime['status']>()
     ctx.sessions.on('change', (all: SessionRuntime[]) => {
+      // 做完一轮：之后送达的算新的一轮（来源追溯用）
+      for (const s of all) {
+        if (s.status === 'idle' && lastStatus.get(s.name) === 'busy') ctx.links.idle(s.name)
+        lastStatus.set(s.name, s.status)
+      }
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
       if (!ctx.activated) return

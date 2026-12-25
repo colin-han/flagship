@@ -264,7 +264,7 @@ export class UserInputService {
    * - 计划任务 / Monitor：交 architect 调整它（TK-560）。
    * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标；发到讨论、任务的，它同时就是那里的回复或留言，只存一份（TK-560）。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
-  async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+  async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = [], from: 'main' | 'panel' = 'main'): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const ref = id.toUpperCase()
@@ -283,7 +283,7 @@ export class UserInputService {
       const architect = ctx.sessionNames['architect']
       if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交阶段消息')
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) }, from === 'panel' ? { objects: [{ object: ref, role: 'posted' }] } : undefined)
       this.h.wakeSession(ctx, architect)
       this.handOver(ctx, `${phaseMessagePrefix(ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
     }
@@ -294,7 +294,7 @@ export class UserInputService {
    * 没选阶段（针对整个路线图）时消息交 architect，首行 `[关于 Roadmap]`，时间线角标「→ Roadmap」。
    */
   async sendToRoadmap(windowId: WindowId, phase: string | undefined, text: string, attachments: Attachment[] = []): Promise<void> {
-    if (phase !== undefined) return this.sendToObject(windowId, 'phase', phase, text, attachments)
+    if (phase !== undefined) return this.sendToObject(windowId, 'phase', phase, text, attachments, 'panel')
     const ctx = this.h.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const architect = ctx.sessionNames['architect']

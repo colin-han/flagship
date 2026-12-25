@@ -22,6 +22,7 @@ import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } fr
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { XThread } from '../crossProject'
+import type { TimelineCriteria, TimelineCursor, TimelinePage, TimelinePageRequest, TimelineQuery, TimelineUpdate } from '../timeline'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
@@ -119,7 +120,20 @@ export interface FlagshipApi {
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
   setTerminalViewed(name: string | null): Promise<void>
-  listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
+  /** 右栏、memory、Roadmap 面板要用的少数事件（讨论状态、memory 变化、Roadmap 往来） */
+  panelEvents(): Promise<FlagshipEvent[]>
+  /** 时间线的一段：主时间线，或某个对象的（docs/requirements/unified-timeline.md §12） */
+  timelinePage(req: TimelinePageRequest): Promise<TimelinePage>
+  /** 主时间线某个对象的组里，before 之前的消息 */
+  timelineGroup(where: TimelineCriteria, object: string, before: TimelineCursor, limit: number): Promise<TimelinePage>
+  /** 编号 after 之后新增的，加上 changed 指定的最新内容 */
+  timelineUpdate(q: TimelineQuery, after: number, changed: number[]): Promise<TimelineUpdate>
+  /** 搜索命中的编号，按时间升序 */
+  timelineSearch(where: TimelineCriteria, query: string): Promise<number[]>
+  /** 编号 after 之后别人发来的有几条，第一条是哪条 */
+  timelineUnread(after: number): Promise<{ count: number; firstSeq?: number }>
+  /** 时间线里出现过的发送者 */
+  timelineActors(): Promise<string[]>
   listDiscussions(): Promise<Discussion[]>
   /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>

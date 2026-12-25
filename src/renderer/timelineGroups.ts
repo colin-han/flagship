@@ -264,6 +264,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   let sessions = 0
   let notices = 0
   let hints = 0
+  let agentMessages = 0
 
   for (const e of events) {
     switch (e.kind) {
@@ -300,6 +301,9 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
         discussions.set(id, d)
         break
       }
+      case 'agent_message':
+        agentMessages++
+        break
       case 'release':
         releases++
         break
@@ -335,6 +339,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   if (releases > 0) segments.push(`发布 ×${releases}`)
   if (interventions > 0) segments.push(`干预 ×${interventions}`)
   if (routed > 0) segments.push(`转发 ×${routed}`)
+  if (agentMessages > 0) segments.push(`会话间消息 ×${agentMessages}`)
   if (sessions > 0) segments.push(`会话 ×${sessions}`)
   if (notices > 0) segments.push(`重复通知 ×${notices}（已折叠）`)
   if (hints > 0) segments.push(`提示 ×${hints}`)
@@ -364,28 +369,13 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
   }
 }
 
-/**
- * 按 seq 顺序扫描：user_input / message_to_user（及旧 post_to_user）/ question_to_user 各自独立成项（默认展开）；
- * 它们之间连续的其他事件合成一个 group。pinned 命中的事件（如待批准的 Monitor 事件）同样独立展开。入参需已按 seq 升序（store 保证）。
- */
-export function groupTimeline(events: FlagshipEvent[], pinned?: (e: FlagshipEvent) => boolean): TimelineItem[] {
-  const items: TimelineItem[] = []
+/** 连续的事件合成的一个折叠组。 */
+export function foldEvents(events: FlagshipEvent[], levels: ReadonlyMap<number, EventLevelInfo>): Extract<TimelineItem, { type: 'group' }> {
+  return { type: 'group', key: events[0]?.seq ?? 0, events, summary: summarizeGroup(events, levels), levels }
+}
+
+/** 哪些在时间线里单独显示：沟通消息、提问卡片等，以及 pinned 命中的（如待批准的 Monitor 事件）；被更新的同题通知取代的不算。 */
+export function standsAlone(events: readonly FlagshipEvent[], pinned?: (e: FlagshipEvent) => boolean): (e: FlagshipEvent & { message?: true }) => boolean {
   const folded = foldedNotices(events)
-  const levels = classifyEvents(events) // 先看整条时间线："是否已解决"可能取决于组外的后续事件
-  let run: FlagshipEvent[] = []
-  const flush = (): void => {
-    if (run.length === 0) return
-    items.push({ type: 'group', key: run[0].seq, events: run, summary: summarizeGroup(run, levels), levels })
-    run = []
-  }
-  for (const e of events) {
-    if ((isExpandedKind(e.kind) || pinned?.(e) === true) && !folded.has(e.seq)) {
-      flush()
-      items.push({ type: 'event', event: e })
-    } else {
-      run.push(e)
-    }
-  }
-  flush()
-  return items
+  return (e) => (e.message === true || isExpandedKind(e.kind) || pinned?.(e) === true) && !folded.has(e.seq)
 }

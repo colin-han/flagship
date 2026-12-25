@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { appendQuote, copyValueItems, discussionEntryItems, discussionRowItems, phaseRowItems, quoteMarkdown, taskBodyItems, taskCommentItems, taskRowItems } from '../../src/renderer/boardMenu'
+import { appendQuote, copyValueItems, discussionTopicItems, discussionRowItems, phaseRowItems, quoteMarkdown, taskBodyItems, taskRowItems } from '../../src/renderer/boardMenu'
 
 const keys = (items: Array<{ key: string }>): string[] => items.map((i) => i.key)
 
-describe('讨论记录菜单（TK-302）', () => {
-  it('普通记录：拷贝文字、拷贝为 Markdown、引用回复；问题卡片被改过才有「查看修改记录」', () => {
-    expect(keys(discussionEntryItems({ body: '**好**的', isQuestion: false, edited: false }))).toEqual(['copy-text', 'copy-markdown', 'quote'])
-    expect(keys(discussionEntryItems({ body: 'q', isQuestion: true, edited: false }))).toEqual(['copy-text', 'copy-markdown', 'quote'])
-    expect(keys(discussionEntryItems({ body: 'q', isQuestion: true, edited: true }))).toEqual(['copy-text', 'copy-markdown', 'quote', 'history'])
+describe('讨论主题菜单（TK-302）', () => {
+  it('拷贝文字、拷贝为 Markdown、引用回复；改过才有「查看修改记录」', () => {
+    expect(keys(discussionTopicItems({ body: 'q', edited: false }))).toEqual(['copy-text', 'copy-markdown', 'quote'])
+    expect(keys(discussionTopicItems({ body: 'q', edited: true }))).toEqual(['copy-text', 'copy-markdown', 'quote', 'history'])
   })
 
   it('拷贝文字去掉 Markdown 标记，拷贝为 Markdown 保留原文；表单标记不进拷贝内容', () => {
-    const items = discussionEntryItems({ body: '**好**的', isQuestion: false, edited: false })
+    const items = discussionTopicItems({ body: '**好**的', edited: false })
     expect(items[0].action).toEqual({ type: 'copy', text: '好的' })
     expect(items[1].action).toEqual({ type: 'copy', text: '**好**的' })
     expect(items[2].action).toEqual({ type: 'quote', text: '**好**的' })
@@ -25,10 +24,7 @@ describe('讨论记录菜单（TK-302）', () => {
 })
 
 describe('任务详情菜单（TK-302）', () => {
-  it('留言：拷贝 + 回复（引用带编号）；正文与分支名只有拷贝', () => {
-    const items = taskCommentItems({ n: 3, body: '请看' })
-    expect(keys(items)).toEqual(['copy-text', 'copy-markdown', 'reply'])
-    expect(items[2].action).toEqual({ type: 'quote', text: '#3 请看' })
+  it('正文与分支名只有拷贝', () => {
     expect(keys(taskBodyItems('## 背景'))).toEqual(['copy-text', 'copy-markdown'])
     expect(copyValueItems('分支名', 'task/TK-1')[0]).toMatchObject({ label: '拷贝分支名', action: { type: 'copy', text: 'task/TK-1' } })
   })

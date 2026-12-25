@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import type { TimelineCriteria, TimelineCursor, TimelineEntry, TimelineQuery } from '../../../shared/timeline'
 import type { Attachment, FlagshipEvent, TaskComment } from '../../../shared/types'
 import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type ObjectRole, type SplitLog } from './records'
 
@@ -140,6 +141,55 @@ class Interner {
     this.seen.set(s, s)
     return s
   }
+}
+
+/** 条目对应的事件类型；合并进讨论记录、留言的，事件类型在 data 里。 */
+const EVENT_KIND = "COALESCE(json_extract(e.data, '$.event.kind'), e.kind)"
+
+/**
+ * o 这一行就是消息「在哪里说的」（与 {@link homeOf} 同一规则）。
+ * 提问新建讨论时，题目那条记录并进提问卡片（{@link IN_CARD}），不另算一条。
+ */
+const IN_CARD = `(e.kind = 'question' AND o.no = 1 AND json_extract(e.data, '$.event') IS NULL
+  AND EXISTS (SELECT 1 FROM entry_objects c JOIN entries q ON q.seq = c.seq WHERE c.object = o.object AND q.kind = 'question_to_user'))`
+const HOME_HERE = `(
+  (e.type = 'message' AND o.role IN ('mention', 'posted') AND NOT EXISTS (SELECT 1 FROM entry_objects p WHERE p.seq = o.seq AND p.role IN ('mention', 'posted') AND p.object < o.object)
+     AND NOT ${IN_CARD})
+  OR (e.type = 'message' AND o.role = 'reply' AND NOT EXISTS (SELECT 1 FROM entry_objects p WHERE p.seq = o.seq AND (p.role IN ('mention', 'posted') OR (p.role = 'reply' AND p.object < o.object))))
+  OR (e.kind = 'question_to_user' AND o.role = 'about'))`
+
+/** 消息是在哪个对象里说的：发到那里的；没有时，答复了那里的消息。只是促成了某个对象的不算。 */
+export function homeOf(objects: Entry['objects']): string | undefined {
+  const min = (roles: readonly ObjectRole[]): string | undefined => objects.filter((o) => roles.includes(o.role)).map((o) => o.object).sort()[0]
+  return min(['mention', 'posted']) ?? min(['reply'])
+}
+
+function timelineWhere(q: TimelineQuery): { sql: string; params: string[] } {
+  const parts = ['1']
+  const params: string[] = []
+  const marks = (list: readonly string[]): string => list.map(() => '?').join(', ')
+  if (q.of !== undefined) {
+    const events = q.eventsOf ?? []
+    parts.push(`(e.seq IN (SELECT seq FROM entry_objects WHERE object = ?)${events.length > 0 ? ` OR (e.type = 'event' AND e.seq IN (SELECT seq FROM entry_objects WHERE object IN (${marks(events)})))` : ''})`)
+    params.push(q.of, ...events)
+  }
+  const w: TimelineCriteria = q.where ?? {}
+  if (w.object !== undefined) {
+    parts.push('e.seq IN (SELECT seq FROM entry_objects WHERE object = ?)')
+    params.push(w.object)
+  }
+  if (w.actors && w.actors.length > 0) {
+    parts.push(`e.author IN (${marks(w.actors)})`)
+    params.push(...w.actors)
+  }
+  if (w.kinds || w.exceptKinds) {
+    const either: string[] = []
+    if (w.kinds && w.kinds.length > 0) either.push(`${EVENT_KIND} IN (${marks(w.kinds)})`)
+    if (w.exceptKinds) either.push(`${EVENT_KIND} NOT IN (${marks(w.exceptKinds)})`)
+    if (either.length > 0) parts.push(`(${either.join(' OR ')})`)
+    params.push(...(w.kinds ?? []), ...(w.exceptKinds ?? []))
+  }
+  return { sql: parts.join(' AND '), params }
 }
 
 const bodyOf = (r: Pick<Row, 'body'>, d: EntryData): string => (d.text !== undefined ? (JSON.parse(d.text) as string) : r.body)
@@ -349,18 +399,37 @@ export class TimelineDb {
   }
 
   /**
-   * 某会话在 at 这一刻正在处理哪一条：最近送达它的那条。之后又收到过对不上记录的 app 通知时返回 undefined——
-   * 不能把由那条通知引起的动作算到更早的用户消息上。
+   * 某会话在 at 这一刻正在处理哪些条：最近一次送达所在的那一轮里，送达它的全部。一轮从会话闲下来之后的第一次送达开始。
+   * 其中有对不上记录的 app 通知时多一个 undefined。
    */
-  triggerOf(session: string, at: string): number | undefined {
-    const r = this.sql("SELECT seq, delivered_at AS at FROM deliveries WHERE session = ? AND state = 'delivered' AND delivered_at <= ? ORDER BY delivered_at DESC, seq DESC LIMIT 1").get(session, at) as { seq: number; at: string } | undefined
-    const other = this.getMeta(`turn:${session}`)
-    return r && !(other !== undefined && other > r.at && other <= at) ? r.seq : undefined
+  candidatesOf(session: string, at: string): (number | undefined)[] {
+    const others = this.times(`turn:${session}`).filter((t) => t <= at)
+    const last = (this.sql("SELECT MAX(delivered_at) AS at FROM deliveries WHERE session = ? AND state = 'delivered' AND delivered_at <= ?").get(session, at) as { at: string | null }).at
+    const latest = [last ?? '', others.at(-1) ?? ''].sort().at(-1) as string
+    if (latest === '') return []
+    const start = this.times(`idle:${session}`).filter((t) => t < latest).at(-1) ?? ''
+    const rows = this.sql("SELECT seq FROM deliveries WHERE session = ? AND state = 'delivered' AND delivered_at > ? AND delivered_at <= ? ORDER BY delivered_at, seq").all(session, start, at) as { seq: number }[]
+    return [...rows.map((r) => r.seq), ...(others.some((t) => t > start) ? [undefined] : [])]
+  }
+
+  private times(key: string): string[] {
+    const v = this.getMeta(key)
+    return v === undefined ? [] : v.split(',')
+  }
+
+  /** 只留最近几次：读会话记录最多晚半分钟，用不到更早的。 */
+  private addTime(key: string, at: string): void {
+    this.setMeta(key, [...this.times(key), at].sort().slice(-20).join(','))
   }
 
   /** 会话收到了一条不在时间线里的通知。 */
   noteOtherTurn(session: string, at: string): void {
-    this.setMeta(`turn:${session}`, at)
+    this.addTime(`turn:${session}`, at)
+  }
+
+  /** 会话做完了一轮，闲下来了。 */
+  noteIdle(session: string, at: string): void {
+    this.addTime(`idle:${session}`, at)
   }
 
   /** 与某个对象有关的最近一条。 */
@@ -437,7 +506,8 @@ export class TimelineDb {
     const known = (n: number | undefined): number | undefined => (n !== undefined && n < e.seq && this.hasEntry(n) ? n : undefined)
     const replyTo = known(it.replyTo) ?? e.replyTo
     const cause = known(it.cause) ?? e.cause
-    const objects = [...e.objects, ...(it.objects ?? []).filter((o) => !e.objects.some((x) => x.object === o.object))]
+    const given = it.objects ?? []
+    const objects = [...e.objects.filter((o) => !given.some((x) => x.object === o.object)), ...given]
     const full: Entry = { ...e, objects, ...(replyTo !== undefined ? { replyTo } : {}), ...(cause !== undefined ? { cause } : {}) }
     if (full.cause === full.replyTo) delete full.cause
     if (it.guessed && replyTo !== undefined && replyTo === it.replyTo) full.data = { ...full.data, guessed: true }
@@ -583,6 +653,124 @@ export class TimelineDb {
          AND NOT (e.author = 'user' AND o.role IN ('posted', 'mention') AND (o.object GLOB 'D-*' OR o.object GLOB 'TK-*')) ORDER BY e.ts, e.seq`
     ).all(object) as unknown as (Row & { role: ObjectRole })[]
     return rows.map((r) => ({ seq: r.seq, ts: r.ts, author: r.author, body: bodyOf(r, JSON.parse(r.data) as EntryData), role: r.role }))
+  }
+
+  // ---------- 界面按需读取（§12） ----------
+
+  /**
+   * 符合条件的一段，从 before 往前最多 limit 条，按时间升序。给 from 则一直读到它为止，不限条数。
+   */
+  slice(q: TimelineQuery, before: TimelineCursor | undefined, limit: number, from?: TimelineCursor): number[] {
+    const { sql, params } = timelineWhere(q)
+    const range: string[] = []
+    const args: (string | number)[] = []
+    if (before) {
+      range.push('(e.ts, e.seq) < (?, ?)')
+      args.push(before.ts, before.seq)
+    }
+    if (from) {
+      range.push('(e.ts, e.seq) >= (?, ?)')
+      args.push(from.ts, from.seq)
+    }
+    const rows = this.db.prepare(`SELECT e.seq FROM entries e WHERE ${[sql, ...range].join(' AND ')} ORDER BY e.ts DESC, e.seq DESC${from ? '' : ' LIMIT ?'}`).all(...params, ...args, ...(from ? [] : [limit])) as { seq: number }[]
+    return rows.map((r) => r.seq).reverse()
+  }
+
+  /** 某个编号之后新增的，按编号升序。 */
+  newer(q: TimelineQuery, after: number, limit: number): number[] {
+    const { sql, params } = timelineWhere(q)
+    return (this.db.prepare(`SELECT e.seq FROM entries e WHERE ${sql} AND e.seq > ? ORDER BY e.seq LIMIT ?`).all(...params, after, limit) as { seq: number }[]).map((r) => r.seq)
+  }
+
+  cursorOf(seq: number): TimelineCursor | undefined {
+    const r = this.sql('SELECT ts, seq FROM entries WHERE seq = ?').get(seq) as { ts: string; seq: number } | undefined
+    return r && { ts: r.ts, seq: r.seq }
+  }
+
+  /** 在某个对象里说的消息（{@link homeOf}），按时间升序：before 之前的最多 limit 条，或从 from 起的全部。 */
+  homeMessages(q: TimelineQuery, object: string, before: TimelineCursor | undefined, limit: number, from?: TimelineCursor): number[] {
+    const { sql, params } = timelineWhere(q)
+    const rows = this.sql(
+      `SELECT e.seq FROM entry_objects o JOIN entries e ON e.seq = o.seq WHERE ${sql} AND o.object = ? AND ${HOME_HERE}
+         AND (? IS NULL OR (e.ts, e.seq) < (?, ?)) AND (? IS NULL OR (e.ts, e.seq) >= (?, ?)) ORDER BY e.ts DESC, e.seq DESC LIMIT ?`
+    ).all(...params, object, before?.ts ?? null, before?.ts ?? '', before?.seq ?? 0, from?.ts ?? null, from?.ts ?? '', from?.seq ?? 0, limit) as { seq: number }[]
+    return rows.map((r) => r.seq).reverse()
+  }
+
+  homeCount(q: TimelineQuery, object: string): number {
+    const { sql, params } = timelineWhere(q)
+    return (this.sql(`SELECT COUNT(*) AS n FROM entry_objects o JOIN entries e ON e.seq = o.seq WHERE ${sql} AND o.object = ? AND ${HOME_HERE}`).get(...params, object) as { n: number }).n
+  }
+
+  /** 促成了该对象的消息。 */
+  originsOf(object: string): number[] {
+    return (this.sql("SELECT seq FROM entry_objects WHERE object = ? AND role = 'origin'").all(object) as { seq: number }[]).map((r) => r.seq)
+  }
+
+  /** 沿引用和答复连在一起的对话：往上到最早那条，往下到全部答复。只跟不属于任何对象的消息。 */
+  conversationOf(seqs: readonly number[], max = 300): number[] {
+    const seen = new Set<number>()
+    const todo = [...seqs]
+    for (let seq = todo.pop(); seq !== undefined && seen.size < max; seq = todo.pop()) {
+      if (seen.has(seq)) continue
+      const r = this.sql('SELECT type, reply_to AS up FROM entries WHERE seq = ?').get(seq) as { type: string; up: number | null } | undefined
+      if (!r || r.type !== 'message' || homeOf(this.objectsOf(seq)) !== undefined) continue
+      seen.add(seq)
+      if (r.up !== null) todo.push(r.up)
+      for (const d of this.sql('SELECT seq FROM entries WHERE reply_to = ?').all(seq) as { seq: number }[]) todo.push(d.seq)
+    }
+    return [...seen]
+  }
+
+  /** 按编号取整条，按时间升序。 */
+  timelineEntries(seqs: Iterable<number>): TimelineEntry[] {
+    const out: TimelineEntry[] = []
+    for (const seq of new Set(seqs)) {
+      const r = this.sql('SELECT seq, ts, type, kind, author, body, data FROM entries WHERE seq = ?').get(seq) as (Row & { type: string }) | undefined
+      if (r) out.push(this.timelineEntry(r))
+    }
+    return out.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.seq - b.seq))
+  }
+
+  private timelineEntry(r: Row & { type: string }): TimelineEntry {
+    const data = JSON.parse(r.data) as EntryData
+    const body = bodyOf(r, data)
+    const objects = this.objectsOf(r.seq)
+    const record = objects.find((o) => o.no !== undefined)
+    const attachments = this.sql('SELECT n, path, mime FROM attachments WHERE seq = ? ORDER BY n').all(r.seq) as unknown as Attachment[]
+    const event = decodeEvent({ ...r, body, data, attachments: attachments.map((a) => ({ ...a })) })
+    const base: FlagshipEvent = event
+      ? this.withLinks(event)
+      : { seq: r.seq, ts: r.ts, actor: r.author, kind: record?.object.startsWith('TK-') ? 'task_commented' : 'discussion_replied', ...(record ? { ref: record.object } : {}), text: body }
+    // 提问卡片也放进它那个讨论的组
+    const inCard = r.kind === 'question' && this.sql(`SELECT 1 FROM entry_objects o JOIN entries e ON e.seq = o.seq WHERE o.seq = ? AND ${IN_CARD}`).get(r.seq) !== undefined
+    const home = r.type === 'message' ? homeOf(objects) : r.kind === 'question_to_user' ? objects.find((o) => o.role === 'about')?.object : undefined
+    return {
+      ...base,
+      ...(r.type === 'message' ? { message: true } : {}),
+      // 从主入口发来的，附件单独显示，不用拼好图片链接的那份正文
+      ...(record && base.kind !== 'user_input' ? { body } : {}),
+      ...(objects.length > 0 ? { objects } : {}),
+      ...(home !== undefined ? { home } : {}),
+      ...(inCard ? { inCard: true } : {}),
+      ...(r.kind === 'topic_updated' ? { topicUpdate: true } : {}),
+      ...(data.log?.delivery !== undefined ? { delivery: data.log.delivery } : {})
+    }
+  }
+
+  /** 搜索：全部词都命中正文，或就是所属对象的编号。按时间升序。 */
+  searchTimeline(q: TimelineQuery, terms: readonly string[], max = 2000): number[] {
+    if (terms.length === 0) return []
+    const { sql, params } = timelineWhere(q)
+    const conds: string[] = []
+    const args: string[] = []
+    for (const t of terms) {
+      const hit = [...t].length >= 3 ? 'e.seq IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)' : 'instr(lower(e.body), ?) > 0'
+      conds.push(`(${hit} OR e.seq IN (SELECT seq FROM entry_objects WHERE object = ?))`)
+      args.push([...t].length >= 3 ? `"${t.replaceAll('"', '""')}"` : t.toLowerCase(), t.toUpperCase())
+    }
+    const rows = this.db.prepare(`SELECT e.seq FROM entries e WHERE ${[sql, ...conds].join(' AND ')} ORDER BY e.ts DESC, e.seq DESC LIMIT ?`).all(...params, ...args, max) as { seq: number }[]
+    return rows.map((r) => r.seq).reverse()
   }
 
   recordCount(id: string): number {

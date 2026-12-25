@@ -72,7 +72,8 @@ export function encodeEvent(e: FlagshipEvent): Entry {
   const message = MESSAGE_KINDS.has(kind)
   const plain = isPlainAttachments(attachments)
   const objects: Entry['objects'] = []
-  if (typeof e.targetRef === 'string' && OBJECT_REF.test(e.targetRef)) objects.push({ object: e.targetRef, role: text.includes(`@${e.targetRef}`) ? 'mention' : 'posted' })
+  // targetRef 只有主入口用 @ 选中对象时才有：正文里不含 @，显示时补上
+  if (typeof e.targetRef === 'string' && OBJECT_REF.test(e.targetRef)) objects.push({ object: e.targetRef, role: 'mention' })
   if (typeof e.ref === 'string' && OBJECT_REF.test(e.ref) && !objects.some((o) => o.object === e.ref)) objects.push({ object: e.ref, role: 'about' })
   const replyTo = kind === 'user_input' ? e.replyTo?.seq : message ? e.inputSeq : undefined
   const event: Record<string, unknown> = message ? { kind } : {}

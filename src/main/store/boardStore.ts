@@ -18,7 +18,7 @@ import type {
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
-import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, textTopicData, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -351,6 +351,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
+      // 同一张表单在主时间线和讨论里都能作答：先到的算数（§4）
+      const form = author === USER_AUTHOR ? parseAnswer(body)?.form : undefined
+      if (form !== undefined && answeredForms(parseDiscussionBody(doc.body)?.entries ?? []).has(form)) throw new Error('这组题目已经回答过了，没有重复提交；要补充请直接回复')
       const now = new Date()
       // 「确认」自动升级（D-98）与回复后的状态判定（D-73 §3.3）：规则在看板核心包；读状态与写入在同一把锁内，避免与 agent 的状态更新撞车
       const upgradeNote = quickUpgradeNote(doc, author, body)

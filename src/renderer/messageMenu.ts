@@ -1,4 +1,5 @@
 import type { FlagshipEvent } from '@shared/types'
+import { entryBody, type TimelineEntry } from '@shared/timeline'
 import { isReplyable } from '@shared/reply'
 import { copyableBody } from '@flagship/board-core'
 
@@ -15,12 +16,12 @@ export type MessageMenuAction =
   | { type: 'open-session'; name: string }
   | { type: 'ack-issue' }
 
-/** 带复制按钮的消息种类（TK-569）：用户的消息、agent 发给用户的消息和提问；状态事件不加。 */
-const COPYABLE_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set(['user_input', 'message_to_user', 'post_to_user', 'question_to_user'])
+/** 带复制按钮的（TK-569）：沟通消息、提问和 agent 之间的消息；状态事件不加。 */
+const COPYABLE_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set(['question_to_user', 'agent_message', 'user_input', 'message_to_user', 'post_to_user'])
 
-/** 时间线消息复制按钮的内容，与右键菜单「拷贝为 Markdown」一致；不带按钮的种类返回 undefined。 */
-export function eventCopyMarkdown(event: Pick<FlagshipEvent, 'kind' | 'text'>): string | undefined {
-  return COPYABLE_KINDS.has(event.kind) ? copyableBody(event.text) : undefined
+/** 时间线消息复制按钮的内容，与右键菜单「拷贝为 Markdown」一致；不带按钮的、没有内容的返回 undefined。 */
+export function eventCopyMarkdown(event: Pick<TimelineEntry, 'kind' | 'text' | 'body' | 'message'>): string | undefined {
+  return event.message || COPYABLE_KINDS.has(event.kind) ? copyableBody(entryBody(event)) || undefined : undefined
 }
 
 export interface MessageMenuItem {
@@ -32,7 +33,7 @@ export interface MessageMenuItem {
 }
 
 export interface MessageMenuInput {
-  event: Pick<FlagshipEvent, 'kind' | 'actor' | 'text' | 'ref'>
+  event: Pick<FlagshipEvent, 'kind' | 'actor' | 'text' | 'ref'> & { message?: true }
   /** 已被移走的消息：不再提供回复 / 移动 / 重发 */
   moved: boolean
   /** 能移到其他项目（canMoveInput 通过、不带目标对象，与行内按钮同一条件） */
@@ -94,7 +95,7 @@ export function messageMenuItems(input: MessageMenuInput): MessageMenuItem[] {
     { key: 'copy-text', label: '拷贝文字', action: { type: 'copy-text' } },
     { key: 'copy-markdown', label: '拷贝为 Markdown', action: { type: 'copy-markdown' } }
   ]
-  if (isReplyable(event) && !moved) copy.push({ key: 'reply', label: '回复', action: { type: 'reply' } })
+  if ((event.message || isReplyable(event)) && !moved) copy.push({ key: 'reply', label: '回复', action: { type: 'reply' } })
 
   const user: MessageMenuItem[] = []
   if (event.kind === 'user_input' && !moved) {

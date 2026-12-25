@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Discussion, FlagshipEvent } from '../../src/shared/types'
-import { groupTimeline } from '../../src/renderer/timelineGroups'
+import { groupTimeline } from '../helpers/groupTimeline'
 import { ARCHIVE_AFTER_MS, FAVORITE_AFTER_MS, isArchived, isFavorite, settledAtOf, settledTimes, splitDiscussions, nextQuestionId, isNextQuestionKey, prevQuestionId, isPrevQuestionKey, filterArchived, loadArchiveFilterFor, saveArchiveFilterFor } from '../../src/renderer/discussionArchive'
 
 const T0 = Date.parse('2026-02-01T10:00:00Z')

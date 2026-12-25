@@ -52,6 +52,7 @@ import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
 import { SessionIoService } from './controller/sessionIo'
+import { TimelineOps } from './controller/timelineOps'
 import { InjectionService } from './controller/injection'
 import { ClaudeRuntimeService } from './controller/claudeRuntime'
 import { ProjectIconService } from './controller/projectIcons'
@@ -108,6 +109,7 @@ export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSet
  */
 export class AppController {
   readonly sessionIo: SessionIoService
+  readonly timeline: TimelineOps
   readonly injection: InjectionService
   readonly claudeRuntime: ClaudeRuntimeService
   readonly projectIcons: ProjectIconService
@@ -195,6 +197,7 @@ export class AppController {
 
   constructor(readonly deps: AppControllerDeps) {
     this.sessionIo = new SessionIoService(this)
+    this.timeline = new TimelineOps(this)
     this.injection = new InjectionService(this)
     this.claudeRuntime = new ClaudeRuntimeService(this)
     this.projectIcons = new ProjectIconService(this)

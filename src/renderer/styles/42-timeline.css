@@ -1,0 +1,42 @@
+/* 时间线（docs/requirements/unified-timeline.md §4）：主入口和讨论、任务、计划任务、Monitor 的详情共用 */
+.timeline-list { flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* 位置由 useTimelineScroll 保持，浏览器自带的滚动锚定会重复补偿 */
+.drawer-scroll:has(.timeline-list) { overflow-anchor: none; }
+
+/* 同一个对象里说的话合成一组 */
+.object-group { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.object-group-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.object-group-head:hover { color: var(--text); }
+.object-group-id { flex: none; font-family: var(--mono); color: var(--accent); }
+.object-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-group-more { align-self: flex-start; padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.object-group-more:hover { color: var(--text); text-decoration: underline; }
+
+/* 消息所属的其他对象 */
+.object-tags { display: inline-flex; gap: 6px; }
+.object-tag { padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-family: var(--mono); opacity: 0.75; cursor: pointer; }
+.object-tag:hover, .object-tag:focus-visible { color: var(--accent); opacity: 1; text-decoration: underline; }
+
+/* 长内容先显示开头几行 */
+.clamp { --clamp-lines: 6; }
+.clamp.clamped { max-height: calc(var(--clamp-lines) * 1lh); overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.clamp-toggle { font-size: 12px; }
+
+/* 带选择题的消息 */
+.event.ev-question { border-left-color: var(--yellow); }
+.event.ev-question.waiting { box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 55%, transparent); }
+.question-summary { display: block; width: 100%; padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+
+/* 「更新了主题」系统提示行（TK-483）：时间与「查看改动」不收缩不换行，说明占剩余宽度单行截断；点击展开后换行 */
+.topic-update { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 8px; font-size: 12px; color: var(--text-dim); }
+.topic-update > time, .topic-update > .link-btn { flex: 0 0 auto; white-space: nowrap; }
+.topic-update-text { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.topic-update-text.expanded { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+
+/* 往上看时来了新消息 */
+.timeline-fresh { position: sticky; bottom: 8px; z-index: 2; height: 0; display: flex; justify-content: center; align-items: flex-end; }
+
+/* 工具条：只看某个对象 */
+.object-picker { display: flex; flex-direction: column; gap: 2px; width: 280px; max-height: 320px; overflow-y: auto; }
+.object-option { padding: 3px 6px; background: none; border: none; border-radius: 4px; color: var(--text); font: inherit; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; cursor: pointer; }
+.object-option:hover, .object-option.on { background: var(--bg-hover); }
