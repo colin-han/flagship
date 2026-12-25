@@ -11,7 +11,7 @@ import type { AppController } from '../appController'
 /** WindowStateService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type WindowStateServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contexts' | 'deps' | 'opChain' | 'reportAppError' | 'restartBlocked' | 'revealProject' | 'stateFile'>
 
-/** 窗口状态（位置 / 焦点 / 成本面板窗口）、state.json 持久化、关闭 / 退出流程（TK-46 / TK-73） */
+/** 窗口状态（位置 / 焦点 / 状态窗口）、state.json 持久化、关闭 / 退出流程（TK-46 / TK-73） */
 export class WindowStateService {
   lastProject: string | undefined
   /** 窗口位置 / 大小等（由 main 的窗口事件上报）；有记录时才写进 state.json 的 windows */
@@ -73,7 +73,7 @@ export class WindowStateService {
     this.saveState()
   }
 
-  /** 上次成本面板窗口的位置 / 大小（没有记录为 undefined）。 */
+  /** 上次状态窗口的位置 / 大小（没有记录为 undefined）。 */
   async costWindowToRestore(): Promise<WindowGeometry | undefined> {
     try {
       const w = (await loadAppState(this.h.stateFile)).costWindow
@@ -110,10 +110,16 @@ export class WindowStateService {
     }
   }
 
-  /** 点击成本面板里的任务号：在对应项目的窗口里打开任务详情（项目窗口未打开就先打开）。 */
+  /** 点击状态窗口里的任务号：在对应项目的窗口里打开任务详情（项目窗口未打开就先打开）。 */
   async openTaskInProject(slug: string, taskId: string): Promise<void> {
     validateSlug(slug)
     await this.h.revealProject(slug, taskId)
+  }
+
+  /** 状态窗口里点某条消息：在对应项目窗口打开任务 / 讨论，或滚动到主入口的那条消息（`#seq`）。 */
+  async openRunStatMessage(slug: string, ref: string): Promise<void> {
+    validateSlug(slug)
+    await this.h.revealProject(slug, ref)
   }
 
   /** 立即把窗口状态写盘并等待完成（重启 / 退出前调用）。 */

@@ -107,7 +107,7 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
       label: '窗口',
       submenu: [
         { label: '总览', accelerator: accel('overview'), click: () => opts.onOpenOverview() },
-        { label: '成本面板', accelerator: accel('cost'), click: () => opts.onOpenCost() },
+        { label: '状态窗口', accelerator: accel('cost'), click: () => opts.onOpenCost() },
         { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },

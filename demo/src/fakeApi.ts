@@ -211,6 +211,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     costByTask: idle,
     costTimeline: idle,
     costRealtime: idle,
+    getRunStats: idle,
     compareGitBranches: idle,
     getMonitor: idle,
     approveMonitor: idle<MonitorView>,

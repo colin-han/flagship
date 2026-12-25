@@ -219,6 +219,8 @@ export const IPC = {
   costRealtime: 'flagship:costRealtime',
   costSubscribe: 'flagship:costSubscribe',
   openCostWindow: 'flagship:openCostWindow',
+  getRunStats: 'flagship:getRunStats',
+  openRunStatMessage: 'flagship:openRunStatMessage',
   projectIconData: 'flagship:projectIconData',
   crossProjectThreads: 'flagship:crossProjectThreads',
   previewIconFile: 'flagship:previewIconFile',

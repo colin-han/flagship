@@ -42,6 +42,8 @@ import { DEFAULT_LONGRUN_EXCLUDE } from './procScan'
 import { BoardStore } from './store/boardStore'
 import { EventLog } from './store/eventLog'
 import { CostService } from './cost/costService'
+import { RunStatsService } from './runStats/runStatsService'
+import type { RunStats, RunStatsQuery } from '../shared/runStats'
 import { SleepGuard } from './sleepGuard'
 import { ProjectStore, validateSlug } from './store/projectStore'
 import { CrossProjectService, SWEEP_INTERVAL_MS } from './crossProject/crossProjectService'
@@ -166,6 +168,7 @@ export class AppController {
   readonly setup: WorktreeSetupService
   readonly releaser: Releaser
   readonly cost: CostService
+  readonly runStats: RunStatsService
   readonly sleepGuard: SleepGuard
   releaseTimer: ReturnType<typeof setInterval> | undefined
   /** 跨项目沟通（D-68 / TK-361）：X-n 存在应用数据目录 */
@@ -319,7 +322,10 @@ export class AppController {
       },
       nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
     })
-    this.injection.onDelivered = (slug, key) => void this.crossProject.noteDelivered(slug, key).catch((e: unknown) => console.error('[跨项目] 记录接收失败：', errMsg(e)))
+    this.injection.onDelivered = (slug, key, session) => {
+      void this.contexts.get(slug)?.runLog.delivered(session, key)
+      void this.crossProject.noteDelivered(slug, key).catch((e: unknown) => console.error('[跨项目] 记录接收失败：', errMsg(e)))
+    }
     this.selfProject = deps.settings.selfProject ?? DEFAULT_SELF_PROJECT
     this.notifier = new Notifier({
       enabled: deps.settings.notifications ?? true,
@@ -409,6 +415,13 @@ export class AppController {
       ...(deps.sleepDebounceMs !== undefined ? { debounceMs: deps.sleepDebounceMs } : {}),
       onChange: (info) => this.deps.host.broadcast(IPC_PUSH.sleepGuard, info),
       onError: (m) => console.error(`[休眠] ${m}`)
+    })
+    this.runStats = new RunStatsService({
+      projectDir: (slug) => deps.paths.projectDir(slug),
+      listProjects: () => new ProjectStore(deps.paths).list(),
+      sessionName: (slug, role) => deps.paths.sessionName(slug, role),
+      eventLog: (dir) => new EventLog(dir),
+      discussionBody: (slug, id) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).getDiscussion(id).then((d) => d.body, () => undefined)
     })
     this.cost = new CostService({
       dataDir: deps.paths.dataDir,
@@ -847,6 +860,8 @@ export class AppController {
   setWindowGeometry(...a: Parameters<WindowStateService['setWindowGeometry']>): ReturnType<WindowStateService['setWindowGeometry']> { return this.windowState.setWindowGeometry(...a) }
   noteWindowFocus(...a: Parameters<WindowStateService['noteWindowFocus']>): ReturnType<WindowStateService['noteWindowFocus']> { return this.windowState.noteWindowFocus(...a) }
   forgetWindow(...a: Parameters<WindowStateService['forgetWindow']>): ReturnType<WindowStateService['forgetWindow']> { return this.windowState.forgetWindow(...a) }
+  getRunStats(q: RunStatsQuery): Promise<RunStats> { return this.runStats.compute(q) }
+  openRunStatMessage(slug: string, ref: string): Promise<void> { return this.windowState.openRunStatMessage(slug, ref) }
   openCostWindow(...a: Parameters<WindowStateService['openCostWindow']>): ReturnType<WindowStateService['openCostWindow']> { return this.windowState.openCostWindow(...a) }
   setCostWindowGeometry(...a: Parameters<WindowStateService['setCostWindowGeometry']>): ReturnType<WindowStateService['setCostWindowGeometry']> { return this.windowState.setCostWindowGeometry(...a) }
   costWindowToRestore(...a: Parameters<WindowStateService['costWindowToRestore']>): ReturnType<WindowStateService['costWindowToRestore']> { return this.windowState.costWindowToRestore(...a) }

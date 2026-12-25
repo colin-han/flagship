@@ -1,3 +1,4 @@
+import type { RunLogWriter } from '../runStats/runLog'
 import type { RepoDocService } from '../discussionRepo/repoDocService'
 import type { ReviewService } from '../review/reviewService'
 import type { QuickChangeService } from '../review/quickChangeService'
@@ -102,7 +103,7 @@ export interface WindowHost {
   isFocused: (windowId: number) => boolean
   /** 新建一个空窗口，返回窗口编号 */
   createWindow: () => number
-  /** 打开（或聚焦）成本面板独立窗口（单例，不绑定项目） */
+  /** 打开（或聚焦）状态窗口独立窗口（单例，不绑定项目） */
   openCostWindow?: () => void
   /** 打开（或聚焦）跨项目总览独立窗口（单例，不绑定项目，TK-252） */
   openOverviewWindow?: () => void
@@ -241,6 +242,8 @@ export interface ProjectContext {
   /** 配置修改（增删改 worker）串行执行 */
   configChain: Promise<unknown>
   events: EventLog
+  /** 运行状态记录（TK-558）：消息送达时间与会话忙闲 */
+  runLog: RunLogWriter
   /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
   issues: IssuesService
   board: BoardStore

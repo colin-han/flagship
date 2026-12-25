@@ -3,7 +3,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 成本面板是过渡窗口（用户 2026-11-27 要求，TK-318，复用 TK-312 机制）：成本面板加载完成后，
+ * 状态窗口是过渡窗口（用户 2026-11-27 要求，TK-318，复用 TK-312 机制）：状态窗口加载完成后，
  * 任一项目窗口获得焦点即自动关闭，不弹确认；焦点切到总览等非项目窗口时不关闭。
  */
 
@@ -37,10 +37,10 @@ const focusWindow = async (kind: 'project' | 'overview' | 'cost'): Promise<void>
   }, kind)
 }
 
-/** 从项目窗口点「成本面板」按钮打开成本面板，等它加载出内容。 */
+/** 从项目窗口点「状态窗口」按钮打开状态窗口，等它加载出内容。 */
 const openCost = async (): Promise<Page> => {
   const opened = app.electronApp.waitForEvent('window')
-  await app.window.getByRole('button', { name: '成本面板' }).click()
+  await app.window.getByRole('button', { name: '状态窗口' }).click()
   const cost = await opened
   await cost.waitForLoadState('domcontentloaded')
   await expect(cost.locator('[data-testid="cost-total"], [data-testid="cost-skeleton"]').first()).toBeVisible({ timeout: 30_000 })
@@ -65,7 +65,7 @@ test('创建项目 Mu', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Mu')
 })
 
-test('成本面板打开后，切换到项目窗口即自动关闭，不弹确认框', async () => {
+test('状态窗口打开后，切换到项目窗口即自动关闭，不弹确认框', async () => {
   await countDialogs()
   const cost = await openCost()
   expect(costWindows()).toBe(1)
@@ -76,7 +76,7 @@ test('成本面板打开后，切换到项目窗口即自动关闭，不弹确�
   await app.window.screenshot({ path: screenshotPath('95-cost-transition-closed') })
 })
 
-test('焦点切到成本面板自己或总览时不关闭；之后切到项目窗口才关闭，且可再次打开', async () => {
+test('焦点切到状态窗口自己或总览时不关闭；之后切到项目窗口才关闭，且可再次打开', async () => {
   await openCost()
   await focusWindow('cost')
   expect(costWindows()).toBe(1)

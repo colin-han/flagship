@@ -311,7 +311,7 @@ export class CostService {
     else this.subscribers.delete(windowId)
   }
 
-  /** 常驻每分钟增量扫描（TK-317）：不依赖成本面板是否打开；启动时立即扫一次，补上 app 关闭期间的用量。 */
+  /** 常驻每分钟增量扫描（TK-317）：不依赖状态窗口是否打开；启动时立即扫一次，补上 app 关闭期间的用量。 */
   startAuto(): void {
     if (this.timer) return
     void this.tick()

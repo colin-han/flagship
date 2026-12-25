@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 左栏「正在做什么」（TK-540 / D-118）：stub 会话置为忙碌并给一份合成的会话记录，约 15 秒后名字下面出现总结
- * （stub claude 回固定文字）；长文本单行截断；空闲消失；设置关掉后隐藏；成本面板单列「活动总结」。
+ * （stub claude 回固定文字）；长文本单行截断；空闲消失；设置关掉后隐藏；状态窗口单列「活动总结」。
  */
 
 let app: AppInstance
@@ -45,7 +45,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('忙碌时显示、长文本截断、空闲时消失、设置关掉后隐藏，费用进成本面板', async () => {
+test('忙碌时显示、长文本截断、空闲时消失、设置关掉后隐藏，费用进状态窗口', async () => {
   test.setTimeout(420_000) // 窗口不可见时会话状态 30 秒才轮询一次
   const page = app.window
   await createProjectViaUi(page, { name: 'Act', repoPath: app.env.repoPath })

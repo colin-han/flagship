@@ -7,7 +7,7 @@ import type { UsageRecord } from './transcriptReader'
 
 /**
  * 「活动总结」调用记账（TK-540）：`claude -p --no-session-persistence` 不落会话记录，每次调用在项目目录追加一条 jsonl，
- * 成本面板把它转成与 transcript 同形的记录，单独记在「活动总结」名下。
+ * 状态窗口把它转成与 transcript 同形的记录，单独记在「活动总结」名下。
  */
 
 export interface ActivityUsageEntry extends SummaryUsage {
