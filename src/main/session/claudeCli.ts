@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { execLabel, recordExec } from '../execStats'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -17,18 +17,23 @@ function spawnErrorText(err: { code?: string | number | null; signal?: NodeJS.Si
   return `spawn error: ${String(err.code ?? 'unknown')}\n`
 }
 
+/** 启动 / 停止会话的上限（机器很忙时启动一个会话要几十秒）；读会话列表的上限短得多，它卡住会让轮询和派单停下（TK-564）。 */
+const CLAUDE_TIMEOUT_MS = 180_000
+const LIST_TIMEOUT_MS = 60_000
+
 /** 默认实现：execFile（无 shell），非零退出不 reject，而是返回 code。 */
-export const defaultExec: ExecFn = (cmd, args, opts) =>
-  new Promise((resolve) => {
-    recordExec(execLabel(cmd, args))
-    execFile(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}), ...(opts.signal ? { signal: opts.signal } : {}) }, (err, stdout, stderr) => {
-      if (!err) return resolve({ stdout, stderr, code: 0 })
-      // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。
-      const code = typeof err.code === 'number' ? err.code : 1
-      const extra = typeof err.code === 'number' ? '' : spawnErrorText(err)
-      resolve({ stdout, stderr: extra + stderr, code })
-    })
-  })
+export const defaultExec: ExecFn = async (cmd, args, opts) => {
+  recordExec(execLabel(cmd, args))
+  const timeout = opts.timeoutMs ?? CLAUDE_TIMEOUT_MS
+  try {
+    return { ...(await execBounded(cmd, args, { cwd: opts.cwd, env: opts.env, maxBuffer: 16 * 1024 * 1024, timeout, ...(opts.signal ? { signal: opts.signal } : {}) })), code: 0 }
+  } catch (e) {
+    // 不使用 err.message：它包含完整 argv（含 --settings JSON 与提示词），可能带密钥。
+    const err = e as BoundedExecError
+    const extra = err.timedOut ? `超过 ${Math.round(timeout / 1000)} 秒没有完成\n` : typeof err.code === 'number' ? '' : spawnErrorText(err)
+    return { stdout: err.stdout ?? '', stderr: extra + (err.stderr ?? ''), code: typeof err.code === 'number' ? err.code : 1 }
+  }
+}
 
 export interface ClaudeCli {
   start(spec: StartSpec): Promise<{ bgId: string }>
@@ -95,7 +100,7 @@ export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?:
       return { ok: false, detail: first ? `退出码 ${r.code}：${first}` : `退出码 ${r.code}` }
     },
     async listAlive() {
-      const r = await run(['agents', '--json'])
+      const r = await run(['agents', '--json'], undefined, LIST_TIMEOUT_MS)
       if (r.code !== 0) {
         throw new Error(`读取会话列表失败（退出码 ${r.code}）：${(r.stderr.trim() || r.stdout.trim()).slice(0, 2000)}`)
       }

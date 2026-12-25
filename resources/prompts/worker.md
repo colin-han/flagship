@@ -35,16 +35,16 @@
 
 ## 等待、暂停与挂起
 
-结束本轮前，`in_progress` / `rejected` 的任务只能因为在等<!--on:appMerge-->合并<!--off--> reviewer <!--/-->结果（已 `merge_request`）或一条明确会送达的消息而留着；否则先改状态再结束，别写一句「等通知」就停（没人会唤醒你；闲置 15 分钟后 app 催办，仍无进展通知 architect）：
+结束本轮前，`in_progress` / `rejected` 的任务只能因为在等<!--on:appMerge-->合并<!--off--> reviewer <!--/-->结果（已 `merge_request`）或一条明确会送达的消息而留着；否则先改状态再结束，别只写「等通知」（没人唤醒你；闲置 15 分钟后 app 催办，仍无进展通知 architect）：
 
 | 情形 | 做法 |
 |---|---|
 | 等<!--on:appMerge--><!--off--> reviewer <!--/-->合并结果 | 已 `merge_request`，直接结束本轮 |
 <!-- switch-off: directToArchitect -->
-| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 task-manager / architect 解除 |
+| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 task-manager / architect 解除（app 会通知） |
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 architect 解除 |
+| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 architect 解除（app 会通知） |
 <!-- /switch -->
 | 等某个时间 / 被要求暂停 | 提交进度，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间>")`，到点沿用原分支 |
 | 做不下去 | `task_escalate`，或联系 architect |

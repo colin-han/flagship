@@ -10,7 +10,7 @@
  * - 钥匙串读不到（用户拒绝授权、条目不存在、命令失败）→ 本进程内不再碰钥匙串（避免反复弹授权框），改读 ~/.claude/.credentials.json；
  *   两处都没有 → 抛「额度未接入」类错误。
  */
-import { execFile } from 'node:child_process'
+import { execBounded } from './proc/boundedExec'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -30,12 +30,12 @@ export interface OAuthUsageDeps {
   platform?: NodeJS.Platform
 }
 
-function defaultReadKeychain(): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w'], { timeout: 15_000, maxBuffer: 1 << 20 }, (err, stdout) => {
-      resolve(err ? undefined : stdout.trim() || undefined)
-    })
-  })
+async function defaultReadKeychain(): Promise<string | undefined> {
+  try {
+    return (await execBounded('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w'], { timeout: 15_000, maxBuffer: 1 << 20 })).stdout.trim() || undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function defaultReadFile(): Promise<string | undefined> {

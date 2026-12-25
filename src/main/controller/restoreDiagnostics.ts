@@ -3,7 +3,7 @@
  * 用 lsof 找持有进程，再列出 git / claude / ssh 等相关进程。全部子进程调用带超时、失败静默降级——
  * 这是诊断路径（恢复已经卡了 60 秒），多花几秒没关系，绝不能再抛错或拖住恢复。
  */
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { existsSync, readdirSync, readFileSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import type { RestoreScene } from './restoreWatchdog'
@@ -13,13 +13,10 @@ const DIR_SCAN_DEPTH = 3
 
 /** 跑一条命令，超时 / 出错返回已有输出或空串（绝不抛出）。 */
 function runOut(cmd: string, args: string[]): Promise<string> {
-  return new Promise((resolve) => {
-    try {
-      execFile(cmd, args, { timeout: CMD_TIMEOUT_MS, killSignal: 'SIGKILL' }, (err, stdout) => resolve(err && !stdout ? '' : String(stdout)))
-    } catch {
-      resolve('')
-    }
-  })
+  return execBounded(cmd, args, { timeout: CMD_TIMEOUT_MS }).then(
+    (r) => r.stdout,
+    (e: Partial<BoundedExecError>) => e.stdout ?? ''
+  )
 }
 
 /** 锁文件的一个命中：路径（+ 持有进程，lsof 找不到就省略）。 */

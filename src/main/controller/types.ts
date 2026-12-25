@@ -1,3 +1,4 @@
+import type { ArchitectWaits } from '../project/architectWait'
 import type { RunLogWriter } from '../runStats/runLog'
 import type { RepoDocService } from '../discussionRepo/repoDocService'
 import type { ReviewService } from '../review/reviewService'
@@ -159,6 +160,8 @@ export interface AppControllerDeps {
   host: WindowHost
   /** node-pty 的 spawn（只在 main 中加载 node-pty） */
   spawnPty: PtySpawner
+  /** 设置保存后调用（卡死守护的开关立即生效） */
+  onSettingsChanged?: () => void
   /** 测试注入：替代真实 claude CLI */
   cli?: ClaudeCli
   update?: UpdateDeps
@@ -235,6 +238,8 @@ export interface AppControllerDeps {
 }
 
 export interface ProjectContext {
+  /** 挂起后等 architect 处理的任务（TK-563） */
+  architectWaits: ArchitectWaits
   cfg: ProjectConfig
   dir: string
   sessionNames: Record<string, string>

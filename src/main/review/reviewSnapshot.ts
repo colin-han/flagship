@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { countChanges } from '../../shared/review/lineDiff'
 import { DEFAULT_TEST_PATTERNS, groupOfPath } from '../../shared/review/reviewDiff'
 import type { ReviewFile } from '../../shared/review/types'
@@ -15,14 +15,15 @@ export type GitBytes = (repo: string, args: readonly string[]) => Promise<Buffer
 const GIT_TIMEOUT_MS = 30_000
 const GIT_MAX_BUFFER = 32 * 1024 * 1024
 
-export const realGitBytes: GitBytes = (cwd, args) =>
-  new Promise((resolve, reject) => {
-    recordExec(`git:${args[0] ?? ''}`)
-    execFile('git', [...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
-      if (err) reject(new Error(stderr.toString('utf8').trim() || err.message))
-      else resolve(stdout)
-    })
-  })
+export const realGitBytes: GitBytes = async (cwd, args) => {
+  recordExec(`git:${args[0] ?? ''}`)
+  try {
+    return (await execBounded('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } })).stdout
+  } catch (e) {
+    const err = e as BoundedExecError<Buffer>
+    throw new Error(err.stderr?.toString('utf8').trim() || err.message, { cause: e })
+  }
+}
 
 /** 单个文件的大小上限：文本 1 MB、图片 5 MB；超过只写原因。 */
 export const REVIEW_TEXT_LIMIT = 1024 * 1024

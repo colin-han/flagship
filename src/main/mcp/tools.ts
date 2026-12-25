@@ -1,3 +1,4 @@
+import type { ArchitectWaits } from '../project/architectWait'
 import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
 import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
 import { guideIndex, readGuide } from '../project/guides'
@@ -113,6 +114,8 @@ export interface ToolContext {
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
   stress?: Pick<StressService, 'start' | 'finish' | 'status'>
+  /** 负责人带原因挂起任务时通知 architect 并跟踪到处理为止（TK-563） */
+  architectWaits?: Pick<ArchitectWaits, 'raise' | 'handled'>
   /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
   discussionGate?: (taskId: string, action: 'merge_request' | 'task_update') => Promise<void>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
@@ -944,11 +947,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
         }
+        let wasBlocked = false
         if (status === 'blocked' || waitFor !== undefined) {
           // 挂起（TK-159）：architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
           const cur = await board.getTask(id)
           const me = callerRole()
           if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以挂起任务或修改挂起条件')
+          wasBlocked = cur.status === 'blocked'
         }
         // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
         if (status === 'done' && ctx.discussionGate) await ctx.discussionGate(id, 'task_update')
@@ -967,6 +972,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(claims !== undefined ? { resources: claims } : {}),
           ...(discussions !== undefined ? { discussions } : {})
         })
+        // 挂起等 architect 的跟踪（TK-563）：architect 更新过或任务不再挂起 = 处理过；负责人带原因挂起 = 通知
+        if (ctx.architectWaits) {
+          const me = callerRole()
+          if (me === 'architect' || t.status !== 'blocked') await ctx.architectWaits.handled(id)
+          else if (me !== 'task-manager' && status === 'blocked' && !wasBlocked && t.blockedOn?.reason) await ctx.architectWaits.raise(t, labelOf(session))
+        }
         // 改成独占：提交独占申请（已有进行中申请的不重复）；改回共享的撤回由 app 在任务事件里处理
         let extra = ''
         if (resources !== undefined && ctx.resources && exclusiveClaim(t.resources, LOCAL_COMPUTE)) {

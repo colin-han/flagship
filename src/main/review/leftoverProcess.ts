@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { recordExec } from '../execStats'
@@ -27,11 +27,14 @@ export function killGroup(pid: number): boolean {
   }
 }
 
-const run = (cmd: string, args: string[]): Promise<string> =>
-  new Promise((resolve) => {
-    recordExec(cmd)
-    execFile(cmd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (_e, stdout) => resolve(String(stdout)))
-  })
+const run = async (cmd: string, args: string[]): Promise<string> => {
+  recordExec(cmd)
+  try {
+    return (await execBounded(cmd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })).stdout
+  } catch (e) {
+    return (e as Partial<BoundedExecError>).stdout ?? '' // lsof 有进程查不到时以 1 退出，仍有输出
+  }
+}
 
 interface Proc {
   pid: number

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { open, readFile, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { recordExec } from '../execStats'
@@ -34,14 +34,15 @@ export interface ArtifactGitDeps {
 
 export const realGit =
   (env: () => NodeJS.ProcessEnv = () => process.env) =>
-  (cwd: string, args: readonly string[]): Promise<GitResult> =>
-    new Promise((resolve) => {
-      recordExec(`git:${args[0] ?? ''}`)
-      execFile('git', [...args], { cwd, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...env(), LC_ALL: 'C' } }, (err, stdout, stderr) => {
-        const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
-        resolve({ code, stdout: String(stdout), stderr: String(stderr) || (err?.message ?? '') })
-      })
-    })
+  async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+    recordExec(`git:${args[0] ?? ''}`)
+    try {
+      return { code: 0, ...(await execBounded('git', args, { cwd, maxBuffer: 8 * 1024 * 1024, env: { ...env(), LC_ALL: 'C' } })) }
+    } catch (e) {
+      const err = e as BoundedExecError
+      return { code: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout ?? '', stderr: err.stderr || err.message }
+    }
+  }
 
 export const realArtifactGitDeps = (env?: () => NodeJS.ProcessEnv): ArtifactGitDeps => ({
   git: realGit(env),

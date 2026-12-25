@@ -561,6 +561,8 @@ export interface AppSettings {
   disabledSessionPlugins?: string[]
   /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */
   preventIdleSleep?: boolean
+  /** 主进程连续 3 分钟没有响应时自动留证并重启（TK-564），默认开启 */
+  hangGuard?: boolean
   /** 被释放（暂停）的任务 notBefore 距现在超过多少小时就不计入"未完成"（默认 2）；TK-98 */
   sleepGuardNotBeforeHours?: number
   /** 新建项目 / 新增 worker 时的默认模型 */

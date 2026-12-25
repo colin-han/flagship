@@ -1507,3 +1507,64 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     expect(x.h.reports.map((r) => r.key)).not.toContain('task-review-stale:TK-9')
   })
 })
+
+describe('挂起等 architect 的计时（TK-563）', () => {
+  const run = (status: SessionStatus, over: Partial<WatchdogDeps> = {}) => {
+    const counted: number[] = []
+    const escalate: Array<{ task: string; title: string; reason: string }> = []
+    const h = harness([session('architect', status)], {
+      tasks: () => Promise.resolve([]),
+      architectWaits: () => ({
+        advance: async (_tasks, elapsed) => {
+          counted.push(elapsed)
+          return { escalate: escalate.splice(0) }
+        }
+      }),
+      ...over
+    })
+    const tick = async (min: number): Promise<void> => {
+      h.clock.t += min * MIN
+      await h.wd.tick()
+    }
+    return { h, counted, escalate, tick }
+  }
+
+  it('architect 空闲时计时；忙碌、等待应答时不计', async () => {
+    const r = run('idle')
+    await r.tick(0)
+    await r.tick(5)
+    set(r.h, 'architect', 'busy')
+    await r.tick(5)
+    set(r.h, 'architect', 'waiting')
+    await r.tick(5)
+    set(r.h, 'architect', 'dormant')
+    await r.tick(5)
+    expect(r.counted).toEqual([0, 5 * MIN, 0, 0, 5 * MIN])
+  })
+
+  it('额度用完不计时', async () => {
+    const r = run('idle', { quotaWait: () => '限额中' })
+    await r.tick(0)
+    await r.tick(20)
+    expect(r.counted).toEqual([0, 0])
+  })
+
+  it('扣除系统休眠', async () => {
+    const r = run('idle')
+    await r.tick(0)
+    r.h.clock.t += 60 * MIN
+    r.h.wd.noteSleep(60 * MIN)
+    await r.tick(2)
+    expect(r.counted).toEqual([0, 2 * MIN])
+  })
+
+  it('超时通知用户一次', async () => {
+    const r = run('idle')
+    r.escalate.push({ task: 'TK-9', title: '示例', reason: '等决定' })
+    await r.tick(0)
+    await r.tick(1)
+    const hits = r.h.reports.filter((x) => x.detail.includes('TK-9'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toMatchObject({ level: 'warn', label: '挂起任务没人处理' })
+  })
+})

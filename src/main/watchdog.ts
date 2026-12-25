@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
 import type { AppMergeView } from '../shared/appMerge'
 import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
+import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
@@ -109,6 +110,8 @@ export interface WatchdogDeps {
   notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 向某会话注入一条事件并在它休眠时唤醒（TK-308 闲置负责人催办）；没有则不催办 */
   nudgeSession?: (slug: string, sessionName: string, key: string, text: string) => void
+  /** 挂起等 architect 的任务跟踪（TK-563）；缺省则不提醒 */
+  architectWaits?: (slug: string) => Pick<ArchitectWaits, 'advance'> | undefined
   /** 向项目的 architect 注入一条事件（TK-308 停摆升级） */
   notifyArchitect?: (slug: string, key: string, text: string) => void
   /** 会话名 → 对用户显示的名字（TK-537）；缺省用会话名 */
@@ -226,6 +229,8 @@ export class Watchdog {
   private readonly zombieNotified = new Map<string, number>()
   /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
   private readonly idleSince = new Map<string, number>()
+  /** 各项目上次推进「挂起等 architect」计时的时间（TK-563） */
+  private readonly waitCheckedAt = new Map<string, number>()
   /** 已催办过的任务（slug:任务号）：催办时间、当时任务的 updatedAt（变了 = 任务有更新，清零）、是否已升级（TK-308） */
   private readonly idleNudged = new Map<string, { at: number; taskUpdatedAt: string; escalated: boolean }>()
   /** 检测到的系统休眠区间 [起, 止]（墙钟毫秒，已合并重叠）：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256）。 */
@@ -460,6 +465,9 @@ export class Watchdog {
     // 3c. 执行中任务的负责人闲置 / 休眠：催办，仍无进展再通知 architect（TK-308）
     this.checkIdleOwners(p, tasks, now)
 
+    // 3d. 挂起等 architect 的任务：超时再提醒，仍没处理通知用户（TK-563）
+    await this.checkArchitectWaits(p, tasks, now)
+
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
     const mergedInReview = new Set<string>()
     for (const x of tasks) {
@@ -617,6 +625,27 @@ export class Watchdog {
       }
     }
     for (const k of [...this.idleNudged.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.idleNudged.delete(k)
+  }
+
+  /** 只把 architect 不忙、额度未用完、机器醒着的时间计入等待时长。 */
+  private async checkArchitectWaits(p: WatchdogProject, tasks: readonly Task[], now: number): Promise<void> {
+    const waits = this.deps.architectWaits?.(p.slug)
+    if (!waits) return
+    const architect = p.sessions.find((s) => s.role === 'architect')
+    const since = this.waitCheckedAt.get(p.slug) ?? now
+    this.waitCheckedAt.set(p.slug, now)
+    const blocked = !architect || architect.status === 'busy' || architect.status === 'waiting' || architect.status === 'starting' || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
+    const { escalate } = await waits.advance(tasks, blocked ? 0 : this.awake(since, now))
+    for (const e of escalate) {
+      this.deps.report({
+        slug: p.slug,
+        key: `architect-wait:${e.task}`,
+        session: architect?.name ?? p.anchor,
+        label: '挂起任务没人处理',
+        detail: `${e.task}《${e.title}》挂起等 Architect 处理，提醒后仍没有更新。原因：${e.reason}`,
+        level: 'warn'
+      })
+    }
   }
 
   private async checkMcp(t: WatchdogThresholds): Promise<boolean> {
