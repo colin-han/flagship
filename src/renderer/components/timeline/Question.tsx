@@ -6,6 +6,7 @@ import { Who } from '../../useNames'
 import { DiscussionForm } from '../DiscussionForm'
 import { DISCUSSION_STATUS_LABEL } from '../labels'
 import { Markdown } from '../Markdown'
+import { Clamp } from './Clamp'
 import { useTimelineView } from './context'
 
 /** 这条消息在讨论里的题目（没有选择题的消息返回 undefined）。 */
@@ -43,7 +44,11 @@ export function QuestionBody({ event, discussionId, question }: { event: Timelin
       ) : null}
       {full ? (
         <>
-          {text ? <Markdown>{text}</Markdown> : null}
+          {text ? (
+            <Clamp>
+              <Markdown>{text}</Markdown>
+            </Clamp>
+          ) : null}
           <DiscussionForm discussionId={discussionId} formKey={question.key} questions={question.questions} answered={question.answers} />
         </>
       ) : null}
