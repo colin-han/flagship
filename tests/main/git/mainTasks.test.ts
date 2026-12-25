@@ -311,7 +311,7 @@ describe('同步主工作分支', () => {
     await resolveMain(bb, 'src/a.ts', 'export const a = 23\n')
     await request(app, b.id)
     await reaches(b.id, 'in_progress')
-    expect(continued).toEqual([b.id])
+    await waitFor(() => expect(continued).toEqual([b.id])) // 状态先落盘，随后才通知
     const now = await board.getTask(b.id)
     expect([now.syncFix, now.assignee, (await board.getTask(m.id)).main?.sync]).toEqual([undefined, 'demo-worker-1', undefined])
     expect(show(branch, 'src/a.ts')).toBe('export const a = 23')
@@ -471,7 +471,8 @@ describe('重启后接着走，不重复合并', () => {
     await waitFor(() => expect(show(branch, 'src/a.ts')).toBe('export const a = 23'))
     await restart(app)
     await reaches(b.id, 'in_progress')
-    expect([continued, await results(b.id)]).toEqual([[b.id], 0])
+    await waitFor(() => expect(continued).toEqual([b.id]))
+    expect(await results(b.id)).toBe(0)
   })
 
   it('验收中重启：任务仍归验收人，请求合并后照常合回', async () => {
