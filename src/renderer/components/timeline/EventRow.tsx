@@ -314,6 +314,7 @@ function Row({ event, state = {}, level, repeats, group }: RowProps): React.JSX.
           canMove={canMove}
           resendable={resendable}
           issueKey={acked ? undefined : event.issueKey}
+          quote={view.scope !== undefined}
           onAckIssue={() => setAcked(true)}
           onReply={view.onReply}
           onClose={close}

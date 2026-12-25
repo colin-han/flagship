@@ -25,7 +25,7 @@ export interface TimelineScroll {
  * 否则内容怎么增减，看得到的第一行都留在原处。list 是时间线本身，scrollerRef 是包着它的滚动区（详情里上面还有主题等内容）。
  */
 export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | null>, listRef: React.RefObject<HTMLElement | null>, o: { startAtBottom: boolean; onMove(up: boolean): void }): TimelineScroll {
-  const st = useRef({ stick: o.startAtBottom, rows: [] as { key: string; top: number }[], top: 0, glide: undefined as ReturnType<typeof setTimeout> | undefined })
+  const st = useRef({ stick: o.startAtBottom, rows: [] as { key: string; top: number }[], top: 0, up: false, glide: undefined as ReturnType<typeof setTimeout> | undefined })
   const gate = useRef(createFollowGate())
   const onMove = useRef(o.onMove)
   useLayoutEffect(() => {
@@ -55,12 +55,16 @@ export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | nul
     const el = scrollerRef.current
     const s = st.current
     if (!el || s.glide !== undefined) return
+    // 刚滚过、滚动事件还没送达时，这一段是用户要滚的，不能拉回去
+    const scrolled = el.scrollTop - s.top
+    if (scrolled <= -1) s.up = true
+    if (scrolled <= -1 && el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_BOTTOM) s.stick = false
     if (s.stick && !editing() && gate.current.allowsScroll()) el.scrollTop = el.scrollHeight
     else {
       for (const r of s.rows) {
         const now = listRef.current?.querySelector<HTMLElement>(`[data-row="${r.key}"]`)
         if (!now) continue
-        const moved = now.getBoundingClientRect().top - el.getBoundingClientRect().top - r.top
+        const moved = now.getBoundingClientRect().top - el.getBoundingClientRect().top - (r.top - scrolled)
         if (Math.abs(moved) >= 1) el.scrollTop += moved
         break
       }
@@ -71,7 +75,8 @@ export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | nul
   const measure = useCallback((): void => {
     const el = scrollerRef.current
     if (!el) return
-    const up = el.scrollTop < st.current.top
+    const up = st.current.up || el.scrollTop < st.current.top
+    st.current.up = false
     st.current.stick = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
     capture()
     onMove.current(up)

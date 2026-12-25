@@ -46,7 +46,7 @@ export interface MessageMenuInput {
   labelOf?: (name: string) => string
   /** 告警的问题标识（本机看板 TK-28）：error / notice 事件带它才有「知道了，以后不提醒」 */
   issueKey?: string
-  /** 显示为「引用回复」；调用处（MessageMenu.tsx）还没有传 */
+  /** 详情面板里：回复是把原文引用进输入框，显示为「引用回复」 */
   quote?: boolean
 }
 

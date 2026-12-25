@@ -94,7 +94,9 @@ export function layoutTimeline(o: LayoutInput): Layout {
   })
   const units = (groups.length === 0 ? singles : mergeSorted(singles, groups)).filter((u) => inRange(u.at))
 
-  const alone = standsAlone(loose, (e) => o.pinned(e as TimelineEntry) || arranged.grouped.has(e.seq))
+  // 讨论详情里「更新了主题」始终单独一行，带「查看改动」（TK-570）
+  const topicLine = (e: TimelineEntry): boolean => o.scope !== undefined && e.topicUpdate === true
+  const alone = standsAlone(loose, (e) => o.pinned(e as TimelineEntry) || topicLine(e as TimelineEntry) || arranged.grouped.has(e.seq))
   const items: LayoutItem[] = []
   let run: TimelineEntry[] = []
   const flush = (): void => {

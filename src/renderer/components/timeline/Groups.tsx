@@ -33,7 +33,7 @@ export function EventGroup({ group, expanded, now, onToggle }: { group: Extract<
 
 function useObjectTitle(object: string): string {
   return useStore((s) => {
-    if (object.startsWith('M-')) return s.monitors.find((m) => `M-${m.config.monitorId}` === object)?.name ?? ''
+    if (object.startsWith('M-')) return s.monitors.find((m) => `M-${m.config.monitorId}` === object)?.config.displayName ?? s.monitors.find((m) => `M-${m.config.monitorId}` === object)?.name ?? ''
     const all: readonly { id: string; title: string }[] = object.startsWith('D-') ? s.discussions : object.startsWith('TK-') ? s.tasks : object.startsWith('S-') ? s.schedulers : object.startsWith('P-') ? s.phases : []
     return all.find((x) => x.id === object)?.title ?? ''
   })

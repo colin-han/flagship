@@ -20,6 +20,7 @@ export function MessageMenu({
   canMove,
   resendable,
   issueKey,
+  quote,
   onAckIssue,
   onReply,
   onClose
@@ -31,6 +32,8 @@ export function MessageMenu({
   resendable: boolean
   /** 告警的问题标识（本机看板 TK-28）：有它且是 error / notice 才有「知道了，以后不提醒」 */
   issueKey?: string
+  /** 在详情面板里打开的 */
+  quote: boolean
   /** 点了「知道了」后的界面即时反馈：该行立即改为非告警显示 */
   onAckIssue?(): void
   onReply(e: TimelineEntry): void
@@ -91,7 +94,7 @@ export function MessageMenu({
       if (projects.length === 0) return [{ key: 'none', label: '没有其他已打开的项目', onClick: () => undefined }]
       return projects.map((p) => ({ key: `p:${p.slug}`, label: `→ ${p.name}`, onClick: () => move(p.slug, p.name), testId: 'message-menu-move-target' }))
     }
-    return messageMenuItems({ event: { ...event, text: entryBody(event) }, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey }).map((it) => ({
+    return messageMenuItems({ event: { ...event, text: entryBody(event) }, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey, quote }).map((it) => ({
       key: it.key,
       label: it.label,
       separator: it.separator,
@@ -100,7 +103,7 @@ export function MessageMenu({
       onClick: () => (it.action.type === 'move' ? startMove() : run(it.action))
     }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, event, moved, canMove, resendable, sessions, monitors, issueKey])
+  }, [projects, event, moved, canMove, resendable, sessions, monitors, issueKey, quote])
 
   return <PopMenu anchor={anchor} items={items} onClose={onClose} />
 }

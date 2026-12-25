@@ -7,6 +7,9 @@ import { screenshotPath } from './helpers/env'
 
 /** 统一时间线（TK-561）：主时间线与讨论、任务、计划任务、Monitor 的详情显示同一批消息。 */
 
+// 建项目时自动建了 D-1，这里的讨论从 D-2 开始；后面的用例接着前面的状态做，前面失败就不用再跑
+test.describe.configure({ mode: 'serial' })
+
 let app: AppInstance
 const SLUG = 'rho'
 const call = (name: string, args: Record<string, unknown>): Promise<string> => architectCall(app, SLUG, name, args)
@@ -14,7 +17,15 @@ const main = (): Locator => app.window.locator('[data-testid="timeline"]')
 const drawer = (): Locator => app.window.locator('[data-testid="detail-drawer"]')
 const group = (object: string): Locator => main().locator(`[data-testid="object-group"][data-object="${object}"]`)
 const openDiscussion = (title: string): Promise<void> => app.window.locator('.discussion-item', { hasText: title }).click()
-const QUESTIONS = [{ id: 'q1', prompt: '选哪个', type: 'single', options: [{ value: 'A', label: '方案甲' }, { value: 'B', label: '方案乙' }] }]
+const QUESTIONS = [{ id: 'q1', prompt: '选哪个', type: 'single', options: ['方案甲', '方案乙'] }]
+
+/** 深色与系统浅色各一张（应用界面只有深色，浅色设置只影响代码高亮与 mermaid） */
+async function shoot(name: string): Promise<void> {
+  await app.window.screenshot({ path: screenshotPath(name) })
+  await app.window.emulateMedia({ colorScheme: 'light' })
+  await app.window.screenshot({ path: screenshotPath(`${name}-light`) })
+  await app.window.emulateMedia({ colorScheme: 'dark' })
+}
 
 async function closeDrawer(page: Page): Promise<void> {
   await page.keyboard.press('Escape')
@@ -58,8 +69,8 @@ test('准备：项目、计划任务、Monitor、讨论与任务', async () => {
   await form.locator('textarea').nth(1).fill('出现 ERROR 就建任务')
   await form.getByRole('button', { name: /创建|新增|保存/ }).first().click()
   await expect(page.locator('.monitor-row').first()).toBeVisible()
-  await call('discussion_create', { title: '往返讨论', body: '主题正文' })
-  await call('task_create', { title: '示例任务', body: '## 背景\n\n示例', priority: 'P1', level: 3, discussions: ['D-1'] })
+  await call('discussion_create', { title: '往返讨论', body: '主题正文', needsUser: false })
+  await call('task_create', { title: '示例任务', body: '## 背景\n\n示例', priority: 'P1', level: 3, discussions: ['D-2'] })
   await expect(page.locator('.scheduler-row').first()).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('.discussion-item', { hasText: '往返讨论' })).toBeVisible()
 })
@@ -70,30 +81,30 @@ test('讨论里回复 → 主时间线显示内容，只出现一次；长回复
   await drawer().getByPlaceholder(/^回复/).fill('在讨论里说的一句')
   await drawer().getByRole('button', { name: /发送/ }).click()
   await expect(drawer().locator('[data-testid="entry-card"]', { hasText: '在讨论里说的一句' })).toBeVisible()
-  await expect(drawer().locator('[data-testid="object-tag"]', { hasText: 'D-1' })).toHaveCount(0) // 面板里不显示自己的标签
+  await expect(drawer().locator('[data-testid="object-tag"]', { hasText: 'D-2' })).toHaveCount(0) // 面板里不显示自己的标签
   const long = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行说明`).join('\n\n')
-  await call('discussion_reply', { id: 'D-1', body: long })
+  await call('discussion_reply', { id: 'D-2', body: long })
   await closeDrawer(page)
   await expect(main().getByText('在讨论里说的一句')).toHaveCount(1)
-  const row = group('D-1').locator('.event', { hasText: '第 1 行说明' })
+  const row = group('D-2').locator('.event', { hasText: '第 1 行说明' })
   await expect(row).toHaveCount(1)
   const folded = (await row.boundingBox())?.height ?? 0
   await row.locator('[data-testid="clamp-toggle"]').click()
   await expect.poll(async () => (await row.boundingBox())?.height ?? 0).toBeGreaterThan(folded * 2)
   await row.locator('[data-testid="clamp-toggle"]').click()
-  await page.screenshot({ path: screenshotPath('561-main-grouped') })
+  await shoot('561-main-grouped')
 })
 
-test('主时间线 @D-n → 讨论里出现；正文带 @D-1，不重复成标签', async () => {
+test('主时间线 @D-n → 讨论里出现；正文带 @D-2，不重复成标签', async () => {
   const page = app.window
   const ta = page.locator('.composer textarea')
   await ta.click()
-  await ta.pressSequentially('@D-1')
-  await page.locator('.mention-item', { hasText: 'D-1' }).first().click()
+  await ta.pressSequentially('@D-2')
+  await page.locator('.mention-item', { hasText: 'D-2' }).first().click()
   await ta.pressSequentially('主入口说的一句')
   await ta.press('Meta+Enter')
   const bubble = main().locator('.event.ev-user', { hasText: '主入口说的一句' })
-  await expect(bubble.locator('.event-md')).toContainText('@D-1 主入口说的一句')
+  await expect(bubble.locator('.event-md')).toContainText('@D-2 主入口说的一句')
   await expect(bubble.locator('[data-testid="object-tag"]')).toHaveCount(0)
   await openDiscussion('往返讨论')
   await expect(drawer().locator('[data-testid="entry-card"]', { hasText: '主入口说的一句' })).toBeVisible()
@@ -101,7 +112,7 @@ test('主时间线 @D-n → 讨论里出现；正文带 @D-1，不重复成标�
   await call('task_comment', { id: 'TK-1', body: '任务里的留言' })
   await expect(drawer().locator('[data-testid="event-group"]').first()).toBeVisible()
   await expect(drawer().getByText('任务里的留言')).toHaveCount(0)
-  await page.screenshot({ path: screenshotPath('561-detail-discussion') })
+  await shoot('561-detail-discussion')
   await closeDrawer(page)
   await expect(group('TK-1')).toContainText('任务里的留言')
 })
@@ -148,16 +159,13 @@ test('计划任务、Monitor、任务详情：发消息与回复往返，都能�
     await expect(answer).toBeVisible()
     await answer.getByRole('button', { name: '复制这条回复' }).click()
     await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string[] }).copied.at(-1))).toBe(`关于 ${object} 的回复`)
-    await page.screenshot({ path: screenshotPath(shot) })
+    await shoot(shot)
     await closeDrawer(page)
     await expect(group(object)).toContainText(`给 ${object} 的消息`)
     await expect(group(object)).toContainText(`关于 ${object} 的回复`)
   }
   await roundTrip('S-1', () => page.locator('.scheduler-row').first().click(), '561-detail-scheduler')
-  await roundTrip('M-1', () => group('M-1').count().then(async () => {
-    await page.evaluate(() => undefined)
-    await page.locator('.monitor-row').first().click()
-  }), '561-detail-monitor')
+  await roundTrip('M-1', () => page.locator('.monitor-row').first().click(), '561-detail-monitor')
 
   await page.locator('.task-item', { hasText: 'TK-1' }).click()
   const box = drawer().getByPlaceholder(/^留言/)
@@ -168,7 +176,7 @@ test('计划任务、Monitor、任务详情：发消息与回复往返，都能�
   await mine.getByRole('button', { name: '复制这条回复' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string[] }).copied.at(-1))).toBe('用户的留言')
   await mine.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: screenshotPath('561-detail-task') })
+  await shoot('561-detail-task')
   await closeDrawer(page)
   await expect(group('TK-1')).toContainText('用户的留言')
 })
@@ -192,15 +200,15 @@ test('主时间线答题 → 讨论同步；另一边不能再答一次', async 
 test('答题、往上看时来了新消息：草稿和画面都不动', async () => {
   const page = app.window
   for (let i = 0; i < 12; i++) await call('message_to_user', { markdown: `铺垫 ${i}\n\n第二段\n\n第三段` })
-  await call('discussion_reply', { id: 'D-1', body: '请再选一次', questions: QUESTIONS, status: 'needs-user' })
-  const form = group('D-1').locator('[data-testid="discussion-form"]')
+  await call('discussion_reply', { id: 'D-2', body: '请再选一次', questions: QUESTIONS, status: 'needs-user' })
+  const form = group('D-2').locator('[data-testid="discussion-form"]')
   await form.getByLabel('方案甲').check()
   await form.locator('textarea').fill('写到一半')
   const top = async (l: Locator): Promise<number> => Math.round((await l.boundingBox())?.y ?? -1)
   const before = await top(form)
   for (let i = 0; i < 4; i++) await call('message_to_user', { markdown: `打扰 ${i}\n\n第二段` })
-  await call('discussion_reply', { id: 'D-1', body: '又补充一句' })
-  await expect(group('D-1')).toContainText('又补充一句')
+  await call('discussion_reply', { id: 'D-2', body: '又补充一句' })
+  await expect(group('D-2')).toContainText('又补充一句')
   await expect(page.locator('[data-testid="timeline-fresh"]')).toBeVisible()
   expect(Math.abs((await top(form)) - before)).toBeLessThanOrEqual(1)
   await expect(form.locator('textarea')).toHaveValue('写到一半')
@@ -211,22 +219,22 @@ test('答题、往上看时来了新消息：草稿和画面都不动', async ()
   const old = main().locator('.event', { hasText: '铺垫 2' })
   await old.evaluate((el) => el.scrollIntoView({ block: 'center' }))
   const at = await top(old)
-  await call('discussion_reply', { id: 'D-1', body: '第三次补充' })
+  await call('discussion_reply', { id: 'D-2', body: '第三次补充' })
   await expect(page.locator('[data-testid="timeline-fresh"]')).toContainText('条新消息')
-  await expect(group('D-1')).toContainText('第三次补充')
+  await expect(group('D-2')).toContainText('第三次补充')
   expect(Math.abs((await top(old)) - at)).toBeLessThanOrEqual(1)
   await page.locator('[data-testid="timeline-fresh"]').click()
-  await expect(group('D-1').locator('.event', { hasText: '第三次补充' })).toBeInViewport()
+  await expect(group('D-2').locator('.event', { hasText: '第三次补充' })).toBeInViewport()
   await expect(page.locator('[data-testid="timeline-fresh"]')).toHaveCount(0)
 })
 
 test('按需加载：组内更早的消息、搜索没读到的消息', async () => {
   const page = app.window
-  for (let i = 0; i < 6; i++) await call('discussion_reply', { id: 'D-1', body: `追加记录 ${i}` })
-  const more = group('D-1').locator('[data-testid="object-group-more"]')
+  for (let i = 0; i < 6; i++) await call('discussion_reply', { id: 'D-2', body: `追加记录 ${i}` })
+  const more = group('D-2').locator('[data-testid="object-group-more"]')
   await expect(more).toContainText(/前面还有 \d+ 条/)
   await more.click()
-  await expect(group('D-1')).toContainText('追加记录 0')
+  await expect(group('D-2')).toContainText('追加记录 0')
   for (let i = 0; i < 160; i++) await call('message_to_user', { markdown: `填充消息 ${i}` })
   await page.reload()
   await expect(main().getByText('填充消息 159', { exact: true })).toBeInViewport({ timeout: 30_000 })
@@ -236,4 +244,21 @@ test('按需加载：组内更早的消息、搜索没读到的消息', async ()
   await expect(page.locator('[data-testid="timeline-hit-count"]')).toHaveText('1 条结果')
   await page.locator('[data-testid="timeline-search"]').press('Enter')
   await expect(main().locator('.event.search-current', { hasText: '铺垫 3' })).toBeInViewport()
+})
+
+test('时间线模式：没有对象组，所属对象用标签', async () => {
+  const page = app.window
+  const setView = (view: 'timeline' | null): Promise<unknown> =>
+    page.evaluate((v) => (window as unknown as { flagship: { updateSettings(p: unknown): Promise<unknown> } }).flagship.updateSettings({ mainEntryView: v }), view)
+  await page.locator('[data-testid="timeline-search"]').fill('')
+  await setView('timeline')
+  await expect(main().locator('[data-testid="object-group"]')).toHaveCount(0)
+  await call('discussion_reply', { id: 'D-2', body: '时间线模式里的一句' })
+  const row = main().locator('.event', { hasText: '时间线模式里的一句' })
+  await expect(row.locator('[data-testid="object-tag"]', { hasText: 'D-2' })).toBeVisible()
+  await page.locator('[data-testid="timeline-fresh"]').click()
+  await expect(row).toBeInViewport()
+  await shoot('561-main-timeline')
+  await setView(null)
+  await expect(group('D-2')).toContainText('时间线模式里的一句')
 })

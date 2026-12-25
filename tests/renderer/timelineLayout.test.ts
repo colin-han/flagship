@@ -39,6 +39,12 @@ describe('分组', () => {
     expect(show(lay([said(1, 'D-1'), talk(2), said(3, 'D-1')], { grouped: false }))).toEqual(['1', '2', '3'])
   })
 
+  it('「更新了主题」：讨论详情里单独一行，主时间线里随事件折叠', () => {
+    const entries = [event(1), ev(2, 'discussion_replied', { topicUpdate: true, objects: [{ object: 'D-1', role: 'about', no: 1 }] }), event(3)]
+    expect(show(lay(entries, { grouped: false, scope: 'D-1' }))).toEqual(['f(1)', '2', 'f(3)'])
+    expect(show(lay(entries))).toEqual(['f(1,2,3)'])
+  })
+
   it('agent 之间的消息折叠在事件里', () => {
     expect(show(lay([talk(1), ev(2, 'agent_message', { to: 'demo-worker-1' }), event(3)]))).toEqual(['1', 'f(2,3)'])
   })

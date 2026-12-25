@@ -32,14 +32,13 @@ export function QuestionBody({ event, discussionId, question }: { event: Timelin
         <button
           type="button"
           className="question-summary"
-          data-testid="question-comment-summary"
           aria-expanded={open}
           onClick={() => {
             hold()
             setOpen(!open)
           }}
         >
-          {open ? '▾' : '▸'} {summary}
+          <span aria-hidden>{open ? '▾' : '▸'}</span> <span data-testid="question-comment-summary">{summary}</span>
         </button>
       ) : null}
       {full ? (

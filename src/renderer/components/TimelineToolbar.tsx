@@ -85,7 +85,7 @@ function ObjectPicker({ value, onPick }: { value: string | undefined; onPick(obj
       ...discussions.map((d) => ({ id: d.id, title: d.title })).sort(byNo),
       ...tasks.map((t) => ({ id: t.id, title: t.title })).sort(byNo),
       ...schedulers.map((x) => ({ id: x.id, title: x.title })),
-      ...monitors.filter((m) => m.config.monitorId !== undefined).map((m) => ({ id: `M-${m.config.monitorId}`, title: m.name })),
+      ...monitors.filter((m) => m.config.monitorId !== undefined).map((m) => ({ id: `M-${m.config.monitorId}`, title: m.config.displayName ?? m.name })),
       ...phases.map((p) => ({ id: p.id, title: p.title }))
     ]
     const q = text.trim().toLowerCase()
