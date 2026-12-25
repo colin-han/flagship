@@ -4,7 +4,8 @@
 .topic-mark-added::before, .topic-mark-modified::before { content: ''; position: absolute; top: 1px; bottom: 1px; left: 2px; width: 3px; border-radius: 2px; }
 .topic-mark-added::before { background: var(--green); }
 .topic-mark-modified::before { background: var(--blue); }
-.topic-mark:hover::before { left: 1px; width: 5px; }
+/* 悬停只换背景色，不改尺寸（悬停不改变布局） */
+.topic-mark:hover { background: var(--bg-hover); }
 /* 删除：删除位置上的小三角 */
 .topic-mark-deleted { height: 10px; margin-top: -5px; z-index: 1; }
 .topic-mark-deleted::before { content: ''; position: absolute; left: 0; top: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid var(--red); }
