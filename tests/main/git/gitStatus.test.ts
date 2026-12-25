@@ -262,3 +262,55 @@ describe('snapshotProject：worktree 状态缓存 (TK-81)', () => {
     expect(statusCalls(d)).toBe(4)
   })
 })
+
+describe('snapshotProject：引用没动就不重复算差异与最近提交 (TK-577)', () => {
+  const setup = () => {
+    const state = { head: 'h1'.repeat(20), main: 'm1'.repeat(20), release: 'r1'.repeat(20), dirty: '' }
+    const calls: string[] = []
+    const d: GitDeps = {
+      fs: { subdirs: () => Promise.resolve([]), exists: () => Promise.resolve(false), mtimeMs: () => Promise.resolve(undefined) },
+      run: async (cwd, a) => {
+        calls.push(`${cwd} ${a.join(' ')}`)
+        if (a[0] === 'status') return `# branch.oid ${state.head}\n# branch.head task\n${state.dirty}`
+        if (a[0] === 'rev-parse' && a.includes('develop^{commit}')) return `${state.main}\n`
+        if (a[0] === 'rev-parse' && a.includes('main^{commit}')) return `${state.release}\n`
+        if (a[0] === 'rev-list') return '1\t2\n'
+        if (a[0] === 'log') return 'abc\t\t提交\t1\n'
+        throw new Error('no upstream')
+      }
+    }
+    const snap = () =>
+      snapshotProject({ repoPath: '/r', mainBranch: 'develop', releaseBranch: 'main', sessions: ['w1', 'w2'].map((w) => ({ session: w, role: w, cwdKind: 'worktree' as const, cwd: `/r/${w}` })) }, d)
+    const count = (sub: string): number => calls.filter((c) => c.split(' ')[1] === sub).length
+    return { state, calls, snap, count }
+  }
+
+  it('第二次快照只查工作区状态和引用；结果与第一次一致', async () => {
+    const { calls, snap, count } = setup()
+    const first = await snap()
+    expect(count('rev-list')).toBe(3)
+    calls.length = 0
+    const second = await snap()
+    expect(count('rev-list')).toBe(0)
+    expect(count('log')).toBe(0)
+    expect(count('status')).toBe(2)
+    expect(second.sessions).toEqual(first.sessions)
+    expect(second.vsRelease).toEqual(first.vsRelease)
+  })
+
+  it('工作区改动每次都读最新；主分支或 HEAD 一动立即重算', async () => {
+    const { state, calls, snap, count } = setup()
+    await snap()
+    state.dirty = '? new.txt\n'
+    expect((await snap()).sessions[0]?.status.counts.untracked).toBe(1)
+    state.main = 'm2'.repeat(20)
+    calls.length = 0
+    await snap()
+    expect(count('rev-list')).toBe(3)
+    state.head = 'h2'.repeat(20)
+    calls.length = 0
+    await snap()
+    expect(count('rev-list')).toBe(2)
+    expect(count('log')).toBe(2)
+  })
+})
