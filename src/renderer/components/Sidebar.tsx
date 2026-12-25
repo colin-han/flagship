@@ -721,7 +721,7 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
         </button>
       </div>
       {current.collapsed ? null : list.length === 0 ? (
-        <div className="empty-hint">在主入口告诉 triage“每天 … 做 …”即可创建</div>
+        <div className="empty-hint">在主入口说一句“每天 … 做 …”即可创建</div>
       ) : (
         list.map((sc) => (
           <div

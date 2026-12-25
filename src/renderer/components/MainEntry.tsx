@@ -95,7 +95,7 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
   }
   return (
     <div className={`input-status state-${status.kind}`} {...common}>
-      {status.kind === 'working' ? `⏳ ${who} 处理中…` : `→ ${who} · 已转交`}
+      {status.kind === 'busy' ? `✓ 已送达，${who} 正在忙` : status.kind === 'working' ? `⏳ ${who} 处理中…` : `→ ${who} · 已转交`}
     </div>
   )
 }
@@ -103,7 +103,10 @@ function InputStatusLine({ status }: { status: InputStatus }): React.JSX.Element
 /** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
 const AGENT_REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user'])
 
-const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
+
+/** 当前项目是否打开了「消息直达 Architect」（TK-555）。 */
+const useDirectMode = (): boolean => useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.directToArchitect === true)
 
 function RouteBadges({
   seq,
@@ -122,6 +125,8 @@ function RouteBadges({
 }): React.JSX.Element | null {
   const slug = useStore((s) => s.currentSlug)
   const resend = useStore((s) => s.resendInput)
+  const direct = useDirectMode()
+  const notSent = direct ? '超过 2 分钟没有送达，会话可能还没准备好' : '超过 2 分钟没有被转发，triage 可能没有处理'
   const badges = routeBadges(mentions, routes, undelivered)
   const architect = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
   // triage 所属账号限额中、这条输入还没转发：它在待投递队列里排队，额度恢复后按序补送（TK-296）
@@ -139,7 +144,7 @@ function RouteBadges({
     if (undelivered) {
       return (
         <span className="route-badges">
-          <span className="route-badge undelivered" title="超过 2 分钟没有被转发，triage 可能没有处理">
+          <span className="route-badge undelivered" title={notSent}>
             未送达
           </span>
           <button type="button" className="btn small" onClick={() => void resend(seq)}>
@@ -148,7 +153,7 @@ function RouteBadges({
         </span>
       )
     }
-    return pending ? <span className="route-badge pending">分诊中…</span> : null
+    return pending ? <span className="route-badge pending">{direct ? '送达中…' : '分诊中…'}</span> : null
   }
   const stuck = routes.length === 0 && undelivered && !queuedBadge
   return (
@@ -158,11 +163,11 @@ function RouteBadges({
         <span
           key={`${b.state}:${b.target}`}
           className={`route-badge state-${b.state}`}
-          title={b.state === 'pending' ? '已 @ 指名，等 triage 转发后确认' : b.state === 'undelivered' ? '超过 2 分钟没有被转发，triage 可能没有处理' : b.summary}
+          title={b.state === 'pending' ? (direct ? '正在送达' : '已 @ 指名，等 triage 转发后确认') : b.state === 'undelivered' ? notSent : b.summary}
         >
           → {shortTarget(b.target, slug)}
           {b.target === architect ? adjustSuffix(configTargets) : ''}
-          {b.state === 'pending' ? '（待确认）' : b.state === 'undelivered' ? '（未送达）' : ''}
+          {b.state === 'pending' ? (direct ? '（送达中）' : '（待确认）') : b.state === 'undelivered' ? '（未送达）' : ''}
         </span>
       ))}
       {stuck ? (
@@ -604,6 +609,7 @@ export function MainEntry(): React.JSX.Element {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<number>>(new Set())
   // 已关联到用户输入的 routed 事件不再单独显示，转发目标以角标形式显示在用户消息上。
   const routing = useMemo(() => buildRouting(events), [events])
+  const direct = useDirectMode()
   const sessionList = useStore((s) => s.sessions)
   const busyNames = useMemo(() => new Set(sessionList.filter((x) => x.status === 'busy').map((x) => x.name)), [sessionList])
   const inputStatuses = useMemo(() => deriveInputStatuses(events, routing, busyNames), [events, routing, busyNames])
@@ -1082,10 +1088,10 @@ export function MainEntry(): React.JSX.Element {
         ) : null}
         {showStartCard(boardLoaded, events, startDismissed) ? (
           <OnboardingCard testid="onboarding-start" title="开始吧" examples={START_EXAMPLES} onPickExample={pickExample} onClose={dismissStart}>
-            在下面的输入框里用大白话描述你想做的事。triage 会把它交给 architect，architect 有不确定的地方，会在右侧「讨论」里向你提问，你回答后团队才会开工。
+            在下面的输入框里用大白话描述你想做的事。{direct ? '消息直接送给 Architect，它' : 'triage 会把它交给 architect，architect '}有不确定的地方，会在右侧「讨论」里向你提问，你回答后团队才会开工。
           </OnboardingCard>
         ) : null}
-        {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，交给 triage 会话处理。</div> : null}
+        {boardLoaded && events.length === 0 ? <div className="empty-hint">还没有事件。在下方输入需求，{direct ? '直接送给 Architect' : '交给 triage 会话处理'}。</div> : null}
         {boardLoaded && events.length > 0 && items.length === 0 && isFilterActive(filter) ? <div className="empty-hint">没有符合过滤条件的事件。</div> : null}
         {hiddenBefore > 0 ? (
           <button type="button" className="timeline-more" data-testid="timeline-more" onClick={() => { growFrom.current = listRef.current?.scrollHeight ?? null; setLimit((l) => l + PAGE_SIZE) }}>

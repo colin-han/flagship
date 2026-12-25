@@ -105,6 +105,8 @@ export interface ProjectSettingsForm {
   hibernateIdleMin: string
   /** 引用的模型 Profile（TK-278）；空 = 不使用 */
   modelProfile: string
+  /** 消息直达 Architect（TK-555） */
+  directToArchitect: boolean
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -120,7 +122,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     extra: Object.fromEntries(Object.entries(cfg.extraPrompts ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')),
     hibernateEnabled: hibernateEnabled(cfg.autoHibernate),
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
-    modelProfile: cfg.modelProfile ?? ''
+    modelProfile: cfg.modelProfile ?? '',
+    directToArchitect: cfg.directToArchitect === true
   }
 }
 
@@ -175,6 +178,7 @@ export function settingsPatchOf(
     patch.autoHibernate = f.hibernateEnabled && idleMin === undefined ? null : { enabled: f.hibernateEnabled, ...(idleMin === undefined ? {} : { idleMin }) }
   }
   if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
+  if (f.directToArchitect !== (cfg.directToArchitect === true)) patch.directToArchitect = f.directToArchitect ? true : null
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 

@@ -23,6 +23,7 @@ import type { ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
+import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
@@ -42,7 +43,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -481,6 +482,7 @@ export class ProjectLifecycleService {
       .then(() => startup?.mark(`${slug}: 后台拉起会话全部完成`))
       .then(() => this.h.workers.enforceDisabled(ctx))
       .catch((e: unknown) => console.error('[禁用] 启动落实失败：', errMsg(e)))
+      .then(() => this.h.roleSwitch.settle(ctx)) // 上次没收尾完就退出的，继续（TK-555）
     if (!opts.background) await rest
   }
 
@@ -493,7 +495,7 @@ export class ProjectLifecycleService {
     this.activate(ctx)
     this.h.deps.host.onWindowProject(windowId, ctx.cfg)
     this.h.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
-    this.h.deps.host.send(windowId, IPC_PUSH.sessions, ctx.sessions.list())
+    this.h.deps.host.send(windowId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
     if (slug === this.h.selfProject) {
       this.h.deps.host.send(windowId, IPC_PUSH.updateStatus, this.h.updater.state)
       void this.h.updater.refresh()
@@ -521,7 +523,7 @@ export class ProjectLifecycleService {
     if (ctx) {
       this.h.deps.host.onWindowProject(newId, ctx.cfg)
       this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
-      this.h.deps.host.send(newId, IPC_PUSH.sessions, ctx.sessions.list())
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
     }
     this.broadcastRunning()
     this.h.windowState.saveState()
@@ -623,8 +625,9 @@ export class ProjectLifecycleService {
       .catch((e: unknown) => console.error(`[派单] 项目 ${slug} 迁移旧任务失败：`, errMsg(e)))
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
-    ctx.sessions.on('change', (list: SessionRuntime[]) => {
+    ctx.sessions.on('change', (all: SessionRuntime[]) => {
       if (!ctx.activated) return
+      const list = visibleRuntimes(ctx.cfg, all)
       this.h.pushProject(slug, IPC_PUSH.sessions, list)
       this.h.overview.changed()
       this.h.loadingScreen.refreshLoadingProgress(slug, list)
@@ -633,6 +636,7 @@ export class ProjectLifecycleService {
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
       this.h.external.service.flush()
+      void this.h.roleSwitch.settle(ctx)
     })
     // 每个轮询周期都补一次挂载与注入：状态稳定（不发 'change'）时也能从瞬时失败中恢复。
     ctx.sessions.on('polled', () => {
@@ -641,6 +645,7 @@ export class ProjectLifecycleService {
       ctx.bridge.flush()
       this.h.flushInjectors(ctx)
       this.h.external.service.flush()
+      void this.h.roleSwitch.settle(ctx)
     })
   }
 
