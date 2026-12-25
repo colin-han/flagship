@@ -420,9 +420,10 @@ export class QuickChangeService {
   private async complete(id: string, branch: string, v: ReviewVersion): Promise<string> {
     const { title } = await this.d.board.getDiscussion(id)
     await this.update((s) => void (s.landed = [...s.landed.filter((x) => x.id !== id), { id, title, commit: v.head }]))
+    // 先删分支再写结果：用户看到「已合入」时分支已清理；中途退出时还没有结果，重启会重做这一步
+    await this.dropBranch(branch, `refs/heads/${this.d.repo().mainBranch}`)
     await this.d.reviews.finish(id, { kind: 'merged', version: v.n, commit: v.head })
     await this.forget(id)
-    await this.dropBranch(branch, `refs/heads/${this.d.repo().mainBranch}`)
     this.notify(id, `用户点了「合入」，第 ${v.n} 版已合入（提交 ${shortSha(v.head)}）`)
     return `第 ${v.n} 版已合入`
   }
