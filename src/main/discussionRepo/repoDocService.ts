@@ -370,6 +370,7 @@ export class RepoDocService {
         await this.d.board.patchDiscussion(id, clearRepoFields, { touch: true })
         text = `已解除 ${id} 与 ${d.repoPath} 的绑定：文件留在仓库，讨论保留当前主题，不再同步`
       } else {
+        if (d.review) throw new Error(`${id} 是审查讨论，不能绑定仓库文件`)
         const { path, kind } = await this.checkPathIn(rawPath, id)
         this.hasBound = true
         if (!d.repoPath) text = await this.bindFresh(d, path, kind, actor)

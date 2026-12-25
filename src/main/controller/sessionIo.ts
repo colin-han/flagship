@@ -1,4 +1,7 @@
 
+import type { ReviewService } from '../review/reviewService'
+import { reviewSubmitHint } from '../review/reviewText'
+import type { ReviewAction, ReviewMode, ReviewView } from '../../shared/review/types'
 import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
@@ -238,6 +241,35 @@ export class SessionIoService {
     const ctx = this.h.requireBound(windowId)
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
     this.h.notifyDiscussionReplied(ctx, d, body)
+  }
+
+  // ---------- 审查讨论（D-122） ----------
+
+  reviewView(windowId: WindowId, id: string, version?: number, mode?: ReviewMode): Promise<ReviewView> {
+    return this.h.requireBound(windowId).reviews.view(id, version, mode)
+  }
+
+  reviewSaveDraft(windowId: WindowId, id: string, draft: Parameters<ReviewService['saveDraft']>[1]): Promise<void> {
+    return this.h.requireBound(windowId).reviews.saveDraft(id, draft)
+  }
+
+  reviewDeleteDraft(windowId: WindowId, id: string, draftId: string): Promise<void> {
+    return this.h.requireBound(windowId).reviews.deleteDraft(id, draftId)
+  }
+
+  reviewSaveOverall(windowId: WindowId, id: string, text: string): Promise<void> {
+    return this.h.requireBound(windowId).reviews.saveOverallDraft(id, text)
+  }
+
+  /** 按行意见草稿与整体意见一次提交，并作为一条消息发给 Architect。 */
+  async reviewSubmit(windowId: WindowId, id: string, overall: string): Promise<void> {
+    const ctx = this.h.requireBound(windowId)
+    const r = await ctx.reviews.submit(id, overall)
+    this.h.notifyDiscussionReplied(ctx, r.discussion, `${r.text}${reviewSubmitHint(id)}`)
+  }
+
+  reviewAction(windowId: WindowId, id: string, action: ReviewAction, version: number): Promise<string> {
+    return this.h.requireBound(windowId).reviews.runAction(id, action, version)
   }
 
   /** 讨论已读状态快照（TK-306）。 */

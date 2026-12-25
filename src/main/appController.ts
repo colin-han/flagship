@@ -681,6 +681,8 @@ export class AppController {
     return {
       project: ctx.cfg,
       repoDocs: ctx.repoDocs,
+      reviews: ctx.reviews,
+      quick: ctx.quick,
       agentControl: ctx.agentControl,
       agentWrite: this.agentWriteDeps(ctx),
       // flagship_* 只读工具（TK-357 / D-67）：原始数据在这里取，打码与裁剪在 mcp/flagshipReadTools 里完成
@@ -1100,6 +1102,12 @@ export class AppController {
   projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
   discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
+  reviewView(...a: Parameters<SessionIoService['reviewView']>): ReturnType<SessionIoService['reviewView']> { return this.sessionIo.reviewView(...a) }
+  reviewSaveDraft(...a: Parameters<SessionIoService['reviewSaveDraft']>): ReturnType<SessionIoService['reviewSaveDraft']> { return this.sessionIo.reviewSaveDraft(...a) }
+  reviewDeleteDraft(...a: Parameters<SessionIoService['reviewDeleteDraft']>): ReturnType<SessionIoService['reviewDeleteDraft']> { return this.sessionIo.reviewDeleteDraft(...a) }
+  reviewSaveOverall(...a: Parameters<SessionIoService['reviewSaveOverall']>): ReturnType<SessionIoService['reviewSaveOverall']> { return this.sessionIo.reviewSaveOverall(...a) }
+  reviewSubmit(...a: Parameters<SessionIoService['reviewSubmit']>): ReturnType<SessionIoService['reviewSubmit']> { return this.sessionIo.reviewSubmit(...a) }
+  reviewAction(...a: Parameters<SessionIoService['reviewAction']>): ReturnType<SessionIoService['reviewAction']> { return this.sessionIo.reviewAction(...a) }
   replyDiscussion(...a: Parameters<SessionIoService['replyDiscussion']>): ReturnType<SessionIoService['replyDiscussion']> { return this.sessionIo.replyDiscussion(...a) }
   discussionReads(...a: Parameters<SessionIoService['discussionReads']>): ReturnType<SessionIoService['discussionReads']> { return this.sessionIo.discussionReads(...a) }
   discussionMarkRead(...a: Parameters<SessionIoService['discussionMarkRead']>): ReturnType<SessionIoService['discussionMarkRead']> { return this.sessionIo.discussionMarkRead(...a) }

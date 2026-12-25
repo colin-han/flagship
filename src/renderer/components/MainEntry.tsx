@@ -23,7 +23,7 @@ import { groupTimeline, isRecoveredNotice, mergeNoticeRepeats, repeatLabel, type
 import { actorsOf, EMPTY_FILTER, filterEvents, highlightParts, isFilterActive, itemIndexOfSeq, limitToInclude, loadLastSeen, PAGE_SIZE, saveLastSeen, searchEvents, stepHit, unreadSince, windowItems, type TimelineFilter } from '../timelineView'
 import { TimelineToolbar } from './TimelineToolbar'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { autoGrowHeight, composerKeyAction, composerKeyOf, composerPlaceholder, isMacPlatform, sendButtonTitle, sendKeyHint, insertAtCaret, removePlaceholder, syncAttachments } from '../composerLogic'
+import { autoGrowHeight, composerKeyAction, composerKeyOf, composerPlaceholder, isMacPlatform, sendButtonTitle, sendKeyHint, insertAtCaret, removePlaceholder, shouldRestoreCaret, syncAttachments } from '../composerLogic'
 import { canMoveInput, movedInputs } from '@shared/moveInput'
 import { isReplyable, replyIndex, replyToOf } from '@shared/reply'
 import { ProjectIconView } from './ProjectIconView'
@@ -758,7 +758,8 @@ export function MainEntry(): React.JSX.Element {
       const ta = taRef.current
       if (!ta) return
       ta.focus()
-      if (ta.value === text) ta.setSelectionRange(pos, pos)
+      // 这一帧若已被用户全选 / 改动（TK-553），就不再把选区收成光标
+      if (shouldRestoreCaret({ value: ta.value, selectionStart: ta.selectionStart, selectionEnd: ta.selectionEnd }, text)) ta.setSelectionRange(pos, pos)
     })
   }
   const pick = (c: MentionCandidate): void => {

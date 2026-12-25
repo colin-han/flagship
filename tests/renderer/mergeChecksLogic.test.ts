@@ -14,7 +14,7 @@ describe('合并检查表单（TK-421）', () => {
   })
 
   it('空行忽略、逐行 trim；完全空白的分档丢弃', () => {
-    const r = mergeChecksOfForm({ commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], stressCommands: '', notes: '  ' })
+    const r = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], stressCommands: '', notes: '  ' })
     expect(r).toEqual({ ok: true, value: { commands: ['yarn lint', 'yarn test'] } })
   })
 
@@ -34,6 +34,12 @@ describe('合并检查表单（TK-421）', () => {
     expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: withStress })
     expect(mergeChecksOfForm({ ...f, stressCommands: ' ' })).toEqual({ ok: true, value: mc })
     expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, stressCommands: 'yarn e2e' }).ok).toBe(false)
+  })
+
+  it('直改检查（D-122）：往返一致；可以单独填写', () => {
+    const v = { ...mc, quick: { commands: ['yarn lint {files}'], testCommand: 'yarn vitest run {files}', testFiles: ['spec/**'] } }
+    expect(mergeChecksOfForm(mergeChecksFormOf(v))).toEqual({ ok: true, value: v })
+    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, quickTestCommand: 'a {files}' })).toEqual({ ok: true, value: { commands: [], quick: { testCommand: 'a {files}' } } })
   })
 
   it('sameMergeChecks：规整后比较', () => {

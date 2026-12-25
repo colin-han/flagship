@@ -214,6 +214,16 @@ const draftOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('remove'), key: z.string().max(20) }).strict()
 ])
 const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
+const reviewDraftId = z.string().regex(/^[\w-]{1,64}$/, '草稿编号不合法')
+const reviewText = z.string().max(20_000)
+const reviewDraft = z
+  .object({
+    id: reviewDraftId,
+    body: reviewText,
+    threadId: z.string().regex(/^C-\d+$/).optional(),
+    anchor: z.object({ version: z.number().int().min(1), path: z.string().min(1).max(4096), side: z.enum(['old', 'new']), start: z.number().int().min(1), end: z.number().int().min(1) }).strict().optional()
+  })
+  .strict()
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
 const afterSeq = z.number().int().min(0).optional()
@@ -315,6 +325,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       parse(text, body, 'body'),
       parse(discussionStatus.optional(), status ?? undefined, 'status')
     )
+  )
+  handle(IPC.reviewView, (e, id: unknown, version: unknown, mode: unknown) =>
+    c.reviewView(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version'), parse(z.enum(['base', 'prev']).optional(), mode, 'mode'))
+  )
+  handle(IPC.reviewSaveDraft, (e, id: unknown, draft: unknown) => c.reviewSaveDraft(e.sender.id, parse(discussionId, id, 'id'), parse(reviewDraft, draft, 'draft')))
+  handle(IPC.reviewDeleteDraft, (e, id: unknown, draftId: unknown) => c.reviewDeleteDraft(e.sender.id, parse(discussionId, id, 'id'), parse(reviewDraftId, draftId, 'draftId')))
+  handle(IPC.reviewSaveOverall, (e, id: unknown, t: unknown) => c.reviewSaveOverall(e.sender.id, parse(discussionId, id, 'id'), parse(reviewText, t, 'text')))
+  handle(IPC.reviewSubmit, (e, id: unknown, t: unknown) => c.reviewSubmit(e.sender.id, parse(discussionId, id, 'id'), parse(reviewText, t, 'overall')))
+  handle(IPC.reviewAction, (e, id: unknown, action: unknown, version: unknown) =>
+    c.reviewAction(e.sender.id, parse(discussionId, id, 'id'), parse(z.enum(['merge', 'convert', 'abandon', 'undo']), action, 'action'), parse(z.number().int().min(1), version, 'version'))
   )
   handle(IPC.discussionReads, (e) => c.discussionReads(e.sender.id))
   handle(IPC.discussionMarkRead, (e, id: unknown) => c.discussionMarkRead(e.sender.id, parse(discussionId, id, 'id')))

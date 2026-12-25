@@ -32,6 +32,8 @@ export interface Discussion {
   pendingQuestions?: number
   /** 「确认」类标记（D-98）：一次性、一张表单问完、答完不再追问；缺省 = false。类别（文档 / 确认 / 讨论）由绑定文件与它派生；agent 再次提问或用户追加文字时自动变回 false */
   quick?: boolean
+  /** 「审查」讨论（D-122）：看改动、谈改动；改动内容、版本与按行意见由宿主另存。不能绑定文件，也不能由会话或用户直接定论（合入后由 app 定论） */
+  review?: boolean
   /** 绑定的仓库文件（D-74）：相对仓库根目录；没有这个字段 = 不入库的普通讨论 */
   repoPath?: string
   /** 当前主题是未入库的草稿（D-74）：定论时由 app 写进文件并提交一次 */

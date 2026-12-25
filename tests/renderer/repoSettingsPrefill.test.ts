@@ -45,7 +45,7 @@ describe('repoPrefillOf：设置文件 → 表单字段', () => {
       releaseBranch: 'release',
       icon: { name: 'Rocket', color: '#3b6fd8' },
       worktreeSetup: './scripts/bootstrap.sh',
-      mergeChecks: { commands: 'yarn lint\nyarn typecheck', tiers: [], stressCommands: '', notes: '合并前必须通过' },
+      mergeChecks: { commands: 'yarn lint\nyarn typecheck', tiers: [], stressCommands: '', notes: '合并前必须通过', quickCommands: '', quickTestCommand: '', quickTestFiles: '' },
       modelProfile: 'Fast'
     })
     expect(plan.fields.map((k) => REPO_PREFILL_LABELS[k])).toEqual(['名称', '项目目标', '发布分支', '项目图标', 'worktree 初始化命令', '合并前检查', '模型 Profile'])

@@ -299,6 +299,19 @@ describe('mcp server', () => {
     }
   })
 
+  it('小改动直改（D-122）：只有 architect 能用，且没有合入工具', async () => {
+    for (const s of ['p-worker', 'p-reviewer', 'p-task-manager', 'p-triage', 'p-mon']) {
+      const c = await connect(s)
+      for (const [name, args] of [['quick_change_start', { title: 'x' }], ['quick_change_submit', { id: 'D-1' }], ['quick_change_list', {}]] as const) {
+        const r = await callRaw(c, name, args)
+        expect(r.isError, `${s} ${name}`).toBe(true)
+        expect(r.content[0]?.text).toContain('只有 architect')
+      }
+    }
+    const { tools } = await (await connect('p-architect')).listTools()
+    expect(tools.map((t) => t.name).filter((n) => n.startsWith('quick_change')).sort()).toEqual(['quick_change_list', 'quick_change_start', 'quick_change_submit'])
+  })
+
   it('oversize body gets 413', async () => {
     // 等整个上传写完且连接关闭后再结束用例，避免 afterEach 关服务时客户端仍在写而产生 EPIPE。
     const status = await new Promise<number>((resolve, reject) => {

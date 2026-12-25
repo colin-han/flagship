@@ -1,3 +1,4 @@
+import { QUICK_LIMIT_TEXT, type QuickChangeService } from '../review/quickChangeService'
 import { guideIndex, readGuide } from '../project/guides'
 import { promptVarsFor } from '../project/prompts'
 import { registerArtifactTools } from './artifactTools'
@@ -5,8 +6,9 @@ import { registerAgentTools } from './agentTools'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { registerFlagshipReadTools, type FlagshipReadSource } from './flagshipReadTools'
+import type { ReviewService } from '../review/reviewService'
 import type { RepoDocService, TopicInput } from '../discussionRepo/repoDocService'
-import { annotateQuestionComments, assertCanSettle, commentsText, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, linkedDiscussionIds, PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText, tasksLinkedTo, unhandledUserComments, waitingFor, waitingStatus } from '@flagship/board-core'
+import { annotateQuestionComments, assertCanSettle, commentsText, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, linkedDiscussionIds, PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, phaseSummaryText, REVIEW_STATUS_LABEL, tasksLinkedTo, unhandledUserComments, waitingFor, waitingStatus } from '@flagship/board-core'
 import { splitDiscussionBody } from '@flagship/board-core'
 import { repoBindingState, repoStateText } from '../../shared/discussionRepo'
 import { buildMisrouteEvent, handoffFeedback, handoffMessage } from '../../shared/misroute'
@@ -52,6 +54,10 @@ export interface ToolContext {
   project: ProjectConfig
   /** 讨论入库（D-74）：讨论绑定仓库文件；缺省时绑定相关的参数 / 工具报不支持 */
   repoDocs?: RepoDocService
+  /** 审查讨论（D-122）；缺省时 review_comment_reply 不可用、discussion_get 不带改动内容 */
+  reviews?: ReviewService
+  /** 小改动直改（D-122） */
+  quick?: QuickChangeService
   /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
   agentControl?: AgentControlService
   /** flagship_session_update 的读写依赖 */
@@ -642,7 +648,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_get',
     {
       description:
-        '读取讨论全文：主题（html 主题给自动摘要；text 主题——绑定了文本文件，本机看板 D-7——给文件原文的全文，介于「===== 文件原文开始 / 结束 =====」之间）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在 / 文件当前不能作为主题显示）；没有草稿时主题就是文件的最新内容。text 主题不能往里加 `## 结论`：定论不要求结论段，结论写在 discussion_reply(status="settled") 的 body 里',
+        '读取讨论全文：主题（html 主题给自动摘要；text 主题——绑定了文本文件，本机看板 D-7——给文件原文的全文，介于「===== 文件原文开始 / 结束 =====」之间）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。审查讨论（D-122）另列合入分支、最新版本、检查结果、改动文件，以及每条按行意见（C-n）的状态和它在最新版里的位置。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在 / 文件当前不能作为主题显示）；没有草稿时主题就是文件的最新内容。text 主题不能往里加 `## 结论`：定论不要求结论段，结论写在 discussion_reply(status="settled") 的 body 里',
       inputSchema: { id: z.string() }
     },
     ({ id }) =>
@@ -677,13 +683,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         // text 主题的原文里可能有像讨论记录条目的行：只对讨论记录区做提问标注
         const log = d.topicFormat === 'text' ? (splitDiscussionBody(d.body)?.log ?? `## 讨论记录\n${d.body}`) : d.body
         const full = text === undefined ? '' : `===== 文件原文开始 =====\n${text}\n===== 文件原文结束 =====\n\n`
-        return `# ${d.id} ${d.title}\n\n状态：${d.status} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}\n\n${full}${annotateQuestionComments(log)}`
+        const review = d.review && ctx.reviews ? `\n\n${await ctx.reviews.summary(d.id)}` : ''
+        return `# ${d.id} ${d.title}\n\n状态：${d.status}${d.review ? `（${REVIEW_STATUS_LABEL[d.status]}）` : ''} 类别：${DISCUSSION_KIND_LABEL[discussionKindOf(d)]} 发起：${d.createdBy}${topic}${repo}${pending}\n订阅：${d.subscribers.join(', ')}${linkedLine}${review}\n\n${full}${annotateQuestionComments(log)}`
       })
   )
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论，D-98；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，md / html 文档与其余文本文件，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论 / 审查，D-98、D-122；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，md / html 文档与其余文本文件，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
     ({ status, bound }) =>
       guarded(async () => {
         const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)
@@ -692,6 +699,60 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             ? '（没有绑定仓库文件的讨论）'
             : '（无讨论）'
           : list.map((d) => `- ${d.id} [${d.status}] [${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
+      })
+  )
+
+  /** 直改只给 architect 用；合入没有工具，只能由用户点按钮。 */
+  const quickOf = (): QuickChangeService => {
+    if (callerRole() !== 'architect') throw new Error('只有 architect 可以使用小改动直改')
+    if (!ctx.quick) throw new Error('本项目不支持小改动直改')
+    return ctx.quick
+  }
+
+  server.registerTool(
+    'quick_change_start',
+    {
+      description: `发起小改动直改（仅 architect，D-122；适用条件与步骤见 guide(quick-change)）：预留讨论编号 D-n，从主工作分支最新提交切出独立分支并返回分支名。上限：${QUICK_LIMIT_TEXT}。改完提交后调 quick_change_submit。undoOf = 要撤销的已合入审查 D-n（只在用户点了「撤销」时传）`,
+      inputSchema: { title: z.string().min(1).max(200), undoOf: z.string().optional() }
+    },
+    ({ title, undoOf }) =>
+      guarded(async () => {
+        const { id, branch } = await quickOf().start({ title, actor: session, ...(undoOf?.trim() ? { undoOf: undoOf.trim() } : {}) })
+        return `直改 ${id} 已建立，分支 ${branch}。在你的 worktree 里 git switch ${branch}，修改并提交（提交说明写上 ${id}），再 quick_change_submit(id="${id}", body=…)`
+      })
+  )
+
+  server.registerTool(
+    'quick_change_submit',
+    {
+      description:
+        '提交直改给用户审查（仅 architect）：分支必须检出在你的 worktree 里且没有未提交的内容。app 统计规模（超限自动转为任务，改动保留），再运行项目设置的直改检查；改了或新增了单元测试时一定运行它们。检查在后台跑，结果以 [flagship-event] 通知，提交后结束本轮。通过后第一次开审查讨论，之后追加新的一版。body = 改了什么、为什么改（第一次必填，写进讨论主题）；note = 这一版改了什么（追加版本时必填）；testCommand = 运行单元测试的命令，只在项目没有设置单元测试命令时用，{files} 表示改动的测试文件（已转义，不要放在引号里）。合入只能由用户在讨论里点按钮',
+      inputSchema: { id: z.string(), body: z.string().optional(), note: z.string().optional(), testCommand: z.string().max(500).optional(), inputSeq: inputSeqParam }
+    },
+    ({ id, body, note, testCommand, inputSeq }) =>
+      guarded(() => quickOf().submit(id.trim(), { ...(body !== undefined ? { body } : {}), ...(note !== undefined ? { note } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}) }))
+  )
+
+  server.registerTool('quick_change_list', { description: '列出没结束的小改动直改与各自的状态（仅 architect）：会话恢复后用它接着做' }, () =>
+    guarded(async () => {
+      const list = await quickOf().list()
+      return list.length === 0 ? '没有进行中的直改' : list.join('\n')
+    })
+  )
+
+  server.registerTool(
+    'review_comment_reply',
+    {
+      description:
+        '逐条回复审查讨论里用户的按行意见（仅 architect，D-122）：replies 里每条写 comment（意见编号 C-n）、body（怎么改的，或为什么不改）、resolved（true = 标为已解决；用户可以重新打开）。一次可回复多条，有一条不合法则全部不写。回复作为一条记录进入讨论，不改变讨论状态；意见全文与位置见 discussion_get',
+      inputSchema: { id: z.string(), replies: z.array(z.object({ comment: z.string(), body: z.string(), resolved: z.boolean().optional() }).strict()).min(1).max(100) }
+    },
+    ({ id, replies }) =>
+      guarded(async () => {
+        if (callerRole() !== 'architect') throw new Error('只有 architect 可以回复审查意见')
+        if (!ctx.reviews) throw new Error('本项目不支持审查讨论')
+        const open = (await ctx.reviews.replyThreads(id, session, replies)).filter((t) => !t.resolved).map((t) => t.id)
+        return `已回复 ${replies.length} 条意见；${open.length > 0 ? `还没解决：${open.join('、')}` : '全部意见都已解决'}`
       })
   )
 

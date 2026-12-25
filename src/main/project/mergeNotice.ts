@@ -266,6 +266,8 @@ export class MergeDeferTracker {
 }
 
 export interface MergeNotifyDeps {
+  /** 上次完整检查通过之后合入的直改（D-122）：任务因检查失败被打回时附上 */
+  quickNotice?: () => Promise<string | undefined>
   getTask: (id: string) => Promise<Task>
   /** 会话名 → 对外标签 W-n（显示名） */
   label: (sessionName: string) => string
@@ -295,5 +297,7 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
     return
   }
   const owner = t.assignee ?? t.lastAssignee
-  if (owner) deps.deliver(owner, `merge-result:${taskId}:${seq}`, mergeResultMessage(t))
+  if (!owner) return
+  const quick = t.status === 'rejected' && t.lastRejection?.reason === 'checks_failed' ? await deps.quickNotice?.() : undefined
+  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t)}${quick ? `。${quick}` : ''}`)
 }

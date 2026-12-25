@@ -1,4 +1,6 @@
 import type { RepoDocService } from '../discussionRepo/repoDocService'
+import type { ReviewService } from '../review/reviewService'
+import type { QuickChangeService } from '../review/quickChangeService'
 import type { ArtifactMigrationResult } from '../discussionRepo/artifactMigration'
 import type { ArchiveOps } from '../git/projectArchive'
 import type { IntegrationLocation } from '../git/integrationDir'
@@ -267,6 +269,10 @@ export interface ProjectContext {
   memory: MemoryStore
   /** 讨论入库（D-74）：讨论绑定仓库文件、主题跟随文件、草稿与定论提交、@ 文件 */
   repoDocs: RepoDocService
+  /** 「审查」讨论（D-122）：改动的各个版本、检查结果、按行意见与草稿 */
+  reviews: ReviewService
+  /** 小改动直改（D-122） */
+  quick: QuickChangeService
   /** Artifact → 文档讨论的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */

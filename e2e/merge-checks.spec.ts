@@ -25,7 +25,7 @@ test.afterAll(async () => {
 })
 
 interface Saved {
-  mergeChecks?: { commands: string[]; tiers?: Array<{ name: string; when: string[]; commands: string[] }>; notes?: string; stress?: { commands: string[] } }
+  mergeChecks?: { commands: string[]; tiers?: Array<{ name: string; when: string[]; commands: string[] }>; notes?: string; stress?: { commands: string[] }; quick?: { commands?: string[]; testCommand?: string } }
 }
 
 const projectFile = (): string => join(app.env.dataDir, 'projects', 'mu', 'project.json')
@@ -87,6 +87,18 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   expect(readCfg().mergeChecks?.stress).toEqual({ commands: ['yarn stress'] }) // 压力段（TK-438）
   await expect.poll(() => reviewerPrompt()).toContain('改界面时跑 e2e')
   expect(reviewerPrompt()).toContain('**压力段**')
+
+  // 直改检查（D-122）：占位符写在引号里不能保存
+  await editor.getByTestId('merge-checks-quick-commands').fill('yarn eslint {files}')
+  await editor.getByTestId('merge-checks-quick-test').fill('yarn vitest run "{files}"')
+  await expect(bar).toContainText('不能写在引号里')
+  await editor.getByTestId('merge-checks-quick-test').fill('yarn vitest run {files}')
+  await editor.getByTestId('merge-checks-quick').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('552-settings-quick-checks') })
+  await bar.getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => readCfg().mergeChecks?.quick).toEqual({ commands: ['yarn eslint {files}'], testCommand: 'yarn vitest run {files}' })
+  await editor.getByTestId('merge-checks-quick-commands').fill('')
+  await editor.getByTestId('merge-checks-quick-test').fill('')
 
   // 默认命令为空但还有分档 → 不能保存
   await commands.fill('')

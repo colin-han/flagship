@@ -138,6 +138,29 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return max + 1
   }
 
+  private async reservedDiscussion(): Promise<number> {
+    try {
+      return Number(await readFile(join(this.discussionsDir, 'reserved'), 'utf8')) || 0
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      throw err
+    }
+  }
+
+  private async nextDiscussion(): Promise<number> {
+    return Math.max(await this.nextNumber(this.discussionsDir, 'D'), (await this.reservedDiscussion()) + 1)
+  }
+
+  /** 预留一个讨论编号（直改，D-122）：提交说明里要先写上编号，讨论在检查通过后才建。没用上的编号不回收。 */
+  async reserveDiscussionId(): Promise<string> {
+    await mkdir(this.discussionsDir, { recursive: true })
+    return withLock(this.lockFile, async () => {
+      const n = await this.nextDiscussion()
+      await writeFileAtomic(join(this.discussionsDir, 'reserved'), String(n))
+      return `D-${n}`
+    })
+  }
+
   private async findFile(dir: string, prefix: 'D' | 'TK' | 'P', id: string): Promise<string | undefined> {
     const files = await this.listFiles(dir, prefix)
     const name = files.find((f) => f.startsWith(`${id}-`))
@@ -177,13 +200,19 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     pinned?: boolean
     /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
     quick?: boolean
+    /** 「审查」类（D-122） */
+    review?: boolean
+    /** 拿到编号后、讨论文件写入前调用：先把附属数据写好，讨论一出现就是完整的；抛错则不建讨论 */
+    prepare?: (id: string) => Promise<void>
+    /** 用 reserveDiscussionId 预留的编号；缺省取下一个 */
+    id?: string
     /** 回应的用户输入 seq（主入口时间线的「已转成 D-n」状态据此关联，D-96 M3） */
     inputSeq?: number
   }): Promise<Discussion> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
-      const n = await this.nextNumber(this.discussionsDir, 'D')
-      const id = `D-${n}`
+      const id = input.id ?? `D-${await this.nextDiscussion()}`
+      if (input.id !== undefined && (await this.findFile(this.discussionsDir, 'D', id)) !== undefined) throw new Error(`讨论 ${id} 已经存在`)
       const now = new Date().toISOString()
       const d: Discussion = {
         id,
@@ -195,17 +224,19 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
         ...(input.quick ? { quick: true } : {}),
+        ...(input.review ? { review: true } : {}),
         createdAt: now,
         updatedAt: now,
         body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${(input.entries ?? []).map((e) => `\n### ${formatMinute(new Date(e.at))} · ${e.author}\n\n${e.body.trimEnd()}\n`).join('')}${input.questionEntry ? `\n### ${formatMinute(new Date(now))} · ${input.createdBy}\n\n${input.questionEntry.trimEnd()}\n` : ''}`
       }
+      await input.prepare?.(id)
       await this.saveDiscussion(join(this.discussionsDir, `${id}-${slugify(input.title)}.md`), d)
       await this.events.append({
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
-        text: `创建讨论：${input.title}`
+        text: `创建${input.review ? '审查' : '讨论'}：${input.title}`
       })
       return withPending(d)
     })
@@ -214,6 +245,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   async replyDiscussion(...a: Parameters<BoardStore['replyDiscussionRaw']>): Promise<Discussion> {
     const closing = a[3] === 'closed'
     if (closing) assertCloseReason(a[2])
+    if (a[3] !== undefined && !a[4]?.reviewFinish) await this.assertReviewStatus(a[0], a[3])
     const wasSettled = a[3] === 'settled' ? (await this.getDiscussion(a[0])).status === 'settled' : true
     if (a[3] === 'settled') await this.beforeSettle?.(a[0], a[1])
     const wasClosed = closing ? (await this.getDiscussion(a[0])).status === 'closed' : false
@@ -222,6 +254,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     await this.reconcileBlocked()
     if (!wasSettled && d.status === 'settled') await this.runAfterSettle(d, a[1], a[2])
     return d
+  }
+
+  /** 审查讨论的定论只能来自合入（D-122）：会话或用户直接改成 settled 会让没合入的改动看起来已合入；合入后也不能再改回去。 */
+  private async assertReviewStatus(id: string, status: DiscussionStatus): Promise<void> {
+    const d = await this.getDiscussion(id)
+    if (!d.review || d.status === status) return
+    if (status === 'settled') throw new Error(`${id} 是审查讨论：只有用户点「合入」、改动合入后才由 app 定论，不能直接定论；不再需要这个改动时用 closed 并写明原因`)
+    if (d.status === 'settled') throw new Error(`${id} 的改动已经合入，不能再改状态；还要修改请另开一个审查`)
   }
 
   /** reply = 定论那条回复的正文（text 主题没有结论段，本机看板 D-7：结论就是它）；只改状态定论时为空串。 */
@@ -257,7 +297,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     author: string,
     body: string,
     status?: DiscussionStatus,
-    opts: { answerIfNeedsUser?: boolean } = {}
+    opts: { answerIfNeedsUser?: boolean; /** 审查结束（合入 / 放弃 / 转为任务）时由 app 写入，见 ReviewService.finish */ reviewFinish?: boolean } = {}
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
@@ -438,6 +478,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
     if (status === 'closed') throw new Error('关闭讨论必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
+    await this.assertReviewStatus(id, status)
     const wasSettled = status === 'settled' ? (await this.getDiscussion(id)).status === 'settled' : true
     if (status === 'settled') await this.beforeSettle?.(id, actor)
     const d = await this.setDiscussionStatusRaw(id, actor, status)
@@ -797,6 +838,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     discussions?: string[]
     /** 资源声明（TK-544）：开工前就要的互斥资源 */
     resources?: TaskResourceClaim[]
+    /** 已经有改动的分支（直改转为任务，D-122）：拿到任务号后、任务写入前调用，返回分支名；执行者沿用它 */
+    branchFor?: (id: string) => Promise<string>
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -806,9 +849,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const resources = normalizeClaims(input.resources ?? [])
       const n = await this.nextNumber(this.tasksDir, 'TK')
       const id = `TK-${n}`
+      const branch = await input.branchFor?.(id)
       const now = new Date().toISOString()
       const t: Task = {
         id,
+        ...(branch !== undefined ? { branch } : {}),
         title: input.title,
         status: 'todo',
         priority: input.priority,

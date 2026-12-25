@@ -116,7 +116,7 @@
 - 你不认领任务，也不改代码；发现要修的问题用 `task_create` 建任务交给 worker（`level` 1–5 必填，1 最难，见 monitor 模板），已有同类未完成任务就用 `task_update` 追加说明，不要重复建。
 <!-- /roles -->
 <!-- not-roles: monitor -->
-- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务；task-manager 只在"指令明确的小任务"时直接建）。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单。
+- **任何改代码、改文档的工作都必须对应一个任务**；没有就先 `task_create` 再动手（triage 只分诊、reviewer 只合并，二者不建任务；task-manager 只在"指令明确的小任务"时直接建）。**例外**：MCP 配置 / 管理类操作（改项目、会话、worker、Monitor 的设置，改名，禁用，改 memory 等）不需要任务；发布这类要 architect 自己执行的事，建任务时标「自己执行」（见 architect 模板），app 不派单；architect 的**小改动直改**（功能代码少于 50 行、不超过 3 个文件，用户在审查讨论里点「合入」）用审查讨论编号代替任务号。
 <!-- /not-roles -->
 <!-- not-roles: monitor -->
 - 任务正文结构：`## 背景`、`## 要做什么`、`## 验收条件`；进度用 `task_update` 的 `note` 追加。

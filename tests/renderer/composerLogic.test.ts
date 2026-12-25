@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoGrowHeight, composerKeyAction, composerPlaceholder, formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, isMultiline, composerKeyOf, sendButtonTitle, sendKeyHint, syncAttachments } from '../../src/renderer/composerLogic'
+import { autoGrowHeight, shouldRestoreCaret, composerKeyAction, composerPlaceholder, formatPaths, hasPlaceholder, insertAtCaret, nextImageNumber, quotePath, removePlaceholder, isMultiline, composerKeyOf, sendButtonTitle, sendKeyHint, syncAttachments } from '../../src/renderer/composerLogic'
 
 describe('quotePath / formatPaths：路径引号规则', () => {
   it('普通路径原样；含空格 / 引号 / 反斜杠加双引号并转义', () => {
@@ -133,5 +133,18 @@ describe('输入框自动增高', () => {
     expect(autoGrowHeight(240, 20)).toEqual({ height: 240, scroll: false })
     expect(autoGrowHeight(500, 20)).toEqual({ height: 240, scroll: true })
     expect(autoGrowHeight(500, 20, 5)).toEqual({ height: 100, scroll: true })
+  })
+})
+
+describe('shouldRestoreCaret：补全后的光标回调是否还应放回（TK-553）', () => {
+  it('内容与光标都还是补全后的样子：放回', () => {
+    expect(shouldRestoreCaret({ value: '/deploy ', selectionStart: 8, selectionEnd: 8 }, '/deploy ')).toBe(true)
+  })
+  it('全选中（尚未删除）：不放回，否则删除会删不掉', () => {
+    expect(shouldRestoreCaret({ value: '/deploy ', selectionStart: 0, selectionEnd: 8 }, '/deploy ')).toBe(false)
+  })
+  it('内容已被清空或改动：不放回', () => {
+    expect(shouldRestoreCaret({ value: '', selectionStart: 0, selectionEnd: 0 }, '/deploy ')).toBe(false)
+    expect(shouldRestoreCaret({ value: '/deploy /gri', selectionStart: 12, selectionEnd: 12 }, '/deploy ')).toBe(false)
   })
 })

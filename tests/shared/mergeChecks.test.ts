@@ -114,4 +114,21 @@ describe('mergeChecksSection', () => {
     const out = mergeChecksSection({ commands: ['echo ```x```'] }, 'reviewer')
     expect(out).toContain('````\necho ```x```\n````')
   })
+
+  it('直改检查（D-122）：可以单独设置，合并前检查仍按没设置处理，不进提示词', () => {
+    const mc = normalizeMergeChecks({ commands: [], quick: { commands: [' yarn lint {files} '], testCommand: ' yarn vitest run {files} ', testFiles: ['spec/**'] } })
+    expect(mc).toEqual({ commands: [], quick: { commands: ['yarn lint {files}'], testCommand: 'yarn vitest run {files}', testFiles: ['spec/**'] } })
+    expect(mergeChecksSection(mc, 'reviewer')).toBe(mergeChecksSection(undefined, 'reviewer'))
+    expect(mergeChecksSection({ ...full, ...(mc?.quick ? { quick: mc.quick } : {}) }, 'worker')).toBe(mergeChecksSection(full, 'worker'))
+    expect(normalizeMergeChecks({ commands: ['a'], quick: { commands: [], testCommand: ' ' } })).toEqual({ commands: ['a'] })
+  })
+
+  it.each([
+    [{ commands: [], notes: 'x', quick: { testCommand: 'a' } }, '至少要有一条'],
+    [{ commands: ['a'], quick: { testCommand: 'run "{files}"' } }, '不能写在引号里'],
+    [{ commands: ['a'], quick: { testCommand: 'a\nb' } }, '单行'],
+    [{ commands: ['a'], quick: { other: 1 } }, '未知字段 other']
+  ])('直改检查不合法：%j → %s', (raw, msg) => {
+    expect(() => normalizeMergeChecks(raw)).toThrow(msg)
+  })
 })
