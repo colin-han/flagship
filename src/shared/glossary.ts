@@ -36,6 +36,8 @@ export type GlossaryKey =
   | 'taskRejected'
   | 'taskStalled'
   | 'taskDone'
+  | 'taskInMain'
+  | 'mainConfirm'
   | 'taskCancelled'
 
 export interface GlossaryEntry {
@@ -81,6 +83,8 @@ export const GLOSSARY: Record<GlossaryKey, GlossaryEntry> = {
   taskRejected: { term: '打回', brief: '合并前检查失败或有冲突，退回给 worker 处理', anchor: 'task-flow' },
   taskStalled: { term: '停滞', brief: '负责人很久没有进展，可能卡住了；app 会提示，不会自动处理', anchor: 'task-flow' },
   taskDone: { term: '已完成', brief: '已合并（并已发布，如果项目设置了发布分支）', anchor: 'task-flow' },
+  taskInMain: { term: '已合入主任务', brief: '子任务已合进主任务自己的分支；主任务合回主工作分支之前不算已合并，也不会发布', anchor: 'task-flow' },
+  mainConfirm: { term: '等你确认', brief: '尝试性的主任务已验收通过；你选「合回」之前不会进入主工作分支', anchor: 'task-flow' },
   taskCancelled: { term: '已取消', brief: '不再做了', anchor: 'task-flow' }
 }
 

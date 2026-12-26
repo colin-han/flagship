@@ -14,7 +14,7 @@ import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, ty
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
-import { buildRouting, findTriageUnforwarded, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
+import { buildRouting, directRoutes, findTriageUnforwarded, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import { attachmentSection } from '../../shared/attachments'
 import { APP_ACTOR } from '../../shared/actors'
@@ -31,6 +31,7 @@ import { activeSessionNames, switchedOnText, switchOn } from '../../shared/roleS
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
+import type { NewItem } from '../store/timeline/timelineDb'
 import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
@@ -98,7 +99,7 @@ export class UserInputService {
       ...(configTargets.length > 0 ? { configTargets } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(checked.length > 0 ? { attachments: checked } : {})
-    })
+    }, { objects: await this.configObjects(ctx, configTargets, 'mention') })
     for (const m of mentions) this.h.wakeSession(ctx, m) // @ 的收件人先唤醒，triage 转发时已就绪
     this.deliverInput(ctx, text, event.seq, { replyTo, mentions, attachments: checked, configTargets })
     return event.seq
@@ -167,7 +168,7 @@ export class UserInputService {
     const events = await ctx.events.list()
     const handled = new Set(events.filter((e) => e.inputSeq !== undefined && !['input_resent', 'error'].includes(e.kind)).map((e) => e.inputSeq))
     const queued = this.queuedDirect(ctx)
-    return events.filter((e) => e.kind === 'user_input' && !(e.targetRef !== undefined && e.mentions === undefined) && !handled.has(e.seq) && !queued.has(e.seq) && match(e))
+    return events.filter((e) => e.kind === 'user_input' && !(e.targetRef !== undefined && e.mentions === undefined) && !handled.has(e.seq) && directRoutes(e).length === 0 && !queued.has(e.seq) && match(e))
   }
 
   /** 停用 triage 的收尾（TK-555）：还没写给它的输入由 app 直接送达；返回它手上是否已经没有未转发的输入。 */
@@ -260,32 +261,34 @@ export class UserInputService {
    * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
    * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
    * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
-   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标。图片以「附件：」小节附在正文后（路径供 agent 读取）。
+   * - 计划任务 / Monitor：交 architect 调整它（TK-560）。
+   * viaMention = 在输入框里用 @ 选中的；点「回复」、在详情里发的不传，正文里不出现 @（TK-561）。
+   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标；发到讨论、任务的，它同时就是那里的回复或留言，只存一份（TK-560）。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
-  async sendToObject(windowId: WindowId, kind: MentionObjectKind, id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+  async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = [], viaMention = false): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const ref = id.toUpperCase()
+    if (kind === 'monitor' || kind === 'scheduler') return this.sendToConfig(ctx, kind, ref, text, checked)
     if (objectKindOf(ref) !== kind) throw new Error(`编号 ${id} 与类型 ${kind} 不符`)
     const body = text + attachmentMarkdown(checked)
+    const via = viaMention ? { viaMention: true as const } : {}
     if (kind === 'discussion') {
       await ctx.board.getDiscussion(ref)
-      await this.h.replyDiscussion(windowId, ref, body)
+      await this.h.replyDiscussion(windowId, ref, body, undefined, { text, attachments: checked, ...via })
     } else if (kind === 'task') {
       const task = await ctx.board.getTask(ref)
       if (!canComment(task.status)) throw new Error(commentClosedReason(ref, task.status))
-      await this.h.addTaskComment(windowId, ref, body)
+      await this.h.addTaskComment(windowId, ref, body, { text, attachments: checked, ...via })
     } else {
       await ctx.board.getPhase(ref)
       const architect = ctx.sessionNames['architect']
       if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交阶段消息')
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
+      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...via, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
       this.handOver(ctx, `${phaseMessagePrefix(ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
-      return
     }
-    await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...(checked.length > 0 ? { attachments: checked } : {}) })
   }
 
   /**
@@ -320,16 +323,14 @@ export class UserInputService {
     const body = text + attachmentMarkdown(checked)
     const ids: string[] = []
     for (const path of unique) {
-      const r = await ctx.repoDocs.openForFile(path, body, architect)
+      const r = await ctx.repoDocs.openForFile(path, body, architect, { text, attachments: checked, mentions: [architect] })
       const d = r.discussion
       ids.push(d.id)
       if (!r.created) {
-        await this.h.replyDiscussion(windowId, d.id, body)
-        await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, ...(checked.length > 0 ? { attachments: checked } : {}) })
+        await this.h.replyDiscussion(windowId, d.id, body, undefined, { text, attachments: checked })
         continue
       }
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-      const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
       const note = r.bindError
         ? `（已新建讨论 ${d.id}，但绑定文件失败：${r.bindError}。请处理后用 discussion_bind 绑定）`
@@ -338,7 +339,7 @@ export class UserInputService {
           : r.uncommitted
             ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
             : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
-      this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
+      this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, r.seq, { mentions: [architect], attachments: checked })
     }
     return ids
   }
@@ -369,19 +370,45 @@ export class UserInputService {
     const firstLine = text.split('\n')[0]?.trim() ?? ''
     const title = firstLine !== '' && firstLine.length <= 40 ? firstLine : `关于 ${file.path.split('/').pop()}`
     const body = text + attachmentMarkdown(checked)
+    let seq = 0
     const d = await ctx.board.createDiscussion({
       title,
       body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。该文件是图片，不能绑定到讨论，需要时请直接读取集成目录里的文件。`,
       needsUser: false,
       createdBy: USER,
       subscribers: [architect],
-      entries: [{ at: new Date().toISOString(), author: USER, body }]
+      entries: [{ at: new Date().toISOString(), author: USER, body }],
+      input: { text, attachments: checked, mentions: [architect] },
+      onSaved: (n) => (seq = n)
     })
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
-    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: d.id, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
-    this.handOver(ctx, `${fileMessagePrefix(d.id, ref)}\n${text}`, event.seq, { mentions: [architect], attachments: checked })
+    this.handOver(ctx, `${fileMessagePrefix(d.id, ref)}\n${text}`, seq, { mentions: [architect], attachments: checked })
     return d.id
+  }
+
+  /** 计划任务、Monitor 的名字 → 时间线里的对象编号。 */
+  private async configObjects(ctx: ProjectContext, targets: readonly ConfigTarget[], role: 'mention' | 'posted'): Promise<NonNullable<NewItem['objects']>> {
+    if (targets.length === 0) return []
+    const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
+    return targets.flatMap((t) => {
+      const n = t.kind === 'monitor' ? monitors.find((m) => m.name === t.name)?.config.monitorId : undefined
+      const object = t.kind === 'monitor' ? (n === undefined ? undefined : `M-${n}`) : schedulers.find((s) => s.name === t.name)?.id
+      return object === undefined ? [] : [{ object, role }]
+    })
+  }
+
+  /** 在计划任务或 Monitor 的详情里发消息：属于它，由 architect 处理，与主入口 @ 它一样。 */
+  private async sendToConfig(ctx: ProjectContext, kind: ConfigTarget['kind'], ref: string, text: string, attachments: Attachment[]): Promise<void> {
+    const name = kind === 'monitor' ? (await ctx.monitors.list()).find((m) => `M-${m.config.monitorId}` === ref)?.name : (await ctx.schedulers.list()).find((s) => s.id === ref)?.name
+    if (name === undefined) throw new Error(`${ref} 不存在或已归档`)
+    const architect = ctx.sessionNames['architect']
+    if (architect === undefined) throw new Error(`项目里没有 architect 会话，无法处理发给 ${ref} 的消息`)
+    const configTargets: ConfigTarget[] = [{ kind, name }]
+    this.h.hibernate.noteUserMessage(ctx.cfg.slug)
+    const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, mentions: [architect], configTargets, ...(attachments.length > 0 ? { attachments } : {}) }, { objects: [{ object: ref, role: 'posted' }] })
+    this.h.wakeSession(ctx, architect)
+    this.handOver(ctx, text, event.seq, { mentions: [architect], attachments, configTargets })
   }
 
   /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
@@ -429,7 +456,7 @@ export class UserInputService {
       ...(movedFrom !== undefined ? { movedFrom } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(copied.length > 0 ? { attachments: copied } : {})
-    })
+    }, { objects: await this.configObjects(target, configTargets, 'mention') })
     this.handOver(target, text, event.seq, { ...(replyTo ? { replyTo } : {}), mentions, attachments: copied, configTargets })
     this.h.deps.host.focus(targetWindow)
   }

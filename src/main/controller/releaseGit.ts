@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { withExecScope } from '../execStats'
 import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
@@ -9,6 +10,8 @@ import { getTaskChanges, taskChangesKey } from '../git/taskChanges'
 
 import { GIT_CACHE_MS, USER, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
+import { inputKey } from '../project/directInput'
+import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** ReleaseGitService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -18,6 +21,8 @@ export type ReleaseGitServiceHost = Pick<AppController, 'contexts' | 'deps' | 'i
 export class ReleaseGitService {
   private checkingReleased = false
   releasedTimer: ReturnType<typeof setInterval> | undefined
+  /** 发布判定里已查过、还没进发布分支的提交（TK-577） */
+  private readonly releaseMemo = new Map<string, string>()
   /** 项目 → 上次自动 fetch 的时间 */
   private readonly lastAutoFetch = new Map<string, number>()
   /** 项目:任务 → 改动摘要缓存（TK-213） */
@@ -25,7 +30,7 @@ export class ReleaseGitService {
 
   /** 定期检查已合并任务是否已发布（约 15 秒，只检查 merged 任务，开销小）。 */
   startReleasedChecks(): void {
-    this.releasedTimer ??= setInterval(() => void this.checkReleased(), 15_000)
+    this.releasedTimer ??= setInterval(() => void withExecScope('发布判定', () => this.checkReleased()), 15_000)
   }
 
   private readonly h: ReleaseGitServiceHost
@@ -47,7 +52,7 @@ export class ReleaseGitService {
         const releaseBranch = effectiveReleaseBranch(ctx.cfg)
         if (!releaseBranch) continue
         try {
-          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps() })
+          await checkReleases({ repo: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch, tasks: await ctx.board.listTasks(), board: ctx.board, deps: this.gitDeps(), memo: this.releaseMemo })
         } catch (e) {
           console.error(`[发布判定] 项目 ${ctx.cfg.slug} 失败：`, errMsg(e))
         }
@@ -83,7 +88,8 @@ export class ReleaseGitService {
     if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.level !== undefined ? { level: patch.level } : {}),
-      ...(patch.stressCheck !== undefined ? { stressCheck: patch.stressCheck } : {})
+      ...(patch.stressCheck !== undefined ? { stressCheck: patch.stressCheck } : {}),
+      ...(patch.tentative !== undefined ? { tentative: patch.tentative } : {})
     })
   }
 
@@ -115,14 +121,14 @@ export class ReleaseGitService {
    * 其余可留言的状态（todo 含已暂停、blocked、没有负责人的 in_progress / rejected）→ 立即注入给 architect（TK-508），
    * 项目里没有 architect 会话时退回「只记录，认领时在 task_claim 的返回里提示」；review 及之后 → 拒绝（留言已关闭）。
    */
-  async addTaskComment(windowId: WindowId, taskId: string, body: string): Promise<void> {
+  async addTaskComment(windowId: WindowId, taskId: string, body: string, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
     const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
-    const { comment } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING })
-    if (to) this.h.injectorFor(ctx, to).enqueueOnce(`task-comment:${taskId}:${comment.n}`, target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment))
+    const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
+    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`)
   }
 
   gitDeps(): GitDeps | undefined {
@@ -140,14 +146,16 @@ export class ReleaseGitService {
         cwdKind: s.cwd as 'worktree' | 'integration',
         cwd: ctx.sessions.list().find((r) => r.role === s.role)?.cwd ?? ''
       }))
-    return snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps())
+    return withExecScope('Git 段', () => snapshotProject({ repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, releaseBranch: ctx.cfg.releaseBranch, sessions, cacheMs: GIT_CACHE_MS }, this.gitDeps()))
   }
 
   /** 任务改动摘要（TK-213）：按任务缓存到分支 / 合并提交变化；git 只读，打开详情时才取。 */
   async getTaskChanges(windowId: WindowId, taskId: string): Promise<TaskChanges | null> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const input = { repoPath: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
+    // 子任务的改动相对主任务的分支算
+    const base = task.parentId === undefined ? undefined : (await ctx.board.getTask(task.parentId)).branch
+    const input = { repoPath: ctx.cfg.repoPath, mainBranch: base ?? ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
     const run = this.gitDeps()?.run
     const key = await taskChangesKey(input, run)
     if (key === null) return null

@@ -4,11 +4,12 @@ import { serializeProjectSettings } from '../../../src/shared/projectSettingsFil
 import type { ProjectConfig } from '../../../src/shared/types'
 import { rmSync, utimesSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect } from 'vitest'
 import { ARTIFACT_LOCK, RELEASE_LOCK, realArtifactGitDeps } from '../../../src/main/artifacts/artifactGit'
 import { readFromRepo, saveToRepo, settingsFilePathOf } from '../../../src/main/project/settingsFile'
 import { makeRepo } from '../git/artifactRepo'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { both, it } from '../../helpers/realGit'
 
 /**
  * 项目设置文件读写与提交（D-6 / TK-21）：真实 git 临时仓库。
@@ -68,7 +69,7 @@ describe('项目设置文件：读（readFromRepo）', () => {
 })
 
 describe('项目设置文件：写并提交（saveToRepo）', () => {
-  it(
+  both(
     '写入并只提交这一个路径；提交信息带主工作分支名',
     async () => {
       await setup()

@@ -11,7 +11,8 @@ import { RefText } from './RefText'
 import { monitorRef } from './labels'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { CreatedTasksSection } from './CreatedTasksSection'
-import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
+import { DrawerTabBar, EffectTag, useDrawerTab, useOpensChat, type DrawerTab } from './DrawerTabs'
+import { ObjectChat } from './ObjectChat'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const fmtTime = (ms: number | undefined): string => (ms === undefined ? '—' : new Date(ms).toLocaleString())
@@ -211,7 +212,8 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [openBatch, setOpenBatch] = useState<number | null>(null)
   const [showAllHistory, setShowAllHistory] = useState(false)
-  const [tab, setTab] = useDrawerTab(MONITOR_TABS)
+  const chat = useOpensChat(monitorRef(name))
+  const [tab, setTab] = useDrawerTab(MONITOR_TABS, chat ? 'chat' : undefined)
 
   // 首次加载与事件推送（boardRev 变化）时刷新详情；编辑中的草稿不受影响。
   useEffect(() => {
@@ -276,6 +278,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
   return (
     <div className="drawer-body" data-testid="monitor-panel">
       <DrawerTabBar tabs={MONITOR_TABS} active={tab} onChange={setTab} testIdPrefix="monitor" />
+      {tab === 'chat' ? <ObjectChat kind="monitor" object={`M-${detail.config.monitorId}`} draftKey={monitorRef(name)} /> : null}
       {tab === 'overview' ? (
         <div className="drawer-scroll">
           <section className="dcard sch-summary" data-testid="monitor-summary">
@@ -549,6 +552,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
 
 const MONITOR_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
+  { id: 'chat', label: '讨论' },
   { id: 'script', label: '脚本' },
   { id: 'instructions', label: '处理要求' },
   { id: 'throttle', label: '节流参数' },

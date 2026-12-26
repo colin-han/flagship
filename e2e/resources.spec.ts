@@ -255,3 +255,50 @@ test('独占中与到期提醒：状态条三种状态之二，设置页可二�
   await expect(page.getByTestId('titlebar-badge-resource')).toHaveCount(0)
   await expect(page.getByTestId('resource-history')).toContainText('立即结束独占')
 })
+
+test('独占时段：左栏与设置页同步；切到「随时」且有排队申请时先确认，取消则模式不变（TK-583）', async () => {
+  const page = app.window
+  await closeSettings(page)
+  await setWindow(page, 120, 240) // 固定时段下排队中的申请不会被立即授权
+  await seed(page, { requests: [] })
+  const side = page.getByTestId('availability-switch')
+  await expect(side).toHaveValue('window')
+  await side.selectOption('never')
+  const savedMode = (): string | undefined => (JSON.parse(readFileSync(join(app.env.dataDir, 'resources.json'), 'utf8')) as { availability?: string }[])[0].availability
+  await expect.poll(savedMode).toBe('never')
+  await seed(page, { requests: [{ id: 'XR-1', task: 'TK-7', status: 'approved' }] })
+  await page.screenshot({ path: screenshotPath('583-sidebar-never') })
+
+  // 左栏 → 设置页
+  await openSettingsViaPush(app)
+  await expandAdvancedSettings(page)
+  await page.locator('.settings-nav-item', { hasText: '资源' }).click()
+  const form = page.getByTestId('resource-availability')
+  await expect(form).toHaveValue('never')
+  await expect(page.getByTestId('resource-windows-inactive')).toBeVisible()
+  await expect(page.getByTestId('resource-queue-hint')).toContainText('已禁止独占，等解除')
+  await page.screenshot({ path: screenshotPath('583-settings-never') })
+
+  // 设置页 → 左栏
+  await form.selectOption('window')
+  await expect(side).toHaveValue('window')
+  await expect(page.getByTestId('resource-windows-inactive')).toHaveCount(0)
+
+  // 切到随时：队列里有能立即开始的申请，先确认
+  await form.selectOption('always')
+  const confirm = page.getByTestId('availability-confirm')
+  await expect(confirm).toContainText('TK-7')
+  await expect(confirm).toContainText('马上让出本机')
+  await page.screenshot({ path: screenshotPath('583-confirm-always') })
+  await page.getByTestId('availability-cancel').click()
+  await expect(confirm).toHaveCount(0)
+  await expect(form).toHaveValue('window')
+  await expect(side).toHaveValue('window')
+  expect(savedMode()).toBe('window')
+
+  // 队列空时不用确认
+  await seed(page, { requests: [] })
+  await side.selectOption('always')
+  await expect(form).toHaveValue('always')
+  await expect.poll(savedMode).toBe('always')
+})

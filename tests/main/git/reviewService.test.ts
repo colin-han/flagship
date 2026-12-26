@@ -3,13 +3,14 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { parseDiscussionBody } from '@flagship/board-core'
 import { ReviewService } from '../../../src/main/review/reviewService'
 import { parseRawDiff, readReviewSnapshot, realGitBytes } from '../../../src/main/review/reviewSnapshot'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { both, it, realOnly } from '../../helpers/realGit'
 
 // 真实 git 仓库：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
@@ -83,7 +84,7 @@ describe('读取改动', () => {
       ['A', 'add.ts', undefined]
     ])
   })
-  it('改名、删除、权限、图片、二进制、非 UTF-8、过大的文件；主工作分支的后续提交不算进来', async () => {
+  both('改名、删除、权限、图片、二进制、非 UTF-8、过大的文件；主工作分支的后续提交不算进来', async () => {
     await write('old name.ts', Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n'))
     await write('gone.md', 'bye\n')
     await write('run.sh', 'echo\n')
@@ -215,7 +216,7 @@ describe('审查讨论', () => {
     expect((await s.view(id)).threads[1]?.entries).toHaveLength(1)
   })
 
-  it('改动分支删除后旧版仍能看，也能只看相对上一版的改动；没有新提交时不能追加', async () => {
+  realOnly('改动分支删除后旧版仍能看，也能只看相对上一版的改动；没有新提交时不能追加', async () => {
     const { s, id } = await seed()
     await expect(s.addVersion(id, { actor: ARCH, note: '再来' })).rejects.toThrow('没有新的提交')
     await write('src/counter.ts', COUNTER.replace('  return `', "  if (n === 0) return '暂无项目'\n  return `"))

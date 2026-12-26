@@ -22,6 +22,24 @@
 .file-tree-row .caret { width: 1em; flex: none; color: var(--text-dim); margin-left: 2px; }
 .file-tree-row .caret-gap { width: 1em; flex: none; }
 .file-tree-row .file-tree-name { overflow: hidden; text-overflow: ellipsis; padding-left: 4px; }
+/* 行首类型图标（TK-571）：固定 14px 方框，不改变行高与缩进；颜色按种类区分，浅色 / 深色 / 选中行都用中等明度的色。 */
+.file-tree-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-left: 2px; color: var(--text-dim); }
+.file-tree-icon svg { display: block; }
+.file-tree-icon.kind-folder, .file-tree-icon.kind-folder-open { color: #a16207; }
+.file-tree-icon.kind-code { color: #2563eb; }
+.file-tree-icon.kind-script { color: #15803d; }
+.file-tree-icon.kind-json { color: #b45309; }
+.file-tree-icon.kind-config { color: #7e22ce; }
+.file-tree-icon.kind-markdown { color: #475569; }
+.file-tree-icon.kind-html { color: #c2410c; }
+.file-tree-icon.kind-style { color: #0284c7; }
+.file-tree-icon.kind-image { color: #be185d; }
+.file-tree-icon.kind-data { color: #0f766e; }
+.file-tree-icon.kind-archive { color: #57534e; }
+.file-tree-icon.kind-lock { color: #64748b; }
+.file-tree-icon.kind-secret { color: #dc2626; }
+.file-tree-icon.kind-git { color: #e4572e; }
+.file-tree-icon.kind-container { color: #0e7490; }
 .file-tree-row.flat .file-tree-name { flex: 1; min-width: 0; }
 .file-tree-bound { margin-left: auto; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); font-size: 10px; color: var(--text-dim); flex: none; }
 .file-tree-error { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

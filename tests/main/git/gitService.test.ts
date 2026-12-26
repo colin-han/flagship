@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import {
@@ -15,6 +15,7 @@ import {
   ensureWorktree,
   resolveSessionCwd
 } from '../../../src/main/git/gitService'
+import { both, it } from '../../helpers/realGit'
 
 // 全部用例都在真实 git 仓库上操作：见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
@@ -111,7 +112,7 @@ async function makeUnfinishedWorktree(name: string, files: Record<string, string
 }
 
 describe('ensureWorktree', () => {
-  it('creates worktree with new branch from base, then reuses it', async () => {
+  both('creates worktree with new branch from base, then reuses it', async () => {
     const wt = path.join(tmp, 'wts', 'architect')
     expect(await ensureWorktree(repo, wt, { branch: 'flagship/architect', createFrom: 'develop' })).toBe('created')
     expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('flagship/architect')
@@ -135,7 +136,7 @@ describe('ensureWorktree', () => {
     expect(results.some((r) => r === 'created')).toBe(true)
     expect(await branchCheckedOutAt(repo, 'develop')).toBe(await fs.realpath(wt))
   })
-  it('没建完的 worktree：目录里只有目标分支的文件 → 清掉残留并重建（本机看板 TK-66）', async () => {
+  both('没建完的 worktree：目录里只有目标分支的文件 → 清掉残留并重建（本机看板 TK-66）', async () => {
     await addReadmeToDevelop()
     const wt = await makeUnfinishedWorktree('integration', { 'README.md': 'hello\n' })
     expect(await git(repo, 'worktree', 'list', '--porcelain')).not.toContain('integration')
@@ -162,7 +163,7 @@ describe('ensureWorktree', () => {
     expect(await ensureWorktree(link, wt, { branch: 'develop' })).toBe('created')
     expect(await git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
   })
-  it('没建完的 worktree：目录里有目标分支之外的文件或空目录 → 不删，报错点名（本机看板 TK-66）', async () => {
+  both('没建完的 worktree：目录里有目标分支之外的文件或空目录 → 不删，报错点名（本机看板 TK-66）', async () => {
     await addReadmeToDevelop()
     const wt = await makeUnfinishedWorktree('keepme', { 'README.md': 'hello\n', 'notes/我的笔记.txt': '别删\n' })
     await expect(ensureWorktree(repo, wt, { branch: 'develop' })).rejects.toThrow(/没建完的 worktree.*我的笔记\.txt/)
@@ -205,7 +206,7 @@ describe('ensureWorktree', () => {
     expect(await git(live, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('develop')
     expect(await fs.readFile(path.join(live, '.git'), 'utf8')).toContain('worktrees/live')
   })
-  it('已登记但目录缺失的残留：清掉登记并重建，之后再调用返回 reused（TK-72）', async () => {
+  both('已登记但目录缺失的残留：清掉登记并重建，之后再调用返回 reused（TK-72）', async () => {
     // 并发的 git worktree add 里输家的登记可能留下来（目录被回滚），之后每次 add 都被
     // missing but already registered 拒绝。ensureWorktree 要自愈。
     const wt = path.join(tmp, 'wts', 'stale-reg')

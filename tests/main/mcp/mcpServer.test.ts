@@ -1,3 +1,4 @@
+import { enableTimeline } from '../../helpers/timelineBackend'
 import { mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { createServer } from 'node:net'
@@ -450,6 +451,19 @@ describe('mcp server', () => {
     const tm = await connect('p-task-manager')
     await call(tm, 'task_update', { id: 'TK-1', status: 'todo', note: '暂停' })
     expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('沿用已有分支：task/TK-1-item-p')
+  })
+
+  it('task_get / discussion_get 列出促成它的对话与在别处的答复（TK-560）', async () => {
+    enableTimeline(dir)
+    const a = await connect('p-architect')
+    const u = await events.append({ actor: 'user', kind: 'user_input', text: '加一个按钮' })
+    await call(a, 'task_create', { title: '做按钮', body: 'b', priority: 'P1', level: 3, inputSeq: u.seq })
+    await call(a, 'message_to_user', { markdown: '已建任务', inputSeq: u.seq })
+    const text = (await call(a, 'task_get', { id: 'TK-1' })).content[0].text
+    expect(text).toContain('## 相关对话')
+    expect(text).toMatch(/用户（促成它的对话）\n\n加一个按钮[\s\S]*促成它的对话）\n\n已建任务/)
+    await call(a, 'discussion_create', { title: '颜色', body: '选什么颜色' })
+    expect((await call(a, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('## 相关对话')
   })
 
   it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {
@@ -1802,5 +1816,34 @@ describe('互斥资源（TK-544）', () => {
     await call(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { resources: ['MX-1'] } })
     expect((await board.getTask('TK-1')).blockedOn?.resources).toEqual(['MX-1'])
     expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('等本地栈：demo TK-9 正在使用；轮到时由 app 自动解除')
+  })
+})
+
+describe('主任务与子任务', () => {
+  const textOf = async (c: Client, name: string, args: Record<string, unknown> = {}): Promise<string> => (await call(c, name, args)).content[0].text
+
+  it('architect 建主任务和子任务；列表和详情看得出层级；worker 认领时得到主任务分支', async () => {
+    const arch = await connect('p-architect')
+    await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
+    await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
+    await call(arch, 'task_create', { title: '第二步', body: 'b', priority: 'P1' })
+    await call(arch, 'task_update', { id: 'TK-3', parent: 'TK-1' })
+    const list = await textOf(arch, 'task_list')
+    for (const s of ['尝试性主任务，子任务 0/2', 'TK-1 的子任务']) expect(list, s).toContain(s)
+    expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('- 子任务 TK-3 [todo] 第二步')
+    await board.editTask('TK-1', 'flagship', '建分支', (t) => void (t.branch = 'main/TK-1'))
+    const claimed = await textOf(await connect('p-worker'), 'task_claim', { id: 'TK-2' })
+    expect(claimed).toContain('main/TK-1')
+    expect(claimed).toContain('不要直接合主工作分支')
+  })
+
+  it('worker 不能建主任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
+    const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
+    expect((await call(worker, 'task_create', { title: 'x', body: 'b', priority: 'P1', tentative: true })).isError).toBe(true)
+    await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
+    await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
+    expect(await textOf(arch, 'task_update', { id: 'TK-1', tentative: false })).toContain('只有用户')
+    expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖主任务 TK-1')
+    expect((await board.getTask('TK-1')).main?.tentative).toBe(true)
   })
 })

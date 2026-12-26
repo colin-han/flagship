@@ -53,6 +53,8 @@ export interface ReleaseCheckInput {
   tasks: readonly Task[]
   board: Pick<BoardStore, 'recordMergeInfo' | 'markReleased'>
   deps?: GitDeps
+  /** 上几轮查过、当时还不在发布分支里的提交（`仓库\0提交` → 当时发布分支的提交号）；调用方持有，跨轮复用 */
+  memo?: Map<string, string>
 }
 
 /**
@@ -61,9 +63,15 @@ export interface ReleaseCheckInput {
  */
 export async function checkReleases(input: ReleaseCheckInput): Promise<string[]> {
   const deps = input.deps ?? realDeps
-  const merged = input.tasks.filter((t) => t.status === 'merged')
+  const status = new Map(input.tasks.map((t) => [t.id, t.status]))
+  // 主任务还没合回（或被取消）的子任务只在主任务分支上，不参与发布判定
+  const landed = (t: Task): boolean => t.parentId === undefined || status.get(t.parentId) === 'merged' || status.get(t.parentId) === 'released'
+  const merged = input.tasks.filter((t) => t.status === 'merged' && landed(t))
   if (merged.length === 0) return []
   const ready: string[] = []
+  // 有 memo 时每轮只解析一次发布分支（总是最新的）；「提交是否在某个发布提交里」不会变，发布分支没动就不用再查
+  const releaseSha = input.memo ? await commitOf(input.repo, input.releaseBranch, deps) : undefined
+  if (input.memo && releaseSha === undefined) return []
   for (const t of merged) {
     let commit = t.mergeCommit
     if (!commit && !t.mergeUnknown) {
@@ -72,9 +80,15 @@ export async function checkReleases(input: ReleaseCheckInput): Promise<string[]>
       commit = r.mergeCommit
     }
     if (!commit) continue
-    if ((await isInRelease(input.repo, commit, input.releaseBranch, deps)) === true) ready.push(t.id)
+    const key = `${input.repo}\0${commit}`
+    if (releaseSha !== undefined && input.memo?.get(key) === releaseSha) continue
+    const included = await isInRelease(input.repo, commit, releaseSha ?? input.releaseBranch, deps)
+    if (included === true) {
+      ready.push(t.id)
+      input.memo?.delete(key)
+    } else if (included === false && releaseSha !== undefined) input.memo?.set(key, releaseSha)
   }
   if (ready.length === 0) return []
-  const sha = ((await commitOf(input.repo, input.releaseBranch, deps)) ?? '').slice(0, 7) || input.releaseBranch
+  const sha = (releaseSha ?? (await commitOf(input.repo, input.releaseBranch, deps)) ?? '').slice(0, 7) || input.releaseBranch
   return input.board.markReleased(ready, RELEASE_ACTOR, input.releaseBranch, sha)
 }

@@ -1,37 +1,40 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { shortTime, type QuestionVersion } from '@flagship/board-core'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { shortTime } from '@flagship/board-core'
 import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discussionTopic'
 import type { Discussion } from '@shared/types'
-import { Who } from '../useNames'
-import { topicSourceLabel } from '../repoDocLogic'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
 import { codeLanguageOf } from '../codeLanguage'
 import { CodeView } from './CodeView'
+import { MarkButton } from './MarkButton'
+import { OldVersionBanner, TopicBaselineSelect, TopicVersionBody, TopicVersionCopy } from './TopicVersionViews'
+import { changeRows, lineMarks, topicChanges } from '../topicDiff'
+import type { TopicVersions } from '../useTopicVersions'
+import { htmlToText } from '@shared/htmlText'
 
 /** html 主题的预览信息（D-73）：当前版本；版本号变化（主题被更新）时重新取。null = 不是 html / 取不到。 */
-export function useTopicInfo(d: Discussion): DiscussionTopicInfo | null {
+export function useTopicInfo(d: Discussion, of?: number, enabled?: boolean): DiscussionTopicInfo | null {
   const version = d.questionVersion ?? 1
-  const isHtml = d.topicFormat === 'html'
-  const key = `${d.id}:${version}:${isHtml}`
+  const isHtml = enabled ?? d.topicFormat === 'html'
+  const key = `${d.id}:${version}:${of ?? 'cur'}:${isHtml}`
   const [loaded, setLoaded] = useState<{ key: string; info: DiscussionTopicInfo | null } | null>(null)
   useEffect(() => {
     if (!isHtml) return
     let alive = true
     window.flagship
-      .discussionTopicInfo(d.id)
+      .discussionTopicInfo(d.id, of)
       .then((info) => alive && setLoaded({ key, info }))
       .catch(() => alive && setLoaded({ key, info: null }))
     return () => {
       alive = false
     }
-  }, [d.id, isHtml, key])
+  }, [d.id, isHtml, key, of])
   return isHtml && loaded?.key === key ? loaded.info : null
 }
 
 /** text 主题（TK-37）的全文：当前（缺省）或指定历史版本。undefined = 加载中；null = 取不到（文件当前不能作为主题显示等）。 */
-export function useTextTopic(d: Discussion, version?: number): string | null | undefined {
-  const isText = d.topicFormat === 'text'
-  const key = `${d.id}:${version ?? 'cur'}`
+export function useTextTopic(d: Discussion, version?: number, enabled?: boolean): string | null | undefined {
+  const isText = enabled ?? d.topicFormat === 'text'
+  const key = `${d.id}:${version ?? `cur${d.questionVersion ?? 1}`}`
   const [loaded, setLoaded] = useState<{ key: string; content: string | null } | null>(null)
   useEffect(() => {
     if (!isText) return
@@ -70,6 +73,13 @@ export function TopicFrame({ info, title, style, frameRef, testid }: { info: Dis
   return <iframe ref={frameRef} className="topic-frame" sandbox="allow-scripts" src={info.url} title={title} style={style} data-testid={testid ?? 'topic-frame'} data-layout={info.layout} />
 }
 
+/** html 主题某一版页面上的文字（TK-569）：读主文件源码后在本进程里提取，不碰沙箱 iframe、不执行脚本。 */
+export const topicPageText = async (id: string, version?: number): Promise<string> => {
+  const html = await window.flagship.discussionTopicHtml(id, version)
+  if (html === null) throw new Error('读不到这一版主题的内容')
+  return htmlToText(html)
+}
+
 /** 流式：高度自动等于内容高度（接收 iframe 注入脚本的 postMessage）；5 秒无上报回退为面板高度 60%、内部滚动。 */
 function FlowFrame({ info, title, panelHeight }: { info: DiscussionTopicInfo; title: string; panelHeight: number }): React.JSX.Element {
   const ref = useRef<HTMLIFrameElement>(null)
@@ -101,16 +111,14 @@ export function HtmlTopicBlock({
   info,
   slug,
   updatedAt,
-  historyOpen,
-  onToggleHistory
+  topic
 }: {
   d: Discussion
   info: DiscussionTopicInfo
   slug: string
   /** 最近一次更新主题的时间（ISO）；没改过 = 讨论创建时间 */
   updatedAt: string
-  historyOpen: boolean
-  onToggleHistory(): void
+  topic: TopicVersions
 }): React.JSX.Element {
   const boxRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -148,19 +156,26 @@ export function HtmlTopicBlock({
     <section ref={boxRef} className={`topic-box${pinned ? ' topic-pinned' : ' topic-flow'}`} data-testid="topic-box" data-layout={info.layout}>
       <header className="topic-head">
         <span className="topic-title">主题</span>
-        <button type="button" className="topic-version" data-testid="topic-version" aria-expanded={historyOpen} title={version > 1 ? '查看历史版本与对比' : '还没有历史版本'} disabled={version <= 1} onClick={onToggleHistory}>
+        <button type="button" className="topic-version" data-testid="topic-version" aria-expanded={topic.menuOpen} title={version > 1 ? '查看历史版本与对比' : '还没有历史版本'} disabled={version <= 1} onClick={() => topic.setMenuOpen(true)}>
           v{version}
         </button>
         <time className="dcard-time" title={updatedAt}>
           {shortTime(updatedAt)}
         </time>
         <span className="topic-spacer" />
+        <TopicBaselineSelect d={d} topic={topic} />
+        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} label="复制主题" />
         <button type="button" className="btn small" data-testid="topic-fullscreen" title="全屏显示主题（Esc 退出）" onClick={fullscreen}>
           全屏
         </button>
       </header>
+      {topic.viewing !== null ? <OldVersionBanner version={topic.viewing} onBack={() => topic.setViewing(null)} /> : null}
       <div ref={bodyRef} className="topic-body">
-        {pinned ? (
+        {topic.viewing !== null ? (
+          <div className="topic-old">
+            <TopicVersionBody d={d} topic={topic} version={topic.viewing} testid="topic-frame-old" />
+          </div>
+        ) : pinned ? (
           <div className="topic-fixed-wrap" style={{ height: fixed.height || undefined }}>
             <TopicFrame info={info} title={`${d.id} 主题`} style={{ width: fixed.width || '100%', height: fixed.height || '100%' }} testid="topic-frame-fixed" />
           </div>
@@ -174,137 +189,61 @@ export function HtmlTopicBlock({
   )
 }
 
-/** 历史版本面板：选一个历史版本，与它的下一版（最后一次修改 = 当前版本）左右并排显示；md 的历史版本没有 html 副本，只列出。 */
-export function HtmlTopicHistory({ d, history, onClose }: { d: Discussion; history: readonly QuestionVersion[]; onClose(): void }): React.JSX.Element {
-  const current = d.questionVersion ?? 1
-  const versions = [...history].sort((a, b) => b.version - a.version)
-  const [sel, setSel] = useState<number | null>(versions[0]?.version ?? null)
-  const [pair, setPair] = useState<{ key: string; left: DiscussionTopicInfo | null; right: DiscussionTopicInfo | null } | null>(null)
-  const key = `${d.id}:${sel}:${current}`
-  const load = useCallback((): (() => void) => {
-    let alive = true
-    if (sel === null) return () => undefined
-    Promise.all([window.flagship.discussionTopicInfo(d.id, sel), window.flagship.discussionTopicInfo(d.id, sel + 1)])
-      .then(([left, right]) => alive && setPair({ key, left, right }))
-      .catch(() => alive && setPair({ key, left: null, right: null }))
-    return () => {
-      alive = false
-    }
-  }, [d.id, sel, key])
-  useEffect(() => load(), [load])
-  const cur = pair?.key === key ? pair : null
-  const picked = versions.find((v) => v.version === sel)
-  return (
-    <div className="topic-history" data-testid="topic-history">
-      <div className="qhistory-head">
-        <strong>主题历史版本</strong>
-        <button type="button" className="link-btn" data-testid="topic-history-close" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-      <ol className="qh-list">
-        {versions.map((v) => (
-          <li key={v.version} className={`qh-item${sel === v.version ? ' active' : ''}`}>
-            <button type="button" className="qh-btn" aria-current={sel === v.version} data-testid={`topic-version-${v.version}`} onClick={() => setSel(v.version)}>
-              <span className="qh-dot" aria-hidden />
-              <span className="qh-title">v{v.version} → v{v.version + 1}</span>
-              <span className="qh-meta">
-                {shortTime(v.editedAt)} · <Who name={v.editedBy} plain />
-                {topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined)) ? ` · ${topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined))}` : ''}
-              </span>
-            </button>
-            <div className="qh-reason">{v.reason}</div>
-          </li>
-        ))}
-      </ol>
-      {picked ? (
-        <div className="topic-compare" data-testid="topic-compare">
-          {[
-            { label: `v${picked.version}（修改前）`, info: cur?.left ?? null, md: picked.format !== 'html' ? picked.question : undefined },
-            { label: `v${picked.version + 1}${picked.version + 1 === current ? '（当前）' : ''}`, info: cur?.right ?? null, md: undefined }
-          ].map((side) => (
-            <div key={side.label} className="topic-compare-side">
-              <div className="qdiff-legend">{side.label}</div>
-              {side.info ? <TopicFrame info={side.info} title={side.label} testid="topic-compare-frame" /> : side.md !== undefined ? <pre className="topic-compare-md">{side.md}</pre> : <div className="hint">{cur ? '没有 html 副本' : '加载中…'}</div>}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 /**
  * 当前主题的文本文件渲染块（TK-37，本机看板 D-7）：标题行（文本文件主题 · 绑定路径 · N 行 · v<n> · 更新时间，
- * 点击看历史版本）+ 只读代码视图（与文件预览的 CodeView 同一样式，超过 5000 行先渲染前 5000 行）。
+ * 对比基准选择框）+ 只读代码视图（超过 5000 行先渲染前 5000 行）；与基准也是文本时按行标出改动（TK-570）。
  * 与 html 主题一样放讨论正文的主题槽位；不参与固定布局。
  */
-export function TextTopicBlock({ d, updatedAt, historyOpen, onToggleHistory }: { d: Discussion; updatedAt: string; historyOpen: boolean; onToggleHistory(): void }): React.JSX.Element {
+export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; updatedAt: string; topic: TopicVersions; jump: number }): React.JSX.Element {
   const content = useTextTopic(d)
   const version = d.questionVersion ?? 1
   const lines = typeof content === 'string' ? content.split('\n').length : 0
+  const comparable = topic.baseline !== null && !topic.loading && topic.formatOf(topic.baseline) === 'text'
+  const before = useTextTopic(d, comparable ? (topic.baseline as number) : undefined, comparable)
+  const changes = useMemo(() => (comparable && typeof before === 'string' && typeof content === 'string' ? topicChanges(before, content) : undefined), [comparable, before, content])
+  const marks = useMemo(() => (changes ? lineMarks(changes) : undefined), [changes])
+  const boxRef = useRef<HTMLElement>(null)
+  const jumped = useRef(0)
+  useEffect(() => {
+    if (jump === jumped.current || !marks) return
+    jumped.current = jump
+    boxRef.current?.querySelector('.topic-mark')?.scrollIntoView({ block: 'center' })
+  }, [jump, marks])
   return (
-    <section className="topic-box topic-flow text-topic" data-testid="text-topic-box">
+    <section ref={boxRef} className="topic-box topic-flow text-topic" data-testid="text-topic-box">
       <header className="topic-head">
         <span className="topic-title">文本文件主题 · {d.repoPath ?? ''} · {content === undefined ? '…' : `${lines} 行`}</span>
-        <button type="button" className="topic-version" data-testid="text-topic-version" aria-expanded={historyOpen} title={version > 1 ? '查看历史版本' : '还没有历史版本'} disabled={version <= 1} onClick={onToggleHistory}>
+        <button type="button" className="topic-version" data-testid="text-topic-version" aria-expanded={topic.menuOpen} title={version > 1 ? '查看历史版本' : '还没有历史版本'} disabled={version <= 1} onClick={() => topic.setMenuOpen(true)}>
           v{version}
         </button>
         <time className="dcard-time" title={updatedAt}>
           {shortTime(updatedAt)}
         </time>
+        <span className="topic-spacer" />
+        <TopicBaselineSelect d={d} topic={topic} />
+        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} currentMd={undefined} label="复制主题" />
       </header>
+      {topic.viewing !== null ? <OldVersionBanner version={topic.viewing} onBack={() => topic.setViewing(null)} /> : null}
       <div className="topic-body">
-        {content === undefined ? <div className="hint" data-testid="text-topic-loading">主题加载中…</div> : content === null ? <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div> : <CodeView text={content} testid="text-topic-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
+        {topic.viewing !== null ? (
+          <TopicVersionBody d={d} topic={topic} version={topic.viewing} />
+        ) : content === undefined ? (
+          <div className="hint" data-testid="text-topic-loading">主题加载中…</div>
+        ) : content === null ? (
+          <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div>
+        ) : (
+          <CodeView
+            text={content}
+            testid="text-topic-code"
+            language={codeLanguageOf(d.repoPath ?? '', content)}
+            gutter={
+              changes && marks
+                ? (line) => marks.get(line)?.map((m, k) => <MarkButton key={k} kind={m.kind} focusable={m.first} className={m.after ? 'topic-mark-after' : undefined} rows={() => changeRows(changes, m.lines, m.dels)} />)
+                : undefined
+            }
+          />
+        )}
       </div>
     </section>
-  )
-}
-
-/**
- * text 主题的历史版本面板（TK-37）：列表与来源标记同 html（questionHistory 对 text 同样有记录）；
- * 点一个版本在右侧的代码视图里查看该版本全文（经 discussionTextTopic(id, version)）。
- */
-export function TextTopicHistory({ d, history, onClose }: { d: Discussion; history: readonly QuestionVersion[]; onClose(): void }): React.JSX.Element {
-  const versions = [...history].sort((a, b) => b.version - a.version)
-  const [sel, setSel] = useState<number | null>(versions[0]?.version ?? null)
-  const content = useTextTopic(d, sel ?? undefined)
-  const picked = versions.find((v) => v.version === sel)
-  const current = d.questionVersion ?? 1
-  return (
-    <div className="topic-history" data-testid="text-topic-history">
-      <div className="qhistory-head">
-        <strong>主题历史版本</strong>
-        <button type="button" className="link-btn" data-testid="text-topic-history-close" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-      <ol className="qh-list">
-        {versions.map((v) => (
-          <li key={v.version} className={`qh-item${sel === v.version ? ' active' : ''}`}>
-            <button type="button" className="qh-btn" aria-current={sel === v.version} data-testid={`text-topic-version-${v.version}`} onClick={() => setSel(v.version)}>
-              <span className="qh-dot" aria-hidden />
-              <span className="qh-title">v{v.version} → v{v.version + 1}</span>
-              <span className="qh-meta">
-                {shortTime(v.editedAt)} · <Who name={v.editedBy} plain />
-                {topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined)) ? ` · ${topicSourceLabel(history.find((h) => h.version === v.version + 1)?.source ?? (v.version + 1 === current ? d.topicSource : undefined))}` : ''}
-              </span>
-            </button>
-            <div className="qh-reason">{v.reason}</div>
-          </li>
-        ))}
-      </ol>
-      {picked ? (
-        <div className="topic-compare" data-testid="text-topic-view">
-          <div className="topic-compare-side">
-            <div className="qdiff-legend">
-              v{picked.version}
-              {picked.version === current ? '（当前）' : '（修改前）'} 全文
-            </div>
-            {content === undefined ? <div className="hint">加载中…</div> : content === null ? <div className="empty-hint">该版本的内容读不到。</div> : <CodeView text={content} testid="text-topic-version-code" language={codeLanguageOf(d.repoPath ?? '', content)} />}
-          </div>
-        </div>
-      ) : null}
-    </div>
   )
 }

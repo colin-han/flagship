@@ -1,6 +1,7 @@
 import type { Task } from '@shared/types'
 import { taskStage } from '@shared/release'
 import { sortOpenTasks } from './taskRowLogic'
+import { childrenOf, topTasks } from './mainView'
 
 export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git'
 
@@ -78,6 +79,25 @@ export function savePhaseGroupsFor(storage: Pick<KvStorage, 'setItem'>, slug: st
   }
 }
 
+/** 主任务分组的折叠记录（任务号 → 是否收起），按项目存。 */
+export const mainFoldsKey = (slug: string): string => `flagship.rightPanel.mainFolds:${slug}`
+
+export function loadMainFoldsFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<string, boolean> {
+  try {
+    return parseGroups(storage.getItem(mainFoldsKey(slug)))
+  } catch {
+    return {}
+  }
+}
+
+export function saveMainFoldsFor(storage: Pick<KvStorage, 'setItem'>, slug: string, state: Record<string, boolean>): void {
+  try {
+    storage.setItem(mainFoldsKey(slug), JSON.stringify(state))
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
+
 /** 右栏页签（TK-31）：固定顺序；「文件」页先占位，后续任务接入内容。 */
 export type PanelTab = 'board' | 'git' | 'files'
 export const PANEL_TABS: readonly { key: PanelTab; label: string }[] = [
@@ -145,15 +165,17 @@ export const mergedTimeOf = (t: Task): number => {
 
 /**
  * 任务拆成三组（TK-67 / TK-159 / TK-194 / TK-200）：未收尾（按 sortOpenTasks 的状态档排序，挂起排在最后）、
- * 待发布（设置了发布分支的 merged，按合并时间倒序）、已完成（released / done / cancelled，以及没设置发布分支时的 merged，按更新时间倒序）。不修改入参。
+ * 待发布（设置了发布分支的 merged，按合并时间倒序）、已完成（released / done / cancelled，以及没设置发布分支时的 merged，按更新时间倒序）。
+ * 只返回顶层任务：子任务跟着主任务显示（docs/requirements/subtasks.md §3）。不修改入参。
  */
 export function splitTasks(tasks: Task[], now: number, hasRelease = false): { open: Task[]; pending: Task[]; done: Task[] } {
   const stage = (t: Task): ReturnType<typeof taskStage> => taskStage(t, hasRelease)
+  const top = topTasks(tasks)
   return {
     // 按状态档排序（需要关注 → 执行中 → 待合并 → 待派单 → 已暂停 → 挂起），同档按优先级、任务号倒序（TK-200）
-    open: sortOpenTasks(tasks.filter((t) => stage(t) === 'open'), now),
-    pending: tasks.filter((t) => stage(t) === 'pending').sort((a, b) => mergedTimeOf(b) - mergedTimeOf(a) || b.id.localeCompare(a.id)),
-    done: tasks.filter((t) => stage(t) === 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+    open: sortOpenTasks(top.filter((t) => stage(t) === 'open'), now, (id) => childrenOf(id, tasks)),
+    pending: top.filter((t) => stage(t) === 'pending').sort((a, b) => mergedTimeOf(b) - mergedTimeOf(a) || b.id.localeCompare(a.id)),
+    done: top.filter((t) => stage(t) === 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
   }
 }
 

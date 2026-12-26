@@ -42,15 +42,18 @@ export function TaskChangesView({
   open,
   onToggleOpen,
   expanded,
-  onToggle
+  onToggle,
+  title: heading
 }: {
+  /** 缺省按改动类型取名 */
+  title?: string
   data: TaskChanges | undefined
   open: boolean
   onToggleOpen: () => void
   expanded: boolean
   onToggle: () => void
 }): React.JSX.Element {
-  const title = data?.kind === 'merge' ? '合并提交的改动' : '分支改动'
+  const title = heading ?? (data?.kind === 'merge' ? '合并提交的改动' : '分支改动')
   const hasFiles = data !== undefined && !data.error && data.files.length > 0
   const headHint = data === undefined ? '加载中…' : data.error ? '无法读取' : hasFiles ? changesSummary(data) : '无改动'
   return (
@@ -94,7 +97,7 @@ export function TaskChangesView({
 }
 
 /** 任务详情"改动"区块：打开详情时才向主进程取一次（主进程缓存到分支 / 提交变化），不轮询。 */
-export function TaskChangesSection({ taskId, status, branch, mergeCommit, version }: { taskId: string; status: string; branch?: string; mergeCommit?: string; version: string }): React.JSX.Element | null {
+export function TaskChangesSection({ taskId, status, branch, mergeCommit, version, title }: { taskId: string; status: string; branch?: string; mergeCommit?: string; version: string; title?: string }): React.JSX.Element | null {
   const [state, setState] = useState<{ key: string; data: TaskChanges | null } | undefined>()
   const [expandedFor, setExpandedFor] = useState<string | undefined>()
   const [open, setOpen] = useState(false)
@@ -112,5 +115,5 @@ export function TaskChangesSection({ taskId, status, branch, mergeCommit, versio
   if (!branch && !mergeCommit) return null
   if (state && state.key === key && state.data === null) return null
   const data = state?.data ?? undefined
-  return <TaskChangesView data={data} open={open} onToggleOpen={() => setOpen((v) => !v)} expanded={expandedFor === taskId} onToggle={() => setExpandedFor((v) => (v === taskId ? undefined : taskId))} />
+  return <TaskChangesView title={title} data={data} open={open} onToggleOpen={() => setOpen((v) => !v)} expanded={expandedFor === taskId} onToggle={() => setExpandedFor((v) => (v === taskId ? undefined : taskId))} />
 }

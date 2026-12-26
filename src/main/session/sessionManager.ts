@@ -73,6 +73,8 @@ export interface SessionManagerDeps {
   /** resumed：带 --resume 启动时用恢复提示，不重发初始任务 */
   initialPromptFor: (role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean }) => string
   pollMs?: number
+  /** 从 since（墙钟毫秒）到现在实际清醒的时长（扣掉系统休眠，TK-579）；缺省按墙钟 */
+  awake?: (since: number) => number
   /** 等待用（验证启动结果）；缺省 setTimeout。测试可注入 */
   sleep?: (ms: number) => Promise<void>
   /** app 级共享的会话列表轮询（TK-81）；提供时不再自己定时执行 `claude agents --json`，改为订阅共享结果 */
@@ -569,6 +571,16 @@ export class SessionManager extends EventEmitter {
     await this.loadRecords()
     const r = this.records[name]
     return r?.sessionId && r.cwd ? { cwd: r.cwd, sessionId: r.sessionId } : undefined
+  }
+
+  /** 各会话在 since 之后用过的会话记录（正在用的，以及之后才被取代的）。 */
+  async transcriptsSince(since: string): Promise<Array<{ session: string; cwd: string; sessionId: string }>> {
+    await this.loadRecords()
+    return Object.entries(this.records).flatMap(([session, r]) => {
+      const ids = new Set((r.history ?? []).filter((h) => h.to === undefined || h.to >= since).map((h) => h.sessionId))
+      if (r.sessionId) ids.add(r.sessionId)
+      return [...ids].map((sessionId) => ({ session, cwd: r.cwd, sessionId }))
+    })
   }
 
   /** 首次调用时读入 sessions.json（之后沿用内存副本）；MCP 鉴权用它取得令牌，不要求已开始轮询。 */
@@ -1191,7 +1203,8 @@ export class SessionManager extends EventEmitter {
         } else if (before === 'failed' || before === 'dormant') {
           continue
         } else if (before === 'starting') {
-          if (Date.now() - (this.startedAt.get(role) ?? 0) < START_GRACE_MS) continue
+          const since = this.startedAt.get(role) ?? 0
+          if ((this.deps.awake?.(since) ?? Date.now() - since) < START_GRACE_MS) continue
           this.startedAt.delete(role)
           const crash = await this.crashedByDaemon(rt)
           rt.status = 'failed'

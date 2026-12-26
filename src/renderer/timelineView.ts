@@ -1,9 +1,10 @@
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import type { TimelineItem } from './timelineGroups'
+import { TIMELINE_HIDDEN_KINDS } from '@shared/misroute'
+import type { TimelineCriteria, TimelineEntry } from '@shared/timeline'
 
 /**
- * 主入口时间线的检索与分页（TK-212，D1）：搜索、按会话 / 事件类型过滤、跳到未读、分页窗口。
- * 全部是纯函数，作用在 store 里的全量事件上（不受分页影响）；渲染只取最近一段（{@link windowItems}）。
+ * 主入口时间线的检索（TK-212，D1）：搜索词高亮、按会话 / 事件类型 / 所属对象过滤、记住看到哪里。
+ * 过滤和搜索先由主进程按条件读取（{@link criteriaOf}、{@link searchCriteria}），界面再用 {@link filterEvents} 决定显示哪些。
  */
 
 /** 过滤用的事件类型分组。 */
@@ -47,6 +48,7 @@ const KIND_CATEGORY: Partial<Record<EventKind, EventCategory>> = {
   login: 'session',
   intervention: 'session',
   routed: 'session',
+  agent_message: 'session',
   error: 'alert',
   notice: 'alert',
   session_env_mismatch: 'alert'
@@ -61,32 +63,42 @@ export interface TimelineFilter {
   actors: ReadonlySet<string>
   /** 只看这些类型分组；空 = 不限 */
   categories: ReadonlySet<EventCategory>
+  /** 只看属于这个对象的 */
+  object?: string
 }
 
 export const EMPTY_FILTER: TimelineFilter = { actors: new Set(), categories: new Set() }
 
 export function isFilterActive(f: TimelineFilter): boolean {
-  return f.actors.size > 0 || f.categories.size > 0
+  return f.actors.size > 0 || f.categories.size > 0 || f.object !== undefined
 }
 
-/** 按会话与类型过滤（两者同时选时取交集）；不修改入参，未过滤时原样返回。 */
+/** 按会话、类型、所属对象过滤（同时选时取交集）；不修改入参，未过滤时原样返回。 */
 export function filterEvents(events: readonly FlagshipEvent[], f: TimelineFilter): readonly FlagshipEvent[] {
   if (!isFilterActive(f)) return events
-  return events.filter((e) => (f.actors.size === 0 || f.actors.has(e.actor)) && (f.categories.size === 0 || f.categories.has(categoryOf(e.kind))))
+  return events.filter((e) => (f.actors.size === 0 || f.actors.has(e.actor)) && (f.categories.size === 0 || f.categories.has(categoryOf(e.kind))) && (f.object === undefined || (e as TimelineEntry).objects?.some((o) => o.object === f.object) === true))
 }
 
-/** 时间线里出现过的会话（actor），按出现次数降序、同次数按名称排序；过滤下拉框用。 */
-export function actorsOf(events: readonly FlagshipEvent[]): string[] {
-  const n = new Map<string, number>()
-  for (const e of events) n.set(e.actor, (n.get(e.actor) ?? 0) + 1)
-  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([a]) => a)
+const KINDS = Object.entries(KIND_CATEGORY) as [EventKind, EventCategory][]
+const kindsIn = (cats: ReadonlySet<EventCategory>): string[] => KINDS.filter(([, c]) => cats.has(c)).map(([k]) => k)
+
+/** 过滤条件 → 主进程的读取条件。没有归类的事件类型都算「其他」。 */
+export function criteriaOf(f: TimelineFilter): TimelineCriteria {
+  return {
+    ...(f.actors.size > 0 ? { actors: [...f.actors].sort() } : {}),
+    ...(f.categories.size > 0 ? { kinds: kindsIn(f.categories), ...(f.categories.has('other') ? { exceptKinds: KINDS.map(([k]) => k) } : {}) } : {}),
+    ...(f.object !== undefined ? { object: f.object } : {})
+  }
 }
 
-/** 参与搜索的事件：用户消息、对用户的汇报 / 提问、讨论与任务（含合并）事件。 */
+/** 参与搜索的：用户消息、对用户的汇报 / 提问、讨论与任务（含合并）。 */
 const SEARCHABLE: ReadonlySet<EventCategory> = new Set<EventCategory>(['user', 'report', 'task', 'discussion', 'merge'])
 
-export function isSearchable(e: FlagshipEvent): boolean {
-  return SEARCHABLE.has(categoryOf(e.kind))
+/** 在当前过滤条件下搜索时的读取条件；没有可搜的类型时返回 undefined。 */
+export function searchCriteria(f: TimelineFilter): TimelineCriteria | undefined {
+  const cats = f.categories.size === 0 ? SEARCHABLE : new Set([...f.categories].filter((c) => SEARCHABLE.has(c)))
+  if (cats.size === 0) return undefined
+  return { ...criteriaOf({ ...f, categories: new Set() }), kinds: kindsIn(cats).filter((k) => !TIMELINE_HIDDEN_KINDS.has(k)) }
 }
 
 /** 规整搜索词：去首尾空白、按空白拆成多个词（全部命中才算，不区分大小写）。 */
@@ -96,19 +108,6 @@ export function searchTerms(query: string): string[] {
     .toLowerCase()
     .split(/\s+/)
     .filter((t) => t !== '')
-}
-
-/** 搜索命中的事件 seq（按时间升序）。匹配正文与引用编号（如 TK-12、D-3）；没有搜索词返回空。 */
-export function searchEvents(events: readonly FlagshipEvent[], query: string): number[] {
-  const terms = searchTerms(query)
-  if (terms.length === 0) return []
-  const out: number[] = []
-  for (const e of events) {
-    if (!isSearchable(e)) continue
-    const hay = (e.ref ? `${e.text}\n${e.ref}` : e.text).toLowerCase()
-    if (terms.every((t) => hay.includes(t))) out.push(e.seq)
-  }
-  return out
 }
 
 /** 在命中列表里前进 / 后退一条（循环）；当前不在列表里时，前进取第一条、后退取最后一条。返回下标，列表为空返回 -1。 */
@@ -136,49 +135,6 @@ export function highlightParts(text: string, query: string): Array<{ text: strin
     }
   }
   return out
-}
-
-/** 首屏 / 每次往上加载的条目数（条目 = 一条展开事件或一个折叠组）。 */
-export const PAGE_SIZE = 200
-
-/** 只渲染最后 limit 个条目：返回可见条目与被截掉的条目数。渲染量与事件总数无关。 */
-export function windowItems(items: readonly TimelineItem[], limit: number): { visible: readonly TimelineItem[]; hiddenBefore: number } {
-  const n = Math.max(0, Math.min(items.length, limit))
-  return { visible: items.slice(items.length - n), hiddenBefore: items.length - n }
-}
-
-/** 包含某个事件的条目下标（展开事件本身，或含它的折叠组）；找不到返回 -1。 */
-export function itemIndexOfSeq(items: readonly TimelineItem[], seq: number): number {
-  return items.findIndex((it) => (it.type === 'event' ? it.event.seq === seq : it.events.some((e) => e.seq === seq)))
-}
-
-/** 让某个下标进入可见窗口所需的 limit（按 PAGE_SIZE 向上取整，至少保持当前 limit）。 */
-export function limitToInclude(total: number, index: number, limit: number, page = PAGE_SIZE): number {
-  if (index < 0) return limit
-  const need = total - index
-  if (need <= limit) return limit
-  return Math.ceil(need / page) * page
-}
-
-/** 计入"新消息"的事件：别人发来的（用户自己的输入不算新消息）。 */
-function countsAsNew(e: FlagshipEvent): boolean {
-  return e.kind !== 'user_input' && e.kind !== 'routed'
-}
-
-/**
- * 上次看到的位置之后的新消息：条数与第一条的 seq。lastSeen 未记录（首次打开）时不算未读。
- * 只统计 visible 里的事件（时间线隐藏的事件不算）。
- */
-export function unreadSince(events: readonly FlagshipEvent[], lastSeen: number | undefined): { count: number; firstSeq?: number } {
-  if (lastSeen === undefined) return { count: 0 }
-  let count = 0
-  let firstSeq: number | undefined
-  for (const e of events) {
-    if (e.seq <= lastSeen || !countsAsNew(e)) continue
-    count++
-    firstSeq ??= e.seq
-  }
-  return firstSeq === undefined ? { count } : { count, firstSeq }
 }
 
 const LAST_SEEN_KEY = 'flagship:timeline:lastSeen:'

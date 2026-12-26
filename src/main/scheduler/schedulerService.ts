@@ -353,7 +353,7 @@ export class SchedulerService {
       kind: 'scheduler_run',
       ref: doc.id,
       text: result.task ? `计划任务 ${doc.id}（${doc.title}）${label}：已生成 ${result.task.id}` : `计划任务 ${doc.id}（${doc.title}）${label}：跳过，${result.skipped}`
-    })
+    }, { ...(kind === 'manual' ? { by: actor } : {}), ...(result.task ? { originFor: [result.task.id] } : {}) })
     return result
   }
 

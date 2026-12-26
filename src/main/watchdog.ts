@@ -1,3 +1,4 @@
+import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
@@ -6,6 +7,7 @@ import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
+import { needsConfirm } from '@flagship/board-core'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
@@ -85,11 +87,8 @@ export interface WatchdogReport {
 export interface WatchdogDeps {
   thresholds: WatchdogThresholds
   now?: () => number
-  /**
-   * 单调时钟（毫秒，系统休眠时不前进，如 performance.now）：与墙钟的差就是休眠时长（TK-256）。
-   * 不提供则不做休眠检测（测试默认；生产由 patrol 传入）。
-   */
-  monotonic?: () => number
+  /** 休眠账本：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256 / TK-579）。缺省自建（只扣 noteSleep 记下的）。 */
+  sleeps?: SleepLedger
   projects: () => WatchdogProject[]
   /** PTY 最近一次输出的时间（毫秒）；未挂载 / 从未输出返回 undefined */
   lastOutputAt: (sessionName: string) => number | undefined
@@ -194,8 +193,6 @@ const MIN = 60_000
  * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 集成目录长时间不干净 —— 只告警。
  * 任务状态一致性（TK-49）：只告警、不改状态（D-32 起 claimed 已废弃，原自动修正已移除）。
  */
-/** 墙钟比单调时钟多走超过这么久才算休眠（容忍定时器抖动与时钟微调）。 */
-const SLEEP_DETECT_MS = 10_000
 
 export class Watchdog {
   private readonly busySince = new Map<string, number>()
@@ -233,10 +230,7 @@ export class Watchdog {
   private readonly waitCheckedAt = new Map<string, number>()
   /** 已催办过的任务（slug:任务号）：催办时间、当时任务的 updatedAt（变了 = 任务有更新，清零）、是否已升级（TK-308） */
   private readonly idleNudged = new Map<string, { at: number; taskUpdatedAt: string; escalated: boolean }>()
-  /** 检测到的系统休眠区间 [起, 止]（墙钟毫秒，已合并重叠）：所有“已持续多久”的判断都从中扣除，休眠不算时长（TK-256）。 */
-  private sleeps: Array<[number, number]> = []
-  private lastTickAt: number | undefined
-  private lastMono: number | undefined
+  private readonly sleeps: SleepLedger
   private mcpFailures = 0
   /** 本轮卡住已经发过的级别（slug:会话名）：since = 静默起点，输出恢复 / 不再忙碌后清零（TK-537） */
   private readonly stuckEscalation = new Map<string, { since: number; manager: boolean; user: boolean }>()
@@ -246,7 +240,9 @@ export class Watchdog {
   /** 本轮各会话的长时间运行命令（合并长时间未完成的提示里要带上） */
   private longByName = new Map<string, LongRunningCmd[]>()
 
-  constructor(private readonly deps: WatchdogDeps) {}
+  constructor(private readonly deps: WatchdogDeps) {
+    this.sleeps = deps.sleeps ?? new SleepLedger(deps.now)
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)()
@@ -254,41 +250,17 @@ export class Watchdog {
 
   /** 记一段系统休眠（如 powerMonitor resume 报告的休眠时长）：此后的时长判断扣除它。 */
   noteSleep(sleptMs: number): void {
-    const now = this.now()
-    this.addSleep(now - sleptMs, now)
+    this.sleeps.noteSleep(sleptMs)
   }
 
-  private addSleep(from: number, to: number): void {
-    if (!(to > from)) return
-    const all = [...this.sleeps, [from, to] as [number, number]].sort((a, b) => a[0] - b[0])
-    const merged: Array<[number, number]> = []
-    for (const iv of all) {
-      const last = merged[merged.length - 1]
-      if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1])
-      else merged.push([iv[0], iv[1]])
-    }
-    this.sleeps = merged.slice(-20)
-  }
-
-  /** 从 since 到 now 实际清醒的毫秒数：墙钟时长扣掉其间的系统休眠。 */
   private awake(since: number, now: number): number {
-    let slept = 0
-    for (const [a, b] of this.sleeps) slept += Math.max(0, Math.min(b, now) - Math.max(a, since))
-    return Math.max(0, now - since - slept)
+    return this.sleeps.awake(since, now)
   }
 
   async tick(): Promise<void> {
     const t = this.deps.thresholds
     if (!t.enabled) return
     const now = this.now()
-    // 时间跳变：墙钟比单调时钟多走的部分就是期间系统休眠的时长（DarkWake 时定时器会跑，powerMonitor 的 resume 不一定触发）
-    const mono = this.deps.monotonic?.()
-    if (mono !== undefined && this.lastTickAt !== undefined && this.lastMono !== undefined) {
-      const slept = now - this.lastTickAt - (mono - this.lastMono)
-      if (slept > SLEEP_DETECT_MS) this.addSleep(now - slept, now)
-    }
-    this.lastTickAt = now
-    this.lastMono = mono
     const projects = this.deps.projects()
     const mcpDown = await this.checkMcp(t)
     const activeAlerts = new Set<string>()
@@ -472,7 +444,9 @@ export class Watchdog {
     const mergedInReview = new Set<string>()
     for (const x of tasks) {
       if (x.status !== 'review') continue
-      const merged = x.branch ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
+      if (needsConfirm(x)) continue // 等用户确认，没答复就一直等
+      // 子任务合入的是主任务分支，不能拿主工作分支判断
+      const merged = x.branch && x.parentId === undefined ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
       const mk = `${p.slug}:${x.id}`
       if (merged === true) {
         const since = this.reviewMergedSince.get(mk) ?? now
@@ -521,6 +495,8 @@ export class Watchdog {
     for (const x of tasks) {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
+      const parent = x.parentId === undefined ? undefined : tasks.find((p) => p.id === x.parentId)?.status
+      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在主任务分支上
       // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)

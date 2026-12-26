@@ -1,5 +1,6 @@
+import { enableTimeline } from '../helpers/timelineBackend'
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { workerTier } from '../../src/shared/dispatchRules'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,11 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { AppController, type WindowHost } from '../../src/main/appController'
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths'
+import { buildRouting } from '../../src/shared/routing'
 import type { PtyProcess } from '../../src/main/session/ptyHub'
 import type { SpawnFn } from '../../src/main/update/selfUpdate'
 import { defaultSessions, ProjectStore } from '../../src/main/store/projectStore'
-import { makeRepo } from './git/artifactRepo'
 import { BoardStore, InvalidTransitionError } from '../../src/main/store/boardStore'
+import { withLock } from '../../src/main/store/atomicFile'
 import { EventLog } from '../../src/main/store/eventLog'
 import { loadSettings } from '../../src/main/settings'
 import { execSnapshot, resetExecStats } from '../../src/main/execStats'
@@ -138,6 +140,8 @@ function makeController(extra: Partial<ConstructorParameters<typeof AppControlle
     secretCipher: fakeCipher(),
     // 不跑真实的 ps：进程快照为空、负载正常
     proc: { scan: async () => [], loadAvg: () => ({ load1: 0, cores: 8 }) },
+    // 不读本机真实的会话记录
+    locateTranscript: async () => undefined,
     ...extra,
     paths,
     settings: { claudePath: '/bin/claude', ...extra.settings },
@@ -209,7 +213,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
       if (d.name.endsWith('.lock')) continue
       const p = join(dir, d.name)
       if (d.isDirectory()) Object.assign(out, await walk(p, base))
-      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'utf8')
+      else out[`./${p.slice(base.length + 1)}`] = await readFile(p, 'base64')
     }
     return out
   }
@@ -223,7 +227,7 @@ function fakeArchiveIo(): NonNullable<ConstructorParameters<typeof AppController
         for (const [rel, text] of Object.entries(JSON.parse(await readFile(file, 'utf8')) as Record<string, string>)) {
           const p = join(dest, rel)
           await mkdir(dirname(p), { recursive: true })
-          await writeFile(p, text)
+          await writeFile(p, text, 'base64')
         }
       }
     }
@@ -2181,6 +2185,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     const innerTar = inner.tar!
     const notes: string[] = []
     const scenes: string[] = []
+    // 看门狗只报一次：用真实的短时限时，机器一慢就会在更早的阶段先报掉，等不到要验证的那一步
+    const clock = manualClock()
     controller = makeController({
       archiveIo: {
         ...inner,
@@ -2198,6 +2204,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
       startup: { mark: () => undefined, span: () => undefined, note: (l) => void notes.push(l) },
       restoreWatchdog: {
         timeoutMs: 20,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
         collect: async (stage) => ({ stage, locks: [`${join(paths.dataDir, 'demo.lock')}（持有进程：123 git status）`], processes: ['456 claude -p --input-format stream-json'] })
       }
     })
@@ -2206,6 +2214,8 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(await controller.setProjectArchived(1, 'alpha', true)).toEqual({ ok: true, failed: [] })
     block = true
     const restoring = controller.lifecycle.restoreProject(1, 'alpha')
+    await waitFor(() => expect(scenes).toHaveLength(1))
+    clock.advance(20)
     await waitFor(() => expect(broadcasts.some((b) => b.channel === IPC_PUSH.appError && String(b.args[0]).includes('卡住'))).toBe(true))
     release()
     await restoring
@@ -2229,6 +2239,27 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     expect(existsSync(paths.projectDir('alpha'))).toBe(false)
     expect(existsSync(join(paths.projectDir('beta'), 'project.json'))).toBe(true)
     expect((await controller.listProjects()).map((p) => p.slug)).toEqual(['beta'])
+  })
+
+  it('删除：等后台还没写完的内容写完再删目录，不会删到一半又被建出来（TK-576）', async () => {
+    await controller.openProject(1, 'alpha')
+    const dir = paths.projectDir('alpha')
+    let finish!: () => void
+    const gate = new Promise<void>((r) => (finish = r))
+    let existedAtWrite = false
+    const late = withLock(join(dir, 'late.lock'), async () => {
+      await gate
+      existedAtWrite = existsSync(join(dir, 'project.json'))
+      await writeFile(join(dir, 'late.txt'), 'x')
+    })
+    const deleting = controller.deleteProject(1, 'alpha', 'Project alpha', { worktrees: false, branches: false })
+    await waitFor(() => expect(stopped).toHaveLength(ROLES.length))
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    finish()
+    await late
+    expect(await deleting).toMatchObject({ ok: true, report: { items: [{ kind: 'data', ok: true }] } })
+    expect(existedAtWrite).toBe(true)
+    expect(existsSync(dir)).toBe(false)
   })
 
   it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {
@@ -3376,6 +3407,35 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     expect(c.configTargets).toBeUndefined()
   })
 
+  it('消息归属（TK-560）：@ 的算 mention，在详情里发的算 posted；都交 architect，读取工具里看得到', async () => {
+    const ctx = await open()
+    const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
+    await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
+    enableTimeline(paths.projectDir('alpha'))
+    await controller.sendUserInput(1, '@daily-merge 改成 10 点')
+    await controller.sendToObject(1, 'scheduler', s.id, '周末不跑')
+    await controller.sendToObject(1, 'monitor', 'M-1', '阈值调高')
+    await expect(controller.sendToObject(1, 'scheduler', 'S-99', 'x')).rejects.toThrow('不存在')
+    // 发到讨论、任务里：用 @ 选中的算 mention，点「回复」发的算 posted
+    const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
+    const t = await ctx.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
+    for (const [kind, id] of [['discussion', d.id], ['task', t.id]] as const) {
+      await controller.sendToObject(1, kind, id, '选中后发的', [], true)
+      await controller.sendToObject(1, kind, id, '点回复发的')
+      const [picked, replied] = (await inputs()).slice(-2)
+      expect([picked?.viaMention, replied?.viaMention]).toEqual([true, undefined])
+      expect([picked, replied].map((e) => ctx.events.timeline()?.objectsOf(e?.seq ?? 0)[0]?.role)).toEqual(['mention', 'posted'])
+    }
+    const db = ctx.events.timeline()
+    const got = (await inputs()).filter((e) => e.configTargets !== undefined).slice(-3)
+    expect(got.map((e) => db?.objectsOf(e.seq))).toEqual([[{ object: s.id, role: 'mention' }], [{ object: s.id, role: 'posted' }], [{ object: 'M-1', role: 'posted' }]])
+    expect(got.every((e) => e.mentions?.join() === 'alpha-architect')).toBe(true)
+    await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 Monitor m-1]') && w.includes('阈值调高'))).toBe(true))
+    // 答复跟着问题走
+    const reply = await ctx.events.append({ actor: 'alpha-architect', kind: 'message_to_user', text: '改好了', inputSeq: got[1]?.seq })
+    expect(db?.relatedMessages(s.id).at(-1)).toMatchObject({ seq: reply.seq, role: 'reply' })
+  })
+
   it('@ Monitor 名：只送 architect，不送 Monitor 会话；Monitor 会话不出现在会话收件人里', async () => {
     const ctx = await open()
     await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
@@ -3475,13 +3535,14 @@ describe('回复主入口消息 (TK-147)', () => {
   it('resend 带上引用前缀与收件人；move 把 replyTo 带到目标项目', async () => {
     await controller.openProject(2, 'beta')
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报')
-    await controller.sendUserInput(1, '追问', [], seq)
+    // 另外 @ 一个会话：只发给原发送者的追问会直达并记为已转发，那种不能重发
+    await controller.sendUserInput(1, '@reviewer 追问', [], seq)
     const input = await lastInput()
     expect(input).toBeDefined()
     ptyWrites.length = 0
     await controller.resendInput(1, input?.seq ?? 0)
     await vi.waitFor(() => expect(triageText()).toContain(`[回复 #${seq} alpha-architect`))
-    expect(triageText()).toContain('[to: alpha-architect]')
+    expect(triageText()).toContain('[to: alpha-architect, alpha-reviewer]')
     await controller.moveUserInput(1, input?.seq ?? 0, 'beta')
     const moved = (await events(2)).find((e) => e.kind === 'user_input')
     expect(moved?.replyTo).toMatchObject({ seq, actor: 'alpha-architect' })
@@ -3554,6 +3615,47 @@ describe('挂起等 architect：通知与不休眠（TK-563）', () => {
     await call('worker-1', { status: 'blocked', dependsOn: [dep?.id], note: '等前置' })
     expect(await controller.contexts.get('alpha')?.architectWaits.pendingIds(await controller.contexts.get('alpha')!.board.listTasks())).toEqual([])
     expect(architectText()).not.toContain(`${id}《`)
+  })
+})
+
+describe('先回一句 ack（TK-567）', () => {
+  it('message_to_user / task_comment 记下 ack；discussion_reply 带 ack 不能改状态；只有 ack 的任务留言仍拦合并', async () => {
+    await controller.openProject(1, 'alpha')
+    const mcp = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
+    const ctx = controller.contexts.get('alpha')
+    if (!mcp || !ctx) throw new Error('项目未加载')
+    const server = new McpServer({ name: 't', version: '0' })
+    registerTools(server, mcp)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'c', version: '0' })
+    await Promise.all([server.connect(a), client.connect(b)])
+    const call = async (name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => {
+      const r = (await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean }
+      return { text: r.content[0]!.text, isError: r.isError === true }
+    }
+    const last = async (kind: string): Promise<FlagshipEvent | undefined> => (await ctx.events.list()).findLast((e) => e.kind === kind)
+
+    await call('message_to_user', { markdown: '我先查一下', inputSeq: 1, ack: true })
+    expect(await last('message_to_user')).toMatchObject({ ack: true, inputSeq: 1 })
+    await call('message_to_user', { markdown: '查到了', inputSeq: 1 })
+    expect((await last('message_to_user'))?.ack).toBeUndefined()
+
+    const d = await ctx.board.createDiscussion({ title: '示例', body: '正文', needsUser: false, createdBy: 'alpha-architect' })
+    const rejected = await call('discussion_reply', { id: d.id, body: '先看看', ack: true, status: 'settled' })
+    expect(rejected.isError).toBe(true)
+    expect(rejected.text).toContain('ack=true')
+    await call('discussion_reply', { id: d.id, body: '先看看', ack: true })
+    expect(await last('discussion_replied')).toMatchObject({ ack: true, ref: d.id })
+
+    const t = await ctx.board.createTask({ title: '任务', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
+    await ctx.board.addComment(t.id, 'user', '这里怎么处理？')
+    await call('task_comment', { id: t.id, body: '我看一下', replyTo: 1, ack: true })
+    expect(await last('task_commented')).toMatchObject({ ack: true })
+    const merge = await call('merge_request', { taskId: t.id })
+    expect(merge.isError).toBe(true)
+    expect(merge.text).toContain('留言')
+    await client.close()
+    await server.close()
   })
 })
 
@@ -4531,97 +4633,6 @@ describe('智能 Profile：网络变化暂停 / 确认恢复 / 取消（TK-333�
   })
 })
 
-describe('项目设置保存到仓库（D-6 / TK-21）', () => {
-  let repoRoot: string | undefined
-  let repo = ''
-  let git: (...args: string[]) => string = () => ''
-
-  /** 把 alpha 项目的仓库指到真实临时 git 仓库（主工作分支 develop）并打开 */
-  const seedRepo = async (): Promise<void> => {
-    const r = await makeRepo()
-    repoRoot = r.root
-    repo = r.repo
-    git = r.git
-    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: r.repo, mainBranch: 'develop' })
-    await controller.openProject(1, 'alpha')
-  }
-
-  afterEach(() => {
-    if (repoRoot) rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    repoRoot = undefined
-  })
-
-  const fileText = (): string => git('show', 'develop:.flagship/settings-develop.json')
-
-  it('compare：仓库没有设置文件 → missing；保存后 → identical', async () => {
-    await seedRepo()
-    expect(await controller.compareRepoProjectSettings(1)).toEqual({ status: 'missing' })
-    const saved = await controller.saveRepoProjectSettings(1)
-    expect(saved.commit).toBeTruthy()
-    expect(await controller.compareRepoProjectSettings(1)).toMatchObject({ status: 'identical' })
-    // git log -1 --stat 只包含设置文件这一个路径
-    const log = git('log', '-1', '--stat', '--format=%s').trim()
-    expect(log.split('\n')[0]).toBe('chore(flagship): 更新项目设置（develop）')
-    expect(log).toContain('settings-develop.json')
-    expect(log).not.toContain('README')
-  })
-
-  it('save：内容不变时不产生新提交（commit null）', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    const before = git('rev-parse', 'HEAD')
-    expect((await controller.saveRepoProjectSettings(1)).commit).toBeNull()
-    expect(git('rev-parse', 'HEAD')).toBe(before)
-  })
-
-  it('compare：本地改了设置后 → diff 列出字段差异', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    await controller.updateProjectSettings(1, { themeColor: '#abcdef' })
-    const r = await controller.compareRepoProjectSettings(1)
-    expect(r.status).toBe('diff')
-    if (r.status === 'diff') {
-      expect(r.diff.map((d) => `${d.kind}:${d.path}`)).toContain('changed:themeColor')
-      expect(r.digest.sha256).toMatch(/^[0-9a-f]{12}$/)
-    }
-  })
-
-  it('apply：应用文件里的项目与会话改动，写时间线；文件里多出的会话跳过并说明', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    // 手工改仓库里的文件：改项目名、worker-1 档位，并多出一个本地没有的会话
-    const file = JSON.parse(fileText()) as { settings: Record<string, unknown>; savedAt: string; version: number }
-    file.settings.name = '仓库名'
-    const sessions = file.settings.sessions as Array<Record<string, unknown>>
-    const w1 = sessions.find((s) => s.role === 'worker-1')
-    w1!['tier'] = 'L'
-    sessions.push({ role: 'worker-9', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' })
-    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-    git('add', '.flagship/settings-develop.json')
-    git('commit', '-q', '-m', 'chore(flagship): 更新项目设置（develop）')
-    const r = await controller.applyRepoProjectSettings(1)
-    expect(r.cfg.name).toBe('仓库名')
-    expect(r.cfg.sessions.find((s) => s.role === 'worker-1')?.tier).toBe('L')
-    expect(r.cfg.sessions.some((s) => s.role === 'worker-9')).toBe(false)
-    expect(r.skipped.join('\n')).toContain('worker-9')
-    // 时间线写明来源文件
-    expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('settings-develop.json'))).toBe(true)
-  })
-
-  it('apply：文件不合法（未知模型 Profile）时报错，本地配置不被部分应用', async () => {
-    await seedRepo()
-    await controller.saveRepoProjectSettings(1)
-    const file = JSON.parse(fileText()) as { settings: Record<string, unknown> }
-    file.settings.name = '不会被应用的名字'
-    ;(file.settings as Record<string, unknown>).modelProfile = 'no-such-profile'
-    await writeFile(join(repo, '.flagship', 'settings-develop.json'), `${JSON.stringify(file, null, 2)}\n`, 'utf8')
-    git('add', '.flagship/settings-develop.json')
-    git('commit', '-q', '-m', 'bad settings')
-    await expect(controller.applyRepoProjectSettings(1)).rejects.toThrow(/no-such-profile/)
-    expect((await controller.getCurrentProject(1))?.name).toBe('Project alpha')
-  })
-})
-
 describe('消息直达 Architect（TK-555）', () => {
   const ctxOf = (slug = 'alpha'): ProjectContextT => {
     const c = controller.contexts.get(slug)
@@ -4636,7 +4647,8 @@ describe('消息直达 Architect（TK-555）', () => {
   const turnOn = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: true })
   const turnOff = (): Promise<unknown> => controller.updateProjectSettings(1, { directToArchitect: null })
   const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
-  const routed = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed')
+  /** 每条输入送给了谁：直接送达看送达记录（TK-560），其余看 routed 事件 */
+  const routed = async (): Promise<{ inputSeq: number; text: string }[]> => [...buildRouting(await controller.listEvents(1)).routes].flatMap(([inputSeq, list]) => list.map((r) => ({ inputSeq, text: `→ ${r.target}: ${r.summary}` })))
   const roles = async (): Promise<string[]> => (await controller.getSessions(1)).map((s) => s.role)
   /** 收尾：空闲满宽限期后停止两个角色（时间由参数给，不等真实时间） */
   const settleAll = async (): Promise<void> => {
@@ -4724,6 +4736,46 @@ describe('消息直达 Architect（TK-555）', () => {
     await waitFor(async () => expect((await routed()).at(-1)?.text).toBe('→ alpha-architect: 已送达（收件人正忙）'))
     const seq = (await routed()).at(-1)?.inputSeq
     await waitFor(async () => expect((await runLog()).map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ key: `input:${seq}`, session: 'alpha-architect' })]))
+  })
+
+  /** 建一个 architect 订阅、等用户回答的讨论 */
+  const askDiscussion = async (): Promise<string> => {
+    const d = await ctxOf().board.createDiscussion({ title: '方案', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    return d.id
+  }
+
+  /** 时间线上这条回复的送达记录 */
+  const replyDeliveries = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'discussion_replied').flatMap((e) => (e.deliveredTo ?? []).map((d) => d.session))
+
+  it('收件人忙碌：用户的讨论回复立即写出，时间线送达记录只有一份（TK-582）', async () => {
+    alive = alive.map((a) => (a.name === 'alpha-architect' ? { ...a, status: 'busy' as const } : a))
+    await controller.openProject(1, 'alpha')
+    await ready('architect')
+    const id = await askDiscussion()
+    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步')
+    await controller.replyDiscussion(1, id, '按方案 A')
+    await waitFor(() => expect(writesTo('architect').some((w) => w.includes('按方案 A'))).toBe(true))
+    expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
+    await waitFor(async () => expect(await replyDeliveries()).toEqual(['alpha-architect']))
+    expect(await routed()).toEqual([])
+  })
+
+  it('讨论回复写出前退出 app：重启后送达一次并删掉落盘条目（TK-582）', async () => {
+    await controller.openProject(1, 'alpha')
+    const id = await askDiscussion()
+    await controller.replyDiscussion(1, id, '重启后还要在') // 终端没就绪，还没写出
+    const file = join(paths.projectDir('alpha'), 'pending-injections.json')
+    await waitFor(async () => expect(await readFile(file, 'utf8')).toContain('重启后还要在'))
+    expect(writesTo('architect')).toEqual([])
+    await controller.disposeAsync()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    await ready('architect')
+    await waitFor(() => expect(writesTo('architect').filter((w) => w.includes('重启后还要在'))).toHaveLength(1))
+    await waitFor(async () => expect(await readFile(file, 'utf8')).not.toContain('重启后还要在'))
+    await waitFor(async () => expect(await replyDeliveries()).toEqual(['alpha-architect']))
   })
 
   it('送达前退出 app：重启后送达且只送一次', async () => {
@@ -4901,6 +4953,16 @@ describe('app 自动合并的开关（TK-557）', () => {
     await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
     await expect(controller.updateProjectSettings(1, { mergeChecks: null })).rejects.toThrow('不能清除合并检查')
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
+  })
+
+  it('主任务与子任务：没打开时不能建；有没收尾的主任务时不能关', async () => {
+    await controller.openProject(1, 'alpha')
+    const mk = (): Promise<{ id: string }> => ctxOf().board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect', tentative: true })
+    await expect(mk()).rejects.toThrow('app 自动合并')
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    const m = await mk()
+    await expect(controller.updateProjectSettings(1, { appMerge: null })).rejects.toThrow(m.id)
+    expect(ctxOf().cfg.appMerge).toBe(true)
   })
 
   it('打开：reviewer 立即隐藏，做完手上的才停；期间 app 不动它的目录，新请求不再给它', async () => {

@@ -6,18 +6,20 @@ import { isAppActor } from '@shared/actors'
 import { splitSchedulerBody, type SchedulerUpdateInput } from '@shared/scheduler'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
+import { taskStatusText } from '../mainView'
 import { schedulerOwner, tasksCreatedBy } from '@shared/createdTasks'
-import { displayStatus, stageLabel } from '../taskDisplay'
 import { cronFormatProblem, cronToText, lastRunSummary, nextRunText, parseRunLog, relativeToNow, RUN_KIND_LABEL, RUN_LOG_VISIBLE, schedulerBadge } from '../schedulerLogic'
 import { formatNotBefore } from '../taskDisplay'
 import { useNow } from '../useNow'
-import { DrawerTabBar, EffectTag, useDrawerTab, type DrawerTab } from './DrawerTabs'
+import { DrawerTabBar, EffectTag, useDrawerTab, useOpensChat, type DrawerTab } from './DrawerTabs'
+import { ObjectChat } from './ObjectChat'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const person = (name: string): string => (isAppActor(name) ? '系统' : name)
 
 const SCHEDULER_TABS: DrawerTab[] = [
   { id: 'overview', label: '概览' },
+  { id: 'chat', label: '讨论' },
   { id: 'trigger', label: '触发规则' },
   { id: 'template', label: '任务模板' },
   { id: 'runs', label: '运行记录' },
@@ -31,6 +33,7 @@ function TaskLink({ id }: { id: string }): React.JSX.Element {
   const openDetail = useStore((st) => st.openDetail)
   const task = useStore((st) => st.tasks.find((t) => t.id === id))
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
+  const allTasks = useStore((st) => st.tasks)
   return (
     <span className="sch-task-link">
       <button type="button" className="link-btn" data-testid="scheduler-run-task" onClick={() => openDetail(id)}>
@@ -41,7 +44,7 @@ function TaskLink({ id }: { id: string }): React.JSX.Element {
           <span className="sch-task-title" title={task.title}>
             {task.title}
           </span>
-          <span className="sch-task-status">{stageLabel(displayStatus(task), hasRelease)}</span>
+          <span className="sch-task-status">{taskStatusText(task, allTasks, hasRelease)}</span>
           <span className="sch-dim">
             {task.priority}
             {task.level !== undefined ? ` · L${task.level}` : ''}
@@ -250,7 +253,8 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   const refreshBoard = useStore((st) => st.refreshBoard)
   const closeDetail = useStore((st) => st.closeDetail)
   const now = new Date(useNow())
-  const [tab, setTab] = useDrawerTab(SCHEDULER_TABS)
+  const chat = useOpensChat(sc.id)
+  const [tab, setTab] = useDrawerTab(SCHEDULER_TABS, chat ? 'chat' : undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
@@ -260,6 +264,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   // 概览入口（TK-309）：本计划任务生成过的任务数与最近一个；没有生成过则不显示入口
   const tasks = useStore((st) => st.tasks)
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
+  const allTasks = useStore((st) => st.tasks)
   const created = tasksCreatedBy(tasks, [schedulerOwner(sc.id)])
   const createdCount = created.length
   const latestCreated = created[0]
@@ -286,6 +291,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   return (
     <div className="drawer-body" data-testid="scheduler-detail">
       <DrawerTabBar tabs={SCHEDULER_TABS} active={tab} onChange={setTab} testIdPrefix="scheduler" />
+      {tab === 'chat' ? <ObjectChat kind="scheduler" object={sc.id} draftKey={sc.id} /> : null}
       {tab === 'overview' ? (
         <div className="drawer-scroll">
           <section className="dcard sch-summary" data-testid="scheduler-summary">
@@ -380,7 +386,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
                 已生成 {createdCount} 个任务
                 {latestCreated ? (
                   <>
-                    ，最近：<span className="mono">{latestCreated.id}</span>（{stageLabel(displayStatus(latestCreated), hasRelease)}）
+                    ，最近：<span className="mono">{latestCreated.id}</span>（{taskStatusText(latestCreated, allTasks, hasRelease)}）
                   </>
                 ) : null}
               </span>

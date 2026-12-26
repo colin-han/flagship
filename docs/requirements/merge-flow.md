@@ -83,5 +83,6 @@ sequenceDiagram
 - `src/main/project/mergeRecord.ts`：记录「已合并」（`merge_result` 与暂缓快进完成后共用）；
 - `src/main/controller/projectLifecycle.ts`：事件监听里调用 `notifyMergeEvent`，激活 / 停用时启停 tracker，激活时清理遗留临时分支；打开项目时迁移 reviewer 的工作目录；
 - `src/main/review/appMerger.ts`：app 自动合并（TK-557），复用上面的快进、暂缓与记录；
+- `src/main/review/mainTasks.ts`：主任务与子任务的派单前同步和用户确认（[subtasks.md](subtasks.md)）；
 - `src/main/mcp/tools.ts`：`merge_result`（`commit` 参数）、`merge_defer` 工具；
 - `resources/prompts/reviewer.md` 与 `resources/prompts/guides/review-landing.md`：reviewer 的合并步骤。

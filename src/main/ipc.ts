@@ -229,7 +229,14 @@ const reviewDraft = z
   .strict()
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 const sessionAction = z.enum(['start', 'stop', 'restart', 'restart-fresh', 'wake'])
-const afterSeq = z.number().int().min(0).optional()
+const seqArg = z.number().int().min(0)
+const objectRef = z.string().regex(/^(D|TK|S|M|P)-\d+$/)
+const timelineCursor = z.object({ ts: z.string().max(40), seq: seqArg }).strict()
+const words = z.array(z.string().max(200)).max(200)
+const timelineCriteria = z.object({ actors: words.optional(), kinds: words.optional(), exceptKinds: words.optional(), object: objectRef.optional() }).strict()
+const timelineQuery = z.object({ of: objectRef.optional(), eventsOf: z.array(objectRef).max(500).optional(), where: timelineCriteria.optional() }).strict()
+const timelineLimit = z.number().int().min(1).max(1000)
+const timelinePageRequest = timelineQuery.extend({ before: timelineCursor.optional(), limit: timelineLimit, until: z.object({ seq: seqArg, grouped: z.boolean() }).strict().optional() }).strict()
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
   const r = schema.safeParse(value)
@@ -316,9 +323,16 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.ptyResize, (e, n: unknown, cols: unknown, rows: unknown) =>
     c.ptyResize(e.sender.id, parse(name, n, 'name'), parse(dim, cols, 'cols'), parse(dim, rows, 'rows'))
   )
-  handle(IPC.listEvents, (e, s: unknown) => c.listEvents(e.sender.id, parse(afterSeq, s ?? undefined, 'afterSeq')))
+  handle(IPC.panelEvents, (e) => c.timeline.panelEvents(e.sender.id))
+  handle(IPC.timelinePage, (e, r: unknown) => c.timeline.page(e.sender.id, parse(timelinePageRequest, r, 'req')))
+  handle(IPC.timelineGroup, (e, w: unknown, o: unknown, b: unknown, l: unknown) => c.timeline.group(e.sender.id, parse(timelineCriteria, w, 'where'), parse(objectRef, o, 'object'), parse(timelineCursor, b, 'before'), parse(timelineLimit, l, 'limit')))
+  handle(IPC.timelineUpdate, (e, q: unknown, a: unknown, ch: unknown) => c.timeline.update(e.sender.id, parse(timelineQuery, q, 'q'), parse(seqArg, a, 'after'), parse(z.array(seqArg).max(2000), ch, 'changed')))
+  handle(IPC.timelineSearch, (e, w: unknown, q: unknown) => c.timeline.search(e.sender.id, parse(timelineCriteria, w, 'where'), parse(z.string().max(1000), q, 'query')))
+  handle(IPC.timelineUnread, (e, a: unknown) => c.timeline.unread(e.sender.id, parse(seqArg, a, 'after')))
+  handle(IPC.timelineActors, (e) => c.timeline.actors(e.sender.id))
   handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
   handle(IPC.discussionTopicInfo, (e, id: unknown, version: unknown) => c.discussionTopicInfo(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
+  handle(IPC.discussionTopicHtml, (e, id: unknown, version: unknown) => c.discussionTopicHtml(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
   handle(IPC.discussionQuestionHistory, (e, id: unknown) => c.discussionQuestionHistory(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
   handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
@@ -483,9 +497,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resourceUpdateDef, (_e, r: unknown, patch: unknown) =>
     c.resources.service.updateDef(
       parse(resourceId, r, 'resource'),
-      parse(z.object({ exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
+      parse(z.object({ availability: z.enum(['always', 'never', 'window']).optional(), exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
     )
   )
+  handle(IPC.resourcePreviewAlways, () => c.resources.previewAlways())
   handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
   handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
   // 互斥资源（TK-544）：占用检查命令会在本机执行，只能从这里（用户在设置页）写入，MCP 没有对应入口
@@ -523,8 +538,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.discussionDiscardDraft, (e, id: unknown) => c.discussionDiscardDraft(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionRepoVersion, (e, id: unknown) => c.discussionRepoVersion(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.discussionTextTopic, (e, id: unknown, version: unknown) => c.discussionTextTopic(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
-  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown) =>
-    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase']), k, 'kind'), parse(z.string().regex(/^(D|TK|P)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
+  handle(IPC.sendToObject, (e, k: unknown, id: unknown, t: unknown, a: unknown, m: unknown) =>
+    c.sendToObject(e.sender.id, parse(z.enum(['discussion', 'task', 'phase', 'scheduler', 'monitor']), k, 'kind'), parse(z.string().regex(/^(D|TK|P|S|M)-\d+$/), id, 'id'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.boolean(), m ?? false, 'viaMention'))
   )
   handle(IPC.sendUserInput, (e, t: unknown, a: unknown, r: unknown) =>
     c.sendUserInput(e.sender.id, parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'), parse(z.number().int().positive().optional(), r ?? undefined, 'replyToSeq'))
@@ -554,7 +569,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.updateTaskDispatch(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(), stressCheck: z.boolean().optional() }).strict(), patch, 'patch')
+      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(), stressCheck: z.boolean().optional(), tentative: z.boolean().optional() }).strict(), patch, 'patch')
     )
   )
   handle(IPC.getDispatchWaits, () => c.getDispatchWaits())

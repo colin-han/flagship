@@ -12,15 +12,15 @@ const setup = () => {
 describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', () => {
   it('每个订阅者会话都收到注入；triage 不收到；内容含回复全文', () => {
     const { sent, deps } = setup()
-    expect(dispatchDiscussionReplied(deps, d(['p-architect', 'p-worker']), '同意，先做 A')).toEqual(['p-architect', 'p-worker'])
+    expect(dispatchDiscussionReplied(deps, d(['p-architect', 'p-worker']), '同意，先做 A', 7)).toEqual(['p-architect', 'p-worker'])
     expect(sent.map((s) => s.to)).toEqual(['p-architect', 'p-worker'])
-    expect(sent.every((s) => s.text === '[flagship-event] 用户回复了 D-3《方案》。回复内容：\n同意，先做 A')).toBe(true)
+    expect(sent.every((s) => s.text === '[input #7]\n[flagship-event] 用户回复了 D-3《方案》。回复内容：\n同意，先做 A')).toBe(true)
     expect(sent.some((s) => s.to === 'p-triage')).toBe(false)
   })
   it('表单答案逐题列出的正文原样带上', () => {
     const { sent, deps } = setup()
     const body = '1. 选哪个？ → A\n2. 备注 → 无'
-    dispatchDiscussionReplied(deps, d(['p-worker']), body)
+    dispatchDiscussionReplied(deps, d(['p-worker']), body, 7)
     expect(sent[0].text).toContain(body)
     expect(discussionRepliedMessage(d([]), body)).toContain(body)
   })
@@ -29,7 +29,7 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
   })
   it('没有任何会话订阅 → 回退 architect；没有 architect 则无人收到', () => {
     const { sent, deps } = setup()
-    expect(dispatchDiscussionReplied(deps, d(['user', 'flagship-app']), 'x')).toEqual(['p-architect'])
+    expect(dispatchDiscussionReplied(deps, d(['user', 'flagship-app']), 'x', 7)).toEqual(['p-architect'])
     expect(sent.map((s) => s.to)).toEqual(['p-architect'])
     expect(discussionRecipients(d([]), { worker: 'p-worker' })).toEqual([])
   })
@@ -38,9 +38,16 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
   })
   it('同一讨论连续两次回复 key 不同（排队中不被去重吞掉）', () => {
     const { sent, deps } = setup()
-    dispatchDiscussionReplied(deps, d(['p-worker']), 'a')
-    dispatchDiscussionReplied(deps, d(['p-worker']), 'b')
+    dispatchDiscussionReplied(deps, d(['p-worker']), 'a', 7)
+    dispatchDiscussionReplied(deps, d(['p-worker']), 'b', 8)
     expect(new Set(sent.map((s) => s.key)).size).toBe(2)
+  })
+  it('用户回复要求立即送达（忙碌时也写出、落盘）；answered 提醒仍等空闲（TK-582）', () => {
+    const opts: unknown[] = []
+    const deps = { sessionNames: names, deliver: (_to: string, _key: string, _text: string, o?: { immediate?: boolean }) => void opts.push(o) }
+    dispatchDiscussionReplied(deps, d(['p-worker']), 'a', 7)
+    dispatchAnsweredReminder(deps, d(['p-worker']), 35)
+    expect(opts).toEqual([{ immediate: true }, undefined])
   })
   it('answered 超时提醒也直接发给订阅者（回退 architect），key 按讨论号', () => {
     const { sent, deps } = setup()

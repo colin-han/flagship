@@ -77,6 +77,8 @@ export interface TaskComment {
   author: string
   body: string
   replyTo?: number
+  /** agent 留言：只是先回一句，还没给结果；被回复的用户留言仍算未处理 */
+  ack?: boolean
   /** 用户留言的投递状态文案，如"已送达 flagship-worker-2" / "待认领后送达" */
   delivery?: string
 }
@@ -89,6 +91,30 @@ export interface BlockedOn {
   reason?: string
   /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */
   noted?: string[]
+}
+
+/** 主工作分支没能自动同步进主任务分支：冲突，或同步后检查没过 */
+export interface MainSyncProblem {
+  /** 要合进来的主工作分支提交 */
+  main: string
+  /** 冲突文件；检查没过时没有 */
+  files?: string[]
+  /** 没过的检查与输出末尾 */
+  output?: string
+  /** ISO */
+  at: string
+}
+
+/** 主任务（docs/requirements/subtasks.md）；所处步骤由 mainStepOf 推算 */
+export interface MainTaskInfo {
+  /** 尝试性：合回主工作分支前必须由用户确认 */
+  tentative: boolean
+  /** 正在等用户答复的确认讨论 D-n */
+  confirm?: string
+  /** 用户确认合回；之后又加了子任务则作废 */
+  confirmed?: { at: string; discussion: string }
+  /** 还没解决的同步问题 */
+  sync?: MainSyncProblem
 }
 
 /** 任务的通用部分：宿主可以扩展（Flagship 的 Task 在此之上加派单、合并、压力段、资源锁等字段） */
@@ -122,6 +148,12 @@ export interface BoardTask {
   dependsOn?: string[]
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
   notBefore?: string
+  /** 所属主任务 TK-n：这是一个子任务，合入主任务的分支而不是主工作分支 */
+  parentId?: string
+  /** 这是一个主任务：下面可以有子任务 */
+  main?: MainTaskInfo
+  /** 派单时主工作分支合不进主任务分支：这个子任务要先解决它，再开始开发 */
+  syncFix?: MainSyncProblem
   createdAt: string
   updatedAt: string
   body: string

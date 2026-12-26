@@ -4,22 +4,27 @@ import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendK
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 import type { Discussion, DiscussionStatus, SessionConfig, SessionRuntime, Task } from '@shared/types'
 import { useStore } from '../store'
-import { appendQuote, copyValueItems, taskBodyItems, taskCommentItems } from '../boardMenu'
+import { copyValueItems, taskBodyItems } from '../boardMenu'
+import { quoteInto } from '../quoteInto'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { canComment, dependencyState, isDiscussionUnread, latestCommentN, pendingQuestionCount, questionComments, USER_AUTHOR, type QuestionVersion } from '@flagship/board-core'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { showsRejection } from '../rejectionLogic'
 import { defaultModelOf } from '../settingsLogic'
 import { Markdown } from './Markdown'
-import { DiscussionLog } from './DiscussionLog'
+import { DiscussionTopic, type TopicHandle } from './DiscussionTopic'
+import { DetailTimeline } from './timeline/DetailTimeline'
+import type { TimelineHandle } from './timeline/Timeline'
 import { ReviewPanel } from './ReviewPanel'
 import { ReviewActions } from './ReviewActions'
 import { useReview } from '../useReview'
 import { ConclusionCard, DiscussionLinkedTasks, TaskLinkedDiscussions } from './DiscussionLinks'
-import { HtmlTopicBlock, HtmlTopicHistory, TextTopicBlock, TextTopicHistory, useTopicInfo } from './HtmlTopic'
+import { HtmlTopicBlock, TextTopicBlock, useTopicInfo } from './HtmlTopic'
+import { TopicCompare } from './TopicVersionViews'
+import { useTopicVersions } from '../useTopicVersions'
 import { RepoBindingBar, RepoCompare } from './RepoDocViews'
 import { PopMenu, type PopMenuItem } from './PopMenu'
 import { canCompareWithRepo } from '../repoDocLogic'
@@ -45,9 +50,11 @@ import { GitDetail } from './GitDetail'
 import { FileDetail } from './FileDetail'
 import { fileRefTitle, parseFileRef } from '@shared/fileRefs'
 import { parseGitRef } from '../gitLogic'
-import { displayStatus, formatMergedAt, formatNotBefore, shortCommit, stageLabel } from '../taskDisplay'
+import { formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { TASK_STATUS_LABEL } from './labels'
+import { taskStatusText } from '../mainView'
+import { MainConfirmCard, MainTaskLine, ParentTaskLine, SubtaskList } from './MainTaskSection'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -81,8 +88,7 @@ import { KbdHint } from './KbdHint'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { isAppActor } from '@shared/actors'
 import { useFocusRequest } from '../useFocusRequest'
-import { Who, useHumanize, useLabel, useMentionDisplay, useOtherDisplayNames } from '../useNames'
-import { decorateMentions } from '../mentionLogic'
+import { Who, useHumanize, useLabel, useOtherDisplayNames } from '../useNames'
 import { useTypingPing } from '../useTypingPing'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { AttachmentStrip } from './Attachments'
@@ -123,14 +129,25 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const prevId = useMemo(() => prevQuestionId(questionOrder, d.id), [questionOrder, d.id])
   // 待回答提示条（TK-396）：与「绑定仓库文件」同一行，点击滚到第一条待回答的提问
   const scrollRef = useRef<HTMLDivElement>(null)
+  const timelineRef = useRef<TimelineHandle>(null)
+  const topicRef = useRef<TopicHandle>(null)
+  const tasks = useStore((st) => st.tasks)
+  const linked = useMemo(() => tasksLinkedTo(d.id, tasks).map((t) => t.id), [tasks, d.id])
+  const query = useMemo(() => ({ of: d.id, ...(linked.length > 0 ? { eventsOf: linked } : {}) }), [d.id, linked])
+  // 打开时：审查讨论停在顶部先看改动；等你回答的停在那条提问；其余到最新一条
+  const [start] = useState(() => {
+    const entries = parseDiscussionBody(d.body)?.entries ?? []
+    if (d.review || entries.length === 0) return 'stay' as const
+    return d.status === 'needs-user' ? { no: scrollTargetIndex(entries, d.status) + 1 } : ('bottom' as const)
+  })
   const comments = useMemo(() => questionComments(d.body), [d.body])
   const pendingComments = comments.filter((c) => !c.answered)
   const pendingCount = pendingQuestionCount(comments)
   const jumpToPending = useCallback((): void => {
     const first = pendingComments[0]
     if (!first) return
-    const el = scrollRef.current?.querySelector(first.index < 0 ? '[data-testid="question-card"]' : `[data-entry-index="${first.index}"]`)
-    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    if (first.index < 0) scrollRef.current?.querySelector('[data-testid="question-card"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    else timelineRef.current?.jumpToNo(first.index + 1, { mark: false })
   }, [pendingComments])
 
   // 草稿存在 store（按讨论 id），切换不会丢。
@@ -162,38 +179,21 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   // html 主题（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
   const topicInfo = useTopicInfo(d)
   const slug = useStore((s) => s.currentSlug) ?? ''
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
-  const [topicHistory, setTopicHistory] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
   const version = d.questionVersion ?? 1
-  const histKey = `${d.id}:${version}`
-  useEffect(() => {
-    if ((d.topicFormat !== 'html' && d.topicFormat !== 'text') || version <= 1) return
-    let alive = true
-    window.flagship
-      .discussionQuestionHistory(d.id)
-      .then((items) => alive && setTopicHistory({ key: histKey, items }))
-      .catch(() => alive && setTopicHistory({ key: histKey, items: [] }))
-    return () => {
-      alive = false
-    }
-  }, [d.id, d.topicFormat, version, histKey])
-  const topicHistoryItems = topicHistory?.key === histKey ? topicHistory.items : []
-  const topicUpdatedAt = topicHistoryItems.length > 0 ? (topicHistoryItems[topicHistoryItems.length - 1] as QuestionVersion).editedAt : d.createdAt
+  // html / 文本主题不在讨论正文组件里渲染，版本与对比基准在这里管（TK-570）
+  const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
+  const [jump, setJump] = useState(0)
+  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
       <>
-        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} /> : <div className="hint">主题加载中…</div>}
+        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">主题加载中…</div>}
       </>
     ) : d.topicFormat === 'text' ? (
-      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} historyOpen={historyOpen} onToggleHistory={() => setHistoryOpen((v) => !v)} />
+      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} jump={jump} />
     ) : null
-  const historyNode =
-    historyOpen && d.topicFormat === 'html' ? (
-      <HtmlTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
-    ) : historyOpen && d.topicFormat === 'text' ? (
-      <TextTopicHistory d={d} history={topicHistoryItems} onClose={() => setHistoryOpen(false)} />
-    ) : null
+  const historyNode = d.topicFormat === 'html' || d.topicFormat === 'text' ? <TopicCompare d={d} topic={topic} /> : null
   const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
 
   const replyRef = useRef<HTMLTextAreaElement>(null)
@@ -329,10 +329,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         {compareOpen && canCompareWithRepo(d) ? <RepoCompare d={d} onClose={() => setCompareOpen(false)} /> : null}
         <DiscussionLinkedTasks d={d} />
         <ConclusionCard d={d} />
-        <DiscussionLog
+        <div className="dlog" data-testid="discussion-log">
+        <DiscussionTopic
+          ref={topicRef}
           id={d.id}
           body={d.body}
-          status={d.status}
           questionVersion={d.questionVersion ?? 1}
           htmlTopic={d.topicFormat === 'html' || d.topicFormat === 'text'}
           topicSlot={
@@ -343,8 +344,14 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           }
           afterTopic={d.review ? <ReviewPanel review={review} open={reviewing} /> : undefined}
           topicSource={d.topicSource}
-          onHtmlRevision={() => setHistoryOpen(true)}
+          onShowChange={(baseline) => {
+            topic.setBaseline(baseline)
+            topic.setComparing(true)
+            setJump((v) => v + 1)
+          }}
         />
+          <DetailTimeline ref={timelineRef} scrollerRef={scrollRef} scope={d.id} query={query} start={start} onReply={(text) => quoteInto(d.id, d.id, text)} onRevision={(before) => topicRef.current?.openRevision(before)} empty={<div className="empty-hint">还没有讨论记录</div>} />
+        </div>
       </div>
       <div className="drawer-reply">
         <AttachmentStrip images={att.images} onRemove={att.remove} />
@@ -410,6 +417,14 @@ function RejectionCard({ t }: { t: Task }): React.JSX.Element | null {
 
 function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const humanize = useHumanize()
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const query = useMemo(() => ({ of: t.id }), [t.id])
+  // 打开详情就算看过留言：清除右栏的未读回复角标
+  const markSeen = useStore((s) => s.markCommentsSeen)
+  const latest = latestCommentN(t)
+  useEffect(() => {
+    if (latest > 0) markSeen(t.id, latest)
+  }, [t.id, latest, markSeen])
   const releaseBranch = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)))
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
@@ -418,6 +433,10 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const allTasks = useStore((s) => s.tasks)
   const openDetail = useStore((s) => s.openDetail)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
+  const depStatusText = (id: string, status: Task['status']): string => {
+    const x = allTasks.find((a) => a.id === id)
+    return x && unmergedToMain(x, allTasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[status]
+  }
   const phases = useStore((s) => s.phases)
   const phaseNote = taskPhaseNote(t, phases)
   const [phaseError, setPhaseError] = useState<string | null>(null)
@@ -432,7 +451,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
     <>
       <div className="task-summary" data-testid="task-summary">
         <div className="task-summary-chips">
-          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{stageLabel(displayStatus(t), hasRelease)}</span>
+          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{taskStatusText(t, allTasks, hasRelease)}</span>
           <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
           {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
           {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
@@ -460,12 +479,14 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
                 <a href="#" className="mono" onClick={(e) => { e.preventDefault(); openDetail(i.id) }}>
                   {i.id}
                 </a>
-                （{i.status === undefined ? '不存在' : TASK_STATUS_LABEL[i.status]}）
+                （{i.status === undefined ? '不存在' : depStatusText(i.id, i.status)}）
               </span>
             ))}
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <ParentTaskLine t={t} />
+        <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
         {t.status === 'todo' && t.pausedReason ? (
           <div className="task-summary-line" data-testid="task-paused">
@@ -477,7 +498,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           </div>
         ) : null}
       </div>
-      <div className="drawer-scroll" data-testid="task-scroll">
+      <div className="drawer-scroll" data-testid="task-scroll" ref={scrollerRef}>
         <RejectionCard t={t} />
         {t.conflicts && t.conflicts.length > 0 && !showsRejection(t) ? (
           <div className="drawer-conflicts" data-testid="task-conflicts">
@@ -497,7 +518,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <Markdown>{humanize(t.reviewNote)}</Markdown>
           </details>
         ) : null}
-        {t.status === 'merged' && hasRelease && t.mergeUnknown ? (
+        {t.status === 'merged' && hasRelease && t.mergeUnknown && !unmergedToMain(t, allTasks) ? (
           <div className="drawer-review-note">
             <div className="field-label">无法判定合并提交</div>
             <div className="hint">这个任务合并时没有记录提交，也回填不到，无法自动判断是否已发布。</div>
@@ -517,6 +538,8 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {markError ? <div className="composer-error">{markError}</div> : null}
           </div>
         ) : null}
+        <MainConfirmCard t={t} />
+        <SubtaskList t={t} />
         <MenuZone build={() => taskBodyItems(t.body)}>
           <div data-testid="task-body">
             <Markdown>{humanize(t.body)}</Markdown>
@@ -550,58 +573,22 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
           </TaskFold>
           <TaskResourceSection t={t} />
-          <TaskChangesSection taskId={t.id} status={t.status} branch={t.branch} mergeCommit={t.mergeCommit} version={t.updatedAt} />
+          <TaskChangesSection
+            taskId={t.id}
+            status={t.status}
+            branch={t.branch}
+            mergeCommit={t.mergeCommit}
+            version={t.updatedAt}
+            {...(t.main ? { title: '整体改动（相对主工作分支）' } : t.parentId ? { title: '本子任务的改动' } : {})}
+          />
         </div>
-        <TaskComments t={t} />
+        <div className="task-comments" data-testid="task-comments">
+          <div className="field-label">留言与动态</div>
+          <DetailTimeline scrollerRef={scrollerRef} scope={t.id} query={query} start="stay" onReply={(text) => quoteInto(commentDraftKey(t.id), t.id, text)} />
+        </div>
       </div>
       <TaskCommentInput t={t} />
     </>
-  )
-}
-
-/** 留言列表：用户留言与 worker 回复，卡片样式同讨论（TK-113）；打开详情即清除右栏的未读回复角标。 */
-function TaskComments({ t }: { t: Task }): React.JSX.Element | null {
-  const markSeen = useStore((s) => s.markCommentsSeen)
-  const mentionDisplay = useMentionDisplay()
-  const comments = t.comments ?? []
-  const latest = latestCommentN(t)
-  // 右键菜单「回复」：把该条留言引用进留言框并聚焦（留言已关闭时只写草稿，与原有留言框行为一致）
-  const quoteIntoComment = (text: string): void => {
-    const st = useStore.getState()
-    const key = commentDraftKey(t.id)
-    st.setDraft(key, appendQuote(st.drafts[key] ?? '', text))
-    st.requestFocus(t.id)
-  }
-  useEffect(() => {
-    if (latest > 0) markSeen(t.id, latest)
-  }, [t.id, latest, markSeen])
-  if (comments.length === 0) return null
-  return (
-    <div className="task-comments" data-testid="task-comments">
-      <div className="field-label">留言</div>
-      {comments.map((c) => {
-        const mine = c.author === USER_AUTHOR
-        return (
-          <MenuZone key={c.n} build={() => taskCommentItems(c)} extra={(a) => (a.type === 'quote' ? (quoteIntoComment(a.text), true) : false)}>
-          <div className={`dcard${mine ? ' dcard-user' : ''}`}>
-            <div className="dcard-head">
-              <span className="dcard-author">
-                {mine ? '我' : <Who name={c.author} />}
-                {c.replyTo ? ` · 回复 #${c.replyTo}` : ''}
-              </span>
-              <span className="dcard-time">
-                #{c.n} · {c.at}
-                {mine && c.delivery ? ` · ${c.delivery}` : ''}
-              </span>
-            </div>
-            <div className="dcard-body entry-body">
-              <Markdown>{mine ? decorateMentions(c.body, mentionDisplay) : c.body}</Markdown>
-            </div>
-          </div>
-          </MenuZone>
-        )
-      })}
-    </div>
   )
 }
 

@@ -52,17 +52,12 @@ function copyItems(markdown: string, prefix = ''): BoardMenuItem[] {
   ]
 }
 
-/** 讨论详情里的一条记录（问题卡片 isQuestion=true 时多一个「查看修改记录」）。 */
-export function discussionEntryItems(input: { body: string; isQuestion: boolean; edited: boolean }): BoardMenuItem[] {
+/** 讨论详情里的主题卡片；改过的多一个「查看修改记录」。 */
+export function discussionTopicItems(input: { body: string; edited: boolean }): BoardMenuItem[] {
   const md = stripForm(input.body).trim()
   const items = [...copyItems(md), { key: 'quote', label: '引用回复', action: { type: 'quote', text: md } satisfies BoardMenuAction }]
-  if (input.isQuestion && input.edited) items.push({ key: 'history', label: '查看修改记录', action: { type: 'history' }, separator: true })
+  if (input.edited) items.push({ key: 'history', label: '查看修改记录', action: { type: 'history' }, separator: true })
   return items
-}
-
-/** 任务详情里的留言：拷贝 + 回复（把该条留言引用进留言框）。 */
-export function taskCommentItems(c: { n: number; body: string }): BoardMenuItem[] {
-  return [...copyItems(c.body), { key: 'reply', label: '回复', action: { type: 'quote', text: `#${c.n} ${c.body}` } }]
 }
 
 /** 任务正文（含进展记录）：拷贝文字 / 拷贝为 Markdown。 */

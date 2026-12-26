@@ -35,9 +35,9 @@ export class RunLogWriter {
   }
 
   /** 项目启动时调用：此前没闭合的忙碌区间作废。 */
-  start(): Promise<void> {
+  start(version?: string): Promise<void> {
     this.busy.clear()
-    return this.append({ type: 'busy', at: this.now(), start: true })
+    return this.append({ type: 'busy', at: this.now(), start: true, ...(version ? { version } : {}) })
   }
 
   /** 会话列表变化时调用：只在忙闲切换时写一行。 */
@@ -48,6 +48,11 @@ export class RunLogWriter {
       this.busy.set(s.name, busy)
       void this.append({ type: 'busy', at: this.now(), session: s.name, busy })
     }
+    return this.chain
+  }
+
+  /** 已经开始的写入全部结束（关闭项目时等它，之后才能删目录）。 */
+  idle(): Promise<void> {
     return this.chain
   }
 

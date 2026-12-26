@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveInputStatuses } from '../../src/shared/inputStatus'
-import { buildRouting, directRouteText } from '../../src/shared/routing'
+import { buildRouting, directRouteText, directSummary } from '../../src/shared/routing'
 import type { EventKind, FlagshipEvent } from '../../src/shared/types'
 
 /** 主入口输入处理状态的推导（D-96 M3）。 */
@@ -76,5 +76,48 @@ describe('直接送达时收件人正忙（TK-555）', () => {
     expect(run(events, ['demo-architect']).get(1)).toEqual({ kind: 'busy', target: 'demo-architect' })
     expect(run(events).get(1)).toEqual({ kind: 'routed', target: 'demo-architect' })
     expect(run([...events, e(3, 'message_to_user', 'demo-architect', '已停', 1)], ['demo-architect']).get(1)?.kind).toBe('replied')
+  })
+})
+
+describe('先回一句（TK-567）', () => {
+  it('只有 ack：处理中（可跳到那句话）；给出结果后变已回复', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1, ack: true })]
+    expect(run(events).get(1)).toEqual({ kind: 'processing', target: 'p-architect', seq: 3 })
+    events.push(ev('message_to_user', 'p-architect', { inputSeq: 1 }))
+    expect(run(events).get(1)).toEqual({ kind: 'replied', target: 'p-architect', seq: 4 })
+  })
+
+  it('结果之后又补一句 ack：仍是已回复', () => {
+    seq = 0
+    const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1 }), ev('message_to_user', 'p-architect', { inputSeq: 1, ack: true })]
+    expect(run(events).get(1)).toMatchObject({ kind: 'replied', seq: 3 })
+  })
+})
+
+describe('按送达记录与答复关系（TK-560）', () => {
+  const to = (session: string, note?: string): FlagshipEvent['deliveredTo'] => [{ session, at: '2026-12-08T10:00:01.000Z', ...(note ? { note } : {}) }]
+
+  it('直接送达：没有 routed 事件也有状态，正忙时照旧显示', () => {
+    seq = 0
+    const e = ev('user_input', 'user', { deliveredTo: to('p-architect', directSummary(true)) })
+    expect(run([e], ['p-architect']).get(1)).toEqual({ kind: 'busy', target: 'p-architect' })
+    expect(run([e]).get(1)).toEqual({ kind: 'routed', target: 'p-architect' })
+    expect(buildRouting([e]).pending.size).toBe(0)
+  })
+
+  it('推断的答复关系算回复；对应不上的不按时间猜', () => {
+    seq = 0
+    const e = ev('user_input', 'user', { deliveredTo: to('p-architect', directSummary(false)) })
+    expect(run([e, ev('message_to_user', 'p-architect')]).get(1)).toMatchObject({ kind: 'routed' })
+    expect(run([e, ev('message_to_user', 'p-architect', { answers: { seq: 1, guessed: true } })]).get(1)).toMatchObject({ kind: 'replied', seq: 3 })
+  })
+
+  it('发到讨论里的话：先回一句是处理中，给了结果是已回复，都能打开讨论', () => {
+    seq = 0
+    const e = ev('user_input', 'user', { targetRef: 'D-1', entryNo: 2, deliveredTo: to('p-architect') })
+    const ack = ev('discussion_replied', 'p-architect', { ref: 'D-1', inputSeq: 1, ack: true })
+    expect(run([e, ack]).get(1)).toEqual({ kind: 'processing', target: 'p-architect', seq: 2, ref: 'D-1' })
+    expect(run([e, ack, ev('discussion_replied', 'p-architect', { ref: 'D-1', inputSeq: 1 })]).get(1)).toEqual({ kind: 'replied', target: 'p-architect', seq: 3, ref: 'D-1' })
   })
 })

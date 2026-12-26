@@ -1242,6 +1242,18 @@ describe('SessionManager', () => {
       await tick(m)
     }
 
+    it('启动宽限只计清醒时长：期间系统休眠不判启动失败（TK-579）', async () => {
+      await seedArchitect('good-sid')
+      fake()
+      let awake = 2_000
+      const m = make({ awake: () => awake })
+      await failStart(m)
+      expect(architect(m)?.status).toBe('starting')
+      awake = 31_000
+      await tick(m)
+      expect(architect(m)?.status).toBe('failed')
+    })
+
     it('--resume 的会话不存在：错误文本带真实原因，自动清掉 sessionId 以新会话重启（只回退一次）', async () => {
       await seedArchitect('stale-sid')
       fake()

@@ -424,7 +424,7 @@ export class MutexOps {
         if (mutexHolderOf(locks, def.id) || mutexQueueOf(locks, def.id).length === 0) continue
         const found = await this.firstCandidate(def.id, this.clock.now(), failed)
         if (!found || !this.checksPassed(found.candidate)) continue
-        if (await this.grant(found.candidate)) again = true
+        if (!(await found.candidate.ctx.mainTasks.gate(found.candidate.task)) && (await this.grant(found.candidate))) again = true
         else {
           failed.add(keyOf(found.candidate.ctx.cfg.slug, found.candidate.task.id))
           again = true // 换队列里的下一个试

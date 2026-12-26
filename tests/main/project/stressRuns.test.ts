@@ -104,6 +104,13 @@ describe('压力段（D-89 / TK-438）', () => {
     expect(h.svc.affects('TK-1')).toBe(true)
   })
 
+  it('子任务和主任务不进待跑清单、不写发布拦截标记：主任务的压力段在验收时跑', async () => {
+    const h = harness([mk('TK-1', 'merged', { stressCheck: true, main: { tentative: false } }), mk('TK-2', 'merged', { stressCheck: true, parentId: 'TK-1' })])
+    await h.svc.onMerged('TK-2')
+    await h.svc.onMerged('TK-1')
+    expect([h.tasks.get('TK-1')?.stressPending, h.tasks.get('TK-2')?.stressPending, await exists(markerPath())]).toEqual([undefined, undefined, false])
+  })
+
   it('项目没有声明压力段命令：标记了 stressCheck 也不进清单（否则永远清不掉）', async () => {
     const h = harness([mk('TK-1', 'merged', { stressCheck: true })])
     h.commands.v = []

@@ -7,6 +7,7 @@ import { ResourceOps, type ResourceOpsHost } from '../../../src/main/controller/
 import { TaskCycleService, type TaskCycleServiceHost } from '../../../src/main/controller/taskCycle'
 import type { ProjectContext } from '../../../src/main/controller/types'
 import { whenLocksIdle } from '../../../src/main/store/atomicFile'
+import { SleepLedger } from '../../../src/main/proc/awakeClock'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { MutexCheckResult, MutexView } from '../../../src/shared/mutexResources'
@@ -36,6 +37,7 @@ let check: ((command: string) => Promise<MutexCheckResult>) | undefined
 let checks: number
 let ops: ResourceOps
 let cycle: TaskCycleService
+let sleeps: SleepLedger
 let opened: ResourceOps[]
 
 function makeProject(slug: string, workers: string[]): Proj {
@@ -50,6 +52,7 @@ function makeProject(slug: string, workers: string[]): Proj {
     events,
     sessionNames: { architect: `${slug}-architect`, ...Object.fromEntries(workers.map((w) => [w, `${slug}-${w}`])) },
     sessions: { list: () => [...status].map(([name, st]) => ({ name, status: st })) },
+    mainTasks: { check: async () => undefined, gate: async () => undefined },
     appMerge: { active: undefined, yieldResource: () => undefined, kick: () => undefined },
     mergeDefer: { tick: async () => undefined, defer: () => undefined },
     stress: { maybeNotify: async () => undefined }
@@ -66,8 +69,10 @@ function makeProject(slug: string, workers: string[]): Proj {
 
 /** 新建一套控制器（同一数据目录再建一次 = app 重启） */
 async function boot(): Promise<void> {
+  sleeps = new SleepLedger(clock.now)
   const host = {
     contexts,
+    sleeps,
     baseEnv: {},
     deps: {
       paths: { dataDir: join(dir, 'data') },
@@ -369,6 +374,20 @@ describe('派单', () => {
     expect((await get(b, 'TK-1')).status).toBe('todo')
     expect(holderText()).toBeUndefined()
     expect(queueText()).toEqual(['b TK-1', 'a TK-2'])
+  })
+
+  it('两分钟里大部分时间在休眠：不收回派单（TK-579）', async () => {
+    await heldAndQueued()
+    await release(a, 'TK-1', 'w1')
+    await until(() => holderText() === 'b TK-1')
+    clock.advance(Math.max(0, Date.now() - clock.now()) + 20 * 60_000)
+    sleeps.noteSleep(19 * 60_000)
+    await cycle.checkDispatch()
+    await settle()
+    expect((await get(b, 'TK-1')).status).toBe('in_progress')
+    clock.advance(130_000)
+    await cycle.checkDispatch()
+    await until(() => holderText() === undefined)
   })
 
   it('项目关闭：释放占用；排队的跳过并保留位置，重新打开后继续排', async () => {

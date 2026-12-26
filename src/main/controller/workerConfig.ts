@@ -288,7 +288,7 @@ export class WorkerConfigService {
   private async applyProjectPatchLocked(ctx: ProjectContext, patch: ProjectSettingsPatch): Promise<ProjectConfig> {
     const prevProfile = ctx.cfg.modelProfile
     const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
-    for (const k of toggled) if (patch[k] === true) this.h.roleSwitch.check(ctx, k)
+    for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name

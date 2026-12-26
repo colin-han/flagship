@@ -9,6 +9,7 @@ import type { GateView } from '../../shared/restartGate'
 import { RELEASE_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId } from './types'
 import type { AppController } from '../appController'
+import { withExecScope } from '../execStats'
 
 /** UpdateReleaseService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type UpdateReleaseServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'openProject' | 'pendingDetail' | 'releaseTimer' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'selfProject' | 'settingsOps' | 'store' | 'updater' | 'windowsOf'>
@@ -24,10 +25,10 @@ export class UpdateReleaseService {
   /** 开始定期检查新版本（仅 enabled 时生效）。 */
   startUpdateChecks(): void {
     // 待发布内容（develop 领先 main）的检查不区分打包 / 开发模式。
-    void this.h.releaser.refresh()
-    this.h.releaseTimer ??= setInterval(() => void this.h.releaser.refresh(), RELEASE_CHECK_MS)
+    void withExecScope('发布状态', () => this.h.releaser.refresh())
+    this.h.releaseTimer ??= setInterval(() => void withExecScope('发布状态', () => this.h.releaser.refresh()), RELEASE_CHECK_MS)
 
-    void this.h.updater.start().catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
+    void withExecScope('自动更新', () => this.h.updater.start()).catch((e: unknown) => console.error('[更新] 启动更新检查失败：', errMsg(e)))
   }
 
   getAppLocation(): AppLocationInfo {

@@ -3,11 +3,12 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { applyFixes, checkSetupRepo, checkSetupTrust, runPreflight, type PreflightDeps } from '../../../src/main/project/preflight'
 import type { PreflightFixId } from '../../../src/shared/projectPreflight'
 import { GitSetupError, assertRepoAndBranch } from '../../../src/main/git/gitService'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { both, it } from '../../helpers/realGit'
 
 /** 真实 git：预检与一键补全（TK-210）。 */
 const run = promisify(execFile)
@@ -213,7 +214,7 @@ describe('预检与补全（真实 git）', () => {
       REAL_PROCESS_TIMEOUT_MS
     )
 
-    it(
+    both(
       'initRepo：当前分支 = 主工作分支、空的初始提交之后只有一个补全提交、原有文件仍未跟踪；重复执行幂等',
       async () => {
         identity()
@@ -322,7 +323,7 @@ describe('预检与补全（真实 git）', () => {
       REAL_PROCESS_TIMEOUT_MS
     )
 
-    it(
+    both(
       '已有仓库、工作区有其他改动与暂存：补全 .gitignore 只提交 .gitignore，其他改动原样保留',
       async () => {
         identity()

@@ -1,4 +1,4 @@
-import { filesPlaceholderQuoted } from './review/quickChange'
+import { filesPlaceholderQuoted, fillFiles } from './review/quickChange'
 import { globToRegExp } from './review/reviewDiff'
 
 /**
@@ -151,6 +151,13 @@ function normalizeQuick(raw: unknown): QuickChecks | undefined {
   }
   if (commands.length === 0 && testCommand === undefined && testFiles.length === 0) return undefined
   return { ...(commands.length > 0 ? { commands } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(testFiles.length > 0 ? { testFiles } : {}) }
+}
+
+/** 把主工作分支同步进主任务分支后跑的检查：直改检查就是 lint 和类型检查；没设就按改动选档。 */
+export function syncCheckCommands(mc: MergeChecks | undefined, files: readonly string[]): readonly string[] {
+  const quick = mc?.quick?.commands
+  if (quick?.length) return quick.map((c) => fillFiles(c, files))
+  return (tierOf(mc, files) ?? mc)?.commands ?? []
 }
 
 /** 改动的文件命中哪一档；undefined = 默认档。 */

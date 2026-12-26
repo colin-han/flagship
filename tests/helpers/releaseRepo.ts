@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { afterAll } from 'vitest'
 
 /** release.sh 脚本测试的临时环境：main（v0.1.0）与领先一个提交的 develop（仓库根检出 develop），origin 指向本地 bare 仓库。 */
 export interface ReleaseEnv {
@@ -27,12 +28,29 @@ const SCRIPT = resolve(__dirname, '../../scripts/release.sh')
 /** release.sh 调用的敏感信息扫描脚本，一并拷进临时仓库 */
 const SCAN_SCRIPTS = ['sensitive-scan.mjs', 'sensitive-scan-lib.mjs']
 
-export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boolean }): ReleaseEnv {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-rel-')))
+interface EnvOptions { withRemote: boolean; secondRemote?: boolean }
+
+const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+
+/** 每种初始仓库只建一次，用例拷贝一份（TK-572）：省去每个用例十几次 git。 */
+const templates = new Map<string, string>()
+afterAll(() => {
+  for (const dir of templates.values()) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  templates.clear()
+})
+
+function templateOf(opts: EnvOptions): string {
+  const key = `${opts.withRemote}-${opts.secondRemote ?? false}`
+  let dir = templates.get(key)
+  if (!dir) templates.set(key, (dir = buildTemplate(opts)))
+  return dir
+}
+
+function buildTemplate(opts: EnvOptions): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-rel-tpl-')))
   const repo = join(root, 'repo')
   const remote = join(root, 'remote.git')
   const remote2 = join(root, 'remote2.git')
-  const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'config', 'user.email', 't@t')
@@ -51,12 +69,27 @@ export function createReleaseEnv(opts: { withRemote: boolean; secondRemote?: boo
     }
   }
   git(repo, 'checkout', '-q', '-b', 'develop')
+  writeFileSync(join(repo, 'feature.txt'), 'feat\n')
+  git(repo, 'add', 'feature.txt')
+  git(repo, 'commit', '-q', '-m', 'feat')
+  return root
+}
+
+export function createReleaseEnv(opts: EnvOptions): ReleaseEnv {
+  const template = templateOf(opts)
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-rel-')))
+  cpSync(template, root, { recursive: true, preserveTimestamps: true })
+  const repo = join(root, 'repo')
+  const remote = join(root, 'remote.git')
+  const remote2 = join(root, 'remote2.git')
+  // 远端地址是绝对路径：改到拷贝后的位置
+  const config = join(repo, '.git/config')
+  writeFileSync(config, readFileSync(config, 'utf8').replaceAll(template, root))
   const commitFile = (name: string, message: string): void => {
     writeFileSync(join(repo, name), `${message}\n`)
     git(repo, 'add', name)
     git(repo, 'commit', '-q', '-m', message)
   }
-  commitFile('feature.txt', 'feat')
   return {
     root,
     repo,

@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, vi } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { defaultIntegrationDir, integrationDirFrom, integrationLocationOf, parseWorktreeList } from '../../../src/main/git/integrationDir'
 import { resolveSessionCwd } from '../../../src/main/git/gitService'
 import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import { makeSplitRepo } from './splitRepo'
+import { both, it } from '../../helpers/realGit'
 
 // 集成目录（检出主工作分支的目录）的解析，本机看板 TK-47：真实 git 仓库上的用例见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
@@ -45,7 +46,7 @@ describe('集成目录的解析（本机看板 TK-47）', () => {
     expect(defaultIntegrationDir(base)).toBe('/repo')
   })
 
-  it('仓库目录检出 main、主工作分支 feature/x 检出在另一个 worktree：集成目录是那个 worktree', async () => {
+  both('仓库目录检出 main、主工作分支 feature/x 检出在另一个 worktree：集成目录是那个 worktree', async () => {
     const r = await split()
     const cfg = { repoPath: r.repo, mainBranch: 'feature/x', worktreeRoot: r.worktreeRoot }
     const loc = await integrationLocationOf(cfg, run)

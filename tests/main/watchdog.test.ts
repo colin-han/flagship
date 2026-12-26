@@ -1,3 +1,4 @@
+import { AWAKE_BEAT_MS, SleepLedger } from '../../src/main/proc/awakeClock'
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, MergingInfo, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
 import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
@@ -667,6 +668,15 @@ describe('任务状态一致性巡检 (TK-49)', () => {
     })
   })
 
+  describe('主任务与子任务', () => {
+    it('子任务只合入了主任务分支：不报「不在主工作分支」；尝试性主任务等用户确认：不报久未合并', async () => {
+      const h = th([task('TK-1', 'review', { main: { tentative: true } }), task('TK-2', 'merged', { parentId: 'TK-1' })], [session('worker-1', 'idle')])
+      h.merged.set('task/TK-2', false)
+      for (let i = 0; i < 5; i++) await tick(h, 30)
+      expect(labels(h)).toEqual([])
+    })
+  })
+
   describe('merged 任务按 mergeCommit 判定（TK-202）', () => {
     it('分支 ref 被移走 / 覆盖，但 mergeCommit 已在主工作分支里：不告警；mergeCommit 不在主分支则仍按分支判定', async () => {
       const h = th([task('TK-1', 'merged', { mergeCommit: 'abc1234' }), task('TK-2', 'merged', { mergeCommit: 'def5678' })], [session('worker-1', 'idle')], {
@@ -1160,11 +1170,21 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
   describe('系统休眠不算时长（TK-256）', () => {
     const longReps = (x: ReturnType<typeof mh>): Array<{ key: string }> => x.h.reports.filter((r) => r.label === '命令长时间运行')
     const staleReps = (x: ReturnType<typeof mh>): Array<{ key: string }> => x.h.reports.filter((r) => r.key === 'merge-stale:p')
-    /** 单调时钟：只在“清醒”时前进；休眠时墙钟走了而它不动。 */
-    const mono = { v: 0 }
+    /** 账本的心跳在清醒时一直跑；休眠期间没有心跳，醒来时墙钟已跳过去。 */
+    let ledger: SleepLedger
     const sleepMh = (): ReturnType<typeof mh> => {
-      mono.v = 0
-      return mh({ monotonic: () => mono.v })
+      const clock = { now: (): number => x.h.clock.t }
+      ledger = new SleepLedger(clock.now)
+      const x: ReturnType<typeof mh> = mh({ sleeps: ledger })
+      ledger.observe()
+      return x
+    }
+    /** 从当前时刻起清醒 ms 毫秒 */
+    const awakeFor = (x: ReturnType<typeof mh>, ms: number): void => {
+      for (let left = ms; left > 0; left -= AWAKE_BEAT_MS) {
+        x.h.clock.t += Math.min(AWAKE_BEAT_MS, left)
+        ledger.observe()
+      }
     }
 
     it('两次巡检间隔远大于周期（休眠）：ps etime 与合并起点里的休眠不算，不报命令长时间运行 / 合并超时', async () => {
@@ -1190,8 +1210,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
       await x.h.wd.tick()
       // 醒来后新开始的合并与命令：清醒时长够了就报
       x.mergeAt.v = T0 + 90 * MIN
-      x.h.clock.t = T0 + 125 * MIN
-      mono.v += 35 * MIN // 醒来后这 35 分钟都是清醒的
+      awakeFor(x, 35 * MIN) // 醒来后这 35 分钟都是清醒的
       x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN)]
       await x.h.wd.tick()
       expect(staleReps(x)).toHaveLength(1)
@@ -1222,8 +1241,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
       const x = sleepMh()
       x.mergeAt.v = T0
       for (let i = 0; i <= 31; i++) {
-        x.h.clock.t = T0 + i * MIN
-        mono.v = i * MIN
+        if (i > 0) awakeFor(x, MIN)
         await x.h.wd.tick()
       }
       expect(staleReps(x)).toHaveLength(1)

@@ -1,7 +1,8 @@
 /** app 自动合并（docs/requirements/lead-slot.md §5）推给界面的状态。 */
 export interface AppMergeCurrent {
-  kind: 'merge' | 'stress'
-  /** merge：正在合并的任务 */
+  /** sync：把主工作分支同步进主任务分支 */
+  kind: 'merge' | 'stress' | 'sync'
+  /** merge：正在合并的任务；sync：主任务 */
   taskId?: string
   /** stress：覆盖的任务 */
   taskIds?: string[]

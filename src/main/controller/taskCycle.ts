@@ -17,7 +17,7 @@ import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'sleeps' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -251,7 +251,7 @@ export class TaskCycleService {
     const key = (name: string): string => `${slug}:${name}`
     // 1. 收回超时未确认的派单（2 分钟没确认 / 没开始执行）：任务回 todo，worker 暂标不可用并尝试拉起
     for (const t of await ctx.board.listTasks('in_progress')) {
-      if (!t.dispatchedAt || t.confirmedAt || !t.assignee || now - Date.parse(t.dispatchedAt) < DISPATCH_CONFIRM_MS) continue
+      if (!t.dispatchedAt || t.confirmedAt || !t.assignee || this.h.sleeps.awake(Date.parse(t.dispatchedAt), now) < DISPATCH_CONFIRM_MS) continue
       const worker = t.assignee
       if (await ctx.board.revokeDispatch(t.id, `${worker} 在 ${Math.round(DISPATCH_CONFIRM_MS / 60_000)} 分钟内没有确认（唤醒失败或会话无响应），已收回并改派`)) {
         this.unavailable.set(key(worker), now + UNAVAILABLE_MS)
@@ -260,7 +260,7 @@ export class TaskCycleService {
     }
     // 2. 规则计划：需要互斥资源的任务已在 dispatchPass 里派过，这里只给出它们的等待原因
     const input = await this.planInputOf(ctx, now)
-    const plan = planDispatch({ ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
+    const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
     if (JSON.stringify(plan.waits) !== prevWaits) {
@@ -276,6 +276,30 @@ export class TaskCycleService {
       } catch (e) {
         console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
       }
+    }
+  }
+
+  /**
+   * 子任务与主任务验收：派出前主任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
+   * 正在同步时给它留着 worker，同步完马上派；短时间内同步不了的，worker 先去做别的。
+   */
+  private async planWithMains(ctx: ProjectContext, input: DispatchInput): Promise<DispatchPlan> {
+    await ctx.mainTasks.check()
+    const skipped = new Map<string, string>()
+    const passed = new Set<string>()
+    for (;;) {
+      const plan = planDispatch({ ...input, resourceGate: (t) => skipped.get(t.id) ?? input.resourceGate?.(t) })
+      const held = new Map<string, string>()
+      const before = skipped.size
+      for (const { taskId } of plan.assignments) {
+        if (passed.has(taskId)) continue
+        const hold = await ctx.mainTasks.gate({ id: taskId })
+        if (!hold) passed.add(taskId)
+        else if (hold.skip) skipped.set(taskId, hold.reason)
+        else held.set(taskId, hold.reason)
+      }
+      if (skipped.size > before) continue
+      return { assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
     }
   }
 

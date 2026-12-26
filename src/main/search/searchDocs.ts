@@ -1,3 +1,4 @@
+import { IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { pinyin } from 'pinyin-pro'
 import type { Discussion, Phase, Scheduler, SessionConfig, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
@@ -72,11 +73,13 @@ const preview = (text: string | undefined): string | undefined => {
 /** 会话名 → 对外标签（W-n（显示名）/ 角色名）。 */
 export type Labeler = (sessionName: string) => string
 
-export function taskDoc(t: Task, label: Labeler): SearchDoc {
+export function taskDoc(t: Task, label: Labeler, all: readonly Task[] = []): SearchDoc {
+  const parent = t.parentId === undefined ? undefined : all.find((x) => x.id === t.parentId)
   const { content, history } = splitTaskBody(t.body)
   const comments = (t.comments ?? []).map((c) => ({ label: `留言 · ${mmdd(c.at)}`, text: `${c.author}：${c.body}` }))
   return {
     kind: 'task',
+    ...(t.parentId === undefined ? {} : { parentKey: t.parentId }),
     key: t.id,
     label: t.id,
     num: Number(t.id.slice(3)),
@@ -87,7 +90,7 @@ export function taskDoc(t: Task, label: Labeler): SearchDoc {
     history: [...history, ...comments],
     done: DONE_TASK.has(t.status),
     updatedAt: t.updatedAt,
-    meta: [`状态：${TASK_STATUS_TEXT[t.status]}`, ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
+    meta: [`状态：${unmergedToMain(t, all) ? IN_MAIN_LABEL : TASK_STATUS_TEXT[t.status]}`, ...(parent ? [`主任务：${parent.id} ${parent.title}`] : []), ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
     ...(preview(content) ? { preview: preview(content) } : {}),
     actions: [{ type: 'detail', label: '打开详情', target: t.id }],
     refs: [t.id]

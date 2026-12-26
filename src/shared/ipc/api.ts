@@ -5,7 +5,7 @@ import type { SchedulerUpdateInput } from '../scheduler'
 import type { RunStats, RunStatsQuery } from '../runStats'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
-import type { AppLocationInfo, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
+import type { AppLocationInfo, ConfigTarget, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
 import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
 import type { ReviewAction, ReviewAnchor, ReviewMode, ReviewView } from '../review/types'
 import type { DiscussionTopicInfo } from '../discussionTopic'
@@ -22,6 +22,7 @@ import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } fr
 import type { MentionObjectKind } from '../mentionObject'
 import type { GateView } from '../restartGate'
 import type { XThread } from '../crossProject'
+import type { TimelineCriteria, TimelineCursor, TimelinePage, TimelinePageRequest, TimelineQuery, TimelineUpdate } from '../timeline'
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
@@ -119,12 +120,27 @@ export interface FlagshipApi {
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
   setTerminalViewed(name: string | null): Promise<void>
-  listEvents(afterSeq?: number): Promise<FlagshipEvent[]>
+  /** 右栏、memory、Roadmap 面板要用的少数事件（讨论状态、memory 变化、Roadmap 往来） */
+  panelEvents(): Promise<FlagshipEvent[]>
+  /** 时间线的一段：主时间线，或某个对象的（docs/requirements/unified-timeline.md §12） */
+  timelinePage(req: TimelinePageRequest): Promise<TimelinePage>
+  /** 主时间线某个对象的组里，before 之前的消息 */
+  timelineGroup(where: TimelineCriteria, object: string, before: TimelineCursor, limit: number): Promise<TimelinePage>
+  /** 编号 after 之后新增的，加上 changed 指定的最新内容 */
+  timelineUpdate(q: TimelineQuery, after: number, changed: number[]): Promise<TimelineUpdate>
+  /** 搜索命中的编号，按时间升序 */
+  timelineSearch(where: TimelineCriteria, query: string): Promise<number[]>
+  /** 编号 after 之后别人发来的有几条，第一条是哪条 */
+  timelineUnread(after: number): Promise<{ count: number; firstSeq?: number }>
+  /** 时间线里出现过的发送者 */
+  timelineActors(): Promise<string[]>
   listDiscussions(): Promise<Discussion[]>
   /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
   discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
   /** html 主题的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；主题不是 html / 版本不存在时为 null */
   discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
+  /** html 主题主文件的源码（TK-569，复制页面文字用）；取不到返回 null */
+  discussionTopicHtml(id: string, version?: number): Promise<string | null>
   /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
   discussionReads(): Promise<DiscussionReads>
   /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */
@@ -152,7 +168,8 @@ export interface FlagshipApi {
   /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`） */
   /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
   sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
-  sendToObject(kind: MentionObjectKind, id: string, text: string, attachments?: Attachment[]): Promise<void>
+  /** viaMention：用 @ 选中对象发的传 true；点「回复」、在详情里发的不传 */
+  sendToObject(kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments?: Attachment[], viaMention?: boolean): Promise<void>
   /**
    * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（md / html 文档，或其余文本文件）。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
    * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）
@@ -402,11 +419,13 @@ export interface FlagshipApi {
   resourceDecide(batch: string, decision: import('../resources').ExclusiveDecision): Promise<import('../resources').ExclusiveRequest[]>
   /** 取消一条申请（设置页的队列） */
   resourceCancel(id: string): Promise<import('../resources').ExclusiveRequest>
-  /** 修改资源定义：可独占期、让出宽限、到期提醒 */
-  resourceUpdateDef(resource: string, patch: { exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
+  /** 切到「随时」前的预览（界面确认用） */
+  resourcePreviewAlways(): Promise<import('../resources').AlwaysPreview>
+  /** 修改资源定义：独占时段模式、可独占期、让出宽限、到期提醒 */
+  resourceUpdateDef(resource: string, patch: { availability?: import('../resources').Availability; exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
   /** 调整独占队列顺序（ids 为队列全部申请的新顺序） */
   resourceReorder(resource: string, ids: string[]): Promise<void>
-  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期 */
+  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期；「随时」下改为切到「禁止」 */
   resourceEndNow(resource: string): Promise<void>
   /** 互斥资源（TK-544）：新建；占用与队列在 resourceSnapshot().mutexes，变化经 onResourceChanged 推送 */
   mutexCreate(input: import('../mutexResources').MutexDefInput): Promise<import('../mutexResources').MutexResourceDef>

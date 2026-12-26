@@ -1,14 +1,22 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
 
-/** 进行中的 withLock 调用（含等锁阶段）：测试 teardown 删除临时目录前用 whenLocksIdle 等它们结束（TK-142）。 */
-const activeLocks = new Set<Promise<unknown>>()
+/** 进行中的 withLock 调用（含等锁阶段）→ 锁文件路径 */
+const activeLocks = new Map<Promise<unknown>, string>()
 
-/** 等所有进行中的 withLock 结束（成功或失败都算）；之后才能放心删除它们用到的目录。 */
-export async function whenLocksIdle(): Promise<void> {
-  while (activeLocks.size > 0) await Promise.allSettled([...activeLocks])
+/**
+ * 等进行中的 withLock 结束（成功或失败都算），之后才能放心删除它们用到的目录：关闭 / 删除项目（TK-576）、测试清理（TK-142）。
+ * 传 dir 时只等锁文件在这个目录下的。每次调用都有上限（等锁约 20 秒、持锁 LOCK_MAX_HOLD_MS），不会一直等。
+ */
+export async function whenLocksIdle(dir?: string): Promise<void> {
+  const active = (): Promise<unknown>[] => [...activeLocks].filter(([, target]) => dir === undefined || target.startsWith(dir + sep)).map(([p]) => p)
+  while (active().length > 0) {
+    await Promise.allSettled(active())
+    // 一个写完接着写下一个的，让它有机会开始
+    await new Promise((r) => setImmediate(r))
+  }
 }
 
 /** 锁丢失 / 释放失败的日志出口（默认 console.warn）；测试可替换以断言。 */
@@ -51,7 +59,7 @@ export function withLock<T>(lockTarget: string, fn: () => Promise<T>, opts: Lock
     () => undefined,
     () => undefined
   )
-  activeLocks.add(tracked)
+  activeLocks.set(tracked, lockTarget)
   void tracked.finally(() => activeLocks.delete(tracked))
   return run
 }

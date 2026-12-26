@@ -1,8 +1,10 @@
 import { useId, useState } from 'react'
-import { assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAnswered, otherIndex, setOtherText, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@flagship/board-core'
+import { CONFIRM_ABANDON_PICK, CONFIRM_QUESTION_ID, isTaskClosed, assembleAnswer, hasOther, initialAnswers, isFormComplete, isQuestionAnswered, otherIndex, setOtherText, togglePick, type FormAnswer, type FormAnswers, type FormQuestion } from '@flagship/board-core'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
+import { childrenOf } from '../mainView'
+import type { Task } from '@shared/types'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 
 /**
@@ -58,28 +60,68 @@ export function FormFields({ questions, answers, readOnly, onChange }: { questio
   )
 }
 
+function AbandonWarning({ main, busy, onConfirm, onCancel }: { main: Task; busy: boolean; onConfirm(): void; onCancel(): void }): React.JSX.Element {
+  const tasks = useStore((s) => s.tasks)
+  const open = childrenOf(main.id, tasks).filter((c) => !isTaskClosed(c))
+  return (
+    <div className="dform-abandon" role="alert" data-testid="abandon-confirm">
+      <div>
+        放弃后 {main.id}《{main.title}》会取消{open.length > 0 ? '，下面没完成的子任务一起取消：' : '，没有未完成的子任务。'}
+      </div>
+      {open.length > 0 ? (
+        <ul>
+          {open.map((c) => (
+            <li key={c.id}>
+              {c.id} {c.title}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div>所有分支都保留，主工作分支不受影响。</div>
+      <div className="dform-actions">
+        <button type="button" className="btn small danger" disabled={busy} data-testid="abandon-confirm-yes" onClick={onConfirm}>
+          确认放弃
+        </button>
+        <button type="button" className="btn small" onClick={onCancel}>
+          再想想
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /**
  * 讨论里的一张表单：未作答可点选并提交（组装成普通讨论回复）；已作答只读回显（answered 为所选内容）。
  * formKey 标识表单所在位置（问题陈述 / 第 i 条记录），写入答复末尾的 answer 注释。
  */
 export function DiscussionForm({ discussionId, formKey, questions, answered }: { discussionId: string; formKey: string; questions: readonly FormQuestion[]; answered?: FormAnswers }): React.JSX.Element {
   const reportError = useStore((s) => s.reportError)
-  const [answers, setAnswers] = useState<FormAnswers>(() => initialAnswers(questions))
-  const [note, setNote] = useState('')
+  // 主时间线和讨论详情里是同一张表单：没提交的答案放在 store 里，两边一致，重新排版也不会丢
+  const key = `${discussionId}:${formKey}`
+  const draft = useStore((s) => s.formDrafts[key])
+  const setDraft = useStore((s) => s.setFormDraft)
+  const { answers, note } = draft ?? { answers: initialAnswers(questions), note: '' }
   const hint = useMultilineHint()
   const [busy, setBusy] = useState(false)
   const readOnly = answered !== undefined
   const complete = isFormComplete(questions, answers)
+  // 尝试性主任务的确认：选了「放弃」要再确认一次，写明会取消什么
+  const main = useStore((s) => (readOnly ? undefined : s.tasks.find((t) => t.main?.confirm === discussionId)))
+  const abandoning = main !== undefined && answers[CONFIRM_QUESTION_ID]?.picked[0] === CONFIRM_ABANDON_PICK
+  const [armed, setArmed] = useState(false)
+  if (armed && !abandoning) setArmed(false)
   const submit = (): void => {
+    if (abandoning && !armed) return setArmed(true)
     setBusy(true)
     window.flagship
       .replyDiscussion(discussionId, assembleAnswer(formKey, questions, answers, note))
+      .then(() => setDraft(key, undefined))
       .catch((e: unknown) => reportError(`提交答复失败：${errMsg(e)}`))
       .finally(() => setBusy(false))
   }
   return (
     <div className={`dform${readOnly ? ' dform-done' : ''}`} data-testid="discussion-form" data-answered={readOnly}>
-      <FormFields questions={questions} answers={readOnly ? answered : answers} readOnly={readOnly} onChange={(id, next) => setAnswers((cur) => ({ ...cur, [id]: next }))} />
+      <FormFields questions={questions} answers={readOnly ? answered : answers} readOnly={readOnly} onChange={(id, next) => setDraft(key, { answers: { ...answers, [id]: next }, note })} />
       {readOnly ? (
         <div className="hint">已作答</div>
       ) : (
@@ -91,7 +133,7 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
               rows={2}
               value={note}
               placeholder="补充说明（可选，Enter 提交答复，Shift+Enter 换行）"
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => setDraft(key, { answers, note: e.target.value })}
               onKeyDown={(e) => {
                 hint.noteKey(composerKeyOf(e), note)
                 // 单行 Enter 提交（题目没答完 / 提交中时只吞掉回车；补充说明为空时 Enter 不提交）；多行 ⌘/Ctrl+Enter 提交（TK-255）
@@ -101,6 +143,7 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
               }}
             />
           </div>
+          {armed && main ? <AbandonWarning main={main} busy={busy} onConfirm={submit} onCancel={() => setArmed(false)} /> : null}
           <div className="dform-actions">
             <button type="button" className="btn small primary" disabled={!complete || busy} title={complete ? sendButtonTitle(note, isMacPlatform(), '提交答复') : '还有必答题没答'} onClick={submit}>
               提交答复 <span className="send-hint">{sendKeyHint(note, isMacPlatform())}</span>

@@ -81,6 +81,16 @@ describe('checkReleases', () => {
     expect(r).toEqual(['TK-1', 'TK-3'])
     expect(released).toEqual([['TK-1', 'TK-3', 'main', 'f00dfee']])
   })
+  it('主任务没合回时，已合入它分支的子任务不算已发布，也不去查；合回并发布后一起标记', async () => {
+    const main = (status: Task['status']): Task => task('TK-1', { status, main: { tentative: false }, ...(status === 'merged' ? { mergeCommit: 'c1' } : {}) })
+    const sub = task('TK-3', { parentId: 'TK-1', mergeCommit: 'c3' })
+    const run = async (m: Task): Promise<[string[], string[]]> => {
+      const d = deps(h)
+      return [await checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [m, sub], board: fakeBoard().board, deps: d }), d.calls]
+    }
+    expect(await run(main('todo'))).toEqual([[], []])
+    expect((await run(main('merged')))[0]).toEqual(['TK-1', 'TK-3'])
+  })
   it('缺 mergeCommit 的先回填再判定；回填不到的标记无法判定并跳过；已标记过的不再回填', async () => {
     const { board, info, released } = fakeBoard()
     const d = deps((a) => (a[0] === 'log' ? (a.some((x) => x.includes('TK-1')) ? 'm1\n' : '') : h(a)))
@@ -103,5 +113,37 @@ describe('checkReleases', () => {
     expect(d1.calls).toEqual([])
     expect(await checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [task('TK-2', { mergeCommit: 'c2' })], board: a.board, deps: deps(h) })).toEqual([])
     expect(a.released).toEqual([])
+  })
+})
+
+describe('checkReleases：发布分支没动就不重复查 (TK-577)', () => {
+  const board = { recordMergeInfo: () => Promise.resolve(), markReleased: (ids: string[]) => Promise.resolve(ids) }
+  const setup = () => {
+    const state = { release: 'r1', included: new Set<string>() }
+    const d = deps((a) => (a[0] === 'rev-parse' ? `${state.release}\n` : a[0] === 'rev-list' ? (state.included.has(a[2]?.split('..')[1] ?? '') ? '0\n' : '1\n') : undefined))
+    const memo = new Map<string, string>()
+    const run = () => checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [task('TK-1', { mergeCommit: 'c1' }), task('TK-2', { mergeCommit: 'c2' })], board, deps: d, memo })
+    const revLists = () => d.calls.filter((c) => c.startsWith('rev-list')).length
+    return { state, d, run, revLists }
+  }
+
+  it('第二轮只解析一次发布分支；分支一动立即用新提交重新判定', async () => {
+    const { state, d, run, revLists } = setup()
+    expect(await run()).toEqual([])
+    expect(revLists()).toBe(2)
+    d.calls.length = 0
+    expect(await run()).toEqual([])
+    expect(d.calls).toEqual(['rev-parse --verify main^{commit}'])
+    state.release = 'r2'
+    state.included.add('c1')
+    d.calls.length = 0
+    expect(await run()).toEqual(['TK-1'])
+    expect(revLists()).toBe(2)
+  })
+
+  it('解析不出发布分支时本轮跳过，不用旧结果', async () => {
+    const d = deps(() => undefined)
+    expect(await checkReleases({ repo: '/r', mainBranch: 'develop', releaseBranch: 'main', tasks: [task('TK-1', { mergeCommit: 'c1' })], board, deps: d, memo: new Map() })).toEqual([])
+    expect(d.calls).toHaveLength(1)
   })
 })

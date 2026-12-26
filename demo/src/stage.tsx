@@ -4,6 +4,7 @@ import { App } from '../../src/renderer/App'
 import { useArchiveRequests } from '../../src/renderer/archiveRequests'
 import { useResources } from '../../src/renderer/resourceStore'
 import { useStore } from '../../src/renderer/store'
+import { resetFeeds } from '../../src/renderer/timelineFeed'
 import { fake, resetStorage, setDemoNow } from './environment'
 import type { DemoFrame } from './state'
 import type { DemoTarget, TypingTarget } from './types'
@@ -61,6 +62,7 @@ export class Stage {
     this.host?.remove()
 
     fake.load(frame)
+    resetFeeds()
     setDemoNow(frame.world.now)
     resetStorage(this.prefs)
     for (const store of [useStore, useResources, useArchiveRequests]) (store as { setState(s: unknown, replace: true): void }).setState(store.getInitialState(), true)

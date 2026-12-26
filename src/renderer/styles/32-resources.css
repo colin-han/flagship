@@ -64,3 +64,8 @@
 .mutex-test-result { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .mutex-test-result[data-status='busy'] { color: var(--orange); }
 .mutex-test-result[data-status='failed'] { color: var(--red); }
+
+/* 独占时段下拉框（TK-583）：左栏底部放不下时换行 */
+.app-version { flex-wrap: wrap; }
+.availability-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.resource-form .resource-field > .ui-select { align-self: flex-start; }

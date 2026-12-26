@@ -8,6 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { writeCliAccess } from '../../../src/main/external/access'
 import { cliInstallState, installCli, uninstallCli } from '../../../src/main/external/cliInstall'
 import { startMcpServer } from '../../../src/main/mcp/mcpServer'
+import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
+import { closeTimeline } from '../../../src/main/store/timeline/timelineStore'
 import { ACCESS_FILE, type CliAccess, type SendRequest } from '../../../src/shared/externalMessages'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeHarness, OUTSIDE, type Harness } from './harness'
@@ -49,7 +51,7 @@ beforeAll(async () => {
   dataDir = join(tmp, 'appdata', 'Flagship-dev')
   await mkdir(dataDir, { recursive: true })
   // 与 electron-vite 的主进程构建一样打成 cjs，再用 node 执行（真实 app 里由 Electron 自带的运行时执行）
-  await build({ configFile: false, logLevel: 'error', build: { ssr: join(ROOT, 'src/main/cli.ts'), outDir: join(tmp, 'out'), rollupOptions: { output: { format: 'cjs', entryFileNames: 'cli.cjs' } } } })
+  await build({ configFile: false, logLevel: 'error', ssr: { noExternal: true }, build: { ssr: join(ROOT, 'src/main/cli.ts'), outDir: join(tmp, 'out'), rollupOptions: { output: { format: 'cjs', entryFileNames: 'cli.cjs' } } } })
   cli = join(tmp, 'out', 'cli.cjs')
   h = await makeHarness({ realTimers: true })
   port = await freePort()
@@ -153,6 +155,38 @@ it('--message - 从标准输入读；--help 返回 0；sessions 的两种输出'
   const list = JSON.parse((await flagship(['sessions', '--json'])).stdout) as unknown[]
   expect(list[0]).toEqual({ project: 'demo', projectName: 'Demo 项目', name: 'W-H-1', id: 'W-1', role: 'worker-1', status: 'busy', pid: 100 })
   expect((await flagship(['sessions'])).stdout).toContain('demo\tW-H-1\tbusy\t100')
+})
+
+describe('export：消息数据库写回原来的文件格式（TK-559）', () => {
+  it('app 在运行时拒绝；--out 只写一份；不带 --out 改回旧格式；参数错误与没有数据库的项目', async () => {
+    const env = { FLAGSHIP_APP_DATA_DIR: join(tmp, 'export') }
+    const dir = join(tmp, 'export', 'Flagship-dev', 'projects', 'demo')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'project.json'), '{}')
+    const line = '{"seq":1,"ts":"t","actor":"user","kind":"user_input","text":"消息"}\n'
+    await writeFile(join(dir, 'events.jsonl'), line)
+    await ensureTimeline(dir)
+    closeTimeline(dir)
+
+    expect((await flagship(['export'], env)).code).toBe(2)
+    expect((await flagship(['export', '--project', 'none'], env)).code).toBe(2)
+    await writeFile(join(tmp, 'export', 'Flagship-dev', ACCESS_FILE), JSON.stringify({ port, token: 'x' }))
+    const busy = await flagship(['export', '--project', 'demo'], env)
+    expect(busy).toMatchObject({ code: 8 })
+    expect(busy.stderr).toContain('正在运行')
+    await rm(join(tmp, 'export', 'Flagship-dev', ACCESS_FILE))
+
+    const out = join(tmp, 'exported')
+    expect(await flagship(['export', '--project', 'demo', '--out', out], env)).toMatchObject({ code: 0, stderr: '' })
+    expect(await readFile(join(out, 'events.jsonl'), 'utf8')).toBe(line)
+    expect((await stat(join(dir, 'timeline.db'))).size).toBeGreaterThan(0)
+    expect((await flagship(['export', '--project', 'demo', '--out', out], env)).code).toBe(2)
+
+    expect((await flagship(['export', '--project', 'demo', '--json'], env)).code).toBe(0)
+    expect(await readFile(join(dir, 'events.jsonl'), 'utf8')).toBe(line)
+    await expect(stat(join(dir, 'timeline.db'))).rejects.toThrow()
+    expect((await flagship(['export', '--project', 'demo'], env)).code).toBe(8)
+  })
 })
 
 describe('本地接口', () => {

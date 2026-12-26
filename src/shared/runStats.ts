@@ -19,6 +19,11 @@ export interface StatMessage {
   repliedAt?: number
   /** 答复对应关系靠时间推测 */
   inferred: boolean
+  /** 首个给出结果（没标 ack）的答复时间（TK-567） */
+  resultAt?: number
+  resultInferred: boolean
+  /** 只先回了一句、结果不用再等的原因 */
+  noResult?: NoReplyReason
   /** 有送达记录时的送达时间 */
   deliveredAt?: number
   /** 送达时 Architect 是否正忙（有忙碌记录时） */
@@ -46,6 +51,8 @@ export interface LatencyBucket {
   answered: number
   /** 没有已答复的消息时为 null（画成空白，不是 0） */
   avgMs: number | null
+  /** 给出结果的平均时间；同样没有数据为 null */
+  resultAvgMs: number | null
 }
 
 export interface StatItem {
@@ -68,6 +75,10 @@ export interface DurationSummary {
 
 export interface LatencyStats {
   total: DurationSummary
+  /** 从发消息到给出结果（TK-567） */
+  result: DurationSummary
+  /** 只先回了一句、还没给结果的；ms = 已等多久 */
+  pending: StatItem[]
   buckets: LatencyBucket[]
   /** 范围内的消息总数（含未答复与不需要答复的） */
   messages: number
@@ -126,6 +137,8 @@ export interface WorkerUsage {
 
 export interface RunStats {
   latency: LatencyStats
+  /** 从哪个版本起区分「先回一句」与结果；本机还没运行过带该功能的版本时没有 */
+  ackSince?: { at: number; version: string }
   architect: ArchitectStats
   flow: FlowStats
   workers: { since?: number; rows: WorkerUsage[] }

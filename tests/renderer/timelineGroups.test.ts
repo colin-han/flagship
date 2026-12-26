@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { classifyEvents, errorLabel, foldedNotices, groupTimeline, isRecoveredNotice, mergeNoticeRepeats, repeatLabel, summarizeGroup } from '../../src/renderer/timelineGroups'
+import { groupTimeline } from '../helpers/groupTimeline'
+import { classifyEvents, errorLabel, foldedNotices, isRecoveredNotice, mergeNoticeRepeats, repeatLabel, summarizeGroup } from '../../src/renderer/timelineGroups'
 
 let seq = 0
 const ev = (

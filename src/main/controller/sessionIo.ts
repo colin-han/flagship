@@ -7,7 +7,8 @@ import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, Sessi
 
 import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
@@ -19,6 +20,7 @@ import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { WindowId, ProjectContext } from './types'
+import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -132,6 +134,12 @@ export class SessionIoService {
     return { url: artifactUrl(ctx.cfg.slug, docId, info.main), main: info.main, layout: info.layout, version: info.version }
   }
 
+  /** html 主题主文件的源码（TK-569）：version 缺省 = 当前版本；取不到返回 null。 */
+  async discussionTopicHtml(windowId: WindowId, id: string, version?: number): Promise<string | null> {
+    const info = await this.h.requireBound(windowId).board.topicInfo(id, version)
+    return info ? readFile(join(info.dir, info.main), 'utf8').catch(() => null) : null
+  }
+
   /** 预览协议用：讨论 html 主题的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */
   async discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> {
     const m = /^discussion:(D-\d+)(?:@(?:v(\d+)|(repo)))?$/.exec(docId)
@@ -239,10 +247,11 @@ export class SessionIoService {
     return this.h.requireBound(windowId).board.listTasks()
   }
 
-  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus): Promise<void> {
+  async replyDiscussion(windowId: WindowId, id: string, body: string, status?: DiscussionStatus, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true })
-    this.h.notifyDiscussionReplied(ctx, d, body)
+    let seq = 0
+    const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true, onSaved: (n) => (seq = n), ...(input ? { input } : {}) })
+    this.h.notifyDiscussionReplied(ctx, d, body, seq)
   }
 
   // ---------- 审查讨论（D-122） ----------
@@ -267,7 +276,7 @@ export class SessionIoService {
   async reviewSubmit(windowId: WindowId, id: string, overall: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const r = await ctx.reviews.submit(id, overall)
-    this.h.notifyDiscussionReplied(ctx, r.discussion, `${r.text}${reviewSubmitHint(id)}`)
+    this.h.notifyDiscussionReplied(ctx, r.discussion, `${r.text}${reviewSubmitHint(id)}`, r.seq)
   }
 
   reviewAction(windowId: WindowId, id: string, action: ReviewAction, version: number): Promise<string> {

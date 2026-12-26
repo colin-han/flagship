@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
 import { adjustSuffix, buildRouting, parseRoute, shortTarget } from '../../src/renderer/routing'
-import { groupTimeline } from '../../src/renderer/timelineGroups'
+import { groupTimeline } from '../helpers/groupTimeline'
 
 let seq = 0
 const ev = (kind: EventKind, text: string, extra: Partial<FlagshipEvent> = {}): FlagshipEvent => ({

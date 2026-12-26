@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventKind, FlagshipEvent } from '@shared/types'
-import { groupTimeline } from '../../src/renderer/timelineGroups'
+import { groupTimeline } from '../helpers/groupTimeline'
 
 /** 混合事件：含用户输入、转发、告警 error、重发，覆盖 buildRouting / classifyEvents 的全部路径。 */
 function gen(n: number): FlagshipEvent[] {

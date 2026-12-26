@@ -14,6 +14,10 @@ describe('messageMenuItems（TK-301）', () => {
     expect(keys(input({ event: { kind: 'message_to_user', actor: 'architect' } }))).toEqual(['copy-text', 'copy-markdown', 'reply'])
     expect(keys(input({ event: { kind: 'task_updated' as FlagshipEvent['kind'] } }))).toEqual(['copy-text', 'copy-markdown'])
   })
+  it('详情面板里的回复是引用进输入框，显示为「引用回复」', () => {
+    const label = (quote?: boolean): string | undefined => messageMenuItems(input({ ...(quote === undefined ? {} : { quote }) })).find((x) => x.key === 'reply')?.label
+    expect([label(), label(false), label(true)]).toEqual(['回复', '回复', '引用回复'])
+  })
   it('用户消息：能移走才有"移到其他项目…"，未送达才有"重新发送"', () => {
     expect(keys(input())).toEqual(['copy-text', 'copy-markdown', 'reply'])
     expect(keys(input({ canMove: true, resendable: true }))).toEqual(['copy-text', 'copy-markdown', 'reply', 'move', 'resend'])

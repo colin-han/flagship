@@ -34,6 +34,9 @@ import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
+import { openTimeline, type TimelineNote } from '../store/timeline/openTimeline'
+import { whenLocksIdle } from '../store/atomicFile'
+import { closeTimeline } from '../store/timeline/timelineStore'
 import { APP_VERSION } from '../../shared/version'
 import { labelOfSessionName, sessionLabel } from '../../shared/workerIdentity'
 import { notifyMergeEvent } from '../project/mergeNotice'
@@ -45,6 +48,10 @@ import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
+
+/** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
+const AGENT_MESSAGE_MS = 30_000
+const readAgentMessages = (ctx: ProjectContext): void => void ctx.agentMessages.collect().catch((e: unknown) => console.error('[agent 消息] 读取失败：', errMsg(e)))
 
 /** 项目生命周期：创建 / 打开 / 恢复、窗口绑定与激活 */
 export class ProjectLifecycleService {
@@ -212,6 +219,10 @@ export class ProjectLifecycleService {
             reconcile: async (setupResults) => {
               // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
               if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
+              // 新项目一开始就用消息数据库（TK-559）；建不成时照常使用文件，下次打开再试
+              await openTimeline(this.h.deps.paths.projectDir(cfg.slug))
+                .then((notes) => this.reportTimeline(ctx, notes))
+                .catch((e: unknown) => console.error(`[消息数据库] 新项目 ${cfg.slug} 启用失败：`, errMsg(e)))
               this.h.contexts.set(cfg.slug, ctx)
               if (windowId !== undefined) this.bind(windowId, ctx)
               else {
@@ -306,6 +317,14 @@ export class ProjectLifecycleService {
     })
   }
 
+  /** 消息数据库的迁移结果：写日志；需要用户知道的问题记到时间线上。 */
+  private async reportTimeline(ctx: ProjectContext, notes: readonly TimelineNote[]): Promise<void> {
+    for (const n of notes) {
+      console.log(`[消息数据库] 项目 ${ctx.cfg.slug}：${n.text}`)
+      if (n.problem) await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'error', text: n.text })
+    }
+  }
+
   /** 载入项目上下文（还没有则新建）：取消归档、补默认会话、迁移配置、写出提示词；不绑定窗口、不激活。 */
   private async loadContext(slug: string, onStage?: (patch: Partial<LoadingState>) => void, progress?: (label: string) => void): Promise<{ ctx: ProjectContext; added: ProjectConfig['sessions'] }> {
     let ctx = this.h.contexts.get(slug)
@@ -332,10 +351,18 @@ export class ProjectLifecycleService {
     const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
     const cwdMoved = await this.h.workers.migrateRepoSessionsToIntegration(reviewerMoved.cfg)
     const cfg = cwdMoved.cfg
+    // 消息和事件迁移到数据库（TK-559）：在读看板之前；已迁移的项目立即返回
+    progress?.('openTimeline（消息数据库）')
+    const timelineNotes = await openTimeline(this.h.deps.paths.projectDir(slug), (note) => {
+      onStage?.({ note })
+      progress?.(note)
+    })
+    onStage?.({ note: undefined })
     if (!ctx) {
       progress?.('buildContext（构建项目上下文）')
       ctx = this.h.contexts_.buildContext(cfg)
     } else for (const session of added) ctx.sessions.addSession(session)
+    await this.reportTimeline(ctx, timelineNotes)
     // reviewer 迁到自己的 worktree（TK-514）：已在旧目录运行的会话空闲时以新会话重启到新目录
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
@@ -430,7 +457,9 @@ export class ProjectLifecycleService {
       }),
       note: (line) => startup?.note?.(line),
       report: (detail) => this.h.reportAppError(detail),
-      ...(wdCfg?.timeoutMs !== undefined ? { timeoutMs: wdCfg.timeoutMs } : {})
+      ...(wdCfg?.timeoutMs !== undefined ? { timeoutMs: wdCfg.timeoutMs } : {}),
+      ...(wdCfg?.setTimer ? { setTimer: wdCfg.setTimer } : {}),
+      ...(wdCfg?.clearTimer ? { clearTimer: wdCfg.clearTimer } : {})
     })
     watchdog.start()
     try {
@@ -600,7 +629,8 @@ export class ProjectLifecycleService {
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
-      if (BOARD_KINDS.has(e.kind)) this.h.pushProject(slug, IPC_PUSH.boardChanged)
+      // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
+      if (BOARD_KINDS.has(e.kind) || e.entryNo !== undefined) this.h.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
       // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
       // 请求合并也会让任务离开执行中：有互斥资源时要立即释放（TK-544）
@@ -610,6 +640,8 @@ export class ProjectLifecycleService {
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
+      // 尝试性主任务的确认：请求合并、任务变化、讨论里有回复或状态变化
+      if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
@@ -630,8 +662,17 @@ export class ProjectLifecycleService {
       .catch((e: unknown) => console.error(`[派单] 项目 ${slug} 迁移旧任务失败：`, errMsg(e)))
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
-    void ctx.runLog.start()
+    void ctx.runLog.start(APP_VERSION)
+    readAgentMessages(ctx)
+    ctx.agentMessageTimer = setInterval(() => readAgentMessages(ctx), AGENT_MESSAGE_MS)
+    ctx.agentMessageTimer.unref?.()
+    const lastStatus = new Map<string, SessionRuntime['status']>()
     ctx.sessions.on('change', (all: SessionRuntime[]) => {
+      // 做完一轮：之后送达的算新的一轮（来源追溯用）
+      for (const s of all) {
+        if (s.status === 'idle' && lastStatus.get(s.name) === 'busy') ctx.links.idle(s.name)
+        lastStatus.set(s.name, s.status)
+      }
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
       if (!ctx.activated) return
@@ -679,7 +720,7 @@ export class ProjectLifecycleService {
       if (kind === 'merge_result') {
         const t = await ctx.board.getTask(taskId)
         // 失败只影响打回时的线索，不影响通知本身
-        if (t.status === 'merged' && t.mergeCommit) await ctx.quick.onTaskMerged(t.mergeCommit).catch((e: unknown) => console.error('[直改] 更新未检查清单失败：', errMsg(e)))
+        if (t.status === 'merged' && t.mergeCommit && t.parentId === undefined) await ctx.quick.onTaskMerged(t.mergeCommit).catch((e: unknown) => console.error('[直改] 更新未检查清单失败：', errMsg(e)))
       }
       await notifyMergeEvent(
         {
@@ -713,6 +754,7 @@ export class ProjectLifecycleService {
     ctx.activated = false
     if (this.h.started.remove(ctx.cfg.slug)) this.broadcastRunning()
     ctx.sessions.stopPolling()
+    clearInterval(ctx.agentMessageTimer)
     ctx.sessions.removeAllListeners('change')
     ctx.sessions.removeAllListeners('polled')
     if (ctx.pushListener) ctx.events.off('event', ctx.pushListener)
@@ -779,6 +821,9 @@ export class ProjectLifecycleService {
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
+      // 不等结果的后台写入（看板对账、待送达消息、运行记录等）还在写时，删除项目会失败，或把目录又建出来（TK-576）
+      await ctx.runLog.idle()
+      await whenLocksIdle(ctx.dir)
       this.h.contexts.delete(slug)
       if (this.h.resources.service.mutexDefs().length > 0) void this.h.taskCycle.checkDispatch() // 释放的互斥资源可以给别的项目了
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
@@ -1008,6 +1053,7 @@ export class ProjectLifecycleService {
     if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
     const { failed } = await this.closeNow(slug)
+    closeTimeline(this.h.deps.paths.projectDir(slug))
     const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts))
     const skipped = report.items.filter((i) => !i.ok)
     console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)

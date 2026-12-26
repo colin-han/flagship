@@ -1440,6 +1440,11 @@ describe('app 自动合并（TK-557）', () => {
     const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...cfg, ...(on ? { appMerge: true } : {}) }, names)
     expect(guideTopics(vars(false))).toContain('review-landing')
     expect(guideTopics(vars(true))).not.toContain('review-landing')
+    // 主任务与子任务只在 app 自动合并时可用
+    expect(guideTopics(vars(false))).not.toContain('subtasks')
+    expect(readGuide('subtasks', 'architect', vars(true))).toContain('拿不准就 `tentative=true`')
+    for (const on of [false, true]) expect(renderPrompt('architect', vars(on)).includes('guide(subtasks)')).toBe(on)
+    for (const on of [false, true]) expect(renderPrompt('worker-1', vars(on)).includes('子任务从主任务分支切出')).toBe(on)
     expect(readGuide('resources', 'worker-1', vars(false))).toContain('## reviewer')
     expect(readGuide('resources', 'worker-1', vars(true))).not.toContain('reviewer')
   })

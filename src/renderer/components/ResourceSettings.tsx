@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { formatHM, LOCAL_COMPUTE, queueOf, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
+import { availabilityOf, formatHM, LOCAL_COMPUTE, queueOf, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
 import { errMsg } from '../newProjectLogic'
 import { buildResourcePatch, formOfDef, moveInQueue, queueHint, REQUEST_STATUS_LABEL, statusBarView, windowText, type ResourceForm } from '../resourceLogic'
 import { useResources } from '../resourceStore'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
 import { MutexSettings } from './MutexSettings'
+import { AvailabilitySelect } from './AvailabilitySelect'
 
 /**
  * 设置 → 资源（TK-493，docs/requirements/resources.md §7）：资源列表、可独占期（可编辑，支持跨零点）、让出宽限与到期提醒、
@@ -65,7 +66,7 @@ function ResourceCard({ def }: { def: ResourceDef }): React.JSX.Element {
       ) : null}
       <DefForm def={def} />
       <Queue resource={def.id} queue={queue} nameOf={nameOf} />
-      <EndNow resource={def.id} active={!!state && state.phase !== 'shared'} />
+      <EndNow resource={def.id} active={!!state && state.phase !== 'shared'} always={availabilityOf(def) === 'always'} />
     </section>
   )
 }
@@ -105,6 +106,13 @@ function DefForm({ def }: { def: ResourceDef }): React.JSX.Element {
 
   return (
     <div className="resource-form" data-testid="resource-form">
+      {def.id === LOCAL_COMPUTE ? (
+        <div className="resource-field">
+          <span className="settings-label">独占时段</span>
+          <AvailabilitySelect testId="resource-availability" />
+          <span className="dim">随时：已批准的申请立刻排队执行；禁止：一直等到解除；固定时段：按下面的可独占期。修改立即生效，所有项目共用。</span>
+        </div>
+      ) : null}
       <div className="resource-field">
         <span className="settings-label">可独占期</span>
         <div className="resource-windows">
@@ -125,6 +133,7 @@ function DefForm({ def }: { def: ResourceDef }): React.JSX.Element {
             + 添加可独占期
           </button>
         </div>
+        {availabilityOf(def) !== 'window' ? <span className="dim" data-testid="resource-windows-inactive">当前独占时段不是「固定时段」，下面的可独占期暂不生效。</span> : null}
         <span className="dim">结束时间不晚于开始时间表示跨零点（如 20:00–次日 08:00）；可独占期之外不会授权独占。</span>
       </div>
       <label className="resource-field">
@@ -193,7 +202,7 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
   )
 }
 
-function EndNow({ resource, active }: { resource: string; active: boolean }): React.JSX.Element {
+function EndNow({ resource, active, always }: { resource: string; active: boolean; always: boolean }): React.JSX.Element {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -213,7 +222,9 @@ function EndNow({ resource, active }: { resource: string; active: boolean }): Re
     <div className="resource-endnow">
       {confirming ? (
         <div className="resource-endnow-confirm" role="alertdialog" data-testid="resource-endnow-confirm">
-          <span>确定立即结束独占？持有独占锁的任务会被挂起，队列顺延到下一个可独占期，其他任务恢复共享。</span>
+          <span>
+            确定立即结束独占？持有独占锁的任务会被挂起，{always ? '独占时段会自动切到「禁止」' : '队列顺延到下一个可独占期'}，其他任务恢复共享。
+          </span>
           <button type="button" className="btn danger" disabled={busy} onClick={() => void end()} data-testid="resource-endnow-yes">
             确认结束
           </button>

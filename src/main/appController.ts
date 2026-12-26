@@ -52,6 +52,7 @@ import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
 import { SessionIoService } from './controller/sessionIo'
+import { TimelineOps } from './controller/timelineOps'
 import { InjectionService } from './controller/injection'
 import { ClaudeRuntimeService } from './controller/claudeRuntime'
 import { ProjectIconService } from './controller/projectIcons'
@@ -64,6 +65,7 @@ import { LoadingScreenService } from './controller/loadingScreen'
 import { UserInputService } from './controller/userInput'
 import { MemoryOpsService } from './controller/memoryOps'
 import { SleepCostService } from './controller/sleepCost'
+import { SleepLedger } from './proc/awakeClock'
 import { ContextMonitorService } from './controller/contextMonitor'
 import { ActivitySummaryService } from './controller/activitySummary'
 import { QuotaService } from './controller/quota'
@@ -108,6 +110,7 @@ export { DEFAULT_RELEASE_BRANCH, DEFAULT_SELF_PROJECT, loadSettings, type AppSet
  */
 export class AppController {
   readonly sessionIo: SessionIoService
+  readonly timeline: TimelineOps
   readonly injection: InjectionService
   readonly claudeRuntime: ClaudeRuntimeService
   readonly projectIcons: ProjectIconService
@@ -177,6 +180,8 @@ export class AppController {
   readonly crossProject: CrossProjectService
   crossProjectTimer: ReturnType<typeof setInterval> | undefined
   readonly watchdog: Watchdog
+  /** 休眠账本：派单确认、会话启动宽限、巡检时长都扣掉系统休眠（TK-579） */
+  readonly sleeps: SleepLedger
   readonly selfProject: string
   readonly notifier: Notifier
   /** 新建窗口尚未加载完成时暂存的"打开详情"请求（窗口 → 引用），由 renderer 在项目就绪后取走 */
@@ -195,6 +200,7 @@ export class AppController {
 
   constructor(readonly deps: AppControllerDeps) {
     this.sessionIo = new SessionIoService(this)
+    this.timeline = new TimelineOps(this)
     this.injection = new InjectionService(this)
     this.claudeRuntime = new ClaudeRuntimeService(this)
     this.projectIcons = new ProjectIconService(this)
@@ -438,9 +444,10 @@ export class AppController {
       activeSlugs: () => new Set([...this.contexts.values()].filter((ctx) => ctx.activated).map((ctx) => ctx.cfg.slug)),
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
+    this.sleeps = new SleepLedger(deps.watchdogNow)
     this.watchdog = new Watchdog({
-      // 注入了假时钟（测试）就不做休眠检测；真实运行用单调时钟（休眠时不前进）与墙钟之差算休眠时长（TK-256）
-      ...(deps.watchdogNow ? { now: deps.watchdogNow } : { monotonic: () => performance.now() }),
+      ...(deps.watchdogNow ? { now: deps.watchdogNow } : {}),
+      sleeps: this.sleeps,
       thresholds: { ...DEFAULT_WATCHDOG, ...deps.settings.watchdog },
       projects: () =>
         [...this.contexts.values()]
@@ -835,7 +842,12 @@ export class AppController {
     this.backgroundIdle.dispose()
     this.updater.stop()
     this.restartGate.dispose()
-    for (const ctx of this.contexts.values()) ctx.login.dispose()
+    for (const ctx of this.contexts.values()) {
+      ctx.login.dispose()
+      // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
+      ctx.appMerge.stop()
+      ctx.quick.stop()
+    }
     if (this.userInput.undeliveredTimer) clearInterval(this.userInput.undeliveredTimer)
     this.userInput.undeliveredTimer = undefined
     if (this.releaseGit.releasedTimer) clearInterval(this.releaseGit.releasedTimer)
@@ -852,6 +864,7 @@ export class AppController {
     this.terminals.attachTimer = undefined
     this.cost.dispose()
     this.sleepGuard.dispose()
+    this.sleeps.stop()
     if (this.sleepCost.sleepTimer) clearInterval(this.sleepCost.sleepTimer)
     this.sleepCost.sleepTimer = undefined
     this.claudeRuntime.agentsPoller?.dispose()
@@ -1124,6 +1137,7 @@ export class AppController {
   listEvents(...a: Parameters<SessionIoService['listEvents']>): ReturnType<SessionIoService['listEvents']> { return this.sessionIo.listEvents(...a) }
   listDiscussions(...a: Parameters<SessionIoService['listDiscussions']>): ReturnType<SessionIoService['listDiscussions']> { return this.sessionIo.listDiscussions(...a) }
   discussionTopicInfo(...a: Parameters<SessionIoService['discussionTopicInfo']>): ReturnType<SessionIoService['discussionTopicInfo']> { return this.sessionIo.discussionTopicInfo(...a) }
+  discussionTopicHtml(...a: Parameters<SessionIoService['discussionTopicHtml']>): ReturnType<SessionIoService['discussionTopicHtml']> { return this.sessionIo.discussionTopicHtml(...a) }
   /** 预览协议：讨论 html 主题的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
   discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> { return this.sessionIo.discussionTopicBaseDir(slug, docId) }
   discussionBind(...a: Parameters<SessionIoService['discussionBind']>): ReturnType<SessionIoService['discussionBind']> { return this.sessionIo.discussionBind(...a) }

@@ -2,6 +2,7 @@ import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { recordExec } from '../execStats'
+import { killProcessTree } from '../proc/killTree'
 
 /**
  * 登记 app 启动的检查 / 审查进程组：app 意外退出后，独立进程组里的命令会继续跑，重启时据此结束它们。
@@ -11,21 +12,13 @@ interface Marker {
   pid: number
   /** 启动时间（毫秒） */
   at: number
+  /** 进程和后代环境里的标记（见 proc/killTree.ts）；审查进程没有 */
+  token?: string
 }
 
 /** 进程启动的同一刻调用，同步落盘：写完之前 app 退出的窗口尽量小。 */
-export const markProcess = (file: string, pid: number, at: number): void => writeFileSync(file, JSON.stringify({ pid, at } satisfies Marker))
+export const markProcess = (file: string, pid: number, at: number, token?: string): void => writeFileSync(file, JSON.stringify({ pid, at, token } satisfies Marker))
 export const clearMarker = (file: string): void => rmSync(file, { force: true })
-
-/** 结束整个进程组；已经没有了返回 false。 */
-export function killGroup(pid: number): boolean {
-  try {
-    process.kill(-pid, 'SIGKILL')
-    return true
-  } catch {
-    return false
-  }
-}
 
 const run = async (cmd: string, args: string[]): Promise<string> => {
   recordExec(cmd)
@@ -61,7 +54,7 @@ async function ours(m: Marker, members: readonly Proc[], dir: string): Promise<b
   return cwds.some((c) => c === root || c.startsWith(`${root}/`))
 }
 
-/** 结束上次 app 退出时留下的进程组，等它们真的退出（最多约 3 秒）。返回是否结束过。 */
+/** 结束上次 app 退出时留下的进程，等它们真的退出（最多约 3 秒）。返回是否结束过。 */
 export async function killLeftover(file: string, dir: string): Promise<boolean> {
   let m: Marker
   try {
@@ -69,14 +62,14 @@ export async function killLeftover(file: string, dir: string): Promise<boolean> 
   } catch {
     return false
   }
-  let killed = false
+  let pgid: number | undefined
   if (Number.isInteger(m.pid) && m.pid > 1) {
     const members = await groupMembers(m.pid)
-    if (members.length > 0 && (await ours(m, members, dir))) {
-      killed = killGroup(m.pid)
-      for (let i = 0; i < 30 && (await groupMembers(m.pid)).length > 0; i++) await new Promise((r) => setTimeout(r, 100))
-    }
+    if (members.length > 0 && (await ours(m, members, dir))) pgid = m.pid
   }
+  // 标记本身就能确认身份：组长退出、进程组也没了时，单独成组的后代靠它找到
+  const killed = killProcessTree({ pgid, token: m.token })
+  if (pgid !== undefined) for (let i = 0; i < 30 && (await groupMembers(pgid)).length > 0; i++) await new Promise((r) => setTimeout(r, 100))
   clearMarker(file)
   return killed
 }

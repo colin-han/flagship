@@ -23,9 +23,9 @@ export const mergeRequestMessage = (t: Pick<Task, 'id' | 'title' | 'branch'>, ow
 const tail = (s: string, n: number): string => (s.length > n ? `…${s.slice(s.length - n)}` : s)
 
 /** 合并结果：注入任务负责人（已合并 / 被打回）。 */
-export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'>, opinionFrom = 'reviewer 意见'): string {
+export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'> & Partial<Pick<Task, 'parentId'>>, opinionFrom = 'reviewer 意见'): string {
   if (t.status === 'merged') {
-    return `[flagship-event] ${t.id}${quoteTitle(t)} 已合并${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
+    return `[flagship-event] ${t.id}${quoteTitle(t)} ${t.parentId ? `已合入主任务 ${t.parentId} 的分支` : '已合并'}${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
   }
   const r = t.lastRejection
   const parts = [`原因 ${r?.reason ?? 'other'}`]
@@ -74,6 +74,12 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
+  /** 快进哪个分支；不填 = 主工作分支（子任务合入主任务的分支） */
+  target?: string
+  /** 快进后怎么记录；不填 = 任务转为已合并 */
+  record?: () => Promise<void>
+  /** 把主线同步进主任务分支：和任务状态无关，只看 valid */
+  sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
   valid?: () => Promise<boolean>
   /** 暂缓结束时回调（app 自动合并）：没有快进成的由它处理，不再通知 reviewer */
@@ -103,7 +109,7 @@ export interface MergeDeferDeps {
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
-  land?: (commit: string) => Promise<LandingResult>
+  land?: (commit: string, target?: string) => Promise<LandingResult>
   /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
   onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
@@ -123,10 +129,10 @@ export class MergeDeferTracker {
 
   constructor(private readonly deps: MergeDeferDeps) {}
 
-  private landSerial(commit: string): Promise<LandingResult> {
+  private landSerial({ commit, target }: PendingLanding): Promise<LandingResult> {
     const land = this.deps.land
     if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
-    const next = this.landing.then(() => land(commit))
+    const next = this.landing.then(() => land(commit, target))
     this.landing = next.catch(() => undefined)
     return next
   }
@@ -136,7 +142,7 @@ export class MergeDeferTracker {
    * 返回本次尝试的结果（landed / stale / invalid 由调用方处理；blocked 已记下暂缓）。
    */
   async landOrDefer(taskId: string, landing: PendingLanding): Promise<LandingResult> {
-    const r = await this.landSerial(landing.commit)
+    const r = await this.landSerial(landing)
     if (r.kind === 'blocked') {
       const prev = this.entries.get(taskId)
       this.entries.set(taskId, { reason: r.block, detail: r.detail, since: prev?.reason === r.block ? prev.since : this.deps.now(), land: landing })
@@ -193,8 +199,8 @@ export class MergeDeferTracker {
   async tick(): Promise<void> {
     const { path, mainBranch } = this.deps.repo()
     for (const id of [...this.entries.keys()]) {
-      if ((await this.deps.taskStatus(id)) === 'review') continue
       const land = this.entries.get(id)?.land
+      if (land?.sync || (await this.deps.taskStatus(id)) === 'review') continue
       this.entries.delete(id)
       land?.onSettled?.('dropped')
     }
@@ -253,7 +259,7 @@ export class MergeDeferTracker {
       return false
     }
     if (!this.entries.has(id)) return false // 等待期间被放弃
-    const r = await this.landSerial(landing.commit)
+    const r = await this.landSerial(landing)
     if (r.kind === 'blocked') {
       if (!this.entries.has(id)) return false
       if (r.block !== d.reason) this.entries.set(id, { ...d, reason: r.block, detail: r.detail, since: this.deps.now() })
@@ -263,13 +269,14 @@ export class MergeDeferTracker {
     this.entries.delete(id)
     if (r.kind === 'landed') {
       try {
-        await this.deps.onLanded?.(id, landing, r.commit)
+        if (landing.record) await landing.record()
+        else await this.deps.onLanded?.(id, landing, r.commit)
       } catch (e) {
         // app 自动合并会自己补记录；reviewer 的合并照旧抛出，由 tick 记日志
         if (!landing.onSettled) throw e
         this.deps.log?.(`[合并暂缓] ${id} 记录合并结果失败：${e instanceof Error ? e.message : String(e)}`)
       }
-      this.deps.log?.(`[合并暂缓] ${id} 已快进主工作分支到 ${r.commit.slice(0, 7)}`)
+      this.deps.log?.(`[合并暂缓] ${id} 已快进${landing.target ?? '主工作分支'}到 ${r.commit.slice(0, 7)}`)
       landing.onSettled?.('landed')
     } else if (landing.onSettled) landing.onSettled('dropped')
     else {

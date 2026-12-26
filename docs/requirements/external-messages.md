@@ -34,7 +34,7 @@ flagship sessions --json
 
 `flagship sessions` 列出正在运行的项目和会话：项目、显示名、状态、进程号。
 
-**退出码**：`0` 已写入会话，或已排队（见第 3 节，`--json` 的 `status` 区分 `delivered` / `queued` / `duplicate`）；`2` 参数错误；`3` 找不到会话；`4` Flagship 没在运行；`5` 来源未获允许；`6` 发得太频繁；`7` 会话休眠或离线，没有送达。
+**退出码**：`0` 已写入会话，或已排队（见第 3 节，`--json` 的 `status` 区分 `delivered` / `queued` / `duplicate`）；`2` 参数错误；`3` 找不到会话；`4` Flagship 没在运行；`5` 来源未获允许；`6` 发得太频繁；`7` 会话休眠或离线，没有送达；`8` 导出失败（只用于 `flagship export`，见 [统一主时间线](unified-timeline.md) §10）。
 
 进程号对不上任何 Flagship 会话时返回 `3`，调用方可以据此改走别的渠道（如终端）。
 
