@@ -4738,6 +4738,46 @@ describe('消息直达 Architect（TK-555）', () => {
     await waitFor(async () => expect((await runLog()).map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ key: `input:${seq}`, session: 'alpha-architect' })]))
   })
 
+  /** 建一个 architect 订阅、等用户回答的讨论 */
+  const askDiscussion = async (): Promise<string> => {
+    const d = await ctxOf().board.createDiscussion({ title: '方案', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
+    return d.id
+  }
+
+  /** 时间线上这条回复的送达记录 */
+  const replyDeliveries = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'discussion_replied').flatMap((e) => (e.deliveredTo ?? []).map((d) => d.session))
+
+  it('收件人忙碌：用户的讨论回复立即写出，时间线送达记录只有一份（TK-582）', async () => {
+    alive = alive.map((a) => (a.name === 'alpha-architect' ? { ...a, status: 'busy' as const } : a))
+    await controller.openProject(1, 'alpha')
+    await ready('architect')
+    const id = await askDiscussion()
+    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步')
+    await controller.replyDiscussion(1, id, '按方案 A')
+    await waitFor(() => expect(writesTo('architect').some((w) => w.includes('按方案 A'))).toBe(true))
+    expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
+    await waitFor(async () => expect(await replyDeliveries()).toEqual(['alpha-architect']))
+    expect(await routed()).toEqual([])
+  })
+
+  it('讨论回复写出前退出 app：重启后送达一次并删掉落盘条目（TK-582）', async () => {
+    await controller.openProject(1, 'alpha')
+    const id = await askDiscussion()
+    await controller.replyDiscussion(1, id, '重启后还要在') // 终端没就绪，还没写出
+    const file = join(paths.projectDir('alpha'), 'pending-injections.json')
+    await waitFor(async () => expect(await readFile(file, 'utf8')).toContain('重启后还要在'))
+    expect(writesTo('architect')).toEqual([])
+    await controller.disposeAsync()
+    ptyWrites = []
+    ptyData = new Map()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    await ready('architect')
+    await waitFor(() => expect(writesTo('architect').filter((w) => w.includes('重启后还要在'))).toHaveLength(1))
+    await waitFor(async () => expect(await readFile(file, 'utf8')).not.toContain('重启后还要在'))
+    await waitFor(async () => expect(await replyDeliveries()).toEqual(['alpha-architect']))
+  })
+
   it('送达前退出 app：重启后送达且只送一次', async () => {
     await controller.openProject(1, 'alpha')
     await turnOn()

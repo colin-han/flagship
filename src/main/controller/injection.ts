@@ -31,7 +31,7 @@ export class InjectionService {
     this.h = h
   }
 
-  /** 某会话的注入队列（按需创建）：只在会话空闲时写出，忙碌时排队。 */
+  /** 某会话的注入队列（按需创建）：app 事件只在会话空闲时写出，忙碌时排队；用户消息（immediate）忙碌时也写出。 */
   injectorFor(ctx: ProjectContext, sessionName: string): SessionInjector {
     let inj = ctx.injectors.get(sessionName)
     if (!inj) {
@@ -114,17 +114,17 @@ export class InjectionService {
     this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
   }
 
-  /** 向会话投递一条 app 事件：休眠先唤醒，忙碌时排队到空闲再写。 */
-  deliver(ctx: ProjectContext, sessionName: string, key: string, text: string): void {
+  /** 向会话投递一条消息：休眠先唤醒，忙碌时排队到空闲再写；immediate（用户的话）忙碌时也立即写出。 */
+  deliver(ctx: ProjectContext, sessionName: string, key: string, text: string, opts: { immediate?: boolean } = {}): void {
     this.wakeSession(ctx, sessionName)
-    this.injectorFor(ctx, sessionName).enqueueOnce(key, text)
+    this.injectorFor(ctx, sessionName).enqueueOnce(key, text, opts)
   }
 
   /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string, seq: number): string[] {
     // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
     ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
-    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, body, seq)
+    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, o) => this.deliver(ctx, n, k, t, o) }, d, body, seq)
   }
 
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */

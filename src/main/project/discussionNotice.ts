@@ -32,14 +32,15 @@ export const discussionClosedMessage = (id: string, reason: string, taskIds: rea
 
 export interface DiscussionNoticeDeps {
   sessionNames: Readonly<Record<string, string>>
-  /** 休眠先唤醒、忙碌时排队后写出（同 key 排队中不重复） */
-  deliver: (sessionName: string, key: string, text: string) => void
+  /** 休眠先唤醒、忙碌时排队后写出（同 key 排队中不重复）；immediate = 忙碌时也立即写出并落盘 */
+  deliver: (sessionName: string, key: string, text: string, opts?: { immediate?: boolean }) => void
 }
 
-/** 用户回复了讨论（seq = 这条回复的编号）：首行带 `[input #n]`，投递给每个订阅者会话（没有可用订阅者回退 architect），返回收件会话名。triage 不再收到这类事件。 */
+/** 用户回复了讨论（seq = 这条回复的编号）：首行带 `[input #n]`，投递给每个订阅者会话（没有可用订阅者回退 architect），返回收件会话名。triage 不再收到这类事件。
+ * 按用户消息处理：忙碌时也立即写出并落盘（D-132，TK-582）。 */
 export function dispatchDiscussionReplied(deps: DiscussionNoticeDeps, d: Pick<Discussion, 'id' | 'title' | 'subscribers'>, body: string, seq: number): string[] {
   const to = discussionRecipients(d, deps.sessionNames)
-  for (const name of to) deps.deliver(name, inputKey(seq), `[input #${seq}]\n${discussionRepliedMessage(d, body)}`)
+  for (const name of to) deps.deliver(name, inputKey(seq), `[input #${seq}]\n${discussionRepliedMessage(d, body)}`, { immediate: true })
   return to
 }
 

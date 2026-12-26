@@ -42,6 +42,13 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
     dispatchDiscussionReplied(deps, d(['p-worker']), 'b', 8)
     expect(new Set(sent.map((s) => s.key)).size).toBe(2)
   })
+  it('用户回复要求立即送达（忙碌时也写出、落盘）；answered 提醒仍等空闲（TK-582）', () => {
+    const opts: unknown[] = []
+    const deps = { sessionNames: names, deliver: (_to: string, _key: string, _text: string, o?: { immediate?: boolean }) => void opts.push(o) }
+    dispatchDiscussionReplied(deps, d(['p-worker']), 'a', 7)
+    dispatchAnsweredReminder(deps, d(['p-worker']), 35)
+    expect(opts).toEqual([{ immediate: true }, undefined])
+  })
   it('answered 超时提醒也直接发给订阅者（回退 architect），key 按讨论号', () => {
     const { sent, deps } = setup()
     dispatchAnsweredReminder(deps, d(['p-worker', 'p-reviewer']), 35)
