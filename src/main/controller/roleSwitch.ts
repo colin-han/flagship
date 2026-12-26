@@ -267,7 +267,11 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
       if (taskId === undefined || ctx.mergeDefer.landings.includes(taskId)) return true
       return (await ctx.board.getTask(taskId).catch(() => undefined))?.status !== 'review'
     },
-    takeOver: async (ctx) => ctx.appMerge.kick(),
+    takeOver: async (ctx) => {
+      ctx.appMerge.kick()
+      // 停下之前子任务因为分支没法同步而派不出去：现在可以了，不等下一轮定时检查
+      void h().checkDispatch()
+    },
     beforeRestore: async (ctx) => {
       await ctx.appMerge.drain()
       const reviewer = ctx.sessionNames['reviewer']
