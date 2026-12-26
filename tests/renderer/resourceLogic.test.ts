@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { defaultResources, LOCAL_COMPUTE, type ExclusiveRequest, type ResourceLockState, type ResourcePendingCard, type ResourceSnapshot } from '../../src/shared/resources'
-import { buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, waitedRequestIds, windowText } from '../../src/renderer/resourceLogic'
+import { DEFAULT_LOCAL_COMPUTE, defaultResources, LOCAL_COMPUTE, type Availability, type ExclusiveRequest, type ResourceLockState, type ResourcePendingCard, type ResourceSnapshot } from '../../src/shared/resources'
+import { waitingResourceText, confirmLead, buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, waitedRequestIds, windowText } from '../../src/renderer/resourceLogic'
 
 /** 本地时间 2030-06-15 hh:mm（不依赖真实时钟）。 */
 const at = (h: number, m = 0, day = 15): number => new Date(2030, 5, day, h, m, 0, 0).getTime()
@@ -195,5 +195,29 @@ describe('设置页表单', () => {
     expect(moveInQueue(['a', 'b', 'c'], 'a', -1)).toEqual(['a', 'b', 'c'])
     expect(moveInQueue(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c'])
     expect(moveInQueue(['a', 'b'], 'x', 1)).toEqual(['a', 'b'])
+  })
+})
+
+describe('独占时段模式下的文字（TK-583）', () => {
+  const at = new Date(2026, 11, 10, 12, 0).getTime()
+  const req: ExclusiveRequest = { id: 'XR-1', resource: LOCAL_COMPUTE, project: 'demo', task: 'TK-3', order: 0, batch: 'XR-1', reason: 'r', status: 'approved', requestedAt: new Date(at).toISOString() }
+  const snap = (availability: Availability, over: Partial<ExclusiveRequest> = {}): ResourceSnapshot => ({ resources: [{ ...DEFAULT_LOCAL_COMPUTE, availability }], states: [], requests: [{ ...req, ...over }], history: [] })
+  const tomorrow = new Date(2026, 11, 11, 20, 0).toISOString()
+
+  it('队列提示与等待原因', () => {
+    expect(queueHint(snap('never'), at)).toBe('队列中有 1 条申请，已禁止独占，等解除')
+    expect(queueHint(snap('always'), at)).toBe('队列中有 1 条申请，即将开始让出')
+    expect(queueHint(snap('always', { notBefore: tomorrow }), at)).toBe('队列中有 1 条申请，将于 12/11 20:00 开始')
+    expect(queueHint(snap('window'), at)).toBe('队列中有 1 条申请，不在可独占期，将于 12/10 20:00 开始')
+    const wait = (s: ResourceSnapshot): string => waitingResourceText(s.requests[0], 'XR-1', s, at)
+    expect(wait(snap('never'))).toBe('等本机独占 XR-1（已批准，已禁止独占，等解除）')
+    expect(wait(snap('always'))).toBe('等本机独占 XR-1（已批准，即将开始）')
+    expect(wait(snap('always', { notBefore: tomorrow }))).toBe('等本机独占 XR-1（已批准，等 12/11 20:00 起）')
+  })
+
+  it('确认卡说明按模式写', () => {
+    expect(confirmLead('window', '20:00–次日 08:00')).toContain('可独占期为 20:00–次日 08:00')
+    expect(confirmLead('always', 'x')).toContain('批准后立即')
+    expect(confirmLead('never', 'x')).toContain('已禁止独占')
   })
 })

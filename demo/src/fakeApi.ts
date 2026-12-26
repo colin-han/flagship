@@ -237,6 +237,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     resourceDecide: idle,
     resourceCancel: idle,
     resourceUpdateDef: idle,
+    resourcePreviewAlways: async () => ({ head: null, suspended: 0 }),
     mutexCreate: idle,
     mutexUpdate: idle,
     mutexTestCheck: idle,

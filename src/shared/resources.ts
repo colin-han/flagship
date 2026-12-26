@@ -22,12 +22,20 @@ export interface ExclusiveWindow {
   end: string
 }
 
+/** 独占时段模式（TK-583）：随时 / 禁止 / 固定时段（按 exclusiveWindows） */
+export type Availability = 'always' | 'never' | 'window'
+export const AVAILABILITIES: readonly Availability[] = ['always', 'never', 'window']
+export const AVAILABILITY_LABEL: Record<Availability, string> = { always: '随时', never: '禁止', window: '固定时段' }
+export const availabilityOf = (def: { availability?: Availability }): Availability => def.availability ?? 'window'
+
 export interface ResourceDef {
   id: string
   host: string
   kind: 'compute'
   name: string
   exclusiveWindows: ExclusiveWindow[]
+  /** 缺省 = 固定时段（旧数据） */
+  availability?: Availability
   /** 让出宽限（分钟）：进入让出中之后最多等这么久，仍没停下的会话中断当前一轮 */
   preemptGraceMin: number
   /** 到期提醒（分钟）：可独占期结束前这么久提醒持锁 worker 收尾 */
@@ -76,13 +84,15 @@ export interface ResourceLockState {
   request?: string
   /** 进入让出中的时间（ISO） */
   yieldStartedAt?: string
-  /** 当前可独占期的结束时间（ISO）：让出中 / 独占中有效 */
+  /** 本次独占的结束时间（ISO）：让出中 / 独占中有效；没有 = 没有结束时间（任务做完才释放） */
   windowEnd?: string
+  /** 已按哪种独占时段模式处理过（缺省 = 固定时段），用来发现模式切换 */
+  availability?: Availability
   /** 本次持锁已发过到期提醒 */
   warned?: boolean
   /** 最近一次通知过「申请未批准、已顺延」的可独占期结束时间（ISO），避免重复通知 */
   missedNotifiedAt?: string
-  /** 申请对应的任务不可执行而被跳过时已通知过的可独占期（申请号 → 该可独占期结束时间 ISO），每个可独占期只通知一次（TK-509） */
+  /** 申请对应的任务不可执行而被跳过时已通知过的可独占期（申请号 → 该可独占期结束时间 ISO），每个可独占期只通知一次（TK-509）；「随时」下记为 'always'，能执行后清掉 */
   skipNotified?: Record<string, string>
 }
 
@@ -123,6 +133,12 @@ export interface ResourceSnapshot {
 export interface ResourcePendingCard {
   requests: ExclusiveRequest[]
   impact: { project: string; running: number }[]
+}
+
+/** 切到「随时」前的预览：会立刻开始的队首申请与会被挂起的任务数 */
+export interface AlwaysPreview {
+  head: { id: string; project: string; task: string } | null
+  suspended: number
 }
 
 /** 用户在确认卡上的选择 */
@@ -343,7 +359,7 @@ export type LockEffect =
   /** 宽限到期：中断仍在运行的共享会话的当前一轮 */
   | { kind: 'interruptShared'; resource: string; request: ExclusiveRequest }
   /** 授权 X 锁给这条申请（任务由申请项目按普通规则派单） */
-  | { kind: 'grant'; resource: string; request: ExclusiveRequest; windowEnd: number }
+  | { kind: 'grant'; resource: string; request: ExclusiveRequest; windowEnd: number | null }
   /** 到期前提醒持锁 worker 收尾 */
   | { kind: 'expiryWarn'; resource: string; request: ExclusiveRequest; windowEnd: number }
   /** 可独占期结束：未完成的独占任务挂起、申请回队列；仍在运行的会话中断当前一轮 */
@@ -353,7 +369,7 @@ export type LockEffect =
   /** 可独占期结束时仍未批准的申请：顺延，通知申请方 architect */
   | { kind: 'pendingMissed'; resource: string; requests: ExclusiveRequest[] }
   /** 申请对应的任务因别的原因挂起：本可独占期不为它让出机器，通知申请方 architect（每个可独占期一次，TK-509） */
-  | { kind: 'taskSkipped'; resource: string; request: ExclusiveRequest; detail: string; windowEnd: number }
+  | { kind: 'taskSkipped'; resource: string; request: ExclusiveRequest; detail: string; windowEnd: number | null }
   /** 申请对应的任务已结束：申请收尾（done / cancelled），不让出（TK-509） */
   | { kind: 'requestEnded'; resource: string; request: ExclusiveRequest; taskStatus: string }
 
@@ -386,58 +402,87 @@ function setRequest(requests: ExclusiveRequest[], id: string, patch: Partial<Exc
  */
 export function stepLock(input: StepInput): StepOutput {
   const { def, now, sharedHolders } = input
+  const mode = availabilityOf(def)
   let state: ResourceLockState = { ...input.state }
   let requests = input.requests
   const effects: LockEffect[] = []
   const resource = def.id
   const win = currentWindow(def.exclusiveWindows, now)
+  /** 此刻能否新授权独占；end = null 表示没有结束时间 */
+  const open: { end: number | null } | null = mode === 'always' ? { end: null } : mode === 'window' && win ? { end: win.end } : null
 
-  // 可独占期结束时仍未批准的申请：顺延并通知（每个可独占期只通知一次）
+  const setEnd = (end: number | null): void => {
+    if (end === null) delete state.windowEnd
+    else state.windowEnd = iso(end)
+  }
+
+  // 模式切换：不打断正在独占的任务。随时 = 去掉结束时间；固定时段 = 时段内到本时段结束，时段外做完为止；禁止 = 不变
+  if (state.phase === 'exclusive' && mode !== (state.availability ?? 'window') && mode !== 'never') {
+    setEnd(open?.end ?? null)
+    state.warned = false
+  }
+  if (mode === 'window') delete state.availability
+  else state.availability = mode
+
+  // 可独占期结束时仍未批准的申请：顺延并通知（每个可独占期只通知一次）；随时 / 禁止下只记账不通知
   const lastEnd = lastWindowEnd(def.exclusiveWindows, now)
   if (lastEnd !== null && (!state.missedNotifiedAt || Date.parse(state.missedNotifiedAt) < lastEnd)) {
     const missed = requests.filter((r) => r.resource === resource && r.status === 'pending' && Date.parse(r.requestedAt) < lastEnd)
-    if (missed.length > 0) effects.push({ kind: 'pendingMissed', resource, requests: missed })
+    if (mode === 'window' && missed.length > 0) effects.push({ kind: 'pendingMissed', resource, requests: missed })
     state.missedNotifiedAt = iso(lastEnd)
   }
 
   const toShared = (): void => {
-    state = { resource, phase: 'shared', ...(state.missedNotifiedAt ? { missedNotifiedAt: state.missedNotifiedAt } : {}), ...(state.skipNotified ? { skipNotified: state.skipNotified } : {}) }
+    state = {
+      resource,
+      phase: 'shared',
+      ...(state.availability ? { availability: state.availability } : {}),
+      ...(state.missedNotifiedAt ? { missedNotifiedAt: state.missedNotifiedAt } : {}),
+      ...(state.skipNotified ? { skipNotified: state.skipNotified } : {})
+    }
     effects.push({ kind: 'release', resource })
   }
 
   /**
-   * 选队首（TK-509）：任务已结束的申请收尾、任务因别的原因挂起的申请跳过（每个可独占期通知一次），
-   * 返回第一个任务可以执行的申请。
+   * 选队首（TK-509）：任务已结束的申请收尾、任务因别的原因挂起的申请跳过（固定时段每个可独占期通知一次，
+   * 随时只通知一次直到它能执行；禁止下不通知），返回第一个任务可以执行的申请。
    */
-  const pick = (windowEnd: number | null): ExclusiveRequest | undefined => {
+  const pick = (): ExclusiveRequest | undefined => {
     const p = pickHead(requests, resource, now, input.taskStates)
     for (const { request, taskStatus } of p.ended) {
       requests = setRequest(requests, request.id, { status: taskStatus === 'cancelled' ? 'cancelled' : 'done', endedAt: iso(now), note: `任务 ${taskStatus}，授锁前收尾` })
       effects.push({ kind: 'requestEnded', resource, request: requests.find((r) => r.id === request.id) ?? request, taskStatus })
     }
-    if (windowEnd !== null) {
+    if (mode === 'always' && state.skipNotified) {
+      const skipped = new Set(p.skipped.map((x) => x.request.id))
+      state.skipNotified = Object.fromEntries(Object.entries(state.skipNotified).filter(([id]) => skipped.has(id)))
+    }
+    if (open) {
+      const key = open.end === null ? 'always' : iso(open.end)
       for (const { request, detail } of p.skipped) {
-        if (state.skipNotified?.[request.id] === iso(windowEnd)) continue
-        state = { ...state, skipNotified: { ...state.skipNotified, [request.id]: iso(windowEnd) } }
-        effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd })
+        if (state.skipNotified?.[request.id] === key) continue
+        state = { ...state, skipNotified: { ...state.skipNotified, [request.id]: key } }
+        effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd: open.end })
       }
     }
     return p.head
   }
 
-  const grant = (req: ExclusiveRequest, windowEnd: number): void => {
+  const grant = (req: ExclusiveRequest, end: number | null): void => {
     requests = setRequest(requests, req.id, { status: 'running', startedAt: iso(now) })
     const running = requests.find((r) => r.id === req.id) ?? req
-    state = { ...state, phase: 'exclusive', request: req.id, windowEnd: iso(windowEnd), warned: false }
+    state = { ...state, phase: 'exclusive', request: req.id, warned: false }
+    setEnd(end)
     delete state.yieldStartedAt
-    effects.push({ kind: 'grant', resource, request: running, windowEnd })
+    effects.push({ kind: 'grant', resource, request: running, windowEnd: end })
   }
 
   if (state.phase === 'shared') {
-    const head = pick(win ? win.end : null)
-    if (win && head) {
-      // 可独占期内且队列非空：进入让出中。挂起共享任务后由调用方再推进一次，持有者都已停下就立即授权
-      state = { ...state, phase: 'yielding', request: head.id, yieldStartedAt: iso(now), windowEnd: iso(win.end) }
+    const head = pick()
+    if (open && head) {
+      // 可授权且队列非空：进入让出中。挂起共享任务后由调用方再推进一次，持有者都已停下就立即授权
+      state = { ...state, phase: 'yielding', request: head.id, yieldStartedAt: iso(now) }
+      setEnd(open.end)
       effects.push({ kind: 'yieldStart', resource, request: head, graceEnd: now + def.preemptGraceMin * 60_000 })
     }
     return { state, requests, effects }
@@ -445,37 +490,38 @@ export function stepLock(input: StepInput): StepOutput {
 
   if (state.phase === 'yielding') {
     const target = requests.find((r) => r.id === state.request)
-    if (!win || !target || !QUEUED.has(target.status)) {
-      // 可独占期已过 / 申请被撤回：回到共享
+    if (!open || !target || !QUEUED.has(target.status)) {
+      // 不再能授权（时段已过 / 已禁止）或申请被撤回：回到共享
       toShared()
       return { state, requests, effects }
     }
+    setEnd(open.end)
     const graceEnd = Date.parse(state.yieldStartedAt ?? iso(now)) + def.preemptGraceMin * 60_000
-    if (sharedHolders === 0) grant(target, win.end)
+    if (sharedHolders === 0) grant(target, open.end)
     else if (now >= graceEnd) {
       effects.push({ kind: 'interruptShared', resource, request: target })
-      grant(target, win.end)
+      grant(target, open.end)
     }
     return { state, requests, effects }
   }
 
   // exclusive
   const holder = requests.find((r) => r.id === state.request)
-  const windowEnd = state.windowEnd ? Date.parse(state.windowEnd) : (win?.end ?? now)
-  if (holder && holder.status === 'running' && now >= windowEnd) {
+  const windowEnd = state.windowEnd ? Date.parse(state.windowEnd) : null
+  if (holder && holder.status === 'running' && windowEnd !== null && now >= windowEnd) {
     requests = setRequest(requests, holder.id, { status: 'suspended', note: '可独占期结束' })
     effects.push({ kind: 'windowEnd', resource, request: requests.find((r) => r.id === holder.id) ?? holder })
     toShared()
     return { state, requests, effects }
   }
   if (!holder || holder.status !== 'running') {
-    // 持锁任务已结束（done / cancelled）：交给下一个，队列空了（或已出可独占期）就释放
-    const next = pick(win ? win.end : null)
-    if (next && win) grant(next, win.end)
+    // 持锁任务已结束（done / cancelled）：交给下一个，队列空了（或此刻不能授权）就释放
+    const next = pick()
+    if (next && open) grant(next, open.end)
     else toShared()
     return { state, requests, effects }
   }
-  if (!state.warned && now >= windowEnd - def.expiryWarnMin * 60_000) {
+  if (windowEnd !== null && !state.warned && now >= windowEnd - def.expiryWarnMin * 60_000) {
     state = { ...state, warned: true }
     effects.push({ kind: 'expiryWarn', resource, request: holder, windowEnd })
   }
@@ -485,10 +531,12 @@ export function stepLock(input: StepInput): StepOutput {
 /** 下一次需要推进状态机的时刻（定时器用）；null = 没有确定时刻（等事件触发） */
 export function nextWake(def: ResourceDef, state: ResourceLockState, requests: readonly ExclusiveRequest[], now: number): number | null {
   const cands: number[] = []
-  const win = currentWindow(def.exclusiveWindows, now)
-  if (win) cands.push(win.end)
-  const nw = nextWindow(def.exclusiveWindows, now)
-  if (nw) cands.push(nw.start, nw.end)
+  if (availabilityOf(def) === 'window') {
+    const win = currentWindow(def.exclusiveWindows, now)
+    if (win) cands.push(win.end)
+    const nw = nextWindow(def.exclusiveWindows, now)
+    if (nw) cands.push(nw.start, nw.end)
+  }
   if (state.phase === 'yielding' && state.yieldStartedAt) cands.push(Date.parse(state.yieldStartedAt) + def.preemptGraceMin * 60_000)
   if (state.phase === 'exclusive' && state.windowEnd) {
     const end = Date.parse(state.windowEnd)
@@ -503,6 +551,7 @@ export function nextWake(def: ResourceDef, state: ResourceLockState, requests: r
 // ---------- 校验与展示 ----------
 
 export function validateResourceDef(d: ResourceDef): void {
+  if (d.availability !== undefined && !AVAILABILITIES.includes(d.availability)) throw new Error(`独占时段只能是 ${AVAILABILITIES.join(' / ')}：${String(d.availability)}`)
   if (d.exclusiveWindows.length === 0) throw new Error('至少需要一个可独占期')
   for (const w of d.exclusiveWindows) {
     if (!isHM(w.start) || !isHM(w.end)) throw new Error(`可独占期时间格式应为 HH:MM：${w.start}–${w.end}`)
@@ -535,7 +584,7 @@ export function lockStatusText(def: ResourceDef, state: ResourceLockState | unde
   return `${def.name}：让出中${who} · 等待 ${holders} 个任务停下 · 剩 ${left} 分钟`
 }
 
-/** 资源预计恢复共享的时间（让出中 / 独占中为当前可独占期结束；null = 已是共享） */
+/** 资源预计恢复共享的时间（本次独占的结束时间；null = 已是共享，或没有结束时间） */
 export function expectedRelease(state: ResourceLockState | undefined): number | null {
   if (!state || state.phase === 'shared' || !state.windowEnd) return null
   return Date.parse(state.windowEnd)

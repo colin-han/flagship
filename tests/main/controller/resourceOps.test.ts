@@ -2,12 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { CLEAR_INPUT, INTERRUPT_CLEAR_DELAY_MS, ResourceOps, type ResourceOpsHost } from '../../../src/main/controller/resourceOps'
+import { CLEAR_INPUT, INTERRUPT_CLEAR_DELAY_MS, ResourceOps, reviewerYieldMessage, taskSkippedMessage, windowEndMessage, yieldNoticeMessage, type ResourceOpsHost } from '../../../src/main/controller/resourceOps'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { whenLocksIdle } from '../../../src/main/store/atomicFile'
 import { planDispatch } from '../../../src/shared/dispatchRules'
-import { isYieldReason, WINDOW_END_REASON, type ResourcePendingCard } from '../../../src/shared/resources'
+import { DEFAULT_LOCAL_COMPUTE, isYieldReason, WINDOW_END_REASON, type ExclusiveRequest, type ResourcePendingCard } from '../../../src/shared/resources'
 import type { SessionStatus, Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
 import { waitFor } from '../../helpers/waitFor'
@@ -468,4 +468,17 @@ describe('资源锁接线（TK-492）', () => {
     })
   })
 
+})
+
+describe('独占时段模式下的通知文字（TK-583）', () => {
+  const req: ExclusiveRequest = { id: 'XR-1', resource: 'local:compute', project: 'demo', task: 'TK-3', order: 0, batch: 'XR-1', reason: 'r', status: 'running', requestedAt: '2026-12-10T00:00:00.000Z' }
+
+  it('没有结束时间时不写时间；禁止时写明等解除', () => {
+    for (const text of [yieldNoticeMessage('TK-4', DEFAULT_LOCAL_COMPUTE, req, null, 15), reviewerYieldMessage(DEFAULT_LOCAL_COMPUTE, req, null, [])]) {
+      expect(text).toContain('（demo TK-3）')
+      expect(text).not.toMatch(/至 |NaN|undefined/)
+    }
+    expect(windowEndMessage('TK-3', { ...DEFAULT_LOCAL_COMPUTE, availability: 'never' })).toContain('当前已禁止独占，解除后继续')
+    expect(taskSkippedMessage(req, '等讨论', null)).toContain('解除挂起后自动排队执行')
+  })
 })

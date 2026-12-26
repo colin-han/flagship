@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { formatDuration, isMutexId, mutexWaitText, type MutexView } from '../../shared/mutexResources'
-import { formatHM, lockStatusText, queueOf, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
+import { availabilityOf, AVAILABILITY_LABEL, formatHM, lockStatusText, queueOf, type Availability, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
 
 /**
  * 资源与独占锁的 MCP 工具（TK-492，docs/requirements/resources.md §8）：
@@ -37,9 +37,17 @@ const STATUS_LABEL: Record<ExclusiveRequest['status'], string> = {
 
 const fmtTime = (iso: string | undefined): string => (iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '')
 
-export function requestLine(r: ExclusiveRequest): string {
+/** 按独占时段模式说明排队中的申请什么时候能执行 */
+const AVAILABILITY_NOTE: Record<Availability, string> = {
+  always: '已批准的申请不看时段，立刻按队列顺序执行',
+  never: '已禁止独占，等解除',
+  window: '只在可独占期内授权'
+}
+
+export function requestLine(r: ExclusiveRequest, mode: Availability = 'window'): string {
+  const status = r.status === 'suspended' && mode !== 'window' ? '已挂起（回到队列）' : STATUS_LABEL[r.status]
   const extra = [r.notBefore ? `从 ${fmtTime(r.notBefore)} 起排队` : '', r.note ?? ''].filter(Boolean).join('；')
-  return `- ${r.id} ${r.project} ${r.task}：${STATUS_LABEL[r.status]}（批次 ${r.batch}，理由：${r.reason}${extra ? `；${extra}` : ''}）`
+  return `- ${r.id} ${r.project} ${r.task}：${status}（批次 ${r.batch}，理由：${r.reason}${extra ? `；${extra}` : ''}）`
 }
 
 /** resource_list 的文本：每个资源的定义、当前状态、队列与待批准的申请 */
@@ -49,15 +57,17 @@ export function resourceListText(snap: ResourceSnapshot, now: number): string {
     const state = snap.states.find((s) => s.resource === def.id)
     const windows = def.exclusiveWindows.map((w) => `${w.start}–${w.end}`).join('、')
     out.push(`## ${def.name}（${def.id}）`)
-    out.push(`可独占期：${windows}；让出宽限 ${def.preemptGraceMin} 分钟；到期前 ${def.expiryWarnMin} 分钟提醒`)
+    const mode = availabilityOf(def)
+    out.push(`独占时段：${AVAILABILITY_LABEL[mode]}（${AVAILABILITY_NOTE[mode]}）`)
+    out.push(`可独占期${mode === 'window' ? '' : '（当前不生效）'}：${windows}；让出宽限 ${def.preemptGraceMin} 分钟；到期前 ${def.expiryWarnMin} 分钟提醒`)
     out.push(`当前：${lockStatusText(def, state, snap.requests, now) ?? '共享（所有任务可正常执行）'}`)
     const queue = queueOf(snap.requests, def.id)
     out.push(`### 独占队列（${queue.length}）`)
-    out.push(queue.length === 0 ? '（空）' : queue.map(requestLine).join('\n'))
+    out.push(queue.length === 0 ? '（空）' : queue.map((r) => requestLine(r, mode)).join('\n'))
     const pending = snap.requests.filter((r) => r.resource === def.id && r.status === 'pending')
-    if (pending.length > 0) out.push(`### 待用户批准（${pending.length}）\n${pending.map(requestLine).join('\n')}`)
+    if (pending.length > 0) out.push(`### 待用户批准（${pending.length}）\n${pending.map((r) => requestLine(r, mode)).join('\n')}`)
     const running = snap.requests.find((r) => r.resource === def.id && r.status === 'running')
-    if (running && state?.windowEnd) out.push(`持锁：${running.project} ${running.task}，至 ${formatHM(Date.parse(state.windowEnd))}`)
+    if (running) out.push(`持锁：${running.project} ${running.task}，${state?.windowEnd ? `至 ${formatHM(Date.parse(state.windowEnd))}` : '没有结束时间'}`)
   }
   for (const v of snap.mutexes ?? []) out.push(mutexText(v, now))
   return out.join('\n')
@@ -131,7 +141,7 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
     'resource_request',
     {
       description:
-        '（仅 architect）为本项目的任务申请独占本机计算资源：tasks 按执行顺序列出（同一批申请内按此顺序排队），reason 写明为什么需要独占（如性能测量要排除其他负载）。会把任务的资源声明改为独占，并弹出确认卡等用户批准（每次都要用户确认）。批准后在可独占期（默认 20:00–08:00）开始时，其他项目的执行中任务会被挂起让出；持锁任务按普通派单规则派给 worker。未批准前任务不会被派。不再需要时用 resource_cancel 撤回',
+        '（仅 architect）为本项目的任务申请独占本机计算资源：tasks 按执行顺序列出（同一批申请内按此顺序排队），reason 写明为什么需要独占（如性能测量要排除其他负载）。会把任务的资源声明改为独占，并弹出确认卡等用户批准（每次都要用户确认）。批准后按用户设置的独占时段执行（固定时段默认 20:00–08:00；随时 = 立刻；禁止 = 等解除），开始时其他项目的执行中任务会被挂起让出；持锁任务按普通派单规则派给 worker。未批准前任务不会被派。不再需要时用 resource_cancel 撤回',
       inputSchema: { tasks: z.array(z.string().regex(/^TK-\d+$/)).min(1).max(20), reason: z.string().min(1) }
     },
     ({ tasks, reason }) =>
@@ -139,7 +149,10 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
         const created = await api.request(tasks, reason)
         if (created.length === 0) return `${tasks.join('、')} 都已有进行中的独占申请，未新建（resource_list 查看）`
         const skipped = tasks.filter((t) => !created.some((r) => r.task === t))
-        return [`已提交独占申请（批次 ${created[0]?.batch}，等用户在确认卡上批准）：`, ...created.map(requestLine), skipped.length > 0 ? `已有进行中申请、未重复提交：${skipped.join('、')}` : ''].filter(Boolean).join('\n')
+        const def = api.snapshot().resources.find((d) => d.id === created[0]?.resource)
+        const mode = def ? availabilityOf(def) : 'window'
+        const note = mode === 'window' ? '' : `当前独占时段为「${AVAILABILITY_LABEL[mode]}」：${mode === 'never' ? '批准后也要等用户解除禁止' : '批准后立即排队执行'}`
+        return [`已提交独占申请（批次 ${created[0]?.batch}，等用户在确认卡上批准）：`, ...created.map((r) => requestLine(r, mode)), note, skipped.length > 0 ? `已有进行中申请、未重复提交：${skipped.join('、')}` : ''].filter(Boolean).join('\n')
       }, 'resource_request')
   )
 

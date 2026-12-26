@@ -1,4 +1,5 @@
 import {
+  availabilityOf,
   currentWindow,
   effectiveClaims,
   expectedRelease,
@@ -9,6 +10,7 @@ import {
   lockStatusText,
   nextWindow,
   queueOf,
+  type Availability,
   type ExclusiveDecision,
   type ExclusiveRequest,
   type ExclusiveRequestStatus,
@@ -62,8 +64,11 @@ export function queueHint(snap: ResourceSnapshot | null, now: number, resource =
   const queue = queueOf(snap.requests, resource)
   if (queue.length === 0) return null
   const head = `队列中有 ${queue.length} 条申请`
+  const mode = availabilityOf(def)
+  if (mode === 'never') return `${head}，已禁止独占，等解除`
   // 队首中最早能开始的时刻（notBefore 已到视为现在）
   const earliest = Math.max(now, Math.min(...queue.map((r) => (r.notBefore ? Date.parse(r.notBefore) : 0))))
+  if (mode === 'always') return earliest === now ? `${head}，即将开始让出` : `${head}，将于 ${formatMD(earliest)} 开始`
   const win = currentWindow(def.exclusiveWindows, earliest)
   if (win && earliest === now) return `${head}，即将开始让出`
   const start = win ? earliest : nextWindow(def.exclusiveWindows, earliest)?.start
@@ -115,10 +120,7 @@ export function waitingResourceText(req: ExclusiveRequest | undefined, id: strin
     case 'approved':
     case 'suspended': {
       const from = Math.max(now, req.notBefore ? Date.parse(req.notBefore) : 0)
-      const win = def ? currentWindow(def.exclusiveWindows, from) : null
-      const start = win ? from : def ? nextWindow(def.exclusiveWindows, from)?.start : undefined
-      const when = start === undefined ? '等可独占期' : win && from === now ? '可独占期内，即将开始' : `等 ${formatMD(start)} 起的可独占期`
-      return `等本机独占 ${id}（${req.status === 'approved' ? '已批准' : '已挂起回队列'}，${when}）`
+      return `等本机独占 ${id}（${req.status === 'approved' ? '已批准' : '已挂起回队列'}，${whenText(def, from, now)}）`
     }
     case 'running':
       return `${id} 独占执行中（任务应已解除挂起，等待派单）`
@@ -128,6 +130,18 @@ export function waitingResourceText(req: ExclusiveRequest | undefined, id: strin
     case 'cancelled':
       return `${id} 已${req.status === 'done' ? '完成' : '撤销'}，请重新申请或解除挂起`
   }
+}
+
+/** 排队中的申请什么时候能开始（from = 现在与 notBefore 中较晚的） */
+function whenText(def: ResourceDef | undefined, from: number, now: number): string {
+  if (!def) return '等可独占期'
+  const mode = availabilityOf(def)
+  if (mode === 'never') return '已禁止独占，等解除'
+  if (mode === 'always') return from === now ? '即将开始' : `等 ${formatMD(from)} 起`
+  const win = currentWindow(def.exclusiveWindows, from)
+  const start = win ? from : nextWindow(def.exclusiveWindows, from)?.start
+  if (start === undefined) return '等可独占期'
+  return win && from === now ? '可独占期内，即将开始' : `等 ${formatMD(start)} 起的可独占期`
 }
 
 /**
@@ -185,6 +199,12 @@ export function confirmCardView(card: ResourcePendingCard): ConfirmCardView | nu
 }
 
 export const DECISION_LABEL: Record<ExclusiveDecision, string> = { approve: '允许', reject: '拒绝', approveFromNextNight: '允许，但从明晚开始' }
+
+/** 确认卡开头的说明：独占期间影响什么、什么时候开始 */
+export function confirmLead(mode: Availability, windows: string): string {
+  const when = mode === 'always' ? '当前独占时段为「随时」，批准后立即按队列顺序执行。' : mode === 'never' ? '当前已禁止独占，批准后要等解除才会执行。' : `可独占期为 ${windows}。`
+  return `独占期间，本机所有项目的派单、合并、e2e / 压力段都会暂停（Monitor 与计划任务的触发不受影响）。${when}`
+}
 
 // ---------- 设置页表单 ----------
 

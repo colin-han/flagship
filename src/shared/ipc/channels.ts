@@ -201,6 +201,7 @@ export const IPC = {
   resourceUpdateDef: 'flagship:resourceUpdateDef',
   resourceReorder: 'flagship:resourceReorder',
   resourceEndNow: 'flagship:resourceEndNow',
+  resourcePreviewAlways: 'flagship:resourcePreviewAlways',
   mutexCreate: 'flagship:mutexCreate',
   mutexUpdate: 'flagship:mutexUpdate',
   mutexRemove: 'flagship:mutexRemove',

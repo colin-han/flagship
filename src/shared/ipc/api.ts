@@ -419,11 +419,13 @@ export interface FlagshipApi {
   resourceDecide(batch: string, decision: import('../resources').ExclusiveDecision): Promise<import('../resources').ExclusiveRequest[]>
   /** 取消一条申请（设置页的队列） */
   resourceCancel(id: string): Promise<import('../resources').ExclusiveRequest>
-  /** 修改资源定义：可独占期、让出宽限、到期提醒 */
-  resourceUpdateDef(resource: string, patch: { exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
+  /** 切到「随时」前的预览（界面确认用） */
+  resourcePreviewAlways(): Promise<import('../resources').AlwaysPreview>
+  /** 修改资源定义：独占时段模式、可独占期、让出宽限、到期提醒 */
+  resourceUpdateDef(resource: string, patch: { availability?: import('../resources').Availability; exclusiveWindows?: import('../resources').ExclusiveWindow[]; preemptGraceMin?: number; expiryWarnMin?: number }): Promise<import('../resources').ResourceDef>
   /** 调整独占队列顺序（ids 为队列全部申请的新顺序） */
   resourceReorder(resource: string, ids: string[]): Promise<void>
-  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期 */
+  /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期；「随时」下改为切到「禁止」 */
   resourceEndNow(resource: string): Promise<void>
   /** 互斥资源（TK-544）：新建；占用与队列在 resourceSnapshot().mutexes，变化经 onResourceChanged 推送 */
   mutexCreate(input: import('../mutexResources').MutexDefInput): Promise<import('../mutexResources').MutexResourceDef>
