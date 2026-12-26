@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 export type { ExclusiveDecision, ResourceSnapshot } from '../../shared/resources'
 import {
+  availabilityOf,
   defaultResources,
   emptyLocks,
   exclusiveClaim,
@@ -141,8 +142,9 @@ export class ResourceService {
   busyText(resource = LOCAL_COMPUTE): string | undefined {
     const s = this.stateOf(resource)
     if (s.phase === 'shared') return undefined
-    const until = s.windowEnd ? formatHM(Date.parse(s.windowEnd)) : '?'
-    return s.phase === 'exclusive' ? `资源被独占至 ${until}` : `资源让出中（独占至 ${until}）`
+    const until = s.windowEnd ? formatHM(Date.parse(s.windowEnd)) : undefined
+    if (s.phase === 'exclusive') return until ? `资源被独占至 ${until}` : '资源被独占（任务完成后释放）'
+    return until ? `资源让出中（独占至 ${until}）` : '资源让出中'
   }
 
   /** 活跃的独占申请（某项目某任务） */
@@ -167,8 +169,11 @@ export class ResourceService {
       if (r.status === 'pending') return `独占申请 ${r.id} 待用户批准`
       if (s.phase === 'exclusive' && s.request === r.id) continue
       if (r.notBefore && Date.parse(r.notBefore) > this.deps.now()) return `独占申请 ${r.id} 已批准，从 ${new Date(r.notBefore).toLocaleString()} 起排队`
+      const def = this.def(c.resource) as ResourceDef
+      const mode = availabilityOf(def)
+      if (mode === 'never') return `独占申请 ${r.id} 已批准，已禁止独占，等解除`
       const pos = queueOf(this.locks.requests, c.resource).findIndex((x) => x.id === r.id)
-      return `独占申请 ${r.id} 排队中${pos >= 0 ? `（第 ${pos + 1} 位）` : ''}，等可独占期`
+      return `独占申请 ${r.id} 排队中${pos >= 0 ? `（第 ${pos + 1} 位）` : ''}${mode === 'window' ? '，等可独占期' : ''}`
     }
     return undefined
   }
@@ -261,22 +266,25 @@ export class ResourceService {
     }
   }
 
-  /** 修改资源定义（设置页）：可独占期、让出宽限、到期提醒 */
-  async updateDef(resource: string, patch: Partial<Pick<ResourceDef, 'exclusiveWindows' | 'preemptGraceMin' | 'expiryWarnMin'>>): Promise<ResourceDef> {
-    const out = await this.serial(async () => {
-      const defs = await this.readDefs()
-      const i = defs.findIndex((d) => d.id === resource)
-      if (i < 0) throw new Error(`未知资源：${resource}`)
-      const next: ResourceDef = { ...defs[i], ...patch }
-      validateResourceDef(next)
-      defs[i] = next
-      await this.writeDefs(defs, this.mutexDefList)
-      this.defs = defs
-      return structuredClone(next)
-    })
+  /** 修改资源定义（设置页 / 左栏）：独占时段模式、可独占期、让出宽限、到期提醒；改完立即推进一次 */
+  async updateDef(resource: string, patch: Partial<Pick<ResourceDef, 'availability' | 'exclusiveWindows' | 'preemptGraceMin' | 'expiryWarnMin'>>): Promise<ResourceDef> {
+    const out = await this.serial(() => this.saveDef(resource, patch))
     await this.tick()
     this.deps.onChange(this.snapshot()) // 定义变了：设置页立即显示新值（tick 只在状态迁移时才广播）
     return out
+  }
+
+  /** 只能在串行队列里调用 */
+  private async saveDef(resource: string, patch: Partial<ResourceDef>): Promise<ResourceDef> {
+    const defs = await this.readDefs()
+    const i = defs.findIndex((d) => d.id === resource)
+    if (i < 0) throw new Error(`未知资源：${resource}`)
+    const next: ResourceDef = { ...defs[i], ...patch }
+    validateResourceDef(next)
+    defs[i] = next
+    await this.writeDefs(defs, this.mutexDefList)
+    this.defs = defs
+    return structuredClone(next)
   }
 
   /** 调整独占队列顺序（设置页）：ids 为该资源队列的新顺序（须包含队列全部申请） */
@@ -299,11 +307,16 @@ export class ResourceService {
     await this.tick()
   }
 
-  /** 立即结束独占（设置页，二次确认后）：持锁申请挂起回队列，本可独占期内不再授权（顺延到下一晚） */
+  /**
+   * 立即结束独占（设置页，二次确认后）：持锁申请挂起回队列，本可独占期内不再授权（顺延到下一晚）。
+   * 「随时」下没有下一晚可顺延：改为切到「禁止」，免得刚结束又马上授权。
+   */
   async endExclusiveNow(resource = LOCAL_COMPUTE): Promise<void> {
     const def = this.def(resource)
+    const always = !!def && availabilityOf(def) === 'always'
+    if (always) await this.serial(() => this.saveDef(resource, { availability: 'never' }))
     await this.mutate((f, now) => {
-      const next = def ? startFromNextNight(def.exclusiveWindows, now) : null
+      const next = def && !always ? startFromNextNight(def.exclusiveWindows, now) : null
       for (const r of f.requests) {
         if (r.resource !== resource) continue
         if (r.status === 'running') {
@@ -312,7 +325,7 @@ export class ResourceService {
         }
         if ((r.status === 'approved' || r.status === 'suspended') && next !== null) r.notBefore = new Date(next).toISOString()
       }
-      this.history(f, now, resource, '用户立即结束独占；队列顺延到下一个可独占期')
+      this.history(f, now, resource, always ? '用户立即结束独占；独占时段切换为「禁止」' : '用户立即结束独占；队列顺延到下一个可独占期')
     })
     await this.tick()
   }
@@ -537,7 +550,7 @@ export class ResourceService {
         const defs = defaultResources().map((d) => {
           const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
           if (!saved) return d
-          const merged: ResourceDef = { ...d, exclusiveWindows: saved.exclusiveWindows ?? d.exclusiveWindows, preemptGraceMin: saved.preemptGraceMin ?? d.preemptGraceMin, expiryWarnMin: saved.expiryWarnMin ?? d.expiryWarnMin }
+          const merged: ResourceDef = { ...d, ...(saved.availability ? { availability: saved.availability } : {}), exclusiveWindows: saved.exclusiveWindows ?? d.exclusiveWindows, preemptGraceMin: saved.preemptGraceMin ?? d.preemptGraceMin, expiryWarnMin: saved.expiryWarnMin ?? d.expiryWarnMin }
           try {
             validateResourceDef(merged)
             return merged
@@ -581,7 +594,7 @@ export function effectText(e: LockEffect): string | undefined {
     case 'interruptShared':
       return '让出宽限到期：中断仍在运行的共享会话的当前一轮'
     case 'grant':
-      return `授权独占给 ${e.request.project} ${e.request.task}（${e.request.id}），至 ${formatHM(e.windowEnd)}`
+      return `授权独占给 ${e.request.project} ${e.request.task}（${e.request.id}），${e.windowEnd === null ? '任务完成前一直独占' : `至 ${formatHM(e.windowEnd)}`}`
     case 'expiryWarn':
       return `可独占期将于 ${formatHM(e.windowEnd)} 结束，已提醒 ${e.request.project} ${e.request.task} 收尾`
     case 'windowEnd':
@@ -591,7 +604,7 @@ export function effectText(e: LockEffect): string | undefined {
     case 'pendingMissed':
       return `可独占期结束时仍未批准的申请顺延：${e.requests.map((r) => `${r.project} ${r.task}`).join('、')}`
     case 'taskSkipped':
-      return `跳过独占申请 ${e.request.id}（${e.request.project} ${e.request.task}）：任务仍处于挂起（${e.detail}），本可独占期不让出机器`
+      return `跳过独占申请 ${e.request.id}（${e.request.project} ${e.request.task}）：任务仍处于挂起（${e.detail}），不为它让出机器`
     case 'requestEnded':
       return `独占申请 ${e.request.id}（${e.request.project} ${e.request.task}）收尾：任务已${e.taskStatus}，不让出`
   }

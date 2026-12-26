@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionActivity, SessionRuntime, SessionStatus } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
+import { AvailabilitySelect } from './AvailabilitySelect'
 import { isWorker } from '@shared/roles'
 import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
@@ -1050,6 +1051,10 @@ export function Sidebar(): React.JSX.Element {
               </option>
             ))}
           </select>
+          <label className="availability-field">
+            独占
+            <AvailabilitySelect testId="availability-switch" className="run-mode-select" />
+          </label>
         </div>
       </div>
     </aside>

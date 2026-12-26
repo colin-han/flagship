@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import type { ExclusiveDecision } from '@shared/resources'
+import { availabilityOf, LOCAL_COMPUTE, type ExclusiveDecision } from '@shared/resources'
 import { errMsg } from '../newProjectLogic'
-import { confirmCardView, DECISION_LABEL } from '../resourceLogic'
+import { confirmCardView, confirmLead, DECISION_LABEL, windowText } from '../resourceLogic'
 import { useResources } from '../resourceStore'
 import { useStore } from '../store'
 
@@ -14,6 +14,7 @@ export function ResourceConfirmDialog(): React.JSX.Element | null {
   const card = useResources((s) => s.pending[0])
   const dropPending = useResources((s) => s.dropPending)
   const projects = useStore((s) => s.projects)
+  const def = useResources((s) => s.snapshot?.resources.find((d) => d.id === LOCAL_COMPUTE))
   const [busy, setBusy] = useState<ExclusiveDecision | null>(null)
   const [error, setError] = useState<string | null>(null)
   const view = card ? confirmCardView(card) : null
@@ -37,7 +38,9 @@ export function ResourceConfirmDialog(): React.JSX.Element | null {
     <div className="modal-backdrop" role="presentation">
       <div className="modal resource-confirm" role="alertdialog" aria-labelledby="resource-confirm-title" data-testid="resource-confirm" data-batch={view.batch}>
         <h3 id="resource-confirm-title">{nameOf(view.project)} 申请独占本机计算资源</h3>
-        <p className="resource-confirm-lead">独占期间，本机所有项目的派单、合并、e2e / 压力段都会暂停（Monitor 与计划任务的触发不受影响），可独占期为每天晚上到次日早上。</p>
+        <p className="resource-confirm-lead" data-testid="resource-confirm-lead">
+          {confirmLead(def ? availabilityOf(def) : 'window', def ? def.exclusiveWindows.map(windowText).join('、') : '每天晚上到次日早上')}
+        </p>
         <dl className="resource-confirm-fields">
           <dt>申请项目</dt>
           <dd data-testid="resource-confirm-project">{nameOf(view.project)}</dd>
@@ -59,7 +62,7 @@ export function ResourceConfirmDialog(): React.JSX.Element | null {
               '目前没有正在执行的任务会被挂起'
             ) : (
               <>
-                批准后进入可独占期时，会挂起 <strong>{view.runningTotal}</strong> 个正在执行的任务：
+                批准后轮到它执行时，会挂起 <strong>{view.runningTotal}</strong> 个正在执行的任务：
                 <ul className="resource-confirm-affected">
                   {view.affected.map((a) => (
                     <li key={a.project}>

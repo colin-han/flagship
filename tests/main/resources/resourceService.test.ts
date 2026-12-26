@@ -238,3 +238,171 @@ describe('ResourceService', () => {
     await expect(s.reorder(LOCAL_COMPUTE, ['XR-2'])).rejects.toThrow(/全部申请/)
   })
 })
+
+describe('独占时段三种模式（TK-583）', () => {
+  const approve = async (s: ResourceService, tasks: string[] = ['TK-3']): Promise<void> => {
+    const rs = await s.request('demo', tasks, '性能测量')
+    await s.decide(rs[0].batch, 'approve')
+  }
+  const setMode = (s: ResourceService, availability: 'always' | 'never' | 'window'): Promise<unknown> => s.updateDef(LOCAL_COMPUTE, { availability })
+  const claim = { resource: LOCAL_COMPUTE, mode: 'exclusive' as const }
+
+  it('没有模式字段的旧定义按固定时段处理', async () => {
+    await writeFile(join(dir, RESOURCES_FILE), JSON.stringify([{ id: LOCAL_COMPUTE, exclusiveWindows: [{ start: '20:00', end: '08:00' }] }]))
+    const s = make()
+    await s.start()
+    await approve(s)
+    expect(kinds()).toEqual([])
+    await advanceTo(s, t(20))
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+  })
+
+  it('随时：不看时段立刻授锁，没有结束时间，不提醒、不挂起；重启后保持', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'always')
+    await approve(s)
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+    expect(s.stateOf()).toMatchObject({ phase: 'exclusive', request: 'XR-1' })
+    expect(s.stateOf().windowEnd).toBeUndefined()
+    expect(s.gate('other', { id: 'TK-9' })).toBe('资源被独占（任务完成后释放）')
+    await advanceTo(s, t(9, 0, 1))
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+    s.dispose()
+    const b = make()
+    await b.start()
+    expect(b.def()?.availability).toBe('always')
+    expect(b.stateOf()).toMatchObject({ phase: 'exclusive', request: 'XR-1' })
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+  })
+
+  it('随时下「从明晚开始」仍然有效', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'always')
+    await s.request('demo', ['TK-3'], 'x')
+    await s.decide('XR-1', 'approveFromNextNight')
+    expect(kinds()).toEqual([])
+    await advanceTo(s, t(20, 0, 1))
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+  })
+
+  it('禁止：不授权，申请留在队列；切回固定时段后照常', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'never')
+    await approve(s)
+    await advanceTo(s, t(21))
+    expect(kinds()).toEqual([])
+    expect(s.gate('demo', { id: 'TK-3', resources: [claim] })).toBe('独占申请 XR-1 已批准，已禁止独占，等解除')
+    await setMode(s, 'window')
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+  })
+
+  it('禁止、随时下不发「已顺延」，切回固定时段也不补发', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'never')
+    await s.request('demo', ['TK-3'], 'x')
+    await advanceTo(s, t(9, 0, 1))
+    await setMode(s, 'always')
+    await setMode(s, 'window')
+    expect(kinds()).toEqual([])
+  })
+
+  it('随时下任务因别的原因挂起：只通知一次；能执行过之后再挂起才再通知', async () => {
+    let blocked = true
+    const s = make({ taskStates: async (rs) => Object.fromEntries(rs.map((r) => [r.id, blocked ? { state: 'blocked' as const, detail: '等讨论' } : { state: 'ok' as const }])) })
+    await s.start()
+    await setMode(s, 'always')
+    holders = 1
+    await approve(s)
+    await advanceTo(s, t(13))
+    await advanceTo(s, t(9, 0, 1))
+    expect(kinds()).toEqual(['taskSkipped'])
+    blocked = false
+    await s.tick()
+    expect(kinds()).toEqual(['taskSkipped', 'yieldStart'])
+    await setMode(s, 'never') // 取消让出
+    blocked = true
+    await setMode(s, 'always')
+    expect(kinds()).toEqual(['taskSkipped', 'yieldStart', 'release', 'taskSkipped'])
+  })
+
+  it('让出中切到禁止：取消让出并释放', async () => {
+    const s = make()
+    await s.start()
+    holders = 1
+    await setMode(s, 'always')
+    await approve(s)
+    expect(s.stateOf().phase).toBe('yielding')
+    await setMode(s, 'never')
+    expect(kinds()).toEqual(['yieldStart', 'release'])
+    expect(s.isShared()).toBe(true)
+    expect(s.snapshot().requests[0].status).toBe('approved')
+  })
+
+  it('独占中切到随时：不再有结束时间', async () => {
+    const s = make()
+    await s.start()
+    await approve(s)
+    await advanceTo(s, t(21))
+    expect(s.stateOf().windowEnd).toBe(new Date(t(8, 0, 1)).toISOString())
+    await setMode(s, 'always')
+    expect(s.stateOf().windowEnd).toBeUndefined()
+    await advanceTo(s, t(9, 0, 1))
+    expect(kinds()).toEqual(['yieldStart', 'grant'])
+    expect(s.stateOf().phase).toBe('exclusive')
+  })
+
+  it('独占中切到禁止：按原结束时间继续，到点挂起后不再授权', async () => {
+    const s = make()
+    await s.start()
+    await approve(s)
+    await advanceTo(s, t(21))
+    await setMode(s, 'never')
+    expect(s.stateOf()).toMatchObject({ phase: 'exclusive', windowEnd: new Date(t(8, 0, 1)).toISOString() })
+    await advanceTo(s, t(8, 0, 1))
+    expect(kinds().slice(-2)).toEqual(['windowEnd', 'release'])
+    await advanceTo(s, t(21, 0, 1))
+    expect(s.isShared()).toBe(true)
+  })
+
+  it('随时的独占切到固定时段：时段内到本时段结束；时段外做完为止，之后等下一时段', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'always')
+    await approve(s, ['TK-3', 'TK-4'])
+    await setMode(s, 'window') // 12:00，时段外
+    expect(s.stateOf()).toMatchObject({ phase: 'exclusive', request: 'XR-1' })
+    expect(s.stateOf().windowEnd).toBeUndefined()
+    await advanceTo(s, t(13))
+    expect(s.stateOf().phase).toBe('exclusive')
+    await s.taskChanged('demo', { id: 'TK-3', status: 'done' })
+    expect(s.isShared()).toBe(true)
+    await advanceTo(s, t(20))
+    expect(s.stateOf()).toMatchObject({ phase: 'exclusive', request: 'XR-2', windowEnd: new Date(t(8, 0, 1)).toISOString() })
+    await setMode(s, 'always')
+    await setMode(s, 'window') // 20:00，时段内
+    expect(s.stateOf().windowEnd).toBe(new Date(t(8, 0, 1)).toISOString())
+  })
+
+  it('随时下立即结束独占：自动切到禁止，不再授权', async () => {
+    const s = make()
+    await s.start()
+    await setMode(s, 'always')
+    await approve(s)
+    await s.endExclusiveNow()
+    expect(s.def()?.availability).toBe('never')
+    expect(s.isShared()).toBe(true)
+    expect(s.snapshot().requests[0]).toMatchObject({ status: 'suspended', note: '用户立即结束独占' })
+    expect(s.snapshot().requests[0].notBefore).toBeUndefined()
+    expect(kinds()).toEqual(['yieldStart', 'grant', 'release'])
+  })
+
+  it('拒绝未知模式', async () => {
+    const s = make()
+    await s.start()
+    await expect(s.updateDef(LOCAL_COMPUTE, { availability: 'sometimes' as 'always' })).rejects.toThrow(/独占时段/)
+  })
+})

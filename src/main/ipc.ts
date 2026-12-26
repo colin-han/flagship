@@ -497,9 +497,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resourceUpdateDef, (_e, r: unknown, patch: unknown) =>
     c.resources.service.updateDef(
       parse(resourceId, r, 'resource'),
-      parse(z.object({ exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
+      parse(z.object({ availability: z.enum(['always', 'never', 'window']).optional(), exclusiveWindows: z.array(z.object({ start: hm, end: hm }).strict()).min(1).max(8).optional(), preemptGraceMin: z.number().int().min(0).max(240).optional(), expiryWarnMin: z.number().int().min(0).max(240).optional() }).strict(), patch, 'patch')
     )
   )
+  handle(IPC.resourcePreviewAlways, () => c.resources.previewAlways())
   handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
   handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
   // 互斥资源（TK-544）：占用检查命令会在本机执行，只能从这里（用户在设置页）写入，MCP 没有对应入口

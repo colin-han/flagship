@@ -200,6 +200,7 @@ const api: FlagshipApi = {
   resourceUpdateDef: (resource, patch) => ipcRenderer.invoke(IPC.resourceUpdateDef, resource, patch),
   resourceReorder: (resource, ids) => ipcRenderer.invoke(IPC.resourceReorder, resource, ids),
   resourceEndNow: (resource) => ipcRenderer.invoke(IPC.resourceEndNow, resource),
+  resourcePreviewAlways: () => ipcRenderer.invoke(IPC.resourcePreviewAlways),
   mutexCreate: (input) => ipcRenderer.invoke(IPC.mutexCreate, input),
   mutexUpdate: (id, patch) => ipcRenderer.invoke(IPC.mutexUpdate, id, patch),
   mutexRemove: (id) => ipcRenderer.invoke(IPC.mutexRemove, id),
