@@ -54,9 +54,13 @@
 .route-badge { color: var(--green); border: 1px solid var(--green); border-radius: 9px; padding: 0 6px; font-size: 11px; }
 .route-badge.pending { color: var(--text-dim); border-color: var(--border); }
 
-.sleep-guard { cursor: help; }
+.sleep-guard, .commit-icon { cursor: help; }
+.commit-icon { display: inline-flex; }
+.commit-icon.hot { color: var(--orange); }
+/* 左栏底部一行：版本号和图标靠左，两个下拉框靠右 */
+.app-version > .run-mode-select { margin-left: auto; }
 .run-mode-select { font-size: 11px; max-width: 80px; padding: 1px 18px 1px 6px; }
-.app-version { margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
+.app-version { margin-top: 6px; display: flex; align-items: center; gap: 4px 6px; text-align: left; color: var(--text-dim); font-size: 11px; font-family: var(--mono); user-select: text; }
 
 /* 发布横幅（D-2） */
 .release-banner { padding: 6px 12px; background: var(--bg-active); border-bottom: 1px solid var(--green); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
