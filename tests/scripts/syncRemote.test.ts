@@ -1,14 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../helpers/timeouts'
 
 /**
  * sync-remote.sh 的脚本测试（D-3 定期同步远端）：在临时仓库里真实运行脚本。
  * 环境：bare 远端（origin）+ 一个 clone 模拟集成目录（develop 检出、main 未检出）。
  * 远端上的新提交用 commit-tree + push 产生，不碰本地分支。
+ * 每个用例的初始环境完全一致（TK-83）：只建一次模板，各用例整目录拷贝再改远端路径，
+ * 省去每个用例 14 次初始化 git（进程数守护见 tests/helpers/processLimit.ts）。
  */
 const SCRIPT = resolve(__dirname, '../../scripts/sync-remote.sh')
 
@@ -26,8 +28,11 @@ interface SyncEnv {
   dispose: () => void
 }
 
-function createSyncEnv(): SyncEnv {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-sync-')))
+/** 模板环境（TK-83）：与每个用例开工时完全一致，只建一次；远端以绝对路径记在模板根下。 */
+let template: { root: string; remote: string } | undefined
+function ensureTemplate(): { root: string; remote: string } {
+  if (template) return template
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-sync-tpl-')))
   const repo = join(root, 'repo')
   const remote = join(root, 'origin.git')
   const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -48,6 +53,21 @@ function createSyncEnv(): SyncEnv {
   git(repo, 'push', '-q', '-u', 'origin', 'develop')
   git(repo, 'switch', '-q', 'main')
   git(repo, 'switch', '-q', 'develop')
+  template = { root, remote }
+  return template
+}
+
+function createSyncEnv(): SyncEnv {
+  const tpl = ensureTemplate()
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fl-sync-')))
+  const repo = join(root, 'repo')
+  const remote = join(root, 'origin.git')
+  const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  // 整目录拷贝模板（不用起 git）：远端引用、用户配置、检出状态都随目录带过来
+  cpSync(tpl.root, root, { recursive: true, preserveTimestamps: true })
+  // repo/.git/config 里的 origin 还指向模板的远端：纯文本替换成本用例的远端路径
+  const configFile = join(repo, '.git', 'config')
+  writeFileSync(configFile, readFileSync(configFile, 'utf8').split(tpl.remote).join(remote))
 
   const advanceRemote = (branch: string, message: string): void => {
     const tree = git(repo, 'rev-parse', `${branch}^{tree}`)
@@ -72,6 +92,9 @@ const marker = (out: string, key: string): string => new RegExp(`^${key}[= ](.*)
 
 let env: SyncEnv
 afterEach(() => env?.dispose())
+afterAll(() => {
+  if (template) rmSync(template.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
 
 describe('sync-remote.sh', () => {
   it('脚本全文不含 push / reset --hard / clean / checkout / branch -D', () => {
