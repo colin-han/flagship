@@ -518,7 +518,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   // 条件资源（D-136）：脚本会在本机执行；这里是用户的入口（保存即生效、批准 Architect 提交的脚本）
   const conditionId = z.string().regex(/^CD-\d+$/)
   const conditionScript = z.string().max(8000)
-  const conditionDef = z.object({ name: z.string().min(1).max(40), script: conditionScript.optional(), intervalSec: z.number().int().min(10).max(3600).optional() }).strict()
+  const conditionDef = z.object({ name: z.string().min(1).max(40), script: conditionScript.optional(), intervalSec: z.number().int().min(10).max(3600).optional(), usage: z.string().max(1000).optional() }).strict()
   handle(IPC.conditionCreate, (_e, input: unknown) => c.resources.condition.create(parse(conditionDef, input, 'input')))
   handle(IPC.conditionUpdate, (_e, id: unknown, patch: unknown) => c.resources.condition.update(parse(conditionId, id, 'id'), parse(conditionDef.partial(), patch, 'patch')))
   handle(IPC.conditionRemove, (_e, id: unknown) => c.resources.condition.remove(parse(conditionId, id, 'id')))

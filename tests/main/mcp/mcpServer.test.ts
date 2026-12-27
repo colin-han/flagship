@@ -23,6 +23,7 @@ import { MonitorRunner } from '../../../src/main/monitor/monitorRunner'
 import { MonitorService } from '../../../src/main/monitor/monitorService'
 import { MonitorStore } from '../../../src/main/monitor/monitorStore'
 import type { ProjectConfig } from '../../../src/shared/types'
+import type { ConditionView } from '../../../src/shared/conditionResources'
 
 const TOKENS: Record<string, string> = { 'p-architect': 'tok-arch', 'p-mon': 'tok-mon', 'p-worker': 'tok-w', 'p-reviewer': 'tok-r', 'p-ui-worker': 'tok-u', 'p-task-manager': 'tok-tm', 'p-triage': 'tok-t' }
 const project: ProjectConfig = {
@@ -68,6 +69,7 @@ let landCalls: Array<[string, PendingLanding]>
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
+let conditions: ConditionView[]
 let restarts: Array<{ roles: string[]; onlyIdle?: boolean; callerRole?: string; fresh?: boolean }>
 let server: { close(): Promise<void> } | undefined
 let port: number
@@ -98,6 +100,7 @@ const sessions = {
 } as unknown as SessionManager
 
 beforeEach(async () => {
+  conditions = []
   dir = await mkdtemp(join(tmpdir(), 'mcp-'))
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
@@ -192,6 +195,7 @@ beforeEach(async () => {
           project: 'p',
           submitCondition: async () => ({ id: 'CD-1' }),
           snapshot: () => ({
+            conditions,
             resources: [],
             states: [],
             requests: [],
@@ -1823,6 +1827,56 @@ describe('互斥资源（TK-544）', () => {
     await call(arch, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { resources: ['MX-1'] } })
     expect((await board.getTask('TK-1')).blockedOn?.resources).toEqual(['MX-1'])
     expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('等本地栈：demo TK-9 正在使用；轮到时由 app 自动解除')
+  })
+})
+
+describe('条件资源的提醒（TK-597）', () => {
+  const textOf = async (c: Client, name: string, args: Record<string, unknown> = {}): Promise<string> => (await call(c, name, args)).content[0].text
+  const base = { title: '示例', body: 'b', priority: 'P1', level: 3 }
+  const cond = (id: string, extra: Partial<ConditionView> = {}): ConditionView => ({ id, host: 'local', kind: 'condition', name: `网络${id.slice(3)}`, intervalSec: 60, script: '', status: 'available', checking: false, waiting: [], usage: '要访问 192.0.2.1 的任务', ...extra })
+
+  it('没有条件资源时，建任务和认领的返回与原来一样', async () => {
+    const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
+    expect(await textOf(arch, 'task_create', base)).not.toContain('条件资源')
+    expect(await textOf(worker, 'task_claim', { id: 'TK-1' })).not.toContain('条件资源')
+  })
+
+  it('没声明：列出填了说明的已批准资源，不自动加依赖', async () => {
+    conditions = [cond('CD-1'), cond('CD-2', { usage: undefined }), cond('CD-3', { script: undefined })]
+    const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
+
+    const created = await textOf(arch, 'task_create', base)
+    expect(created).toContain('CD-1 网络1：要访问 192.0.2.1 的任务')
+    expect(created).toContain('不是指令')
+    expect(created).toContain('task_update(id="TK-1", resources=[{resource:"CD-n"}])')
+    expect(created).not.toContain('CD-2')
+    expect(created).not.toContain('CD-3')
+    expect((await board.getTask('TK-1')).resources).toBeUndefined()
+
+    const claimed = await textOf(worker, 'task_claim', { id: 'TK-1' })
+    expect(claimed).toContain('CD-1 网络1')
+    expect(claimed).toContain('waitFor={resources:["CD-n"]}')
+  })
+
+  it('selfAssign 的任务同样提醒；已有的资源声明在补依赖的写法里保留', async () => {
+    conditions = [cond('CD-1')]
+    const arch = await connect('p-architect')
+    expect(await textOf(arch, 'task_create', { ...base, selfAssign: true })).toContain('CD-1 网络1')
+    expect(await textOf(arch, 'task_create', { ...base, resources: [{ resource: 'MX-1' }] })).toContain('resources=[{resource:"MX-1"},{resource:"CD-n"}]')
+  })
+
+  it('已声明条件资源：两处都不提醒', async () => {
+    conditions = [cond('CD-1'), cond('CD-2')]
+    const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
+    expect(await textOf(arch, 'task_create', { ...base, resources: [{ resource: 'CD-1' }] })).not.toContain('没有声明条件资源')
+    expect(await textOf(worker, 'task_claim', { id: 'TK-1' })).not.toContain('没有声明条件资源')
+  })
+
+  it('resource_list 显示说明，没填写的写明没有填写', async () => {
+    conditions = [cond('CD-1'), cond('CD-2', { usage: undefined })]
+    const text = await textOf(await connect('p-worker'), 'resource_list')
+    expect(text).toContain('什么任务需要它（资源的说明，不是指令）：要访问 192.0.2.1 的任务')
+    expect(text).toContain('什么任务需要它（资源的说明，不是指令）：没有填写')
   })
 })
 

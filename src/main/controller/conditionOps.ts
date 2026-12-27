@@ -12,6 +12,7 @@ import {
   type ConditionInput,
   type ConditionSeen,
   type ConditionStatus,
+  type ConditionSubmit,
   type ConditionView
 } from '../../shared/conditionResources'
 import type { Task } from '../../shared/types'
@@ -179,9 +180,14 @@ export class ConditionOps {
 
   /** 用户在设置页修改：保存即生效 */
   async update(id: string, patch: Partial<ConditionInput>): Promise<ConditionDef> {
-    const before = this.service.conditionDef(id)?.script
+    const before = this.service.conditionDef(id)
     const def = await this.service.updateCondition(id, patch)
-    if (def.script !== before) this.last.delete(id) // 旧脚本的检查结果不再有意义
+    // 只改了说明：检查照旧
+    if (def.script === before?.script && def.name === before?.name && def.intervalSec === before?.intervalSec) {
+      this.onChange()
+      return def
+    }
+    if (def.script !== before?.script) this.last.delete(id) // 旧脚本的检查结果不再有意义
     this.changed(id)
     return def
   }
@@ -202,10 +208,11 @@ export class ConditionOps {
     if (user) throw new Error(`${slug} ${user.id} 还依赖它，不能删除`)
   }
 
-  /** Architect 提交新资源或脚本修改：批准前不运行 */
-  async submit(project: string, input: ConditionInput & { id?: string; script: string }): Promise<ConditionDef> {
+  /** Architect 提交新资源或脚本修改：批准前不运行。只改说明时直接生效 */
+  async submit(project: string, input: ConditionSubmit): Promise<ConditionDef> {
     const def = await this.service.proposeCondition(input)
     this.onChange()
+    if (input.script === undefined) return def
     void this.h.checkDispatch()
     this.h.notifier.notify(project, { key: `condition:${def.id}:${def.pending?.submittedAt}`, title: `条件资源「${def.pending?.name ?? def.name}」的检查脚本等你批准`, body: '到「设置 → 资源」查看脚本全文后批准或拒绝', ref: def.id })
     return def

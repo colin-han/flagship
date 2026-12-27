@@ -41,6 +41,7 @@ import {
   type MutexView
 } from '../../shared/mutexResources'
 import {
+  cleanConditionText,
   DEFAULT_CONDITION_INTERVAL_SEC,
   emptyConditionLocks,
   normalizeConditionLocks,
@@ -49,7 +50,8 @@ import {
   type ConditionInput,
   type ConditionLocks,
   type ConditionSeen,
-  type ConditionState
+  type ConditionState,
+  type ConditionSubmit
 } from '../../shared/conditionResources'
 
 /** 本机级资源定义与锁状态的文件名（放在数据目录根下，本机所有项目共用） */
@@ -91,6 +93,16 @@ export interface ResourceServiceDeps {
  * - 按定时器推进锁状态机（可独占期开始、宽限到期、到期提醒、可独占期结束），副作用交给 deps.apply 落到各项目；
  * - 本机所有项目共用这一份状态：派单 / 合并 / 压力段在各自项目里通过 gate / isShared 查询。
  */
+const usageOf = (usage: string | undefined): { usage?: string } => {
+  const text = cleanConditionText(usage ?? '')
+  return text ? { usage: text } : {}
+}
+
+function setUsage(def: ConditionDef, usage: string): void {
+  delete def.usage
+  Object.assign(def, usageOf(usage))
+}
+
 export class ResourceService {
   private defs: ResourceDef[] = defaultResources()
   /** 用户新建的互斥资源（TK-544）；与内置资源存在同一个 resources.json */
@@ -588,7 +600,7 @@ export class ResourceService {
     return this.editConditionDefs((defs, c) => {
       const script = input.script?.trim()
       if (!script) throw new Error('检查脚本不能为空')
-      const def: ConditionDef = { id: `CD-${c.nextId++}`, host: LOCAL_HOST, kind: 'condition', name: input.name.trim(), intervalSec: input.intervalSec ?? DEFAULT_CONDITION_INTERVAL_SEC, script }
+      const def: ConditionDef = { id: `CD-${c.nextId++}`, host: LOCAL_HOST, kind: 'condition', name: input.name.trim(), intervalSec: input.intervalSec ?? DEFAULT_CONDITION_INTERVAL_SEC, script, ...usageOf(input.usage) }
       return { defs: [...defs, def], result: def }
     })
   }
@@ -601,6 +613,7 @@ export class ResourceService {
       const next: ConditionDef = { ...cur, name: (patch.name ?? cur.name).trim(), intervalSec: patch.intervalSec ?? cur.intervalSec }
       if (script) next.script = script
       else if (patch.script !== undefined) throw new Error('检查脚本不能为空')
+      if (patch.usage !== undefined) setUsage(next, patch.usage)
       // 换了脚本：旧脚本得出的状态作废
       if (next.script !== cur.script) c.states = c.states.filter((s) => s.resource !== id)
       return { defs: defs.map((d) => (d.id === id ? next : d)), result: next }
@@ -615,18 +628,28 @@ export class ResourceService {
     })
   }
 
-  /** Architect 提交：只写到 pending，批准前不生效 */
-  async proposeCondition(input: ConditionInput & { id?: string; script: string }): Promise<ConditionDef> {
+  /** Architect 提交：脚本、名称、间隔只写到 pending，批准前不生效；说明直接生效 */
+  async proposeCondition(input: ConditionSubmit): Promise<ConditionDef> {
     return this.editConditionDefs((defs, c) => {
-      const script = input.script.trim()
-      if (!script) throw new Error('检查脚本不能为空')
       const cur = input.id ? defs.find((d) => d.id === input.id) : undefined
       if (input.id && !cur) throw new Error(`没有条件资源 ${input.id}`)
+      const replace = (def: ConditionDef): { defs: ConditionDef[]; result: ConditionDef } => ({ defs: cur ? defs.map((d) => (d.id === def.id ? def : d)) : [...defs, def], result: def })
+      if (input.script === undefined) {
+        const name = input.name?.trim()
+        const changesOther = (!!name && name !== cur?.name && name !== cur?.pending?.name) || (input.intervalSec !== undefined && input.intervalSec !== cur?.intervalSec && input.intervalSec !== cur?.pending?.intervalSec)
+        if (!cur || input.usage === undefined || changesOther) throw new Error('新建资源、改名称或检查间隔都要同时传检查脚本 script；只有带 id 改说明 usage 时可以不传')
+        const def = { ...cur }
+        setUsage(def, input.usage)
+        return replace(def)
+      }
+      const script = input.script.trim()
+      if (!script) throw new Error('检查脚本不能为空')
       const name = (input.name || cur?.name || '').trim()
       const intervalSec = input.intervalSec ?? cur?.intervalSec ?? DEFAULT_CONDITION_INTERVAL_SEC
       const pending = { script, name, intervalSec, submittedAt: new Date(this.deps.now()).toISOString() }
       const def: ConditionDef = cur ? { ...cur, pending } : { id: `CD-${c.nextId++}`, host: LOCAL_HOST, kind: 'condition', name, intervalSec, pending }
-      return { defs: cur ? defs.map((d) => (d.id === def.id ? def : d)) : [...defs, def], result: def }
+      if (input.usage !== undefined) setUsage(def, input.usage)
+      return replace(def)
     })
   }
 
