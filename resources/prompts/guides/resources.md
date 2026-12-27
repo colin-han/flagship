@@ -58,6 +58,7 @@
 
 检查脚本判断某个外部条件（如 VPN）现在能不能用，没有排队和释放（`resource_list` 查看状态）。
 
+- **建任务前看适用说明**（`resource_list` 的「什么任务需要它」），需要就声明。
 - **开工前就要**：建任务时声明 `resources=[{resource:"CD-n"}]`。不可用时任务自动挂起，恢复后自动继续。
 - **做到一半才发现**：提交进度，`task_update(id, status="blocked", note=…, waitFor={resources:["CD-n"]})`，然后结束本轮。
 - **新建或改脚本**（仅 architect）：`resource_condition_submit`，用户在界面批准后才运行；批准前继续用旧脚本。
