@@ -327,6 +327,8 @@ export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly st
   if (!b || !depsSatisfied) return false
   // 同时在等条件资源（D-136）：条件此刻不满足就还不能执行
   if ((b.discussions?.length ?? 0) > 0 || (!conditionsSatisfied && b.resources?.some(isConditionId))) return false
+  // 还在等别的资源（互斥 MX-n、其他独占 XR-n）：那些没拿到时，授予本申请的独占锁也不能解除挂起（TK-591，与 mutexOps 的守卫对称）
+  if (b.resources?.some((r) => r !== requestId && !isConditionId(r))) return false
   if (b.resources?.includes(requestId)) return true
   return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
 }
