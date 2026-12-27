@@ -49,7 +49,7 @@ test('新建项目：填写合并前检查（含一个分档）后创建，写�
   await page.screenshot({ path: screenshotPath('130-new-project-merge-checks'), fullPage: true })
 
   await page.locator('input[placeholder="例如 Flagship"]').fill('Mu')
-  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
   await page.getByRole('button', { name: '创建项目' }).click()
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
 

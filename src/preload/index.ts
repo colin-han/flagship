@@ -101,6 +101,7 @@ const api: FlagshipApi = {
   userTyping: () => ipcRenderer.invoke(IPC.userTyping),
   pathForFile: (file) => webUtils.getPathForFile(file),
   pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory),
+  resolvePathInput: (input) => ipcRenderer.invoke(IPC.resolvePathInput, input),
   defaultSessions: () => ipcRenderer.invoke(IPC.defaultSessions),
   defaultWorktreeRoot: (slug) => ipcRenderer.invoke(IPC.defaultWorktreeRoot, slug),
   listAppErrors: () => ipcRenderer.invoke(IPC.listAppErrors),

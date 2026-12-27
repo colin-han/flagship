@@ -85,7 +85,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/controller/projectLifecycle.ts': { count: 29, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）；archivePlanScope 里 4 处是路径字符串（白名单范围与 Claude Code 会话记录目录的键），见 archivePlan.ts' },
   'src/main/appController.ts': { count: 9, category: 'mixed', reason: '例外（建项目助手的依赖接线：checkRepo / checkTrust / readRepoSettings / onStarted）；commitOf 只走 git 对象' },
   'src/renderer/components/NewProject.tsx': { count: 3, category: 'exception-create', reason: '新建项目表单' },
-  'src/renderer/components/NewProjectForm.tsx': { count: 12, category: 'exception-create', reason: '新建项目表单：仓库路径字段、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },
+  'src/renderer/components/NewProjectForm.tsx': { count: 13, category: 'exception-create', reason: '新建项目表单：仓库路径字段（原文解析后传给表单值）、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },
   'src/renderer/components/PreflightPanel.tsx': { count: 2, category: 'exception-create', reason: '新建项目预检' },
   'src/renderer/components/SetupAssistant.tsx': { count: 15, category: 'exception-create', reason: '建项目助手' },
   'src/renderer/components/SetupTrustCard.tsx': { count: 4, category: 'exception-create', reason: '新建项目：去信任卡片' },

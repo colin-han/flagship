@@ -177,6 +177,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     updateProjectSettings: async () => project(),
     projectApplyFixes: empty,
     pickDirectory: async () => undefined,
+    resolvePathInput: async (input) => ({ ok: true, path: input.trim() }),
     pickIconFile: async () => undefined,
     pathForFile: () => '',
     saveAttachment: async (_data, mime) => ({ path: '', mime }),
