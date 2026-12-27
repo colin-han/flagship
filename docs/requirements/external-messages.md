@@ -107,6 +107,20 @@ flowchart LR
 
 监控程序由用户自己改，不属于本仓库。本仓库提供接入说明 [`docs/external-messages-guide.md`](../external-messages-guide.md)：命令用法、退出码处理、“先调 `flagship send`，返回 3 或 4 再改走原来的渠道”的示例代码。
 
+## 10. 读事件：`flagship events`（TK-587，D-135）
+
+外部脚本（如监视脚本）读项目事件用这个命令，不要直接读数据库或 `events.jsonl`：已迁移的项目不再写后者，前者的表结构是内部实现。
+
+```
+flagship events [--project <项目>] [--follow] [--since <时间>]
+```
+
+- 标准输出每行一个 JSON：字段同原 `events.jsonl` 的一行（`seq`、`ts`、`actor`、`kind`、`text` 等），另带 `project`（项目标识）。提示与错误只写标准错误。
+- 默认覆盖数据目录下全部项目；已迁移（`timeline.db`）和未迁移（`events.jsonl`）的都支持。`seq` 在项目内递增。
+- `--follow`：默认从当前末尾开始，不回放历史，每秒看一次；运行期间新建、新打开或完成迁移的项目自动纳入，迁移前后不重复、不漏。给了 `--since` 时先输出那之后的，再接着跟踪。接收方关闭管道时命令结束。
+- 只读：不经过 app（没在运行也能用），不建库、不迁移、不改项目文件。只读打开数据库时，SQLite 可能在旁边建自己的 `-wal` / `-shm` 附属文件。
+- 退出码：`0` 成功；`2` 参数错误（含项目不存在）；`8` 有项目读取失败（其余项目照常输出；`--follow` 时只在标准错误提示、继续跟踪）。
+
 ## 结论
 
 1. 提供 `flagship send` 和 `flagship sessions` 两条命令，只限本机，只能发消息；可以按进程号或按项目成员找会话。
