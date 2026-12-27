@@ -321,15 +321,18 @@ export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: str
 
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
-/** 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含该申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。 */
-export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean, conditionsSatisfied = false): boolean {
+/**
+ * 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含独占申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。
+ * 本机计算资源只有一个，所以任务同时写着几个 XR-n 时拿到任意一个有效申请即可（已结束 / 撤回的不再挡住任务，TK-592）。
+ * 同时在等的条件资源、互斥资源由调用方判断此刻是否满足 / 可取得。
+ */
+export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean, conditionsSatisfied = false, mutexesObtainable = false): boolean {
   const b = t.blockedOn
   if (!b || !depsSatisfied) return false
   // 同时在等条件资源（D-136）：条件此刻不满足就还不能执行
   if ((b.discussions?.length ?? 0) > 0 || (!conditionsSatisfied && b.resources?.some(isConditionId))) return false
-  // 还在等别的资源（互斥 MX-n、其他独占 XR-n）：那些没拿到时，授予本申请的独占锁也不能解除挂起（TK-591，与 mutexOps 的守卫对称）
-  if (b.resources?.some((r) => r !== requestId && !isConditionId(r))) return false
-  if (b.resources?.includes(requestId)) return true
+  if (!mutexesObtainable && b.resources?.some(isMutexId)) return false
+  if (b.resources?.some((r) => r === requestId || r.startsWith('XR-'))) return true
   return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
 }
 

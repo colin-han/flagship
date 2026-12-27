@@ -243,11 +243,22 @@ export class ResourceOps {
       if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t))) continue
+        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
         out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
-      }
+      } else if (t.status === 'todo' && !this.mutex.obtainable(ctx, t)) out[r.id] = { state: 'blocked', detail: this.mutex.waitText(r.project, r.task) ?? '等互斥资源' }
     }
     return out
+  }
+
+  /** 独占目标任务还没派出、它要的互斥资源却被占用或报忙：独占退回队列（TK-592） */
+  async handBackStalled(): Promise<void> {
+    const s = this.service.stateOf()
+    if (s.phase !== 'exclusive' || !s.request) return
+    const r = this.service.snapshot().requests.find((x) => x.id === s.request)
+    const ctx = r ? this.h.contexts.get(r.project) : undefined
+    if (!r || !ctx) return
+    const t = await ctx.board.getTask(r.task).catch(() => undefined)
+    if (t?.status === 'todo' && !this.mutex.free(r.project, t)) await this.service.requeue(r.id, '独占期间互斥资源不可用')
   }
 
   /** 共享持有者数：执行中的共享任务、被让出但会话仍在运行的 worker、有待合并任务且正在运行的 reviewer */
@@ -340,11 +351,20 @@ export class ResourceOps {
         }
         const end = e.windowEnd === null ? '' : `，至 ${formatHM(e.windowEnd)}`
         const t = await ctx.board.getTask(e.request.task).catch(() => undefined)
+        if (t && (t.status === 'todo' || t.status === 'blocked')) {
+          // 互斥资源刚被抢走 / 检查报忙：不能占着整机独占空等（TK-592）
+          if (!this.mutex.free(e.request.project, t)) {
+            await this.service.requeue(e.request.id, '授锁时互斥资源不可用')
+            return
+          }
+        }
+        if (t?.status === 'todo') await this.mutex.reserve(ctx, t)
         if (t?.status === 'blocked') {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
           if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起` })
-          } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t))) {
+          } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t), true)) {
+            await this.mutex.reserve(ctx, t)
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}${end}），自动解除挂起` })
           }
         }

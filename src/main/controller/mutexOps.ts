@@ -209,10 +209,17 @@ export class MutexOps {
     return `已释放「${def.name}」（${def.id}）`
   }
 
+  /** 互斥资源的状态变了：排队中的独占申请可能因此能执行了 */
+  private retickExclusive(): void {
+    if (!this.service.snapshot().requests.some((r) => r.status === 'approved' || r.status === 'suspended')) return
+    void this.service.tick().catch((e: unknown) => console.error('[互斥资源] 重新评估独占申请失败：', errMsg(e)))
+  }
+
   /** 释放后立即重新检查，不受上一次失败的重试间隔限制 */
   private afterRelease(resource: string): void {
     this.cleared.delete(resource)
     this.nextCheckAt.delete(resource)
+    this.retickExclusive()
   }
 
   // ---------- 用户在设置页的操作（IPC） ----------
@@ -261,6 +268,40 @@ export class MutexOps {
   /** 设置页的“试运行”：与授予前的检查用同一套执行逻辑，但不记录结果、不影响占用与队列 */
   testCheck(command: string): Promise<MutexCheckResult> {
     return this.runCheck(command)
+  }
+
+  // ---------- 和本机独占一起等（TK-592） ----------
+
+  /** 需要的互斥资源没有被别人占着，占用检查也没有报忙 / 失败 */
+  free(project: string, t: Task): boolean {
+    const locks = this.service.mutexLocks()
+    return this.needs(project, t).every((id) => {
+      const holder = mutexHolderOf(locks, id)
+      return !!this.service.mutexDef(id) && (!holder || (holder.project === project && holder.task === t.id)) && !this.nextCheckAt.has(id)
+    })
+  }
+
+  /** 此刻就能取得：free 且检查结果还新鲜；需要重新检查时在后台跑，通过后再评估独占 */
+  obtainable(ctx: ProjectContext, t: Task): boolean {
+    const project = ctx.cfg.slug
+    const locks = this.service.mutexLocks()
+    const need = this.needs(project, t)
+    if (need.some((id) => !this.service.mutexDef(id) || mutexHolderOf(locks, id))) return false
+    return this.checksPassed(project, need)
+  }
+
+  /** 授独占锁时：这个任务排到它要的互斥资源最前面，拿到才派单 */
+  async reserve(ctx: ProjectContext, t: Task): Promise<void> {
+    const project = ctx.cfg.slug
+    const need = this.needs(project, t)
+    if (need.length === 0) return
+    await this.service.mutateMutex((m, now) => {
+      for (const resource of need) {
+        const w = enqueueWaiter(m, { resource, project, task: t.id, priority: t.priority }, now)
+        w.cls = 0
+        w.resume = true
+      }
+    })
   }
 
   // ---------- 派单 ----------
@@ -428,7 +469,7 @@ export class MutexOps {
         const locks = this.service.mutexLocks()
         if (mutexHolderOf(locks, def.id) || mutexQueueOf(locks, def.id).length === 0) continue
         const found = await this.firstCandidate(def.id, this.clock.now(), failed)
-        if (!found || !this.checksPassed(found.candidate)) continue
+        if (!found || !this.checksPassed(found.candidate.ctx.cfg.slug, found.candidate.resources)) continue
         if (!(await found.candidate.ctx.mainTasks.gate(found.candidate.task)) && (await this.grant(found.candidate))) again = true
         else {
           failed.add(keyOf(found.candidate.ctx.cfg.slug, found.candidate.task.id))
@@ -441,20 +482,21 @@ export class MutexOps {
   }
 
   /** 需要的资源是否都确认空闲；没确认的在后台检查，通过后会再触发派单检查 */
-  private checksPassed(c: Candidate): boolean {
+  private checksPassed(project: string, resources: readonly string[]): boolean {
     let ok = true
-    for (const id of c.resources) {
+    for (const id of resources) {
       const def = this.service.mutexDef(id)
       if (!def?.checkCommand) continue
       const at = this.cleared.get(id)
       if (at !== undefined && this.clock.now() - at <= CLEARANCE_MS) continue
       ok = false
       if (this.checking.has(id) || (this.nextCheckAt.get(id) ?? 0) > this.clock.now()) continue
-      void this.check(def, c.ctx.cfg.slug)
-        .then((r) => {
+      void this.check(def, project)
+        .then(() => {
           if (this.disposed) return
-          if (r.status === 'idle') void this.h.checkDispatch()
-          else this.schedule()
+          this.schedule()
+          this.retickExclusive()
+          void this.h.checkDispatch()
         })
         .catch((e: unknown) => console.error(`[互斥资源] 检查 ${id} 失败：`, errMsg(e)))
     }
@@ -633,6 +675,7 @@ export class MutexOps {
     this.timer = this.clock.setTimer(
       () => {
         this.timer = undefined
+        this.retickExclusive() // 占用检查的重试到点：让它重新评估并检查
         void this.h.checkDispatch()
       },
       Math.max(1000, Math.min(...at) - this.clock.now())
