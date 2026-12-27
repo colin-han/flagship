@@ -642,7 +642,7 @@ export class ProjectLifecycleService {
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 尝试性主任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
-      // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时在关联讨论里记一笔，关联着已定论的讨论时叫醒 Architect 回执行结果
+      // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {

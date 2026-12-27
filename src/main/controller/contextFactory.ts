@@ -434,10 +434,9 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
-    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，记录与叫醒走任务事件（projectLifecycle 的推送监听）
+    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，叫醒走任务事件（projectLifecycle 的推送监听）
     ctx.taskDiscussionSync = new TaskDiscussionSync({
       board,
-      appActor: APP_EVENT_ACTOR,
       architect: () => ctx.sessionNames['architect'],
       wake: (n) => void this.h.wakeSession(ctx, n),
       enqueue: (n, key, text) => this.h.injectorFor(ctx, n).enqueueOnce(key, text),

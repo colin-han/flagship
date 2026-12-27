@@ -180,7 +180,6 @@ beforeEach(async () => {
         discussionGate: async (taskId, action) => {
           const gate = new TaskDiscussionSync({
             board,
-            appActor: 'flagship',
             architect: () => 'p-architect',
             wake: () => undefined,
             enqueue: () => undefined,
