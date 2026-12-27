@@ -3,6 +3,7 @@ import { appMergeLine } from '@shared/appMerge'
 import { useAppMerge } from '../appMergeStore'
 import { MERGE_PAGE } from '../interventionLogic'
 import { useStore } from '../store'
+import { AppMergeBar } from './AppMergeBar'
 
 /** 左栏「合并」一行（TK-557）：当前任务、步骤、后面还有几个；点开在主窗口看详情（TK-594）。没打开「app 自动合并」时不显示。 */
 export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | null {
@@ -21,6 +22,7 @@ export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | nul
         <div className="row-sub" data-testid="app-merge-line">
           {line}
         </div>
+        {view.current ? <AppMergeBar current={view.current} /> : null}
       </div>
     </div>
   )

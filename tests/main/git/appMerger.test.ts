@@ -43,6 +43,8 @@ let busy: string | undefined
 let reviewCalls: number
 let review: DecisionReviewer
 let apps: App[]
+/** 每次推送时界面能看到的进度预估 */
+let pushed: unknown[]
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const main = (): string => git(repo, 'rev-parse', MAIN)
@@ -190,7 +192,7 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
     busy: () => busy,
     notifyArchitect: (_k, t) => void notices.push(t),
     notifyUser: async (_id, t) => void told.push(t),
-    onChange: () => undefined,
+    onChange: () => void pushed.push(ref.merger?.view().current?.progress),
     mainBranchName: async (t) => `task/${t.id}`,
     onSynced: () => undefined,
     onFixLanded: () => undefined,
@@ -238,6 +240,7 @@ beforeEach(async () => {
   notices = []
   told = []
   apps = []
+  pushed = []
   enabled = true
   busy = undefined
   reviewCalls = 0
@@ -648,6 +651,62 @@ describe('审查', () => {
   })
 })
 
+describe('进度历史', () => {
+  const history = async (): Promise<string[]> => {
+    const raw = JSON.parse(await fs.readFile(path.join(data, 'app-merge-history.json'), 'utf8').catch(() => '{}')) as Record<string, number[]>
+    return Object.entries(raw).flatMap(([k, v]) => v.map(() => (JSON.parse(k) as string[]).join(' '))).sort()
+  }
+
+  it('合入才记各步骤耗时；取消和打回的不记；历史够了之后给出预估', async () => {
+    checks = { commands: [HANG()] }
+    const t = await reviewTask('src/b.ts', 'b\n')
+    const { merger } = await boot()
+    await pidOf()
+    merger.cancel(t.id)
+    await waitFor(() => expect(merger.active).toBeUndefined())
+    expect(await history()).toEqual([])
+
+    checks = { commands: ['exit 1'] }
+    const bad = await reviewTask('src/bad.ts', 'bad\n')
+    await merger.requested(bad.id)
+    await reaches(bad.id, 'rejected')
+    expect(await history()).toEqual([])
+
+    checks = { commands: [LOG('full')] }
+    for (const [i, f] of ['src/c.ts', 'src/d.ts'].entries()) {
+      const x = await reviewTask(f, `${i}\n`)
+      await merger.requested(x.id)
+      await reaches(x.id, 'merged')
+      await waitFor(() => expect(merger.active).toBeUndefined())
+    }
+    expect(await history()).toEqual(['merge  试合并', 'merge  试合并', `merge  ${LOG('full')}`, `merge  ${LOG('full')}`, 'merge  提交', 'merge  提交'].sort())
+
+    checks = { commands: [LOG('full'), HANG()] }
+    await fs.rm(path.join(tmp, 'pid'), { force: true })
+    const y = await reviewTask('src/e.ts', 'e\n')
+    await merger.requested(y.id)
+    await pidOf()
+    // 第二条命令没有历史：不给数字
+    expect(merger.view().current?.progress).toBeUndefined()
+    merger.cancel(y.id)
+    await waitFor(() => expect(merger.active).toBeUndefined())
+  })
+
+  it('历史文件损坏不影响合并；历史够了推送里带预估', async () => {
+    await fs.writeFile(path.join(data, 'app-merge-history.json'), '{坏的')
+    const { merger } = await boot()
+    for (const [i, f] of ['src/b.ts', 'src/c.ts', 'src/d.ts'].entries()) {
+      pushed.length = 0
+      const t = await reviewTask(f, `${i}\n`)
+      await merger.requested(t.id)
+      await reaches(t.id, 'merged')
+      await waitFor(() => expect(merger.active).toBeUndefined())
+      // 前两次历史不够，不给数字
+      expect(pushed.some((p) => p !== undefined)).toBe(i === 2)
+    }
+  })
+})
+
 describe('压力段', () => {
   const marker = (): string => path.join(repo, '.git', STRESS_MARKER)
   /** 一个已合并、等着跑压力段的任务。 */
@@ -670,6 +729,8 @@ describe('压力段', () => {
     await release()
     await waitFor(async () => expect((await board.getTask(t.id)).stressPending).toBeUndefined())
     await waitFor(() => expect(existsSync(marker())).toBe(false))
+    // 压力段用自己的历史
+    await waitFor(async () => expect(await fs.readFile(path.join(data, 'app-merge-history.json'), 'utf8')).toContain('[\\"stress\\"'))
     expect(notices).toEqual([])
     await expectClean()
   })

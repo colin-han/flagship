@@ -1,3 +1,5 @@
+import type { AppMergeProgress } from './appMergeProgress'
+
 /** app 自动合并（docs/requirements/lead-slot.md §5）推给界面的状态。 */
 export interface AppMergeCurrent {
   /** sync：把主工作分支同步进主任务分支 */
@@ -12,6 +14,8 @@ export interface AppMergeCurrent {
   command?: string
   /** 开始时间（毫秒） */
   startedAt: number
+  /** 按历史耗时的进度预估；历史不够时没有 */
+  progress?: AppMergeProgress
 }
 
 /** 停在待合并、等用户手动重试的任务。 */
