@@ -10,9 +10,8 @@ import type { Discussion, FlagshipEvent, Task } from '../../shared/types'
  * | 已定论或已关闭（settled / closed） | Architect | 任务合并或标记完成**之后**，app 叫醒 | 叫醒 |
  *
  * - **把关**（`TaskDiscussionSync.assertAssigneeReplied`）：任务关联着开着的讨论、而负责人自接手以来没在其中任何一条里回复过，就拒绝；
- * - **自动记录**（`TaskDiscussionSync.onFinished`）：任务合并 / 标记完成时，app 在每条关联讨论（任何状态）的记录里写一条「TK-n《标题》已合并 / 已标记完成」；
- *   同一个任务的同一个终态只写一次（重复的事件、app 重启后不重复写）；
- * - **叫醒 Architect**：同一次完成里，任务关联着已定论 / 已关闭的讨论时给 Architect 发一条消息（列出全部这样的讨论号）；
+ * - **不往讨论里写消息**（D-137）：合并 / 标记完成本来就有一条事件，讨论详情会显示关联任务的事件；
+ * - **叫醒 Architect**：同一次完成里，任务关联着已定论 / 已关闭的讨论时给 Architect 发一条消息（列出全部这样的讨论号），同一个任务的同一个终态只发一次；
  *   负责人就是 Architect、或项目没有 Architect 会话时不发。被取消、被打回的任务什么都不做。
  */
 
@@ -32,16 +31,8 @@ export type FinishKind = 'merged' | 'done'
 
 const FINISH_LABEL: Record<FinishKind, string> = { merged: '已合并', done: '已标记完成' }
 
-/** app 写进讨论记录的那一条。 */
+/** 一句话说明任务到了哪个终态。 */
 export const finishRecord = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): string => `${t.id}《${t.title}》${FINISH_LABEL[kind]}${kind === 'merged' && t.parentId ? `（合入主任务 ${t.parentId} 的分支，还没进主工作分支）` : ''}`
-
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** 这条记录是不是 app 为任务 taskId 的 kind 终态写的（标题后来改过也算）。 */
-export function isFinishRecord(entry: Pick<DiscussionEntry, 'author' | 'body'>, taskId: string, kind: FinishKind, appActor: string): boolean {
-  if (entry.author !== appActor) return false
-  return new RegExp(`^${escapeRe(taskId)}《[\\s\\S]*》${FINISH_LABEL[kind]}(（合入主任务 TK-\\d+ 的分支，还没进主工作分支）)?$`).test(entry.body.trim())
-}
 
 /** 讨论记录里的全部条目（正文格式异常、没有记录区时为空）。 */
 export const entriesOf = (d: Pick<Discussion, 'body'>): DiscussionEntry[] => parseDiscussionBody(d.body)?.entries ?? []
@@ -89,10 +80,7 @@ export function finishKindOfEvent(e: Pick<FlagshipEvent, 'kind' | 'text'>): Fini
 export interface TaskDiscussionSyncDeps {
   board: {
     listDiscussions(): Promise<Discussion[]>
-    replyDiscussion(id: string, actor: string, body: string): Promise<Discussion>
   }
-  /** 写讨论记录用的 actor（app 事件 actor） */
-  appActor: string
   /** Architect 的会话名（没有返回 undefined） */
   architect: () => string | undefined
   /** 唤醒休眠会话（醒着时无事发生） */
@@ -103,6 +91,9 @@ export interface TaskDiscussionSyncDeps {
 }
 
 export class TaskDiscussionSync {
+  /** 已处理过的「任务:终态」：同一个终态的事件重复到来时不再叫醒 */
+  private readonly handled = new Set<string>()
+
   constructor(private readonly deps: TaskDiscussionSyncDeps) {}
 
   /**
@@ -122,40 +113,19 @@ export class TaskDiscussionSync {
   }
 
   /**
-   * 任务合并 / 标记完成之后：在每条关联讨论里写一条 app 的记录（已写过的不重复），关联着已定论 / 已关闭的讨论时叫醒 Architect。
-   * 任务当前不在 kind 对应的终态（被打回、被取消……）时什么都不做。返回这次写了记录的讨论号与收到通知的会话。
+   * 任务合并 / 标记完成之后：关联着已定论 / 已关闭的讨论时叫醒 Architect。
+   * 任务当前不在 kind 对应的终态（被打回、被取消……）时什么都不做。返回收到通知的会话。
    */
-  async onFinished(task: Pick<Task, 'id' | 'title' | 'status' | 'assignee' | 'discussions' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): Promise<{ recorded: string[]; notified: string[] }> {
-    if (task.status !== kind) return { recorded: [], notified: [] }
-    const linked = linkedDiscussionIds(task)
-    if (linked.length === 0) return { recorded: [], notified: [] }
-    const appActor = this.deps.appActor
-    const discussions = (await this.deps.board.listDiscussions()).filter((d) => linked.includes(d.id))
-    const hasRecord = (d: Discussion): boolean => entriesOf(d).some((e) => isFinishRecord(e, task.id, kind, appActor))
-    // 这条记录在关联讨论里一条都还没有 = 这是对这个终态的第一次处理；之后只有这一次会叫醒 Architect
-    const firstTime = discussions.length > 0 && discussions.every((d) => !hasRecord(d))
-    const recorded: string[] = []
-    for (const d of discussions) {
-      if (hasRecord(d)) continue
-      try {
-        await this.deps.board.replyDiscussion(d.id, appActor, finishRecord(task, kind))
-        recorded.push(d.id)
-      } catch (e) {
-        this.deps.log(`[任务同步] ${task.id} → ${d.id} 写讨论记录失败：${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    const notified: string[] = []
-    // 只在第一次处理、且确实写下了记录时叫醒（事件重放、补写失败的记录都不再叫醒）：每个任务只发一条消息
-    if (firstTime && recorded.length > 0) {
-      const finished = finishedLinkedDiscussions(task, discussions)
-      const architect = this.deps.architect()
-      if (finished.length > 0 && architect !== undefined && architect !== task.assignee) {
-        this.deps.wake(architect)
-        this.deps.enqueue(architect, `task-discussion-finish:${task.id}:${kind}`, architectFinishMessage(task, kind, finished))
-        notified.push(architect)
-      }
-      this.deps.log(`[任务同步] ${task.id}（${FINISH_LABEL[kind]}）→ ${recorded.join('、')}`)
-    }
-    return { recorded, notified }
+  async onFinished(task: Pick<Task, 'id' | 'title' | 'status' | 'assignee' | 'discussions' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): Promise<string[]> {
+    const key = `${task.id}:${kind}`
+    if (task.status !== kind || this.handled.has(key)) return []
+    this.handled.add(key)
+    const finished = finishedLinkedDiscussions(task, await this.deps.board.listDiscussions())
+    const architect = this.deps.architect()
+    if (finished.length === 0 || architect === undefined || architect === task.assignee) return []
+    this.deps.wake(architect)
+    this.deps.enqueue(architect, `task-discussion-finish:${key}`, architectFinishMessage(task, kind, finished))
+    this.deps.log(`[任务同步] ${task.id}（${FINISH_LABEL[kind]}）→ 通知 ${architect}：${finished.join('、')}`)
+    return [architect]
   }
 }
