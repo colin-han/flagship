@@ -272,6 +272,12 @@ export class MutexOps {
 
   // ---------- 和本机独占一起等（TK-592） ----------
 
+  /** 任务开工前还要的互斥资源名（用于进展文字）；不需要时 undefined */
+  needNames(project: string, t: Task): string | undefined {
+    const names = this.needs(project, t).map((id) => this.service.mutexDef(id)?.name ?? id)
+    return names.length > 0 ? names.join('、') : undefined
+  }
+
   /** 需要的互斥资源没有被别人占着，占用检查也没有报忙 / 失败 */
   free(project: string, t: Task): boolean {
     const locks = this.service.mutexLocks()
