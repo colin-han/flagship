@@ -43,3 +43,6 @@
 .object-picker { display: flex; flex-direction: column; gap: 2px; width: 280px; max-height: 320px; overflow-y: auto; }
 .object-option { padding: 3px 6px; background: none; border: none; border-radius: 4px; color: var(--text); font: inherit; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; cursor: pointer; }
 .object-option:hover, .object-option.on { background: var(--bg-hover); }
+
+/* 色条随时间变淡（D-138）：盖在左侧色条上的一层，越久越不透明 */
+.event-fade { position: absolute; left: -3px; top: 0; bottom: 0; width: 3px; background: var(--border); pointer-events: none; }
