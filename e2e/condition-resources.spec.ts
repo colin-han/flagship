@@ -84,5 +84,5 @@ test('新建、试运行、批准脚本修改，任务挂起后详情显示在�
   await page.locator('.settings-panel').getByRole('button', { name: '返回' }).first().click()
   await page.getByText('要连 VPN 的任务').first().click()
   await expect(page.getByTestId('task-condition-waiting')).toContainText('等VPN恢复', { timeout: 60_000 })
-  await page.screenshot({ path: screenshotPath('condition-task-detail') })
+  await page.screenshot({ path: screenshotPath('condition-task-detail'), animations: 'disabled' })
 })
