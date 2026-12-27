@@ -119,6 +119,7 @@ app 检测到发布分支前进后，先判断能否热更新（设置页「只�
 - 计划任务 S-1 每天 19:00 派发「同步远端」任务，唯一允许的动作是运行 `scripts/sync-remote.sh`：把 `origin` 上的新提交快进合并到本地 `main` / `develop`（在任意 worktree 里都能运行）。**只拉取、只快进、永不 push**。
 - 这是「develop 只由 app 快进 reviewer 验证过的合并」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、app 正在写仓库文档即 artifact 锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
 - 脚本输出约定：成功 `SYNC_OK updated=<分支列表或 none> skipped=<分支列表>`（退出码 0）；失败 `SYNC_ISSUE=<代码> <说明>`（退出码 2）。
+- **develop 对齐 main（D-13，本机看板 TK-81）**：前面的快进全部成功后，若本地 `develop` 落后本地 `main` 且是它的祖先（两台机器轮流发布后远端 develop 不跟随发布，本机 develop 会落后），脚本把 `develop` 纯快进到 `main`（同样的安全前提），输出加进 `updated` 并另输出 `DEVELOP_SYNCED_TO_MAIN=1`。这一步尽力而为：集成目录工作区不干净 / 快进失败时只输出 `DEVELOP_SYNC=skipped-dirty|skipped-failed <原因>`，不影响退出码；`develop` 有本机的新提交（不是 `main` 的祖先）时不动也不报错——那些提交会在下次发布时合进 `main`。
 
 ## 约定
 

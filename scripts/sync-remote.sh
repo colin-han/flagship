@@ -6,9 +6,17 @@
 # 工作区、不检出其他分支、不删除分支。任何无法安全快进的情形都以非 0 退出码结束，
 # 不改动任何本地引用，等待人工排查（app 会按输出自动建任务）。
 #
+# 例外中的最后一步（D-13 / 本机看板 TK-81）：前面的快进全部成功后，若本地 develop
+# 落后本地 main 且是它的祖先（另一台机器发布后远端 develop 不跟随发布，本机 develop
+# 会落后），就一并把 develop 纯快进到 main，写法与上面同样的安全前提。这一步是尽力
+# 而为：做不了（工作区不干净等）时只输出原因，不影响退出码；develop 有本机的新提交
+# （不是 main 的祖先）时不动——那些提交会在下次发布时合进 main。
+#
 # 输出约定：
 #   成功：REMOTE_URL=<脱敏后的远端地址>
 #        [RETRIED=1]                              （仅当网络类 fetch 失败自动重试过一次才输出）
+#        [DEVELOP_SYNCED_TO_MAIN=1]               （仅当 develop 被对齐到 main 时输出）
+#        [DEVELOP_SYNC=skipped-dirty|skipped-failed <说明>]  （仅当对齐没做成时输出，不影响退出码）
 #        SYNC_OK updated=<分支列表或 none> skipped=<分支列表>   退出码 0
 #   失败：REMOTE_URL=<脱敏后的远端地址>（部分早期参数 / 锁失败可能没有）
 #        SYNC_ISSUE=<代码> <人话说明>              退出码 2
@@ -217,6 +225,50 @@ for b in "$MAIN_BRANCH" "$DEVELOP_BRANCH"; do
   fi
   updated="${updated:+$updated,}$b"
 done
+
+# develop 对齐 main（D-13 / 本机看板 TK-81）：前面的快进全部成功后才走到这里。
+# 条件：两个分支都存在、不是同一提交、develop 是 main 的祖先（另一台机器发布后
+# 远端 develop 不跟随发布，本机 develop 落后 main）。满足就纯快进；不满足（develop
+# 有本机的新提交或已分叉）不动也不报错。这一步尽力而为：做不了时只输出原因，
+# 不让脚本以非 0 退出（否则每日同步任务会去建排查任务，而前面的同步本身是成功的）。
+if git rev-parse --verify --quiet "refs/heads/$DEVELOP_BRANCH" >/dev/null 2>&1 &&
+  git rev-parse --verify --quiet "refs/heads/$MAIN_BRANCH" >/dev/null 2>&1 &&
+  [ "$(git rev-parse "refs/heads/$DEVELOP_BRANCH")" != "$(git rev-parse "refs/heads/$MAIN_BRANCH")" ] &&
+  git merge-base --is-ancestor "refs/heads/$DEVELOP_BRANCH" "refs/heads/$MAIN_BRANCH" 2>/dev/null; then
+  main_sha="$(git rev-parse "refs/heads/$MAIN_BRANCH")"
+  old_dev="$(git rev-parse "refs/heads/$DEVELOP_BRANCH")"
+  wt="$(worktree_for_branch "$DEVELOP_BRANCH")"
+  sync_fail=""
+  sync_code="skipped-failed"
+  if [ -n "$wt" ]; then
+    # 与上面的快进同样的安全前提：检出的目录必须干净、且没有进行中的合并 / 变基 / 拣选
+    if [ -n "$(git -C "$wt" status --porcelain)" ]; then
+      sync_fail="该目录有未提交改动"
+      sync_code="skipped-dirty"
+    else
+      for f in MERGE_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply; do
+        p="$(git -C "$wt" rev-parse --git-path "$f")"
+        case "$p" in /*) ;; *) p="$wt/$p" ;; esac
+        if [ -e "$p" ]; then
+          sync_fail="该目录有进行中的合并 / 变基 / 拣选（$f）"
+          sync_code="skipped-dirty"
+          break
+        fi
+      done
+    fi
+    if [ -z "$sync_fail" ] && ! git -C "$wt" merge --ff-only "refs/heads/$MAIN_BRANCH" >/dev/null 2>&1; then
+      sync_fail="在 $wt 执行快进失败（可能是并发改动）"
+    fi
+  elif ! git update-ref "refs/heads/$DEVELOP_BRANCH" "$main_sha" "$old_dev" 2>/dev/null; then
+    sync_fail="旧值校验不通过（期间有人改动过该分支）"
+  fi
+  if [ -n "$sync_fail" ]; then
+    echo "DEVELOP_SYNC=$sync_code develop 对齐 main 跳过：${sync_fail}；下次同步再试"
+  else
+    updated="${updated:+$updated,}$DEVELOP_BRANCH"
+    echo "DEVELOP_SYNCED_TO_MAIN=1"
+  fi
+fi
 
 [ -n "$updated" ] || updated=none
 [ -n "$skipped" ] || skipped=none
