@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DEFAULT_CONDITION_INTERVAL_SEC, type ConditionCheckResult, type ConditionView } from '@shared/conditionResources'
+import { CONDITION_USAGE_MAX, DEFAULT_CONDITION_INTERVAL_SEC, type ConditionInput, type ConditionCheckResult, type ConditionView } from '@shared/conditionResources'
 import { formatHM } from '@shared/resources'
 import { errMsg } from '../newProjectLogic'
 import { useResources } from '../resourceStore'
@@ -36,16 +36,24 @@ interface Form {
   name: string
   script: string
   intervalSec: string
+  usage: string
 }
 
-const formOf = (v: ConditionView): Form => ({ name: v.name, script: v.script ?? '', intervalSec: String(v.intervalSec) })
+const formOf = (v: ConditionView): Form => ({ name: v.name, script: v.script ?? '', intervalSec: String(v.intervalSec), usage: v.usage ?? '' })
 
-function inputOf(f: Form): { name: string; script: string; intervalSec: number } | string {
+/** 定义变了：用户没改过的项跟着刷新，改过的保留 */
+function follow(form: Form, seen: Form, next: Form): Form {
+  const out = { ...next }
+  for (const k of Object.keys(next) as (keyof Form)[]) if (form[k] !== seen[k]) out[k] = form[k]
+  return out
+}
+
+function inputOf(f: Form): (ConditionInput & { script: string }) | string {
   const intervalSec = Number(f.intervalSec)
   if (!f.name.trim()) return '请填写名称'
   if (!f.script.trim()) return '请填写检查脚本'
   if (!Number.isInteger(intervalSec) || intervalSec < 10 || intervalSec > 3600) return '检查间隔应为 10–3600 秒的整数'
-  return { name: f.name.trim(), script: f.script.trim(), intervalSec }
+  return { name: f.name.trim(), script: f.script.trim(), intervalSec, usage: f.usage }
 }
 
 const resultText = (r: ConditionCheckResult): string => `${r.ok ? '可用' : r.failed ? '脚本无法执行' : '不可用'}${r.detail ? `：${r.detail}` : ''}`
@@ -85,6 +93,11 @@ function Fields({ form, onChange }: { form: Form; onChange: (f: Form) => void })
         <input value={form.intervalSec} inputMode="numeric" onChange={(e) => set({ intervalSec: e.target.value })} data-testid="condition-interval" />
         <span className="dim">只在有未完成的任务依赖它时检查；连续 2 次结果相同才切换状态。</span>
       </label>
+      <label className="resource-field">
+        <span className="settings-label">什么任务需要它（选填）</span>
+        <textarea value={form.usage} rows={2} maxLength={CONDITION_USAGE_MAX} placeholder="没有填写" onChange={(e) => set({ usage: e.target.value })} data-testid="condition-usage" />
+        <span className="dim">建任务和开工时展示给会话看，提醒它们声明依赖。只改这里不用重新批准脚本。</span>
+      </label>
       <div className="resource-field">
         <span className="settings-label">检查脚本</span>
         <textarea className="mono" value={form.script} rows={3} maxLength={8000} spellCheck={false} onChange={(e) => set({ script: e.target.value })} aria-label="检查脚本" data-testid="condition-script" />
@@ -106,7 +119,7 @@ function Fields({ form, onChange }: { form: Form; onChange: (f: Form) => void })
 }
 
 function CreateCard({ onClose }: { onClose: () => void }): React.JSX.Element {
-  const [form, setForm] = useState<Form>({ name: '', script: '', intervalSec: String(DEFAULT_CONDITION_INTERVAL_SEC) })
+  const [form, setForm] = useState<Form>({ name: '', script: '', intervalSec: String(DEFAULT_CONDITION_INTERVAL_SEC), usage: '' })
   const { busy, error, setError, run } = useAction()
   const create = async (): Promise<void> => {
     const input = inputOf(form)
@@ -145,11 +158,13 @@ function ConditionCard({ v }: { v: ConditionView }): React.JSX.Element {
   const [seenKey, setSeenKey] = useState(defKey)
   if (defKey !== seenKey) {
     setSeenKey(defKey)
-    if (JSON.stringify(form) === seenKey) setForm(formOf(v))
+    setForm(follow(form, JSON.parse(seenKey) as Form, formOf(v)))
   }
   const dirty = JSON.stringify(form) !== defKey
   const save = async (): Promise<void> => {
-    const input = inputOf(form)
+    // 只改了说明时只传说明：还没批准脚本的资源也能补写
+    const onlyUsage = JSON.stringify({ ...form, usage: '' }) === JSON.stringify({ ...formOf(v), usage: '' })
+    const input = onlyUsage ? { usage: form.usage } : inputOf(form)
     if (typeof input === 'string') return setError(input)
     await run(() => window.flagship.conditionUpdate(v.id, input))
   }

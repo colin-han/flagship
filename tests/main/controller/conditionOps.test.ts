@@ -530,3 +530,73 @@ describe('脚本批准', () => {
     await expect(ops.condition.remove('CD-1')).rejects.toThrow('TK-1')
   })
 })
+
+describe('什么任务需要它（TK-597）', () => {
+  it('只改说明：不重新检查、状态和脚本不变；换行与控制字符被清掉', async () => {
+    offline()
+    await vpn()
+    await mk(a, '要 VPN', needs)
+    await settle()
+    const before = { runs: scripts.length, status: view().status }
+
+    await ops.condition.update('CD-1', { name: 'VPN', script: 'true', intervalSec: 60, usage: '  拉取代码\n访问\u0007内部服务  ' })
+    await settle()
+
+    expect(view().usage).toBe('拉取代码 访问 内部服务')
+    expect(view().script).toBe('true')
+    expect({ runs: scripts.length, status: view().status }).toEqual(before)
+  })
+
+  it('超过 300 字拒绝；改成空串表示清掉', async () => {
+    await vpn()
+    await expect(ops.condition.update('CD-1', { usage: '长'.repeat(301) })).rejects.toThrow('最多 300')
+    await ops.condition.update('CD-1', { usage: '推送代码' })
+    await ops.condition.update('CD-1', { usage: '' })
+    expect(view().usage).toBeUndefined()
+  })
+
+  it('Architect 只改说明时不用传脚本，不进待批准，也不通知用户', async () => {
+    await vpn()
+    await ops.condition.submit('a', { id: 'CD-1', usage: '推送代码' })
+
+    expect(view().usage).toBe('推送代码')
+    expect(view().pending).toBeUndefined()
+    expect(view().script).toBe('true')
+    expect(notified).toEqual([])
+  })
+
+  it('待批准的新资源可以补写说明，原来的提交内容不变，批准后说明还在', async () => {
+    await ops.condition.submit('a', { name: 'VPN', script: 'v1' })
+    const pending = view().pending
+    await ops.condition.submit('a', { id: 'CD-1', usage: '推送代码' })
+
+    expect(view().pending).toEqual(pending)
+    await ops.condition.approve('CD-1', shown())
+    expect(view().usage).toBe('推送代码')
+    expect(view().script).toBe('v1')
+  })
+
+  it('提交新资源或脚本修改时一并写说明，说明立即生效', async () => {
+    await ops.condition.submit('a', { name: 'VPN', script: 'v1', usage: '推送代码' })
+    expect(view().usage).toBe('推送代码')
+    await ops.condition.approve('CD-1', shown())
+    await ops.condition.submit('a', { id: 'CD-1', name: 'VPN', script: 'v2', usage: '拉取代码' })
+    expect(view().usage).toBe('拉取代码')
+    expect(view().script).toBe('v1')
+  })
+
+  it('不传脚本时不能改名称、间隔，也不能新建', async () => {
+    await vpn()
+    await expect(ops.condition.submit('a', { id: 'CD-1', name: '别的名字', usage: 'x' })).rejects.toThrow('脚本')
+    await expect(ops.condition.submit('a', { id: 'CD-1', intervalSec: 120, usage: 'x' })).rejects.toThrow('脚本')
+    await expect(ops.condition.submit('a', { id: 'CD-1' })).rejects.toThrow('脚本')
+    await expect(ops.condition.submit('a', { name: '另一个', usage: 'x' })).rejects.toThrow('脚本')
+  })
+
+  it('旧数据没有说明字段：照常读取', async () => {
+    await vpn()
+    await boot()
+    expect(view().name).toBe('VPN')
+    expect(view().usage).toBeUndefined()
+  })
+})

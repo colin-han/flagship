@@ -69,19 +69,38 @@ test('新建、试运行、批准脚本修改，任务挂起后详情显示在�
   await form.getByTestId('condition-create-save').click()
   const card = page.getByTestId('condition-card')
   await expect(card).toHaveCount(1)
+  const vpnCard = page.locator('[data-testid="condition-card"][data-resource="CD-1"]')
+
+  // 只改「什么任务需要它」：保存即生效
+  await expect(vpnCard.getByTestId('condition-usage')).toHaveAttribute('placeholder', '没有填写')
+  await vpnCard.getByTestId('condition-usage').fill('要访问 192.0.2.1 的任务')
+  await vpnCard.getByTestId('condition-save').click()
+  await expect(vpnCard.getByTestId('condition-save')).toBeDisabled()
 
   writeFileSync(downFlag(), '')
   await architectCall('resource_condition_submit', { id: 'CD-1', name: 'VPN', script: `${script()}\n# v2`, intervalSec: 30 })
-  await expect(card.getByTestId('condition-pending-script')).toContainText('# v2')
-  await card.scrollIntoViewIfNeeded()
+  await expect(vpnCard.getByTestId('condition-pending-script')).toContainText('# v2')
+  await vpnCard.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('condition-settings-pending') })
-  await card.getByTestId('condition-approve').click()
-  await expect(card.getByTestId('condition-pending')).toHaveCount(0)
+  await vpnCard.getByTestId('condition-approve').click()
+  await expect(vpnCard.getByTestId('condition-pending')).toHaveCount(0)
+  await expect(vpnCard.getByTestId('condition-usage')).toHaveValue('要访问 192.0.2.1 的任务')
+
+  // 还没批准脚本的新资源也能补写说明
+  await architectCall('resource_condition_submit', { name: '内网服务', script: 'true' })
+  const unapproved = page.locator('[data-testid="condition-card"][data-resource="CD-2"]')
+  await unapproved.getByTestId('condition-usage').fill('访问内网服务的任务')
+  await unapproved.getByTestId('condition-save').click()
+  await expect(unapproved.getByTestId('condition-save')).toBeDisabled()
+  await expect(unapproved.getByTestId('condition-pending-script')).toHaveText('true')
+
+  const created = await architectCall('task_create', { title: '没声明依赖的任务', body: '示例', priority: 'P2', level: 3 })
+  expect(created).toContain('CD-1 VPN：要访问 192.0.2.1 的任务')
 
   await architectCall('task_create', { title: '要连 VPN 的任务', body: '示例', priority: 'P1', level: 3, resources: [{ resource: 'CD-1' }] })
-  await expect(card.getByTestId('condition-status')).toHaveText('不可用', { timeout: 60_000 })
-  await expect(card.getByTestId('condition-waiting')).toContainText('TK-1')
-  await card.scrollIntoViewIfNeeded()
+  await expect(vpnCard.getByTestId('condition-status')).toHaveText('不可用', { timeout: 60_000 })
+  await expect(vpnCard.getByTestId('condition-waiting')).toContainText('TK-2')
+  await vpnCard.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('condition-settings-waiting') })
 
   await page.locator('.settings-panel').getByRole('button', { name: '返回' }).first().click()

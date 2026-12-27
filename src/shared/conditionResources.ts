@@ -12,6 +12,12 @@ export const CONDITION_CONFIRM = 2
 /** 脚本无法执行连续这么多次后通知用户 */
 export const CONDITION_FAIL_NOTIFY = 3
 export const CONDITION_SCRIPT_MAX = 8000
+export const CONDITION_USAGE_MAX = 300
+/** 建任务 / 认领时附带的资源列表总长上限 */
+export const CONDITION_HINT_MAX = 1200
+
+/** 说明会进入其他会话的上下文：控制字符与换行都压成一个空格 */
+export const cleanConditionText = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
 
 export interface ConditionScriptProposal {
   script: string
@@ -27,6 +33,8 @@ export interface ConditionDef {
   kind: 'condition'
   name: string
   intervalSec: number
+  /** 什么任务需要它（选填）。只是给人和会话看的说明，改它不用重新批准脚本 */
+  usage?: string
   /** 已生效（用户填写或批准过）的检查脚本；Architect 新提交、还没批准的资源没有 */
   script?: string
   /** Architect 提交、等用户批准的内容 */
@@ -40,7 +48,12 @@ export interface ConditionInput {
   name: string
   script?: string
   intervalSec?: number
+  /** 空串 = 清掉 */
+  usage?: string
 }
+
+/** Architect 的提交：带 id 且只改说明时可以只传 usage */
+export type ConditionSubmit = Partial<ConditionInput> & { id?: string }
 
 export type ConditionStatus = 'unknown' | 'available' | 'unavailable'
 
@@ -90,6 +103,7 @@ export function validateConditionDef(d: ConditionDef, others: readonly Condition
     if (!Number.isInteger(x.intervalSec) || x.intervalSec < 10 || x.intervalSec > 3600) throw new Error('检查间隔应为 10–3600 秒的整数')
     if (x.script !== undefined && x.script.length > CONDITION_SCRIPT_MAX) throw new Error(`检查脚本最多 ${CONDITION_SCRIPT_MAX} 个字`)
   }
+  if ((d.usage?.length ?? 0) > CONDITION_USAGE_MAX) throw new Error(`「什么任务需要它」最多 ${CONDITION_USAGE_MAX} 个字`)
   const same = others.find((o) => o.id !== d.id && o.name.toLowerCase() === d.name.toLowerCase())
   if (same) throw new Error(`名称「${d.name}」已被 ${same.id} 使用`)
 }
@@ -104,6 +118,22 @@ export function conditionWaitText(v: Pick<ConditionView, 'name' | 'status' | 'de
   if (v.script === undefined) return `等用户批准「${v.name}」的检查脚本`
   if (!v.fresh) return `正在检查「${v.name}」`
   return v.status === 'available' ? undefined : `等${v.name}恢复${v.detail ? `（检查脚本输出：${v.detail}）` : ''}`
+}
+
+/** 提醒里列出的资源行：只列已批准且填了说明的；超出总长时截断 */
+export function conditionHintLines(views: readonly ConditionView[]): string[] {
+  const all = views.flatMap((v) => {
+    const usage = cleanConditionText(v.usage ?? '').slice(0, CONDITION_USAGE_MAX)
+    return v.script !== undefined && usage ? [`- ${v.id} ${cleanConditionText(v.name)}：${usage}`] : []
+  })
+  const rest = (n: number): string => `（另有 ${n} 个，用 resource_list 查看）`
+  const out: string[] = []
+  for (const [i, line] of all.entries()) {
+    const tail = i + 1 < all.length ? [rest(all.length - i - 1)] : []
+    if ([...out, line, ...tail].join('\n').length > CONDITION_HINT_MAX) return [...out, rest(all.length - i)]
+    out.push(line)
+  }
+  return out
 }
 
 /** 去掉脚本原文（给 MCP 用） */
