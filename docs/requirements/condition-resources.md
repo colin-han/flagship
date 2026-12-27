@@ -83,6 +83,7 @@ stateDiagram-v2
 - `resource_list()` 增加条件资源的编号、名称、状态和说明，不返回脚本原文。
 - 新增一个仅 Architect 可用的 MCP 工具，用来提交条件资源或脚本修改。
 - 状态存在本机级的 `resource-locks.json`，app 重启后保留等待关系。
+- 上次检查的时间与说明存在 `condition-checks.json`：停止检查、唤醒、手动检查和退出时写入，不是每次检查都写（强制结束 app 时可能停在更早的一次）。
 
 ## 6. 不在本期范围
 

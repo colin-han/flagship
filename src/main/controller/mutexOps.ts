@@ -23,6 +23,7 @@ import {
   type MutexState,
   type MutexWaiter
 } from '../../shared/mutexResources'
+import { isConditionId } from '../../shared/conditionResources'
 import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
 import { runMutexCheck } from '../resources/mutexCheck'
@@ -101,7 +102,9 @@ export class MutexOps {
     private readonly clock: { now: () => number; setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void },
     private readonly planInput: (ctx: ProjectContext, now: number) => Promise<DispatchInput>,
     /** 条件资源不可用的任务不排队、不授予（D-136） */
-    private readonly conditionGate: (t: Task) => string | undefined
+    private readonly conditionGate: (t: Task) => string | undefined,
+    /** 挂起任务在等的条件是否都满足 */
+    private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean
   ) {}
 
   dispose(): void {
@@ -367,7 +370,7 @@ export class MutexOps {
     if (resources.some((r) => !this.service.mutexDef(r) || mutexHolderOf(locks, r))) return undefined
     if (task.status === 'blocked') {
       const b = task.blockedOn
-      if (mutexWaits(task).length === 0 || b?.reason || b?.resources?.some((r) => !isMutexId(r))) return undefined
+      if (mutexWaits(task).length === 0 || b?.reason || b?.resources?.some((r) => !isMutexId(r) && !isConditionId(r)) || !this.conditionsSatisfied(ctx, task)) return undefined
       if (b?.discussions?.length) {
         const settled = new Set((await ctx.board.listDiscussions()).filter((d) => d.status === 'settled').map((d) => d.id))
         if (!b.discussions.every((d) => settled.has(d))) return undefined

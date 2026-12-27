@@ -33,6 +33,9 @@ export interface ConditionDef {
   pending?: ConditionScriptProposal
 }
 
+/** 用户批准 / 拒绝时看到的内容 */
+export type ConditionSeen = Pick<ConditionScriptProposal, 'script' | 'name' | 'intervalSec'>
+
 export interface ConditionInput {
   name: string
   script?: string

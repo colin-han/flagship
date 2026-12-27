@@ -18,8 +18,11 @@ const downFlag = (): string => join(app.env.root, 'vpn-down')
 const script = (): string => `if [ -f "${downFlag()}" ]; then echo "连不上 192.0.2.1"; exit 1; fi`
 
 async function architectCall(tool: string, args: Record<string, unknown>): Promise<string> {
-  const file = readdirSync(join(projectDir(), 'mcp')).find((f) => f.endsWith('architect.json'))
-  const config = JSON.parse(readFileSync(join(projectDir(), 'mcp', file ?? ''), 'utf8')) as { mcpServers: { flagship: { url: string; headers: Record<string, string> } } }
+  const dir = join(projectDir(), 'mcp')
+  const find = (): string | undefined => (existsSync(dir) ? readdirSync(dir).find((f) => f.endsWith('architect.json')) : undefined)
+  // 会话的 MCP 配置在项目创建后才写出
+  await expect.poll(find, { timeout: 60_000 }).toBeTruthy()
+  const config = JSON.parse(readFileSync(join(dir, find() ?? ''), 'utf8')) as { mcpServers: { flagship: { url: string; headers: Record<string, string> } } }
   const { url, headers } = config.mcpServers.flagship
   const client = new Client({ name: 'e2e', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))

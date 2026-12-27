@@ -109,7 +109,7 @@ export class ResourceOps {
       log: (m) => console.log(m)
     })
     this.condition = new ConditionOps(h, this.service, timing, () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()))
-    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t))
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t))
   }
 
   async start(): Promise<void> {
@@ -243,7 +243,7 @@ export class ResourceOps {
       if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk)) continue
+        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t))) continue
         out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
       }
     }
@@ -344,7 +344,7 @@ export class ResourceOps {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
           if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起` })
-          } else if (onlyWaitsForRequest(t, e.request.id, depsOk)) {
+          } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t))) {
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}${end}），自动解除挂起` })
           }
         }

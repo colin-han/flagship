@@ -180,10 +180,10 @@ function ConditionCard({ v }: { v: ConditionView }): React.JSX.Element {
           </div>
           <pre className="mono" data-testid="condition-pending-script">{pending.script}</pre>
           <div className="resource-form-actions">
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void run(() => window.flagship.conditionApprove(v.id, pending.script))} data-testid="condition-approve">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void run(() => window.flagship.conditionApprove(v.id, { script: pending.script, name: pending.name, intervalSec: pending.intervalSec }))} data-testid="condition-approve">
               批准
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void run(() => window.flagship.conditionReject(v.id, pending.script))} data-testid="condition-reject">
+            <button type="button" className="btn" disabled={busy} onClick={() => void run(() => window.flagship.conditionReject(v.id, { script: pending.script, name: pending.name, intervalSec: pending.intervalSec }))} data-testid="condition-reject">
               拒绝
             </button>
           </div>

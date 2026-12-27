@@ -48,6 +48,7 @@ import {
   type ConditionDef,
   type ConditionInput,
   type ConditionLocks,
+  type ConditionSeen,
   type ConditionState
 } from '../../shared/conditionResources'
 
@@ -616,12 +617,12 @@ export class ResourceService {
     })
   }
 
-  /** 用户批准 / 拒绝；script 是用户看到的那份内容，对不上说明又改过了 */
-  async decideCondition(id: string, script: string, approve: boolean): Promise<void> {
+  /** 用户批准 / 拒绝；seen 是用户看到的那份内容，对不上说明又改过了 */
+  async decideCondition(id: string, seen: ConditionSeen, approve: boolean): Promise<void> {
     await this.editConditionDefs((defs, c) => {
       const cur = defs.find((d) => d.id === id)
       if (!cur?.pending) throw new Error(`${id} 没有等批准的脚本`)
-      if (cur.pending.script !== script) throw new Error('脚本在你查看之后又改过了，请重新查看')
+      if (cur.pending.script !== seen.script || cur.pending.name !== seen.name || cur.pending.intervalSec !== seen.intervalSec) throw new Error('提交的内容在你查看之后又改过了，请重新查看')
       const { pending, ...rest } = cur
       const next: ConditionDef = approve ? { ...rest, name: pending.name, intervalSec: pending.intervalSec, script: pending.script } : rest
       if (approve && next.script !== cur.script) c.states = c.states.filter((s) => s.resource !== id)

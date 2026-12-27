@@ -444,9 +444,9 @@ export interface FlagshipApi {
   conditionUpdate(id: string, patch: Partial<import('../conditionResources').ConditionInput>): Promise<import('../conditionResources').ConditionDef>
   /** 删除；还有未完成的任务依赖时拒绝 */
   conditionRemove(id: string): Promise<void>
-  /** 批准 / 拒绝 Architect 提交的脚本；script 是界面上展示的那份内容 */
-  conditionApprove(id: string, script: string): Promise<void>
-  conditionReject(id: string, script: string): Promise<void>
+  /** 批准 / 拒绝 Architect 提交的脚本；seen 是界面上展示的那份内容 */
+  conditionApprove(id: string, seen: import('../conditionResources').ConditionSeen): Promise<void>
+  conditionReject(id: string, seen: import('../conditionResources').ConditionSeen): Promise<void>
   /** 试运行（可以是还没保存的脚本）：只返回结果 */
   conditionTest(script: string): Promise<import('../conditionResources').ConditionCheckResult>
   conditionCheckNow(id: string): Promise<void>

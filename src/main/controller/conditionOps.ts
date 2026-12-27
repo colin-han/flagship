@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { dependencyState } from '@flagship/board-core'
 import {
   CONDITION_CONFIRM,
@@ -8,17 +10,31 @@ import {
   type ConditionCheckResult,
   type ConditionDef,
   type ConditionInput,
+  type ConditionSeen,
   type ConditionStatus,
   type ConditionView
 } from '../../shared/conditionResources'
 import type { Task } from '../../shared/types'
 import { runConditionCheck } from '../resources/conditionCheck'
 import type { ResourceService } from '../resources/resourceService'
+import { BoardStore } from '../store/boardStore'
+import { EventLog } from '../store/eventLog'
+import { ProjectStore } from '../store/projectStore'
+import { isMutexId } from '../../shared/mutexResources'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 export type ConditionOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'notifier' | 'reportWatchdog'>
+
+/** 各资源最近一次检查（时间与说明）：停检、唤醒、手动检查、退出时写盘，平时只在内存 */
+export const CONDITION_CHECKS_FILE = 'condition-checks.json'
+
+interface LastCheck {
+  at: number
+  ok: boolean
+  detail?: string
+}
 
 const FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 
@@ -49,6 +65,12 @@ export class ConditionOps {
   /** 定义变化、停检、唤醒时加一：旧检查的结果作废 */
   private readonly generation = new Map<string, number>()
   private waiting = new Map<string, { project: string; task: string }[]>()
+  /** 界面上的「上次检查」：停检、重启后仍在 */
+  private readonly last: Map<string, LastCheck>
+  /** 正在手动检查：没有任务依赖时也不能作废这次结果 */
+  private readonly manual = new Set<string>()
+  /** 条件满足后已经催过独占管理器重新评估的任务 */
+  private readonly nudged = new Set<string>()
   private started = 0
   /** 挂起的任务 → 第一次看到它挂起时已经开始过几次检查：之后开始的检查才算数（worker 刚发现连不上，状态可能还没切换） */
   private marks = new Map<string, number>()
@@ -60,9 +82,36 @@ export class ConditionOps {
     private readonly service: ResourceService,
     private readonly clock: { now: () => number; setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void },
     private readonly onChange: () => void
-  ) {}
+  ) {
+    this.last = this.readLast()
+  }
+
+  private get checksPath(): string {
+    return join(this.h.deps.paths.dataDir, CONDITION_CHECKS_FILE)
+  }
+
+  private readLast(): Map<string, LastCheck> {
+    try {
+      return new Map(Object.entries(JSON.parse(readFileSync(this.checksPath, 'utf8')) as Record<string, LastCheck>))
+    } catch {
+      return new Map()
+    }
+  }
+
+  /** 同步写：退出时没有机会等异步写完 */
+  private flush(): void {
+    if (this.last.size === 0) return
+    try {
+      mkdirSync(this.h.deps.paths.dataDir, { recursive: true })
+      writeFileSync(`${this.checksPath}.tmp`, JSON.stringify(Object.fromEntries(this.last)))
+      renameSync(`${this.checksPath}.tmp`, this.checksPath)
+    } catch (e) {
+      console.error('[条件资源] 保存上次检查时间失败：', errMsg(e))
+    }
+  }
 
   dispose(): void {
+    if (!this.disposed) this.flush()
     this.disposed = true
     if (this.timer !== undefined) this.clock.clearTimer(this.timer)
     this.timer = undefined
@@ -77,6 +126,7 @@ export class ConditionOps {
 
   /** 电脑唤醒：旧状态不算数，下一轮立即重新检查 */
   invalidate(): void {
+    this.flush()
     for (const d of this.service.conditionDefs()) {
       this.reset(d.id)
       this.checking.delete(d.id)
@@ -90,9 +140,9 @@ export class ConditionOps {
   views(): ConditionView[] {
     return this.service.conditionDefs().map((d) => {
       const s = this.statusOf(d.id)
-      const live = this.live.get(d.id)
-      const detail = live && live.ok === (s.status === 'available') ? live.detail : s.detail
-      const checkedAt = live ? new Date(live.at).toISOString() : s.at
+      const last = this.last.get(d.id)
+      const detail = last && last.ok === (s.status === 'available') ? last.detail : s.detail
+      const checkedAt = last ? new Date(last.at).toISOString() : s.at
       const waiting = this.waiting.get(d.id) ?? []
       return { ...d, status: s.status, checking: waiting.length > 0 && d.script !== undefined, waiting, ...(detail ? { detail } : {}), ...(checkedAt ? { checkedAt } : {}) }
     })
@@ -129,19 +179,27 @@ export class ConditionOps {
 
   /** 用户在设置页修改：保存即生效 */
   async update(id: string, patch: Partial<ConditionInput>): Promise<ConditionDef> {
+    const before = this.service.conditionDef(id)?.script
     const def = await this.service.updateCondition(id, patch)
+    if (def.script !== before) this.last.delete(id) // 旧脚本的检查结果不再有意义
     this.changed(id)
     return def
   }
 
   async remove(id: string): Promise<void> {
-    for (const ctx of this.h.contexts.values()) {
-      if (!ctx.activated) continue
-      const user = (await ctx.board.listTasks()).find((t) => !FINISHED.has(t.status) && conditionsOfTask(t).includes(id))
-      if (user) throw new Error(`${ctx.cfg.slug} ${user.id} 还依赖它，不能删除`)
-    }
+    // 本机所有项目共用：没打开的项目里仍依赖它的任务也要挡住
+    for (const cfg of await new ProjectStore(this.h.deps.paths).list()) await this.assertUnused(id, cfg.slug)
+    for (const ctx of this.h.contexts.values()) await this.assertUnused(id, ctx.cfg.slug, ctx.board)
     await this.service.removeCondition(id)
+    this.last.delete(id)
     this.changed(id)
+  }
+
+  private async assertUnused(id: string, slug: string, board?: BoardStore): Promise<void> {
+    const dir = this.h.deps.paths.projectDir(slug)
+    const tasks = await (board ?? new BoardStore(dir, new EventLog(dir))).listTasks()
+    const user = tasks.find((t) => !FINISHED.has(t.status) && conditionsOfTask(t).includes(id))
+    if (user) throw new Error(`${slug} ${user.id} 还依赖它，不能删除`)
   }
 
   /** Architect 提交新资源或脚本修改：批准前不运行 */
@@ -154,13 +212,15 @@ export class ConditionOps {
   }
 
   /** 批准只对用户看到的那份内容有效 */
-  async approve(id: string, script: string): Promise<void> {
-    await this.service.decideCondition(id, script, true)
+  async approve(id: string, seen: ConditionSeen): Promise<void> {
+    const before = this.service.conditionDef(id)?.script
+    await this.service.decideCondition(id, seen, true)
+    if (seen.script !== before) this.last.delete(id)
     this.changed(id)
   }
 
-  async reject(id: string, script: string): Promise<void> {
-    await this.service.decideCondition(id, script, false)
+  async reject(id: string, seen: ConditionSeen): Promise<void> {
+    await this.service.decideCondition(id, seen, false)
     this.onChange()
   }
 
@@ -172,7 +232,13 @@ export class ConditionOps {
   async checkNow(id: string): Promise<void> {
     const def = this.service.conditionDef(id)
     if (!def?.script) throw new Error('没有可以运行的检查脚本')
-    await this.start(def)
+    this.manual.add(id)
+    try {
+      await this.start(def)
+    } finally {
+      this.manual.delete(id)
+      this.flush()
+    }
   }
 
   // ---------- 检查 ----------
@@ -205,6 +271,7 @@ export class ConditionOps {
     const now = this.clock.now()
     const first = !this.live.has(id)
     this.live.set(id, { n, at: now, ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) })
+    this.last.set(id, { at: now, ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) })
     const next: ConditionStatus = r.ok ? 'available' : 'unavailable'
     const current = this.statusOf(id).status
     let flipped = false
@@ -258,9 +325,10 @@ export class ConditionOps {
     this.marks = marks
     for (const def of defs) {
       if (!waiting.has(def.id)) {
-        if (this.live.has(def.id) || this.checking.has(def.id)) {
+        if (!this.manual.has(def.id) && (this.live.has(def.id) || this.checking.has(def.id))) {
           this.reset(def.id)
           this.checking.delete(def.id)
+          this.flush()
         }
         continue
       }
@@ -292,28 +360,38 @@ export class ConditionOps {
     await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { resources: down }, note: `自动挂起：等${this.names(down)}恢复（${down.join('、')}）` })
   }
 
-  private async resume(ctx: ProjectContext, t: Task, tasks: readonly Task[]): Promise<void> {
-    const b = t.blockedOn
-    const mine = (b?.resources ?? []).filter(isConditionId)
-    if (mine.length === 0) return
-    // 要一次在挂起之后做的成功检查：worker 刚发现连不上时，状态可能还没来得及切换
+  /** 挂起任务在等的条件是否都满足（没有在等条件也算满足）。授予独占 / 互斥资源前也要过这一关。 */
+  satisfied(ctx: ProjectContext, t: Task): boolean {
+    // 要一次在挂起之后开始的成功检查：worker 刚发现连不上时，状态可能还没来得及切换
     const mark = this.marks.get(markKey(ctx, t)) ?? this.started
-    const ready = mine.every((id) => {
+    return (t.blockedOn?.resources ?? []).filter(isConditionId).every((id) => {
       const live = this.live.get(id)
       return !!live && live.ok && live.n > mark && this.statusOf(id).status === 'available'
     })
-    if (!ready) return
-    const rest = (b?.resources ?? []).filter((r) => !isConditionId(r))
-    const names = this.names(mine)
-    if (rest.length > 0) {
-      // 剩下的独占 / 互斥资源交给各自的管理器，它们只处理不含条件资源的挂起
-      await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { waitFor: { ...(b?.discussions ? { discussions: b.discussions } : {}), resources: rest, ...(b?.reason ? { reason: b.reason } : {}) }, note: `${names}已可用；仍在等 ${rest.join('、')}` })
+  }
+
+  /** 全部条件同时满足才解除；不从等待条件里提前去掉任何一项。 */
+  private async resume(ctx: ProjectContext, t: Task, tasks: readonly Task[]): Promise<void> {
+    const b = t.blockedOn
+    const mine = (b?.resources ?? []).filter(isConditionId)
+    const key = markKey(ctx, t)
+    if (mine.length === 0 || !this.satisfied(ctx, t)) {
+      this.nudged.delete(key)
       return
     }
+    const names = this.names(mine)
     const deps = dependencyState(t, tasks)
     const settled = b?.discussions?.length ? new Set((await ctx.board.listDiscussions()).filter((d) => d.status === 'settled').map((d) => d.id)) : new Set<string>()
-    const pending = [...deps.unmet, ...deps.cancelled, ...(b?.discussions ?? []).filter((d) => !settled.has(d)), ...(b?.reason ? [b.reason] : [])]
+    const granted = this.service.stateOf()
+    // 互斥资源由 MutexOps 授予时解除；独占申请已经拿到锁的不用再等
+    const locks = (b?.resources ?? []).filter((r) => !isConditionId(r) && (isMutexId(r) || !(granted.phase === 'exclusive' && granted.request === r)))
+    const pending = [...deps.unmet, ...deps.cancelled, ...(b?.discussions ?? []).filter((d) => !settled.has(d)), ...locks, ...(b?.reason ? [b.reason] : [])]
     if (pending.length > 0) {
+      // 独占申请在条件不满足时被跳过；现在满足了，让它重新评估
+      if (locks.some((r) => !isMutexId(r)) && !this.nudged.has(key)) {
+        this.nudged.add(key)
+        void this.service.tick().catch((e) => console.error('[条件资源] 重新评估独占申请失败：', errMsg(e)))
+      }
       const note = `${names}已可用；仍在等 ${pending.join('、')}`
       if (!t.body.includes(note)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note })
       return

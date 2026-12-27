@@ -322,10 +322,11 @@ export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: str
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
 /** 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含该申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。 */
-export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean): boolean {
+export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean, conditionsSatisfied = false): boolean {
   const b = t.blockedOn
   if (!b || !depsSatisfied) return false
-  if ((b.discussions?.length ?? 0) > 0 || b.resources?.some(isConditionId)) return false
+  // 同时在等条件资源（D-136）：条件此刻不满足就还不能执行
+  if ((b.discussions?.length ?? 0) > 0 || (!conditionsSatisfied && b.resources?.some(isConditionId))) return false
   if (b.resources?.includes(requestId)) return true
   return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
 }
