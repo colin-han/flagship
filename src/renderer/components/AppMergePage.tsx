@@ -4,6 +4,7 @@ import { useAppMerge } from '../appMergeStore'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
 import { useNow } from '../useNow'
+import { AppMergeBar } from './AppMergeBar'
 
 const LOG_REFRESH_MS = 2000
 
@@ -79,6 +80,7 @@ function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
           <div className="hint" data-testid="app-merge-step">
             {c.step} · 已进行 {Math.max(0, Math.floor((now - c.startedAt) / 60_000))} 分钟
           </div>
+          <AppMergeBar current={c} withText />
           {c.command ? <div className="mono app-merge-command">{c.command}</div> : null}
           {c.kind === 'merge' && c.taskId ? (
             <button type="button" className="btn small" title="任务留在待合并，可以手动重试" onClick={() => act(window.flagship.appMergeCancel(c.taskId ?? ''))} data-testid="app-merge-cancel">

@@ -8,3 +8,13 @@
 .app-merge-list { list-style: none; margin: 0; padding: 0; }
 .app-merge-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
 .app-merge-page > .app-merge-log { flex: 1 0 160px; height: 0; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border, #ddd); border-radius: 5px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 进度条（TK-596）：细条，不够估算时来回滑动 */
+.app-merge-bar { position: relative; height: 3px; margin-top: 3px; border-radius: 2px; overflow: hidden; background: var(--border); }
+.app-merge-bar-fill { height: 100%; border-radius: 2px; background: var(--accent); transition: width 1s linear; }
+.app-merge-bar.unknown .app-merge-bar-fill { width: 30%; animation: app-merge-slide 1.6s ease-in-out infinite alternate; }
+.app-merge-progress { align-self: stretch; max-width: 420px; }
+.app-merge-progress .app-merge-bar { height: 5px; margin-bottom: 3px; }
+@keyframes app-merge-slide { from { transform: translateX(0); } to { transform: translateX(233%); } }
+@media (prefers-reduced-motion: reduce) {
+  .app-merge-bar.unknown .app-merge-bar-fill { animation: none; width: 100%; opacity: 0.4; }
+}
