@@ -288,6 +288,16 @@ export class ResourceOps {
     return n
   }
 
+  /**
+   * 锁相关的挂起解除（独占结束 / 让出 / 授锁）：任务若还要互斥资源，先排到它们的队首（TK-593），
+   * 进展写明还在等哪个，拿到后才派单。
+   */
+  private async resumeFromLock(ctx: ProjectContext, t: Task, note: string): Promise<void> {
+    await this.mutex.reserve(ctx, t)
+    const waiting = this.mutex.needNames(ctx.cfg.slug, t)
+    await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${note}${waiting ? `；还在等 ${waiting}，拿到后派单` : ''}` })
+  }
+
   private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
     this.h.wakeSession(ctx, name)
     this.h.injectorFor(ctx, name).enqueueOnce(key, text)
@@ -362,10 +372,9 @@ export class ResourceOps {
         if (t?.status === 'blocked') {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
           if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
-            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起` })
+            await this.resumeFromLock(ctx, t, `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起`)
           } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t), true)) {
-            await this.mutex.reserve(ctx, t)
-            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}${end}），自动解除挂起` })
+            await this.resumeFromLock(ctx, t, `独占已授权（${e.request.id}${end}），自动解除挂起`)
           }
         }
         await this.h.checkDispatch()
@@ -396,9 +405,7 @@ export class ResourceOps {
           ctx.appMerge.kick()
           for (const t of await ctx.board.listTasks('blocked')) {
             if (!isYieldReason(t.blockedOn?.reason)) continue
-            await ctx.board
-              .updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）` })
-              .catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
+            await this.resumeFromLock(ctx, t, `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）`).catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
           }
           void ctx.mergeDefer.tick().catch((err: unknown) => console.error('[资源] 恢复暂缓的合并失败：', errMsg(err)))
           void ctx.stress.maybeNotify().catch((err: unknown) => console.error('[资源] 恢复压力段补跑失败：', errMsg(err)))
