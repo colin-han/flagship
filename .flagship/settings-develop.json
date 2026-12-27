@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "savedAt": "2026-12-27T03:42:50.277Z",
+  "settings": {
+    "name": "Flagship",
+    "goal": "完善这个项目",
+    "releaseBranch": "main",
+    "icon": {
+      "kind": "file",
+      "path": "resources/icon.png"
+    },
+    "artifactDir": "docs/artifacts",
+    "mergeChecks": {
+      "commands": [
+        "volta run yarn install --immutable",
+        "volta run yarn check:merge"
+      ],
+      "tiers": [
+        {
+          "name": "文档 / 提示词",
+          "when": [
+            "docs/**",
+            "**/*.md",
+            "resources/prompts/**"
+          ],
+          "commands": [
+            "volta run yarn install --immutable",
+            "volta run yarn lint",
+            "volta run yarn typecheck"
+          ]
+        }
+      ],
+      "stress": {
+        "commands": [
+          "volta run yarn test:slow",
+          "volta run yarn e2e"
+        ]
+      },
+      "notes": "**worker 提交前自测用 `volta run yarn check:merge --related`**（lint、类型检查、与改动有关的测试），不要跑上面默认档里的 `check:merge`，也不要跑完整的 `yarn test`：完整的由合并时统一跑，多处同时跑会让机器过载。只改文档 / 提示词的按文档档跑。\n\n压力段（全部耗时测试 + 全量 e2e）只对标了 stressCheck 的任务，在合并后没有合并排队时由 app 补跑。worker 不要自己跑全量 e2e；改了界面的任务，自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录里附截图路径。\n\n发布脚本仍跑全部测试（`yarn test`）。"
+    },
+    "modelProfile": "@default",
+    "sessions": [
+      {
+        "role": "triage",
+        "model": "haiku",
+        "modelProvider": "claude-official",
+        "cwd": "integration",
+        "profileSlot": "triage",
+        "contextLimit": 400000
+      },
+      {
+        "role": "architect",
+        "model": "fable",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "profileSlot": "plan",
+        "contextLimit": 400000,
+        "displayName": "Architect"
+      },
+      {
+        "role": "worker-1",
+        "model": "fable",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "profileSlot": "worker-high",
+        "contextLimit": 400000,
+        "displayName": "W-H-1"
+      },
+      {
+        "role": "reviewer",
+        "model": "sonnet",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "profileSlot": "reviewer",
+        "contextLimit": 600000
+      },
+      {
+        "role": "worker-2",
+        "model": "sonnet",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "profileSlot": "worker-middle",
+        "contextLimit": 400000,
+        "displayName": "W-M-1"
+      },
+      {
+        "role": "task-manager",
+        "model": "glm-4.7",
+        "modelProvider": "claude-official",
+        "cwd": "integration",
+        "profileSlot": "triage",
+        "contextLimit": 400000
+      },
+      {
+        "role": "worker-ui",
+        "model": "haiku",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "kind": "worker",
+        "profileSlot": "worker-low",
+        "contextLimit": 400000,
+        "displayName": "W-L-1"
+      },
+      {
+        "role": "health-watcher",
+        "model": "glm-5.3-flash[1m]",
+        "modelProvider": "glm",
+        "cwd": "worktree",
+        "kind": "monitor",
+        "profileSlot": "worker-middle",
+        "contextLimit": 400000
+      },
+      {
+        "role": "worker-3",
+        "model": "opus",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "kind": "worker",
+        "profileSlot": "worker-middle",
+        "contextLimit": 400000,
+        "displayName": "W-M-2"
+      },
+      {
+        "role": "w-5",
+        "model": "haiku",
+        "modelProvider": "claude-official",
+        "cwd": "worktree",
+        "kind": "worker",
+        "profileSlot": "worker-low",
+        "contextLimit": 400000,
+        "displayName": "W-L-2"
+      }
+    ]
+  }
+}

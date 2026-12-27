@@ -108,7 +108,7 @@ async function integrationOf(page: Page, slug: string): Promise<{ dir: string; g
 async function onboard(c: Case): Promise<Page> {
   const page = await openNewProjectForm(cur().window)
   await page.locator('input[placeholder="例如 Flagship"]').fill(c.name)
-  await page.locator('input[placeholder="/path/to/repo"]').fill(c.repo)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(c.repo)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill(c.mainBranch)
 
   // 预检：列出问题（含尚未被 Claude Code 信任）

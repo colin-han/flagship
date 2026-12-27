@@ -7,7 +7,7 @@ import { ACCESS_FILE, EXIT, EXTERNAL_PATH, parseDuration, type CliAccess, type E
 import { resolveAppDataRoot, resolveAppPaths } from './paths'
 
 /**
- * `flagship` 命令行（D-117，docs/requirements/external-messages.md §2）：外部程序给 Flagship 的会话发消息。
+ * `flagship` 命令行（D-117，docs/requirements/external-messages.md §2）：外部程序给 Flagship 的会话发消息、读事件。
  * 由 resources/bin/flagship 以 ELECTRON_RUN_AS_NODE 执行；只用 node 内置模块，不能引用 electron。
  */
 
@@ -19,6 +19,7 @@ const USAGE = `用法：
   flagship send --project <项目> --to <成员> --from <来源名称> --message <文字>
   flagship sessions [--json]
   flagship export --project <项目> [--out <目录>]
+  flagship events [--project <项目>] [--follow] [--since <时间>]
 
 send 的参数：
   --pid <进程号>        会话的进程号，或它启动的任何子进程的进程号
@@ -34,33 +35,44 @@ export：把项目的消息数据库写回原来的文件格式（events.jsonl�
   --project <项目>      项目标识（数据目录 projects/ 下的目录名）
   --out <目录>          只在这个空目录里写一份，项目不变；不给则改回旧格式，之后可以用旧版 Flagship 打开
 
-退出码：0 已写入（或已排队，见 JSON 的 status） 2 参数错误 3 找不到会话 4 Flagship 没在运行
-        5 来源未获允许 6 发得太频繁 7 会话休眠或离线，没有送达 8 导出失败`
+events：只读输出项目事件，每行一个 JSON（原 events.jsonl 的字段，另带 project）。Flagship 没在运行也能用。
+  --project <项目>      只看这个项目，默认全部
+  --follow              持续输出新事件；默认从当前末尾开始
+  --since <时间>        从这个时间起输出，如 2026-01-31T09:00:00+08:00
+
+退出码：0 成功；发消息时 0 = 已写入（或已排队，见 JSON 的 status） 2 参数错误 3 找不到会话 4 Flagship 没在运行
+        5 来源未获允许 6 发得太频繁 7 会话休眠或离线，没有送达 8 导出失败或事件读取失败`
 
 class UsageError extends Error {}
 
 const FLAGS = {
   send: new Set(['pid', 'project', 'to', 'from', 'message', 'key', 'expires', 'retry-after']),
   export: new Set(['project', 'out']),
-  sessions: new Set<string>()
+  sessions: new Set<string>(),
+  events: new Set(['project', 'since'])
 }
 
 export interface ParsedArgs {
-  command: 'send' | 'sessions' | 'export' | 'help'
+  command: 'send' | 'sessions' | 'export' | 'events' | 'help'
   json: boolean
+  follow?: boolean
   values: Partial<Record<string, string>>
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv
   if (command === '--help' || command === '-h' || command === 'help') return { command: 'help', json: false, values: {} }
-  if (command !== 'send' && command !== 'sessions' && command !== 'export') throw new UsageError(command === undefined ? '缺少命令' : `未知命令：${command}`)
+  if (command !== 'send' && command !== 'sessions' && command !== 'export' && command !== 'events') throw new UsageError(command === undefined ? '缺少命令' : `未知命令：${command}`)
   const out: ParsedArgs = { command, json: false, values: {} }
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] as string
     if (arg === '--help' || arg === '-h') return { command: 'help', json: false, values: {} }
     if (arg === '--json') {
       out.json = true
+      continue
+    }
+    if (arg === '--follow' && command === 'events') {
+      out.follow = true
       continue
     }
     const m = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(arg)
@@ -171,6 +183,35 @@ async function runExport(v: ParsedArgs['values']): Promise<string> {
   return `已导出：事件 ${r.events} 条、讨论记录 ${r.entries} 条、任务留言 ${r.comments} 条，写到 ${out ?? dir}${out === undefined ? '。项目已改回旧格式；数据库移到了 timeline-backup 目录' : ''}`
 }
 
+const FOLLOW_POLL_MS = 1000
+
+/** 只读输出事件（docs/requirements/external-messages.md §10）。--follow 时不返回，直到被结束或输出端关闭。 */
+async function runEvents(args: ParsedArgs): Promise<never> {
+  const { project, since: rawSince } = args.values
+  const since = rawSince === undefined ? undefined : Date.parse(rawSince)
+  if (since !== undefined && Number.isNaN(since)) throw new UsageError('--since 要是时间，如 2026-01-31T09:00:00+08:00')
+  if (project !== undefined && (!/^[a-z0-9][a-z0-9-]*$/.test(project) || !existsSync(join(appPaths().projectDir(project), 'project.json')))) throw new UsageError(`没有项目 ${project}`)
+  // Node 对 node:sqlite 的实验功能提示，不能混进输出
+  process.removeAllListeners('warning')
+  // 接收方不读了（如 | head）就结束
+  process.stdout.on('error', () => process.exit(EXIT.ok))
+  const { EventTail } = await import('./cliEvents')
+  const tail = new EventTail(appPaths().dataDir, { ...(project !== undefined ? { project } : {}), ...(since !== undefined ? { since } : {}), follow: args.follow === true })
+  const warned = new Map<string, string>()
+  for (;;) {
+    const r = tail.read()
+    for (const e of r.errors) {
+      // 跟踪时同一个问题只说一次
+      if (warned.get(e.project) !== e.message) process.stderr.write(`flagship：读不了项目 ${e.project} 的事件：${e.message}\n`)
+      warned.set(e.project, e.message)
+    }
+    const text = r.events.map((e) => `${JSON.stringify(e)}\n`).join('')
+    if (!args.follow) return new Promise(() => process.stdout.write(text, () => process.exit(r.errors.length > 0 ? EXIT.failed : EXIT.ok)))
+    if (text !== '') process.stdout.write(text)
+    await new Promise((done) => setTimeout(done, FOLLOW_POLL_MS))
+  }
+}
+
 function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -207,6 +248,10 @@ async function main(argv: readonly string[]): Promise<void> {
           fail(EXIT.failed, 'export_failed', `没有导出：${e instanceof Error ? e.message : String(e)}`)
         }
       )
+    }
+    if (args.command === 'events') {
+      clearTimeout(timer)
+      return await runEvents(args)
     }
     if (args.command === 'sessions') {
       const r = await post<SessionsResult>(EXTERNAL_PATH.sessions, { callerPid: process.pid })

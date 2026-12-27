@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseDiscussionBody, type DiscussionEntry } from '@flagship/board-core'
-import { TaskDiscussionSync, architectFinishMessage, assigneeRepliedSince, finishKindOfEvent, finishRecord, isFinishRecord } from '../../../src/main/project/taskDiscussionSync'
+import { TaskDiscussionSync, architectFinishMessage, assigneeRepliedSince, finishKindOfEvent, finishRecord } from '../../../src/main/project/taskDiscussionSync'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { Discussion, DiscussionStatus, Task } from '../../../src/shared/types'
@@ -18,7 +18,6 @@ let calls: string[]
 let logs: string[]
 let architect: string | undefined
 let sync: TaskDiscussionSync
-let failOn: string | undefined
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'tdsync-'))
@@ -26,16 +25,8 @@ beforeEach(async () => {
   calls = []
   logs = []
   architect = 'p-architect'
-  failOn = undefined
   sync = new TaskDiscussionSync({
-    board: {
-      listDiscussions: () => board.listDiscussions(),
-      replyDiscussion: (id, actor, body) => {
-        if (id === failOn) return Promise.reject(new Error('写入失败'))
-        return board.replyDiscussion(id, actor, body)
-      }
-    },
-    appActor: 'flagship',
+    board,
     architect: () => architect,
     wake: (n) => void calls.push(`wake ${n}`),
     enqueue: (n, key, text) => void calls.push(`send ${n} ${key} ${text}`),
@@ -121,35 +112,23 @@ describe('任务 → 讨论同步：把关（本机看板 D-10 / TK-62）', () =
   })
 })
 
-describe('任务 → 讨论同步：自动记录与叫醒 Architect（本机看板 D-10 / TK-62）', () => {
-  it('合并：每条关联讨论（任何状态）各写一条 app 的「已合并」；讨论状态不变；重复的事件不写第二条', async () => {
+describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息（本机看板 D-10 / TK-62）', () => {
+  it('合并 / 标记完成：任何状态的关联讨论里都不写消息、状态不变；重复的事件不重复叫醒', async () => {
     await discussionIn('D-1')
     await discussionIn('D-2', 'settled')
     await discussionIn('D-3', 'closed')
-    const t = await taskIn('merged', 'w', ['D-1', 'D-2', 'D-3'], '调研结论')
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: ['D-1', 'D-2', 'D-3'], notified: ['p-architect'] })
-    for (const id of ['D-1', 'D-2', 'D-3']) {
-      const d = await board.getDiscussion(id)
-      expect(bodiesBy(d, 'flagship')).toEqual([finishRecord(t, 'merged')])
-      expect(finishRecord(t, 'merged')).toBe(`${t.id}《调研结论》已合并`)
+    for (const kind of ['merged', 'done'] as const) {
+      const t = await taskIn(kind, 'w', ['D-1', 'D-2', 'D-3'])
+      calls.length = 0
+      expect(await sync.onFinished(t, kind)).toEqual(['p-architect'])
+      expect(calls).toHaveLength(2)
+      expect(await sync.onFinished(t, kind)).toEqual([])
+      expect(calls).toHaveLength(2)
     }
+    for (const id of ['D-1', 'D-2', 'D-3']) expect(await appEntries(id)).toEqual([])
     expect((await board.getDiscussion('D-1')).status).toBe('discussing')
     expect((await board.getDiscussion('D-2')).status).toBe('settled')
     expect((await board.getDiscussion('D-3')).status).toBe('closed')
-    // 事件重放：不重复写、不重复叫醒
-    calls.length = 0
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: [], notified: [] })
-    expect(calls).toEqual([])
-    for (const id of ['D-1', 'D-2', 'D-3']) expect(await appEntries(id)).toEqual([finishRecord(t, 'merged')])
-  })
-
-  it('标记完成：写「已标记完成」；与「已合并」分别去重', async () => {
-    await discussionIn('D-1')
-    const t = await taskIn('done', 'w', ['D-1'], '数据导入')
-    expect(await sync.onFinished(t, 'done')).toEqual({ recorded: ['D-1'], notified: [] })
-    expect(await appEntries('D-1')).toEqual([`${t.id}《数据导入》已标记完成`])
-    expect(await sync.onFinished(t, 'done')).toEqual({ recorded: [], notified: [] })
-    expect(await appEntries('D-1')).toEqual([`${t.id}《数据导入》已标记完成`])
   })
 
   it('叫醒 Architect：先唤醒再发一条消息，列出全部已定论 / 已关闭的关联讨论；开着的讨论不列入', async () => {
@@ -166,18 +145,17 @@ describe('任务 → 讨论同步：自动记录与叫醒 Architect（本机看�
     expect(calls[1]).toContain(`[flagship-event] ${t.id}《调研结论》已合并：它关联的讨论 D-2、D-3、D-4 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`)
   })
 
-  it('只关联开着的讨论：只写记录，不叫醒 Architect', async () => {
+  it('只关联开着的讨论：不叫醒 Architect', async () => {
     await discussionIn('D-1', 'needs-user')
     const t = await taskIn('done', 'w', ['D-1'])
     await sync.onFinished(t, 'done')
     expect(calls).toEqual([])
-    expect(await appEntries('D-1')).toEqual([finishRecord(t, 'done')])
   })
 
-  it('负责人就是 Architect（自己执行的任务）：写记录，但不给 Architect 发消息', async () => {
+  it('负责人就是 Architect（自己执行的任务）：不给 Architect 发消息', async () => {
     await discussionIn('D-1', 'settled')
     const t = await taskIn('merged', 'p-architect', ['D-1'])
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: ['D-1'], notified: [] })
+    expect(await sync.onFinished(t, 'merged')).toEqual([])
     expect(calls).toEqual([])
   })
 
@@ -185,39 +163,21 @@ describe('任务 → 讨论同步：自动记录与叫醒 Architect（本机看�
     architect = undefined
     await discussionIn('D-1', 'settled')
     const t = await taskIn('merged', 'w', ['D-1'])
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: ['D-1'], notified: [] })
+    expect(await sync.onFinished(t, 'merged')).toEqual([])
     expect(calls).toEqual([])
   })
 
-  it('被取消的任务不写记录也不叫醒；被打回、没有关联讨论的同样什么都不做', async () => {
+  it('被取消的任务不叫醒；被打回、没有关联讨论的同样什么都不做', async () => {
     await discussionIn('D-1', 'settled')
     const cancelled = await taskIn('cancelled', 'w', ['D-1'])
-    expect(await sync.onFinished(cancelled, 'merged')).toEqual({ recorded: [], notified: [] })
-    expect(await sync.onFinished(cancelled, 'done')).toEqual({ recorded: [], notified: [] })
+    expect(await sync.onFinished(cancelled, 'merged')).toEqual([])
+    expect(await sync.onFinished(cancelled, 'done')).toEqual([])
     const rejected = await taskIn('rejected', 'w', ['D-1'])
-    expect(await sync.onFinished(rejected, 'merged')).toEqual({ recorded: [], notified: [] })
+    expect(await sync.onFinished(rejected, 'merged')).toEqual([])
     const none = await taskIn('done', 'w', [])
-    expect(await sync.onFinished(none, 'done')).toEqual({ recorded: [], notified: [] })
+    expect(await sync.onFinished(none, 'done')).toEqual([])
     expect(await appEntries('D-1')).toEqual([])
     expect(calls).toEqual([])
-  })
-
-  it('部分写失败只记日志，不抛错：其余照常记录并叫醒；重放补写失败的记录，不再叫醒', async () => {
-    await discussionIn('D-1', 'settled')
-    await discussionIn('D-2', 'settled')
-    const t = await taskIn('merged', 'w', ['D-1', 'D-2'])
-    failOn = 'D-1'
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: ['D-2'], notified: ['p-architect'] })
-    expect(logs.some((l) => l.includes(`${t.id} → D-1 写讨论记录失败`))).toBe(true)
-    expect(await appEntries('D-2')).toEqual([finishRecord(t, 'merged')])
-    // 重放：D-2 已记过、D-1 仍写不进 → 不再叫醒（每个任务只发一条）
-    calls.length = 0
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: [], notified: [] })
-    expect(calls).toEqual([])
-    // 恢复后重放：补上 D-1，不再重复叫醒
-    failOn = undefined
-    expect(await sync.onFinished(t, 'merged')).toEqual({ recorded: ['D-1'], notified: [] })
-    expect(await appEntries('D-1')).toEqual([finishRecord(t, 'merged')])
   })
 
   it('纯函数', () => {
@@ -228,10 +188,6 @@ describe('任务 → 讨论同步：自动记录与叫醒 Architect（本机看�
     expect(finishKindOfEvent({ kind: 'task_updated', text: '派单 TK-1 → w' })).toBeUndefined()
     expect(finishKindOfEvent({ kind: 'discussion_replied', text: '回复讨论 D-1' })).toBeUndefined()
     expect(finishRecord({ id: 'TK-7', title: '标题' }, 'merged')).toBe('TK-7《标题》已合并')
-    expect(isFinishRecord({ author: 'flagship', body: 'TK-7《旧标题》已合并' }, 'TK-7', 'merged', 'flagship')).toBe(true)
-    expect(isFinishRecord({ author: 'p-architect', body: 'TK-7《标题》已合并' }, 'TK-7', 'merged', 'flagship')).toBe(false)
-    expect(isFinishRecord({ author: 'flagship', body: 'TK-7《标题》已标记完成' }, 'TK-7', 'merged', 'flagship')).toBe(false)
-    expect(isFinishRecord({ author: 'flagship', body: 'TK-1《标题》已合并' }, 'TK-1', 'merged', 'flagship')).toBe(true)
     expect(
       assigneeRepliedSince(
         { body: '主题\n\n## 讨论记录\n\n### 2026-01-02 03:04 · w\n\n结论\n\n### 2026-01-02 03:05 · p-architect\n\n好的' },

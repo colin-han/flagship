@@ -11,6 +11,7 @@ import { SleepLedger } from '../../../src/main/proc/awakeClock'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { MutexCheckResult, MutexView } from '../../../src/shared/mutexResources'
+import { WINDOW_END_REASON } from '../../../src/shared/resources'
 import type { SessionStatus, Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
 import { waitFor } from '../../helpers/waitFor'
@@ -611,6 +612,30 @@ describe('提醒与本机独占', () => {
     await ops.onTaskEvent(b.ctx, 'TK-1')
     await until(() => holderText() === 'a TK-1')
     expect((await get(a, 'TK-1')).assignee).toBe('a-w1')
+  })
+
+  it('独占授锁时，挂起中（可独占期结束）的任务还要互斥资源：排到队首，进展写明还在等', async () => {
+    // b 的 TK-1 已在排队（worker 离线，不会被派走）；a 的 TK-1 因可独占期结束挂起、还声明了互斥资源
+    b.status.set('b-w1', 'offline')
+    await mk(b, '乙', { resources: [{ resource: 'MX-1', mode: 'shared' }] })
+    await settle()
+    expect(queueText()).toEqual(['b TK-1'])
+    for (const k of a.status.keys()) a.status.set(k, 'offline')
+    await mk(a, '甲', { resources: [{ resource: 'MX-1', mode: 'shared' }] })
+    await a.board.updateTask('TK-1', 'flagship', { status: 'blocked', waitFor: { reason: `${WINDOW_END_REASON}：等下一个可独占期继续` } })
+    await settle()
+    expect(queueText()).toEqual(['b TK-1']) // 挂起的任务不排队
+
+    const hm = (ms: number): string => new Date(ms).toTimeString().slice(0, 5)
+    await ops.service.updateDef('local:compute', { exclusiveWindows: [{ start: hm(clock.now() - 3_600_000), end: hm(clock.now() + 4 * 3_600_000) }] })
+    const [r] = await ops.requestFor(a.ctx, ['TK-1'], '测性能')
+    await ops.service.decide(r.batch, 'approve')
+    await until(() => ops.service.stateOf().phase === 'exclusive')
+
+    const t = await get(a, 'TK-1')
+    expect(t.status).toBe('todo')
+    expect(t.body).toContain('还在等 本地栈，拿到后派单')
+    expect(queueText()).toEqual(['a TK-1', 'b TK-1']) // 排在已排队的 b 前面
   })
 
   it('没有互斥资源时派单照常，不写互斥数据', async () => {

@@ -1,3 +1,6 @@
+import { isConditionId } from '@shared/conditionResources'
+import { conditionText } from '../mutexLogic'
+import { useResources } from '../resourceStore'
 import { useState } from 'react'
 import type { Task } from '@shared/types'
 import { waitingFor, waitingStatus } from '@flagship/board-core'
@@ -15,6 +18,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
   const openDetail = useStore((s) => s.openDetail)
   const allTasks = useStore((s) => s.tasks)
   const allDiscussions = useStore((s) => s.discussions)
+  const conditions = useResources((st) => st.snapshot?.conditions)
   const [editing, setEditing] = useState(false)
   const [reason, setReason] = useState('')
   const [discussions, setDiscussions] = useState('')
@@ -65,7 +69,9 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
           })}
           {w.resources.map((r) => (
             <div key={r} className="wait-item" data-testid="wait-pending">
-              {isMutexId(r) ? (
+              {isConditionId(r) ? (
+                <>⏳ 条件资源 <span className="mono">{r}</span>（{conditionText(conditions, r)}；恢复后自动解除）</>
+              ) : isMutexId(r) ? (
                 <>⏳ 互斥资源 <span className="mono">{r}</span>（拿到后自动解除）</>
               ) : (
                 <>⏳ 独占申请 <span className="mono">{r}</span>（授锁时自动解除）</>

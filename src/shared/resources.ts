@@ -9,6 +9,7 @@
  */
 
 import { isMutexId, type MutexLocks, type MutexView } from './mutexResources'
+import { isConditionId, type ConditionLocks, type ConditionView } from './conditionResources'
 
 export const LOCAL_HOST = 'local'
 export const LOCAL_COMPUTE = 'local:compute'
@@ -112,6 +113,8 @@ export interface ResourceLocksFile {
   history: ResourceHistoryEntry[]
   /** 互斥资源的占用与队列（TK-544）；旧文件没有 */
   mutex?: MutexLocks
+  /** 条件资源的编号与状态（D-136）；旧文件没有 */
+  condition?: ConditionLocks
 }
 
 /** 每个资源保留的历史条数 */
@@ -127,6 +130,8 @@ export interface ResourceSnapshot {
   holders?: Record<string, number>
   /** 互斥资源（TK-544）：定义 + 当前使用者 + 等待队列；最近记录在 history 里按 resource 取。独立于 resources，后者只有本机计算资源 */
   mutexes?: MutexView[]
+  /** 条件资源（D-136） */
+  conditions?: ConditionView[]
 }
 
 /** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */
@@ -180,11 +185,15 @@ export function normalizeClaims(claims: readonly TaskResourceClaim[]): TaskResou
       byRes.set(c.resource, { resource: c.resource, mode: 'exclusive' })
       continue
     }
-    if (c.resource !== LOCAL_COMPUTE) throw new Error(`未知资源：${c.resource}（应为 ${LOCAL_COMPUTE} 或互斥资源编号 MX-n）`)
+    if (isConditionId(c.resource)) {
+      byRes.set(c.resource, { resource: c.resource, mode: 'shared' })
+      continue
+    }
+    if (c.resource !== LOCAL_COMPUTE) throw new Error(`未知资源：${c.resource}（应为 ${LOCAL_COMPUTE}、互斥资源编号 MX-n 或条件资源编号 CD-n）`)
     if (c.mode !== 'shared' && c.mode !== 'exclusive') throw new Error(`资源访问方式只能是 shared / exclusive：${String(c.mode)}`)
     byRes.set(c.resource, { resource: c.resource, mode: c.mode })
   }
-  return [...byRes.values()].filter((c) => c.mode !== 'shared')
+  return [...byRes.values()].filter((c) => c.mode !== 'shared' || isConditionId(c.resource))
 }
 
 /** 任务声明了「开工前就要」的互斥资源编号 */
@@ -312,12 +321,18 @@ export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: str
 
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
-/** 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含该申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。 */
-export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean): boolean {
+/**
+ * 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含独占申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。
+ * 本机计算资源只有一个，所以任务同时写着几个 XR-n 时拿到任意一个有效申请即可（已结束 / 撤回的不再挡住任务，TK-592）。
+ * 同时在等的条件资源、互斥资源由调用方判断此刻是否满足 / 可取得。
+ */
+export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string } }, requestId: string, depsSatisfied: boolean, conditionsSatisfied = false, mutexesObtainable = false): boolean {
   const b = t.blockedOn
   if (!b || !depsSatisfied) return false
-  if ((b.discussions?.length ?? 0) > 0) return false
-  if (b.resources?.includes(requestId)) return true
+  // 同时在等条件资源（D-136）：条件此刻不满足就还不能执行
+  if ((b.discussions?.length ?? 0) > 0 || (!conditionsSatisfied && b.resources?.some(isConditionId))) return false
+  if (!mutexesObtainable && b.resources?.some(isMutexId)) return false
+  if (b.resources?.some((r) => r === requestId || r.startsWith('XR-'))) return true
   return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
 }
 

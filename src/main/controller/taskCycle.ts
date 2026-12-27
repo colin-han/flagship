@@ -167,8 +167,11 @@ export class TaskCycleService {
     try {
       do {
         this.dispatchAgain = false
+        // 条件资源（D-136）：先按最近的检查结果挂起 / 恢复任务
+        await this.h.resources.condition.pass().catch((e: unknown) => console.error('[条件资源] 对账失败：', errMsg(e)))
         // 互斥资源跨项目排队（TK-544）：先授予并派出排到的任务，再逐项目做普通派单
         await this.h.resources.mutex.dispatchPass().catch((e: unknown) => console.error('[互斥资源] 授予检查失败：', errMsg(e)))
+        await this.h.resources.handBackStalled().catch((e: unknown) => console.error('[资源] 独占退回失败：', errMsg(e)))
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
           try {
@@ -260,7 +263,7 @@ export class TaskCycleService {
     }
     // 2. 规则计划：需要互斥资源的任务已在 dispatchPass 里派过，这里只给出它们的等待原因
     const input = await this.planInputOf(ctx, now)
-    const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.mutex.gate(slug, t) })
+    const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.condition.gate(t) ?? this.h.resources.mutex.gate(slug, t) })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
     this.waits.set(slug, plan.waits)
     if (JSON.stringify(plan.waits) !== prevWaits) {

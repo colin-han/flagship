@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { formatDuration, isMutexId, mutexWaitText, type MutexView } from '../../shared/mutexResources'
+import { isConditionId, type ConditionView } from '../../shared/conditionResources'
 import { availabilityOf, AVAILABILITY_LABEL, formatHM, lockStatusText, queueOf, type Availability, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
 
 /**
@@ -21,6 +22,8 @@ export interface ResourceApi {
   /** 互斥资源（TK-544）：为自己执行中的任务申请 / 释放，返回给 agent 的说明 */
   acquire: (taskId: string, resource: string) => Promise<string>
   release: (taskId: string, resource: string) => Promise<string>
+  /** 条件资源（D-136）：提交新资源或脚本修改，用户批准后才运行 */
+  submitCondition: (input: { id?: string; name: string; script: string; intervalSec?: number }) => Promise<{ id: string }>
 }
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
@@ -70,6 +73,7 @@ export function resourceListText(snap: ResourceSnapshot, now: number): string {
     if (running) out.push(`持锁：${running.project} ${running.task}，${state?.windowEnd ? `至 ${formatHM(Date.parse(state.windowEnd))}` : '没有结束时间'}`)
   }
   for (const v of snap.mutexes ?? []) out.push(mutexText(v, now))
+  for (const v of snap.conditions ?? []) out.push(conditionText(v))
   return out.join('\n')
 }
 
@@ -85,11 +89,33 @@ function mutexText(v: MutexView, now: number): string {
   ].join('\n')
 }
 
-/** 任务声明 / 等待的互斥资源必须存在（建任务、改声明、挂起时校验） */
+const CONDITION_STATUS = { unknown: '还没检查过', available: '可用', unavailable: '不可用' } as const
+
+/** 条件资源：状态与说明。不含检查脚本的原文 */
+function conditionText(v: ConditionView): string {
+  return [
+    `## ${v.name}（${v.id}，条件资源：检查脚本判断现在能不能用）`,
+    `当前：${CONDITION_STATUS[v.status]}${v.checkedAt ? `（${fmtTime(v.checkedAt)} 检查${v.checking ? '' : '，没有任务依赖，已停止定期检查'}）` : ''}`,
+    ...(v.detail ? [`检查脚本输出（仅供参考）：${v.detail}`] : []),
+    ...(v.script === undefined ? ['检查脚本等用户批准'] : v.pending ? ['有脚本修改等用户批准，批准前继续用原来的'] : []),
+    ...(v.waiting.length > 0 ? [`依赖它的任务：${v.waiting.map((w) => `${w.project} ${w.task}`).join('、')}`] : [])
+  ].join('\n')
+}
+
+/** 任务声明 / 等待的条件资源此刻不能用的说明；都可用返回 undefined */
+export function conditionWaitOf(api: ResourceApi | undefined, ids: readonly string[]): string | undefined {
+  const mine = (api?.snapshot().conditions ?? []).filter((v) => ids.includes(v.id))
+  return mine.length === 0 ? undefined : mine.map((v) => `等${v.name}恢复${v.detail ? `（检查脚本输出：${v.detail}）` : ''}`).join('；')
+}
+
+/** 任务声明 / 等待的互斥、条件资源必须存在（建任务、改声明、挂起时校验） */
 export function assertMutexExists(api: ResourceApi | undefined, ids: readonly string[]): void {
+  const conditions = ids.filter(isConditionId)
   const wanted = ids.filter(isMutexId)
-  if (wanted.length === 0) return
+  if (wanted.length === 0 && conditions.length === 0) return
   if (!api) throw new Error('本环境不支持资源锁')
+  const unknown = conditions.find((id) => !(api.snapshot().conditions ?? []).some((v) => v.id === id))
+  if (unknown) throw new Error(`条件资源 ${unknown} 不存在（resource_list 可查）`)
   const known = api.snapshot().mutexes ?? []
   const missing = wanted.find((id) => !known.some((v) => v.id === id))
   if (missing) throw new Error(`互斥资源 ${missing} 不存在（现有：${known.map((v) => `${v.id} ${v.name}`).join('、') || '无'}）`)
@@ -112,10 +138,20 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
   server.registerTool(
     'resource_list',
     {
-      description: '查看本机资源：local:compute「本机计算资源」的可独占期、锁状态（共享 / 让出中 / 独占中）、独占队列与待用户批准的申请；以及用户新建的互斥资源（MX-n，如本地服务栈）的使用者、已用时长、等待队列与使用说明。所有角色可用。资源是本机级的，所有项目共用一份',
+      description: '查看本机资源：local:compute「本机计算资源」的可独占期、锁状态（共享 / 让出中 / 独占中）、独占队列与待用户批准的申请；以及用户新建的互斥资源（MX-n，如本地服务栈）的使用者、已用时长、等待队列与使用说明；条件资源（CD-n，如 VPN）现在能不能用。所有角色可用。资源是本机级的，所有项目共用一份',
       inputSchema: {}
     },
     () => run(async (api) => resourceListText(api.snapshot(), Date.now()))
+  )
+
+  server.registerTool(
+    'resource_condition_submit',
+    {
+      description:
+        '（仅 architect）提交条件资源（CD-n，判断 VPN 等外部条件现在能不能用）：新建，或带 id 提交对现有脚本的修改。script 是 bash 脚本：退出码 0 = 可用、其他 = 不可用，输出第一行作说明，单次最长 10 秒；intervalSec 检查间隔（10–3600，默认 60）。脚本以用户身份在本机定期执行，用户在界面看到全文并批准后才运行；不要在脚本里写密钥。任务用 resources=[{resource:"CD-n"}] 或 waitFor={resources:["CD-n"]} 依赖它',
+      inputSchema: { id: z.string().regex(/^CD-\d+$/).optional(), name: z.string().min(1).max(40), script: z.string().min(1).max(8000), intervalSec: z.number().int().min(10).max(3600).optional() }
+    },
+    (input) => run(async (api) => `已提交 ${(await api.submitCondition(input)).id}，等用户在「设置 → 资源」查看脚本并批准后才会运行`, 'resource_condition_submit')
   )
 
   server.registerTool(

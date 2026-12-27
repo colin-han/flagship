@@ -171,14 +171,13 @@ stateDiagram-v2
   - 拒绝信息写明三件事：关联着哪些开着的讨论、回复里要有什么（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态、不改主题）、做完再来做什么（`merge_request` / `task_update(status="done")`）。
   - 只关联已定论 / 已关闭的讨论、或没有关联讨论时不设这道关。Architect 自己执行的任务同样适用。
   - 这道关与「用户留言都要回复过才能请求合并」（TK-130）在同一个位置。
-- **自动记录（任何状态的关联讨论）**：任务合并（合并结果为已合并）或标记完成时，app 在**每条**关联讨论的记录里写一条「TK-n《标题》已合并」/「TK-n《标题》已标记完成」，作者是 app，不耗 token，不改变讨论状态。
-  - 同一个任务的同一个终态只写一次：重复的事件、app 重启后的重放都不会写出第二条（靠记录本身判断，标题后来改了也能认出来）。
+- **不往讨论里写消息**（D-137）：任务合并或标记完成时只有看板本来就记的那条事件，讨论详情会显示关联任务的事件。以前会在每条关联讨论里另写一条「TK-n《标题》已合并」，旧记录保留。
 - **叫醒 Architect（已定论 / 已关闭的讨论）**：同一次完成里，任务关联着已定论或已关闭的讨论时，app 唤醒 Architect（休眠先唤醒，忙碌或限额中按注入队列的现有规则排队），**每个任务只发一条消息**，列出全部这样的讨论号，请它在每条讨论里用 `discussion_reply` 回一句执行结果，不改变讨论状态、不改主题。
   - 任务的负责人就是 Architect（自己执行的任务）时不发；项目没有 Architect 会话时跳过、不报错。
-- **不做的情况**：被取消、被打回的任务不写记录也不叫醒。
-- 写记录或通知失败只记日志，不影响任务本身。
+- **不做的情况**：被取消、被打回的任务不叫醒。
+- 通知失败只记日志，不影响任务本身。
 
-实现：`src/main/project/taskDiscussionSync.ts`（把关、记录与去重、给 Architect 的消息）、`src/main/mcp/tools.ts`（`merge_request` / `task_update` 调用把关）、`src/main/controller/projectLifecycle.ts`（任务事件触发记录与叫醒）。
+实现：`src/main/project/taskDiscussionSync.ts`（把关、给 Architect 的消息与去重）、`src/main/mcp/tools.ts`（`merge_request` / `task_update` 调用把关）、`src/main/controller/projectLifecycle.ts`（任务事件触发叫醒）。
 
 ## 4. 界面
 

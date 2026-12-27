@@ -1,3 +1,5 @@
+import { AppMergePage } from './components/AppMergePage'
+import { MERGE_PAGE } from './interventionLogic'
 import { useEffect, useMemo } from 'react'
 import { themeColorOf } from '@shared/projectTheme'
 import { shortcutKeys } from '@shared/shortcutRegistry'
@@ -102,6 +104,7 @@ function Center(): React.JSX.Element {
     )
   }
   if (selected === 'main') return <MainEntry />
+  if (selected === MERGE_PAGE) return <AppMergePage />
   return <TerminalView key={selected} name={selected} />
 }
 

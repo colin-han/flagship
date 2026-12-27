@@ -11,6 +11,13 @@ import { gitSync } from './helpers/git'
 let app: AppInstance
 const MAIN = 'trunk'
 
+/** 写好前两次的步骤耗时，让进度条一开始就有预估（TK-596）：第一条检查要一分钟。 */
+const seedHistory = (dataDir: string, commands: string[]): void => {
+  const key = (name: string): string => JSON.stringify(['merge', '', name])
+  const steps: [string, number][] = [['试合并', 1000], [commands[0], 60_000], [commands[1], 1000], ['提交', 1000]]
+  writeFileSync(join(dataDir, 'projects', 'upsilon', 'app-merge-history.json'), JSON.stringify(Object.fromEntries(steps.map(([name, ms]) => [key(name), [ms, ms]]))))
+}
+
 test.beforeAll(async () => {
   app = await launchApp({ beforeLaunch: async (env) => void (await gitSync(env.repoPath, ['branch', '-m', MAIN])) })
 })
@@ -53,6 +60,9 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
       return { status: x?.status, mergeCommit: x?.mergeCommit, note: x?.lastRejection?.checkOutput }
     }, id)
 
+  const commands = [`echo 开始检查; while [ ! -f "${gate}" ]; do sleep 0.1; done`, 'if [ -f bad.txt ]; then echo 发现坏文件; exit 1; fi']
+  seedHistory(app.env.dataDir, commands)
+
   const toggle = async (on: boolean): Promise<void> => {
     await page.getByRole('button', { name: '项目菜单' }).click()
     await page.getByText('项目设置', { exact: true }).click()
@@ -61,7 +71,7 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
     await form.getByTestId('setting-app-merge').setChecked(on)
     if (on) {
       await expect(form).toContainText('需要先设置合并检查')
-      await form.locator('[data-testid="merge-checks-commands"]').fill(`echo 开始检查; while [ ! -f "${gate}" ]; do sleep 0.1; done\nif [ -f bad.txt ]; then echo 发现坏文件; exit 1; fi`)
+      await form.locator('[data-testid="merge-checks-commands"]').fill(commands.join('\n'))
       await page.screenshot({ path: screenshotPath('557-setting') })
     }
     await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
@@ -85,10 +95,42 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
   const bad = await requestMerge('加一个坏文件', 'bad.txt')
   // reviewer 停下（空闲满 30 秒）后 app 开始
   await expect(line).toHaveText(`${good} · 检查 1/2，后面还有 1 个`, { timeout: 120_000 })
+  // 进度条：有历史时给百分比，并随时间推进
+  const bar = page.getByTestId('app-merge-row').getByRole('progressbar')
+  await expect(bar).toHaveAttribute('title', /预计还要.*按最近 2 次估算/)
+  const percent = async (): Promise<number> => Number(await bar.getAttribute('aria-valuenow'))
+  const first = await percent()
+  await expect.poll(percent, { timeout: 30_000 }).toBeGreaterThan(first)
+  await page.screenshot({ path: screenshotPath('596-sidebar'), animations: 'disabled' })
   await page.getByTestId('app-merge-row').click()
-  const dialog = page.getByTestId('app-merge-dialog')
+  const dialog = page.getByTestId('app-merge-page')
+  await expect(dialog.getByRole('progressbar')).toBeVisible()
+  await expect(dialog.getByTestId('app-merge-eta')).toContainText('% · 预计还要')
+  await page.screenshot({ path: screenshotPath('596-page'), animations: 'disabled' })
+  await expect(page.getByTestId('app-merge-row')).toHaveClass(/active/)
+  await expect(page.locator('.modal-backdrop')).toHaveCount(0)
   await expect(dialog.getByTestId('app-merge-log')).toContainText('开始检查')
   await page.screenshot({ path: screenshotPath('557-merging'), animations: 'disabled' })
+  // 点任务号在右侧打开详情，主窗口仍是合并页面；Esc 只收起详情
+  await dialog.getByRole('button', { name: new RegExp(`^${good}`) }).click()
+  await expect(page.getByTestId('detail-drawer')).toBeVisible()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('detail-drawer')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  // 切到主入口、某个会话再切回
+  await page.locator('.main-row').click()
+  await expect(dialog).toHaveCount(0)
+  await page.locator('.session-row').filter({ has: page.locator('[data-role="architect"]') }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByTestId('app-merge-row').click()
+  await expect(dialog.getByTestId('app-merge-log')).toContainText('开始检查')
+  // 窄窗口不横向溢出
+  const size = page.viewportSize() ?? (await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })))
+  await page.setViewportSize({ width: 900, height: size.height })
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: screenshotPath('594-narrow'), animations: 'disabled' })
+  await page.setViewportSize(size)
 
   // 取消：任务留在待合并，可以重试
   await dialog.getByTestId('app-merge-cancel').click()
@@ -102,7 +144,8 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
   await expect.poll(async () => (await taskOf(bad)).status, { timeout: 60_000 }).toBe('rejected')
   expect((await taskOf(bad)).note).toContain('发现坏文件')
   await expect(dialog).toContainText('现在没有在合并')
-  await dialog.getByTestId('app-merge-close').click()
+  await expect(page.getByTestId('app-merge-bar')).toHaveCount(0)
+  await page.screenshot({ path: screenshotPath('594-idle'), animations: 'disabled' })
   expect(await git('rev-parse', MAIN)).toBe((await taskOf(good)).mergeCommit)
   expect(existsSync(join(repo, 'good.txt')) && !existsSync(join(repo, 'bad.txt'))).toBe(true)
   expect(await git('branch', '--list', 'review/*')).toBe('')
@@ -110,6 +153,8 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
   await page.screenshot({ path: screenshotPath('557-done'), animations: 'disabled' })
 
   await toggle(false)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.main-row')).toHaveClass(/active/)
   await expect(reviewer).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('app-merge-row')).toHaveCount(0)
 })

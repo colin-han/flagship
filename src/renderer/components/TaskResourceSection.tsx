@@ -2,7 +2,7 @@ import type { Task } from '@shared/types'
 import { taskResourceView } from '../resourceLogic'
 import { useResources } from '../resourceStore'
 import { useStore } from '../store'
-import { taskMutexView } from '../mutexLogic'
+import { taskConditionLines, taskMutexView } from '../mutexLogic'
 import { useNow } from '../useNow'
 
 /**
@@ -16,7 +16,8 @@ export function TaskResourceSection({ t }: { t: Task }): React.JSX.Element | nul
   const now = useNow(15_000)
   const view = taskResourceView(t, slug, snapshot)
   const mutex = taskMutexView(t, slug, snapshot?.mutexes, now)
-  if (!view && !mutex) return null
+  const condition = taskConditionLines(t, snapshot?.conditions)
+  if (!view && !mutex && condition.waiting.length === 0 && condition.declared.length === 0) return null
   return (
     <div className="task-resource" data-testid="task-resource">
       <div className="task-resource-title">资源</div>
@@ -30,6 +31,12 @@ export function TaskResourceSection({ t }: { t: Task }): React.JSX.Element | nul
           {text}
         </div>
       ))}
+      {condition.waiting.map((text) => (
+        <div key={text} className="task-resource-suspended" data-testid="task-condition-waiting">
+          {text}
+        </div>
+      ))}
+      {condition.declared.length > 0 ? <div data-testid="task-condition-declared">依赖条件：{condition.declared.join('、')}</div> : null}
       {mutex && mutex.declared.length > 0 ? <div data-testid="task-mutex-declared">开工前要取得：{mutex.declared.join('、')}</div> : null}
       {view ? <div data-testid="task-resource-claim">声明：{view.claim}</div> : null}
       {view?.request ? <div data-testid="task-resource-request">独占申请：{view.request}</div> : null}

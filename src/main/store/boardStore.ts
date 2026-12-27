@@ -96,6 +96,10 @@ export interface MainInput {
 }
 const inputEvent = (ref: string, i: MainInput): NewEvent => ({ actor: USER_AUTHOR, kind: 'user_input', text: i.text, targetRef: ref, ...(i.viaMention ? { viaMention: true } : {}), ...(i.mentions ? { mentions: i.mentions } : {}), ...(i.attachments?.length ? { attachments: i.attachments } : {}) })
 
+/** 挂起解除时任务还设着没到的暂停时间：写明还要等，免得以为马上会执行（D-136） */
+const stillPaused = (t: Pick<Task, 'notBefore'>, now: Date): string =>
+  t.notBefore && Date.parse(t.notBefore) > now.getTime() ? `；挂起已解除，仍暂停到 ${formatMinute(new Date(t.notBefore))}` : ''
+
 export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent> {
   private readonly discussionsDir: string
   private readonly tasksDir: string
@@ -1362,6 +1366,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         }
       }
       if (patch.note !== undefined) trace.push(patch.note.trim())
+      const paused = from === 'blocked' && doc.status === 'todo' ? stillPaused(doc, now) : ''
+      if (paused) trace.push(paused.slice(1))
       // 派单后负责人的第一次动作（更新 / 备注）也视为已开始执行（D-32）
       if (doc.dispatchedAt && !doc.confirmedAt && doc.assignee === actor && doc.status === 'in_progress') doc.confirmedAt = now.toISOString()
       for (const line of trace) {
@@ -1554,7 +1560,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       for (const d of discussions) if (!known.has(d)) throw new Error(`关联的讨论 ${d} 不存在`)
     }
     const resources = [...new Set((wf?.resources ?? []).map((r) => r.trim()).filter(Boolean))]
-    for (const r of resources) if (!/^(XR|MX)-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n 或互斥资源编号 MX-n：${r}`)
+    for (const r of resources) if (!/^(XR|MX|CD)-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n、互斥资源编号 MX-n 或条件资源编号 CD-n：${r}`)
     const reason = wf?.reason?.trim()
     return { ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
   }
@@ -1586,7 +1592,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           doc.status = a.to
           if (a.to === 'todo') delete doc.blockedOn
         }
-        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}\n`
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${a.to === 'todo' ? stillPaused(doc, now) : ''}\n`
         doc.updatedAt = now.toISOString()
         await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` }])
         if (a.to !== 'note') changed.push(a.id)

@@ -23,6 +23,7 @@ import {
   type MutexState,
   type MutexWaiter
 } from '../../shared/mutexResources'
+import { isConditionId } from '../../shared/conditionResources'
 import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
 import { runMutexCheck } from '../resources/mutexCheck'
@@ -99,7 +100,11 @@ export class MutexOps {
     private readonly h: MutexOpsHost,
     private readonly service: ResourceService,
     private readonly clock: { now: () => number; setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void },
-    private readonly planInput: (ctx: ProjectContext, now: number) => Promise<DispatchInput>
+    private readonly planInput: (ctx: ProjectContext, now: number) => Promise<DispatchInput>,
+    /** 条件资源不可用的任务不排队、不授予（D-136） */
+    private readonly conditionGate: (t: Task) => string | undefined,
+    /** 挂起任务在等的条件是否都满足 */
+    private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean
   ) {}
 
   dispose(): void {
@@ -204,10 +209,17 @@ export class MutexOps {
     return `已释放「${def.name}」（${def.id}）`
   }
 
+  /** 互斥资源的状态变了：排队中的独占申请可能因此能执行了 */
+  private retickExclusive(): void {
+    if (!this.service.snapshot().requests.some((r) => r.status === 'approved' || r.status === 'suspended')) return
+    void this.service.tick().catch((e: unknown) => console.error('[互斥资源] 重新评估独占申请失败：', errMsg(e)))
+  }
+
   /** 释放后立即重新检查，不受上一次失败的重试间隔限制 */
   private afterRelease(resource: string): void {
     this.cleared.delete(resource)
     this.nextCheckAt.delete(resource)
+    this.retickExclusive()
   }
 
   // ---------- 用户在设置页的操作（IPC） ----------
@@ -258,6 +270,46 @@ export class MutexOps {
     return this.runCheck(command)
   }
 
+  // ---------- 和本机独占一起等（TK-592） ----------
+
+  /** 任务开工前还要的互斥资源名（用于进展文字）；不需要时 undefined */
+  needNames(project: string, t: Task): string | undefined {
+    const names = this.needs(project, t).map((id) => this.service.mutexDef(id)?.name ?? id)
+    return names.length > 0 ? names.join('、') : undefined
+  }
+
+  /** 需要的互斥资源没有被别人占着，占用检查也没有报忙 / 失败 */
+  free(project: string, t: Task): boolean {
+    const locks = this.service.mutexLocks()
+    return this.needs(project, t).every((id) => {
+      const holder = mutexHolderOf(locks, id)
+      return !!this.service.mutexDef(id) && (!holder || (holder.project === project && holder.task === t.id)) && !this.nextCheckAt.has(id)
+    })
+  }
+
+  /** 此刻就能取得：free 且检查结果还新鲜；需要重新检查时在后台跑，通过后再评估独占 */
+  obtainable(ctx: ProjectContext, t: Task): boolean {
+    const project = ctx.cfg.slug
+    const locks = this.service.mutexLocks()
+    const need = this.needs(project, t)
+    if (need.some((id) => !this.service.mutexDef(id) || mutexHolderOf(locks, id))) return false
+    return this.checksPassed(project, need)
+  }
+
+  /** 授独占锁时：这个任务排到它要的互斥资源最前面，拿到才派单 */
+  async reserve(ctx: ProjectContext, t: Task): Promise<void> {
+    const project = ctx.cfg.slug
+    const need = this.needs(project, t)
+    if (need.length === 0) return
+    await this.service.mutateMutex((m, now) => {
+      for (const resource of need) {
+        const w = enqueueWaiter(m, { resource, project, task: t.id, priority: t.priority }, now)
+        w.cls = 0
+        w.resume = true
+      }
+    })
+  }
+
   // ---------- 派单 ----------
 
   waitText(project: string, taskId: string): string | undefined {
@@ -289,7 +341,7 @@ export class MutexOps {
     if (t.status !== 'todo') return []
     const claims = mutexClaims(t.resources).filter((id) => this.service.mutexDef(id))
     // 还不能开工的（等依赖、暂停、时段外……）先不排队，免得占着靠前的位置
-    if (claims.length === 0 || notReadyReason(t, tasks, now, phases) || this.service.gate(ctx.cfg.slug, t)) return []
+    if (claims.length === 0 || notReadyReason(t, tasks, now, phases) || this.service.gate(ctx.cfg.slug, t) || this.conditionGate(t)) return []
     return claims
   }
 
@@ -365,7 +417,7 @@ export class MutexOps {
     if (resources.some((r) => !this.service.mutexDef(r) || mutexHolderOf(locks, r))) return undefined
     if (task.status === 'blocked') {
       const b = task.blockedOn
-      if (mutexWaits(task).length === 0 || b?.reason || b?.resources?.some((r) => !isMutexId(r))) return undefined
+      if (mutexWaits(task).length === 0 || b?.reason || b?.resources?.some((r) => !isMutexId(r) && !isConditionId(r)) || !this.conditionsSatisfied(ctx, task)) return undefined
       if (b?.discussions?.length) {
         const settled = new Set((await ctx.board.listDiscussions()).filter((d) => d.status === 'settled').map((d) => d.id))
         if (!b.discussions.every((d) => settled.has(d))) return undefined
@@ -376,7 +428,7 @@ export class MutexOps {
     const plan = planDispatch({
       ...input,
       tasks,
-      resourceGate: (t) => this.service.gate(w.project, t) ?? (t.id === task.id ? undefined : this.gate(w.project, t)),
+      resourceGate: (t) => this.service.gate(w.project, t) ?? this.conditionGate(t) ?? (t.id === task.id ? undefined : this.gate(w.project, t)),
       skipAffinityWait: (t) => t.id === task.id
     })
     const assignment = plan.assignments.find((a) => a.taskId === task.id)
@@ -423,7 +475,7 @@ export class MutexOps {
         const locks = this.service.mutexLocks()
         if (mutexHolderOf(locks, def.id) || mutexQueueOf(locks, def.id).length === 0) continue
         const found = await this.firstCandidate(def.id, this.clock.now(), failed)
-        if (!found || !this.checksPassed(found.candidate)) continue
+        if (!found || !this.checksPassed(found.candidate.ctx.cfg.slug, found.candidate.resources)) continue
         if (!(await found.candidate.ctx.mainTasks.gate(found.candidate.task)) && (await this.grant(found.candidate))) again = true
         else {
           failed.add(keyOf(found.candidate.ctx.cfg.slug, found.candidate.task.id))
@@ -436,20 +488,21 @@ export class MutexOps {
   }
 
   /** 需要的资源是否都确认空闲；没确认的在后台检查，通过后会再触发派单检查 */
-  private checksPassed(c: Candidate): boolean {
+  private checksPassed(project: string, resources: readonly string[]): boolean {
     let ok = true
-    for (const id of c.resources) {
+    for (const id of resources) {
       const def = this.service.mutexDef(id)
       if (!def?.checkCommand) continue
       const at = this.cleared.get(id)
       if (at !== undefined && this.clock.now() - at <= CLEARANCE_MS) continue
       ok = false
       if (this.checking.has(id) || (this.nextCheckAt.get(id) ?? 0) > this.clock.now()) continue
-      void this.check(def, c.ctx.cfg.slug)
-        .then((r) => {
+      void this.check(def, project)
+        .then(() => {
           if (this.disposed) return
-          if (r.status === 'idle') void this.h.checkDispatch()
-          else this.schedule()
+          this.schedule()
+          this.retickExclusive()
+          void this.h.checkDispatch()
         })
         .catch((e: unknown) => console.error(`[互斥资源] 检查 ${id} 失败：`, errMsg(e)))
     }
@@ -628,6 +681,7 @@ export class MutexOps {
     this.timer = this.clock.setTimer(
       () => {
         this.timer = undefined
+        this.retickExclusive() // 占用检查的重试到点：让它重新评估并检查
         void this.h.checkDispatch()
       },
       Math.max(1000, Math.min(...at) - this.clock.now())

@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolvePathInput } from './project/pathInput'
 import { validSource } from '../shared/externalMessages'
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
@@ -512,6 +515,18 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.mutexReorder, (_e, id: unknown, keys: unknown) => c.resources.mutex.reorder(parse(mutexId, id, 'id'), parse(z.array(z.string().regex(/^[^:]+:TK-\d+$/)).max(200), keys, 'keys')))
   handle(IPC.mutexForceRelease, (_e, id: unknown) => c.resources.mutex.forceRelease(parse(mutexId, id, 'id')))
   handle(IPC.mutexTestCheck, (_e, command: unknown) => c.resources.mutex.testCheck(parse(z.string().trim().min(1).max(2000), command, 'command')))
+  // 条件资源（D-136）：脚本会在本机执行；这里是用户的入口（保存即生效、批准 Architect 提交的脚本）
+  const conditionId = z.string().regex(/^CD-\d+$/)
+  const conditionScript = z.string().max(8000)
+  const conditionDef = z.object({ name: z.string().min(1).max(40), script: conditionScript.optional(), intervalSec: z.number().int().min(10).max(3600).optional() }).strict()
+  handle(IPC.conditionCreate, (_e, input: unknown) => c.resources.condition.create(parse(conditionDef, input, 'input')))
+  handle(IPC.conditionUpdate, (_e, id: unknown, patch: unknown) => c.resources.condition.update(parse(conditionId, id, 'id'), parse(conditionDef.partial(), patch, 'patch')))
+  handle(IPC.conditionRemove, (_e, id: unknown) => c.resources.condition.remove(parse(conditionId, id, 'id')))
+  const conditionSeen = z.object({ script: conditionScript, name: z.string().max(40), intervalSec: z.number().int() }).strict()
+  handle(IPC.conditionApprove, (_e, id: unknown, seen: unknown) => c.resources.condition.approve(parse(conditionId, id, 'id'), parse(conditionSeen, seen, 'seen')))
+  handle(IPC.conditionReject, (_e, id: unknown, seen: unknown) => c.resources.condition.reject(parse(conditionId, id, 'id'), parse(conditionSeen, seen, 'seen')))
+  handle(IPC.conditionTest, (_e, script: unknown) => c.resources.condition.test(parse(conditionScript.min(1), script, 'script')))
+  handle(IPC.conditionCheckNow, (_e, id: unknown) => c.resources.condition.checkNow(parse(conditionId, id, 'id')))
   handle(IPC.agentRequestList, (e) => c.agentControlOf(e.sender.id).list())
   handle(IPC.agentRequestDecide, (e, id: unknown, d: unknown) => c.agentControlOf(e.sender.id).decide(parse(z.string().regex(/^C-\d+$/), id, 'id'), parse(agentDecision, d, 'decision')))
   handle(IPC.agentGrantList, (e) => c.agentControlOf(e.sender.id).grants())
@@ -547,6 +562,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
   handle(IPC.userTyping, async (e) => void (await c.preWakeOnTyping(e.sender.id)))
   handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
+  handle(IPC.resolvePathInput, (_e, input: unknown) => resolvePathInput(parse(z.string().max(2000), input, 'input'), { env: c.baseEnv, home: homedir(), exists: existsSync }))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }

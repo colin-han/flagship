@@ -10,6 +10,8 @@ import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf, type BranchConfirm } from '../newProjectLogic'
 import { BaseBranchConfirm } from './BaseBranchConfirm'
+import { PathHint } from './PathHint'
+import { usePathInput } from '../usePathInput'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from '../mergeChecksLogic'
 import { IconPicker } from './IconPicker'
 import { MergeChecksEditor } from './MergeChecksEditor'
@@ -38,6 +40,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
   const closeNewProject = useStore((s) => s.closeNewProject)
   const hasProject = useStore((s) => s.currentSlug !== null)
   const [repoInput, setRepoInput] = useState(initialRepoPath)
+  const inputPath = usePathInput(repoInput)
   const [repo, setRepo] = useState<string | null>(null)
   const [session, setSession] = useState<SetupAssistantStartResult | null>(null)
   const [draft, setDraft] = useState<SetupDraft | null>(null)
@@ -125,7 +128,8 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
   }
 
   const toManual = (): void => {
-    onManual(repo ?? repoInput.trim())
+    // 还没开始时带原文过去；开始之后带当前（可能换过的）仓库目录
+    onManual(repo === null ? repoInput.trim() : repoNow)
   }
 
   // 对话里 / 预览区换过仓库目录（TK-481）：以草案里的为准（repo 只是启动时选的，改它会重启助手）
@@ -157,7 +161,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
         <label>
           <span>仓库路径</span>
           <div className="row">
-            <input autoFocus value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="/path/to/repo" data-testid="setup-repo-input" disabled={busy} />
+            <input autoFocus value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="~/projects/demo" data-testid="setup-repo-input" disabled={busy} />
             <button type="button" className="btn" onClick={() => void pick()} disabled={busy}>
               选择…
             </button>
@@ -165,6 +169,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
               新建空仓库…
             </button>
           </div>
+          <PathHint input={repoInput} resolved={inputPath} testId="setup-repo-resolved" />
         </label>
         {error && (
           <div className="form-error" role="alert">
@@ -172,7 +177,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
           </div>
         )}
         <div className="row actions">
-          <button type="button" className="btn primary" disabled={repoInput.trim() === '' || busy} onClick={() => setRepo(repoInput.trim())} data-testid="setup-start">
+          <button type="button" className="btn primary" disabled={!inputPath.path || busy} onClick={() => setRepo(inputPath.path)} data-testid="setup-start">
             开始
           </button>
           <button type="button" className="btn" onClick={closeNewProject} disabled={busy}>
@@ -308,6 +313,11 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
   const [switching, setSwitching] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [defaultRoot, setDefaultRoot] = useState('')
+  // 目录输入框里正在改的原文：下方显示解析结果（TK-595）
+  const [repoText, setRepoText] = useState<string | null>(null)
+  const [rootText, setRootText] = useState<string | null>(null)
+  const repoTyped = usePathInput(repoText ?? '')
+  const rootTyped = usePathInput(rootText ?? '')
   const slug = setupSlugOf(draft?.settings.name ?? '', repoPath, draft?.settings.slug)
   const staticProfiles = Object.keys(useStore((st) => st.settings?.settings.modelProfiles) ?? {})
   const smartProfiles = Object.keys(useStore((st) => st.settings?.settings.smartProfiles) ?? {})
@@ -362,6 +372,14 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
     }
   }
 
+  /** 预览区手填的目录同样支持 ~、环境变量和转义（TK-595） */
+  const commitPath = async (input: string, apply: (path: string) => Promise<boolean>): Promise<boolean | 'keep'> => {
+    if (input.trim() === '') return apply('')
+    const r = await window.flagship.resolvePathInput(input)
+    if (r.ok) return apply(r.path)
+    return 'keep'
+  }
+
   const pickRepo = async (): Promise<void> => {
     try {
       const dir = await window.flagship.pickDirectory()
@@ -411,11 +429,12 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
             <label>
               <span>仓库目录（改它会在新目录重启助手，需通过预检：git 主仓库、有提交）</span>
               <div className="row">
-                <DraftField bare value={draft.settings.repoPath ?? repoPath} disabled={disabled || switching} testId="setup-repo-path" onCommit={(v) => applyRepo(v)} />
+                <DraftField bare value={draft.settings.repoPath ?? repoPath} disabled={disabled || switching} testId="setup-repo-path" onText={setRepoText} onCommit={(v) => commitPath(v, applyRepo)} />
                 <button type="button" className="btn" disabled={disabled || switching} onClick={() => void pickRepo()} data-testid="setup-repo-pick">
                   选择目录…
                 </button>
               </div>
+              <PathHint input={repoText ?? ''} resolved={repoTyped} testId="setup-repo-path-resolved" />
               {switching && <em className="hint">正在校验并切换仓库…</em>}
             </label>
             <DraftField label="项目名称" tag={tag('name')} value={draft.settings.name} disabled={disabled} testId="setup-name" onCommit={(name) => patchSettings({ name })} />
@@ -461,7 +480,8 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
                   </span>
                   <IconPicker slug={slug} name={draft.settings.name} repoPath={repoPath} value={draft.settings.icon} onChange={(icon) => void patchSettings({ icon: icon ?? null })} disabled={disabled} />
                 </div>
-                <DraftField label="worktree 根目录（留空 = 默认）" value={draft.settings.worktreeRoot ?? ''} placeholder={defaultRoot} disabled={disabled} testId="setup-worktree-root" onCommit={(v) => patchSettings({ worktreeRoot: v })} />
+                <DraftField label="worktree 根目录（留空 = 默认）" value={draft.settings.worktreeRoot ?? ''} placeholder={defaultRoot} disabled={disabled} testId="setup-worktree-root" onText={setRootText} onCommit={(v) => commitPath(v, (worktreeRoot) => patchSettings({ worktreeRoot }))} />
+                <PathHint input={rootText ?? ''} resolved={rootTyped} testId="setup-worktree-root-resolved" />
                 <DraftField
                   label="worktree 初始化命令（选填）"
                   value={draft.settings.worktreeSetup ?? ''}
@@ -516,11 +536,16 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
 }
 
 /** 预览里的单个字段：编辑中保留本地内容，失焦时提交；不在编辑时跟随草案（助手可能改了它） */
-function DraftField(props: { label?: string; bare?: boolean; value: string; onCommit: (v: string) => Promise<boolean>; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string; tag?: React.JSX.Element | null }): React.JSX.Element {
-  const [text, setText] = useState<string | null>(null)
+function DraftField(props: { label?: string; bare?: boolean; value: string; onCommit: (v: string) => Promise<boolean | 'keep'>; onText?: (text: string | null) => void; multiline?: boolean; rows?: number; placeholder?: string; disabled: boolean; testId: string; tag?: React.JSX.Element | null }): React.JSX.Element {
+  const [text, setDraftText] = useState<string | null>(null)
+  const setText = (v: string | null): void => {
+    setDraftText(v)
+    props.onText?.(v)
+  }
   const shown = text ?? props.value
   const commit = async (): Promise<void> => {
-    if (text !== null && text !== props.value) await props.onCommit(text)
+    // 'keep'：原文解析不了，留在输入框里让用户改
+    if (text !== null && text !== props.value && (await props.onCommit(text)) === 'keep') return
     setText(null)
   }
   const common = {
@@ -528,7 +553,7 @@ function DraftField(props: { label?: string; bare?: boolean; value: string; onCo
     placeholder: props.placeholder,
     disabled: props.disabled,
     'data-testid': props.testId,
-    onFocus: () => setText(props.value),
+    onFocus: () => setText(text ?? props.value),
     onBlur: () => void commit()
   }
   const control = props.multiline ? <textarea rows={props.rows ?? 3} {...common} onChange={(e) => setText(e.target.value)} /> : <input {...common} onChange={(e) => setText(e.target.value)} />

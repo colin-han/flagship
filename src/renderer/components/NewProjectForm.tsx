@@ -15,6 +15,8 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type BranchConfirm, type NewProjectFormValues } from '../newProjectLogic'
 import { BaseBranchConfirm } from './BaseBranchConfirm'
+import { PathHint } from './PathHint'
+import { usePathInput } from '../usePathInput'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -50,7 +52,10 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   const defaultProfileOk = defaultProfile !== undefined && modelProfileNames.includes(defaultProfile)
   // 模型 Profile 必选（TK-298）：没选过取默认 Profile（TK-332，已设置时），否则 Claude Official / 第一个；一个都没有时禁用创建
   const profile = profileChoiceOf(form.modelProfile ?? '', modelProfileNames, defaultProfile)
-  const formValues: NewProjectFormValues = { ...form, modelProfile: profile }
+  // 输入框里是原文；其他地方一律用解析后的路径（TK-595）
+  const repo = usePathInput(form.repoPath)
+  const root = usePathInput(form.worktreeRoot)
+  const formValues: NewProjectFormValues = { ...form, modelProfile: profile, repoPath: repo.path, worktreeRoot: root.path }
   const [slugTouched, setSlugTouched] = useState(false)
   // 标识默认只读（由名称生成），点「修改」才能编辑（新人引导 T4）
   const [slugEditing, setSlugEditing] = useState(false)
@@ -75,7 +80,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   /** 用户点过「清除预填」的「仓库 + 分支」：两者没再变之前不重新预填 */
   const dismissedKey = useRef<string | null>(null)
   const prefillSeq = useRef(0)
-  const repoTarget = repoPrefillKey(form)
+  const repoTarget = repoPrefillKey(formValues)
 
   const dropPrefill = (): void => {
     const base = prefillBase.current
@@ -165,12 +170,13 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
 
   const slugInvalid = form.slug !== '' && !SLUG_RE.test(form.slug)
   const slugEmpty = form.name.trim() !== '' && form.slug === ''
-  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (missingReason(formValues) ?? preflightBlockReason(preflight))
+  const pathReason = repo.error ? `仓库路径：${repo.error}` : root.error ? `Worktree 根目录：${root.error}` : repo.pending || root.pending ? '正在解析路径…' : null
+  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (pathReason ?? missingReason(formValues) ?? preflightBlockReason(preflight))
   const ready = reason === null
   // 高级区有字段错误时自动展开，免得「创建」不可用的原因藏在折叠里。
   // worktree 根目录只在用户手动清空后才算错误：初始为空是异步计算默认值的过渡态，不应展开。
   const mergeChecksInvalid = form.mergeChecks ? !mergeChecksOfForm(form.mergeChecks).ok : false
-  const advancedHasError = slugInvalid || slugEmpty || (rootTouched && form.worktreeRoot.trim() === '') || profile === '' || mergeChecksInvalid
+  const advancedHasError = slugInvalid || slugEmpty || (rootTouched && form.worktreeRoot.trim() === '') || root.error !== null || profile === '' || mergeChecksInvalid
 
   const run = async (base?: string): Promise<void> => {
     if (!ready || submitting) return
@@ -225,11 +231,12 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
       <label>
         <span>仓库路径</span>
         <div className="row">
-          <input value={form.repoPath} onChange={(e) => setRepoPath(e.target.value)} disabled={submitting} placeholder="/path/to/repo" />
+          <input value={form.repoPath} onChange={(e) => setRepoPath(e.target.value)} disabled={submitting} placeholder="~/projects/demo" data-testid="new-project-repo" />
           <button type="button" className="btn" onClick={() => void pick()} disabled={submitting}>
             选择…
           </button>
         </div>
+        <PathHint input={form.repoPath} resolved={repo} testId="new-project-repo-resolved" />
       </label>
       <label>
         <span>主工作分支</span>
@@ -283,7 +290,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
         </label>
         <label>
           <span>发布分支（选填）</span>
-          <ReleaseBranchSelect repoPath={form.repoPath} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
+          <ReleaseBranchSelect repoPath={repo.path} value={form.releaseBranch ?? ''} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={submitting} />
           <em className="hint">自动更新与发布脚本以它为准；Git 状态段显示主工作分支与它的差异。留空表示与主工作分支相同。</em>
         </label>
         <label>
@@ -316,7 +323,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
         </label>
         <div className="field">
           <span className="field-head">项目图标（选填）</span>
-          <IconPicker slug={form.slug} name={form.name} repoPath={form.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
+          <IconPicker slug={form.slug} name={form.name} repoPath={repo.path} value={form.icon} onChange={(icon) => patch({ icon })} disabled={submitting} />
           <em className="hint">不选则用名称首字母和按标识生成的底色自动生成，不同项目默认就能区分。</em>
         </div>
         <label>
@@ -329,7 +336,9 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
               patch({ worktreeRoot: e.target.value })
             }}
             disabled={submitting}
+            data-testid="new-project-worktree-root"
           />
+          <PathHint input={form.worktreeRoot} resolved={root} testId="new-project-root-resolved" />
         </label>
         <label>
           <span>worktree 初始化命令（选填）</span>

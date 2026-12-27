@@ -270,6 +270,20 @@ describe('授锁前检查任务可执行（TK-509）', () => {
     expect(onlyWaitsForRequest({ blockedOn: { reason: '等环境' } }, 'XR-1', true)).toBe(false)
     expect(onlyWaitsForRequest({}, 'XR-1', true)).toBe(false)
   })
+
+  it('同时等互斥资源、别的独占申请或条件资源（TK-591 / TK-592）', () => {
+    // 互斥资源此刻取不到时不能解除；取得到时独占照常授予（否则两边互相等）
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1', 'XR-1'] } }, 'XR-1', true)).toBe(false)
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1', 'XR-1'] } }, 'XR-1', true, true, true)).toBe(true)
+    // 只等互斥资源、不等独占的任务与本申请无关
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1'] } }, 'XR-1', true, true, true)).toBe(false)
+    // 本机资源只有一个：同时写着两个 XR，拿到有效的那个即可
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-2', 'XR-1'] } }, 'XR-1', true)).toBe(true)
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-7'] } }, 'XR-8', true)).toBe(true)
+    // 条件资源：条件满足才算数
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['CD-1', 'XR-1'] } }, 'XR-1', true, false)).toBe(false)
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['CD-1', 'XR-1'] } }, 'XR-1', true, true)).toBe(true)
+  })
 })
 
 describe('校验与文字', () => {

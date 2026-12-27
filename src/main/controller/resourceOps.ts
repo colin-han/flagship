@@ -24,6 +24,7 @@ import type { Task } from '../../shared/types'
 import { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import { MutexOps } from './mutexOps'
+import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
@@ -87,6 +88,8 @@ export class ResourceOps {
   readonly service: ResourceService
   /** 互斥资源（TK-544）：与独占锁共用锁文件，规则独立 */
   readonly mutex: MutexOps
+  /** 条件资源（D-136）：按检查脚本挂起 / 恢复任务 */
+  readonly condition: ConditionOps
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
@@ -101,25 +104,27 @@ export class ResourceOps {
       sharedHolders: () => this.sharedHolders(),
       taskStates: (rs) => this.taskStates(rs),
       apply: (e, def) => this.apply(e, def),
-      onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, snap),
+      onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, { ...snap, conditions: this.condition.views() }),
       onPending: (rs) => void this.onPending(rs),
       log: (m) => console.log(m)
     })
-    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now))
+    this.condition = new ConditionOps(h, this.service, timing, () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()))
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t))
   }
 
   async start(): Promise<void> {
     await this.service.start()
-    if (this.service.mutexDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列
+    if (this.service.mutexDefs().length > 0 || this.service.conditionDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列、重新检查条件
   }
 
   dispose(): void {
     this.mutex.dispose()
+    this.condition.dispose()
     this.service.dispose()
   }
 
   snapshot(): ResourceSnapshot {
-    return this.service.snapshot()
+    return { ...this.service.snapshot(), conditions: this.condition.views() }
   }
 
   /** 确认卡内容：申请 + 当前各项目正在执行的任务数（批准后进入可独占期时会被挂起） */
@@ -238,11 +243,22 @@ export class ResourceOps {
       if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk)) continue
+        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
         out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
-      }
+      } else if (t.status === 'todo' && !this.mutex.obtainable(ctx, t)) out[r.id] = { state: 'blocked', detail: this.mutex.waitText(r.project, r.task) ?? '等互斥资源' }
     }
     return out
+  }
+
+  /** 独占目标任务还没派出、它要的互斥资源却被占用或报忙：独占退回队列（TK-592） */
+  async handBackStalled(): Promise<void> {
+    const s = this.service.stateOf()
+    if (s.phase !== 'exclusive' || !s.request) return
+    const r = this.service.snapshot().requests.find((x) => x.id === s.request)
+    const ctx = r ? this.h.contexts.get(r.project) : undefined
+    if (!r || !ctx) return
+    const t = await ctx.board.getTask(r.task).catch(() => undefined)
+    if (t?.status === 'todo' && !this.mutex.free(r.project, t)) await this.service.requeue(r.id, '独占期间互斥资源不可用')
   }
 
   /** 共享持有者数：执行中的共享任务、被让出但会话仍在运行的 worker、有待合并任务且正在运行的 reviewer */
@@ -270,6 +286,16 @@ export class ResourceOps {
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }
     return n
+  }
+
+  /**
+   * 锁相关的挂起解除（独占结束 / 让出 / 授锁）：任务若还要互斥资源，先排到它们的队首（TK-593），
+   * 进展写明还在等哪个，拿到后才派单。
+   */
+  private async resumeFromLock(ctx: ProjectContext, t: Task, note: string): Promise<void> {
+    await this.mutex.reserve(ctx, t)
+    const waiting = this.mutex.needNames(ctx.cfg.slug, t)
+    await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${note}${waiting ? `；还在等 ${waiting}，拿到后派单` : ''}` })
   }
 
   private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
@@ -335,12 +361,20 @@ export class ResourceOps {
         }
         const end = e.windowEnd === null ? '' : `，至 ${formatHM(e.windowEnd)}`
         const t = await ctx.board.getTask(e.request.task).catch(() => undefined)
+        if (t && (t.status === 'todo' || t.status === 'blocked')) {
+          // 互斥资源刚被抢走 / 检查报忙：不能占着整机独占空等（TK-592）
+          if (!this.mutex.free(e.request.project, t)) {
+            await this.service.requeue(e.request.id, '授锁时互斥资源不可用')
+            return
+          }
+        }
+        if (t?.status === 'todo') await this.mutex.reserve(ctx, t)
         if (t?.status === 'blocked') {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
           if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
-            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起` })
-          } else if (onlyWaitsForRequest(t, e.request.id, depsOk)) {
-            await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}${end}），自动解除挂起` })
+            await this.resumeFromLock(ctx, t, `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起`)
+          } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t), true)) {
+            await this.resumeFromLock(ctx, t, `独占已授权（${e.request.id}${end}），自动解除挂起`)
           }
         }
         await this.h.checkDispatch()
@@ -371,9 +405,7 @@ export class ResourceOps {
           ctx.appMerge.kick()
           for (const t of await ctx.board.listTasks('blocked')) {
             if (!isYieldReason(t.blockedOn?.reason)) continue
-            await ctx.board
-              .updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）` })
-              .catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
+            await this.resumeFromLock(ctx, t, `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）`).catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
           }
           void ctx.mergeDefer.tick().catch((err: unknown) => console.error('[资源] 恢复暂缓的合并失败：', errMsg(err)))
           void ctx.stress.maybeNotify().catch((err: unknown) => console.error('[资源] 恢复压力段补跑失败：', errMsg(err)))

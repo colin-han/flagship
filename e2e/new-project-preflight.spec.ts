@@ -51,7 +51,7 @@ test('预检列出三项问题并阻止创建；一键补全后通过，补全�
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill('Messy')
-  await page.locator('input[placeholder="/path/to/repo"]').fill(repo)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(repo)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('develop')
 
   const panel = page.locator('[data-testid="preflight"]')
@@ -104,7 +104,7 @@ test('目录不是 git 仓库：只点一次「初始化 git 仓库」，.gitign
   cfg.projects = { ...cfg.projects, [realpathSync(plain)]: { hasTrustDialogAccepted: true } }
   writeFileSync(claudeJson, JSON.stringify(cfg))
 
-  await page.locator('input[placeholder="/path/to/repo"]').fill(plain)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(plain)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('develop')
   const panel = page.locator('[data-testid="preflight"]')
   await expect(panel).toContainText('不是 git 仓库', { timeout: 20_000 })
