@@ -201,8 +201,30 @@ export class TimelineDb {
   private version = -1
   private readonly intern = new Interner()
 
-  private constructor(readonly path: string) {
-    this.db = new (sqlite().DatabaseSync)(path)
+  private constructor(
+    readonly path: string,
+    options: { readOnly?: boolean } = {}
+  ) {
+    this.db = new (sqlite().DatabaseSync)(path, options)
+  }
+
+  /** 只读打开（`flagship events`）：不建库、不升级，只能用读取事件的接口。用完尽快关闭。 */
+  static openReadOnly(path: string): TimelineDb {
+    const t = new TimelineDb(path, { readOnly: true })
+    try {
+      t.db.exec('PRAGMA busy_timeout = 2000')
+      const v = Number((t.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
+      if (v !== TIMELINE_SCHEMA) throw new Error(v > TIMELINE_SCHEMA ? `由更新版本的 Flagship 写入（结构版本 ${v}）` : '不是当前版本的时间线数据库，先用 Flagship 打开一次项目')
+      return t
+    } catch (e) {
+      t.close()
+      throw e
+    }
+  }
+
+  /** 把 WAL 全部并入主文件。别的进程（命令行）还连着时，关闭连接不会自动做这一步。 */
+  checkpoint(): void {
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   }
 
   /** 新建（迁移用的临时库）：不用 WAL，关闭后只有一个文件，可以直接改名启用。 */
@@ -576,9 +598,9 @@ export class TimelineDb {
     return this.cache
   }
 
-  *readEvents(): Generator<FlagshipEvent> {
+  *readEvents(afterSeq = 0): Generator<FlagshipEvent> {
     const files = new Map<number, Attachment[]>()
-    for (const a of this.sql('SELECT seq, n, path, mime FROM attachments ORDER BY seq, n').all() as unknown as (Attachment & { seq: number })[]) {
+    for (const a of this.sql('SELECT seq, n, path, mime FROM attachments WHERE seq > ? ORDER BY seq, n').all(afterSeq) as unknown as (Attachment & { seq: number })[]) {
       const { seq, ...rest } = a
       files.set(seq, [...(files.get(seq) ?? []), { ...rest }])
     }
@@ -595,7 +617,7 @@ export class TimelineDb {
     }
     const page = this.sql('SELECT seq, ts, kind, author, body, data FROM entries WHERE seq > ? ORDER BY seq LIMIT 4000')
     page.setReturnArrays(true)
-    for (let after = 0; ; ) {
+    for (let after = afterSeq; ; ) {
       const rows = page.all(after) as unknown as [number, string, string, string, string, string][]
       for (const [seq, ts, kind, author, body, text] of rows) {
         const data = parse(text)

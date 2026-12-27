@@ -66,7 +66,15 @@ function replayPendingFiles(dir: string, db: TimelineDb): void {
 export function closeTimeline(dir: string): void {
   const hit = open.get(dir)
   open.delete(dir)
-  hit?.db.close()
+  if (!hit) return
+  try {
+    // 归档、移动数据库前内容要全在主文件里；`flagship events` 此刻连着时，只靠 close 不会并入
+    hit.db.checkpoint()
+  } catch (e) {
+    console.warn(`[时间线] ${dir} 关闭前没能并入 WAL：`, e instanceof Error ? e.message : String(e))
+  } finally {
+    hit.db.close()
+  }
 }
 
 /** 归档打包用：全部内容并入一个文件，并去掉 WAL 附属文件。 */

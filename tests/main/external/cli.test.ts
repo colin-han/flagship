@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,10 +8,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { writeCliAccess } from '../../../src/main/external/access'
 import { cliInstallState, installCli, uninstallCli } from '../../../src/main/external/cliInstall'
 import { startMcpServer } from '../../../src/main/mcp/mcpServer'
+import { EventLog } from '../../../src/main/store/eventLog'
 import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
 import { closeTimeline } from '../../../src/main/store/timeline/timelineStore'
 import { ACCESS_FILE, type CliAccess, type SendRequest } from '../../../src/shared/externalMessages'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
+import { waitFor } from '../../helpers/waitFor'
 import { makeHarness, OUTSIDE, type Harness } from './harness'
 
 /** `flagship` 命令行（D-117 §2）：真实子进程 → 真实本地接口 → 投递服务，覆盖每个退出码。 */
@@ -264,5 +266,50 @@ describe('安装 / 移除命令行工具', () => {
     await installCli(opts(home, { cliPath: '/old/flagship' }))
     expect((await installCli(opts(home, { previousTarget: '/old/flagship' }))).state).toBe('installed')
     expect(await readlink(link)).toBe('/repo/Demo.app/bin/flagship')
+  })
+})
+
+describe('flagship events', () => {
+  const root = (): string => join(tmp, 'events-appdata')
+  const env = (): Record<string, string> => ({ FLAGSHIP_APP_DATA_DIR: root() })
+  const dir = (): string => join(root(), 'Flagship-dev', 'projects', 'demo')
+  const add = (text: string): Promise<unknown> => new EventLog(dir()).append({ actor: 'user', kind: 'user_input', text })
+  const texts = (stdout: string): string[] => stdout.split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { project: string; text: string }).text)
+
+  it('每行一个事件；迁移后的项目不混入运行时警告；参数错误退出 2', async () => {
+    await add('一')
+    await writeFile(join(dir(), 'project.json'), '{}')
+    await ensureTimeline(dir())
+    closeTimeline(dir())
+    const r = await flagship(['events', '--project', 'demo'], env())
+    expect(r).toMatchObject({ code: 0, stderr: '' })
+    expect(texts(r.stdout)).toEqual(['一'])
+    expect((await flagship(['events', '--project', 'nope'], env())).code).toBe(2)
+    expect((await flagship(['events', '--since', '昨天'], env())).code).toBe(2)
+  })
+
+  it('--follow 持续输出新事件，不回放历史', async () => {
+    const p = spawn(process.execPath, [cli, 'events', '--follow'], { env: { PATH: '/usr/bin:/bin', HOME: tmp, FLAGSHIP_CLI_CHANNEL: 'dev', ...env() } })
+    let out = ''
+    let err = ''
+    p.stdout.on('data', (c: Buffer) => (out += c.toString()))
+    p.stderr.on('data', (c: Buffer) => (err += c.toString()))
+    try {
+      // 不知道它什么时候读完起点：一直写新的，直到收到一条
+      let n = 0
+      await waitFor(async () => {
+        await add(`新 ${++n}`)
+        await new Promise((r) => setTimeout(r, 200))
+        expect(out).toContain('\n')
+      })
+      await add('最后一条')
+      await waitFor(() => expect(out).toContain('最后一条'))
+      expect(texts(out)).not.toContain('一')
+      expect(new Set(texts(out)).size).toBe(texts(out).length)
+      expect(err).toBe('')
+    } finally {
+      p.kill()
+      closeTimeline(dir())
+    }
   })
 })
