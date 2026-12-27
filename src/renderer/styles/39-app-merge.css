@@ -1,8 +1,10 @@
-/* app 自动合并（TK-557）：左栏「合并」行与弹窗 */
+/* app 自动合并（TK-557）：左栏「合并」行与主窗口的合并页面 */
 .app-merge-row .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-merge-dialog { width: 720px; max-width: 90vw; max-height: 80vh; overflow: auto; }
+.app-merge-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; overflow: auto; }
+.app-merge-page > * { flex-shrink: 0; }
+.app-merge-page h3, .app-merge-page h4, .app-merge-page p { margin: 0; }
 .app-merge-current { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .app-merge-command { font-size: 12px; overflow-wrap: anywhere; }
 .app-merge-list { list-style: none; margin: 0; padding: 0; }
 .app-merge-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
-.app-merge-log { max-height: 320px; overflow: auto; margin: 4px 0; padding: 8px; border: 1px solid var(--border, #ddd); border-radius: 5px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-merge-page > .app-merge-log { flex: 1 0 160px; height: 0; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border, #ddd); border-radius: 5px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
