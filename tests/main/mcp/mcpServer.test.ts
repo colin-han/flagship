@@ -190,6 +190,7 @@ beforeEach(async () => {
         // 互斥资源（TK-544）：快照里故意留着检查命令，断言任何工具都不会把它带出来
         resources: {
           project: 'p',
+          submitCondition: async () => ({ id: 'CD-1' }),
           snapshot: () => ({
             resources: [],
             states: [],
@@ -1790,11 +1791,18 @@ describe('互斥资源（TK-544）', () => {
   it('没有任何工具能设置占用检查命令或新建互斥资源', async () => {
     for (const s of ['p-architect', 'p-task-manager', 'p-worker']) {
       const tools = (await (await connect(s)).listTools()).tools
-      expect(tools.filter((t) => t.name.startsWith('resource_')).map((t) => t.name).sort()).toEqual(['resource_acquire', 'resource_cancel', 'resource_list', 'resource_release', 'resource_request'])
+      expect(tools.filter((t) => t.name.startsWith('resource_')).map((t) => t.name).sort()).toEqual(['resource_acquire', 'resource_cancel', 'resource_condition_submit', 'resource_list', 'resource_release', 'resource_request'])
       expect(JSON.stringify(tools.map((t) => t.inputSchema))).not.toMatch(/checkCommand/i)
     }
     const r = await call(await connect('p-worker'), 'resource_acquire', { taskId: 'TK-1', resource: 'MX-1', checkCommand: 'x' })
     expect(r.isError).toBe(true)
+  })
+
+  it('只有 architect 能提交条件资源的检查脚本（D-136）', async () => {
+    const args = { name: 'VPN', script: 'true' }
+    expect((await call(await connect('p-worker'), 'resource_condition_submit', args)).isError).toBe(true)
+    expect((await call(await connect('p-task-manager'), 'resource_condition_submit', args)).isError).toBe(true)
+    expect(await textOf(await connect('p-architect'), 'resource_condition_submit', args)).toContain('批准')
   })
 
   it('申请 / 释放以调用者的会话身份执行', async () => {

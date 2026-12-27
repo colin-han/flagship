@@ -33,6 +33,8 @@ const REAL_PROCESS_FILES = [
   'tests/scripts/updateWatchdog.test.ts',
   // `flagship` 命令行：真实子进程 + 真实本地接口（D-117）
   'tests/main/external/cli.test.ts',
+  // 条件资源的检查脚本：真实 bash（D-136）
+  'tests/main/resources/conditionCheck.test.ts',
   // `flagship events`：真实磁盘上只读打开数据库
   'tests/main/external/events.test.ts',
   // 一次性审查：真实 git + 假 claude 进程（TK-556）

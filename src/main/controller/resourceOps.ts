@@ -24,6 +24,7 @@ import type { Task } from '../../shared/types'
 import { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import { MutexOps } from './mutexOps'
+import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
@@ -87,6 +88,8 @@ export class ResourceOps {
   readonly service: ResourceService
   /** 互斥资源（TK-544）：与独占锁共用锁文件，规则独立 */
   readonly mutex: MutexOps
+  /** 条件资源（D-136）：按检查脚本挂起 / 恢复任务 */
+  readonly condition: ConditionOps
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
@@ -101,25 +104,27 @@ export class ResourceOps {
       sharedHolders: () => this.sharedHolders(),
       taskStates: (rs) => this.taskStates(rs),
       apply: (e, def) => this.apply(e, def),
-      onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, snap),
+      onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, { ...snap, conditions: this.condition.views() }),
       onPending: (rs) => void this.onPending(rs),
       log: (m) => console.log(m)
     })
-    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now))
+    this.condition = new ConditionOps(h, this.service, timing, () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()))
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t))
   }
 
   async start(): Promise<void> {
     await this.service.start()
-    if (this.service.mutexDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列
+    if (this.service.mutexDefs().length > 0 || this.service.conditionDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列、重新检查条件
   }
 
   dispose(): void {
     this.mutex.dispose()
+    this.condition.dispose()
     this.service.dispose()
   }
 
   snapshot(): ResourceSnapshot {
-    return this.service.snapshot()
+    return { ...this.service.snapshot(), conditions: this.condition.views() }
   }
 
   /** 确认卡内容：申请 + 当前各项目正在执行的任务数（批准后进入可独占期时会被挂起） */
@@ -238,7 +243,7 @@ export class ResourceOps {
       if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk)) continue
+        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t))) continue
         out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
       }
     }
@@ -339,7 +344,7 @@ export class ResourceOps {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
           if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起` })
-          } else if (onlyWaitsForRequest(t, e.request.id, depsOk)) {
+          } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t))) {
             await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `独占已授权（${e.request.id}${end}），自动解除挂起` })
           }
         }

@@ -221,6 +221,7 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const phases = useStore((s) => s.phases)
   const slug = useStore((s) => s.currentSlug)
   const mutexes = useResources((s) => s.snapshot?.mutexes)
+  const conditions = useResources((s) => s.snapshot?.conditions)
   const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
   const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
   const status = rowStatusOf(t, shown, now, hasRelease, allTasks)
@@ -228,8 +229,8 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const runMode = useStore((s) => s.settings?.settings.runMode)
   const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)
   const waitCtx = { tasks: allTasks, discussions: allDiscussions }
-  const blockedShort = t.status === 'blocked' ? blockedWaitLabel(t, 60, waitCtx, slug, mutexes) : ''
-  const blockedFull = t.status === 'blocked' ? blockedWaitLabel(t, 200, waitCtx, slug, mutexes) : ''
+  const blockedShort = t.status === 'blocked' ? blockedWaitLabel(t, 60, waitCtx, slug, mutexes, conditions) : ''
+  const blockedFull = t.status === 'blocked' ? blockedWaitLabel(t, 200, waitCtx, slug, mutexes, conditions) : ''
   const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
   const time = taskTimeOf(t, new Date(now))

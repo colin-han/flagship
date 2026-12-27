@@ -40,6 +40,17 @@ import {
   type MutexResourceDef,
   type MutexView
 } from '../../shared/mutexResources'
+import {
+  DEFAULT_CONDITION_INTERVAL_SEC,
+  emptyConditionLocks,
+  normalizeConditionLocks,
+  validateConditionDef,
+  type ConditionDef,
+  type ConditionInput,
+  type ConditionLocks,
+  type ConditionSeen,
+  type ConditionState
+} from '../../shared/conditionResources'
 
 /** 本机级资源定义与锁状态的文件名（放在数据目录根下，本机所有项目共用） */
 export const RESOURCES_FILE = 'resources.json'
@@ -84,6 +95,7 @@ export class ResourceService {
   private defs: ResourceDef[] = defaultResources()
   /** 用户新建的互斥资源（TK-544）；与内置资源存在同一个 resources.json */
   private mutexDefList: MutexResourceDef[] = []
+  private conditionDefList: ConditionDef[] = []
   private locks: ResourceLocksFile = emptyLocks()
   private timer: unknown
   private chain: Promise<unknown> = Promise.resolve()
@@ -523,8 +535,119 @@ export class ResourceService {
     return out
   }
 
-  private async writeDefs(defs: readonly ResourceDef[], mutexes: readonly MutexResourceDef[]): Promise<void> {
-    await writeFileAtomic(this.defsPath, `${JSON.stringify([...defs, ...mutexes], null, 2)}\n`)
+  private parseConditionDefs(parsed: unknown): ConditionDef[] {
+    const out: ConditionDef[] = []
+    for (const x of Array.isArray(parsed) ? (parsed as ConditionDef[]) : []) {
+      if (x?.kind !== 'condition') continue
+      try {
+        validateConditionDef(x, out)
+        out.push(x)
+      } catch (e) {
+        this.log(`${RESOURCES_FILE} 中 ${x.id} 的定义无效，忽略：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    return out
+  }
+
+  // ---------- 条件资源（D-136）：定义与状态持久化；检查与挂起的规则在 ConditionOps ----------
+
+  conditionDefs(): readonly ConditionDef[] {
+    return this.conditionDefList
+  }
+
+  conditionDef(id: string): ConditionDef | undefined {
+    return this.conditionDefList.find((d) => d.id === id)
+  }
+
+  conditionLocks(): ConditionLocks {
+    return this.locks.condition ?? emptyConditionLocks()
+  }
+
+  async setConditionState(state: ConditionState, text: string): Promise<void> {
+    await this.mutate((f, now) => {
+      const c = (f.condition ??= emptyConditionLocks())
+      c.states = [...c.states.filter((s) => s.resource !== state.resource), state]
+      this.history(f, now, state.resource, text)
+    })
+  }
+
+  async createCondition(input: ConditionInput): Promise<ConditionDef> {
+    return this.editConditionDefs((defs, c) => {
+      const script = input.script?.trim()
+      if (!script) throw new Error('检查脚本不能为空')
+      const def: ConditionDef = { id: `CD-${c.nextId++}`, host: LOCAL_HOST, kind: 'condition', name: input.name.trim(), intervalSec: input.intervalSec ?? DEFAULT_CONDITION_INTERVAL_SEC, script }
+      return { defs: [...defs, def], result: def }
+    })
+  }
+
+  async updateCondition(id: string, patch: Partial<ConditionInput>): Promise<ConditionDef> {
+    return this.editConditionDefs((defs, c) => {
+      const cur = defs.find((d) => d.id === id)
+      if (!cur) throw new Error(`没有条件资源 ${id}`)
+      const script = (patch.script ?? cur.script)?.trim()
+      const next: ConditionDef = { ...cur, name: (patch.name ?? cur.name).trim(), intervalSec: patch.intervalSec ?? cur.intervalSec }
+      if (script) next.script = script
+      else if (patch.script !== undefined) throw new Error('检查脚本不能为空')
+      // 换了脚本：旧脚本得出的状态作废
+      if (next.script !== cur.script) c.states = c.states.filter((s) => s.resource !== id)
+      return { defs: defs.map((d) => (d.id === id ? next : d)), result: next }
+    })
+  }
+
+  async removeCondition(id: string): Promise<void> {
+    await this.editConditionDefs((defs, c) => {
+      if (!defs.some((d) => d.id === id)) throw new Error(`没有条件资源 ${id}`)
+      c.states = c.states.filter((s) => s.resource !== id)
+      return { defs: defs.filter((d) => d.id !== id), result: undefined }
+    })
+  }
+
+  /** Architect 提交：只写到 pending，批准前不生效 */
+  async proposeCondition(input: ConditionInput & { id?: string; script: string }): Promise<ConditionDef> {
+    return this.editConditionDefs((defs, c) => {
+      const script = input.script.trim()
+      if (!script) throw new Error('检查脚本不能为空')
+      const cur = input.id ? defs.find((d) => d.id === input.id) : undefined
+      if (input.id && !cur) throw new Error(`没有条件资源 ${input.id}`)
+      const name = (input.name || cur?.name || '').trim()
+      const intervalSec = input.intervalSec ?? cur?.intervalSec ?? DEFAULT_CONDITION_INTERVAL_SEC
+      const pending = { script, name, intervalSec, submittedAt: new Date(this.deps.now()).toISOString() }
+      const def: ConditionDef = cur ? { ...cur, pending } : { id: `CD-${c.nextId++}`, host: LOCAL_HOST, kind: 'condition', name, intervalSec, pending }
+      return { defs: cur ? defs.map((d) => (d.id === def.id ? def : d)) : [...defs, def], result: def }
+    })
+  }
+
+  /** 用户批准 / 拒绝；seen 是用户看到的那份内容，对不上说明又改过了 */
+  async decideCondition(id: string, seen: ConditionSeen, approve: boolean): Promise<void> {
+    await this.editConditionDefs((defs, c) => {
+      const cur = defs.find((d) => d.id === id)
+      if (!cur?.pending) throw new Error(`${id} 没有等批准的脚本`)
+      if (cur.pending.script !== seen.script || cur.pending.name !== seen.name || cur.pending.intervalSec !== seen.intervalSec) throw new Error('提交的内容在你查看之后又改过了，请重新查看')
+      const { pending, ...rest } = cur
+      const next: ConditionDef = approve ? { ...rest, name: pending.name, intervalSec: pending.intervalSec, script: pending.script } : rest
+      if (approve && next.script !== cur.script) c.states = c.states.filter((s) => s.resource !== id)
+      return { defs: defs.map((d) => (d.id === id ? next : d)), result: undefined }
+    })
+  }
+
+  private async editConditionDefs<T>(fn: (defs: ConditionDef[], c: ConditionLocks) => { defs: ConditionDef[]; result: T }): Promise<T> {
+    return this.serial(() =>
+      withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
+        const f = await this.readLocks()
+        const c = (f.condition ??= emptyConditionLocks())
+        const r = fn(structuredClone(this.conditionDefList), c)
+        for (const d of r.defs) validateConditionDef(d, r.defs)
+        await this.writeDefs(this.defs, this.mutexDefList, r.defs)
+        await this.writeLocks(f)
+        this.locks = f
+        this.conditionDefList = r.defs
+        return structuredClone(r.result)
+      })
+    )
+  }
+
+  private async writeDefs(defs: readonly ResourceDef[], mutexes: readonly MutexResourceDef[], conditions: readonly ConditionDef[] = this.conditionDefList): Promise<void> {
+    await writeFileAtomic(this.defsPath, `${JSON.stringify([...defs, ...mutexes, ...conditions], null, 2)}\n`)
   }
 
   private parseMutexDefs(parsed: unknown): MutexResourceDef[] {
@@ -547,6 +670,7 @@ export class ResourceService {
       try {
         const parsed = JSON.parse(raw) as ResourceDef[]
         this.mutexDefList = this.parseMutexDefs(parsed)
+        this.conditionDefList = this.parseConditionDefs(parsed)
         const defs = defaultResources().map((d) => {
           const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
           if (!saved) return d
@@ -574,7 +698,7 @@ export class ResourceService {
     if (raw === null) return emptyLocks()
     try {
       const f = JSON.parse(raw) as Partial<ResourceLocksFile>
-      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [], ...(f.mutex ? { mutex: normalizeMutexLocks(f.mutex) } : {}) }
+      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [], ...(f.mutex ? { mutex: normalizeMutexLocks(f.mutex) } : {}), ...(f.condition ? { condition: normalizeConditionLocks(f.condition) } : {}) }
     } catch {
       this.log(`${LOCKS_FILE} 不是合法 JSON，按空状态处理`)
       return emptyLocks()

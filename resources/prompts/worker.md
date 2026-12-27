@@ -48,7 +48,7 @@
 <!-- /switch -->
 | 等某个时间 / 被要求暂停 | 提交进度，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间>")`，到点沿用原分支 |
 | 做不下去 | `task_escalate`，或联系 architect |
-| 要启动本地服务栈等互斥资源 | 必须先 `resource_acquire`；没拿到就结束本轮，不后台排队（`guide(resources)`） |
+| 用互斥资源 / VPN 等条件不可用 | 先 `resource_acquire` / 挂起等 `CD-n`；不后台排队（`guide(resources)`） |
 | **禁止** | “暂停但保持 in_progress”：会挡住空闲重启 |
 
 ## 带执行时段的任务
