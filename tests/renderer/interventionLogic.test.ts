@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { escFocusTarget, escLeavesReadonlyTerminal, interventionBar, isEndInterveneKey, isInterveneShortcut, reduceIntervention, shouldEndInterveneOnKey, terminalFocusRef, type FocusView, type InterventionState } from '../../src/renderer/interventionLogic'
+import { MERGE_PAGE, escFocusTarget, escLeavesReadonlyTerminal, interventionBar, isEndInterveneKey, isInterveneShortcut, reduceIntervention, shouldEndInterveneOnKey, terminalFocusRef, type FocusView, type InterventionState } from '../../src/renderer/interventionLogic'
 
 describe('干预状态机', () => {
   it('默认只读；进入、结束', () => {
@@ -75,5 +75,11 @@ describe('TK-322：⌃C 结束干预与 Esc 后的焦点去向', () => {
 
   it('terminalFocusRef 区分会话', () => {
     expect(terminalFocusRef('a')).toBe('terminal:a')
+  })
+})
+
+describe('合并页面的 Esc（TK-594）', () => {
+  it('收起详情后停在合并页面', () => {
+    expect(escFocusTarget({ hasProject: true, selected: MERGE_PAGE, intervening: null, overlayOpen: false })).toBe('none')
   })
 })
