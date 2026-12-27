@@ -19,8 +19,7 @@ const LIMITS: Record<string, number> = {
   'tests/main/git/mainTasks.test.ts': 480,
   'tests/main/git/quickChange.test.ts': 350,
   // 发布与同步脚本：每条都要建带远端的真实仓库再执行脚本
-  'tests/main/update/releaseScript.test.ts': 350,
-  'tests/scripts/syncRemote.test.ts': 320
+  'tests/main/update/releaseScript.test.ts': 350
 }
 
 let started = 0
