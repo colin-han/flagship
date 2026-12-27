@@ -18,6 +18,7 @@ import type { Summarize } from '../activity/summarizer'
 import type { QuotaUsageProvider } from '../../shared/quotaUsage'
 import type { FlagshipEvent, ProjectConfig } from '../../shared/types'
 import type { MutexCheckResult } from '../../shared/mutexResources'
+import type { ConditionCheckResult } from '../../shared/conditionResources'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
@@ -214,6 +215,8 @@ export interface AppControllerDeps {
   /** 资源锁管理器的定时器（TK-492）：测试注入手动时钟 */
   /** 测试注入：替代真正执行互斥资源的占用检查命令（TK-544） */
   mutexCheck?: (command: string) => Promise<MutexCheckResult>
+  /** 测试注入：替代真正执行条件资源的检查脚本（D-136） */
+  conditionCheck?: (script: string) => Promise<ConditionCheckResult>
   resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
   /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */

@@ -99,7 +99,9 @@ export class MutexOps {
     private readonly h: MutexOpsHost,
     private readonly service: ResourceService,
     private readonly clock: { now: () => number; setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void },
-    private readonly planInput: (ctx: ProjectContext, now: number) => Promise<DispatchInput>
+    private readonly planInput: (ctx: ProjectContext, now: number) => Promise<DispatchInput>,
+    /** 条件资源不可用的任务不排队、不授予（D-136） */
+    private readonly conditionGate: (t: Task) => string | undefined
   ) {}
 
   dispose(): void {
@@ -289,7 +291,7 @@ export class MutexOps {
     if (t.status !== 'todo') return []
     const claims = mutexClaims(t.resources).filter((id) => this.service.mutexDef(id))
     // 还不能开工的（等依赖、暂停、时段外……）先不排队，免得占着靠前的位置
-    if (claims.length === 0 || notReadyReason(t, tasks, now, phases) || this.service.gate(ctx.cfg.slug, t)) return []
+    if (claims.length === 0 || notReadyReason(t, tasks, now, phases) || this.service.gate(ctx.cfg.slug, t) || this.conditionGate(t)) return []
     return claims
   }
 
@@ -376,7 +378,7 @@ export class MutexOps {
     const plan = planDispatch({
       ...input,
       tasks,
-      resourceGate: (t) => this.service.gate(w.project, t) ?? (t.id === task.id ? undefined : this.gate(w.project, t)),
+      resourceGate: (t) => this.service.gate(w.project, t) ?? this.conditionGate(t) ?? (t.id === task.id ? undefined : this.gate(w.project, t)),
       skipAffinityWait: (t) => t.id === task.id
     })
     const assignment = plan.assignments.find((a) => a.taskId === task.id)

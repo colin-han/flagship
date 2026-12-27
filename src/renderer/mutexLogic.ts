@@ -1,3 +1,4 @@
+import { conditionsOfTask, isConditionId, type ConditionView } from '@shared/conditionResources'
 import { waitingLabel } from '@flagship/board-core'
 import {
   DEFAULT_MUTEX_REMIND_MIN,
@@ -93,12 +94,36 @@ export function heldMutexNames(views: readonly MutexView[] | undefined, project:
   return project ? (views ?? []).filter((v) => holds(v, project, task)).map((v) => v.name) : []
 }
 
+/** 挂起任务在等的条件资源：「等VPN恢复（最近一次检查的说明）」 */
+export function conditionText(views: readonly ConditionView[] | undefined, id: string): string {
+  const v = views?.find((x) => x.id === id)
+  if (!v) return `🔒 ${id}`
+  if (v.script === undefined) return `等用户批准「${v.name}」的检查脚本`
+  return `等${v.name}恢复${v.detail ? `（${v.detail}）` : ''}`
+}
+
+/** 任务声明或在等的条件资源，任务详情用 */
+export function taskConditionLines(t: Pick<Task, 'status' | 'resources' | 'blockedOn'>, views: readonly ConditionView[] | undefined): { waiting: string[]; declared: string[] } {
+  const out: { waiting: string[]; declared: string[] } = { waiting: [], declared: [] }
+  if (!['todo', 'blocked', 'in_progress'].includes(t.status)) return out
+  for (const id of conditionsOfTask(t)) {
+    const v = views?.find((x) => x.id === id)
+    const down = !v || v.script === undefined || v.status === 'unavailable'
+    if (t.status === 'blocked' && (t.blockedOn?.resources ?? []).includes(id)) out.waiting.push(conditionText(views, id))
+    else if (t.status !== 'in_progress' && down) out.waiting.push(conditionText(views, id))
+    else out.declared.push(v?.name ?? id)
+  }
+  return out
+}
+
 /** 挂起任务的等待原因行：互斥资源编号换成实时的「在等什么、谁在用、前面还有几个」，其余条件照旧 */
-export function blockedWaitLabel(t: Task, max: number, ctx: Parameters<typeof waitingLabel>[2], project: string | null, views: readonly MutexView[] | undefined): string {
-  const mine = (t.blockedOn?.resources ?? []).filter(isMutexId)
+export function blockedWaitLabel(t: Task, max: number, ctx: Parameters<typeof waitingLabel>[2], project: string | null, views: readonly MutexView[] | undefined, conditions?: readonly ConditionView[]): string {
+  const isMine = (r: string): boolean => isMutexId(r) || isConditionId(r)
+  const mine = (t.blockedOn?.resources ?? []).filter(isMine)
   if (mine.length === 0 || !project) return waitingLabel(t, max, ctx)
-  const rest = waitingLabel({ ...t, blockedOn: { ...t.blockedOn, resources: (t.blockedOn?.resources ?? []).filter((r) => !isMutexId(r)) } }, max, ctx)
+  const rest = waitingLabel({ ...t, blockedOn: { ...t.blockedOn, resources: (t.blockedOn?.resources ?? []).filter((r) => !isMine(r)) } }, max, ctx)
   const texts = mine.map((id) => {
+    if (isConditionId(id)) return conditionText(conditions, id)
     const v = views?.find((x) => x.id === id)
     if (!v) return `🔒 ${id}`
     return waits(v, project, t.id) ? mutexWaiterText(v, project, t.id) : `等${v.name}`

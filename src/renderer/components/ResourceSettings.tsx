@@ -6,6 +6,7 @@ import { useResources } from '../resourceStore'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
 import { MutexSettings } from './MutexSettings'
+import { ConditionSettings } from './ConditionSettings'
 import { AvailabilitySelect } from './AvailabilitySelect'
 
 /**
@@ -23,6 +24,7 @@ export function ResourceSettings(): React.JSX.Element {
       ))}
       <History now={now} />
       <MutexSettings />
+      <ConditionSettings />
     </div>
   )
 }

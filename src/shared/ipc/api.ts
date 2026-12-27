@@ -439,6 +439,17 @@ export interface FlagshipApi {
   mutexForceRelease(id: string): Promise<void>
   /** 试运行占用检查命令（可以是还没保存的）：只返回结果，不改变锁状态与 lastCheck */
   mutexTestCheck(command: string): Promise<import('../mutexResources').MutexCheckResult>
+  /** 条件资源（D-136）：定义与状态在 resourceSnapshot().conditions */
+  conditionCreate(input: import('../conditionResources').ConditionInput): Promise<import('../conditionResources').ConditionDef>
+  conditionUpdate(id: string, patch: Partial<import('../conditionResources').ConditionInput>): Promise<import('../conditionResources').ConditionDef>
+  /** 删除；还有未完成的任务依赖时拒绝 */
+  conditionRemove(id: string): Promise<void>
+  /** 批准 / 拒绝 Architect 提交的脚本；script 是界面上展示的那份内容 */
+  conditionApprove(id: string, script: string): Promise<void>
+  conditionReject(id: string, script: string): Promise<void>
+  /** 试运行（可以是还没保存的脚本）：只返回结果 */
+  conditionTest(script: string): Promise<import('../conditionResources').ConditionCheckResult>
+  conditionCheckNow(id: string): Promise<void>
   /** app 自动合并（TK-557）：当前项目的合并状态；没有打开项目时返回 null */
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */

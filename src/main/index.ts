@@ -777,6 +777,7 @@ if (settings) {
         const slept = Date.now() - suspendedAt
         suspendedAt = undefined
         health.noteWake()
+        c.resources.condition.invalidate() // 睡眠期间网络可能变了：先重新检查条件资源（D-136）
         void c.noteSystemSleep(slept)
         c.smartNetwork.trigger('系统唤醒') // 睡眠期间可能换了网络（TK-333）
       })

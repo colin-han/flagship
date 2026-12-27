@@ -53,3 +53,11 @@
 - **撤回 / 改回共享**：`resource_cancel(XR-n)` 撤回申请后，任务的资源声明仍是独占，不会被派。要按共享执行，用 `task_update(id, resources=[])` 改回，改回时申请会被自动撤回。
 - 别的项目要独占，由它自己的 architect 在它的项目里申请，不用你代劳。
 - 独占时段模式、可独占期、宽限、到期提醒的时长由用户在设置页修改，不要替用户改。
+
+## 条件资源（`CD-n`）
+
+检查脚本判断某个外部条件（如 VPN）现在能不能用，没有排队和释放（`resource_list` 查看状态）。
+
+- **开工前就要**：建任务时声明 `resources=[{resource:"CD-n"}]`。不可用时任务自动挂起，恢复后自动继续。
+- **做到一半才发现**：提交进度，`task_update(id, status="blocked", note=…, waitFor={resources:["CD-n"]})`，然后结束本轮。
+- **新建或改脚本**（仅 architect）：`resource_condition_submit`，用户在界面批准后才运行；批准前继续用旧脚本。
