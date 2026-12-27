@@ -68,6 +68,8 @@ function makeProject(slug: string, workers: string[]): Proj {
 }
 
 /** 新建一套控制器（同一数据目录再建一次 = app 重启） */
+let mutexCheckFn: (command: string) => Promise<{ status: 'idle' | 'busy' }> = async () => ({ status: 'idle' })
+
 async function boot(): Promise<void> {
   sleeps = new SleepLedger(clock.now)
   const host = {
@@ -80,6 +82,7 @@ async function boot(): Promise<void> {
       now: clock.now,
       resourceClock: { setTimer: clock.setTimer, clearTimer: clock.clearTimer },
       host: { broadcast: () => undefined },
+      mutexCheck: (c: string) => mutexCheckFn(c),
       conditionCheck: async (script: string) => {
         scripts.push(script)
         return result
@@ -226,6 +229,114 @@ describe('和其他资源一起等', () => {
     await settle()
     expect(['todo', 'in_progress']).toContain(await status())
     expect(ops.snapshot().states[0]).toMatchObject({ phase: 'exclusive', request: 'XR-1' })
+  })
+})
+
+describe('同时等互斥资源和本机独占（TK-592）', () => {
+  let mutexCheck: 'idle' | 'busy'
+  /** 申请 MX-1 + 独占：task 挂起等两样；holder=true 时先让别的任务占着 MX-1 */
+  const setup = async (opts: { holder?: boolean; check?: boolean; cd?: boolean; xr?: string[] } = {}): Promise<void> => {
+    mutexCheck = 'idle'
+    await ops.mutex.createDef({ name: '本地栈', ...(opts.check ? { checkCommand: 'check' } : {}) })
+    if (opts.cd) await vpn()
+    offline()
+    await mk(a, '测量')
+    if (opts.holder) {
+      await begin(a, '占用者', 'w1')
+      await ops.mutex.acquire(a.ctx, 'a-w1', 'TK-2', 'MX-1')
+      offline()
+    }
+    await ops.requestFor(a.ctx, ['TK-1'], '性能测量')
+    await a.board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { resources: [...(opts.cd ? ['CD-1'] : []), 'MX-1', ...(opts.xr ?? ['XR-1'])] } })
+    await settle()
+  }
+  const approve = async (): Promise<void> => {
+    await ops.service.updateDef('local:compute', { availability: 'always' })
+    await ops.service.decide('XR-1', 'approve')
+    await settle()
+    await tick()
+  }
+  const lock = (): unknown => ops.snapshot().states[0]
+  const holders = (): string[] => ops.service.mutexLocks().holders.map((h) => h.task)
+  /** 让一个空闲 worker 出现 */
+  const online = async (): Promise<void> => {
+    a.status.set('a-w2', 'idle')
+    await tick()
+    await tick()
+  }
+  const dispatched = async (): Promise<void> => {
+    expect(await status()).toBe('in_progress')
+    expect(holders()).toEqual(['TK-1'])
+    expect(lock()).toMatchObject({ phase: 'exclusive', request: 'XR-1' })
+  }
+
+  beforeEach(() => {
+    mutexCheck = 'idle'
+    mutexCheckFn = async () => ({ status: mutexCheck })
+  })
+
+  it('两个资源都空闲：授锁并拿到互斥资源后派出', async () => {
+    await setup()
+    await approve()
+    await online()
+    await dispatched()
+  })
+
+  it('互斥资源被占用：不授锁；释放后授锁并派出', async () => {
+    await setup({ holder: true })
+    await approve()
+    await online()
+    expect(await status()).toBe('blocked')
+    expect(lock()).toMatchObject({ phase: 'shared' })
+
+    a.status.set('a-w1', 'idle')
+    await ops.mutex.release(a.ctx, 'a-w1', 'TK-2', 'MX-1')
+    await a.board.updateTask('TK-2', 'architect', { status: 'cancelled' })
+    await settle()
+    await tick()
+    await dispatched()
+  })
+
+  it('另有条件资源不可用：恢复后才授锁并派出', async () => {
+    await setup({ cd: true })
+    result = { ok: false }
+    await tick()
+    await tick()
+    await approve()
+    await online()
+    expect(await status()).toBe('blocked')
+    expect(holders()).toEqual([])
+
+    result = { ok: true }
+    await tick()
+    await tick()
+    await tick()
+    await dispatched()
+  })
+
+  it('同时等两个 XR，其中一个已撤回：仍能恢复', async () => {
+    await setup({ xr: ['XR-7', 'XR-1'] })
+    await approve()
+    await online()
+    await dispatched()
+  })
+
+  it('授锁后占用检查变为占用：不长期占着整机独占，撤回到队列；空闲后重新授锁并派出', async () => {
+    await setup({ check: true })
+    await approve()
+    await tick()
+    expect(lock()).toMatchObject({ phase: 'exclusive' })
+    mutexCheck = 'busy'
+    await online()
+    expect(await status()).not.toBe('in_progress')
+    expect(holders()).toEqual([])
+    expect(lock()).toMatchObject({ phase: 'shared' })
+
+    mutexCheck = 'idle'
+    await tick()
+    await tick()
+    await tick()
+    await dispatched()
   })
 })
 

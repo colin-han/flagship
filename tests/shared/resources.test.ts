@@ -271,18 +271,18 @@ describe('授锁前检查任务可执行（TK-509）', () => {
     expect(onlyWaitsForRequest({}, 'XR-1', true)).toBe(false)
   })
 
-  it('同时等互斥资源、别的独占申请或条件资源：只有全部满足才解除（TK-591）', () => {
-    // 授予 XR-1 的独占锁时，MX-1 还没拿到，任务不能因此解除挂起（与互斥资源一侧的守卫对称）
+  it('同时等互斥资源、别的独占申请或条件资源（TK-591 / TK-592）', () => {
+    // 互斥资源此刻取不到时不能解除；取得到时独占照常授予（否则两边互相等）
     expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1', 'XR-1'] } }, 'XR-1', true)).toBe(false)
-    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-2', 'XR-1'] } }, 'XR-1', true)).toBe(false)
-    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1'] } }, 'XR-1', true)).toBe(false)
-    // 还有别的资源时，即使自由文本原因里提到了 XR-1 也不解除
-    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1'], reason: '等独占 XR-1' } }, 'XR-1', true)).toBe(false)
-    // 条件资源：条件满足才算数，与 XR-1 一起等时全部满足才解除
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1', 'XR-1'] } }, 'XR-1', true, true, true)).toBe(true)
+    // 只等互斥资源、不等独占的任务与本申请无关
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['MX-1'] } }, 'XR-1', true, true, true)).toBe(false)
+    // 本机资源只有一个：同时写着两个 XR，拿到有效的那个即可
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-2', 'XR-1'] } }, 'XR-1', true)).toBe(true)
+    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-7'] } }, 'XR-8', true)).toBe(true)
+    // 条件资源：条件满足才算数
     expect(onlyWaitsForRequest({ blockedOn: { resources: ['CD-1', 'XR-1'] } }, 'XR-1', true, false)).toBe(false)
     expect(onlyWaitsForRequest({ blockedOn: { resources: ['CD-1', 'XR-1'] } }, 'XR-1', true, true)).toBe(true)
-    // 只等 XR-1（或只等 XR-1 与满足的条件）时行为不变
-    expect(onlyWaitsForRequest({ blockedOn: { resources: ['XR-1'] } }, 'XR-1', true, true)).toBe(true)
   })
 })
 

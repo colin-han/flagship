@@ -323,6 +323,19 @@ export class ResourceService {
    * 立即结束独占（设置页，二次确认后）：持锁申请挂起回队列，本可独占期内不再授权（顺延到下一晚）。
    * 「随时」下没有下一晚可顺延：改为切到「禁止」，免得刚结束又马上授权。
    */
+  /** 授了锁但任务缺别的资源跑不起来（TK-592）：申请退回队列，让出独占；资源可取得后按原顺序重新授权 */
+  async requeue(id: string, note: string): Promise<void> {
+    await this.mutate((f, now) => {
+      const r = f.requests.find((x) => x.id === id)
+      if (!r || r.status !== 'running') return
+      r.status = 'suspended'
+      r.note = note
+      this.history(f, now, r.resource, `${r.project} ${r.task} ${note}，独占退回队列`, id)
+    })
+    // 不在这里等：调用方可能正处在 tick 的副作用里
+    void this.tick()
+  }
+
   async endExclusiveNow(resource = LOCAL_COMPUTE): Promise<void> {
     const def = this.def(resource)
     const always = !!def && availabilityOf(def) === 'always'

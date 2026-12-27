@@ -171,6 +171,7 @@ export class TaskCycleService {
         await this.h.resources.condition.pass().catch((e: unknown) => console.error('[条件资源] 对账失败：', errMsg(e)))
         // 互斥资源跨项目排队（TK-544）：先授予并派出排到的任务，再逐项目做普通派单
         await this.h.resources.mutex.dispatchPass().catch((e: unknown) => console.error('[互斥资源] 授予检查失败：', errMsg(e)))
+        await this.h.resources.handBackStalled().catch((e: unknown) => console.error('[资源] 独占退回失败：', errMsg(e)))
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
           try {
