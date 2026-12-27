@@ -121,7 +121,7 @@ test('有设置文件：表单被预填、顶部标明来源；修改后创建�
   const form = page.locator('form.new-project')
 
   // 仓库路径填好、主工作分支是默认的 main：停顿后读仓库里的 .flagship/settings-main.json
-  await form.locator('input[placeholder="/path/to/repo"]').fill(withFile)
+  await form.locator('input[placeholder="~/projects/demo"]').fill(withFile)
   const note = form.getByTestId('repo-prefill')
   await expect(note).toBeVisible()
   await expect(note).toContainText(`已从仓库的 .flagship/settings-main.json 读取项目设置（保存于 ${localTime(SAVED_AT)}）`)
@@ -177,7 +177,7 @@ test('「清除预填，恢复默认」：预填的字段回到预填前；换�
 
   // 先自己填了名称：清除预填后回到这个值
   await name.fill('My Own Name')
-  await form.locator('input[placeholder="/path/to/repo"]').fill(withFile)
+  await form.locator('input[placeholder="~/projects/demo"]').fill(withFile)
   await expect(form.getByTestId('repo-prefill')).toBeVisible()
   await expect(name).toHaveValue('Repo Demo')
   await form.getByTestId('repo-prefill-clear').click()
@@ -211,7 +211,7 @@ test('没有设置文件：表单与提示都和平时一样；仓库检出在�
   await page.waitForLoadState('domcontentloaded')
   await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
-  const repoInput = form.locator('input[placeholder="/path/to/repo"]')
+  const repoInput = form.locator('input[placeholder="~/projects/demo"]')
   const name = form.locator('input[placeholder="例如 Flagship"]')
   const branch = form.locator('label', { hasText: '主工作分支' }).locator('input')
   const panel = page.getByTestId('preflight')

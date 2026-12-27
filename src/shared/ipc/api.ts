@@ -257,6 +257,8 @@ export interface FlagshipApi {
   /** 保存 memory（带读取时的 version）；成功后向该会话注入"请重新读取"的通知。 */
   saveMemory(role: string, content: string, version: string): Promise<SaveMemoryResult>
   pickDirectory(): Promise<string | undefined>
+  /** 解析路径输入框的原文（~、环境变量、转义，TK-595） */
+  resolvePathInput(input: string): Promise<import('../pathInput').PathResolution>
   defaultSessions(): Promise<SessionConfig[]>
   defaultWorktreeRoot(slug: string): Promise<string>
   /** 不属于某个项目事件流的应用级错误（如启动时打开上次项目失败）；先取已有的，再订阅新增。 */

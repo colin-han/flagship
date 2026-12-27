@@ -44,7 +44,7 @@ test('只有第三方 provider、没有官方登录：预检按默认 Profile �
   await openNewProjectAdvanced(page.locator('form.new-project'))
   await expect(page.locator('[data-testid="new-project-model-profile"]')).toHaveValue('GLM')
   await page.locator('input[placeholder="例如 Flagship"]').fill('GlmOnly')
-  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
   const panel = page.locator('[data-testid="preflight"]')
   await expect(panel).toContainText('glm 凭据有效', { timeout: 20_000 })
   await expect(panel).not.toContainText('claude-official')

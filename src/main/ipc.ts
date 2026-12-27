@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolvePathInput } from './project/pathInput'
 import { validSource } from '../shared/externalMessages'
 import { isAbsolute } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
@@ -559,6 +562,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.saveAttachment, (e, d: unknown, m: unknown) => c.saveAttachment(e.sender.id, parse(binary, d, 'data'), parse(z.string().max(100), m, 'mime')))
   handle(IPC.userTyping, async (e) => void (await c.preWakeOnTyping(e.sender.id)))
   handle(IPC.readAttachment, (e, p: unknown) => c.readAttachment(e.sender.id, parse(z.string().min(1).max(2000), p, 'path')))
+  handle(IPC.resolvePathInput, (_e, input: unknown) => resolvePathInput(parse(z.string().max(2000), input, 'input'), { env: c.baseEnv, home: homedir(), exists: existsSync }))
   handle(IPC.pickDirectory, async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }

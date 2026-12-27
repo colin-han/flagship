@@ -142,7 +142,7 @@ test('建项目助手：随时切到手动表单并带上仓库；取消即清�
   await win.getByTestId('setup-manual').click()
   const form = win.locator('form.new-project')
   await expect(form).toBeVisible()
-  await expect(form.locator('input[placeholder="/path/to/repo"]')).toHaveValue(app.env.repoPath)
+  await expect(form.locator('input[placeholder="~/projects/demo"]')).toHaveValue(app.env.repoPath)
   // 切走即结束助手、删除会话文件
   await expect.poll(() => existsSync(join(app.env.dataDir, 'setup', id))).toBe(false)
 

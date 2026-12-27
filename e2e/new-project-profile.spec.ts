@@ -46,7 +46,7 @@ test('新项目表单：没有逐个会话的模型选择，只有一个默认 C
 test('创建项目后：引用所选 Profile，会话按角色绑定槽位，显示名正确', async () => {
   const page = app.window
   await page.locator('input[placeholder="例如 Flagship"]').fill('Sigma')
-  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
   await page.getByRole('button', { name: '创建项目' }).click()
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Sigma')

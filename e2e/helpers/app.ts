@@ -136,7 +136,7 @@ export async function openNewProjectAdvanced(form: Locator): Promise<void> {
 export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string; mainBranch?: string }): Promise<void> {
   await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
-  await page.locator('input[placeholder="/path/to/repo"]').fill(opts.repoPath)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(opts.repoPath)
   if (opts.goal !== undefined) {
     await page.locator('[data-testid="new-project-goal"]').fill(opts.goal)
   }

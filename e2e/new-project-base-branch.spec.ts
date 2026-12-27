@@ -30,7 +30,7 @@ test('只有 master 的仓库：不存在的主工作分支从 master 创建，�
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill('Delta')
-  await page.locator('input[placeholder="/path/to/repo"]').fill(app.env.repoPath)
+  await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('feature/demo')
   await page.getByRole('button', { name: '创建项目' }).click()
 

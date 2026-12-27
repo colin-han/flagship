@@ -91,6 +91,7 @@ export const IPC = {
   openClaudeMemoryDir: 'flagship:openClaudeMemoryDir',
   saveMemory: 'flagship:saveMemory',
   pickDirectory: 'flagship:pickDirectory',
+  resolvePathInput: 'flagship:resolvePathInput',
   defaultSessions: 'flagship:defaultSessions',
   defaultWorktreeRoot: 'flagship:defaultWorktreeRoot',
   listAppErrors: 'flagship:listAppErrors',
