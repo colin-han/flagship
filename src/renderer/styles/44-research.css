@@ -1,0 +1,3 @@
+/* 调研助手：左栏进行中的调研 */
+.research-row { cursor: default; }
+.research-row .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

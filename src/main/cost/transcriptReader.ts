@@ -18,6 +18,8 @@ export interface UsageRecord {
   cr: number
   /** 子 agent（sidechain）消息 */
   sc?: 1
+  /** 已知是为哪个讨论或任务花的，不用按时间推断 */
+  ref?: string
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)

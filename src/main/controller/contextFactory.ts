@@ -21,7 +21,12 @@ import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { AppMerger } from '../review/appMerger'
 import { createDecisionReviewer, decisionReviewRuntime } from '../review/decisionReview'
-import { reviewUsageFile } from '../cost/activityUsage'
+import { researchUsageFile, reviewUsageFile } from '../cost/activityUsage'
+import { AppData } from '../research/appData'
+import { commitRows } from '../research/gitRead'
+import { DEFAULT_RESEARCH_SLOT } from '../../shared/research'
+import { ResearchService } from '../research/researchService'
+import { oneShotRuntime } from '../session/oneShotClaude'
 import { mergeSessionConfig, reviewerAlive } from './roleSwitch'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { IssuesService } from './issues'
@@ -79,7 +84,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'createMonitorSession' | 'deps' | 'gitOps' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'setup' | 'sleeps' | 'smartNetwork' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -302,7 +307,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -537,6 +542,54 @@ export class ContextFactory {
       now: Date.now,
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      log: (m) => console.log(m)
+    })
+    // 调研助手（docs/requirements/readonly-agents.md）：在集成目录里只读地查
+    const integrationDirOf = async (): Promise<string> => {
+      const loc = await integrationLocation()
+      if (!loc.checkedOut) await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })
+      return loc.dir
+    }
+    const projectSecrets = (): string[] => {
+      try {
+        return Object.values(this.h.settingsOps.readSecrets())
+      } catch {
+        return [] // 密钥库不可用：取不到值，仍按外形打码
+      }
+    }
+    const locateTranscript = this.h.deps.locateTranscript ?? createTranscriptLocator({})
+    ctx.research = new ResearchService({
+      dir,
+      project: cfg.slug,
+      board,
+      events,
+      enabled: () => switchOn(ctx.cfg, 'research'),
+      codeDir: integrationDirOf,
+      mainBranch: () => ctx.cfg.mainBranch,
+      data: (redact) =>
+        new AppData({
+          dir,
+          appLogDir: join(paths.dataDir, 'logs'),
+          board,
+          events,
+          usage: () => this.h.cost.minuteRowsOf(ctx.cfg),
+          otherProjects: async () => (await this.h.store.list()).filter((p) => p.slug !== cfg.slug).flatMap((p) => [p.slug, p.name, p.repoPath]),
+          commits: async () => commitRows(await integrationDirOf()),
+          redact
+        }),
+      binary: () => this.h.claudeRuntime.claudeBinary(),
+      baseEnv: () => this.h.baseEnv,
+      sessionEnv: () => this.h.sessionEnv,
+      runtime: () => oneShotRuntime({ session: { profileSlot: ctx.cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT, model: this.h.deps.settings.defaultModel ?? 'sonnet', modelProvider: '' }, profiles: this.h.deps.settings.modelProfiles, projectProfile: ctx.cfg.modelProfile, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults: this.h.smartNetwork.defaults() }),
+      mcpPort: paths.mcpPort,
+      secrets: projectSecrets,
+      hasTranscript: async (cwd, sessionId) => (await locateTranscript(cwd, sessionId)) !== undefined,
+      lead: { deliver: (id, text, urgent) => this.h.deliverReport(ctx, id, text, urgent), has: (id) => this.h.hasReport(ctx, id) },
+      usageFile: researchUsageFile(dir),
+      onChange: () => {
+        void ctx.research.view().then((v) => this.h.pushProject(cfg.slug, IPC_PUSH.research, v))
+        this.h.overview.changed()
+      },
       log: (m) => console.log(m)
     })
     ctx.mainTasks = new MainTasks({

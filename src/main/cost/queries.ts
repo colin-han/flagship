@@ -112,7 +112,7 @@ export function costByTask(projects: readonly CostProjectData[], range: CostRang
     })
     const rows = new Map<string, CostTaskRow>()
     for (const m of priced(p, range, prices)) {
-      const a = attribute(m.rec.n, m.rec.t)
+      const a = m.rec.ref !== undefined ? { kind: 'task' as const, id: m.rec.ref } : attribute(m.rec.n, m.rec.t)
       if (a.kind === 'category') {
         addTo(categories[a.category], m.tokens, m.cost, m.currency, m.provider)
         continue

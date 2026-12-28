@@ -39,6 +39,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/external/events.test.ts',
   // 一次性审查：真实 git + 假 claude 进程（TK-556）
   'tests/main/review/decisionReview.test.ts',
+  // 调研助手的脚本沙箱与 git 只读查询：真实 sandbox-exec、真实 git
+  'tests/main/research/sandbox.test.ts',
   // 合并检查：真实 git 取改动列表、真实 vitest 判断相关测试（TK-572）
   'tests/scripts/checkMerge.test.ts',
   // Monitor 的 watch 脚本：真实 bash 与进程组（TK-120）

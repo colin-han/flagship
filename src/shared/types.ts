@@ -63,6 +63,10 @@ export interface ProjectSettingsPatch {
   directToArchitect?: boolean | null
   /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
   appMerge?: boolean | null
+  /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
+  research?: boolean | null
+  /** 调研助手用哪个模型槽位；null = 缺省（M 档 worker） */
+  researchSlot?: ModelSlot | null
 }
 export interface ProjectConfig {
   slug: string
@@ -95,6 +99,10 @@ export interface ProjectConfig {
   directToArchitect?: boolean
   /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
   appMerge?: boolean
+  /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */
+  research?: boolean
+  /** 调研助手用的模型槽位；缺省 M 档 worker */
+  researchSlot?: ModelSlot
   /** 下一个 worker 编号（D-56，TK-290）：只增不减，删除 worker 后不复用；存在即表示已完成编号迁移 */
   nextWorkerId?: number
   /** 建项目助手（D-96 / TK-472）的临时会话名：项目由助手创建时记录，供成本归属（TK-475）把助手会话的费用计入本项目 */

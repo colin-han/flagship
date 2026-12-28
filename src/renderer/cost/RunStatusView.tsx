@@ -245,6 +245,13 @@ export function RunStatusView(): React.JSX.Element {
           </div>
           <div className="cost-disclaimer">送达时间与忙闲从本版本起记录，更早的消息是「无记录」。</div>
 
+          <h2 className="run-h2">调研助手</h2>
+          <div className="cost-cards">
+            <Card label="调研次数" value={String(data.research.count)} sub={data.research.cancelled > 0 ? `其中 ${data.research.cancelled} 次被取消` : undefined} testId="run-research-count" />
+            <Card label="耗时（中位数）" value={formatDuration(data.research.done.medianMs)} sub={summaryLine(data.research.done)} />
+            <Card label="没查成" value={String(data.research.failed)} />
+          </div>
+
           <h2 className="run-h2">Architect 有多忙</h2>
           {data.architect.since === undefined ? (
             <div className="empty-hint">无记录：忙闲从本版本起记录。</div>
