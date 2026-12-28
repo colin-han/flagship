@@ -4,6 +4,7 @@ import { deriveInputStatuses } from '@shared/inputStatus'
 import { movedInputs } from '@shared/moveInput'
 import { replyIndex } from '@shared/reply'
 import { compareEntries, type TimelineCursor, type TimelineEntry, type TimelineQuery } from '@shared/timeline'
+import { newestInGroup } from '../../eventStyle'
 import { pendingApprovalSeqs } from '../../monitorLogic'
 import { buildRouting } from '../../routing'
 import { useStore } from '../../store'
@@ -99,6 +100,7 @@ export const Timeline = forwardRef<TimelineHandle, Props>(function Timeline({ sl
       }),
     [entries, counts, cursor, grouped, scope, filter, routing, pinned, starts, frozenAt, asking]
   )
+  const newest = useMemo(() => newestInGroup(layout), [layout])
 
   const older = (): void => void feed.older()
   const latest = entries.at(-1)
@@ -229,6 +231,7 @@ export const Timeline = forwardRef<TimelineHandle, Props>(function Timeline({ sl
 
   const stateOf = (e: TimelineEntry): RowState => ({
     now,
+    newest: newest.get(e.seq),
     routes: routing.routes.get(e.seq),
     pending: routing.pending.has(e.seq),
     undelivered: routing.undelivered.has(e.seq),
