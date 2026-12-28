@@ -159,6 +159,58 @@ test('主入口时间线：agent 消息里的文件引用可点击；文件已�
   await window.screenshot({ path: screenshotPath('489-bound-file-opens-discussion') })
 })
 
+test('CSV：默认显示表格，可切到源文本；行号引用定位到未渲染批次里的记录（TK-605）', async () => {
+  const { window } = app
+  const rows = Array.from({ length: 1500 }, (_, i) => `${i + 1},item-${i + 1},${i % 7}`)
+  rows[0] = '1,"多行\n内容, 带逗号",0'
+  writeFileSync(join(app.env.repoPath, 'docs', 'data.csv'), `id,name,score\n${rows.join('\n')}\n`)
+  execFileSync('git', ['add', 'docs/data.csv'], { cwd: app.env.repoPath, stdio: 'ignore' })
+  execFileSync('git', ['commit', '-m', 'add data.csv'], { cwd: app.env.repoPath, stdio: 'ignore' })
+  const t = await callAsArchitect('task_create', { title: '看数据', body: '## 背景\n见 `docs/data.csv:1300`。\n\n## 要做什么\nx\n\n## 验收条件\ny', priority: 'P2', level: 4 })
+  expect(t.isError, t.text).toBe(false)
+  await window.keyboard.press('Escape')
+  await window.getByTestId('panel-tab-board').click()
+  await window.locator('.task-item', { hasText: '看数据' }).first().click()
+  await drawer().getByTestId('task-body').locator('a[data-ref="file:docs/data.csv:1300"]').click()
+
+  // 第 1300 行 = 第 1298 条数据（第一条占两行）：在第二批里，直接渲染到并高亮
+  await expect(drawer().getByTestId('csv-hit')).toContainText('item-1298')
+  await expect(drawer().getByTestId('csv-hit')).toBeInViewport()
+  await expect(drawer().getByTestId('csv-size')).toHaveText('1500 行数据 · 3 列')
+  await expect(drawer().getByTestId('csv-more')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('605-csv-line-hit') })
+
+  await drawer().getByTestId('csv-mode-source').click()
+  await expect(drawer().getByTestId('file-code')).toContainText('id,name,score')
+  await expect(drawer().getByTestId('csv-table')).toHaveCount(0)
+  await drawer().getByTestId('csv-mode-table').click()
+  await expect(drawer().getByTestId('csv-table').locator('thead')).toContainText('score')
+
+  // 绑定讨论后，讨论详情的主题区同样默认表格、可切源文本
+  await drawer().getByTestId('file-reply-input').fill('这份数据的含义')
+  await drawer().getByTestId('file-reply-input').press('Enter')
+  const topic = drawer().getByTestId('text-topic-box')
+  await expect(topic.getByTestId('csv-table')).toBeVisible({ timeout: 30_000 })
+  await expect(topic.getByTestId('csv-more')).toHaveText('再显示 500 行（还有 500 行）')
+  await window.screenshot({ path: screenshotPath('605-csv-topic') })
+  await topic.getByTestId('csv-mode-source').click()
+  await expect(topic.getByTestId('text-topic-code')).toContainText('id,name,score')
+
+  // 主题更新一版：表格里切到源文本能看到改动标记；停在表格时点「查看改动」自动切到源文本
+  await topic.getByTestId('csv-mode-table').click()
+  const id = /D-\d+/.exec(await drawer().locator('.drawer-title').innerText())?.[0] ?? ''
+  const content = readFileSync(join(app.env.repoPath, 'docs', 'data.csv'), 'utf8').replace('2,item-2,1', '2,item-2,99')
+  const u = await callAsArchitect('discussion_update_topic', { id, reason: '改一个分数', content, format: 'text' })
+  expect(u.isError, u.text).toBe(false)
+  await expect(topic.getByTestId('text-topic-version')).not.toHaveText('v1')
+  await expect(topic.getByTestId('csv-table')).toContainText('99')
+  await drawer().getByTestId('jump-to-diff').last().click()
+  await expect(topic.getByTestId('csv-mode-source')).toHaveAttribute('aria-pressed', 'true')
+  await expect(topic.locator('[data-testid="topic-mark"][data-kind="modified"]')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('605-csv-topic-marks') })
+  await window.keyboard.press('Escape')
+})
+
 test('含不可见字符的文件：只显示原因与信息，没有输入框（TK-37）', async () => {
   const { window } = app
   writeFileSync(join(app.env.repoPath, 'src', 'blob.ts'), 'const ok = 1\x00binary\n')

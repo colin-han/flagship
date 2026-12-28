@@ -4,7 +4,9 @@ import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discu
 import type { Discussion } from '@shared/types'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
 import { codeLanguageOf } from '../codeLanguage'
+import { csvKindOf } from '../csvLogic'
 import { CodeView } from './CodeView'
+import { CsvView, type CsvMode } from './CsvView'
 import { MarkButton } from './MarkButton'
 import { OldVersionBanner, TopicBaselineSelect, TopicVersionBody, TopicVersionCopy } from './TopicVersionViews'
 import { changeRows, lineMarks, topicChanges } from '../topicDiff'
@@ -204,11 +206,20 @@ export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; u
   const marks = useMemo(() => (changes ? lineMarks(changes) : undefined), [changes])
   const boxRef = useRef<HTMLElement>(null)
   const jumped = useRef(0)
+  // CSV / TSV 默认显示表格（TK-605）；改动标记只在源文本视图里，所以「查看改动」先切过去
+  const csv = csvKindOf(d.repoPath ?? '')
+  const [csvMode, setCsvMode] = useState<CsvMode>('table')
+  const [seenJump, setSeenJump] = useState(0)
+  if (seenJump !== jump) {
+    setSeenJump(jump)
+    setCsvMode('source')
+  }
   useEffect(() => {
     if (jump === jumped.current || !marks) return
     jumped.current = jump
     boxRef.current?.querySelector('.topic-mark')?.scrollIntoView({ block: 'center' })
-  }, [jump, marks])
+  }, [jump, marks, csvMode])
+  const withTable = (code: React.JSX.Element): React.JSX.Element => (csv && typeof content === 'string' ? <CsvView text={content} kind={csv} mode={csvMode} onMode={setCsvMode} source={code} /> : code)
   return (
     <section ref={boxRef} className="topic-box topic-flow text-topic" data-testid="text-topic-box">
       <header className="topic-head">
@@ -232,16 +243,18 @@ export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; u
         ) : content === null ? (
           <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div>
         ) : (
-          <CodeView
-            text={content}
-            testid="text-topic-code"
-            language={codeLanguageOf(d.repoPath ?? '', content)}
-            gutter={
-              changes && marks
-                ? (line) => marks.get(line)?.map((m, k) => <MarkButton key={k} kind={m.kind} focusable={m.first} className={m.after ? 'topic-mark-after' : undefined} rows={() => changeRows(changes, m.lines, m.dels)} />)
-                : undefined
-            }
-          />
+          withTable(
+            <CodeView
+                text={content}
+                testid="text-topic-code"
+                language={codeLanguageOf(d.repoPath ?? '', content)}
+                gutter={
+                  changes && marks
+                    ? (line) => marks.get(line)?.map((m, k) => <MarkButton key={k} kind={m.kind} focusable={m.first} className={m.after ? 'topic-mark-after' : undefined} rows={() => changeRows(changes, m.lines, m.dels)} />)
+                    : undefined
+                }
+              />
+          )
         )}
       </div>
     </section>
