@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path'
 import { canComment } from '@flagship/board-core'
 import { RESEARCH_ACTOR, RESEARCH_PARALLEL, researchHeading, type ResearchView } from '../../shared/research'
 import type { FlagshipEvent } from '../../shared/types'
+import type { SummaryUsage } from '../activity/summarizer'
 import { appendActivityUsage } from '../cost/activityUsage'
 import { recordExec } from '../execStats'
 import { awakeTimeout } from '../proc/awakeClock'
@@ -101,6 +102,16 @@ async function removeTree(dir: string): Promise<void> {
     await open(dir)
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/** 恢复的会话报的是从头累计的用量：减去上次为止的，只留这一次的。比上次还少说明不是累计值，照原样算。 */
+export function usageSince(total: readonly SummaryUsage[], before: readonly SummaryUsage[]): SummaryUsage[] {
+  return total.map((t) => {
+    const b = before.find((x) => x.model === t.model)
+    const keys = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const
+    if (!b || keys.some((k) => t[k] < b[k])) return t
+    return { ...t, ...Object.fromEntries(keys.map((k) => [k, t[k] - b[k]])) }
+  })
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -314,10 +325,15 @@ export class ResearchService {
             onSpawn: (pid) => markProcess(marker, pid, Date.now())
           })
           const out = parseClaudeOutput(run.stdout)
-          const usage = usageOf(out)
+          const total = usageOf(out)
+          const usage = resume === undefined ? total : usageSince(total, last?.sessionUsage ?? [])
           const ref = await this.sourceRef(r)
           for (const u of usage) await appendActivityUsage(this.d.usageFile, { t: this.iso(), ...u, ...(ref !== undefined ? { ref } : {}) })
-          if (usage.length > 0) await this.store.update(id, (x) => void x.usage.push(...usage))
+          if (total.length > 0)
+            await this.store.update(id, (x) => {
+              x.usage.push(...usage)
+              x.sessionUsage = total
+            })
           return { run, out }
         } finally {
           clearMarker(marker)

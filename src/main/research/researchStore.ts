@@ -52,6 +52,8 @@ export interface ResearchRecord {
   cancelledBy?: 'user' | 'lead'
   scripts: ScriptRecord[]
   usage: SummaryUsage[]
+  /** claude 报的会话累计用量：恢复会话时它从头累计，下一次要减掉这些 */
+  sessionUsage?: SummaryUsage[]
   /** 结果已写给用户的时间（不需要写的也记上） */
   userSentAt?: string
   /** 报告已写进 Lead 会话的时间（不需要送的也记上） */
