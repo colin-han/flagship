@@ -101,7 +101,7 @@ describe('TK-324：禁止 EnterWorktree / ExitWorktree', () => {
 describe('D-142：关掉用不上的默认功能', () => {
   it('禁用没人用的工具、工作流和自带 skill；会话要用的工具不受影响', () => {
     const s = buildSettings(BUILTIN_PROFILES['claude-official'])
-    expect(s).toMatchObject({ disableWorkflows: true, disableBundledSkills: true })
+    expect(s).toMatchObject({ disableWorkflows: true, disableBundledSkills: true, skillListingMaxDescChars: 120 })
     expect(s.permissions.deny).toEqual(expect.arrayContaining(['AskUserQuestion', 'TaskCreate', 'Workflow']))
     for (const used of ['Bash', 'Read', 'Edit', 'Write', 'SendMessage', 'ListAgents', 'ToolSearch', 'Skill', 'Agent', 'Monitor', 'TaskStop', 'ScheduleWakeup', 'CronCreate', 'WebSearch']) expect(s.permissions.deny).not.toContain(used)
   })
