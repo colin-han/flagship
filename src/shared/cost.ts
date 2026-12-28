@@ -20,6 +20,10 @@ export const ACTIVITY_SESSION = 'activity:summary'
 export const REVIEW_ROLE = '审查'
 export const REVIEW_SESSION = 'review:decision'
 
+/** 调研助手（docs/requirements/readonly-agents.md）：单独记账的角色名与「会话名」。 */
+export const RESEARCH_ROLE = '调研'
+export const RESEARCH_SESSION = 'research:assistant'
+
 /** 币种：缺省 USD；智谱国内站按量计费为 CNY（TK-191）。 */
 export type Currency = 'USD' | 'CNY'
 

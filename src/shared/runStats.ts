@@ -135,8 +135,19 @@ export interface WorkerUsage {
   ratio: number
 }
 
+/** 调研助手（docs/requirements/readonly-agents.md） */
+export interface ResearchStats {
+  /** 范围内派出的次数 */
+  count: number
+  failed: number
+  cancelled: number
+  /** 查成的那些：派出到出结果（含排队） */
+  done: DurationSummary
+}
+
 export interface RunStats {
   latency: LatencyStats
+  research: ResearchStats
   /** 从哪个版本起区分「先回一句」与结果；本机还没运行过带该功能的版本时没有 */
   ackSince?: { at: number; version: string }
   architect: ArchitectStats

@@ -25,6 +25,8 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   modelProfile: 'model',
   autoHibernate: 'sleep',
   directToArchitect: 'sleep',
+  research: 'sleep',
+  researchSlot: 'sleep',
   appMerge: 'merge',
   extraPrompts: 'prompts',
   worktreeSetup: 'worktree',

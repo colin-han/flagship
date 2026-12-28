@@ -1,3 +1,5 @@
+import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
+import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
 import { useState } from 'react'
 import { changedExtraKeys, rolesAffectedBy } from '@shared/extraPrompts'
 import { useStore } from '../store'
@@ -206,13 +208,34 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <input value={form.hibernateIdleMin} onChange={(e) => patch({ hibernateIdleMin: e.target.value })} disabled={saving || !form.hibernateEnabled} inputMode="numeric" />
               </label>
               <label className="row">
-                <input type="checkbox" checked={form.directToArchitect} onChange={(e) => patch({ directToArchitect: e.target.checked })} disabled={saving} data-testid="setting-direct-to-architect" />
+                <input type="checkbox" checked={form.directToArchitect} onChange={(e) => patch({ directToArchitect: e.target.checked, ...(e.target.checked ? {} : { research: false }) })} disabled={saving} data-testid="setting-direct-to-architect" />
                 <span>消息直达 Architect</span>
               </label>
               <Hint
                 short="停用 triage 与 task-manager：你的消息由 app 直接送给 Architect 或你 @ 的会话，对方正忙时也立即送达。"
                 more="打开后两个会话先处理完手上的消息再停止，并从左栏和 @ 列表里隐藏；看板操作、重启会话由 Architect 处理，不再定期走查看板。它们的配置和 memory 都保留，关掉开关即恢复。"
               />
+              <label className="row">
+                <input type="checkbox" checked={form.research} onChange={(e) => patch({ research: e.target.checked })} disabled={saving || !form.directToArchitect} data-testid="setting-research" />
+                <span>调研交给只读临时 agent</span>
+              </label>
+              <Hint
+                short="要查代码、日志或数据才能回答的问题，由 Architect 派一个用完就退出的「调研助手」去查，结果直接发给你。需要先打开「消息直达 Architect」。"
+                more="调研助手只能读当前项目，脚本在系统沙箱里运行：不能改文件、不能联网、读不到密钥。同时最多 2 个，每个最长 10 分钟；进行中的在左栏显示，可以取消。"
+              />
+              {form.research ? (
+                <label>
+                  <span>调研助手使用的模型槽位</span>
+                  <select value={form.researchSlot} onChange={(e) => patch({ researchSlot: e.target.value as ModelSlot })} disabled={saving} data-testid="setting-research-slot">
+                    {MODEL_SLOTS.map((s) => (
+                      <option key={s} value={s}>
+                        {SLOT_LABEL[s]}
+                        {s === DEFAULT_RESEARCH_SLOT ? '（默认）' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </section>
           ) : null}
 

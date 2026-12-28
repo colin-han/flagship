@@ -77,8 +77,11 @@ import { ResourceOps } from './controller/resourceOps'
 import { ExternalOps } from './controller/externalOps'
 import { TaskCycleService } from './controller/taskCycle'
 import { HibernateService } from './controller/hibernate'
-import { appMergeHooks, directToArchitectHooks, RoleSwitchService } from './controller/roleSwitch'
+import { appMergeHooks, directToArchitectHooks, researchHooks, RoleSwitchService } from './controller/roleSwitch'
 import { activeSessionNames, switchOn, visibleRuntimes } from '../shared/roleSwitches'
+import type { AssistantToolContext } from './research/assistantTools'
+import { fullText } from './research/report'
+import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
@@ -225,7 +228,7 @@ export class AppController {
     this.search = new SearchService(this)
     this.releaseGit = new ReleaseGitService(this)
     this.workers = new WorkerConfigService(this)
-    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this), appMerge: appMergeHooks(() => this) })
+    this.roleSwitch = new RoleSwitchService(this, { directToArchitect: directToArchitectHooks(() => this), appMerge: appMergeHooks(() => this), research: researchHooks() })
     this.staleLogin = new StaleLoginService(this)
     this.updates = new UpdateReleaseService(this)
     this.settingsOps = new SettingsService(this)
@@ -441,6 +444,7 @@ export class AppController {
       sessionName: (slug, role) => deps.paths.sessionName(slug, role),
       events: (slug) => new EventLog(deps.paths.projectDir(slug)).list(),
       tasks: (slug) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listTasks(),
+      discussions: async (slug) => [...(await new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listDiscussions())],
       prices: () => deps.settings.costPrices,
       activeSlugs: () => new Set([...this.contexts.values()].filter((ctx) => ctx.activated).map((ctx) => ctx.cfg.slug)),
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
@@ -678,6 +682,11 @@ export class AppController {
     return ctx
   }
 
+  /** 调研助手的 MCP 请求：只认正在运行的那次调研自己的凭证。 */
+  resolveResearchMcp(project: string, session: string, token: string): AssistantToolContext | undefined {
+    return this.contexts.get(project)?.research.toolsFor(session, (expected) => tokenMatches(expected, token))
+  }
+
   /**
    * 不依赖窗口：ProjectStore 中存在的任意项目都能解析。项目没有上下文（从未打开，或窗口已关闭后仍被引用）时
    * 按需构建并保留一个不轮询、不推送的上下文，只服务 MCP。
@@ -797,6 +806,11 @@ export class AppController {
       },
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
+      research: {
+        start: (i) => ctx.research.start(i),
+        cancel: (id) => ctx.research.cancel(id, 'lead'),
+        get: async (id) => fullText(await ctx.research.store.get(id))
+      },
       stress: ctx.stress,
       architectWaits: ctx.architectWaits,
       // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
@@ -848,6 +862,7 @@ export class AppController {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
       ctx.appMerge.stop()
+      ctx.research.stop()
       ctx.quick.stop()
     }
     if (this.userInput.undeliveredTimer) clearInterval(this.userInput.undeliveredTimer)
@@ -1070,6 +1085,8 @@ export class AppController {
   applyRepoProjectSettings(...a: Parameters<WorkerConfigService['applyRepoProjectSettings']>): ReturnType<WorkerConfigService['applyRepoProjectSettings']> { return this.workers.applyRepoProjectSettings(...a) }
   /** 「知道了」（本机看板 TK-27）：标记问题已知晓（窗口绑定的项目），重复报告降为提示 */
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
+  async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
+  async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
@@ -1168,6 +1185,8 @@ export class AppController {
   setDiscussionPinned(...a: Parameters<SessionIoService['setDiscussionPinned']>): ReturnType<SessionIoService['setDiscussionPinned']> { return this.sessionIo.setDiscussionPinned(...a) }
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
+  deliverReport(...a: Parameters<InjectionService['deliverReport']>): void { this.injection.deliverReport(...a) }
+  hasReport(...a: Parameters<InjectionService['hasReport']>): Promise<boolean> { return this.injection.hasReport(...a) }
   restorePendingInjections(...a: Parameters<InjectionService['restorePendingInjections']>): ReturnType<InjectionService['restorePendingInjections']> { return this.injection.restorePendingInjections(...a) }
   notifyDiscussionReplied(...a: Parameters<InjectionService['notifyDiscussionReplied']>): ReturnType<InjectionService['notifyDiscussionReplied']> { return this.injection.notifyDiscussionReplied(...a) }
   notifyAssigned(...a: Parameters<InjectionService['notifyAssigned']>): ReturnType<InjectionService['notifyAssigned']> { return this.injection.notifyAssigned(...a) }

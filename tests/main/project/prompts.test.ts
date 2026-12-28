@@ -719,7 +719,7 @@ describe('worker 改版（D-80，TK-420）', () => {
   const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
   it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加讨论回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
     // 按项目开关取舍后的两种结果都要在上限内（TK-555）
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
     for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
   })
   it('被打回分三类处理；提交被钩子拦下不绕过；等待 / 暂停 / 挂起合成一张表', () => {
@@ -1304,14 +1304,23 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
 describe('architect 响应用户（TK-566）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
-  it('「响应用户」在启动与恢复之前；四种开关组合都有，且没有残留开关标记', () => {
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) {
+  it('「响应用户」在启动与恢复之前；各种开关组合都有，且没有残留开关标记', () => {
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) {
       const out = applySwitchSections(raw, on)
       expect(out, JSON.stringify(on)).toContain('## 响应用户')
       expect(out.indexOf('## 响应用户'), JSON.stringify(on)).toBeLessThan(out.indexOf('## 启动与恢复'))
       expect(out, JSON.stringify(on)).not.toContain('<!-- switch')
-      for (const k of ['先回一句', '费时工作按性质分', '后台助手只查不改', '3 分钟兜底', '不卡在一步里', '新消息插进来']) expect(out, JSON.stringify(on)).toContain(k)
+      for (const k of ['先回一句', ...((on as readonly string[]).includes('research') ? ['派给调研助手'] : ['费时工作按性质分', '后台助手只查不改']), '3 分钟兜底', '不卡在一步里', '新消息插进来']) expect(out, JSON.stringify(on)).toContain(k)
     }
+  })
+
+  it('「调研交给只读临时 agent」打开时换成派给调研助手；关闭时一字不变', () => {
+    const on = applySwitchSections(raw, ['directToArchitect', 'research'])
+    for (const k of ['要查才能答的只读问题一律派给调研助手', 'guide(research)', '自己核对后再用']) expect(on).toContain(k)
+    expect(on).not.toContain('后台助手只查不改')
+    expect(applySwitchSections(raw, ['directToArchitect'])).not.toMatch(/调研助手|research_/)
+    expect(guideTopics({ switches: ['directToArchitect'] })).not.toContain('research')
+    expect(guideTopics({ switches: ['directToArchitect', 'research'] })).toContain('research')
   })
 
   it('渲染结果含新段落；其他角色的模板不含这段', () => {
@@ -1324,7 +1333,7 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
   const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
 
   it('不超过 18KB（TK-63 由 16KB 放宽到 16.4KB；TK-566 加入「响应用户」六条规则后放宽到 18KB）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(18_000)
+    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(18_000)
     for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
     expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
   })

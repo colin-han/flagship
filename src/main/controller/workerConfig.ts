@@ -285,7 +285,9 @@ export class WorkerConfigService {
   }
 
   /** 项目设置 patch 的实际应用（调用方须已持有配置串行权）：校验 + 落盘 + 生效 + 时间线。 */
-  private async applyProjectPatchLocked(ctx: ProjectContext, patch: ProjectSettingsPatch): Promise<ProjectConfig> {
+  private async applyProjectPatchLocked(ctx: ProjectContext, input: ProjectSettingsPatch): Promise<ProjectConfig> {
+    // 调研依赖「消息直达 Architect」：只关后者时一起关掉
+    const patch: ProjectSettingsPatch = input.directToArchitect !== undefined && input.directToArchitect !== true && input.research === undefined && ctx.cfg.research ? { ...input, research: null } : input
     const prevProfile = ctx.cfg.modelProfile
     const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
     for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
@@ -330,6 +332,9 @@ export class WorkerConfigService {
         if (patch[k] === true) next[k] = true
         else delete next[k]
       }
+      if (patch.researchSlot === null) delete next.researchSlot
+      else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
+      if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
       if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
       return next
     })

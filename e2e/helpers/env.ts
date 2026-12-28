@@ -75,6 +75,15 @@ case "$1" in
         exit 0
       fi
     done
+    # 调研助手：等到 $HOME/.claude-stub-research 出现（最多 60 秒）再给出结果，便于看进行中的样子
+    for a in "$@"; do
+      if [ "$a" = "--strict-mcp-config" ]; then
+        cat > /dev/null
+        for _ in $(seq 300); do [ -f "$HOME/.claude-stub-research" ] && break; sleep 0.2; done
+        printf '{"type":"result","is_error":false,"session_id":"stub-research","result":"<answer>导出时每 **500 行**分一个文件。</answer><summary>每 500 行一个文件</summary><evidence>README.md:1 说明了分文件规则</evidence><uncertain>没有看到相关测试</uncertain><needs_lead></needs_lead>","modelUsage":{"claude-sonnet-5":{"inputTokens":6000,"outputTokens":800}}}\\n'
+        exit 0
+      fi
+    done
     # 凭据探测（claude -p ping ...）：默认直接成功。
     # 临时 HOME 里有 $HOME/.claude-stub-official-ping-fails 时，模拟"没有官方登录"：
     # --settings 里 ANTHROPIC_BASE_URL 为空（claude-official 把它清掉了）就失败，自定义 provider（设了地址）照常成功。

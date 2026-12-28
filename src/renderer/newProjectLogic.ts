@@ -1,3 +1,5 @@
+import type { ModelSlot } from '@shared/modelProfiles'
+import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
 import { NEW_PROJECT_HASH } from '@shared/startupIntent'
 import type { ProjectIcon } from '@shared/projectIcon'
 import { EXTRA_PROMPT_MAX, normalizeExtraPrompts } from '@shared/extraPrompts'
@@ -107,6 +109,10 @@ export interface ProjectSettingsForm {
   modelProfile: string
   /** 消息直达 Architect（TK-555） */
   directToArchitect: boolean
+  /** 调研交给只读临时 agent；要先打开「消息直达 Architect」 */
+  research: boolean
+  /** 调研助手用的模型槽位 */
+  researchSlot: ModelSlot
   /** app 自动合并（TK-557） */
   appMerge: boolean
 }
@@ -126,6 +132,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     hibernateIdleMin: cfg.autoHibernate?.idleMin === undefined ? '' : String(cfg.autoHibernate.idleMin),
     modelProfile: cfg.modelProfile ?? '',
     directToArchitect: cfg.directToArchitect === true,
+    research: cfg.research === true,
+    researchSlot: cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT,
     appMerge: cfg.appMerge === true
   }
 }
@@ -145,6 +153,7 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   }
   const checks = mergeChecksOfForm(f.mergeChecks)
   if (!checks.ok) return checks.error
+  if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
   if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
   for (const [k, v] of Object.entries(f.extra)) {
@@ -183,6 +192,8 @@ export function settingsPatchOf(
   }
   if (f.modelProfile !== (cfg.modelProfile ?? '')) patch.modelProfile = f.modelProfile === '' ? null : f.modelProfile
   if (f.directToArchitect !== (cfg.directToArchitect === true)) patch.directToArchitect = f.directToArchitect ? true : null
+  if (f.research !== (cfg.research === true)) patch.research = f.research ? true : null
+  if (f.researchSlot !== (cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT)) patch.researchSlot = f.researchSlot === DEFAULT_RESEARCH_SLOT ? null : f.researchSlot
   if (f.appMerge !== (cfg.appMerge === true)) patch.appMerge = f.appMerge ? true : null
   return Object.keys(patch).length > 0 ? patch : undefined
 }

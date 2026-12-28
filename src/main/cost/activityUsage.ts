@@ -13,6 +13,8 @@ import type { UsageRecord } from './transcriptReader'
 export interface ActivityUsageEntry extends SummaryUsage {
   /** 调用时间（ISO） */
   t: string
+  /** 为哪个讨论或任务花的（D-n / TK-n）；只有调研会记 */
+  ref?: string
 }
 
 export const activityUsageFile = (projectDir: string): string => join(projectDir, 'activity-usage.jsonl')
@@ -58,11 +60,15 @@ export function activityEntriesToRecords(entries: readonly ActivityUsageEntry[],
     i: e.inputTokens,
     o: e.outputTokens ?? 0,
     cw: e.cacheWriteTokens ?? 0,
-    cr: e.cacheReadTokens ?? 0
+    cr: e.cacheReadTokens ?? 0,
+    ...(e.ref !== undefined ? { ref: e.ref } : {})
   }))
 }
 
 export const activityMinuteRows = (entries: readonly ActivityUsageEntry[], session: string = ACTIVITY_SESSION): MinuteRow[] => aggregateMinutes(activityEntriesToRecords(entries, session))
+
+/** 调研助手调用记录（项目目录下） */
+export const researchUsageFile = (projectDir: string): string => join(projectDir, 'research-usage.jsonl')
 
 /** 一次性审查调用记录（项目目录下，TK-556） */
 export const reviewUsageFile = (projectDir: string): string => join(projectDir, 'review-usage.jsonl')
