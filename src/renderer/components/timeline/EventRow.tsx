@@ -5,7 +5,7 @@ import { canMoveInput } from '@shared/moveInput'
 import { isReplyable } from '@shared/reply'
 import { entryBody, type TimelineEntry } from '@shared/timeline'
 import type { FlagshipEvent } from '@shared/types'
-import { formatEventTime, kindClass } from '../../eventStyle'
+import { barFade, formatEventTime, kindClass } from '../../eventStyle'
 import { decorateMentions } from '../../mentionLogic'
 import { eventCopyMarkdown } from '../../messageMenu'
 import { monitorEventAction } from '../../monitorLogic'
@@ -181,9 +181,11 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
   const canMove = !inScope && fromUser && !event.targetRef && movedTo === undefined && now !== undefined && canMoveInput([event], event.seq, now).ok
   const resendable = fromUser && movedTo === undefined && state.undelivered === true && routes.length === 0
   const copyText = eventCopyMarkdown(event)
+  const colorClass = isMessage && !fromUser ? (isUserAuthor(event.actor) ? 'ev-user' : event.kind === 'question_to_user' || asked ? 'ev-question' : 'ev-post') : kindClass(event.kind, level, { acked, noticeLevel: event.level, recovered })
+  const fade = barFade(event.ts, now, colorClass, asked?.question.answered)
   const cls = [
     'event',
-    isMessage && !fromUser ? (isUserAuthor(event.actor) ? 'ev-user' : event.kind === 'question_to_user' || asked ? 'ev-question' : 'ev-post') : kindClass(event.kind, level, { acked, noticeLevel: event.level, recovered }),
+    colorClass,
     asked && !asked.question.answered ? 'waiting' : '',
     movedTo !== undefined ? 'moved' : '',
     state.inConversation ? 'in-conversation' : '',
@@ -232,6 +234,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
       data-author={event.actor}
       {...(inScope && isMessage ? { 'data-testid': asked ? 'question-comment' : 'entry-card', 'data-entry-index': ownNo === undefined ? undefined : ownNo - 1, 'data-qc': asked ? (asked.question.resolution ?? 'pending') : undefined } : {})}
     >
+      {fade > 0 ? <span className="event-fade" style={{ opacity: fade }} aria-hidden /> : null}
       {/* 分组模式下已并入原消息分组的追问：原消息就在附近，不再重复显示引用摘要（TK-484）；未并组的回复仍显示 */}
       {event.replyTo && !state.followUp ? (
         <button type="button" className="reply-quote" data-testid="reply-quote" title="跳到原消息" onClick={() => view.jumpTo(event.replyTo?.seq ?? 0)}>

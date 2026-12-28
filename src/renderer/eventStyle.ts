@@ -25,3 +25,17 @@ export function formatEventTime(ts: string, now?: number): string {
   if (now === undefined || d.toDateString() === new Date(now).toDateString()) return time
   return `${d.getMonth() + 1}月${d.getDate()}日 ${time}`
 }
+
+const FADE_MS = 60 * 60_000
+/** 留一点原来的颜色，一小时后仍能看出是谁发的 */
+const FADE_MAX = 0.82
+/** 随时间变淡的颜色；告警、待处理的确认与未回答的提问不变淡 */
+const FADING = new Set(['ev-user', 'ev-post', 'ev-routed', 'ev-info', 'ev-recovered'])
+
+/** 左侧色条变淡的程度（D-138）：0 = 原色，一小时后到最淡。先快后慢，让最近几分钟的消息也分得出先后。 */
+export function barFade(ts: string, now: number | undefined, colorClass: string, answered = false): number {
+  const at = Date.parse(ts)
+  if (now === undefined || Number.isNaN(at) || !(FADING.has(colorClass) || (colorClass === 'ev-question' && answered))) return 0
+  const age = Math.min(Math.max(now - at, 0) / FADE_MS, 1)
+  return Math.round(Math.sqrt(age) * FADE_MAX * 100) / 100
+}
