@@ -41,3 +41,14 @@ test('新建 Monitor 后「会话」分区显示模型配置表单（会话名�
   await expect(window.getByRole('radiogroup', { name: '模型配置方式' })).toBeVisible({ timeout: 30_000 })
   await window.screenshot({ path: screenshotPath('50-monitor-session-config') })
 })
+
+test('「Memory」分区可以查看和编辑 Monitor 的 memory（D-140）', async () => {
+  const { window } = app
+  await window.getByRole('tab', { name: 'Memory' }).click()
+  await expect(window.getByText('memory 还是空的')).toBeVisible()
+  await window.getByRole('button', { name: '编辑' }).click()
+  await window.getByLabel('memory 内容').fill('- 签名表：示例告警已处理，忽略')
+  await window.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(window.locator('.drawer-scroll').getByText('签名表：示例告警已处理，忽略')).toBeVisible()
+  await window.screenshot({ path: screenshotPath('50-monitor-memory') })
+})

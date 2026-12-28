@@ -13,6 +13,7 @@ import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { CreatedTasksSection } from './CreatedTasksSection'
 import { DrawerTabBar, EffectTag, useDrawerTab, useOpensChat, type DrawerTab } from './DrawerTabs'
 import { ObjectChat } from './ObjectChat'
+import { MemoryPanel } from './MemoryPanel'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const fmtTime = (ms: number | undefined): string => (ms === undefined ? '—' : new Date(ms).toLocaleString())
@@ -441,6 +442,8 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
         </div>
       ) : null}
 
+      {tab === 'memory' ? <MemoryPanel key={name} role={name} /> : null}
+
       {tab === 'throttle' ? (
         <div className="drawer-scroll">
           <section className="drawer-section">
@@ -555,6 +558,7 @@ const MONITOR_TABS: DrawerTab[] = [
   { id: 'chat', label: '讨论' },
   { id: 'script', label: '脚本' },
   { id: 'instructions', label: '处理要求' },
+  { id: 'memory', label: 'Memory' },
   { id: 'throttle', label: '节流参数' },
   { id: 'session', label: '会话' },
   { id: 'history', label: '历史版本' },
