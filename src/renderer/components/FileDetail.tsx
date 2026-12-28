@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isBindableFile, parseFileRef, type FilePreview } from '@shared/fileRefs'
+import { csvKindOf } from '../csvLogic'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { canComposePreview, previewHint } from '../filePreviewLogic'
 import { codeLanguageOf } from '../codeLanguage'
@@ -10,6 +11,7 @@ import { useStore } from '../store'
 import { useTypingPing } from '../useTypingPing'
 import { AttachmentStrip } from './Attachments'
 import { CodeView } from './CodeView'
+import { CsvView, type CsvMode } from './CsvView'
 import { TopicFrame } from './HtmlTopic'
 import { Markdown } from './Markdown'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
@@ -26,6 +28,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
   const line = parsed?.line
   const [preview, setPreview] = useState<FilePreview | null | undefined>(undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [csvMode, setCsvMode] = useState<CsvMode>('table')
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
@@ -98,8 +101,11 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
         return <div className="empty-hint" data-testid="file-info-only">{preview.reason ?? '文件含不可见字符，不能预览。'}</div>
       case 'toolarge':
         return <div className="empty-hint" data-testid="file-info-only">{preview.reason ?? '文件超过 1MB，不提供预览。'}</div>
-      default:
-        return <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
+      default: {
+        const code = <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
+        const csv = csvKindOf(path)
+        return csv ? <CsvView text={preview.text ?? ''} kind={csv} line={line} mode={csvMode} onMode={setCsvMode} source={code} /> : code
+      }
     }
   })()
 

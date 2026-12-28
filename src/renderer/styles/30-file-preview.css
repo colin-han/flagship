@@ -29,3 +29,17 @@
 .file-code code span.hljs-deletion { color: var(--code-del); }
 .file-code code span.hljs-emphasis { font-style: italic; }
 .file-code code span.hljs-strong { font-weight: 600; }
+
+/* CSV / TSV 表格预览（TK-605）。颜色都走主题变量，明暗主题通用。 */
+.csv-view { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.csv-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.csv-modes { display: flex; gap: 4px; }
+.csv-scroll { overflow: auto; max-height: max(240px, calc(100vh - 380px)); border: 1px solid var(--border); border-radius: 4px; }
+.csv-table { border-collapse: separate; border-spacing: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; }
+.csv-table th, .csv-table td { max-width: 320px; padding: 2px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csv-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-active); font-weight: 600; }
+.csv-table .csv-line { text-align: right; font-weight: 400; opacity: 0.6; user-select: none; }
+.csv-table thead .csv-line { opacity: 1; }
+.csv-table tr.hit > * { background-image: linear-gradient(color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent), color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent)); }
+.topic-box.text-topic .topic-body .csv-view { padding: 6px; }
+.topic-box.text-topic .topic-body .csv-scroll { max-height: 320px; }
