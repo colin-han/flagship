@@ -58,7 +58,7 @@ export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | nul
     // 刚滚过、滚动事件还没送达时，这一段是用户要滚的，不能拉回去
     const scrolled = el.scrollTop - s.top
     if (scrolled <= -1) s.up = true
-    if (scrolled <= -1 && el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_BOTTOM) s.stick = false
+    if (scrolled <= -1 && el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_BOTTOM) s.stick = gate.current.stickAfterScroll(s.stick, false)
     if (s.stick && !editing() && gate.current.allowsScroll()) el.scrollTop = el.scrollHeight
     else {
       for (const r of s.rows) {
@@ -77,7 +77,7 @@ export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | nul
     if (!el) return
     const up = st.current.up || el.scrollTop < st.current.top
     st.current.up = false
-    st.current.stick = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
+    st.current.stick = gate.current.stickAfterScroll(st.current.stick, el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM)
     capture()
     onMove.current(up)
   }, [scrollerRef, capture])

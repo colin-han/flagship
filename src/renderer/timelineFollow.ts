@@ -26,6 +26,11 @@ export interface FollowGate {
   resume(stickBottom: boolean): boolean
   /** 自动贴底 effect 判断：此刻是否允许程序滚动 */
   allowsScroll(): boolean
+  /**
+   * 发生滚动后的贴底状态。暂停期间保持原值：此时用户滚不动（滚轮会先关菜单），
+   * 滚动来自保持可见行不动的位置修正或内容变矮时的 clamp，不代表用户离开了底部。
+   */
+  stickAfterScroll(stick: boolean, atBottom: boolean): boolean
 }
 
 export function createFollowGate(): FollowGate {
@@ -39,7 +44,8 @@ export function createFollowGate(): FollowGate {
       count -= 1
       return count === 0 && stickBottom
     },
-    allowsScroll: () => count === 0
+    allowsScroll: () => count === 0,
+    stickAfterScroll: (stick, atBottom) => (count === 0 ? atBottom : stick)
   }
 }
 

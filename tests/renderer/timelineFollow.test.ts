@@ -9,6 +9,15 @@ import { anchorOffsetFor, createFollowGate, tickMenuAnchor, type MenuAnchorOffse
  */
 
 describe('FollowGate（菜单打开期间暂停自动贴底）', () => {
+  it('菜单打开期间的滚动是程序修正位置（上方内容消失等），不改贴底状态', () => {
+    const gate = createFollowGate()
+    expect(gate.stickAfterScroll(true, false)).toBe(false) // 平时：离开底部就不再跟随
+    gate.pause()
+    expect(gate.stickAfterScroll(true, false)).toBe(true)
+    expect(gate.stickAfterScroll(false, true)).toBe(false)
+    expect(gate.resume(gate.stickAfterScroll(true, false))).toBe(true) // 关闭后补滚
+    expect(gate.stickAfterScroll(false, true)).toBe(true)
+  })
   it('默认放行：贴底时新事件自动滚到底', () => {
     const gate = createFollowGate()
     expect(gate.allowsScroll()).toBe(true)

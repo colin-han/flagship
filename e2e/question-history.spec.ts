@@ -299,6 +299,9 @@ test('表格行、代码行、mermaid 的标记对准位置；有无标记时正
   const marks = card.locator('[data-testid="topic-mark"]')
   await expect(card.locator('[data-testid="mermaid-block"]')).toBeVisible()
   await expect(marks).toHaveCount(3)
+  // 图渲染完、mermaid-block 出现时，色条可能还停在占位文字的高度（ResizeObserver 晚一拍重量）：先等它跟上
+  const block = card.locator('[data-testid="mermaid-block"]')
+  await expect.poll(async () => Math.abs((await marks.nth(2).boundingBox())!.height - (await block.boundingBox())!.height)).toBeLessThan(2)
   const [row, code, diagram] = await Promise.all([0, 1, 2].map(async (i) => (await marks.nth(i).boundingBox())!))
   const tr = (await card.locator('tbody tr').boundingBox())!
   expect(Math.abs(row!.y - tr.y)).toBeLessThan(2)
@@ -307,7 +310,7 @@ test('表格行、代码行、mermaid 的标记对准位置；有无标记时正
   expect(code!.y).toBeGreaterThan(pre.y + code!.height)
   expect(code!.y + code!.height).toBeLessThan(pre.y + pre.height - code!.height / 2)
   expect(code!.height).toBeLessThan(24)
-  const mermaid = (await card.locator('[data-testid="mermaid-block"]').boundingBox())!
+  const mermaid = (await block.boundingBox())!
   expect(Math.abs(diagram!.height - mermaid.height)).toBeLessThan(2)
   await marks.nth(1).click()
   await expect(window.locator('[data-testid="topic-pop"] ins')).toContainText(['20'])
