@@ -146,6 +146,10 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true })).toEqual({ directToArchitect: true })
     expect(settingsPatchOf({ ...cfg, directToArchitect: true }, { ...settingsFormOf(cfg), directToArchitect: false })).toEqual({ directToArchitect: null })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), appMerge: true })).toEqual({ appMerge: true })
+    // 调研交给只读临时 agent：要和「消息直达 Architect」一起打开
+    expect(settingsFormProblem({ ...settingsFormOf(cfg), research: true })).toContain('要和「消息直达 Architect」一起打开')
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true, research: true, researchSlot: 'worker-high' })).toEqual({ directToArchitect: true, research: true, researchSlot: 'worker-high' })
+    expect(settingsPatchOf({ ...cfg, researchSlot: 'worker-high' }, settingsFormOf(cfg))).toEqual({ researchSlot: null })
     const bare = { ...cfg, mergeChecks: undefined }
     expect(settingsFormProblem({ ...settingsFormOf(bare), appMerge: true })).toContain('需要先设置合并检查')
     expect(settingsFormProblem({ ...settingsFormOf({ ...cfg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toBeNull()

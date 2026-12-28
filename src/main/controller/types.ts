@@ -24,6 +24,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { AppMerger } from '../review/appMerger'
+import type { ResearchService } from '../research/researchService'
 import type { MainTasks } from '../review/mainTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
@@ -313,6 +314,10 @@ export interface ProjectContext {
   stress: StressService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
+  /** 调研助手：开关关闭时不接新的 */
+  research: ResearchService
+  /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
+  reportsPending?: boolean
   /** 主任务与子任务：派单前同步主线、合回前的用户确认 */
   mainTasks: MainTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */

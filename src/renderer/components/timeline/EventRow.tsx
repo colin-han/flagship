@@ -36,6 +36,8 @@ export interface RowState {
   undelivered?: boolean
   movedTo?: string
   now?: number
+  /** 所在会话分组里最新一条消息的时间：色条据此变淡（D-141） */
+  newest?: string
   inputStatus?: InputStatus
   /** 排在某条输入下面的回应 */
   inConversation?: boolean
@@ -182,7 +184,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
   const resendable = fromUser && movedTo === undefined && state.undelivered === true && routes.length === 0
   const copyText = eventCopyMarkdown(event)
   const colorClass = isMessage && !fromUser ? (isUserAuthor(event.actor) ? 'ev-user' : event.kind === 'question_to_user' || asked ? 'ev-question' : 'ev-post') : kindClass(event.kind, level, { acked, noticeLevel: event.level, recovered })
-  const fade = barFade(event.ts, now, colorClass, asked?.question.answered)
+  const fade = barFade(event.ts, state.newest, colorClass, asked?.question.answered)
   const cls = [
     'event',
     colorClass,

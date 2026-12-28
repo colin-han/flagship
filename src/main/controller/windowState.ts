@@ -171,6 +171,7 @@ export class WindowStateService {
           const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
           return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
         }),
+        ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),
         ...(merging ? [{ session: 'app 合并', task: appMergeLine({ enabled: true, current: merging, queue: [], held: [] }) }] : [])
       ]
     }

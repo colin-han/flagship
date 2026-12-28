@@ -71,7 +71,7 @@ export class RoleSwitchService {
     const names = roles.filter((r) => ctx.sessionNames[r] !== undefined)
     this.pushSessions(ctx)
     await ctx.events
-      .append({ actor, kind: 'session_status', text: on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行` })
+      .append({ actor, kind: 'session_status', text: names.length === 0 ? (on ? switchedOnText(key) : `已关闭「${label}」`) : on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行` })
       .catch((e: unknown) => console.error('[开关] 写入事件失败：', errMsg(e)))
     if (on) {
       await this.hooks[key].onEnabled?.(ctx)
@@ -170,6 +170,17 @@ export class RoleSwitchService {
     this.done.add(id)
     await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${role} 已停止（「${ROLE_SWITCHES[key].label}」已打开${finished ? '' : `，等待收尾超过 ${maxWait / 60_000} 分钟`}）` })
     return true
+  }
+}
+
+/** 「调研交给只读临时 agent」的专属步骤：不停用角色。 */
+export function researchHooks(): RoleSwitchHooks {
+  return {
+    drained: async () => true,
+    // 已在跑的跑完；等着随下一条消息送达的报告改为空闲时写出
+    onDisabled: async (ctx) => {
+      ctx.injectors.get(ctx.sessionNames['architect'])?.unpark()
+    }
   }
 }
 

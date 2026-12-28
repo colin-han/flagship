@@ -503,6 +503,7 @@ export class ProjectLifecycleService {
       for (const name of ctx.sessions.keptStopped()) ctx.manuallyStopped.add(name) // 重启前被手动停止 / 禁用下线的：巡检不当作意外离线
       startup?.mark(`${slug}: 在线会话已确认（${ctx.sessions.list().map((s) => `${s.role}=${s.status}`).join(' ')}）`)
       if (ctx.activated) ctx.appMerge.start()
+      if (ctx.activated) void ctx.research.activate().catch((e: unknown) => console.error('[调研] 启动恢复失败：', errMsg(e)))
     } finally {
       if (ctx.activated) {
         ctx.sessions.startPolling()
@@ -605,7 +606,16 @@ export class ProjectLifecycleService {
     ctx.activated = true
     const slug = ctx.cfg.slug
     if (this.h.started.add(slug)) this.broadcastRunning()
-    void this.h.restorePendingInjections(ctx)
+    // 上次没送到的调研报告先放回去，再放其他待送达的消息：报告要排在用户的下一条消息前面
+    ctx.reportsPending = true
+    void ctx.research
+      .restoreReports()
+      .catch((e: unknown) => console.error('[调研] 放回待送达的报告失败：', errMsg(e)))
+      .then(() => this.h.restorePendingInjections(ctx))
+      .finally(() => {
+        ctx.reportsPending = false
+        this.h.flushInjectors(ctx)
+      })
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
     // 讨论入库（D-74）：先把旧的 Artifact 讨论迁移成文档讨论（一次性、可重入），再开始跟随已绑定的文件
     void ctx
@@ -762,6 +772,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
+    ctx.research.stop()
     ctx.mergeDefer.stop()
     ctx.quick.stop()
     for (const name of Object.values(ctx.sessionNames)) this.h.ptyHub.detach(name)
@@ -776,6 +787,7 @@ export class ProjectLifecycleService {
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
     const merging = ctx.appMerge.active
     if (merging) busy.push(`app 正在合并（${appMergeLine({ enabled: true, current: merging, queue: [], held: [] })}）`)
+    for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
     return this.h.deps.host.confirm(windowId, {
       message: `${action}项目 ${ctx.cfg.name} 前，还有 agent 正在工作`,
@@ -818,6 +830,7 @@ export class ProjectLifecycleService {
       }
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
+      await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)

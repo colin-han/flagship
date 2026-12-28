@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { parseAnswer, parseDiscussionBody, isUserAuthor } from '@flagship/board-core'
 import type { ProjectConfig } from '../../shared/types'
 import type { RunStats, RunStatsQuery, StatMessage, WorkerUsage } from '../../shared/runStats'
+import { ResearchStore, researchDir, type ResearchRecord } from '../research/researchStore'
 import { isWorker } from '../../shared/roles'
 import type { EventLog } from '../store/eventLog'
-import { bucketStarts, busyBuckets, busyIntervals, duration, flowDurations, flowStats, latencyStats, longestTurns, mergeIntervals, sleepIntervals, type Interval } from './aggregate'
+import { bucketStarts, busyBuckets, busyIntervals, duration, flowDurations, flowStats, latencyStats, longestTurns, mergeIntervals, sleepIntervals, summarize, type Interval } from './aggregate'
 import { extractMessages, type MessageInput, type ReviewThreadInfo } from './messages'
 import { RunLogReader } from './runLog'
 
@@ -113,11 +114,14 @@ export class RunStatsService {
     const workerRows: WorkerUsage[] = []
     let workerSince: number | undefined
     const turns: RunStats['architect']['longest'] = []
+    const research: ResearchRecord[] = []
 
     for (const { cfg, cache, events } of picked) {
       const input: MessageInput = { project: cfg.slug, events, deliveries: cache.runLog.deliveries, threads: await this.reviewThreads(cfg.slug, cache), now }
       const first = extractMessages(input)
       messages.push(...extractMessages({ ...input, isFormOnly: await this.formOnly(cfg.slug, first) }))
+
+      research.push(...(await new ResearchStore(researchDir(this.deps.projectDir(cfg.slug))).list()).filter((r) => Date.parse(r.createdAt) >= from))
 
       const intervals = busyIntervals(cache.runLog.busy, now)
       const since = cache.runLog.busy[0]?.at
@@ -146,6 +150,12 @@ export class RunStatsService {
     const sinces = [...architects.values()].flatMap((a) => (a.since === undefined ? [] : [a.since]))
     return {
       latency,
+      research: {
+        count: research.length,
+        failed: research.filter((r) => r.status === 'failed').length,
+        cancelled: research.filter((r) => r.status === 'cancelled').length,
+        done: summarize(research.flatMap((r) => (r.status === 'done' && r.finishedAt ? [duration(Date.parse(r.createdAt), Date.parse(r.finishedAt), cut)] : [])))
+      },
       ...(ackSince ? { ackSince } : {}),
       architect: {
         ...(sinces.length ? { since: Math.min(...sinces) } : {}),

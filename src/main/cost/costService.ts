@@ -1,12 +1,13 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ACTIVITY_ROLE, ACTIVITY_SESSION, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
+import { ACTIVITY_ROLE, ACTIVITY_SESSION, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, RESEARCH_ROLE, RESEARCH_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
 import { roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
-import { activityEntriesToRecords, activityMinuteRows, activityUsageFile, readActivityUsage, reviewUsageFile } from './activityUsage'
+import type { MinuteRow } from './minuteStore'
+import { activityEntriesToRecords, activityMinuteRows, activityUsageFile, readActivityUsage, researchUsageFile, reviewUsageFile } from './activityUsage'
 import { evalUsageFile, jevEntriesToRecords, jevMinuteRows, readJevUsage, triageUsageFile } from './jevUsage'
 import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
 
@@ -25,6 +26,8 @@ export interface CostServiceDeps {
   /** 项目的事件与任务（缺省读磁盘上的 events.jsonl / tasks，由调用方注入） */
   events: (slug: string) => Promise<FlagshipEvent[]>
   tasks: (slug: string) => Promise<Task[]>
+  /** 讨论标题：调研的费用可能记在讨论上 */
+  discussions?: (slug: string) => Promise<Array<{ id: string; title: string }>>
   /** 价格覆盖（settings.costPrices） */
   prices?: () => Readonly<Record<string, ModelPrice>> | undefined
   /** ~/.claude/projects，默认取当前用户的 */
@@ -241,6 +244,22 @@ export class CostService {
     return readActivityUsage(reviewUsageFile(this.deps.projectDir(slug)))
   }
 
+  /** 调研助手调用记录（项目目录下 research-usage.jsonl） */
+  private researchEntries(slug: string): ReturnType<typeof readActivityUsage> {
+    return readActivityUsage(researchUsageFile(this.deps.projectDir(slug)))
+  }
+
+  /** 一个项目最近 30 天每分钟的用量（各会话与几种单独记账的调用都在内）。 */
+  async minuteRowsOf(cfg: ProjectConfig): Promise<MinuteRow[]> {
+    return [
+      ...(await this.indexFor(cfg).minuteRows()),
+      ...jevMinuteRows(await this.triageEntries(cfg.slug)),
+      ...activityMinuteRows(await this.activityEntries(cfg.slug)),
+      ...activityMinuteRows(await this.reviewEntries(cfg.slug), REVIEW_SESSION),
+      ...activityMinuteRows(await this.researchEntries(cfg.slug), RESEARCH_SESSION)
+    ]
+  }
+
   /** Jev 评测调用记录（不属于任何项目，数据目录下） */
   private evalEntries(): ReturnType<typeof readJevUsage> {
     return readJevUsage(evalUsageFile(this.deps.dataDir))
@@ -257,13 +276,14 @@ export class CostService {
       sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE, group: 'infra' })
       sessions.set(ACTIVITY_SESSION, { role: ACTIVITY_ROLE, group: 'infra' })
       sessions.set(REVIEW_SESSION, { role: REVIEW_ROLE, group: 'infra' })
+      sessions.set(RESEARCH_SESSION, { role: RESEARCH_ROLE, group: 'infra' })
       out.push({
         slug: cfg.slug,
         name: cfg.name,
-        records: [...(await idx.all()), ...jevEntriesToRecords(await this.triageEntries(cfg.slug)), ...activityEntriesToRecords(await this.activityEntries(cfg.slug)), ...activityEntriesToRecords(await this.reviewEntries(cfg.slug), REVIEW_SESSION)],
+        records: [...(await idx.all()), ...jevEntriesToRecords(await this.triageEntries(cfg.slug)), ...activityEntriesToRecords(await this.activityEntries(cfg.slug)), ...activityEntriesToRecords(await this.reviewEntries(cfg.slug), REVIEW_SESSION), ...activityEntriesToRecords(await this.researchEntries(cfg.slug), RESEARCH_SESSION)],
         events: await this.deps.events(cfg.slug),
         sessions,
-        tasks: new Map((await this.deps.tasks(cfg.slug)).map((t) => [t.id, { title: t.title, status: t.status }]))
+        tasks: new Map<string, { title: string; status: string }>([...(await this.deps.tasks(cfg.slug)).map((t) => [t.id, { title: t.title, status: t.status }] as const), ...((await this.deps.discussions?.(cfg.slug)) ?? []).map((d) => [d.id, { title: d.title, status: '讨论' }] as const)])
       })
     }
     // 「未归属」（TK-475）：只在「全部项目」视图里出现；已被项目认领的助手会话不重复计入；Jev 评测（TK-485）也记在这里
@@ -298,12 +318,12 @@ export class CostService {
     await this.refresh()
     for (const cfg of await this.deps.listProjects()) {
       if (q.projects && q.projects.length > 0 && !q.projects.includes(cfg.slug)) continue
-      const idx = this.indexFor(cfg)
       const sessions = new Map(cfg.sessions.map((s) => [this.deps.sessionName(cfg.slug, s.role), { role: s.role }]))
       sessions.set(JEV_TRIAGE_SESSION, { role: JEV_TRIAGE_ROLE })
       sessions.set(ACTIVITY_SESSION, { role: ACTIVITY_ROLE })
       sessions.set(REVIEW_SESSION, { role: REVIEW_ROLE })
-      projects.push({ slug: cfg.slug, name: cfg.name, rows: [...(await idx.minuteRows()), ...jevMinuteRows(await this.triageEntries(cfg.slug)), ...activityMinuteRows(await this.activityEntries(cfg.slug)), ...activityMinuteRows(await this.reviewEntries(cfg.slug), REVIEW_SESSION)], sessions })
+      sessions.set(RESEARCH_SESSION, { role: RESEARCH_ROLE })
+      projects.push({ slug: cfg.slug, name: cfg.name, rows: await this.minuteRowsOf(cfg), sessions })
     }
     if (!q.projects || q.projects.length === 0) {
       const evalRows = jevMinuteRows(await this.evalEntries())

@@ -70,6 +70,8 @@ export interface SessionInjectorOptions {
   onQueued?: (key: string) => void
   /** 一条消息成功写出后回调（跨项目沟通据此确认对方已接收，TK-361） */
   onDelivered?: (key: string, info: { busy: boolean; immediate: boolean }) => void | Promise<void>
+  /** 暂存的内容随某条消息写出后回调 */
+  onParkedDelivered?: (key: string) => void
   now?: () => number
 }
 
@@ -81,10 +83,15 @@ interface QueuedInjection {
   immediate: boolean
   /** app 事件，但要落盘：app 重启后仍要送达（重启后不为它唤醒） */
   durable: boolean
+  /** 由调用方自己落盘并在重启后补送（调研报告） */
+  managed: boolean
   createdAt: number
 }
 
-const persisted = (q: QueuedInjection): boolean => q.immediate || q.durable || !q.wake
+const persisted = (q: QueuedInjection): boolean => !q.managed && (q.immediate || q.durable || !q.wake)
+
+/** 随后一条消息一起写出的内容（调研报告）与那条消息之间的分隔行。 */
+export const PARKED_SEPARATOR = '===== 以下是新消息 ====='
 
 /**
  * 向某个会话的 PTY 注入 app 事件（如走查）。与 TriageBridge 的区别：只在会话**空闲**时写出
@@ -93,6 +100,8 @@ const persisted = (q: QueuedInjection): boolean => q.immediate || q.durable || !
  */
 export class SessionInjector {
   private readonly queue: QueuedInjection[] = []
+  /** 不单独叫醒会话的内容：等下一条消息写出时拼在它前面，一次写出 */
+  private parked: { key: string; text: string }[] = []
   private flushing = false
   private readonly hold: StartupHold
 
@@ -101,15 +110,30 @@ export class SessionInjector {
   }
 
   /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
-  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean } = {}): boolean {
+  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean; managed?: boolean } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
     // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
-    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, createdAt: (this.opts.now ?? Date.now)() }
+    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, managed: opts.managed === true, createdAt: (this.opts.now ?? Date.now)() }
     this.push(entry)
     this.opts.onQueued?.(key)
     if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}) })
     this.flush()
     return true
+  }
+
+  /**
+   * 暂存一段内容：不唤醒会话、不算排队，随写给它的下一条消息送达，并且排在那条前面。落盘由调用方负责。
+   */
+  park(key: string, text: string): void {
+    if (this.parked.some((p) => p.key === key) || this.queue.some((q) => q.key === key)) return
+    this.parked.push({ key, text: sanitizeInput(text) })
+  }
+
+  /** 不再等下一条消息：把暂存的改为普通 app 事件，会话空闲时写出（休眠时不为它唤醒）。 */
+  unpark(): void {
+    const all = this.parked
+    this.parked = []
+    for (const p of all) this.enqueueOnce(p.key, p.text, { wake: false, managed: true })
   }
 
   /** 用户消息排在 app 事件前面，彼此之间保持先后。 */
@@ -123,7 +147,7 @@ export class SessionInjector {
   restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean }): void {
     if (this.queue.some((q) => q.key === entry.key)) return
     const immediate = entry.immediate === true
-    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, createdAt: entry.createdAt })
+    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, managed: false, createdAt: entry.createdAt })
     this.flush()
   }
 
@@ -157,8 +181,9 @@ export class SessionInjector {
         const busyOk = this.queue[0].immediate && status === 'busy' && !this.hold.active(status)
         if (status !== 'idle' && !busyOk) return
         if (this.opts.isReady && !this.opts.isReady()) return
+        const parked = this.parked
         try {
-          this.opts.write(this.opts.sessionName, wrapInput(this.queue[0].text))
+          this.opts.write(this.opts.sessionName, wrapInput(parked.length === 0 ? this.queue[0].text : `${parked.map((p) => p.text).join('\n\n')}\n\n${PARKED_SEPARATOR}\n${this.queue[0].text}`))
         } catch (e) {
           try {
             this.opts.onError?.(e)
@@ -166,6 +191,14 @@ export class SessionInjector {
             // 上报回调自身出错不能影响队列
           }
           return
+        }
+        this.parked = []
+        for (const p of parked) {
+          try {
+            void this.opts.onParkedDelivered?.(p.key)
+          } catch {
+            // 回调出错不能影响队列
+          }
         }
         const done = this.queue.shift()
         if (done) {

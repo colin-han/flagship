@@ -453,6 +453,10 @@ export interface FlagshipApi {
   conditionTest(script: string): Promise<import('../conditionResources').ConditionCheckResult>
   conditionCheckNow(id: string): Promise<void>
   /** app 自动合并（TK-557）：当前项目的合并状态；没有打开项目时返回 null */
+  /** 进行中的调研（当前项目）；没有打开项目时为 null */
+  researchView(): Promise<import('../research').ResearchView | null>
+  researchCancel(id: string): Promise<void>
+  onResearch(cb: (view: import('../research').ResearchView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
   appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>

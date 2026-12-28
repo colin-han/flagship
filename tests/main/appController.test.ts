@@ -1,3 +1,4 @@
+import { RESEARCH_ACTOR } from '../../src/shared/research'
 import { enableTimeline } from '../helpers/timelineBackend'
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
 import { existsSync } from 'node:fs'
@@ -5017,5 +5018,60 @@ describe('app 自动合并的开关（TK-557）', () => {
     await controller.checkHibernate(now + 180 * 60_000)
     await controller.checkHibernate(now + 240 * 60_000)
     expect(ctxOf().sessions.list().some((s) => s.status === 'dormant')).toBe(true)
+  })
+})
+
+describe('调研交给只读临时 agent', () => {
+  const ctxOf = (): ProjectContextT => controller.contexts.get('alpha') as ProjectContextT
+  const toArchitect = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
+  const ready = async (): Promise<void> => {
+    await watchTerminal('bg-alpha-architect')
+    ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
+  }
+
+  it('要和「消息直达 Architect」一起打开；只关后者时一起关掉；不停用任何角色', async () => {
+    await controller.openProject(1, 'alpha')
+    await expect(controller.updateProjectSettings(1, { research: true })).rejects.toThrow('一起打开')
+    await expect(ctxOf().research.start({ question: 'q' })).rejects.toThrow('没有打开')
+    await controller.updateProjectSettings(1, { directToArchitect: true, research: true })
+    expect(ctxOf().cfg).toMatchObject({ directToArchitect: true, research: true })
+    expect(await controller.researchView(1)).toEqual({ items: [] })
+    const texts = (await controller.listEvents(1)).map((e) => e.text)
+    expect(texts.some((t) => t.includes('调研交给只读临时 agent'))).toBe(true)
+    await controller.updateProjectSettings(1, { directToArchitect: null })
+    expect(ctxOf().cfg.research).toBeUndefined()
+  })
+
+  it('app 重启后：上次没送到的报告排在用户的下一条消息前面，一次写出，之后不再送', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { directToArchitect: true, research: true })
+    const r = await ctxOf().research.store.create({ question: '合成问题', inputSeq: 1, createdAt: new Date().toISOString() })
+    await ctxOf().research.store.update(r.id, (x) => void Object.assign(x, { status: 'done', answer: '全文', summary: '合成摘要', userSentAt: 'x' }))
+    await controller.disposeAsync()
+    controller = makeController()
+    await controller.openProject(1, 'alpha')
+    await ready()
+    await controller.sendUserInput(1, '接着做')
+    await waitFor(() => expect(toArchitect().filter((w) => w.includes('接着做'))).toHaveLength(1))
+    const all = toArchitect().join('')
+    expect(all.split('调研报告 R-1（完成）')).toHaveLength(2)
+    expect(all).toMatch(/合成摘要[\s\S]*===== 以下是新消息 =====[\s\S]*用户消息：接着做/)
+    await waitFor(async () => expect((await ctxOf().research.store.get('R-1')).leadSentAt).toBeDefined())
+  })
+
+  it('用户回复调研助手的消息：送给 Architect，引用里有调研编号', async () => {
+    await controller.openProject(1, 'alpha')
+    await controller.updateProjectSettings(1, { directToArchitect: true, research: true })
+    await ready()
+    const m = await ctxOf().events.append({ actor: RESEARCH_ACTOR, kind: 'message_to_user', text: '**调研 R-4**：合成问题\n\n合成回答' })
+    await controller.sendUserInput(1, '那第二种情况呢', [], m.seq)
+    await waitFor(() => expect(toArchitect().filter((w) => /R-4[\s\S]*那第二种情况呢/.test(w))).toHaveLength(1))
+  })
+
+  it('有调研在跑时项目不算空闲', async () => {
+    await controller.openProject(1, 'alpha')
+    const idle = await inspectBackground(ctxOf())
+    vi.spyOn(ctxOf().research, 'working', 'get').mockReturnValue(true)
+    expect((await inspectBackground(ctxOf())).busySessions).toBe(idle.busySessions + 1)
   })
 })

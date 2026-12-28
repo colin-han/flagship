@@ -8,7 +8,9 @@ export const ROLE_SWITCHES = {
   /** 消息直达 Architect（TK-555）：停用 triage 与 task-manager */
   directToArchitect: { label: '消息直达 Architect', roles: ['triage', 'task-manager'] },
   /** app 自动合并（TK-557）：停用 reviewer，由 app 自己执行合并、检查与压力段 */
-  appMerge: { label: 'app 自动合并', roles: ['reviewer'] }
+  appMerge: { label: 'app 自动合并', roles: ['reviewer'] },
+  /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）：不停用角色；要先打开「消息直达 Architect」 */
+  research: { label: '调研交给只读临时 agent', roles: [] }
 } as const satisfies Record<string, { label: string; roles: readonly string[] }>
 
 export type RoleSwitchKey = keyof typeof ROLE_SWITCHES
@@ -19,8 +21,8 @@ export const switchedOnText = (key: RoleSwitchKey): string => `已打开「${ROL
 
 type SwitchConfig = Pick<ProjectConfig, RoleSwitchKey>
 
-/** 开关是否打开（缺省关闭）。 */
-export const switchOn = (cfg: SwitchConfig, key: RoleSwitchKey): boolean => cfg[key] === true
+/** 开关是否打开（缺省关闭）。调研依赖「消息直达 Architect」：报告要赶在用户下一条消息之前送到，只有直达时做得到。 */
+export const switchOn = (cfg: SwitchConfig, key: RoleSwitchKey): boolean => cfg[key] === true && (key !== 'research' || cfg.directToArchitect === true)
 
 /** 被已打开的开关停用的角色。 */
 export function retiredRoles(cfg: SwitchConfig): ReadonlySet<string> {

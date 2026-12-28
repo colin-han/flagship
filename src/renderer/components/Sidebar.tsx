@@ -37,6 +37,7 @@ import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
 import { AppMergeRow } from './AppMergeRow'
+import { ResearchRows } from './ResearchRows'
 import { CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -1009,6 +1010,7 @@ export function Sidebar(): React.JSX.Element {
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
             <AppMergeRow slug={currentSlug} />
+            <ResearchRows slug={currentSlug} />
             <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
           </>

@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildRouting } from '../../../src/shared/routing'
+import { ASSISTANT_TOOLS, type AssistantToolContext } from '../../../src/main/research/assistantTools'
 import { startMcpServer, tokenMatches, writeMcpConfig } from '../../../src/main/mcp/mcpServer'
 import { TaskDiscussionSync } from '../../../src/main/project/taskDiscussionSync'
 import type { ToolContext } from '../../../src/main/mcp/tools'
@@ -62,6 +63,9 @@ let deferred: Array<{ taskId: string; reason: string; detail?: string }>
 /** 非 null 时 deferMerge 返回这段引导文字（TK-46 新流程），且不记录暂缓 */
 let deferGuide: string | null = null
 let archivePlans: Array<[string, unknown, unknown]> = []
+/** 本用例的项目设置覆盖 */
+let projectOver: Partial<ProjectConfig> = {}
+let researchCalls: unknown[][] = []
 let stressCalls: unknown[][]
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
@@ -133,17 +137,31 @@ beforeEach(async () => {
   deferred = []
   deferGuide = null
   archivePlans = []
+  projectOver = {}
+  researchCalls = []
   stressCalls = []
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
   port = await freePort()
   server = await startMcpServer({
     port,
+    resolveResearch: (proj, session, token) =>
+      proj === 'p' && session === 'research-R-1' && tokenMatches('tok-research', token)
+        ? ({ git: { log: async () => 'abc 提交' }, data: { task: async (id: string) => `任务 ${id}` }, exportData: async () => '', runScript: async () => { throw new Error('系统沙箱不可用 SECRET') }, redact: (s: string) => s.replaceAll('SECRET', '***') } as unknown as AssistantToolContext)
+        : undefined,
     resolve: (proj, session, token) => {
       const expected = TOKENS[session]
       if (proj !== 'p' || expected === undefined || !tokenMatches(expected, token)) return undefined
       return {
-        project,
+        project: { ...project, ...projectOver },
+        research: {
+          start: async (i) => {
+            researchCalls.push(['start', i])
+            return '已派出 R-1'
+          },
+          get: async (id) => `全文 ${id}`,
+          cancel: async (id) => `已取消 ${id}`
+        },
         session,
         sessionNames: { worker: 'p-worker', 'ui-worker': 'p-ui-worker', reviewer: 'p-reviewer', 'task-manager': 'p-task-manager', triage: 'p-triage', mon: 'p-mon', architect: 'p-architect' },
         board,
@@ -1906,5 +1924,35 @@ describe('主任务与子任务', () => {
     expect(await textOf(arch, 'task_update', { id: 'TK-1', tentative: false })).toContain('只有用户')
     expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖主任务 TK-1')
     expect((await board.getTask('TK-1')).main?.tentative).toBe(true)
+  })
+})
+
+describe('调研助手（只读临时 agent）', () => {
+  const names = async (c: Client): Promise<string[]> => (await c.listTools()).tools.map((t) => t.name)
+
+  it('research_* 只在两个开关都打开时给 Architect；关闭时工具列表与原来完全一样', async () => {
+    const before = await names(await connect('p-architect'))
+    expect(before.filter((n) => n.startsWith('research_'))).toEqual([])
+    projectOver = { research: true }
+    expect(await names(await connect('p-architect'))).toEqual(before) // 没有打开「消息直达 Architect」：不生效
+    projectOver = { research: true, directToArchitect: true }
+    const c = await connect('p-architect')
+    expect((await names(c)).filter((n) => n.startsWith('research_')).sort()).toEqual(['research_cancel', 'research_get', 'research_start'])
+    expect((await names(await connect('p-worker'))).filter((n) => n.startsWith('research_'))).toEqual([])
+    expect((await callRaw(c, 'research_start', { question: '怎么实现的', inputSeq: 3 })).content[0].text).toBe('已派出 R-1')
+    expect(researchCalls).toEqual([['start', { question: '怎么实现的', inputSeq: 3 }]])
+    expect((await callRaw(c, 'research_get', { id: '../R-1' })).isError).toBe(true)
+  })
+
+  it('助手只拿到自己的只读工具，出错信息也打码；凭证不对或拿去连团队会话都不行', async () => {
+    const c = await connect('research-R-1', 'tok-research')
+    expect((await names(c)).sort()).toEqual([...ASSISTANT_TOOLS].sort())
+    expect((await callRaw(c, 'git_log')).content[0].text).toBe('abc 提交')
+    expect((await callRaw(c, 'task_get', { id: 'TK-1' })).content[0].text).toBe('任务 TK-1')
+    const failed = await callRaw(c, 'run_script', { interpreter: 'sh', script: 'ls' })
+    expect(failed).toMatchObject({ isError: true, content: [{ text: '系统沙箱不可用 ***' }] })
+    expect((await callRaw(c, 'run_script', { interpreter: 'perl', script: 'x' })).isError).toBe(true)
+    await expect(connect('research-R-1', 'tok-arch')).rejects.toThrow()
+    await expect(connect('p-architect', 'tok-research')).rejects.toThrow()
   })
 })
