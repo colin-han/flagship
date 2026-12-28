@@ -1,6 +1,7 @@
 import { attachmentSection } from '../../shared/attachments'
 import { withReplyPrefix } from '../../shared/reply'
 import type { Attachment, ConfigTarget, ReplyTo } from '../../shared/types'
+import { PARKED_SEPARATOR } from './taskReview'
 import { cleanControl } from './triageBridge'
 
 /** app 直接送达的用户消息（TK-555，lead-slot.md §4）：注入 key、正文格式与「是否已经写进会话」的判断。 */
@@ -32,5 +33,8 @@ export function targetMarkOf(queued: string, original: string): string | undefin
   return m && !original.startsWith(m[1]) ? m[1] : undefined
 }
 
-/** 会话记录（transcript 是 JSONL，换行转义成 `\n`）里是否已有这条输入：app 在「已写出、还没记账」之间退出时据此不再送第二次。 */
-export const transcriptHasInput = (transcript: string, seq: number): boolean => transcript.includes(`"[input #${seq}]\\n`)
+/**
+ * 会话记录（transcript 是 JSONL，换行转义成 `\n`）里是否已有这条输入：app 在「已写出、还没记账」之间退出时据此不再送第二次。
+ * 前面带着调研报告一起写出时，它在分隔行之后。
+ */
+export const transcriptHasInput = (transcript: string, seq: number): boolean => [`"`, `${PARKED_SEPARATOR}\\n`].some((before) => transcript.includes(`${before}[input #${seq}]\\n`))

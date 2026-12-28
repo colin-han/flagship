@@ -6,6 +6,7 @@ import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
 import { SessionInjector } from '../project/taskReview'
 import { inputKey, inputSeqOfKey, transcriptHasInput } from '../project/directInput'
+import { reportIdOfKey, reportKey, transcriptHasReport } from '../research/report'
 import { activeSessionNames, retiredRoles } from '../../shared/roleSwitches'
 import { directRouteText, directSummary, parseRoute } from '../../shared/routing'
 import { createTranscriptTailReader } from '../session/contextUsage'
@@ -40,16 +41,19 @@ export class InjectionService {
         sessionName,
         getStatus: () => ctx.sessions.list().find((r) => r.name === sessionName)?.status,
         // 与 triage 相同（I1）：attach 未进入 bracketed paste 前注入会丢失回车，就绪后 'attached' 再 flush。
-        isReady: () => this.h.terminals.readyOrAttach(sessionName),
+        // 项目刚激活、上次没送到的调研报告还没放回来时先不写：它们要排在用户的新消息前面
+        isReady: () => !ctx.reportsPending && this.h.terminals.readyOrAttach(sessionName),
         onError: (e) => console.error(`[注入] 向 ${sessionName} 注入事件失败（已保留在队列中，稍后重试）：`, errMsg(e)),
         wake: () => this.wakeSession(ctx, sessionName),
         onQueued: (key) => ctx.links.queued(sessionName, key),
         onDelivered: (key, info) => {
           const seq = info.immediate ? inputSeqOfKey(key) : undefined
           const recorded = ctx.links.delivered(sessionName, key, seq === undefined ? undefined : directSummary(info.busy))
+          this.noteReport(ctx, key)
           this.onDelivered?.(ctx.cfg.slug, key, sessionName)
           return seq === undefined || recorded ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy)
         },
+        onParkedDelivered: (key) => this.noteReport(ctx, key),
         persist: {
           add: (e) => void ctx.pending.add({ session: sessionName, ...e }),
           remove: (key) => void ctx.pending.remove(sessionName, key)
@@ -58,6 +62,28 @@ export class InjectionService {
       ctx.injectors.set(sessionName, inj)
     }
     return inj
+  }
+
+  private noteReport(ctx: ProjectContext, key: string): void {
+    const id = reportIdOfKey(key)
+    if (id !== undefined) void ctx.research.leadDelivered(id).catch((e: unknown) => console.error('[调研] 记录送达失败：', errMsg(e)))
+  }
+
+  /** 把调研报告送给 Architect：急的立即写出并叫醒，其余随它的下一条消息送达。落盘与重启补送由调研记录负责。 */
+  deliverReport(ctx: ProjectContext, id: string, text: string, urgent: boolean): void {
+    const name = ctx.sessionNames['architect']
+    if (name === undefined) return
+    const inj = this.injectorFor(ctx, name)
+    if (!urgent && ctx.cfg.research === true) return inj.park(reportKey(id), text)
+    if (urgent) this.wakeSession(ctx, name)
+    inj.enqueueOnce(reportKey(id), text, { immediate: urgent, wake: urgent, managed: true })
+  }
+
+  async hasReport(ctx: ProjectContext, id: string): Promise<boolean> {
+    const rec = await ctx.sessions.transcriptOf(ctx.sessionNames['architect'] ?? '')
+    if (!rec) return false
+    const tail = await (this.h.deps.readTranscriptTail ?? createTranscriptTailReader())(rec.cwd, rec.sessionId, TRANSCRIPT_CHECK_BYTES)
+    return tail !== undefined && transcriptHasReport(tail, id)
   }
 
   /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */

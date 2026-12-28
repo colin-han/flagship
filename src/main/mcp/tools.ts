@@ -1,4 +1,5 @@
 import { needsConfirm } from '@flagship/board-core'
+import type { ResearchStartInput } from '../research/researchService'
 import { freeBranchName } from '../git/branchName'
 import { mainClaimText, mainTag, mainTaskLines } from './mainTaskText'
 import { relatedText } from './relatedMessages'
@@ -63,6 +64,8 @@ export interface ToolContext {
   repoDocs?: RepoDocService
   /** 审查讨论（D-122）；缺省时 review_comment_reply 不可用、discussion_get 不带改动内容 */
   reviews?: ReviewService
+  /** 调研助手（docs/requirements/readonly-agents.md）；只有 architect 且项目打开了开关时才注册相应工具 */
+  research?: { start: (i: ResearchStartInput) => Promise<string>; get: (id: string) => Promise<string>; cancel: (id: string) => Promise<string> }
   /** 小改动直改（D-122） */
   quick?: QuickChangeService
   /** agent 操控（TK-356）：写入类请求的确认框架；缺省时 flagship_* 写入工具不可用 */
@@ -712,6 +715,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     if (callerRole() !== 'architect') throw new Error('只有 architect 可以使用小改动直改')
     if (!ctx.quick) throw new Error('本项目不支持小改动直改')
     return ctx.quick
+  }
+
+  if (switchOn(ctx.project, 'research') && callerRole() === 'architect' && ctx.research) {
+    const research = ctx.research
+    const researchId = z.string().regex(/^R-\d+$/)
+    server.registerTool(
+      'research_start',
+      {
+        description: '派一个只读的调研助手查一个问题，立即返回编号 R-n，不用等。传了 inputSeq 时完整回答由 app 直接发给用户，你收到一份报告。用法见 guide(research)',
+        inputSchema: { question: z.string().min(1).max(4000), background: z.string().max(20_000).optional().describe('它看不到你的对话：写必要的已知信息和要看哪里'), inputSeq: inputSeqParam, target: z.string().max(200).optional().describe('要看改动的提交或分支（代码审查）'), continueFrom: researchId.optional().describe('接着哪一次调研查（追问）') }
+      },
+      (i) => guarded(() => research.start(i))
+    )
+    server.registerTool('research_get', { description: '调研全文：回答、依据、没把握的地方，以及所用脚本和输出', inputSchema: { id: researchId } }, ({ id }) => guarded(() => research.get(id)))
+    server.registerTool('research_cancel', { description: '取消还没结束的调研；app 不会告诉用户，由你回复', inputSchema: { id: researchId } }, ({ id }) => guarded(() => research.cancel(id)))
   }
 
   server.registerTool(

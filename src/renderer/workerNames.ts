@@ -2,6 +2,7 @@ import type { SessionConfig } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
+import { RESEARCH_ACTOR, RESEARCH_LABEL } from '@shared/research'
 
 /** 对外显示：`text` 为主文本（显示名，没有则 `W-n`），`ref` 为弱标签 `W-n`；非会话名（用户、系统等）原样返回、没有 ref。 */
 export interface NameLabel {
@@ -40,6 +41,7 @@ export function buildNameBook(
 }
 
 export function labelOf(name: string, book: NameBook): NameLabel {
+  if (name === RESEARCH_ACTOR) return { text: RESEARCH_LABEL, full: RESEARCH_LABEL }
   return book.get(name) ?? { text: name, full: name }
 }
 

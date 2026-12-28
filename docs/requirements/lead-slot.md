@@ -112,6 +112,8 @@ flowchart LR
 
 ### Architect 怎样及时响应（TK-566）
 
+> 打开「调研交给只读临时 agent」后，本节里「后台助手」的规则换成：要查才能答的只读问题一律派给调研助手，由 app 把结果同时送给用户和 Architect，见 [readonly-agents.md](readonly-agents.md)。
+
 **为什么**：Architect 是用户的主要对话对象，但它常在做一件长工作（读代码、查日志、起草文档、跑长测试），用户发来的消息要等很久才有回音。做法是先回一句，把费时的工作交出去或转成任务，而不是让它做完再答。
 
 **做法**（写在 `resources/prompts/architect.md` 的「响应用户」一节，六条）：

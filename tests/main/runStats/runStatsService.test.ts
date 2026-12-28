@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RunStatsService } from '../../../src/main/runStats/runStatsService'
 import { RunLogReader, RunLogWriter } from '../../../src/main/runStats/runLog'
+import { RESEARCH_ACTOR } from '../../../src/shared/research'
+import { ResearchStore, researchDir } from '../../../src/main/research/researchStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { ProjectConfig } from '../../../src/shared/types'
 
@@ -66,5 +68,23 @@ describe('RunStatsService', () => {
     const restarted = await service(() => Date.now() + 1000).compute(query)
     expect(restarted.latency.total).toEqual(second.latency.total)
     expect((await svc.compute({ ...query, projects: ['other'] })).latency.messages).toBe(0)
+  })
+
+  it('调研：次数、耗时中位数、失败次数；助手直接给用户的结果算「给出结果」，没查成的先行答复不算', async () => {
+    const events = new EventLog(root)
+    const at = Date.now()
+    const a = await events.append({ actor: 'user', kind: 'user_input', text: '合成问题一' })
+    const b = await events.append({ actor: 'user', kind: 'user_input', text: '合成问题二' })
+    await events.append({ actor: RESEARCH_ACTOR, kind: 'message_to_user', text: '结果', inputSeq: a.seq })
+    await events.append({ actor: RESEARCH_ACTOR, kind: 'message_to_user', text: '没查成', inputSeq: b.seq, ack: true })
+    const store = new ResearchStore(researchDir(root))
+    for (const [status, ms] of [['done', 60_000], ['done', 120_000], ['done', 240_000], ['failed', 1000], ['cancelled', 1000]] as const) {
+      const r = await store.create({ question: 'q', createdAt: new Date(at - ms).toISOString() })
+      await store.update(r.id, (x) => void Object.assign(x, { status, finishedAt: new Date(at).toISOString() }))
+    }
+    const out = await service(() => Date.now() + 1000).compute(query)
+    expect(out.research).toMatchObject({ count: 5, failed: 1, cancelled: 1, done: { count: 3, medianMs: 120_000 } })
+    expect(out.latency.total.count).toBe(2)
+    expect(out.latency.result.count).toBe(1)
   })
 })

@@ -735,6 +735,7 @@ if (settings) {
         mcp = await startMcpServer({
           port: paths.mcpPort,
           resolve: (p, s, t) => c.resolveMcp(p, s, t),
+          resolveResearch: (p, s, t) => c.resolveResearchMcp(p, s, t),
           resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t),
           external: c.external.api(await writeCliAccess(paths.dataDir, paths.mcpPort))
         })

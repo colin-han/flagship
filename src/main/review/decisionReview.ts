@@ -3,17 +3,14 @@
  * `claude -p`：只有读文件和搜索的工具（默认权限模式，工作目录与 --add-dir 之外读不到），不读任何设置与 MCP，不落会话记录；
  * 环境经 cleanEnv 后按 reviewer 槽位的 Model Provider 设置，密钥只走环境变量，不进命令行与日志。
  */
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveSessionRuntime, type ModelDefaults, type ModelProfiles, type ModelSlot } from '../../shared/modelProfiles'
-import type { ModelProvider } from '../../shared/types'
+import type { ModelDefaults, ModelProfiles, ModelSlot } from '../../shared/modelProfiles'
 import { appendActivityUsage } from '../cost/activityUsage'
 import { recordExec } from '../execStats'
-import { ensureLoopbackNoProxy } from '../session/loginEnv'
-import { cleanEnv, providerExists, resolveProfile } from '../session/modelProvider'
+import { claudeFailure, maskValues, OneShotError, oneShotEnv, oneShotRuntime, parseClaudeOutput, profileSecrets, runClaude, usageOf, type OneShotRuntime } from '../session/oneShotClaude'
 import type { SummaryUsage } from '../activity/summarizer'
 import { readChanges, readFileAt, type ChangedFile } from './decisionDiff'
 import { collectEvidence, type Evidence, type EvidenceBoard, type Source } from './decisionEvidence'
@@ -41,7 +38,7 @@ export const REVIEW_PROMPT = [
   '没有违背时 violations 为空数组。'
 ].join('\n')
 
-export type DecisionRuntime = { model: string; profile: ModelProvider } | { awaitingNetwork: string }
+export type DecisionRuntime = OneShotRuntime
 
 /** reviewer 槽位的模型与 Provider（与常驻 reviewer 会话同一套解析）；缺密钥等抛错。 */
 export function decisionReviewRuntime(opts: {
@@ -52,20 +49,13 @@ export function decisionReviewRuntime(opts: {
   defaults?: ModelDefaults
 }): DecisionRuntime {
   const session = opts.sessions.find((s) => s.role === 'reviewer') ?? { profileSlot: 'reviewer' as const, model: opts.defaultModel, modelProvider: '' }
-  const r = resolveSessionRuntime(session, { profiles: opts.profiles, projectProfile: opts.projectProfile, modelProviderExists: providerExists, defaultModel: opts.defaultModel, defaults: opts.defaults })
-  if (r.awaitingNetwork !== undefined) return { awaitingNetwork: r.awaitingNetwork }
-  const profile = resolveProfile(r.modelProvider)
-  if (!profile) throw new Error(`未知的 Model Provider：${r.modelProvider}`)
-  return { model: r.model, profile }
+  return oneShotRuntime({ session, profiles: opts.profiles, projectProfile: opts.projectProfile, defaultModel: opts.defaultModel, defaults: opts.defaults })
 }
 
 export const decisionReviewArgs = (model: string, addDir?: string): string[] => [
   '-p', '--model', model, '--system-prompt', REVIEW_PROMPT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'default', '--setting-sources', '',
   '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'json', ...(addDir ? ['--add-dir', addDir] : [])
 ]
-
-export const decisionReviewEnv = (base: NodeJS.ProcessEnv, sessionEnv: Record<string, string>, profile: ModelProvider): Record<string, string> =>
-  ensureLoopbackNoProxy({ ...cleanEnv(base), ...sessionEnv, ...Object.fromEntries(profile.clear.map((k) => [k, ''])), ...profile.set })
 
 export type DecisionReviewResult = { opinions: string[]; usage: SummaryUsage[] } & (
   | { verdict: 'ok' }
@@ -99,83 +89,6 @@ export interface DecisionReviewDeps {
 
 export type DecisionReviewer = (input: DecisionReviewInput, signal: AbortSignal) => Promise<DecisionReviewResult>
 
-class Incomplete extends Error {
-  constructor(message: string, readonly retryable: boolean) {
-    super(message)
-  }
-}
-
-interface ClaudeRun {
-  stdout: string
-  code: number | null
-}
-
-/** 超时 / 取消时结束整个进程组（claude 自己拉起的子进程一起结束）。 */
-function runClaude(binary: string, args: string[], input: string, opts: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; onSpawn?: (pid: number) => void }): Promise<ClaudeRun> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
-    if (child.pid !== undefined) opts.onSpawn?.(child.pid)
-    let stdout = ''
-    let failure: Incomplete | undefined
-    const kill = (why: Incomplete): void => {
-      failure ??= why
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
-      } catch {
-        child.kill('SIGKILL')
-      }
-    }
-    const timer = setTimeout(() => kill(new Incomplete(`审查超时（超过 ${Math.round(opts.timeoutMs / 1000)} 秒）`, true)), opts.timeoutMs)
-    const onAbort = (): void => kill(new Incomplete('审查已取消', false))
-    opts.signal.addEventListener('abort', onAbort, { once: true })
-    const done = (): void => {
-      clearTimeout(timer)
-      opts.signal.removeEventListener('abort', onAbort)
-    }
-    child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString('utf8')
-    })
-    child.stdin.on('error', () => undefined) // 进程已退出时写 stdin 的 EPIPE
-    child.on('error', (e) => {
-      done()
-      reject(new Incomplete(`启动 claude 失败：${e.message}`, false))
-    })
-    child.on('close', (code) => {
-      done()
-      if (failure) reject(failure)
-      else resolve({ stdout, code })
-    })
-    child.stdin.end(input)
-  })
-}
-
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
-
-interface ClaudeOutput {
-  result?: unknown
-  is_error?: unknown
-  subtype?: unknown
-  modelUsage?: Record<string, Record<string, unknown>>
-}
-
-function parseOutput(stdout: string): ClaudeOutput | undefined {
-  try {
-    const v: unknown = JSON.parse(stdout)
-    return typeof v === 'object' && v !== null ? (v as ClaudeOutput) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-const usageOf = (out: ClaudeOutput | undefined): SummaryUsage[] =>
-  Object.entries(out?.modelUsage ?? {}).map(([model, u]) => ({
-    model,
-    inputTokens: num(u['inputTokens']),
-    outputTokens: num(u['outputTokens']),
-    cacheWriteTokens: num(u['cacheCreationInputTokens']),
-    cacheReadTokens: num(u['cacheReadInputTokens'])
-  }))
-
 /** 资料放进带随机后缀的标签里：资料内容没法伪造结束标签。 */
 function buildInput(evidence: Evidence, files: readonly ChangedFile[], opts: { diffDir?: string; docDir?: string }): string {
   const nonce = randomBytes(4).toString('hex')
@@ -200,7 +113,7 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
     let usage: SummaryUsage[] = []
     let secrets: string[] = []
     let tmp: string | undefined
-    const redact = (s: string): string => secrets.reduce((out, secret) => out.split(secret).join('***'), s)
+    const redact = (s: string): string => maskValues(s, secrets)
     try {
       signal.throwIfAborted()
       const files = await readChanges(cwd, base, head, signal)
@@ -213,10 +126,10 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
       try {
         runtime = deps.runtime()
       } catch (e) {
-        throw new Incomplete(e instanceof Error ? e.message : String(e), false)
+        throw new OneShotError(e instanceof Error ? e.message : String(e), false)
       }
-      if ('awaitingNetwork' in runtime) throw new Incomplete(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
-      secrets = Object.entries(runtime.profile.set).filter(([k, v]) => /TOKEN|KEY|SECRET|PASSWORD|BEARER/i.test(k) && v.length >= 6).map(([, v]) => v)
+      if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
+      secrets = profileSecrets(runtime.profile)
 
       const bigDiff = files.reduce((n, f) => n + f.text.length, 0) > (deps.inlineDiffLimit ?? INLINE_DIFF_LIMIT)
       const bigDocs = evidence.docs.reduce((n, d) => n + d.text.length, 0) > INLINE_DOCS_LIMIT
@@ -232,32 +145,31 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
       recordExec('claude:decision-review')
       const run = await runClaude(deps.binary(), decisionReviewArgs(runtime.model, tmp), input, {
         cwd,
-        env: decisionReviewEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
+        env: oneShotEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
         timeoutMs: deps.timeoutMs ?? REVIEW_TIMEOUT_MS,
         signal,
+        what: '审查',
         ...(onSpawn ? { onSpawn } : {})
       })
-      const out = parseOutput(run.stdout)
+      const out = parseClaudeOutput(run.stdout)
       usage = usageOf(out)
       const t = new Date().toISOString()
       for (const u of usage) await appendActivityUsage(deps.usageFile, { t, ...u })
-      if (run.code !== 0 || out?.is_error === true) {
-        const detail = typeof out?.result === 'string' && out.result !== '' ? out.result : typeof out?.subtype === 'string' ? out.subtype : `退出码 ${run.code}`
-        throw new Incomplete(`claude -p 失败：${detail.slice(0, 300)}`, retryableError(detail))
-      }
+      const detail = claudeFailure(run, out)
+      if (detail !== undefined) throw new OneShotError(`claude -p 失败：${detail.slice(0, 300)}`, retryableError(detail))
       let verdict: ReturnType<typeof parseVerdict>
       try {
         if (typeof out?.result !== 'string') throw new Error('claude -p 的输出不是预期的 JSON')
         verdict = parseVerdict(out.result)
       } catch (e) {
-        throw new Incomplete(`审查输出格式不对：${e instanceof Error ? e.message : String(e)}`, true)
+        throw new OneShotError(`审查输出格式不对：${e instanceof Error ? e.message : String(e)}`, true)
       }
       const { violations, opinions } = checkVerdict(verdict, evidence, files)
       return violations.length > 0 ? { verdict: 'violation', violations, opinions, usage } : { verdict: 'ok', opinions, usage }
     } catch (e) {
       const reason = redact(signal.aborted ? '审查已取消' : e instanceof Error ? e.message : String(e))
       deps.log?.(`[一次性审查] ${taskId} 没能完成：${reason}`)
-      return { verdict: 'incomplete', reason, retryable: signal.aborted ? false : e instanceof Incomplete ? e.retryable : true, opinions: [], usage }
+      return { verdict: 'incomplete', reason, retryable: signal.aborted ? false : e instanceof OneShotError ? e.retryable : true, opinions: [], usage }
     } finally {
       if (tmp) await rm(tmp, { recursive: true, force: true })
     }
