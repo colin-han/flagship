@@ -152,6 +152,22 @@ export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInte
 export const DENIED_TOOLS = ['EnterWorktree', 'ExitWorktree'] as const
 
 /**
+ * 用不上的内置工具（D-142）：说明文字每次请求都占 token，禁用后不再发给模型。
+ * 依据是 2026-12 三周约 2,580 份会话记录、4.7 万次工具调用：下列工具除 AskUserQuestion（3 次）、PushNotification（1 次）外都是 0 次。
+ * 提问、任务清单、后台通知在 Flagship 里有自己的做法。仍有人用的（Monitor、ScheduleWakeup、Cron*、WebSearch、Agent、Skill）不在此列。
+ */
+export const UNUSED_TOOLS = [
+  'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate',
+  'Workflow', 'ReportFindings', 'ShareOnboardingGuide', 'NotebookEdit', 'LSP', 'PushNotification', 'RemoteTrigger',
+  'PublishPlugin', 'SavePlugin', 'McpTaskCheck', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool'
+] as const
+
+/** 同时关掉工作流和 Claude Code 自带的 skill；插件、用户和项目自己的 skill 不受影响。只关自带 skill 而不禁用 Workflow，启动 token 反而变多（实测）。 */
+const UNUSED_FEATURES = { disableWorkflows: true, disableBundledSkills: true } as const
+/** 每个会话启动都带全部 skill 的说明，是启动 token 里最大的一块：每条只留开头这么多字（D-143），skill 本身不少、照常可点名使用。 */
+const SKILL_DESC_MAX_CHARS = 120
+
+/**
  * 会话 `--settings`：先放固定的会话环境（PATH/LANG/代理，使会话环境不取决于谁拉起了 claude 守护进程），
  * 再按 profile 清除/设置——profile 的键总是优先。
  */
@@ -159,7 +175,7 @@ export function buildSettings(
   profile: ModelProvider,
   sessionEnv: Record<string, string> = {},
   opts: { followUserStatusLine?: boolean; contextLimit?: number; disabledPlugins?: readonly string[] } = {}
-): { env: Record<string, string>; crossSessionInbound: 'accept'; permissions: { deny: string[] }; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
+): { env: Record<string, string>; crossSessionInbound: 'accept'; permissions: { deny: string[] }; disableWorkflows: true; disableBundledSkills: true; skillListingMaxDescChars: number; statusLine?: typeof QUIET_STATUS_LINE; enabledPlugins?: Record<string, false> } {
   const env: Record<string, string> = { ...sessionEnv }
   // 会话 context 上限（TK-95）：Claude Code 原生的自动压缩窗口；profile 的键优先，仍可覆盖。
   if (opts.contextLimit !== undefined) env[CONTEXT_LIMIT_ENV] = String(opts.contextLimit)
@@ -175,7 +191,9 @@ export function buildSettings(
   return {
     env: finalEnv,
     crossSessionInbound: 'accept',
-    permissions: { deny: [...DENIED_TOOLS] },
+    permissions: { deny: [...DENIED_TOOLS, ...UNUSED_TOOLS] },
+    ...UNUSED_FEATURES,
+    skillListingMaxDescChars: SKILL_DESC_MAX_CHARS,
     ...(opts.followUserStatusLine ? {} : { statusLine: QUIET_STATUS_LINE }),
     ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {})
   }

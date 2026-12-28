@@ -11,7 +11,8 @@ import {
   profileNames,
   profileSpec,
   resolveProfile,
-  type StartSpec
+  type StartSpec,
+  UNUSED_TOOLS
 } from '../../../src/main/session/modelProvider'
 
 const baseSpec: StartSpec = {
@@ -91,9 +92,18 @@ describe('TK-324：禁止 EnterWorktree / ExitWorktree', () => {
     expect(s.permissions.deny).toEqual(expect.arrayContaining(['EnterWorktree', 'ExitWorktree']))
     const args = buildStartArgs({ ...baseSpec, sessionEnv: { PATH: '/x' }, disabledPlugins: ['p@m'] })
     const parsed = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { deny: string[] }; env: Record<string, string>; enabledPlugins: Record<string, boolean> }
-    expect(parsed.permissions.deny).toEqual(['EnterWorktree', 'ExitWorktree'])
+    expect(parsed.permissions.deny).toEqual(['EnterWorktree', 'ExitWorktree', ...UNUSED_TOOLS])
     expect(parsed.env.PATH).toBe('/x')
     expect(parsed.enabledPlugins).toEqual({ 'p@m': false })
+  })
+})
+
+describe('D-142：关掉用不上的默认功能', () => {
+  it('禁用没人用的工具、工作流和自带 skill；会话要用的工具不受影响', () => {
+    const s = buildSettings(BUILTIN_PROFILES['claude-official'])
+    expect(s).toMatchObject({ disableWorkflows: true, disableBundledSkills: true, skillListingMaxDescChars: 120 })
+    expect(s.permissions.deny).toEqual(expect.arrayContaining(['AskUserQuestion', 'TaskCreate', 'Workflow']))
+    for (const used of ['Bash', 'Read', 'Edit', 'Write', 'SendMessage', 'ListAgents', 'ToolSearch', 'Skill', 'Agent', 'Monitor', 'TaskStop', 'ScheduleWakeup', 'CronCreate', 'WebSearch']) expect(s.permissions.deny).not.toContain(used)
   })
 })
 
