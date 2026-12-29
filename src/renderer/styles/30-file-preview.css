@@ -37,7 +37,14 @@
 .csv-scroll { overflow: auto; max-height: max(240px, calc(100vh - 380px)); border: 1px solid var(--border); border-radius: 4px; }
 .csv-table { border-collapse: separate; border-spacing: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; }
 .csv-table th, .csv-table td { max-width: 320px; padding: 2px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.csv-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-active); font-weight: 600; }
+.csv-table thead { position: sticky; top: 0; z-index: 1; }
+.csv-table thead th { background: var(--bg-active); font-weight: 600; }
+.csv-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-left: auto; }
+.csv-search { width: 160px; min-width: 0; }
+.csv-sort { display: flex; gap: 4px; align-items: center; width: 100%; min-height: 18px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.csv-head-name { overflow: hidden; text-overflow: ellipsis; }
+.csv-arrow { font-size: 9px; opacity: 0.8; }
+.csv-filters input { width: 100%; min-width: 56px; font: inherit; font-weight: 400; }
 .csv-table .csv-line { text-align: right; font-weight: 400; opacity: 0.6; user-select: none; }
 .csv-table thead .csv-line { opacity: 1; }
 .csv-table tr.hit > * { background-image: linear-gradient(color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent), color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent)); }
