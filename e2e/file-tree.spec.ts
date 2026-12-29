@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
@@ -327,6 +327,11 @@ test('文件页：子仓库、被忽略的文件与 git 状态（TK-610）', asy
   put('services/api/out.txt')
   put('node_modules/pkg/index.js')
   put('draft.md', '# 草稿\n')
+  // 符号链接：指向文件、指向子仓库里的目录；子仓库 broken 的 .git 是空目录，它的 git 状态读取会失败（TK-611）
+  symlinkSync('README.md', join(repo, 'readme-link.md'))
+  symlinkSync('services/api', join(repo, 'api-link'))
+  mkdirSync(join(repo, 'broken', '.git'), { recursive: true })
+  put('broken/notes.md', '# 损坏\n')
   // 新仓库要先标记为已被 Claude Code 信任（临时 HOME），否则建项目预检不通过
   const claudeJson = join(app.env.home, '.claude.json')
   const cfg = JSON.parse(readFileSync(claudeJson, 'utf8')) as { projects: Record<string, unknown> }
@@ -354,6 +359,10 @@ test('文件页：子仓库、被忽略的文件与 git 状态（TK-610）', asy
   await expect(win2.locator('[data-path=".git"]')).toHaveCount(0)
   await expect(win2.locator('[data-path="draft.md"] [data-testid="file-tree-git"]')).toHaveText('U')
   await expect(win2.locator('[data-path="services"] [data-testid="file-tree-git-dir"]')).toBeVisible()
+  // 符号链接标记：文件链接与目录链接各自的说明；git 状态读取失败的子仓库有提示
+  await expect(win2.locator('[data-path="readme-link.md"] [data-testid="file-tree-link"]')).toHaveAttribute('aria-label', '符号链接')
+  await expect(win2.locator('[data-path="api-link"] [data-testid="file-tree-link"]')).toHaveAttribute('aria-label', '指向目录的符号链接')
+  await expect(win2.getByTestId('file-tree-status-error').filter({ hasText: '子仓库 broken 的 git 状态读取失败' })).toBeVisible()
 
   // 子仓库：带标记、默认收起；展开后按自己的规则区分忽略与状态
   const api = win2.locator('[data-path="services/api"]')
@@ -377,4 +386,11 @@ test('文件页：子仓库、被忽略的文件与 git 状态（TK-610）', asy
   await expect(win2.locator('[data-path="services/api/main.ts"]')).toBeVisible()
   await win2.getByTestId('file-tree-filter').fill('index.js')
   await expect(win2.getByTestId('file-tree-filter-info')).toContainText('0 个路径')
+  // 筛选时读不到的子仓库：列出提示，重试后仍读不到就仍然提示
+  await win2.getByTestId('file-tree-filter').fill('notes')
+  const brokenNote = win2.getByTestId('file-tree-subrepo-note').filter({ hasText: '子仓库 broken' })
+  await expect(brokenNote).toBeVisible()
+  await brokenNote.getByTestId('file-tree-subrepo-retry').click()
+  await expect(brokenNote).toBeVisible()
+  await win2.getByTestId('file-tree-filter').fill('')
 })

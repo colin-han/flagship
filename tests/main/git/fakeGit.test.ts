@@ -114,6 +114,17 @@ describe('假 git 与真 git 结果一致', () => {
     ])
   })
 
+  it('忽略查询两步（TK-611）：--no-index 只匹配规则，已跟踪的命中后再用 ls-files --cached 去掉', () => {
+    compare([
+      ...start,
+      put('.gitignore', 'out/\n*.log\n'), put('out/x', 'x'), put('d/e.log', 'x'), put('d/f.log', 'x'),
+      g('add -f out/x'), g('commit -q -m', '强制跟踪一个被忽略的文件'),
+      { git: g('check-ignore -z --no-index --stdin'), input: 'out/x\0d/e.log\0d/f.log\0a.txt\0' },
+      { git: g('check-ignore -z --stdin'), input: 'out/x\0d/e.log\0' },
+      g('--literal-pathspecs ls-files -z --cached --', 'out/x', 'd/e.log', 'd/f.log'),
+    ])
+  })
+
   it('分支、引用、切换', () => {
     compare([
       ...start,

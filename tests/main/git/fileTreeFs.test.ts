@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect } from 'vitest'
 import { both, it } from '../../helpers/realGit'
-import { listDirs, parseStatusZ, treeStatus } from '../../../src/main/files/fileTreeFs'
+import { ignoredPaths, listDirs, parseStatusZ, treeStatus } from '../../../src/main/files/fileTreeFs'
 import { resolveProjectFile } from '../../../src/main/files/projectFiles'
 import { subRepoOf, subRepoTree } from '../../../src/main/files/subRepos'
 import { defaultGit } from '../../../src/main/update/selfUpdate'
@@ -116,5 +116,36 @@ describe('按磁盘列目录与子仓库（TK-610）', () => {
     const s = await treeStatus(root)
     expect(s.errors.map((e) => e.repo)).toEqual(['broken'])
     expect(s.changes.length).toBeGreaterThan(0)
+  })
+})
+
+describe('忽略查询两步（TK-611）', () => {
+  let base: string
+  let root: string
+  const git = (...args: string[]): Promise<string> => defaultGit(root, ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args])
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), 'flagship-ignore-'))
+    root = join(base, 'repo')
+    await mkdir(join(root, 'out'), { recursive: true })
+    await mkdir(join(root, 'd'), { recursive: true })
+    await writeFile(join(root, '.gitignore'), 'out/\n*.log\n')
+    await writeFile(join(root, 'out', 'x'), 'x\n')
+    await writeFile(join(root, 'a.txt'), 'x\n')
+    await git('init', '-q', '-b', 'main')
+    await git('add', '-A')
+    await git('add', '-f', 'out/x')
+    await git('commit', '-q', '-m', 'init')
+    await writeFile(join(root, 'd', 'e.log'), 'x\n')
+  })
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true })
+  })
+
+  both('已跟踪但匹配规则的文件不算忽略；未跟踪且匹配的算；没有命中的也不报', async () => {
+    expect([...(await ignoredPaths(root, ['out/x', 'd/e.log', 'a.txt']))]).toEqual(['d/e.log'])
+    expect([...(await ignoredPaths(root, ['out']))]).toEqual(['out'])
+    expect([...(await ignoredPaths(root, ['a.txt']))]).toEqual([])
+    expect([...(await ignoredPaths(root, []))]).toEqual([])
   })
 })

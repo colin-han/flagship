@@ -25,11 +25,25 @@ const isGitName = (name: string): boolean => name.toLowerCase() === '.git'
 const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false)
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** `repo` 仓库里给定的路径（相对该仓库）哪些被忽略（已跟踪的文件不算）。 */
+/** 每次 `ls-files` 最多带的路径数，避免命令行参数过长。 */
+const LS_FILES_BATCH = 500
+
+/**
+ * `repo` 仓库里给定的路径（相对该仓库）哪些被忽略（已跟踪的文件不算）。
+ * 两步：① `check-ignore --no-index` 只匹配规则，耗时不随索引大小增长（TK-611）；② 有命中时再用 `ls-files --cached`
+ * 从命中里去掉已跟踪的。没有命中就不再启动第二次 git。
+ */
 export async function ignoredPaths(repoDir: string, paths: readonly string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set()
-  const out = await readGit(repoDir, ['check-ignore', '-z', '--stdin'], paths.map((p) => `${p}\0`).join(''))
-  return new Set(out.split('\0').filter((p) => p !== ''))
+  const out = await readGit(repoDir, ['check-ignore', '-z', '--no-index', '--stdin'], paths.map((p) => `${p}\0`).join(''))
+  const hits = out.split('\0').filter((p) => p !== '')
+  if (hits.length === 0) return new Set()
+  const tracked = new Set<string>()
+  for (let i = 0; i < hits.length; i += LS_FILES_BATCH) {
+    const listed = await readGit(repoDir, ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--', ...hits.slice(i, i + LS_FILES_BATCH)])
+    for (const p of listed.split('\0')) if (p !== '') tracked.add(p)
+  }
+  return new Set(hits.filter((p) => !tracked.has(p)))
 }
 
 /** 单个文件是否被它所在仓库忽略；判断失败按没忽略处理（主进程的绑定校验另有自己的检查）。 */
