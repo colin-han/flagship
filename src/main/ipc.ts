@@ -605,7 +605,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
       parse(
-        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), skipSchedule: z.literal(true).optional(), notBefore: z.string().max(40).nullable().optional() }),
         patch,
         'patch'
       )

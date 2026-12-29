@@ -1184,6 +1184,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       notBefore?: string
       /** 执行时段（TK-103）：设置；null 清除；不传不变 */
       schedule?: TaskSchedule | null
+      /** 跳过执行时段的本次等待到这个时间（TK-613，仅 app）；重新设置执行时段时自然去掉 */
+      skipScheduleUntil?: string
       /** 依赖的任务号（TK-127）：整体替换；空数组清除；不传不变 */
       dependsOn?: string[]
       /** 所属阶段（TK-182）：P-n；空字符串清除（= "随时"通道）；不传不变 */
@@ -1307,9 +1309,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           if (next) doc.schedule = next
           else delete doc.schedule
           const show = (s: TaskSchedule | undefined): string => (s ? `${formatWindow(s)}${s.tz ? `（${s.tz}）` : ''}` : '无')
-          trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}`)
+          trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}${fromSchedule?.skipUntil ? '（取消本次跳过）' : ''}`)
         }
       }
+      if (patch.skipScheduleUntil !== undefined && doc.schedule) doc.schedule = { ...doc.schedule, skipUntil: patch.skipScheduleUntil }
       const stressFlagChanged = patch.stressCheck !== undefined && patch.stressCheck !== (doc.stressCheck === true)
       if (stressFlagChanged) {
         if (patch.stressCheck) doc.stressCheck = true

@@ -1,5 +1,7 @@
 import path from 'node:path'
 import { withExecScope } from '../execStats'
+import { formatWindow, nextWindowStart } from '../../shared/schedule'
+import { formatInTz } from '../scheduler/cron'
 import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
@@ -75,10 +77,30 @@ export class ReleaseGitService {
   /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
   async updateTaskTiming(windowId: WindowId, taskId: string, patch: TaskTimingPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
+    const skip = patch.skipSchedule ? await this.scheduleSkip(ctx, taskId) : undefined
+    // 负责人接手时会读进展：不写明就可能按原来的等待条件再次暂停（D-146）
+    const release = [
+      ...(patch.notBefore === null || skip ? ['用户解除了定时限制，要求现在就执行：不要再按之前进展里的等待时间或等待条件暂停'] : []),
+      ...(skip ? [skip.note] : [])
+    ]
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.schedule !== undefined ? { schedule: patch.schedule } : {}),
-      ...(patch.notBefore !== undefined ? { notBefore: patch.notBefore ?? '' } : {})
+      ...(skip ? { skipScheduleUntil: skip.until } : {}),
+      ...(patch.notBefore !== undefined ? { notBefore: patch.notBefore ?? '' } : {}),
+      ...(release.length > 0 ? { note: release.join('；') } : {})
     })
+  }
+
+  /** 只跳过执行时段的这一次等待（TK-613）：到下一个窗口开始为止。 */
+  private async scheduleSkip(ctx: ProjectContext, taskId: string): Promise<{ until: string; note: string } | undefined> {
+    const { schedule } = await ctx.board.getTask(taskId)
+    const next = schedule ? nextWindowStart(schedule, this.h.deps.now?.() ?? Date.now()) : undefined
+    if (!schedule || next === undefined) return undefined
+    const tz = schedule.tz ? ` ${schedule.tz}` : '（本机时区）'
+    return {
+      until: new Date(next).toISOString(),
+      note: `执行时段 ${formatWindow(schedule)} 保留，只跳过这一次：到 ${formatInTz(new Date(next), schedule.tz)}${tz} 下一个时段开始前都视为在时段内`
+    }
   }
 
   /** 用户在任务详情里修改难度级别（D-40）/ 需要压力段（TK-438）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
