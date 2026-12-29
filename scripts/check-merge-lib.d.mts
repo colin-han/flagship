@@ -11,6 +11,7 @@ export interface Selector {
 }
 export const SLOW_PROJECT: string
 export const PATH_TESTS: Record<string, string[]>
+export const SCAN_GUARD_TESTS: string[]
 export function classify(files: readonly string[] | undefined): { all: string } | { graph: string[]; tests: string[] }
 export function changedFiles(cwd: string, base: string): { from: string; files: string[] } | undefined
 export function openSelector(root: string): Promise<Selector>
