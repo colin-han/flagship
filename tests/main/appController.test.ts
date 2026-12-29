@@ -3144,6 +3144,23 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     vi.useRealTimers()
   })
 
+  it('跳过本次执行时段（TK-613）：时段保留、记到下一个窗口开始、写进展；重新设置时段后失效', async () => {
+    await controller.openProject(1, 'alpha')
+    const b = await board()
+    const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
+    const id = t?.id ?? ''
+    await controller.updateTaskTiming(1, id, { notBefore: new Date(2026, 10, 17, 15, 0).toISOString() })
+    await controller.updateTaskTiming(1, id, { notBefore: null, skipSchedule: true })
+    let cur = await b?.getTask(id)
+    expect(cur?.notBefore).toBeUndefined()
+    expect(cur?.schedule).toEqual({ window: '18:00-09:00', skipUntil: new Date(2026, 10, 17, 18, 0).toISOString() })
+    expect(cur?.body).toContain('用户解除了定时限制')
+    expect(cur?.body).toContain('只跳过这一次：到 2026-11-17 18:00')
+    await b?.updateTask(id, 'alpha-architect', { schedule: { window: '18:00-09:00' } })
+    cur = await b?.getTask(id)
+    expect(cur?.schedule).toEqual({ window: '18:00-09:00' })
+  })
+
   it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
     await controller.openProject(1, 'alpha')
     const b = await board()
@@ -3159,6 +3176,7 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     cur = await b?.getTask(id)
     expect(cur?.schedule).toBeUndefined()
     expect(cur?.notBefore).toBeUndefined()
+    expect(cur?.body).toContain('用户解除了定时限制') // D-146
     await expect(controller.updateTaskTiming(1, id, { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
     // D-32：app 可能已自动派单；没派就手动派给 worker-1，再由被派的 worker 确认
     await dispatchSettled(b, id)

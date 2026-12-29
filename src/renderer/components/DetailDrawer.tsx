@@ -79,6 +79,7 @@ import { scheduleBadge } from '../scheduleLogic'
 import { TaskBlockEditor } from './TaskBlockEditor'
 import { TaskFold } from './TaskFold'
 import { TaskTimingEditor } from './TaskTimingEditor'
+import { timingHold } from '../taskTimingLogic'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { TaskResourceSection } from './TaskResourceSection'
 import { useNow } from '../useNow'
@@ -488,6 +489,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
         <ParentTaskLine t={t} />
         <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
+        <TimingHoldLine key={t.updatedAt} t={t} />
         {t.status === 'todo' && t.pausedReason ? (
           <div className="task-summary-line" data-testid="task-paused">
             <span className="tag tag-waiting tag-neutral">已暂停</span>
@@ -1339,6 +1341,34 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
         </span>
       </div>
       {content}
+    </div>
+  )
+}
+
+/** 任务详情顶部：被时间限制挡着时，一键解除并立即派单（D-146）。 */
+function TimingHoldLine({ t }: { t: Task }): React.JSX.Element | null {
+  const refreshBoard = useStore((s) => s.refreshBoard)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const hold = timingHold(t)
+  if (!hold) return null
+  const release = (): void => {
+    setError(null)
+    setSaving(true)
+    window.flagship
+      .updateTaskTiming(t.id, hold.patch)
+      .then(() => refreshBoard())
+      .catch((e: unknown) => setError(errMsg(e)))
+      .finally(() => setSaving(false))
+  }
+  return (
+    <div className="task-summary-line" data-testid="timing-hold">
+      <span className="field-label">⏱ 定时</span>
+      <span>{hold.text}</span>
+      <button type="button" className="btn small" disabled={saving} onClick={release} title={[hold.patch.notBefore === null ? '清除「不早于」' : '', hold.patch.skipSchedule ? '执行时段只跳过这一次，执行时段保留' : ''].filter(Boolean).join('；') + '；马上进入派单'} data-testid="timing-release">
+        立即开始
+      </button>
+      {error ? <span className="composer-error">{error}</span> : null}
     </div>
   )
 }

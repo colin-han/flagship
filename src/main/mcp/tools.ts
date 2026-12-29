@@ -899,7 +899,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
-        if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停`)
+        if (t.schedule) lines.push(`执行时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停${t.schedule.skipUntil && Date.parse(t.schedule.skipUntil) > Date.now() ? `；用户要求跳过本次等待，${t.schedule.skipUntil} 前视为在时段内` : ''}`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
         if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).resources.length > 0 ? `（${mutexWaitOf(ctx.resources, t.id) ?? conditionWaitOf(ctx.resources, waitingFor(t).resources) ?? '等独占申请'}；轮到时由 app 自动解除）` : waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')

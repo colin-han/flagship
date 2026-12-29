@@ -20,6 +20,8 @@ export interface DispatchWaitsPush {
 /** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
 export interface TaskTimingPatch {
   schedule?: TaskSchedule | null
+  /** 执行时段保留，只跳过这一次等待（TK-613） */
+  skipSchedule?: true
   /** ISO 时间 */
   notBefore?: string | null
 }

@@ -231,6 +231,8 @@ export interface Scheduler {
 export interface TaskSchedule {
   window: string
   tz?: string
+  /** 用户点了「立即开始」跳过本次等待（TK-613）：此刻之前都视为在时段内（下一个窗口开始时间，ISO）；过期自然失效 */
+  skipUntil?: string
 }
 
 export type EventKind =
