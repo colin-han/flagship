@@ -47,7 +47,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
 /** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
 const AGENT_MESSAGE_MS = 30_000
@@ -630,6 +630,7 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
+    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[集成目录初始化] 补跑失败：', errMsg(e)))
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))

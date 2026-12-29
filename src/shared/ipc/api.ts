@@ -1,3 +1,4 @@
+import type { IntegrationSetupView } from '../integrationSetup'
 import type { WorkerTier } from '../dispatchRules'
 import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
@@ -353,6 +354,12 @@ export interface FlagshipApi {
   updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
+  /** 集成目录的 worktree 初始化状态 */
+  integrationSetupView(): Promise<IntegrationSetupView>
+  /** 对集成目录重新运行 worktree 初始化；失败以 ok=false 返回 */
+  rerunIntegrationSetup(): Promise<{ ok: boolean; error?: string }>
+  /** 在文件管理器里定位集成目录上次初始化的日志 */
+  revealIntegrationSetupLog(): Promise<void>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */

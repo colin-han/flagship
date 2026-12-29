@@ -1,3 +1,4 @@
+import { IntegrationSetupRow } from './IntegrationSetupRow'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
 import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
 import { useState } from 'react'
@@ -298,11 +299,12 @@ export function ProjectSettings(): React.JSX.Element | null {
               <Hint
                 short={
                   <>
-                    修改后只影响<strong>之后新建</strong>的 worktree；已有的可在会话详情里手动重新运行。
+                    修改后只影响<strong>之后新建</strong>的 worktree；已有的可在会话详情里手动重新运行，集成目录在下面重新运行（按已保存的命令）。
                   </>
                 }
-                more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1。"
+                more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1；在集成目录里运行时另有 FLAGSHIP_INTEGRATION=1（子仓库的同名分支可能已被别的目录检出，此时可改用 git worktree add --detach）。集成目录新建后自动执行；已存在而没执行过的，打开项目时补跑一次（仓库目录除外），失败不自动重试。"
               />
+              <IntegrationSetupRow />
             </section>
           ) : null}
 

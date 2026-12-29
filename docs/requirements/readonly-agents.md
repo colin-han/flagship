@@ -21,6 +21,8 @@ Architect 用 `research_start(question, background?, inputSeq?, target?, continu
 
 工作目录是集成目录，开始时的提交号写进结果；查的过程中代码更新了，也会写明更新到了哪个提交。
 
+集成目录的 worktree 初始化（[overview.md](overview.md) §3.1）还没结束时，调研不等它，直接开始；初始化还在进行或上次失败时，结果里注明目录内容可能不全（TK-607）。
+
 ## 3. 结果怎么送
 
 ```mermaid

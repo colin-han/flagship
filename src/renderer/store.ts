@@ -537,7 +537,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => {
           // agent 操控的系统通知（TK-356）：只需打开项目窗口，确认弹窗自己会出现
-          if (!ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetail(ref)
+          if (ref && !ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetail(ref)
         }),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),

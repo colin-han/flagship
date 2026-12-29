@@ -13,6 +13,8 @@ import { recordExec } from '../execStats'
 
 export const ARTIFACT_LOCK = 'flagship-artifact.lock'
 export const RELEASE_LOCK = 'flagship-release.lock'
+/** artifact 锁内容里的标记：持有者是集成目录的 worktree 初始化（内容为 `<pid> <时间> <标记>`） */
+export const SETUP_LOCK_MARK = 'worktree-setup'
 /** 锁文件超过这个时间仍在，视为上次进程崩溃遗留，直接清除 */
 export const STALE_LOCK_MS = 30 * 60_000
 export const DEFAULT_WAIT_LIMIT_MS = 10 * 60_000
@@ -85,23 +87,48 @@ export async function blockedReason(repo: string, mainBranch: string, commonDir:
   return (await blockedInfo(repo, mainBranch, commonDir, deps))?.reason
 }
 
-/** 原子创建 artifact 锁（`wx`）；已被占用返回 false（超过 STALE_LOCK_MS 的遗留锁顺带清除，下次再取）。 */
-export async function tryAcquire(lock: string, now: number): Promise<boolean> {
+const createLock = async (lock: string, now: number, mark?: string): Promise<boolean> => {
   try {
     const fh = await open(lock, 'wx')
-    await fh.writeFile(`${process.pid} ${new Date(now).toISOString()}\n`)
+    await fh.writeFile(`${process.pid} ${new Date(now).toISOString()}${mark ? ` ${mark}` : ''}\n`)
     await fh.close()
     return true
   } catch {
-    // 遗留锁（进程崩溃）：超时后清除
-    const st = await stat(lock).catch(() => undefined)
-    if (st && now - st.mtimeMs > STALE_LOCK_MS) {
-      const owner = await readFile(lock, 'utf8').catch(() => '')
-      console.warn(`[artifact] 清除遗留的 ${ARTIFACT_LOCK}（${owner.trim()}）`)
-      await unlink(lock).catch(() => undefined)
-    }
     return false
   }
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** artifact 锁现在是不是 worktree 初始化持有的 */
+export const heldBySetup = async (lock: string): Promise<boolean> => (await readFile(lock, 'utf8').catch(() => '')).trim().endsWith(SETUP_LOCK_MARK)
+
+/**
+ * 原子创建 artifact 锁（`wx`）；已被占用返回 false（超过 STALE_LOCK_MS 的遗留锁顺带清除，下次再取）。
+ * 初始化持有的锁（定时续期）在持有进程退出后立即回收，不必等超时。
+ */
+export async function tryAcquire(lock: string, now: number, mark?: string): Promise<boolean> {
+  if (await createLock(lock, now, mark)) return true
+  const owner = (await readFile(lock, 'utf8').catch(() => '')).trim()
+  if (owner.endsWith(SETUP_LOCK_MARK) && !alive(Number.parseInt(owner, 10))) {
+    console.warn(`[artifact] 清除已退出进程遗留的 ${ARTIFACT_LOCK}（${owner}）`)
+    await unlink(lock).catch(() => undefined)
+    return createLock(lock, now, mark)
+  }
+  // 遗留锁（进程崩溃）：超时后清除
+  const st = await stat(lock).catch(() => undefined)
+  if (st && now - st.mtimeMs > STALE_LOCK_MS) {
+    console.warn(`[artifact] 清除遗留的 ${ARTIFACT_LOCK}（${owner}）`)
+    await unlink(lock).catch(() => undefined)
+  }
+  return false
 }
 
 /** 本进程内对同一个仓库的提交串行执行 */
@@ -115,7 +142,7 @@ export function withArtifactLock<T>(repo: string, mainBranch: string, fn: () => 
   const run = async (): Promise<T> => {
     const commonDir = (await mustGit(deps, repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
     const lock = join(commonDir, ARTIFACT_LOCK)
-    const start = deps.now()
+    let start = deps.now()
     let delay = 1000
     for (;;) {
       let reason: string
@@ -131,6 +158,10 @@ export function withArtifactLock<T>(repo: string, mainBranch: string, fn: () => 
         await unlink(lock).catch(() => undefined)
         if (blocked.permanent) throw new Error(`集成目录不能提交 artifact：${blocked.reason}`)
         reason = blocked.reason
+      } else if (await heldBySetup(lock)) {
+        // 初始化有自己的超时，结束后一定放锁：一直等，不计入等待上限
+        reason = '集成目录正在执行 worktree 初始化'
+        start = deps.now()
       } else reason = '另一个 artifact 写入正在进行（flagship-artifact.lock）'
       const waited = deps.now() - start
       if (waited + delay > waitLimitMs) throw new Error(`集成目录暂时不能提交 artifact，已等待 ${Math.round(waited / 1000)} 秒：${reason}`)

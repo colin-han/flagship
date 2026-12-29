@@ -249,7 +249,9 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     agentRequestDecide: idle,
     integrationDirtyView: idle,
     integrationQuarantine: idle,
-    integrationRestore: idle
+    integrationRestore: idle,
+    integrationSetupView: async () => ({ dir: '/repo/integration', exists: false, isRepoDir: false, state: 'none' }),
+    rerunIntegrationSetup: async () => ({ ok: true })
   }
 
   const cache = new Map<string, unknown>()

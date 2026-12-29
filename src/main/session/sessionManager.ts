@@ -489,7 +489,7 @@ export class SessionManager extends EventEmitter {
     if (!this.deps.setup) throw new Error('worktree 初始化不可用')
     if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
     const resolved = await this.resolveCwd(cfg)
-    const r = await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
+    const r = cfg.cwd === 'integration' ? await this.deps.setup.integration.run(this.deps.project, resolved.dir, role) : await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
     if (!r) throw new Error('项目未配置 worktree 初始化命令')
     await this.reportSetup(role, r)
     return r
