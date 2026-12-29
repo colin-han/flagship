@@ -21,16 +21,16 @@ export interface Routing {
 
 const DIRECT_BUSY = '已送达（收件人正忙）'
 const DIRECT = '直接送达'
-/** app 直接送达用户消息的说明，记在送达记录上（TK-560）；busy = 送达时收件人正忙。 */
-export const directSummary = (busy: boolean): string => (busy ? DIRECT_BUSY : DIRECT)
+/** app 直接送达用户消息的说明，记在送达记录上（TK-560）；busy = 送达时收件人正忙；why = 收件人是怎么选出来的（Jev 路由、回复直达等，TK-616）。 */
+export const directSummary = (busy: boolean, why?: string): string => (why === undefined ? (busy ? DIRECT_BUSY : DIRECT) : busy ? `${DIRECT_BUSY} · ${why}` : why)
 /** 还没启用时间线数据库的项目：直接送达仍记一条 routed 事件（TK-555）。 */
-export const directRouteText = (target: string, busy: boolean): string => `→ ${target}: ${directSummary(busy)}`
+export const directRouteText = (target: string, busy: boolean, why?: string): string => `→ ${target}: ${directSummary(busy, why)}`
 
 /** app 直接送达某条用户消息的记录：主入口直达的，以及写进讨论 / 任务的；其余送达另有 routed 事件。 */
 export const directRoutes = (e: Pick<FlagshipEvent, 'seq' | 'deliveredTo' | 'entryNo'>): Route[] =>
   (e.deliveredTo ?? []).filter((d) => d.note !== undefined || e.entryNo !== undefined).map((d) => ({ target: d.session, summary: d.note ?? DIRECT, seq: e.seq }))
 /** 送达时收件人是否正忙：时间线显示「已送达，X 正在忙」而不是「处理中」。 */
-export const deliveredWhileBusy = (r: Pick<Route, 'summary'>): boolean => r.summary === DIRECT_BUSY
+export const deliveredWhileBusy = (r: Pick<Route, 'summary'>): boolean => r.summary.startsWith(DIRECT_BUSY)
 
 const ROUTED_TEXT = /^→\s*(\S+?):\s*([\s\S]*)$/
 
@@ -172,7 +172,7 @@ export function findTriageUnforwarded(
   for (const e of events) if (e.inputSeq !== undefined && !NOT_HANDLING.has(e.kind)) handled.add(e.inputSeq)
   const windowMs = o.windowMs ?? UNDELIVERED_WINDOW_MS
   return events.filter((e) => {
-    if (e.kind !== 'user_input' || handled.has(e.seq)) return false
+    if (e.kind !== 'user_input' || handled.has(e.seq) || directRoutes(e).length > 0) return false
     if ((e.mentions?.length ?? 0) > 0 || (e.configTargets?.length ?? 0) > 0) return false
     if (e.targetRef !== undefined) return false
     const sent = Date.parse(e.ts)

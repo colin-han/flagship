@@ -63,13 +63,13 @@ export interface SessionInjectorOptions {
    * 入队时 add、投递成功后 remove；返回的 Promise 失败由钩子自己处理，不影响队列。
    */
   persist?: {
-    add: (entry: { key: string; text: string; createdAt: number; immediate?: true }) => void
+    add: (entry: { key: string; text: string; createdAt: number; immediate?: true; why?: string }) => void
     remove: (key: string) => void
   }
   /** 入队后、写出前回调 */
   onQueued?: (key: string) => void
   /** 一条消息成功写出后回调（跨项目沟通据此确认对方已接收，TK-361） */
-  onDelivered?: (key: string, info: { busy: boolean; immediate: boolean }) => void | Promise<void>
+  onDelivered?: (key: string, info: { busy: boolean; immediate: boolean; why?: string }) => void | Promise<void>
   /** 暂存的内容随某条消息写出后回调 */
   onParkedDelivered?: (key: string) => void
   now?: () => number
@@ -86,6 +86,7 @@ interface QueuedInjection {
   /** 由调用方自己落盘并在重启后补送（调研报告） */
   managed: boolean
   createdAt: number
+  why?: string
 }
 
 const persisted = (q: QueuedInjection): boolean => !q.managed && (q.immediate || q.durable || !q.wake)
@@ -110,13 +111,13 @@ export class SessionInjector {
   }
 
   /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
-  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean; managed?: boolean } = {}): boolean {
+  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean; managed?: boolean; why?: string } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
     // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
-    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, managed: opts.managed === true, createdAt: (this.opts.now ?? Date.now)() }
+    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, managed: opts.managed === true, createdAt: (this.opts.now ?? Date.now)(), ...(opts.why !== undefined ? { why: opts.why } : {}) }
     this.push(entry)
     this.opts.onQueued?.(key)
-    if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}) })
+    if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}), ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
     return true
   }
@@ -144,10 +145,10 @@ export class SessionInjector {
   }
 
   /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。app 事件不唤醒收件人，用户消息（immediate）照常唤醒。 */
-  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean }): void {
+  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean; why?: string }): void {
     if (this.queue.some((q) => q.key === entry.key)) return
     const immediate = entry.immediate === true
-    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, managed: false, createdAt: entry.createdAt })
+    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, managed: false, createdAt: entry.createdAt, ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
   }
 
@@ -208,7 +209,7 @@ export class SessionInjector {
           }
           let noted: void | Promise<void> = undefined
           try {
-            noted = this.opts.onDelivered?.(done.key, { busy: status === 'busy', immediate: done.immediate })
+            noted = this.opts.onDelivered?.(done.key, { busy: status === 'busy', immediate: done.immediate, ...(done.why !== undefined ? { why: done.why } : {}) })
           } catch {
             // 回调出错不能影响队列
           }
