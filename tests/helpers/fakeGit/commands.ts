@@ -981,6 +981,7 @@ export function runGit(argsIn: readonly string[], opts: { cwd: string; env?: Nod
       const [k = '', v = ''] = (args.splice(0, 2)[1] as string).split(/=(.*)/s)
       overrides.push([k.toLowerCase(), v])
     } else if (args[0] === '--literal-pathspecs') literal = Boolean(args.shift())
+    else if (args[0] === '--no-optional-locks') args.shift()
     else break
   }
   try {
@@ -1185,9 +1186,11 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       return `${writeCommit({ tree, parents, author: identity(r, 'AUTHOR'), committer: identity(r, 'COMMITTER'), message: `${message}\n` })}\n`
     }
     case 'check-ignore': {
-      const f = parse(args, '-q')
-      const hits = [...f.rest, ...(f.paths ?? [])].filter((p) => { const rel = r.toRel(p) + (p.endsWith('/') ? '/' : ''); return !r.readIndex().has(rel) && r.isIgnored(rel) })
-      return { code: hits.length > 0 ? 0 : 1, stdout: f.has('-q') ? '' : hits.map((h) => `${h}\n`).join(''), stderr: '' }
+      // 路径从命令行给，或 `-z --stdin` 从标准输入给（NUL 分隔）
+      const f = parse(args, '-q -z --stdin --no-index')
+      const given = f.has('--stdin') ? (input?.toString() ?? '').split('\0').filter((p) => p !== '') : [...f.rest, ...(f.paths ?? [])]
+      const hits = given.filter((p) => { const rel = r.toRel(p) + (p.endsWith('/') ? '/' : ''); return (f.has('--no-index') || !r.readIndex().has(rel)) && r.isIgnored(rel) })
+      return { code: hits.length > 0 ? 0 : 1, stdout: f.has('-q') ? '' : hits.map((h) => `${h}${f.has('-z') ? '\0' : '\n'}`).join(''), stderr: '' }
     }
     case 'fast-import': return fastImport(r, input ?? Buffer.alloc(0))
     default: return unsupported(args)

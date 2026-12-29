@@ -126,3 +126,10 @@
 .repo-settings-diff-label { font-weight: 600; }
 .repo-settings-diff-values { font-size: 12px; color: var(--text-dim, inherit); opacity: 0.85; overflow-wrap: anywhere; }
 .repo-settings-actions { align-items: center; }
+.integration-setup { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.integration-setup-head { display: flex; align-items: center; gap: 10px; }
+.integration-setup-head button { margin-left: auto; }
+.integration-setup-state { font-size: 12px; color: var(--text-dim); }
+.integration-setup-state.failed { color: var(--red); }
+.integration-setup .field-error { color: var(--red); font-size: 12px; }
+.integration-setup-log { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; white-space: pre-wrap; }

@@ -18,7 +18,7 @@ const realRoot = realpathSync(mkdtempSync(join(tmpdir(), 'fake-git-')))
 installMemoryTmp()
 afterAll(() => fs.rmSync(realRoot, { recursive: true, force: true }))
 
-type Step = string[] | { put: string; text: string | Buffer; mode?: number } | { del: string } | { in: string; git: string[] }
+type Step = string[] | { put: string; text: string | Buffer; mode?: number } | { del: string } | { in: string; git: string[] } | { git: string[]; input: string }
 const put = (path: string, text: string | Buffer, mode?: number): Step => ({ put: path, text, ...(mode ? { mode } : {}) })
 const g = (cmd: string, ...more: string[]): string[] => [...cmd.split(' '), ...more]
 const at = (dir: string, cmd: string, ...more: string[]): Step => ({ in: dir, git: g(cmd, ...more) })
@@ -37,7 +37,7 @@ const envAt = (n: number): NodeJS.ProcessEnv => ({
 /** 提示性的文字各版本不同，只比较第一行实质内容 */
 const firstLine = (s: string): string => s.split('\n').find((l) => l !== '' && !l.startsWith('hint:') && !l.startsWith('Preparing')) ?? ''
 
-function play(root: string, steps: readonly Step[], git: (cwd: string, args: string[], n: number) => Result): string[] {
+function play(root: string, steps: readonly Step[], git: (cwd: string, args: string[], n: number, input?: string) => Result): string[] {
   fs.mkdirSync(join(root, 'repo'), { recursive: true })
   const seen = steps.map((s, n) => {
     if (!Array.isArray(s) && 'put' in s) {
@@ -50,8 +50,9 @@ function play(root: string, steps: readonly Step[], git: (cwd: string, args: str
       fs.rmSync(join(root, 'repo', s.del), { recursive: true })
       return `删 ${s.del}`
     }
-    const [dir, args] = Array.isArray(s) ? ['.', s] : [s.in, s.git]
-    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root)), n)
+    const input = !Array.isArray(s) && 'input' in s ? s.input : undefined
+    const [dir, args] = Array.isArray(s) ? ['.', s] : ['in' in s ? s.in : '.', s.git]
+    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root)), n, input)
     return `${dir}$ git ${args.join(' ')}\n[${r.code}] ${r.out}${r.code === 0 ? '' : `\n! ${firstLine(r.err)}`}`.replaceAll(root, '<root>')
   })
   const files: string[] = []
@@ -66,12 +67,12 @@ function play(root: string, steps: readonly Step[], git: (cwd: string, args: str
   visit('.')
   return [...seen, files.join('\n')]
 }
-const real = (cwd: string, args: string[], n: number): Result => {
-  const r = spawnSync('git', args, { cwd, env: envAt(n), encoding: 'utf8' })
+const real = (cwd: string, args: string[], n: number, input?: string): Result => {
+  const r = spawnSync('git', args, { cwd, env: envAt(n), encoding: 'utf8', ...(input === undefined ? {} : { input }) })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
-const fake = (cwd: string, args: string[], n: number): Result => {
-  const r = runGit(args, { cwd, env: envAt(n) })
+const fake = (cwd: string, args: string[], n: number, input?: string): Result => {
+  const r = runGit(args, { cwd, env: envAt(n), ...(input === undefined ? {} : { input: Buffer.from(input) }) })
   return { code: r.code, out: r.stdout.toString(), err: r.stderr }
 }
 let count = 0
@@ -97,6 +98,7 @@ describe('假 git 与真 git 结果一致', () => {
       put('a.txt', lines(12)), put('docs/b.md', '# b\n'), put('文档/中文 名.md', '中\n'), put('.gitignore', 'out/\n*.log\n!keep.log\n/top\n'), put('out/x', 'x'), put('d/e.log', 'x'), put('d/keep.log', 'x'), put('top', 'x'), put('d/top', 'x'),
       g('status --porcelain'), g('status --porcelain -z --untracked-files=all'), g('-c core.quotePath=false status --porcelain'), g('ls-files --others --exclude-standard -z'),
       g('check-ignore -q -- out/x'), g('check-ignore -- a.txt d/e.log'),
+      { git: ['check-ignore', '-z', '--stdin'], input: 'a.txt\0d/e.log\0out\0d/keep.log\0文档/中文 名.md\0' }, { git: ['check-ignore', '-z', '--stdin'], input: 'a.txt\0' }, g('--no-optional-locks status --porcelain -z --untracked-files=all'),
       g('add -A'), g('commit -m', '第一行\n\n正文\n'),
       g('commit -m', '没有改动'), g('commit -q --allow-empty -m', '空提交'),
       put('a.txt', lines(12, { 2: '改 2', 11: '改 11' })), put('run.sh', '#!/bin/sh\n', 0o755), { del: 'docs/b.md' }, g('add run.sh'),
@@ -109,6 +111,17 @@ describe('假 git 与真 git 结果一致', () => {
       g('rev-parse HEAD HEAD~1 HEAD^{tree} HEAD:a.txt'), g('rev-parse --short HEAD'), g('rev-parse --verify nope'), g('rev-parse --verify --quiet refs/heads/nope^{commit}'),
       g('rev-parse --git-dir --git-common-dir'), at('d', 'rev-parse --show-toplevel --git-common-dir'), g('rev-parse --path-format=absolute --git-path MERGE_HEAD'),
       g('cat-file -t HEAD'), g('cat-file -s HEAD:a.txt'), g('cat-file -e HEAD:nope'), g('ls-files'), g('ls-files --error-unmatch -- nope'), at('d', 'ls-files')
+    ])
+  })
+
+  it('忽略查询两步（TK-611）：--no-index 只匹配规则，已跟踪的命中后再用 ls-files --cached 去掉', () => {
+    compare([
+      ...start,
+      put('.gitignore', 'out/\n*.log\n'), put('out/x', 'x'), put('d/e.log', 'x'), put('d/f.log', 'x'),
+      g('add -f out/x'), g('commit -q -m', '强制跟踪一个被忽略的文件'),
+      { git: g('check-ignore -z --no-index --stdin'), input: 'out/x\0d/e.log\0d/f.log\0a.txt\0' },
+      { git: g('check-ignore -z --stdin'), input: 'out/x\0d/e.log\0' },
+      g('--literal-pathspecs ls-files -z --cached --', 'out/x', 'd/e.log', 'd/f.log'),
     ])
   })
 

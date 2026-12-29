@@ -10,6 +10,9 @@ import { repoFileMessagePrefix } from '../../shared/discussionRepo'
 import { fileMessagePrefix, fileRefTitle, isBindableFile, previewKindByExt } from '../../shared/fileRefs'
 import { previewProjectFile } from '../files/projectFiles'
 import { resolveProjectFile } from '../files/projectFiles'
+import { subRepoOf } from '../files/subRepos'
+import { isIgnoredFile } from '../files/fileTreeFs'
+import { IGNORED_NO_DISCUSSION, SUB_REPO_NO_DISCUSSION } from '../../shared/fileRefs'
 import { phaseMessagePrefix, objectKindOf, ROADMAP_REF, roadmapMessagePrefix, type MentionObjectKind } from '../../shared/mentionObject'
 import { parseMentionTargets, type MentionTargets } from '../../shared/mentions'
 import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPrefix } from '../../shared/reply'
@@ -357,6 +360,8 @@ export class UserInputService {
     const root = await projectFileRoot(ctx)
     const file = await resolveProjectFile(root, path)
     if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
+    if ((await subRepoOf(root, file.path)) !== undefined) throw new Error(SUB_REPO_NO_DISCUSSION)
+    if (await isIgnoredFile(root, file.path)) throw new Error(IGNORED_NO_DISCUSSION)
     const image = previewKindByExt(file.path) === 'image'
     if (!image) {
       const preview = await previewProjectFile(root, file.path, { lastCommit: async () => undefined })
@@ -459,6 +464,11 @@ export class UserInputService {
     }, { objects: await this.configObjects(target, configTargets, 'mention') })
     this.handOver(target, text, event.seq, { ...(replyTo ? { replyTo } : {}), mentions, attachments: copied, configTargets })
     this.h.deps.host.focus(targetWindow)
+  }
+
+  /** 用户把归错组的消息移出会话（TK-609）：之后 agent 再标记也不生效。 */
+  async detachFollowUp(windowId: WindowId, inputSeq: number): Promise<void> {
+    this.h.requireBound(windowId).events.setFollowUp(inputSeq, 'remove')
   }
 
   /**

@@ -46,13 +46,27 @@ export function minuteOfDay(now: number, tz?: string): number {
   return (get('hour') % 24) * 60 + get('minute')
 }
 
-/** 此刻是否在窗口内（含起点、不含终点）。窗口不合法视为"一直在窗口内"，避免任务永远派不出去。 */
+/** 此刻是否在窗口内（含起点、不含终点），或正在跳过本次等待（skipUntil 之前）。窗口不合法视为"一直在窗口内"，避免任务永远派不出去。 */
 export function inWindow(schedule: TaskSchedule | undefined, now: number): boolean {
   if (!schedule) return true
+  if (schedule.skipUntil !== undefined && now < Date.parse(schedule.skipUntil)) return true
   const w = parseWindow(schedule.window)
   if (!w) return true
   const m = minuteOfDay(now, schedule.tz)
   return w.startMin < w.endMin ? m >= w.startMin && m < w.endMin : m >= w.startMin || m < w.endMin
+}
+
+/** now 之后下一个窗口的开始时间（按任务时区）；窗口不合法返回 undefined。 */
+export function nextWindowStart(schedule: TaskSchedule, now: number): number | undefined {
+  const w = parseWindow(schedule.window)
+  if (!w) return undefined
+  const minute = 60_000
+  const from = Math.floor(now / minute) * minute
+  const ahead = (w.startMin - minuteOfDay(from, schedule.tz) + 1440) % 1440 || 1440
+  const guess = from + ahead * minute
+  // 中间跨了夏令时切换时差一个偏移量，按目标时刻的实际钟点修正
+  const drift = ((w.startMin - minuteOfDay(guess, schedule.tz) + 2160) % 1440) - 720
+  return guess + drift * minute
 }
 
 /** 展示用：`18:00–09:00`（en dash）。 */

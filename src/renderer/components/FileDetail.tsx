@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isBindableFile, parseFileRef, type FilePreview } from '@shared/fileRefs'
+import { isBindableFile, parseFileRef, SUB_REPO_NO_DISCUSSION, IGNORED_NO_DISCUSSION, type FilePreview } from '@shared/fileRefs'
 import { csvKindOf } from '../csvLogic'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import { canComposePreview, previewHint } from '../filePreviewLogic'
@@ -110,7 +110,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
   })()
 
   // 底部输入框：含不可见字符与超过上限的文件不显示（D-7）；已绑定的讨论链接在 meta 区仍然可见
-  const canCompose = preview !== null && preview !== undefined && canComposePreview(preview)
+  const canCompose = preview !== null && preview !== undefined && preview.subRepo === undefined && !preview.ignored && canComposePreview(preview)
 
   const hint = previewHint(bound !== undefined, bindable)
 
@@ -134,6 +134,8 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
         ) : null}
       </div>
       <div className="drawer-scroll file-body" data-slug={slug}>{body}</div>
+      {preview?.subRepo !== undefined ? <div className="file-sub-repo hint" data-testid="file-sub-repo">{`子仓库 ${preview.subRepo}：${SUB_REPO_NO_DISCUSSION}`}</div> : null}
+      {preview?.ignored ? <div className="file-sub-repo hint" data-testid="file-ignored">{IGNORED_NO_DISCUSSION}</div> : null}
       {preview !== null && preview !== undefined && canCompose ? (
         <div className="drawer-reply" data-testid="file-reply">
           <AttachmentStrip images={att.images} onRemove={att.remove} />

@@ -11,6 +11,7 @@ export type MessageMenuAction =
   | { type: 'copy-markdown' }
   | { type: 'reply' }
   | { type: 'move' }
+  | { type: 'detach-follow-up' }
   | { type: 'resend' }
   | { type: 'open-ref'; ref: string }
   | { type: 'open-session'; name: string }
@@ -33,7 +34,7 @@ export interface MessageMenuItem {
 }
 
 export interface MessageMenuInput {
-  event: Pick<FlagshipEvent, 'kind' | 'actor' | 'text' | 'ref'> & { message?: true }
+  event: Pick<FlagshipEvent, 'kind' | 'actor' | 'text' | 'ref' | 'followUpOf'> & { message?: true }
   /** 已被移走的消息：不再提供回复 / 移动 / 重发 */
   moved: boolean
   /** 能移到其他项目（canMoveInput 通过、不带目标对象，与行内按钮同一条件） */
@@ -101,6 +102,7 @@ export function messageMenuItems(input: MessageMenuInput): MessageMenuItem[] {
 
   const user: MessageMenuItem[] = []
   if (event.kind === 'user_input' && !moved) {
+    if (event.followUpOf !== undefined) user.push({ key: 'detach-follow-up', label: '移出这个会话', action: { type: 'detach-follow-up' } })
     if (input.canMove) user.push({ key: 'move', label: '移到其他项目…', action: { type: 'move' } })
     if (input.resendable) user.push({ key: 'resend', label: '重新发送', action: { type: 'resend' } })
   }

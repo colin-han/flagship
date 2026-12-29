@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import { decideFollowUp, type FollowUpAction } from '../../../shared/followUp'
 import type { TimelineCriteria, TimelineCursor, TimelineEntry, TimelineQuery } from '../../../shared/timeline'
 import type { Attachment, FlagshipEvent, TaskComment } from '../../../shared/types'
 import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type ObjectRole, type SplitLog } from './records'
@@ -574,6 +575,23 @@ export class TimelineDb {
     }
   }
 
+  /** 「接着上一条说」的标记（TK-609）；改了标记时带上更新后的事件，供推给界面。 */
+  setFollowUp(seq: number, action: FollowUpAction): { note: string; event?: FlagshipEvent } {
+    const d = decideFollowUp(this.events(), seq, action)
+    if (d.of === undefined) return { note: d.note }
+    const data = JSON.parse((this.sql('SELECT data FROM entries WHERE seq = ?').get(seq) as { data: string }).data) as EntryData
+    const marks = { ...(d.of !== null ? { followUpOf: d.of } : {}), ...(d.block ? { followUpBlocked: true as const } : {}) }
+    const stored: Record<string, unknown> = { ...data.event }
+    delete stored.followUpOf
+    this.sql('UPDATE entries SET data = ? WHERE seq = ?').run(JSON.stringify({ ...data, event: { ...stored, ...marks } }), seq)
+    const cache = this.cache as FlagshipEvent[]
+    const i = cache.findIndex((e) => e.seq === seq)
+    const event: FlagshipEvent = { ...(cache[i] as FlagshipEvent) }
+    delete event.followUpOf
+    cache[i] = Object.assign(event, marks)
+    return { note: d.note, event }
+  }
+
   setDelivery(object: string, no: number, delivery: string): void {
     const seq = this.seqOfNo(object, no)
     if (seq === undefined) return
@@ -729,16 +747,25 @@ export class TimelineDb {
     return (this.sql("SELECT seq FROM entry_objects WHERE object = ? AND role = 'origin'").all(object) as { seq: number }[]).map((r) => r.seq)
   }
 
-  /** 沿引用和答复连在一起的对话：往上到最早那条，往下到全部答复。只跟不属于任何对象的消息。 */
+  /** 沿引用、答复和「接着上一条说」连在一起的对话：往上到最早那条，往下到全部答复。只跟不属于任何对象的消息。 */
   conversationOf(seqs: readonly number[], max = 300): number[] {
     const seen = new Set<number>()
     const todo = [...seqs]
+    const previous = new Map<number, number>()
+    const next = new Map<number, number[]>()
+    for (const e of this.events()) {
+      if (e.followUpOf === undefined) continue
+      previous.set(e.seq, e.followUpOf)
+      next.set(e.followUpOf, [...(next.get(e.followUpOf) ?? []), e.seq])
+    }
     for (let seq = todo.pop(); seq !== undefined && seen.size < max; seq = todo.pop()) {
       if (seen.has(seq)) continue
       const r = this.sql('SELECT type, reply_to AS up FROM entries WHERE seq = ?').get(seq) as { type: string; up: number | null } | undefined
       if (!r || r.type !== 'message' || homeOf(this.objectsOf(seq)) !== undefined) continue
       seen.add(seq)
-      if (r.up !== null) todo.push(r.up)
+      const up = r.up ?? previous.get(seq)
+      if (up !== undefined) todo.push(up)
+      todo.push(...(next.get(seq) ?? []))
       for (const d of this.sql('SELECT seq FROM entries WHERE reply_to = ?').all(seq) as { seq: number }[]) todo.push(d.seq)
     }
     return [...seen]

@@ -68,6 +68,8 @@ export function MessageMenu({
         return monitors.some((m) => m.name === a.name) ? openDetail(monitorRef(a.name)) : select(a.name)
       case 'move':
         return
+      case 'detach-follow-up':
+        return void window.flagship.detachFollowUp(event.seq).catch((e: unknown) => reportError(`移出会话失败：${errMsg(e)}`))
       case 'ack-issue':
         // 「知道了，以后不提醒」（本机看板 TK-28）：主进程记下该 issueKey（之后的重复报告不再 error），本行立即改为非告警显示
         onAckIssue?.()

@@ -8,7 +8,7 @@ import type { AppController } from '../appController'
 import { errMsg, USER } from './constants'
 import type { ProjectContext } from './types'
 
-export type IntegrationDirtyOpsHost = Pick<AppController, 'deps' | 'requireBound' | 'baseEnv'>
+export type IntegrationDirtyOpsHost = Pick<AppController, 'deps' | 'requireBound' | 'baseEnv'> & Partial<Pick<AppController, 'setup'>>
 
 /**
  * 集成目录不干净的处理（TK-487 / D-102）：明细、把未跟踪文件移到隔离区、恢复。
@@ -32,6 +32,11 @@ export class IntegrationDirtyOps {
     const dir = await integrationDirOf(ctx.cfg, gitFnRunner(this.git()))
     if (!(await stat(dir).then((s) => s.isDirectory(), () => false))) throw new Error(integrationDirMissing({ dir, branch: ctx.cfg.mainBranch }))
     return dir
+  }
+
+  /** 初始化期间不往集成目录写 */
+  private assertIdle(dir: string): void {
+    if (this.h.setup?.integration.isRunning(dir)) throw new Error('集成目录正在执行 worktree 初始化，结束后再试')
   }
 
   private async commonDir(dir: string): Promise<string> {
@@ -62,6 +67,7 @@ export class IntegrationDirtyOps {
   async quarantine(windowId: number): Promise<QuarantineResult> {
     const ctx = this.h.requireBound(windowId)
     const dir = await this.integrationDir(ctx)
+    this.assertIdle(dir)
     const git = this.git()
     const detail = await collectDirtyDetail(git, dir, ctx.cfg.mainBranch)
     if (detail.untrackedCount === 0) throw new Error('集成目录里没有未跟踪文件')
@@ -77,7 +83,9 @@ export class IntegrationDirtyOps {
 
   async restore(windowId: number, batchId: string): Promise<QuarantineBatch> {
     const ctx = this.h.requireBound(windowId)
-    const common = await this.commonDir(await this.integrationDir(ctx))
+    const dir = await this.integrationDir(ctx)
+    this.assertIdle(dir)
+    const common = await this.commonDir(dir)
     const batch = await restoreBatch(common, batchId)
     await this.note(ctx, `用户从隔离区恢复了批次 ${batch.id} 的 ${batch.entries.length} 个文件：${batch.entries.slice(0, 20).map((e) => e.path).join('、')}`)
     return batch

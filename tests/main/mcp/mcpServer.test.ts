@@ -488,6 +488,34 @@ describe('mcp server', () => {
     expect((await call(a, 'discussion_get', { id: 'D-1' })).content[0].text).not.toContain('## 相关对话')
   })
 
+  it('followUp（TK-609）：归到上一条主入口消息，可撤销；移出后不再生效，重开数据库仍记得', async () => {
+    enableTimeline(dir)
+    const a = await connect('p-architect')
+    const first = await events.append({ actor: 'user', kind: 'user_input', text: '加一个按钮' })
+    const second = await events.append({ actor: 'user', kind: 'user_input', text: '要蓝色的' })
+    const stored = async (): Promise<number | undefined> => (await events.list()).find((e) => e.seq === second.seq)?.followUpOf
+
+    const refused = await call(a, 'message_to_user', { markdown: '好', followUp: true })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0].text).toContain('inputSeq')
+    expect((await events.list()).some((e) => e.text === '好')).toBe(false)
+
+    expect((await call(a, 'message_to_user', { markdown: '马上', inputSeq: second.seq, followUp: true, ack: true })).content[0].text).toContain(`#${first.seq}`)
+    expect(await stored()).toBe(first.seq)
+    await call(a, 'message_to_user', { markdown: '改主意', inputSeq: second.seq })
+    expect(await stored()).toBe(first.seq)
+    await call(a, 'message_to_user', { markdown: '另一件事', inputSeq: second.seq, followUp: false })
+    expect(await stored()).toBeUndefined()
+
+    await call(a, 'task_create', { title: '做按钮', body: 'b', priority: 'P1', level: 3, inputSeq: second.seq, followUp: true })
+    expect(await stored()).toBe(first.seq)
+    events.setFollowUp(second.seq, 'remove')
+    events.close()
+    expect(await stored()).toBeUndefined()
+    expect((await call(a, 'message_to_user', { markdown: '再标', inputSeq: second.seq, followUp: true })).content[0].text).toContain('移出')
+    expect(await stored()).toBeUndefined()
+  })
+
   it('任务暂停 / 释放：负责人本人与 task-manager 可以，其他会话不行；原因必填；claim 沿用原分支并提示（TK-88）', async () => {
     const w = await connect('p-worker')
     const u = await connect('p-ui-worker')

@@ -388,6 +388,18 @@ TK-555 和 TK-558 正在改同一批代码，**等它们合并后再开始**。
 | 加载时最长的一次停顿 | 298 ms | 68 ms |
 | 新消息出现 | 44 ms | 69 ms（含合并的 60 ms） |
 
+## 13. 接着上一条说的独立消息（TK-609）
+
+用户直接接着打字追问（不点「回复」）时，由 architect 标记，app 归进上一条所在的会话组。
+
+- **标记**：`message_to_user`、`question_to_user`、`discussion_create`、`discussion_reply`、`task_create`、`task_comment`、`research_start`、`quick_change_start`、`quick_change_submit` 带可选参数 `followUp`。`true` = 这条用户消息接着上一条说，`false` = 撤销，不传 = 不改。必须同时传 `inputSeq`，否则调用被拒绝。「先回一句」（`ack=true`）时就可以传。
+- **上一条由 app 确定**（`src/shared/followUp.ts`）：同一项目里紧挨在它之前的一条主入口独立消息（`user_input`，不带 `targetRef`）。讨论回复、任务留言、答题、发到某个对象的、已移到别的项目的都跳过；没有上一条就忽略并在返回里说明。
+- **不覆盖用户的选择**：点「回复」、`@` 了对象、在详情面板里发的消息不接受标记。
+- **存储**：记在那条 `user_input` 上的 `followUpOf`（不写 `replyTo`，所以不显示引用条）。
+- **归组**：与「回复」同样的规则（`arrangeConversations`），连同它的回应并入，可以连续串起来，显示追问连接标记。只影响主时间线的排列：不继承任务、讨论归属，不进详情面板，不影响响应时间统计；「按时间线」模式不变。
+- **用户改正**：右键菜单「移出这个会话」去掉标记并记 `followUpBlocked`，之后 agent 再标记不生效。
+- 历史消息不处理；没迁移到数据库的项目不支持。
+
 ## 结论
 
 1. 所有沟通消息和事件统一存进每个项目一个的 SQLite 数据库，按第 5 节的四张表；讨论和任务留言的历史一并迁移，核对一致后才启用，可以退回。

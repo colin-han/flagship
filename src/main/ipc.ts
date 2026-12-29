@@ -407,6 +407,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.switchToInstalled, () => c.switchToInstalled())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
+  handle(IPC.integrationSetupView, (e) => c.integrationSetup.view(e.sender.id))
+  handle(IPC.rerunIntegrationSetup, (e) => c.integrationSetup.rerun(e.sender.id))
+  handle(IPC.revealIntegrationSetupLog, (e) => c.integrationSetup.revealLog(e.sender.id))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
   handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
@@ -458,6 +461,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.networkCancel, () => c.smartNetwork.gate.cancel())
   handle(IPC.networkHint, (_e, reason: unknown) => c.smartNetwork.trigger(parse(z.string().max(40), reason, 'reason')))
   handle(IPC.listOpenProjects, (e) => c.listOpenProjects(e.sender.id))
+  handle(IPC.detachFollowUp, (e, n: unknown) => c.detachFollowUp(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   handle(IPC.moveUserInput, (e, n: unknown, s: unknown) => c.moveUserInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq'), parse(slugParam, s, 'targetSlug')))
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))
@@ -548,6 +552,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.fileRefsCheck, (e, p: unknown) => c.fileRefsCheck(e.sender.id, parse(z.array(repoPath).max(200), p, 'paths')))
   handle(IPC.filePreview, (e, p: unknown) => c.filePreview(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.repoTree, (e) => c.repoTree(e.sender.id))
+  handle(IPC.repoSubTree, (e, repo) => c.repoSubTree(e.sender.id, String(repo)))
+  handle(IPC.fileTreeList, (e, dirs) => c.fileTreeList(e.sender.id, Array.isArray(dirs) ? dirs.map(String) : []))
+  handle(IPC.fileTreeStatus, (e) => c.fileTreeStatus(e.sender.id))
   handle(IPC.integrationDirInfo, (e) => c.integrationDirInfo(e.sender.id))
   handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
@@ -598,7 +605,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
       parse(
-        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), skipSchedule: z.literal(true).optional(), notBefore: z.string().max(40).nullable().optional() }),
         patch,
         'patch'
       )

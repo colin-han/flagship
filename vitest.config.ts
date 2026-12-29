@@ -71,6 +71,7 @@ const BOTH_GROUPS_FILES = [
   'tests/main/git/projectCleanup.test.ts',
   'tests/main/git/archivePlan.test.ts',
   'tests/main/git/gitStatus.test.ts',
+  'tests/main/git/fileTreeFs.test.ts',
   'tests/main/git/projectArchive.test.ts',
   'tests/main/project/createProject.test.ts',
   'tests/main/project/preflight.test.ts',

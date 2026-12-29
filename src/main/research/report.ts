@@ -27,6 +27,7 @@ export function leadReport(r: ResearchRecord): string {
   }
   lines.push(r.inputSeq === undefined ? '没有关联用户消息，结果只给了你。' : `完整回答已由 app 发给用户（回应 input #${r.inputSeq}），不用再转发。`)
   if (r.targetNote) lines.push(`看的是：${r.targetNote}`)
+  if (r.dirNote) lines.push(`注意：${r.dirNote}`)
   lines.push(`摘要：${clip(r.summary || r.answer || '', 1200, r.id)}`)
   if (r.evidence) lines.push(`依据：\n${clip(r.evidence, 2000, r.id)}`)
   if (r.uncertain) lines.push(`没把握的地方：${clip(r.uncertain, 1000, r.id)}`)
@@ -45,6 +46,7 @@ export function userText(r: ResearchRecord): string {
   if (r.evidence) parts.push(`**依据**\n\n${r.evidence}`)
   const at = r.targetNote ? `看的是${r.targetNote}` : r.commit ? `查的是提交 ${r.commit.slice(0, 8)}${r.movedTo ? `，期间代码更新到了 ${r.movedTo.slice(0, 8)}` : ''}` : ''
   if (at) parts.push(`_${at}_`)
+  if (r.dirNote) parts.push(`_${r.dirNote}_`)
   return parts.join('\n\n')
 }
 
@@ -53,6 +55,7 @@ export function fullText(r: ResearchRecord): string {
   const out = [`# 调研 ${r.id} [${r.status}]`, `问题：${r.question}`]
   if (r.background) out.push(`背景：${r.background}`)
   out.push([r.inputSeq !== undefined ? `回应 input #${r.inputSeq}` : '', r.continueFrom ? `接着 ${r.continueFrom}` : '', r.targetNote ?? '', r.commit ? `代码提交 ${r.commit}` : '', r.model ? `模型 ${r.model}` : ''].filter((x) => x !== '').join('；') || '（还没有开始）')
+  if (r.dirNote) out.push(r.dirNote)
   if (r.error) out.push(`没查成的原因：${r.error}`)
   for (const [title, body] of [['回答', r.answer], ['摘要', r.summary], ['依据', r.evidence], ['没把握的地方', r.uncertain], ['需要你处理', r.needsLead]] as const) if (body) out.push(`## ${title}\n\n${body}`)
   r.scripts.forEach((s, i) => out.push(`## 脚本 ${i + 1}（${s.interpreter}，${(s.ms / 1000).toFixed(1)} 秒，${s.stopped ?? `退出码 ${s.exitCode}`}）\n\n\`\`\`\`\n${s.script}\n\`\`\`\`\n\n输出：\n\n\`\`\`\`\n${s.output}\n\`\`\`\``))

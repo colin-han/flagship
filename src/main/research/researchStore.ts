@@ -38,6 +38,8 @@ export interface ResearchRecord {
   /** 结束时代码目录已经前进到的提交（查的过程中有合并） */
   movedTo?: string
   targetNote?: string
+  /** 查的时候代码目录的状况（如还没初始化完） */
+  dirNote?: string
   cwd?: string
   model?: string
   sessionId?: string

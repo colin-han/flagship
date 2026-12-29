@@ -1,4 +1,6 @@
 import { lstat, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { subRepoOf } from '../files/subRepos'
+import { IGNORED_NO_DISCUSSION, SUB_REPO_NO_DISCUSSION } from '../../shared/fileRefs'
 import { dirname, join } from 'node:path'
 import {
   fuzzyPathScore,
@@ -198,6 +200,8 @@ export class RepoDocService {
     if ('error' in norm) throw new Error(norm.error)
     const problem = await symlinkProblem(this.repo, norm.path)
     if (problem) throw new Error(problem)
+    if ((await subRepoOf(this.repo, norm.path)) !== undefined) throw new Error(`${norm.path}：${SUB_REPO_NO_DISCUSSION}`)
+    if ((await this.d.git.git(this.repo, ['check-ignore', '-q', '--', norm.path])).code === 0) throw new Error(`${norm.path}：${IGNORED_NO_DISCUSSION}`)
     {
       // 含不可见字符的文件（任何类型）不能作为主题；文本文件另加 1MB 上限。文件不存在 = 新建，定论时按同样的规则校验主题内容
       const content = await textFileProblem(this.repo, this.branch, norm.path, this.d.git, norm.kind === 'text' ? FILE_PREVIEW_MAX_BYTES : undefined)
@@ -635,6 +639,9 @@ export class RepoDocService {
         if (topic.format !== kind) throw new Error(`定论失败：讨论 ${id} 的主题是 ${topic.format} 格式，与绑定的 ${kind} 文件 ${path} 不符`)
         const problem = await symlinkProblem(repo, path)
         if (problem) throw new Error(`定论失败：${problem}`)
+        // 绑定之后这个位置才挂上子仓库的情况：不能往子仓库里写，也不能把它加进主仓库
+        if ((await subRepoOf(repo, path)) !== undefined) throw new Error(`定论失败，草稿没有入库：${path}：${SUB_REPO_NO_DISCUSSION}`)
+        if ((await this.d.git.git(repo, ['check-ignore', '-q', '--', path])).code === 0) throw new Error(`定论失败，草稿没有入库：${path}：${IGNORED_NO_DISCUSSION}`)
         const removals: string[] = []
         let resources: TopicFile[] = []
         let mainData: Buffer | string

@@ -231,6 +231,8 @@ export interface Scheduler {
 export interface TaskSchedule {
   window: string
   tz?: string
+  /** 用户点了「立即开始」跳过本次等待（TK-613）：此刻之前都视为在时段内（下一个窗口开始时间，ISO）；过期自然失效 */
+  skipUntil?: string
 }
 
 export type EventKind =
@@ -337,6 +339,10 @@ export interface FlagshipEvent {
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
   replyTo?: ReplyTo
+  /** user_input 事件：architect 标记它接着哪一条主入口消息说（TK-609）；只影响主时间线的分组 */
+  followUpOf?: number
+  /** user_input 事件：用户把它移出了会话，不再接受 followUp 标记 */
+  followUpBlocked?: true
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
   /** notice 事件的级别（必填于 notice；error 事件没有）：warn = 建议关注，info = 仅记录 */

@@ -1,3 +1,4 @@
+import type { IntegrationSetupView } from '../integrationSetup'
 import type { WorkerTier } from '../dispatchRules'
 import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
@@ -13,7 +14,7 @@ import type { IntegrationDirInfo } from '../integrationDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
-import type { FilePreview, RepoTreeResult } from '../fileRefs'
+import type { DirListing, FilePreview, FileTreeStatus, RepoTreeResult } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -183,6 +184,12 @@ export interface FlagshipApi {
   filePreview(path: string): Promise<FilePreview | null>
   /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
   repoTree(): Promise<RepoTreeResult>
+  /** 一个子仓库的文件（路径带子仓库前缀） */
+  repoSubTree(repo: string): Promise<RepoTreeResult>
+  /** 批量读集成目录下的若干目录（各一层，读磁盘） */
+  fileTreeList(dirs: string[]): Promise<DirListing[]>
+  /** 主仓库与子仓库的未提交状态 */
+  fileTreeStatus(): Promise<FileTreeStatus>
   /**
    * 文件页正在浏览的目录：集成目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
    * 集成目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。集成目录还没创建时 exists = false。
@@ -353,6 +360,12 @@ export interface FlagshipApi {
   updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
+  /** 集成目录的 worktree 初始化状态 */
+  integrationSetupView(): Promise<IntegrationSetupView>
+  /** 对集成目录重新运行 worktree 初始化；失败以 ok=false 返回 */
+  rerunIntegrationSetup(): Promise<{ ok: boolean; error?: string }>
+  /** 在文件管理器里定位集成目录上次初始化的日志 */
+  revealIntegrationSetupLog(): Promise<void>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */
@@ -480,6 +493,8 @@ export interface FlagshipApi {
   listOpenProjects(): Promise<OpenProjects>
   /** 把已发出的用户消息移到另一个已打开项目（TK-137）：原项目标记已移走并通知原收件人作废 */
   moveUserInput(inputSeq: number, targetSlug: string): Promise<void>
+  /** 把标记为「接着上一条说」的消息移出那个会话（TK-609），之后不会再被归进去 */
+  detachFollowUp(inputSeq: number): Promise<void>
   getUpdateStatus(): Promise<UpdateState>
   /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
   installUpdate(): Promise<InstallOutcome>

@@ -136,11 +136,14 @@ interface App {
   stress: StressService
   /** app 被强制结束：之后什么都不再执行（已启动的进程照样在跑） */
   crash: () => void
+  /** 等这次「启动」里还在跑的快进（含收尾清理）结束：重启前旧进程的 git 命令必须已经停下 */
+  settle: () => Promise<void>
 }
 
 /** 一次「启动」；重启 = 再来一个。 */
 async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed' } = {}): Promise<App> {
   let dead = false
+  const inflight = new Set<Promise<unknown>>()
   const never = new Promise<never>(() => undefined)
   /** 强制结束后调用不再返回，模拟进程没了 */
   const live = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
@@ -161,7 +164,9 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
     notifyArchitect: (_k, t) => void notices.push(t),
     land: live(async (c) => {
       if (over.crashAt === 'committed') { crash(); return never }
-      const r = await landReviewedCommit(repo, MAIN, c, { git: realGit(), exists, now: Date.now })
+      const landing = landReviewedCommit(repo, MAIN, c, { git: realGit(), exists, now: Date.now })
+      inflight.add(landing)
+      const r = await landing.finally(() => inflight.delete(landing))
       if (over.crashAt === 'landed') { crash(); return never }
       return r
     }),
@@ -201,7 +206,7 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
   }
   const merger = new AppMerger(deps)
   ref.merger = merger
-  const app = { merger, tracker, stress, crash: () => { crash(); tracker.stop() } }
+  const app: App = { merger, tracker, stress, crash: () => { crash(); tracker.stop() }, settle: async () => { await Promise.allSettled([...inflight]) } }
   apps.push(app)
   await merger.recover()
   merger.start()
@@ -582,8 +587,9 @@ describe('退出后恢复', () => {
   it('快进后、记录前退出：重启后只补记录，不重复合并', async () => {
     const t = await reviewTask('src/b.ts', 'b\n')
     const before = main()
-    await boot({ crashAt: 'landed' })
+    const old = await boot({ crashAt: 'landed' })
     await waitFor(() => expect(main()).not.toBe(before))
+    await old.settle()
     const landed = main()
     expect(await status(t.id)).toBe('review')
     await boot()

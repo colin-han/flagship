@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, toLocalInput } from '../../src/renderer/taskTimingLogic'
+import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, timingHold, toLocalInput } from '../../src/renderer/taskTimingLogic'
 
 const task = (o: Partial<Task>): Pick<Task, 'schedule' | 'notBefore' | 'status'> => ({ status: 'todo', ...o })
 const empty = { window: '', tz: '', notBefore: '' }
@@ -40,5 +40,25 @@ describe('taskTimingLogic', () => {
     expect(r).toEqual({ ok: true, patch: { notBefore: new Date('2026-11-17T18:00').toISOString() } })
     expect(buildTimingPatch(task({ notBefore: '2026-11-17T10:00:00.000Z' }), empty)).toEqual({ ok: true, patch: { notBefore: null } })
     expect(buildTimingPatch(task({ status: 'in_progress' }), { ...empty, window: '18:00-09:00', notBefore: '2026-11-17T18:00' })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' } } })
+  })
+
+  it('timingHold：只解除此刻挡着派单的限制（D-146）', () => {
+    const now = new Date(2026, 10, 17, 12, 0).getTime()
+    const later = new Date(2026, 10, 17, 18, 0).toISOString()
+    const earlier = new Date(2026, 10, 17, 9, 0).toISOString()
+    const night = { window: '18:00-09:00' }
+    expect(timingHold(task({ notBefore: later }), now)).toEqual({ text: '2026-11-17 18:00 之前不派', patch: { notBefore: null } })
+    expect(timingHold(task({ schedule: night, notBefore: earlier }), now)).toMatchObject({ patch: { skipSchedule: true } })
+    expect(timingHold(task({ schedule: { window: '10:00-14:00' }, notBefore: later }), now)?.patch).toEqual({ notBefore: null })
+    expect(timingHold(task({ schedule: night, notBefore: later }), now)?.patch).toEqual({ notBefore: null, skipSchedule: true })
+    expect(timingHold(task({ notBefore: earlier }), now)).toBeUndefined()
+    expect(timingHold(task({ status: 'in_progress', schedule: night }), now)).toBeUndefined()
+  })
+
+  it('跳过本次期间不再挡着；保存没改过的时段不会清掉跳过标记（TK-613）', () => {
+    const now = new Date(2026, 10, 17, 12, 0).getTime()
+    const t = task({ schedule: { window: '18:00-09:00', skipUntil: new Date(2026, 10, 17, 18, 0).toISOString() } })
+    expect(timingHold(t, now)).toBeUndefined()
+    expect(buildTimingPatch(t, formOfTask(t))).toEqual({ ok: true, patch: {} })
   })
 })

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
+import { IntegrationSetup, type IntegrationSetupOptions } from './integrationSetup'
 import { logName, withToolPath } from '../update/selfUpdate'
 
 export const DEFAULT_SETUP_TIMEOUT_SEC = 900
@@ -119,13 +120,26 @@ export interface WorktreeSetupServiceOptions {
   now?: () => Date
   /** 透传给 runSetupCommand 的 bash 参数；缺省为登录 shell（见 DEFAULT_SETUP_SHELL_ARGS）。 */
   shellArgs?: readonly string[]
+  /** 集成目录初始化读 git 公共目录（放文档锁）；测试注入 */
+  git?: IntegrationSetupOptions['git']
+  sleep?: IntegrationSetupOptions['sleep']
 }
 
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
 export class WorktreeSetupService {
   private readonly running = new Set<string>()
+  /** 集成目录的初始化：独立的执行记录、并发合并与文档锁 */
+  readonly integration: IntegrationSetup
 
-  constructor(private readonly opts: WorktreeSetupServiceOptions) {}
+  constructor(private readonly opts: WorktreeSetupServiceOptions) {
+    this.integration = new IntegrationSetup({
+      paths: opts.paths,
+      exec: (cfg, role, dir, signal) => this.exec(cfg, role, dir, true, signal),
+      ...(opts.git ? { git: opts.git } : {}),
+      ...(opts.sleep ? { sleep: opts.sleep } : {}),
+      ...(opts.now ? { now: opts.now } : {})
+    })
+  }
 
   logDir(slug: string): string {
     return join(this.opts.paths.projectDir(slug), 'logs')
@@ -139,25 +153,34 @@ export class WorktreeSetupService {
     if (this.running.has(key)) throw new Error(`${session.role} 的 worktree 初始化正在运行`)
     this.running.add(key)
     try {
-      const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${session.role}`, (this.opts.now ?? (() => new Date()))()))
-      const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
-        project: cfg.slug,
-        role: session.role,
-        worktree: dir,
-        mainBranch: cfg.mainBranch,
-        repo: cfg.repoPath
-      })
-      return await (this.opts.run ?? runSetupCommand)({
-        command: setup.command,
-        timeoutSec: setup.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_SEC,
-        cwd: dir,
-        env,
-        logFile,
-        ...(this.opts.shellArgs ? { shellArgs: this.opts.shellArgs } : {})
-      })
+      return await this.exec(cfg, session.role, dir, false)
     } finally {
       this.running.delete(key)
     }
+  }
+
+  private async exec(cfg: ProjectConfig, role: string, dir: string, integration: boolean, signal?: AbortSignal): Promise<SetupResult> {
+    const setup = cfg.worktreeSetup as WorktreeSetup
+    const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${role}`, (this.opts.now ?? (() => new Date()))()))
+    const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
+      project: cfg.slug,
+      role,
+      worktree: dir,
+      mainBranch: cfg.mainBranch,
+      repo: cfg.repoPath
+    })
+    // 脚本靠它分辨自己是不是在集成目录里（会话触发时 FLAGSHIP_ROLE 是会话角色，不能靠角色判断）
+    if (integration) env.FLAGSHIP_INTEGRATION = '1'
+    else delete env.FLAGSHIP_INTEGRATION
+    return (this.opts.run ?? runSetupCommand)({
+      command: setup.command,
+      timeoutSec: setup.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_SEC,
+      cwd: dir,
+      env,
+      logFile,
+      ...(signal ? { signal } : {}),
+      ...(this.opts.shellArgs ? { shellArgs: this.opts.shellArgs } : {})
+    })
   }
 
   /** 创建 worktree；仅在新建成功后执行钩子（已存在的不重跑）。钩子失败不抛出，以 setup 结果返回。 */
@@ -174,7 +197,7 @@ export class WorktreeSetupService {
       requireBranch: session.cwd !== 'worktree'
     })
     if (r !== 'created') return { created: false }
-    const setup = await this.run(cfg, session, resolved.dir)
+    const setup = session.cwd === 'integration' ? await this.integration.run(cfg, resolved.dir, session.role) : await this.run(cfg, session, resolved.dir)
     return { created: true, ...(setup ? { setup } : {}) }
   }
 }
