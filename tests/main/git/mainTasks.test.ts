@@ -84,11 +84,14 @@ interface App {
   mains: MainTasks
   tracker: MergeDeferTracker
   crash: () => void
+  /** 等这次「启动」里还在跑的快进（含收尾清理）全部结束：真实重启时旧进程已经退出，它的 git 命令不会再跑 */
+  settle: () => Promise<void>
 }
 
 /** 一次「启动」。crashAt：landed = 快进完还没记录；committed = 验证完还没快进；asked = 建好确认讨论还没记到任务上。 */
 async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
   let dead = false
+  const inflight = new Set<Promise<unknown>>()
   const never = new Promise<never>(() => undefined)
   const live = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
     if (dead) return never
@@ -117,7 +120,9 @@ async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
     notifyArchitect: (_k, t) => void notices.push(t),
     land: live(async (c, target = MAIN) => {
       if (crashAt === 'committed') { dead = true; return never }
-      const r = await landReviewedCommit(repo, target, c, { git: realGit(), exists, now: Date.now })
+      const landing = landReviewedCommit(repo, target, c, { git: realGit(), exists, now: Date.now })
+      inflight.add(landing)
+      const r = await landing.finally(() => inflight.delete(landing))
       if (crashAt === 'landed') { dead = true; return never }
       return r
     }),
@@ -146,7 +151,11 @@ async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
     requestSync: (id) => merger.requestSync(id), syncBlocked: (id) => merger.syncBlocked(id), onConfirmed: () => merger.kick(),
     architect: () => ARCHITECT, notifyArchitect: (_k, t) => void notices.push(t), appActor: APP, now: clock.now, log: (m) => void notices.push(m)
   })
-  const app: App = { merger, mains, tracker, crash: () => { dead = true; tracker.stop() } }
+  const app: App = {
+    merger, mains, tracker,
+    crash: () => { dead = true; tracker.stop() },
+    settle: async () => { await Promise.allSettled([...inflight]) }
+  }
   ref.app = app
   apps.push(app)
   await merger.recover()
@@ -413,6 +422,7 @@ describe('用户确认', () => {
 
 describe('重启后接着走，不重复合并', () => {
   const restart = async (old: App): Promise<App> => {
+    await old.settle()
     old.crash()
     return boot()
   }
