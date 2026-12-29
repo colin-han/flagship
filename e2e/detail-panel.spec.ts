@@ -201,7 +201,7 @@ test('任务级别：条目显示 L 标识，详情里修改并保存（D-40）'
   const tasksDir = join(app.env.dataDir, 'projects', 'delta', 'tasks')
   writeFileSync(
     join(tasksDir, 'TK-3-level-task.md'),
-    ['---', 'id: "TK-3"', 'title: "级别任务"', 'status: "blocked"', 'priority: "P2"', 'level: 2', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
+    ['---', 'id: "TK-3"', 'title: "级别任务"', 'status: "blocked"', 'blockedOn:', '  reason: "e2e"', 'priority: "P2"', 'level: 2', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
   )
   await window.evaluate(() => (globalThis as unknown as { flagship: { createPhase(i: { title: string }): Promise<unknown> } }).flagship.createPhase({ title: '刷新级别' }))
   const row = window.locator('.task-item', { hasText: 'TK-3' })
