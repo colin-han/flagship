@@ -6,7 +6,7 @@ import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicH
 import { codeLanguageOf } from '../codeLanguage'
 import { csvKindOf } from '../csvLogic'
 import { CodeView } from './CodeView'
-import { CsvView, type CsvMode } from './CsvView'
+import { CsvView, useCsvViewState, type CsvMode } from './CsvView'
 import { MarkButton } from './MarkButton'
 import { OldVersionBanner, TopicBaselineSelect, TopicVersionBody, TopicVersionCopy } from './TopicVersionViews'
 import { changeRows, lineMarks, topicChanges } from '../topicDiff'
@@ -209,6 +209,7 @@ export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; u
   // CSV / TSV 默认显示表格（TK-605）；改动标记只在源文本视图里，所以「查看改动」先切过去
   const csv = csvKindOf(d.repoPath ?? '')
   const [csvMode, setCsvMode] = useState<CsvMode>('table')
+  const [csvView, setCsvView] = useCsvViewState(d.repoPath ?? '')
   const [seenJump, setSeenJump] = useState(0)
   if (seenJump !== jump) {
     setSeenJump(jump)
@@ -219,7 +220,7 @@ export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; u
     jumped.current = jump
     boxRef.current?.querySelector('.topic-mark')?.scrollIntoView({ block: 'center' })
   }, [jump, marks, csvMode])
-  const withTable = (code: React.JSX.Element): React.JSX.Element => (csv && typeof content === 'string' ? <CsvView text={content} kind={csv} mode={csvMode} onMode={setCsvMode} source={code} /> : code)
+  const withTable = (code: React.JSX.Element): React.JSX.Element => (csv && typeof content === 'string' ? <CsvView text={content} kind={csv} mode={csvMode} onMode={setCsvMode} view={csvView} onView={setCsvView} source={code} /> : code)
   return (
     <section ref={boxRef} className="topic-box topic-flow text-topic" data-testid="text-topic-box">
       <header className="topic-head">

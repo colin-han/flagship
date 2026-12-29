@@ -11,7 +11,7 @@ import { useStore } from '../store'
 import { useTypingPing } from '../useTypingPing'
 import { AttachmentStrip } from './Attachments'
 import { CodeView } from './CodeView'
-import { CsvView, type CsvMode } from './CsvView'
+import { CsvView, useCsvViewState, type CsvMode } from './CsvView'
 import { TopicFrame } from './HtmlTopic'
 import { Markdown } from './Markdown'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
@@ -29,6 +29,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
   const [preview, setPreview] = useState<FilePreview | null | undefined>(undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [csvMode, setCsvMode] = useState<CsvMode>('table')
+  const [csvView, setCsvView] = useCsvViewState(path)
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
   const discussions = useStore((s) => s.discussions)
@@ -104,7 +105,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
       default: {
         const code = <CodeView text={preview.text ?? ''} line={line} language={codeLanguageOf(path, preview.text)} />
         const csv = csvKindOf(path)
-        return csv ? <CsvView text={preview.text ?? ''} kind={csv} line={line} mode={csvMode} onMode={setCsvMode} source={code} /> : code
+        return csv ? <CsvView text={preview.text ?? ''} kind={csv} line={line} mode={csvMode} onMode={setCsvMode} view={csvView} onView={setCsvView} source={code} /> : code
       }
     }
   })()
