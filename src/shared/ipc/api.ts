@@ -14,7 +14,7 @@ import type { IntegrationDirInfo } from '../integrationDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
-import type { FilePreview, RepoTreeResult } from '../fileRefs'
+import type { DirListing, FilePreview, FileTreeStatus, RepoTreeResult } from '../fileRefs'
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
@@ -184,6 +184,12 @@ export interface FlagshipApi {
   filePreview(path: string): Promise<FilePreview | null>
   /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
   repoTree(): Promise<RepoTreeResult>
+  /** 一个子仓库的文件（路径带子仓库前缀） */
+  repoSubTree(repo: string): Promise<RepoTreeResult>
+  /** 批量读集成目录下的若干目录（各一层，读磁盘） */
+  fileTreeList(dirs: string[]): Promise<DirListing[]>
+  /** 主仓库与子仓库的未提交状态 */
+  fileTreeStatus(): Promise<FileTreeStatus>
   /**
    * 文件页正在浏览的目录：集成目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
    * 集成目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。集成目录还没创建时 exists = false。

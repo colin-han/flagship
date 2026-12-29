@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { buildFileTree, compactSingleDirs, compactStorageKey, expandedKey, fileTreeTarget, filterFiles, flattenTree, isActiveFile, isDirExpanded, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor } from '../../src/renderer/fileTreeLogic'
+import { buildRows, changesByDir, compactStorageKey, dirChangesTitle, expandedKey, fileTreeTarget, filterFiles, isActiveFile, isDirExpanded, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor } from '../../src/renderer/fileTreeLogic'
 import type { KvStorage } from '../../src/renderer/rightPanelLogic'
+import type { DirEntry, DirListing } from '../../src/shared/fileRefs'
+
+/** 文件路径列表 → 各层目录内容（模拟全部读到）。 */
+function listingsOf(files: readonly string[]): Record<string, DirListing> {
+  const out: Record<string, DirListing> = { '': { dir: '', entries: [] } }
+  for (const file of files) {
+    const seg = file.split('/')
+    let dir = ''
+    seg.forEach((name, i) => {
+      const isDir = i < seg.length - 1
+      const list = ((out[dir] ??= { dir, entries: [] }).entries ??= [])
+      if (!list.some((e) => e.name === name)) list.push({ name, dir: isDir })
+      dir = dir === '' ? name : `${dir}/${name}`
+    })
+  }
+  return out
+}
+const listing = (dir: string, entries: DirEntry[]): DirListing => ({ dir, entries })
+const rowsOf = (listings: Record<string, DirListing>, expanded: Record<string, boolean> = {}, all?: 'open' | 'closed', compact = true): ReturnType<typeof buildRows> =>
+  buildRows({ listings, expanded, compact, repos: [], ...(all ? { all } : {}) })
 
 const discussions = [
   { id: 'D-6', repoPath: 'docs/guide.md' },
@@ -8,26 +28,34 @@ const discussions = [
   { id: 'D-1', repoPath: undefined }
 ]
 
-describe('buildFileTree（TK-32：集成目录文件树）', () => {
-  it('目录在前、文件在后，同类按名字自然排序（不区分大小写，数字按数值：2- 排在 10- 前）', () => {
-    const tree = buildFileTree(['10-x.md', '2-x.md', 'README.md', 'docs/guide.md', 'App.tsx', 'src/a.ts', 'src/deep/b.ts'])
-    expect(tree.map((n) => [n.name, n.dir])).toEqual([
-      ['docs', true],
-      ['src', true],
-      ['2-x.md', false],
-      ['10-x.md', false],
-      ['App.tsx', false],
-      ['README.md', false]
-    ])
-    const src = tree.find((n) => n.path === 'src')
-    expect(src?.children.map((c) => c.name)).toEqual(['deep', 'a.ts'])
-    expect(src?.children[0]?.children[0]).toMatchObject({ path: 'src/deep/b.ts', dir: false })
+describe('buildRows（TK-610：按磁盘目录逐层生成可见行）', () => {
+  it('目录在前、文件在后，同类按名字自然排序（不区分大小写，数字按数值）', () => {
+    const { rows } = rowsOf(listingsOf(['10-x.md', '2-x.md', 'README.md', 'docs/guide.md', 'App.tsx', 'src/a.ts']), {}, 'closed')
+    expect(rows.map((r) => r.path)).toEqual(['docs', 'src', '2-x.md', '10-x.md', 'App.tsx', 'README.md'])
   })
 
-  it('空列表给空树；路径不带前导 ./', () => {
-    expect(buildFileTree([])).toEqual([])
-    const t = buildFileTree(['a/b.md'])
-    expect(t[0]).toMatchObject({ name: 'a', path: 'a', dir: true, children: [{ name: 'b.md', path: 'a/b.md', dir: false, children: [] }] })
+  it('展开了但还没读的目录记在 wanted 里；收起的不读', () => {
+    const listings = { '': listing('', [{ name: 'a', dir: true }, { name: 'b', dir: true }]) }
+    expect(rowsOf(listings, { b: false }).wanted).toEqual(['a'])
+  })
+
+  it('被忽略的目录默认收起、变淡，「全部展开」也跳过；手动展开后里面的条目跟着变淡', () => {
+    const listings = {
+      '': listing('', [{ name: 'node_modules', dir: true, ignored: true }, { name: 'src', dir: true }]),
+      node_modules: listing('node_modules', [{ name: 'x.js', dir: false }])
+    }
+    expect(rowsOf(listings).wanted).toEqual(['src'])
+    expect(rowsOf(listings, {}, 'open').wanted).toEqual(['src'])
+    const { rows } = rowsOf(listings, { node_modules: true })
+    expect(rows.filter((r) => r.dimmed).map((r) => r.path)).toEqual(['node_modules', 'node_modules/x.js'])
+  })
+
+  it('子仓库与符号链接目录默认收起；子仓库不变淡、「全部展开」算在内，符号链接目录不自动展开', () => {
+    const listings = { '': listing('', [{ name: 'api', dir: true, repo: true }, { name: 'alias', dir: true, link: 'dir' }]) }
+    expect(rowsOf(listings).wanted).toEqual([])
+    expect(rowsOf(listings, {}, 'open').wanted).toEqual(['api'])
+    const api = rowsOf(listings).rows.find((r) => r.path === 'api')
+    expect(api).toMatchObject({ dimmed: false, repo: { path: 'api' } })
   })
 })
 
@@ -85,99 +113,53 @@ describe('fileTreeTarget / isActiveFile（TK-32：定位与高亮）', () => {
   })
 })
 
-describe('compactSingleDirs（本机看板 TK-39：单目录合并）', () => {
-  it('连续多级只有一个子目录的目录合成一条链：label 用 › 连接，path 是链的最末目录，children 是链末的内容', () => {
-    const tree = buildFileTree(['src/main/controller/App.tsx'])
-    const compact = compactSingleDirs(tree, true)
-    expect(compact).toHaveLength(1)
-    const chain = compact[0]
-    expect(chain).toMatchObject({ label: 'src › main › controller', path: 'src/main/controller', dir: true })
-    expect(chain.chain).toEqual(['src', 'src/main', 'src/main/controller'])
-    expect(chain.children.map((c) => c.path)).toEqual(['src/main/controller/App.tsx'])
-    // 文件行不带链
-    expect(chain.children[0]?.chain).toBeUndefined()
-    expect(chain.children[0]?.label).toBe('App.tsx')
+describe('合并单目录（本机看板 TK-39）', () => {
+  it('连续只有一个子目录的目录链合成一行：path 是链末，head 是链首', () => {
+    const { rows } = rowsOf(listingsOf(['src/main/controller/App.tsx']))
+    expect(rows[0]).toMatchObject({ label: 'src › main › controller', path: 'src/main/controller', head: 'src', chain: true, depth: 0, open: true })
+    expect(rows[1]).toMatchObject({ path: 'src/main/controller/App.tsx', depth: 1 })
   })
 
-  it('目录里有文件、或有多于一个子目录时不合并；文件-only 目录不合并', () => {
-    // lib 下有文件 a.ts 和子目录 x：lib 不合并，x 照常一行
-    const t1 = compactSingleDirs(buildFileTree(['lib/a.ts', 'lib/x/b.ts']), true)
-    expect(t1.map((n) => n.label)).toEqual(['lib'])
-    expect(t1[0]?.chain).toBeUndefined()
-    expect(t1[0]?.children.map((n) => [n.label, n.chain])).toEqual([
-      ['x', undefined],
-      ['a.ts', undefined]
-    ])
-    // a1 只有子目录 p，但 p 里有文件 r.txt 和子目录 q：a1 与 p 合成链，链末是 p
-    const t2 = compactSingleDirs(buildFileTree(['a1/p/q/deep.txt', 'a1/p/r.txt']), true)
-    expect(t2[0]).toMatchObject({ label: 'a1 › p', path: 'a1/p' })
-    expect(t2[0]?.chain).toEqual(['a1', 'a1/p'])
-    expect(t2[0]?.children.map((n) => n.label).sort()).toEqual(['q', 'r.txt'])
-    // 只有文件没有子目录：不合并
-    const t3 = compactSingleDirs(buildFileTree(['docs/readme.md']), true)
-    expect(t3[0]?.label).toBe('docs')
-    expect(t3[0]?.chain).toBeUndefined()
+  it('目录里有文件或多于一个子目录时不合并；关闭开关时逐级显示', () => {
+    expect(rowsOf(listingsOf(['lib/a.ts', 'lib/x/b.ts'])).rows.map((r) => r.label)).toEqual(['lib', 'x', 'a.ts'])
+    expect(rowsOf(listingsOf(['src/main/a.ts']), {}, 'open', false).rows.map((r) => r.label)).toEqual(['src', 'main', 'a.ts'])
   })
 
-  it('开关关闭时原样返回（不带链、label = 原名），树结构不变', () => {
-    const files = ['src/main/controller/App.tsx', 'lib/a.ts']
-    const off = compactSingleDirs(buildFileTree(files), false)
-    expect(off.map((n) => [n.label, n.chain])).toEqual([
-      ['lib', undefined],
-      ['src', undefined]
-    ])
-    expect(off[1]?.children[0]?.label).toBe('main')
+  it('链头只读到一层时照样要接着读下一层；链的展开状态按链首记', () => {
+    const listings = { '': listing('', [{ name: 'src', dir: true }]), src: listing('src', [{ name: 'main', dir: true }]) }
+    expect(rowsOf(listings).wanted).toEqual(['src/main'])
+    expect(rowsOf(listings, { src: false }).rows).toMatchObject([{ path: 'src/main', head: 'src', open: false }])
   })
 
-  it('链里混着普通目录也各归其位：src（链到 main）下有 controller 与文件', () => {
-    const t = compactSingleDirs(buildFileTree(['src/main/controller/x.ts', 'src/main/README.md']), true)
-    // src/main 有文件 README → 不再向下并；src 只有 main → src 与 main 合成链，链末 src/main
-    expect(t[0]).toMatchObject({ label: 'src › main', path: 'src/main' })
-    expect(t[0]?.chain).toEqual(['src', 'src/main'])
-    expect(t[0]?.children.map((n) => n.label)).toEqual(['controller', 'README.md']) // 目录在前
+  it('子仓库目录不和它的子目录合并', () => {
+    const listings = {
+      '': listing('', [{ name: 'backend', dir: true }]),
+      backend: listing('backend', [{ name: 'api', dir: true, repo: true }]),
+      'backend/api': listing('backend/api', [{ name: 'src', dir: true }])
+    }
+    expect(rowsOf(listings, { 'backend/api': true }).rows.map((r) => r.label)).toEqual(['backend', 'api', 'src'])
+  })
+
+  it('自动定位：把全部上级目录置为展开后目标文件可见', () => {
+    const files = ['lib/x/y/deep.txt', 'lib/root.txt']
+    const expanded = Object.fromEntries((fileTreeTarget('file:lib/x/y/deep.txt', [])?.dirs ?? []).map((d) => [d, true]))
+    expect(rowsOf(listingsOf(files), expanded).rows.some((r) => r.path === 'lib/x/y/deep.txt')).toBe(true)
+    expect(rowsOf(listingsOf(files)).rows.some((r) => r.path === 'lib/x/y/deep.txt')).toBe(false)
   })
 })
 
-describe('flattenTree（本机看板 TK-39：可见行与缩进深度）', () => {
-  const tree = (): ReturnType<typeof compactSingleDirs> =>
-    compactSingleDirs(buildFileTree(['src/main/controller/App.tsx', 'src/main/controller/util.ts', 'docs/guide.md', 'README.md']), true)
-  // 展开后的树：src › main（链，src/main 有文件 guide.md？不——docs 下是 guide.md）
-  // 实际结构：src › main › controller（链）；docs（文件-only 目录）；README.md
-
-  it('全部展开时深度逐级递增：链行 0，链末的子行 1；折叠的目录不出现子行', () => {
-    const rows = flattenTree(tree(), true, { 'src/main/controller': true, docs: false })
-    const depthOf = (p: string): number | undefined => rows.find((r) => r.node.path === p)?.depth
-    expect(depthOf('src/main/controller')).toBe(0) // 链行（顶层）
-    expect(depthOf('src/main/controller/App.tsx')).toBe(1)
-    expect(depthOf('src/main/controller/util.ts')).toBe(1)
-    expect(depthOf('docs')).toBe(0)
-    expect(depthOf('docs/guide.md')).toBeUndefined() // docs 折叠：文件行不可见
-    expect(depthOf('README.md')).toBe(0)
-  })
-
-  it('非顶层目录行的默认展开由 topLevel=false 决定，展开后子行深度 = 父行 + 1', () => {
-    const rows = flattenTree(tree(), true, { 'src/main/controller': true, docs: true })
-    expect(rows.find((r) => r.node.path === 'docs')?.depth).toBe(0)
-    expect(rows.find((r) => r.node.path === 'docs/guide.md')?.depth).toBe(1)
-    // 链行记录 topLevel（默认展开规则用）：顶层链行 topLevel=true
-    expect(rows.find((r) => r.node.path === 'src/main/controller')?.topLevel).toBe(true)
-    expect(rows.find((r) => r.node.path === 'docs')?.topLevel).toBe(true)
-  })
-
-  it('自动定位（链末为目标文件所在目录）：把 fileTreeTarget 给出的全部上级目录置为展开后，目标文件行可见', () => {
-    const files = ['src/main/controller/App.tsx']
-    const expandedAll: Record<string, boolean> = {}
-    for (const d of fileTreeTarget(`file:src/main/controller/App.tsx`, [])?.dirs ?? []) expandedAll[d] = true
-    const rows = flattenTree(compactSingleDirs(buildFileTree(files), true), true, expandedAll)
-    expect(rows.some((r) => r.node.path === 'src/main/controller/App.tsx')).toBe(true)
-  })
-
-  it('自动定位（目标在链中间一级的目录里，如链末 src/main 下有 README）：同样展开到可见', () => {
-    const files = ['src/main/README.md', 'src/main/controller/x.ts']
-    const expandedAll: Record<string, boolean> = {}
-    for (const d of fileTreeTarget('file:src/main/README.md', [])?.dirs ?? []) expandedAll[d] = true
-    const rows = flattenTree(compactSingleDirs(buildFileTree(files), true), true, expandedAll)
-    expect(rows.some((r) => r.node.path === 'src/main/README.md')).toBe(true)
+describe('changesByDir（TK-610：目录上的改动标记）', () => {
+  it('改动汇总到各层上级目录，删除数与冲突单独记', () => {
+    const by = changesByDir([
+      { path: 'a/b/x.ts', kind: 'M' },
+      { path: 'a/gone.ts', kind: 'D' },
+      { path: 'a/b/y.ts', kind: 'C' },
+      { path: 'root.ts', kind: 'U' }
+    ])
+    expect(by.get('a')).toEqual({ count: 3, deleted: 1, conflict: true })
+    expect(by.get('a/b')).toEqual({ count: 2, deleted: 0, conflict: true })
+    expect(by.size).toBe(2)
+    expect(dirChangesTitle({ count: 3, deleted: 1, conflict: false })).toBe('含 3 个未提交的改动（其中删除 1 个文件）')
   })
 })
 
@@ -205,9 +187,12 @@ describe('整体默认值：全部展开 / 全部收起（本机看板 TK-45）'
     const data = { ...init }
     return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) }
   }
-  // src › main › controller（链）+ docs（文件-only 目录）+ 根下直接放的 README
+  // src › main › controller（链）+ docs + 根下直接放的 README
   const files = ['src/main/controller/App.tsx', 'src/main/controller/util.ts', 'docs/guide.md', 'README.md']
-  const tree = (): ReturnType<typeof compactSingleDirs> => compactSingleDirs(buildFileTree(files), true)
+  const has = (expanded: Record<string, boolean>, all?: 'open' | 'closed'): ((p: string) => boolean) => {
+    const { rows } = rowsOf(listingsOf(files), expanded, all)
+    return (p) => rows.some((r) => r.path === p)
+  }
 
   it('读写与键名；未设置 / 损坏返回 undefined；写 undefined 清除', () => {
     const s = mem()
@@ -231,56 +216,24 @@ describe('整体默认值：全部展开 / 全部收起（本机看板 TK-45）'
     expect(isDirExpanded('docs', true, { docs: true }, 'closed')).toBe(true)
   })
 
-  it('先全部收起再单独展开一个目录：只有它展开（模拟覆盖表里的单个 true 叠加在 closed 上）', () => {
-    const saved = { docs: true } // 全部收起后用户点开 docs
-    const rows = flattenTree(tree(), true, saved, 'closed')
-    expect(rows.some((r) => r.node.path === 'docs/guide.md')).toBe(true) // docs 展开
-    expect(rows.some((r) => r.node.path === 'src/main/controller/App.tsx')).toBe(false) // 链仍收起
+  it('单个覆盖叠加在整体默认值上', () => {
+    expect(has({ docs: true }, 'closed')('docs/guide.md')).toBe(true)
+    expect(has({ docs: true }, 'closed')('src/main/controller/App.tsx')).toBe(false)
+    expect(has({ docs: false }, 'open')('docs/guide.md')).toBe(false)
+    expect(has({ docs: false }, 'open')('src/main/controller/util.ts')).toBe(true)
   })
 
-  it('先全部展开再单独收起一个目录：只有它收起', () => {
-    const saved = { docs: false } // 全部展开后用户点收 docs
-    const rows = flattenTree(tree(), true, saved, 'open')
-    expect(rows.some((r) => r.node.path === 'docs/guide.md')).toBe(false)
-    expect(rows.some((r) => r.node.path === 'src/main/controller/util.ts')).toBe(true)
+  it('整体收起只剩一级；整体展开全部可见；未设置时一级展开', () => {
+    expect(rowsOf(listingsOf(files), {}, 'closed').rows.map((r) => r.path)).toEqual(['docs', 'src/main/controller', 'README.md'])
+    for (const p of files) expect(has({}, 'open')(p)).toBe(true)
+    expect(has({})('docs/guide.md')).toBe(true)
+    expect(has({})('src/main/controller/App.tsx')).toBe(true)
   })
 
-  it('整体收起时一级目录全部收起，树只剩一级的目录行；根下直接放的文件仍然显示', () => {
-    const rows = flattenTree(tree(), true, {}, 'closed')
-    const paths = rows.map((r) => r.node.path)
-    expect(paths).toContain('src/main/controller') // 一级链行还在
-    expect(paths).toContain('docs')
-    expect(paths).toContain('README.md') // 根下直接放的文件显示
-    expect(paths).not.toContain('docs/guide.md')
-    expect(paths).not.toContain('src/main/controller/App.tsx')
-    // 目录行本身是可见行（可再点开），只有子行不出现（排序：docs 在 src 前）
-    expect(rows.filter((r) => r.node.dir).map((r) => r.node.path)).toEqual(['docs', 'src/main/controller'])
-  })
-
-  it('整体展开时各级目录全部展开，所有文件可见', () => {
-    const rows = flattenTree(tree(), true, {}, 'open')
-    for (const p of files) expect(rows.some((r) => r.node.path === p)).toBe(true)
-  })
-
-  it('未设置时与旧行为一致：一级目录（含顶层链行）展开、非一级折叠', () => {
-    const rows = flattenTree(tree(), true, {})
-    expect(rows.some((r) => r.node.path === 'docs/guide.md')).toBe(true) // docs 是一级（文件-only 不合并），默认展开
-    expect(rows.some((r) => r.node.path === 'src/main/controller/App.tsx')).toBe(true) // 顶层链行默认展开，子行可见
-    // 非一级目录默认折叠：lib 有文件不合并（一级、默认展开），其子目录 x 只有 y → 合成链 x › y（path = lib/x/y，非一级、默认折叠）
-    const deep = compactSingleDirs(buildFileTree(['lib/x/y/deep.txt', 'lib/root.txt']), true)
-    const deepRows = flattenTree(deep, true, { 'lib/x/y': true }) // 手动展开链（键 = 链最末目录路径）
-    expect(deepRows.some((r) => r.node.path === 'lib/x/y/deep.txt')).toBe(true)
-    const deepRowsDefault = flattenTree(deep, true, {})
-    expect(deepRowsDefault.some((r) => r.node.path === 'lib/x/y/deep.txt')).toBe(false) // 未展开时不可见
-  })
-
-  it('读旧格式的存储数据不报错、行为不变：键里只有覆盖表、没有整体默认值', () => {
+  it('读只有覆盖表的旧存储数据', () => {
     const s = mem({ [expandedKey('alpha')]: JSON.stringify({ docs: false }) })
-    expect(loadExpandedFor(s, 'alpha')).toEqual({ docs: false })
     expect(loadAllDefault(s, 'alpha')).toBeUndefined()
-    const rows = flattenTree(tree(), true, loadExpandedFor(s, 'alpha'))
-    expect(rows.some((r) => r.node.path === 'docs/guide.md')).toBe(false) // 覆盖表生效
-    expect(rows.some((r) => r.node.path === 'src/main/controller')).toBe(true) // 一级链行按旧默认折叠但行本身可见
+    expect(has(loadExpandedFor(s, 'alpha'))('docs/guide.md')).toBe(false)
   })
 
   it('按项目隔离：alpha 的整体默认值不影响 beta', () => {

@@ -1,5 +1,5 @@
 import { open, realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { FILE_PREVIEW_IMAGE_MAX_BYTES, FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, invisibleCharsReason, normalizeFileRef, previewKindByExt, stripBom, type FilePreview, type RepoTreeResult } from '../../shared/fileRefs'
 import type { GitRunner } from '../update/selfUpdate'
 
@@ -8,7 +8,7 @@ import type { GitRunner } from '../update/selfUpdate'
  * 路径先规范化（拒绝 `..` / 绝对路径 / 特殊字符），再取真实路径校验仍在（真实的）集成目录内——符号链接指到目录外的一律当作不存在。
  */
 
-const isInside = (base: string, p: string): boolean => {
+export const isInside = (base: string, p: string): boolean => {
   const r = relative(base, p)
   return r !== '' && !r.startsWith('..') && !isAbsolute(r)
 }
@@ -27,9 +27,10 @@ export interface ResolvedFile {
  */
 export async function resolveProjectFile(root: string, rawPath: string): Promise<ResolvedFile | null> {
   const norm = normalizeFileRef(rawPath, undefined, { anyName: true })
-  if (!norm) return null
+  if (!norm || norm.path.split('/').some((s) => s.toLowerCase() === '.git')) return null
   const [realRoot, real] = await Promise.all([realpath(root).catch(() => undefined), realpath(join(root, ...norm.path.split('/'))).catch(() => undefined)])
   if (realRoot === undefined || real === undefined || !isInside(realRoot, real)) return null
+  if (relative(realRoot, real).split(sep).some((s) => s.toLowerCase() === '.git')) return null
   const st = await stat(real).catch(() => undefined)
   if (!st?.isFile()) return null
   return { path: norm.path, real, size: st.size }
@@ -122,7 +123,8 @@ export async function repoTreeEntries(root: string, git: GitRunner): Promise<Rep
   for (const entry of out.split('\0')) {
     if (entry === '') continue
     const p = (entry.startsWith('./') ? entry.slice(2) : entry).split('\\').join('/')
-    if (p === '' || repoTreeExcluded(p)) continue
+    // 结尾是 / 的是未被忽略的嵌套仓库目录，它里面的文件由子仓库自己列（TK-610）
+    if (p === '' || p.endsWith('/') || repoTreeExcluded(p)) continue
     if (files.length >= REPO_TREE_MAX_ENTRIES) {
       truncated = true
       break

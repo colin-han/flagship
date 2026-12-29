@@ -2,76 +2,108 @@
  * 右栏「文件」页（TK-32）：路径列表 → 树、自然排序、筛选、目录展开状态（按项目存储）、
  * 详情面板当前打开的文件在树里的定位与高亮。纯函数，便于单测。
  */
-import { FILE_REF_PREFIX, normalizeFileRef, parseFileRef } from '@shared/fileRefs'
+import { FILE_REF_PREFIX, normalizeFileRef, parseFileRef, type DirEntry, type DirListing, type GitChange, type GitChangeKind, type SubRepoInfo } from '@shared/fileRefs'
 import type { KvStorage } from './rightPanelLogic'
-
-/** 树节点：dir = 目录；文件 children 为空。 */
-export interface FileTreeNode {
-  name: string
-  /** 相对路径（目录不带尾斜杠） */
-  path: string
-  dir: boolean
-  children: FileTreeNode[]
-}
 
 /** 名字排序：不区分大小写、数字按数值（`2-` 排在 `10-` 前）。 */
 export const naturalNameCompare = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'accent', numeric: true })
 
-/** 渲染用的树节点（本机看板 TK-39）：合并开时目录行可能是「单目录链」。 */
-export interface CompactNode {
-  /** 显示名：合并链行是链上各目录名用 ` › ` 连接；否则同 FileTreeNode.name */
+/** 树里的一行（TK-610：按磁盘目录逐层读出来的）。合并单目录时一行可能代表一条链。 */
+export interface FileTreeRow {
+  /** 显示名：链行是各目录名用 ` › ` 连接 */
   label: string
-  /** 合并行 = 链的最末目录路径；其余同 FileTreeNode.path（data-path 与展开状态都用它） */
+  /** 相对路径；链行是链末 */
   path: string
+  /** 链首路径：展开状态按它记（链是读出来以后才知道的）；不是链行时同 path */
+  head: string
+  chain: boolean
   dir: boolean
-  /** 合并链上各目录的路径（首 → 末）；未合并不带 */
-  chain?: string[]
-  /** 链最末目录的内容；文件为空数组 */
-  children: CompactNode[]
+  depth: number
+  open: boolean
+  link?: DirEntry['link']
+  repo?: SubRepoInfo
+  /** 自己或上级目录被忽略：变淡 */
+  dimmed: boolean
+}
+
+const joinPath = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`)
+
+/** 目录在前、文件在后，同类按名字自然排序。 */
+export const sortEntries = (entries: readonly DirEntry[]): DirEntry[] => [...entries].sort((a, b) => (a.dir === b.dir ? naturalNameCompare(a.name, b.name) : a.dir ? -1 : 1))
+
+export interface TreeState {
+  /** 读到的目录内容（根目录为空串） */
+  listings: Readonly<Record<string, DirListing>>
+  expanded: Record<string, boolean>
+  all?: AllDefault
+  compact: boolean
+  repos: readonly SubRepoInfo[]
 }
 
 /**
- * 单目录合并（本机看板 TK-39，像 VS Code 的 compact folders）：目录里只有一个子目录、没有直接放文件时，
- * 把它和那个子目录合成一行（递归，`src/main/controller` 合成 `src › main › controller`）。
- * 展开状态仍按链的最末目录路径记录（沿用现有存储）；关闭开关时原样返回（不带链）。
+ * 已读到的目录 → 可见行。`wanted` = 展开了、但内容还没读的目录。
+ * 默认展开一级目录；被忽略的、符号链接、子仓库默认收起，「全部展开」也跳过被忽略的和符号链接（子仓库算在内）。
  */
-export function compactSingleDirs(tree: FileTreeNode[], enabled: boolean): CompactNode[] {
-  const walk = (node: FileTreeNode): CompactNode => {
-    const children = node.children.map(walk)
-    if (enabled && node.dir && children.length === 1 && children[0].dir) {
-      const only = children[0]
-      return {
-        label: `${node.name} › ${only.label}`,
-        path: only.path,
-        dir: true,
-        chain: [node.path, ...(only.chain ?? [only.path])],
-        children: only.children
+export function buildRows({ listings, expanded, all, compact, repos }: TreeState): { rows: FileTreeRow[]; wanted: string[] } {
+  const rows: FileTreeRow[] = []
+  const wanted: string[] = []
+  const walk = (dir: string, depth: number, dimmed: boolean): void => {
+    for (const e of sortEntries(listings[dir]?.entries ?? [])) {
+      const head = joinPath(dir, e.name)
+      const faded = dimmed || e.ignored === true
+      if (!e.dir) {
+        rows.push({ label: e.name, path: head, head, chain: false, dir: false, depth, open: false, dimmed: faded, ...(e.link ? { link: e.link } : {}) })
+        continue
       }
-    }
-    return { label: node.name, path: node.path, dir: node.dir, children }
-  }
-  return tree.map(walk)
-}
-
-/** 文件树里一行可见行：缩进深度（0 起）与它是否处于顶层（目录默认展开规则用）。 */
-export interface FileTreeRow {
-  node: CompactNode
-  depth: number
-  topLevel: boolean
-}
-
-/** 树 → 可见行（展开后的扁平列表，渲染与缩进参考线按 depth 画，不靠 DOM 嵌套）。入参需已合并。 */
-export function flattenTree(nodes: readonly CompactNode[], topLevel: boolean, expanded: Record<string, boolean>, all?: AllDefault): FileTreeRow[] {
-  const out: FileTreeRow[] = []
-  const walk = (list: readonly CompactNode[], atTop: boolean, depth: number): void => {
-    for (const n of list) {
-      out.push({ node: n, depth, topLevel: atTop })
-      if (n.dir && isDirExpanded(n.path, atTop, expanded, all)) walk(n.children, false, depth + 1)
+      let label = e.name
+      let path = head
+      // 合并单目录：里面只有一个普通子目录时并成一行。子仓库和符号链接不合并，它们的标记要单独显示
+      while (compact && !e.repo && !e.link) {
+        const inside: readonly DirEntry[] = listings[path]?.entries ?? []
+        const only = inside.length === 1 ? inside[0] : undefined
+        if (!only?.dir || only.repo || only.link || (only.ignored === true) !== (e.ignored === true)) break
+        label += ` › ${only.name}`
+        path = joinPath(path, only.name)
+      }
+      const skip = faded || e.link !== undefined
+      const open = expanded[head] ?? (all === 'closed' ? false : all === 'open' ? !skip : depth === 0 && !skip && !e.repo)
+      const repo = e.repo ? (repos.find((r) => r.path === head) ?? { path: head }) : undefined
+      rows.push({ label, path, head, chain: path !== head, dir: true, depth, open, dimmed: faded, ...(e.link ? { link: e.link } : {}), ...(repo ? { repo } : {}) })
+      if (!open) continue
+      if (listings[path] === undefined) wanted.push(path)
+      else walk(path, depth + 1, faded)
     }
   }
-  walk(nodes, topLevel, 0)
+  walk('', 0, false)
+  return { rows, wanted }
+}
+
+export const GIT_CHANGE_LABEL: Record<GitChangeKind, string> = { M: '已修改', A: '新增（已暂存）', U: '未跟踪', R: '重命名', C: '有冲突', D: '已删除' }
+
+/** 目录里（含各层子目录）的未提交改动数。 */
+export interface DirChanges {
+  count: number
+  deleted: number
+  conflict: boolean
+}
+
+export function changesByDir(changes: readonly GitChange[]): Map<string, DirChanges> {
+  const out = new Map<string, DirChanges>()
+  for (const c of changes) {
+    const seg = c.path.split('/')
+    for (let i = 1; i < seg.length; i++) {
+      const dir = seg.slice(0, i).join('/')
+      const cur = out.get(dir) ?? { count: 0, deleted: 0, conflict: false }
+      cur.count++
+      if (c.kind === 'D') cur.deleted++
+      if (c.kind === 'C') cur.conflict = true
+      out.set(dir, cur)
+    }
+  }
   return out
 }
+
+export const dirChangesTitle = (c: DirChanges): string => `含 ${c.count} 个未提交的改动${c.deleted > 0 ? `（其中删除 ${c.deleted} 个文件）` : ''}${c.conflict ? '，有冲突' : ''}`
 
 /** 「合并单目录」开关的存储键（整个 app 通用，不按项目）。 */
 export const compactStorageKey = 'flagship.fileTree.compact'
@@ -91,33 +123,6 @@ export function saveCompactEnabled(storage: Pick<KvStorage, 'setItem'>, enabled:
   } catch {
     // 存储不可用时仅在本次运行内有效
   }
-}
-
-/** 路径列表 → 树：目录在前、文件在后，同类按名字自然排序；不修改入参。 */
-export function buildFileTree(files: readonly string[]): FileTreeNode[] {
-  const root: FileTreeNode = { name: '', path: '', dir: true, children: [] }
-  const dirByPath = new Map<string, FileTreeNode>([['', root]])
-  const ensureDir = (path: string): FileTreeNode => {
-    const existing = dirByPath.get(path)
-    if (existing) return existing
-    const slash = path.lastIndexOf('/')
-    const parent = ensureDir(slash < 0 ? '' : path.slice(0, slash))
-    const node: FileTreeNode = { name: slash < 0 ? path : path.slice(slash + 1), path, dir: true, children: [] }
-    dirByPath.set(path, node)
-    parent.children.push(node)
-    return node
-  }
-  for (const raw of files) {
-    const slash = raw.lastIndexOf('/')
-    const parent = ensureDir(slash < 0 ? '' : raw.slice(0, slash))
-    parent.children.push({ name: slash < 0 ? raw : raw.slice(slash + 1), path: raw, dir: false, children: [] })
-  }
-  const sortRec = (node: FileTreeNode): void => {
-    node.children.sort((a, b) => (a.dir === b.dir ? naturalNameCompare(a.name, b.name) : a.dir ? -1 : 1))
-    for (const c of node.children) if (c.dir) sortRec(c)
-  }
-  sortRec(root)
-  return root.children
 }
 
 /** 路径筛选：不区分大小写的子串匹配，返回完整相对路径；空 / 纯空白查询不筛选（返回空，界面显示全量树）。 */
