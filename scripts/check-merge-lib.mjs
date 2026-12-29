@@ -52,6 +52,19 @@ export const PATH_TESTS = {
   'scripts/spikes/attach-spike.ts': []
 }
 
+/**
+ * 普通测试里直接读取仓库源码目录（src/、scripts/、resources/ 等）的守护测试（TK-615）。
+ * 它们与改动的文件没有导入关系，`--related` 按导入关系挑不到，所以 `--related` 时总是运行。
+ * 名单由 tests/scripts/checkMergeRules.test.ts 核对：普通测试新增这类读取、又不在这里登记，就会失败。
+ */
+export const SCAN_GUARD_TESTS = [
+  'packages/board-core/tests/boundary.test.ts',
+  'tests/main/project/prompts.test.ts',
+  'tests/main/repoPathGuard.test.ts',
+  'tests/renderer/stylesLayout.test.ts',
+  'tests/scripts/checkMergeRules.test.ts'
+]
+
 /** 由导入关系判断的文件。 */
 const GRAPH_PATTERNS = [/^src\//, /^tests\//, /^packages\/[^/]+\/(src|tests)\//, /^resources\/(prompts|setup)\//]
 

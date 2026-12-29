@@ -109,10 +109,12 @@ export interface CsvViewState {
   query: string
   filtersOpen: boolean
   filters: Readonly<Record<string, string>>
+  /** 各列勾选的值（TK-617），空值记为 ''；没勾选的列没有键 */
+  picks: Readonly<Record<string, readonly string[]>>
   sort?: CsvSort
 }
 
-export const EMPTY_CSV_VIEW: CsvViewState = { query: '', filtersOpen: false, filters: {} }
+export const EMPTY_CSV_VIEW: CsvViewState = { query: '', filtersOpen: false, filters: {}, picks: {} }
 
 /** 列标识 = 列名 + 第几个同名列。 */
 export function columnKeys(head: readonly string[], columns: number): string[] {
@@ -204,3 +206,64 @@ export function filterOrder(rows: readonly CsvRecord[], order: readonly number[]
     return (needle === '' || r.cells.some((c) => c.toLowerCase().includes(needle))) && tests.every((t) => t.test(cellOf(r, t.column)))
   })
 }
+
+// ---------- 从可选值里勾选（TK-617） ----------
+
+/** 面板里最多渲染多少个值 */
+export const CSV_VALUE_LIMIT = 200
+
+export interface ColumnValue {
+  value: string
+  count: number
+}
+
+/** 单元格对应的可选值：只有空白的归为同一个空值。 */
+const pickValue = (cell: string): string => (cell.trim() === '' ? '' : cell)
+
+/** 勾选的值之间是「或」；没勾选返回 undefined（不限制）。 */
+export function pickTest(picked: readonly string[]): CellTest | undefined {
+  if (picked.length === 0) return undefined
+  const set = new Set(picked)
+  return (cell) => set.has(pickValue(cell))
+}
+
+/** 某列可选值的统计范围：满足全表搜索和其他列条件的行。 */
+export function rangeRows(rows: readonly CsvRecord[], query: string, tests: readonly ColumnTest[], column: number): number[] {
+  return filterOrder(rows, rows.map((_, i) => i), query, tests.filter((t) => t.column !== column))
+}
+
+/** 范围内出现过的值和行数，加上已勾选但范围里没有的（0 行）；排序规则与表格一致，空值在最后。 */
+export function columnValues(rows: readonly CsvRecord[], range: readonly number[], column: number, picked: readonly string[]): ColumnValue[] {
+  const counts = new Map<string, number>(picked.map((v) => [v, 0]))
+  for (const i of range) {
+    const v = pickValue(cellOf(rows[i] as CsvRecord, column))
+    counts.set(v, (counts.get(v) ?? 0) + 1)
+  }
+  const values = [...counts].map(([value, count]) => ({ value, count }))
+  const asRows = values.map((v) => ({ cells: [v.value], start: 0, end: 0 }))
+  return sortedOrder(asRows, 0, 'asc', isNumericColumn(rows, column)).map((i) => values[i] as ColumnValue)
+}
+
+const matching = (values: readonly ColumnValue[], condition: CellTest | undefined): readonly ColumnValue[] => (condition ? values.filter((v) => condition(v.value)) : values)
+
+/** 面板要渲染的项：符合输入条件的前 {@link CSV_VALUE_LIMIT} 个，已勾选的始终在内；rest 是没渲染的个数。 */
+export function valueList(values: readonly ColumnValue[], condition: CellTest | undefined, picked: readonly string[]): { shown: ColumnValue[]; rest: number } {
+  const set = new Set(picked)
+  const matched = new Set(matching(values, condition))
+  let count = 0
+  let rest = 0
+  const shown = values.filter((v) => {
+    const listed = matched.has(v) && count++ < CSV_VALUE_LIMIT
+    if (listed || set.has(v.value)) return true
+    if (matched.has(v)) rest += 1
+    return false
+  })
+  return { shown, rest }
+}
+
+/** 「全选」：在已勾选的基础上加上全部符合输入条件的值。 */
+export function pickAll(values: readonly ColumnValue[], condition: CellTest | undefined, picked: readonly string[]): string[] {
+  return [...new Set([...picked, ...matching(values, condition).map((v) => v.value)])]
+}
+
+export const togglePick = (picked: readonly string[], value: string): string[] => (picked.includes(value) ? picked.filter((v) => v !== value) : [...picked, value])

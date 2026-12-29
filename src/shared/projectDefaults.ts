@@ -1,5 +1,6 @@
 import { USE_DEFAULT } from './modelProfiles'
-import { defaultSlotOfRole, MIGRATION_DEFAULT_PROFILE } from './workerIdentity'
+import { MIGRATION_DEFAULT_PROFILE } from './workerIdentity'
+import { newProjectSessions } from './workerCounts'
 import type { ProjectConfig, SessionConfig } from './types'
 import type { SetupDraft } from './setupDraft'
 
@@ -72,9 +73,6 @@ export function setupProjectConfig(draft: SetupDraft, opts: { repoPath: string; 
     ...(s.extraPrompts ? { extraPrompts: s.extraPrompts } : {}),
     ...(s.autoHibernate ? { autoHibernate: s.autoHibernate } : {}),
     ...(profile ? { modelProfile: profile } : {}),
-    sessions: s.sessions ? s.sessions.map((x) => ({ ...x })) : defaults.map((d) => {
-      const slot = profile ? defaultSlotOfRole(d.role) : undefined
-      return slot ? { ...d, profileSlot: slot } : { ...d }
-    })
+    sessions: s.sessions ? s.sessions.map((x) => ({ ...x })) : newProjectSessions(defaults, profile !== '', s.workers)
   }
 }

@@ -68,13 +68,13 @@ flowchart LR
 2. 输入带明确标记——`@会话`、`@Monitor / 计划任务`、回复某条消息、`/skill`——不调用 Jev，照现有规则写进 triage（`[to: …]`、`[回复 …]` 等标记原样保留）。`@讨论 / 任务 / 阶段 / 文档` 和 Roadmap 面板的输入本来就走各自的专用路径（不经 triage 分诊），不受开关影响。
 3. 其余输入调用 Jev（`maxRetries=0`，超时 2 秒），候选只有 **architect** 与 **task-manager**（沿用 triage 现行规则：worker 只在被 @ 时才是收件人；triage、Monitor 不在候选里）。state 里带最近 3 条输入及其收件人、会话职责、未完成任务的「任务号 + 标题」。
 4. 结果：
-   - `confidence ≥ 阈值` 且选中的是候选：app 唤醒收件人，向它注入 `[input #n]` + `用户消息：<原文>`（与 triage 转发格式一致，收件人仍可用 `input_handoff` 转交；休眠先唤醒、忙碌时排队到空闲再写），并记一条 `routed` 事件：`→ <会话>: 由 Jev 路由，confidence 0.xx`，时间线上和 triage 的转发记录一样显示「→ 收件人」。
+   - `confidence ≥ 阈值` 且选中的是候选：app 唤醒收件人，向它注入 `[input #n]` + `用户消息：<原文>`（与 triage 转发格式一致，收件人仍可用 `input_handoff` 转交；休眠先唤醒）。它按用户消息投递：收件人忙碌时也立即写出，还没写出的落盘，重启后补送一次（TK-616）。**写出时**才记送达记录（没有时间线数据库时记 `routed` 事件 `→ <会话>: …`），说明里带 `由 Jev 路由，confidence 0.xx`，时间线据此显示「→ 收件人」；此前这条消息仍算未送达：超过 2 分钟告警，可以重新发送。回复直达、triage 没转发时的兜底转交同样处理。
    - 低于阈值、接口报错、超时、选了候选之外的会话：回落给 triage 会话，行为与 Haiku 模式一致；时间线记一条 `Jev 路由回落 triage（输入 #n）：<原因>`。
 5. 同一项目里经过 Jev 的输入串行处理（先发的先投递），避免回落和直接投递互相乱序。
 6. 不变的部分：task-manager 的职责与提示词；triage 会话保留，负责回落的输入和 app 事件；重新发送（`resendInput`）、改发到其他项目都直接交 triage。
 
 ### 测试
-`tests/main/controller/userInputJev.test.ts`：Jev 客户端用注入的 fetch、超时用手动时钟（不访问网络、不依赖真实耗时），覆盖开关为 Haiku 走原路径、没有 key 保持现状、高置信直接投递、低置信 / 报错 / 超时 / 候选之外回落、明确标记不调用 Jev、串行顺序。
+`tests/main/controller/userInputJev.test.ts`：Jev 客户端用注入的 fetch、超时用手动时钟（不访问网络、不依赖真实耗时），覆盖开关为 Haiku 走原路径、没有 key 保持现状、高置信直接投递、低置信 / 报错 / 超时 / 候选之外回落、明确标记不调用 Jev、串行顺序；忙碌时写出、落盘补送、超时告警与重发见 `userInputDelivery.test.ts`。
 
 ## 风险
 - **隐私**：输入原文和看板标题会发给第三方。默认关闭，打开时设置页写明。

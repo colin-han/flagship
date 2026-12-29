@@ -20,13 +20,23 @@ export function FloatingPanel({ anchor, onClose, className, label, testid, child
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   useLayoutEffect(() => {
-    const a = anchor.getBoundingClientRect()
-    const el = ref.current
-    if (!el) return
-    const { offsetWidth: w, offsetHeight: h } = el
-    const below = a.bottom + 4
-    const top = below + h + MARGIN <= window.innerHeight ? below : Math.max(MARGIN, a.top - h - 4)
-    setPos({ left: Math.max(MARGIN, Math.min(a.left, window.innerWidth - w - MARGIN)), top })
+    const place = (): void => {
+      const a = anchor.getBoundingClientRect()
+      const el = ref.current
+      if (!el) return
+      const { offsetWidth: w, offsetHeight: h } = el
+      const below = a.bottom + 4
+      const top = below + h + MARGIN <= window.innerHeight ? below : Math.max(MARGIN, a.top - h - 4)
+      setPos({ left: Math.max(MARGIN, Math.min(a.left, window.innerWidth - w - MARGIN)), top })
+    }
+    place()
+    // 锚点所在区域滚动或窗口缩放时跟着走（TK-617）
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
   }, [anchor, children])
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

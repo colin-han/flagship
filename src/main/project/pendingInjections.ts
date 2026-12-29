@@ -16,6 +16,8 @@ export interface PendingInjection {
   createdAt: number
   /** 直接送达的用户消息（TK-555）：重启后照常唤醒收件人并立即写出 */
   immediate?: boolean
+  /** 用户消息的收件人是怎么选出来的（TK-616）：送达时记进送达记录 */
+  why?: string
 }
 
 /**

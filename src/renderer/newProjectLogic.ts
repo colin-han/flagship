@@ -7,7 +7,7 @@ import { isThemeColor } from '@shared/projectTheme'
 import { hibernateEnabled, MAX_IDLE_MIN } from '@shared/hibernate'
 import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
-import { defaultSlotOfRole } from '@shared/workerIdentity'
+import { newProjectSessions, parseWorkerCounts, type WorkerCountsInput } from '@shared/workerCounts'
 import { HEAD_BASE, type PreflightFixId, type PreflightItem, type PreflightLevel } from '@shared/projectPreflight'
 import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
@@ -31,6 +31,8 @@ export interface NewProjectFormValues {
   mergeChecks?: MergeChecksForm
   /** 引用的模型 Profile（TK-298 起必选；空串 = 还没选，表单按 {@link defaultProfileName} 取默认） */
   modelProfile?: string
+  /** 各档 worker 数量的原文（TK-619）；缺省 = 用默认会话里的 worker */
+  workers?: WorkerCountsInput
 }
 
 
@@ -44,6 +46,7 @@ export function defaultProfileOptionText(defaultProfile: string | undefined): st
 export function buildProjectConfig(form: NewProjectFormValues, baseSessions: SessionConfig[]): ProjectConfig {
   const checks = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined
   const mergeChecks = checks?.ok ? checks.value : undefined
+  const workers = form.workers ? parseWorkerCounts(form.workers) : undefined
   return {
     slug: form.slug.trim(),
     name: form.name.trim(),
@@ -57,10 +60,7 @@ export function buildProjectConfig(form: NewProjectFormValues, baseSessions: Ses
     ...(mergeChecks ? { mergeChecks } : {}),
     ...(form.modelProfile?.trim() ? { modelProfile: form.modelProfile.trim() } : {}),
     // 会话全部绑定槽位（TK-298）：写死的 model / modelProvider 保持默认值，只作槽位无法解析时的回退；显示名与编号由主进程按槽位生成
-    sessions: baseSessions.map((s) => {
-      const slot = form.modelProfile?.trim() ? defaultSlotOfRole(s.role) : undefined
-      return slot ? { ...s, profileSlot: slot } : { ...s }
-    })
+    sessions: newProjectSessions(baseSessions, Boolean(form.modelProfile?.trim()), workers?.ok ? workers.value : undefined)
   }
 }
 
@@ -77,6 +77,10 @@ export function missingReason(form: NewProjectFormValues): string | null {
   if (form.mainBranch.trim() === '') return '请填写主工作分支'
   if (form.worktreeRoot.trim() === '') return '请填写 worktree 根目录'
   if ((form.modelProfile ?? '').trim() === '') return '请先在设置页创建模型 Profile'
+  if (form.workers) {
+    const workers = parseWorkerCounts(form.workers)
+    if (!workers.ok) return workers.error
+  }
   if (form.mergeChecks) {
     const checks = mergeChecksOfForm(form.mergeChecks)
     if (!checks.ok) return checks.error

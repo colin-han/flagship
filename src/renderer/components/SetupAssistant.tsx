@@ -12,6 +12,8 @@ import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf, type 
 import { BaseBranchConfirm } from './BaseBranchConfirm'
 import { PathHint } from './PathHint'
 import { usePathInput } from '../usePathInput'
+import { WorkerCountsField } from './WorkerCountsField'
+import { DEFAULT_WORKER_COUNTS, parseWorkerCounts, workerCountsInputOf, type WorkerCountsInput } from '@shared/workerCounts'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from '../mergeChecksLogic'
 import { IconPicker } from './IconPicker'
 import { MergeChecksEditor } from './MergeChecksEditor'
@@ -389,7 +391,17 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
     }
   }
 
-  const block = submitting ? null : (trustBlock ?? setupCreateBlock(draft, slug))
+  // 各档 worker 数量（TK-619）：输入中的原文；合法才写进草案，不合法时不能创建
+  const [workersText, setWorkersText] = useState<WorkerCountsInput | null>(null)
+  const workers = workersText ?? workerCountsInputOf(draft?.settings.workers ?? DEFAULT_WORKER_COUNTS)
+  const parsedWorkers = parseWorkerCounts(workers)
+  const changeWorkers = (v: WorkerCountsInput): void => {
+    setWorkersText(v)
+    const r = parseWorkerCounts(v)
+    if (r.ok) void patchSettings({ workers: r.value })
+  }
+
+  const block = submitting ? null : (trustBlock ?? (parsedWorkers.ok ? setupCreateBlock(draft, slug) : parsedWorkers.error))
 
   const create = async (base?: string): Promise<void> => {
     if (!draft || !session || block || submitting) return
@@ -446,6 +458,7 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
               testId="setup-main-branch"
               onCommit={(mainBranch) => patchSettings({ mainBranch })}
             />
+            {draft.settings.sessions === undefined && <WorkerCountsField value={workers} onChange={changeWorkers} disabled={disabled} />}
             <DraftField label="项目目标" tag={tag('goal')} value={draft.settings.goal} multiline rows={2} disabled={disabled} testId="setup-goal" onCommit={(goal) => patchSettings({ goal })} />
             <details className="advanced-step" data-testid="setup-advanced" open={advancedOpen || hasAdvanced} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
               <summary>高级选项（默认值即可，也可以让助手改）</summary>

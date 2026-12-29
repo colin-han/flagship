@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   columnKeys,
   CSV_ROW_BATCH,
@@ -7,6 +7,8 @@ import {
   isNumericColumn,
   parseCondition,
   parseCsv,
+  pickTest,
+  rangeRows,
   recordIndexOfLine,
   rowsToShow,
   sortedOrder,
@@ -16,6 +18,7 @@ import {
   type CsvSort,
   type CsvViewState
 } from '../csvLogic'
+import { CsvValuePanel } from './CsvValuePanel'
 
 /**
  * CSV / TSV 的表格预览（TK-605）：「表格 / 源文本」切换，源文本视图由调用方给（文件预览、文本主题各有各的代码视图）。
@@ -63,8 +66,14 @@ export function CsvView({ text, kind, line, mode, onMode, view, onView, source }
       const test = column < 0 ? undefined : parseCondition(input)
       if (test) out.push({ column, test })
     }
+    for (const [key, picked] of Object.entries(applied.picks)) {
+      const column = keys.indexOf(key)
+      const test = column < 0 ? undefined : pickTest(picked)
+      if (test) out.push({ column, test })
+    }
     return out
-  }, [applied.filters, keys])
+  }, [applied.filters, applied.picks, keys])
+  const rangeOf = useCallback((column: number) => rangeRows(rows, applied.query, tests, column), [rows, applied.query, tests])
   const matched = useMemo(() => filterOrder(rows, ordered, applied.query, tests), [rows, ordered, applied.query, tests])
   const filtering = applied.query.trim() !== '' || tests.length > 0
   const changed = filtering || sortColumn >= 0
@@ -88,7 +97,7 @@ export function CsvView({ text, kind, line, mode, onMode, view, onView, source }
           <div className="csv-tools">
             <input type="search" className="csv-search" placeholder="搜索全部列" aria-label="搜索全部列" data-testid="csv-search" value={view.query} onChange={(e) => onView({ ...view, query: e.target.value })} />
             {/* 收起时一并清掉列条件：看不见的条件不该继续生效 */}
-            <button type="button" className={`btn small${view.filtersOpen ? ' primary' : ''}`} aria-pressed={view.filtersOpen} data-testid="csv-filters-toggle" onClick={() => onView({ ...view, filtersOpen: !view.filtersOpen, filters: view.filtersOpen ? {} : view.filters })}>
+            <button type="button" className={`btn small${view.filtersOpen ? ' primary' : ''}`} aria-pressed={view.filtersOpen} data-testid="csv-filters-toggle" onClick={() => onView({ ...view, filtersOpen: !view.filtersOpen, filters: view.filtersOpen ? {} : view.filters, picks: view.filtersOpen ? {} : view.picks })}>
               按列过滤
             </button>
             {changed ? (
@@ -104,7 +113,7 @@ export function CsvView({ text, kind, line, mode, onMode, view, onView, source }
       ) : !head ? (
         <div className="empty-hint" data-testid="csv-empty">文件是空的</div>
       ) : (
-        <CsvGrid key={line ?? 0} head={head} rows={rows} matched={matched} keys={keys} line={line} hit={line === undefined ? -1 : recordIndexOfLine(records, line)} view={view} onView={onView} criteria={JSON.stringify([applied.query, tests.length > 0 ? applied.filters : {}, applied.sort])} />
+        <CsvGrid key={line ?? 0} head={head} rows={rows} matched={matched} rangeOf={rangeOf} keys={keys} line={line} hit={line === undefined ? -1 : recordIndexOfLine(records, line)} view={view} onView={onView} criteria={JSON.stringify([applied.query, tests.length > 0 ? [applied.filters, applied.picks] : [], applied.sort])} />
       )}
     </div>
   )
@@ -115,6 +124,8 @@ interface GridProps {
   rows: readonly CsvRecord[]
   /** 要显示的数据行下标（已过滤、排序） */
   matched: readonly number[]
+  /** 某列可选值的统计范围（数据行下标） */
+  rangeOf(column: number): number[]
   keys: readonly string[]
   line?: number
   /** 引用定位的记录下标（含表头），没有为 -1 */
@@ -127,12 +138,16 @@ interface GridProps {
 
 const nextSort = (sort: CsvSort | undefined, key: string): CsvSort | undefined => (sort?.key !== key ? { key, dir: 'asc' } : sort.dir === 'asc' ? { key, dir: 'desc' } : undefined)
 
-function CsvGrid({ head, rows, matched, keys, hit, view, onView, criteria }: GridProps): React.JSX.Element {
+function CsvGrid({ head, rows, matched, rangeOf, keys, hit, view, onView, criteria }: GridProps): React.JSX.Element {
   const first = (): number => rowsToShow(hit > 0 ? matched.indexOf(hit - 1) + 1 : hit)
   const [batch, setBatch] = useState(() => ({ criteria, limit: first() }))
   if (batch.criteria !== criteria) setBatch({ criteria, limit: first() })
   const limit = batch.limit
   const hitRef = useRef<HTMLTableRowElement>(null)
+  /** 打开着可选值面板的列和它的输入框 */
+  const [panel, setPanel] = useState<{ key: string; anchor: HTMLInputElement } | null>(null)
+  const closePanel = useCallback(() => setPanel(null), [])
+  const panelColumn = panel && view.filtersOpen ? keys.indexOf(panel.key) : -1
   useEffect(() => {
     hitRef.current?.scrollIntoView?.({ block: 'center' })
   }, [])
@@ -165,11 +180,46 @@ function CsvGrid({ head, rows, matched, keys, hit, view, onView, criteria }: Gri
           {view.filtersOpen ? (
             <tr className="csv-filters">
               <th className="csv-line" />
-              {keys.map((key, c) => (
-                <th key={key}>
-                  <input size={1} aria-label={`过滤 ${head.cells[c] ?? ''}`} title={FILTER_HELP} data-testid="csv-filter" value={view.filters[key] ?? ''} onChange={(e) => onView({ ...view, filters: { ...view.filters, [key]: e.target.value } })} />
-                </th>
-              ))}
+              {keys.map((key, c) => {
+                const picked = view.picks[key]?.length ?? 0
+                const open = (anchor: HTMLInputElement): void => setPanel({ key, anchor })
+                return (
+                  <th key={key}>
+                    <div className="csv-filter-cell">
+                      <input
+                        size={1}
+                        aria-label={`过滤 ${head.cells[c] ?? ''}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={panel?.key === key}
+                        title={FILTER_HELP}
+                        data-testid="csv-filter"
+                        value={view.filters[key] ?? ''}
+                        onFocus={(e) => open(e.currentTarget)}
+                        onClick={(e) => open(e.currentTarget)}
+                        onBlur={(e) => {
+                          const next = e.relatedTarget
+                          if (next instanceof Element && next.closest('.csv-values') === null) closePanel()
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'ArrowDown') return
+                          e.preventDefault()
+                          if (panel?.key !== key) open(e.currentTarget)
+                          else document.querySelector<HTMLInputElement>('.csv-values input')?.focus()
+                        }}
+                        onChange={(e) => {
+                          open(e.currentTarget)
+                          onView({ ...view, filters: { ...view.filters, [key]: e.target.value } })
+                        }}
+                      />
+                      {picked > 0 ? (
+                        <span className="csv-picked" data-testid="csv-picked">
+                          已选 {picked}
+                        </span>
+                      ) : null}
+                    </div>
+                  </th>
+                )
+              })}
             </tr>
           ) : null}
         </thead>
@@ -189,6 +239,7 @@ function CsvGrid({ head, rows, matched, keys, hit, view, onView, criteria }: Gri
           })}
         </tbody>
       </table>
+      {panel && panelColumn >= 0 ? <CsvValuePanel key={panel.key} anchor={panel.anchor} name={head.cells[panelColumn] ?? ''} column={panelColumn} columnKey={panel.key} rows={rows} rangeOf={rangeOf} view={view} onView={onView} onClose={closePanel} /> : null}
       {matched.length === 0 && rows.length > 0 ? <div className="empty-hint" data-testid="csv-no-match">没有匹配的行</div> : null}
       {rest > 0 ? (
         <button type="button" className="group-more" data-testid="csv-more" onClick={() => setBatch({ criteria, limit: limit + CSV_ROW_BATCH })}>

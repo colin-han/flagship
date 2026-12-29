@@ -78,6 +78,17 @@ test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对�
   await editing.getByRole('button', { name: '保存' }).click()
   await expect(tasks.first()).toContainText('搭项目骨架（含 CI）')
   await expect(tasks.first()).toContainText('P0 · L3')
+  // 预览里有 worker 数量（TK-619）：改一下能写进草案，非法值不让创建
+  const middle = preview.getByTestId('worker-count-M')
+  await expect(middle).toHaveValue('2')
+  await middle.fill('9')
+  await expect(page.getByTestId('setup-create')).toBeDisabled()
+  await middle.fill('1')
+  await expect(page.getByTestId('setup-create')).toBeEnabled()
+  await preview.getByTestId('worker-counts').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('152-setup-assistant-worker-counts'), fullPage: true })
+  await middle.fill('2')
+  await expect(preview.getByRole('alert')).toHaveCount(0)
   await expect(page.getByTestId('setup-create')).toBeEnabled()
   await page.screenshot({ path: screenshotPath('151-setup-assistant-chat'), fullPage: true })
 
