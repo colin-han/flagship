@@ -16,6 +16,7 @@ import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
 import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
+import { IntegrationSetupOps } from './controller/integrationSetupOps'
 import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
 import { realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
@@ -160,6 +161,7 @@ export class AppController {
   readonly contexts_: ContextFactory
   /** 集成目录不干净的明细与隔离区（TK-487） */
   readonly integrationDirty: IntegrationDirtyOps
+  readonly integrationSetup: IntegrationSetupOps
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
@@ -302,6 +304,7 @@ export class AppController {
     // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.integrationDirty = new IntegrationDirtyOps(this)
+    this.integrationSetup = new IntegrationSetupOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -858,6 +861,8 @@ export class AppController {
     this.backgroundIdle.dispose()
     this.updater.stop()
     this.restartGate.dispose()
+    // 正在跑的集成目录初始化是独立进程组，app 退出要结束它
+    this.setup.integration.abortAll()
     for (const ctx of this.contexts.values()) {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）

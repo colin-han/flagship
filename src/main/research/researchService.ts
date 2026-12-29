@@ -54,6 +54,8 @@ export interface ResearchDeps {
   enabled: () => boolean
   /** 集成目录；没有检出时先建出来 */
   codeDir: () => Promise<string>
+  /** 这个目录现在有没有需要在结果里说明的状况 */
+  codeDirNote?: (dir: string) => Promise<string | undefined>
   mainBranch: () => string
   data: (redact: (s: string) => string) => AppData
   binary: () => string
@@ -283,6 +285,7 @@ export class ResearchService {
       if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
       secrets = [...secrets, ...profileSecrets(runtime.profile)]
       const cwd = await realpath(await this.d.codeDir())
+      const dirNote = await this.d.codeDirNote?.(cwd)
       tmp = await mkdtemp(join(await realpath(tmpdir()), TMP_PREFIX))
       const dirs = { priv: join(tmp, 'private'), work: join(tmp, 'work'), data: join(tmp, 'data') }
       await Promise.all(Object.values(dirs).map((p) => mkdir(p, { mode: 0o700 })))
@@ -291,7 +294,7 @@ export class ResearchService {
       const commit = await git.resolve('HEAD')
       const target = r.target === undefined ? undefined : await git.target(r.target, this.d.mainBranch())
       const diff = target && (await git.changes(target.base, target.head))
-      await this.store.update(id, (x) => void Object.assign(x, { commit, cwd, tmp, model: runtime.model, ...(target ? { targetNote: target.note } : {}) }))
+      await this.store.update(id, (x) => void Object.assign(x, { commit, cwd, tmp, model: runtime.model, ...(target ? { targetNote: target.note } : {}), ...(dirNote !== undefined ? { dirNote } : {}) }))
       signal.throwIfAborted()
 
       live.token = randomBytes(32).toString('hex')

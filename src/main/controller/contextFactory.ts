@@ -10,7 +10,6 @@ import { quickCheckRunner } from '../review/quickCheckRunner'
 import { ReviewService } from '../review/reviewService'
 import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
 import { cleanupReviewBranches, landReviewedCommit, type LandingResult } from '../git/reviewLanding'
-import { ensureWorktree } from '../git/gitService'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
@@ -84,7 +83,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -333,7 +332,8 @@ export class ContextFactory {
       log: (m) => console.log(m),
       // 主工作分支没有在任何 worktree 检出时，写操作按需建出集成目录（TK-531；复用会话 worktree 的 ensureWorktree）
       ensureIntegration: async (loc) => {
-        await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })
+        // 随后就要写这个目录：等初始化结束
+        await this.h.integrationSetup.ensureCreated(ctx, loc, true)
       }
     })
     // 审查讨论（D-122）：只读 git 对象，与主工作分支检出在哪里无关
@@ -547,7 +547,8 @@ export class ContextFactory {
     // 调研助手（docs/requirements/readonly-agents.md）：在集成目录里只读地查
     const integrationDirOf = async (): Promise<string> => {
       const loc = await integrationLocation()
-      if (!loc.checkedOut) await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })
+      // 调研不等初始化：直接开始，结果里注明还没初始化完
+      if (!loc.checkedOut) await this.h.integrationSetup.ensureCreated(ctx, loc, false)
       return loc.dir
     }
     const projectSecrets = (): string[] => {
@@ -565,6 +566,7 @@ export class ContextFactory {
       events,
       enabled: () => switchOn(ctx.cfg, 'research'),
       codeDir: integrationDirOf,
+      codeDirNote: (dir) => this.h.setup.integration.note(ctx.cfg, dir),
       mainBranch: () => ctx.cfg.mainBranch,
       data: (redact) =>
         new AppData({

@@ -27,6 +27,9 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - **项目目标**（markdown）。
 - 项目创建后，app 按用户配置创建和管理项目所需的 git worktree。
 - 可选 **worktree 初始化命令**（`worktreeSetup`）：每次新建 worktree 后在其中执行，用于挂载嵌套子仓库等（如 demo-workspace 的 `./scripts/bootstrap.sh`，TK-40）。
+  - **集成目录**（TK-607）同样执行：app 新建后执行一次；已经存在、这个目录还没执行过的，打开项目时后台补跑一次（集成目录就是仓库目录时不自动执行）。结果记在项目数据目录的 `integration-setup.json`，失败不自动重试，命令改了也不自动重跑；在「项目设置 → worktree 初始化」查看状态、失败日志并重新运行。主工作分支前进后不自动重跑。
+  - 执行期间持有 `<git common dir>/flagship-artifact.lock`：app 的合并快进与文档写入等它结束，发布脚本不同步主工作分支；持锁进程退出后锁会被直接回收。
+  - 脚本在集成目录里运行时带 `FLAGSHIP_INTEGRATION=1`。子仓库的同名分支可能已检出在别的目录（git 不允许同一分支检出两次），由脚本处理（如 `git worktree add --detach`）。
 - 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 页显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
 - **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
 - **路径写法**（TK-595）：新建项目的仓库路径和 worktree 根目录支持开头的 `~`、`$NAME` / `${NAME}`（取用户登录 shell 的环境变量）、终端里复制来的反斜杠转义和整段引号；只做文字替换，不执行命令、不支持默认值写法与通配符。输入框保留原文，下方显示解析结果或原因；项目配置里只存解析后的绝对路径。磁盘上存在与原文完全相同的绝对路径时按原文用。

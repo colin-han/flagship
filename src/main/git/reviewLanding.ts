@@ -1,6 +1,6 @@
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ARTIFACT_LOCK, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
+import { ARTIFACT_LOCK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
 import { parseWorktreeList } from './integrationDir'
 
 /**
@@ -94,7 +94,10 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   const commonDir = await out(deps, repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (await deps.exists(join(commonDir, RELEASE_LOCK))) return { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
   const lock = join(commonDir, ARTIFACT_LOCK)
-  if (!(await tryAcquire(lock, deps.now()))) return { kind: 'blocked', block: 'artifact_lock', detail: 'app 正在集成目录写入文档（flagship-artifact.lock）' }
+  if (!(await tryAcquire(lock, deps.now()))) {
+    const detail = (await heldBySetup(lock)) ? '集成目录正在执行 worktree 初始化' : 'app 正在集成目录写入文档'
+    return { kind: 'blocked', block: 'artifact_lock', detail: `${detail}（flagship-artifact.lock）` }
+  }
   let landed: string
   try {
     // 先取 artifact 锁再复查发布锁：与 release.sh「先写发布锁再等 artifact 锁」配对，不会互相卡死
