@@ -3,11 +3,11 @@
 //
 //   yarn check:merge            在任务分支上、或试合并但还没提交时运行
 //   yarn check:merge --list     只列出会跑和跳过的耗时测试
-//   yarn check:merge --related  不跑全部普通测试，只跑与改动有关的（worker 提交前自测）
+//   yarn check:merge --related  不跑全部普通测试，只跑与改动有关的，外加读源码目录的守护测试（worker 提交前自测）
 // 主工作分支默认 develop，用环境变量 FLAGSHIP_CHECK_BASE 改。
 import { spawn } from 'node:child_process'
 import process from 'node:process'
-import { changedFiles, openSelector, repoRoot, resolveBase, SLOW_PROJECT } from './check-merge-lib.mjs'
+import { changedFiles, openSelector, repoRoot, resolveBase, SCAN_GUARD_TESTS, SLOW_PROJECT } from './check-merge-lib.mjs'
 
 const print = (text) => void process.stdout.write(`${text}\n`)
 const seconds = (since) => `${((Date.now() - since) / 1000).toFixed(1)} 秒`
@@ -89,10 +89,14 @@ const test = async (name, args) => {
   if (!(await yarn(['vitest', 'run', ...args])).ok) fail([name])
   print(`[check:merge] ${name}：通过（${seconds(t)}）`)
 }
-// 普通测试没有导入关系的情况更多（读源码的守护测试等），合并时总是全跑；--related 只是 worker 的快速自测
+// 普通测试没有导入关系的情况更多（读源码的守护测试等），合并时总是全跑；--related 只是 worker 的快速自测，
+// 但读源码目录的守护测试（SCAN_GUARD_TESTS）与改动没有导入关系，--related 时也总是跑（TK-615）
 const related = flags.includes('--related') && !selection.reason ? change.files.filter((f) => /^(src|tests|packages|resources|scripts)\//.test(f)) : undefined
 if (!related) await test('普通测试', ['--project', 'unit'])
-else if (related.length > 0) await test('普通测试（只跑有关的）', ['--project', 'unit', '--changed', change.from, '--passWithNoTests'])
+else {
+  if (related.length > 0) await test('普通测试（只跑有关的）', ['--project', 'unit', '--changed', change.from, '--passWithNoTests'])
+  await test('普通测试（读源码的守护测试，--related 总是跑）', ['--project', 'unit', ...SCAN_GUARD_TESTS, '--passWithNoTests'])
+}
 if (selection.run.length > 0) await test('耗时测试', ['--project', SLOW_PROJECT, ...selection.run])
 
 print(`\n[check:merge] 全部通过（${seconds(started)}）`)

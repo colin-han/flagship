@@ -1,7 +1,7 @@
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { classify, PATH_TESTS, SLOW_PROJECT } from '../../scripts/check-merge-lib.mjs'
+import { classify, PATH_TESTS, SCAN_GUARD_TESTS, SLOW_PROJECT } from '../../scripts/check-merge-lib.mjs'
 import config from '../../vitest.config'
 
 /** 合并检查的选择规则（TK-572）：按路径分类的部分；按导入关系判断的部分见 checkMerge.test.ts。 */
@@ -64,5 +64,26 @@ describe('对应表完整', () => {
       }
     }
     expect([...new Set(missing)]).toEqual([])
+  })
+})
+
+describe('读源码目录的守护测试登记（TK-615）', () => {
+  const projects = (config as { test: { projects: { test: { name: string; include: string[]; exclude?: string[] } }[] } }).test.projects
+  const unitProject = projects.find((p) => p.test.name === 'unit')?.test
+  const excluded = new Set((unitProject?.exclude ?? []).flatMap((p) => globSync(p, { cwd: ROOT })))
+  const unit = (unitProject?.include ?? []).flatMap((p) => globSync(p, { cwd: ROOT })).filter((f) => !excluded.has(f))
+
+  // 同 probe：用例里出现读目录的调用，又引用了仓库里的源码 / 脚本 / 提示词目录名，并且相对于 __dirname、cwd 或 ROOT 取路径
+  const scansRepoSource = (text: string) =>
+    /\b(readdirSync|readdir|globSync|glob)\s*\(/.test(text) && /(['"`])(src|scripts|resources|packages|docs|tests)(\/|\1)/.test(text) && /__dirname|process\.cwd\(\)|\bROOT\b|import\.meta/.test(text)
+
+  it('普通测试里读取仓库源码目录的文件都登记在 SCAN_GUARD_TESTS 里（--related 靠它总是运行）', () => {
+    expect(unit.length).toBeGreaterThan(100) // 目录读错了时不要静默通过
+    const found = unit.filter((f) => scansRepoSource(readFileSync(join(ROOT, f), 'utf8')))
+    expect(found.filter((f) => !SCAN_GUARD_TESTS.includes(f))).toEqual([])
+  })
+
+  it('登记的守护测试都存在，且在普通测试组里', () => {
+    expect(SCAN_GUARD_TESTS.filter((f) => !unit.includes(f))).toEqual([])
   })
 })
