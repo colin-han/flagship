@@ -31,7 +31,7 @@ interface Rig {
   settings: AppSettings
   secrets: Record<string, string>
   bridge: string[]
-  injected: Array<{ session: string; key: string; text: string }>
+  injected: Array<{ session: string; key: string; text: string; opts?: { immediate?: boolean; why?: string } }>
   woken: string[]
   events: FlagshipEvent[]
   fetchBodies: string[]
@@ -85,7 +85,7 @@ beforeEach(async () => {
     settingsOps: { readSecrets: () => secrets },
     hibernate: { noteUserMessage: () => undefined },
     wakeSession: (_ctx: unknown, name: string) => void woken.push(name),
-    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ session, key, text }) })
+    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string, opts?: { immediate?: boolean; why?: string }) => void injected.push({ session, key, text, ...(opts ? { opts } : {}) }) })
   } as unknown as UserInputServiceHost
   const svc = new UserInputService(host)
   rig = { svc, ctx: ctx as unknown as Rig['ctx'], settings, secrets, bridge, injected, woken, events, fetchBodies, respond, clock }
@@ -115,13 +115,13 @@ describe('triage 路由开关（TK-467）', () => {
     expect(rig.fetchBodies).toHaveLength(0)
   })
 
-  it('Jev 高置信：app 直接投递给选中的会话（先唤醒），记 routed 事件，不交 triage', async () => {
+  it('Jev 高置信：app 直接投递给选中的会话（先唤醒），按用户消息投递（送达时才记 routed），不交 triage', async () => {
     const seq = await send('界面上加个暗色主题')
-    await waitFor(() => expect(routed()).toHaveLength(1))
+    await waitFor(() => expect(rig.injected).toHaveLength(1))
     expect(rig.bridge).toHaveLength(0)
     expect(rig.woken).toEqual(['demo-architect'])
-    expect(rig.injected).toEqual([{ session: 'demo-architect', key: `input:${seq}`, text: `[input #${seq}]\n用户消息：界面上加个暗色主题` }])
-    expect(routed()[0]).toMatchObject({ actor: 'flagship-app', inputSeq: seq, text: expect.stringMatching(/^→ demo-architect: 由 Jev 路由，confidence 0\.95/) })
+    expect(rig.injected).toEqual([{ session: 'demo-architect', key: `input:${seq}`, text: `[input #${seq}]\n用户消息：界面上加个暗色主题`, opts: { immediate: true, why: '由 Jev 路由，confidence 0.95' } }])
+    expect(routed()).toHaveLength(0)
     // 候选只有 architect / task-manager：worker 与 triage 不在其中
     const body = JSON.parse(rig.fetchBodies[0]) as { questions: { recipient: { criteria: Record<string, string> } } }
     expect(Object.keys(body.questions.recipient.criteria).sort()).toEqual(['demo-architect', 'demo-task-manager'])

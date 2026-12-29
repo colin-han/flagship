@@ -16,7 +16,7 @@ interface Rig {
   ctx: Parameters<UserInputService['sendUserInputTo']>[0]
   settings: AppSettings
   bridge: string[]
-  injected: Array<{ session: string; key: string; text: string }>
+  injected: Array<{ session: string; key: string; text: string; opts?: { immediate?: boolean; why?: string } }>
   woken: string[]
   events: FlagshipEvent[]
   jevCalls: { n: number }
@@ -56,7 +56,7 @@ beforeEach(() => {
     settingsOps: { readSecrets: () => ({ [JEV_KEY_NAME]: 'synthetic-test-key' }) },
     hibernate: { noteUserMessage: () => undefined },
     wakeSession: (_ctx: unknown, name: string) => void woken.push(name),
-    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ session, key, text }) })
+    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string, opts?: { immediate?: boolean; why?: string }) => void injected.push({ session, key, text, ...(opts ? { opts } : {}) }) })
   } as unknown as UserInputServiceHost
   rig = { svc: new UserInputService(host), ctx: ctx as unknown as Rig['ctx'], settings, bridge, injected, woken, events, jevCalls }
   // 先放一条 architect 发给用户的消息（seq 1）与一条 app 告警（seq 2）
@@ -72,16 +72,17 @@ for (const mode of ['haiku', 'jev'] as const) {
       rig.settings.triageRouter = mode
     })
 
-    it('回复 architect 的消息：直接投递给 architect（带引用与 [input #n]），不交 triage、不调 Jev，记「回复直达」', async () => {
+    it('回复 architect 的消息：直接投递给 architect（带引用与 [input #n]），不交 triage、不调 Jev，说明记「回复直达」', async () => {
       const seq = await rig.svc.sendUserInputTo(rig.ctx, '那剩下 20% 什么时候好？', [], 1)
-      await waitFor(() => expect(routed()).toHaveLength(1))
+      await waitFor(() => expect(rig.injected).toHaveLength(1))
       expect(rig.bridge).toHaveLength(0)
       expect(rig.jevCalls.n).toBe(0)
       expect(new Set(rig.woken)).toEqual(new Set(['demo-architect']))
       expect(rig.injected).toHaveLength(1)
       expect(rig.injected[0]).toMatchObject({ session: 'demo-architect', key: `input:${seq}` })
       expect(rig.injected[0].text).toMatch(new RegExp(`^\\[input #${seq}\\]\\n\\[回复 #1 demo-architect .*："进展：已完成 80%"\\]\\n用户消息：那剩下 20% 什么时候好？$`))
-      expect(routed()[0]).toMatchObject({ actor: 'flagship-app', inputSeq: seq, text: '→ demo-architect: 回复直达' })
+      expect(rig.injected[0].opts).toEqual({ immediate: true, why: '回复直达' })
+      expect(routed()).toHaveLength(0)
     })
 
     it('回复 app 告警（发送者不是会话）：照常交 triage 分诊', async () => {

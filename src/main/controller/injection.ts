@@ -48,10 +48,10 @@ export class InjectionService {
         onQueued: (key) => ctx.links.queued(sessionName, key),
         onDelivered: (key, info) => {
           const seq = info.immediate ? inputSeqOfKey(key) : undefined
-          const recorded = ctx.links.delivered(sessionName, key, seq === undefined ? undefined : directSummary(info.busy))
+          const recorded = ctx.links.delivered(sessionName, key, seq === undefined ? undefined : directSummary(info.busy, info.why))
           this.noteReport(ctx, key)
           this.onDelivered?.(ctx.cfg.slug, key, sessionName)
-          return seq === undefined || recorded ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy)
+          return seq === undefined || recorded ? undefined : this.noteDirect(ctx, sessionName, seq, info.busy, info.why)
         },
         onParkedDelivered: (key) => this.noteReport(ctx, key),
         persist: {
@@ -87,12 +87,12 @@ export class InjectionService {
   }
 
   /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */
-  private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean): Promise<void> {
-    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
+  private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean, why?: string): Promise<void> {
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
   }
 
   /** 落盘的用户消息其实已经送达：有送达记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
-  private async alreadyDelivered(ctx: ProjectContext, target: string, seq: number): Promise<boolean> {
+  private async alreadyDelivered(ctx: ProjectContext, target: string, seq: number, why?: string): Promise<boolean> {
     if ((await ctx.events.list()).some((e) => e.kind === 'routed' && e.inputSeq === seq && parseRoute(e).target === target)) return true
     if (ctx.events.timeline()?.deliveries(seq).some((d) => d.session === target && d.state === 'delivered')) return true
     const rec = await ctx.sessions.transcriptOf(target)
@@ -100,7 +100,7 @@ export class InjectionService {
     const read = this.h.deps.readTranscriptTail ?? createTranscriptTailReader()
     const tail = await read(rec.cwd, rec.sessionId, TRANSCRIPT_CHECK_BYTES)
     if (tail === undefined || !transcriptHasInput(tail, seq)) return false
-    if (!ctx.links.delivered(target, inputKey(seq), directSummary(false))) await this.noteDirect(ctx, target, seq, false)
+    if (!ctx.links.delivered(target, inputKey(seq), directSummary(false, why))) await this.noteDirect(ctx, target, seq, false, why)
     return true
   }
 
@@ -122,11 +122,11 @@ export class InjectionService {
         if (e.session === ctx.triageName && e.key.startsWith(BRIDGE_KEY_PREFIX)) ctx.bridge.restore({ key: e.key, text: e.text })
         else {
           const seq = e.immediate ? inputSeqOfKey(e.key) : undefined
-          if (seq !== undefined && (await this.alreadyDelivered(ctx, e.session, seq))) {
+          if (seq !== undefined && (await this.alreadyDelivered(ctx, e.session, seq, e.why))) {
             await ctx.pending.remove(e.session, e.key)
             continue
           }
-          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}) })
+          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}) })
         }
       }
     } catch (e) {

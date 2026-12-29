@@ -19,14 +19,11 @@ import { isReplyable, mergeReplyMentions, replyRecipient, replyToOf, withReplyPr
 import { canMoveInput, inputMovedNotice, movedInputs } from '../../shared/moveInput'
 import { buildRouting, directRoutes, findTriageUnforwarded, findUndelivered, UNDELIVERED_MS } from '../../shared/routing'
 import { UNDELIVERED_CHECK_MS, USER, APP_EVENT_ACTOR, errMsg } from './constants'
-import { attachmentSection } from '../../shared/attachments'
-import { APP_ACTOR } from '../../shared/actors'
 import { JEV_KEY_NAME } from '../../shared/jev'
 import { DEFAULT_JEV_CONFIDENCE, DEFAULT_TRIAGE_ROUTER, JEV_ROUTE_TIMEOUT_MS } from '../../shared/triageRouter'
 import { appendJevUsage, triageUsageFile } from '../cost/jevUsage'
 import { createJevClient, explicitKind, JEV_MODEL, type JevFetch } from '../project/jevRouter'
 import { buildAgentEntries } from '../project/agents'
-import { cleanControl } from '../project/triageBridge'
 import { routeWithJev } from '../project/jevTriage'
 import { projectFileRoot } from './integration'
 import { directMessage, inputKey, inputSeqOfKey, targetMarkOf } from '../project/directInput'
@@ -59,6 +56,8 @@ export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' |
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
   private checkingUndelivered = false
+  /** 兜底转给 architect 的时间（slug:输入编号）：从这时起再给它 UNDELIVERED_MS 送达，不在转交的同一刻告警 */
+  private readonly fallbackAt = new Map<string, number>()
   undeliveredTimer: ReturnType<typeof setInterval> | undefined
 
   private readonly h: UserInputServiceHost
@@ -119,7 +118,7 @@ export class UserInputService {
     const viaTriage = (): void => this.handOver(ctx, text, seq, o)
     // 追问直达（D-96 M4）：回复 agent 的消息且没有别的 @ / 配置对象 / skill 时，直接投递给被回复消息的发送者，Haiku / Jev 两种模式都不再分诊
     const direct = replyDirectRecipient(ctx, text, o)
-    if (direct !== undefined) return void this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
+    if (direct !== undefined) return this.deliverDirect(ctx, direct, text, seq, o.attachments, o.replyTo, '回复直达')
     const settings = this.h.deps.settings
     const key = this.h.settingsOps.readSecrets()[JEV_KEY_NAME]
     if ((settings.triageRouter ?? DEFAULT_TRIAGE_ROUTER) !== 'jev' || !key) return viaTriage()
@@ -200,11 +199,13 @@ export class UserInputService {
     for (const e of unhandled) await this.reinject(ctx, e)
   }
 
-  /** app 直接把输入投递给某会话（不经 triage）：唤醒、排队注入，并记一条 routed 事件（时间线上显示「→ 收件人」）。 */
-  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, summary: string): Promise<void> {
+  /**
+   * app 把输入投递给选定的会话（不经 triage）：唤醒、按用户消息投递（忙碌时也写出，没送达的落盘，TK-616）。
+   * 这里不记 routed：送达时才记（时间线显示「→ 收件人」，说明里带 why），此前它仍算未送达，超时告警、可重新发送。
+   */
+  private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, why: string): void {
     this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n${withReplyPrefix(`用户消息：${cleanControl(text)}${attachmentSection(attachments)}`, replyTo)}`)
-    return ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: ${summary}`, inputSeq: seq }).then(() => undefined, (e: unknown) => console.error('[直达投递] 写入 routed 事件失败：', errMsg(e)))
+    this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), directMessage(seq, text, { attachments, ...(replyTo ? { replyTo } : {}) }), { immediate: true, why })
   }
 
   private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {
@@ -253,10 +254,7 @@ export class UserInputService {
     )
     if (outcome.kind === 'fallback') return note(outcome.reason)
     if (this.isDirect(ctx)) return viaTriage() // 选择期间打开了「消息直达 Architect」：改走直接送达
-    const name = outcome.recipient
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(`input:${seq}`, `[input #${seq}]\n用户消息：${cleanControl(text)}${attachmentSection(attachments)}`)
-    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: `→ ${name}: 由 Jev 路由，confidence ${outcome.confidence.toFixed(2)}`, inputSeq: seq })
+    this.deliverDirect(ctx, outcome.recipient, text, seq, attachments, undefined, `由 Jev 路由，confidence ${outcome.confidence.toFixed(2)}`)
   }
 
   /**
@@ -585,7 +583,7 @@ export class UserInputService {
           for (const e of findUndelivered(events, now)) {
             // 仍在 triage 的待投递队列里（限额 / 休眠 / 离线期间，TK-296），或刚写给 triage 还没来得及转发：不算未送达
             if (queued.has(e.seq)) continue
-            const writtenAt = ctx.bridge.writtenAt(e.seq)
+            const writtenAt = ctx.bridge.writtenAt(e.seq) ?? this.fallbackAt.get(`${ctx.cfg.slug}:${e.seq}`)
             if (writtenAt !== undefined && now - writtenAt < UNDELIVERED_MS) continue
             // 直接送达（TK-555）：收件人账号限额中的等额度恢复后自动补送，不算未送达
             const waiting = queuedTo.get(e.seq) ?? []
@@ -594,7 +592,7 @@ export class UserInputService {
             // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 讨论在处理 → 保持 error（本机看板 TK-27）；
             // 同一输入的重复检查经 issueKey 合并为 notice，不再标红
             await ctx.issues.report({
-              text: direct
+              text: direct || waiting.length > 0
                 ? `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有送达${waiting.length > 0 ? ` ${waiting.join('、')}（会话还没准备好，准备好后会自动送达）` : ''}，可在消息气泡上点"重新发送"`
                 : `用户输入 #${e.seq} 超过 ${UNDELIVERED_MS / 60_000} 分钟没有被转发（triage 可能没有处理），可在消息气泡上点"重新发送"`,
               issueKey: `undelivered:${ctx.cfg.slug}:${e.seq}`,
@@ -627,9 +625,11 @@ export class UserInputService {
     if (architect === undefined || idleSince === undefined) return false
     const queued = ctx.bridge.queuedSeqs()
     let any = false
-    for (const e of findTriageUnforwarded(events, { now, idleSince, writtenAt: (seq) => (queued.has(seq) ? undefined : ctx.bridge.writtenAt(seq)) })) {
+    const sending = this.queuedDirect(ctx)
+    for (const e of findTriageUnforwarded(events, { now, idleSince, writtenAt: (seq) => (queued.has(seq) || sending.has(seq) ? undefined : ctx.bridge.writtenAt(seq)) })) {
       try {
-        await this.deliverDirect(ctx, architect, e.text, e.seq, e.attachments ?? [], e.replyTo, 'triage 未转发，app 兜底转交')
+        this.deliverDirect(ctx, architect, e.text, e.seq, e.attachments ?? [], e.replyTo, 'triage 未转发，app 兜底转交')
+        this.fallbackAt.set(`${ctx.cfg.slug}:${e.seq}`, now)
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `triage 未转发输入 #${e.seq}，app 已兜底转给 architect（${architect}）`, inputSeq: e.seq })
         any = true
       } catch (err) {
@@ -696,9 +696,10 @@ export class UserInputService {
     const lastResent = new Map<number, number>()
     for (const e of events) if (e.kind === 'input_resent' && e.inputSeq !== undefined) lastResent.set(e.inputSeq, Date.parse(e.ts))
     const queued = ctx.bridge.queuedSeqs()
+    const sending = this.queuedDirect(ctx) // 已由 app 选定收件人、还没写出的
     let n = 0
     for (const e of events) {
-      if (e.kind !== 'user_input' || routes.has(e.seq) || moved.has(e.seq) || queued.has(e.seq)) continue
+      if (e.kind !== 'user_input' || routes.has(e.seq) || moved.has(e.seq) || queued.has(e.seq) || sending.has(e.seq)) continue
       if (e.targetRef !== undefined && e.mentions === undefined) continue // 直接投递到讨论 / 任务的消息不经 triage
       const sentAt = Math.max(Date.parse(e.ts), lastResent.get(e.seq) ?? 0)
       if (Number.isNaN(sentAt) || now - sentAt > REQUEUE_WINDOW_MS) continue

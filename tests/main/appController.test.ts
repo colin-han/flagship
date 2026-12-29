@@ -3519,12 +3519,14 @@ describe('回复主入口消息 (TK-147)', () => {
 
   it('回复 agent 的消息：默认送给发送者（并入 mentions），转发文本带引用前缀，replyTo 记快照', async () => {
     const seq = await agentMessage('alpha-architect', 'message_to_user', '汇报：TK-1 已完成\n细节……')
+    await watchTerminal('bg-alpha-architect')
+    ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
     await controller.sendUserInput(1, '这个改成 P2', [], seq)
     const input = await lastInput()
     expect(input?.mentions).toEqual(['alpha-architect'])
     expect(input?.replyTo).toMatchObject({ seq, actor: 'alpha-architect', excerpt: '汇报：TK-1 已完成\n细节……' })
-    // 追问直达（D-96 M4）：不再经 triage，app 直接投递并记「回复直达」
-    await vi.waitFor(async () => expect((await events(1)).some((e) => e.kind === 'routed' && e.inputSeq === input?.seq && e.text === '→ alpha-architect: 回复直达')).toBe(true))
+    // 追问直达（D-96 M4）：不再经 triage，app 直接投递，写出后记「回复直达」
+    await vi.waitFor(async () => expect(buildRouting(await events(1)).routes.get(input?.seq as number)).toMatchObject([{ target: 'alpha-architect', summary: '回复直达' }]))
     expect(triageText()).not.toContain('这个改成 P2')
   })
 
@@ -4390,10 +4392,14 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     // 刚补送、triage 还没来得及转发：不告警；2 分钟后仍无转发才告警
     await controller.checkUndelivered(Date.now() + 30_000)
     expect(await alerts()).toEqual([])
+    await watchTerminal('bg-alpha-architect')
+    ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
     await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲满宽限期仍没转发：由 app 兜底转给 architect（TK-518），不告警
     expect(await alerts()).toEqual([])
-    const events = await controller.listEvents(1)
-    expect(events.filter((e) => e.kind === 'routed' && e.text.includes('alpha-architect')).map((e) => e.inputSeq)).toHaveLength(3)
+    await waitFor(async () => {
+      const routes = [...buildRouting(await controller.listEvents(1)).routes.values()].flat()
+      expect(routes.filter((r) => r.target === 'alpha-architect')).toHaveLength(3)
+    })
   })
 
   it('B 运行中 + 限额：刚写给 triage 还没转发的输入被「吃掉」，休眠时重新入队，重置后补送；已转发的不重发', async () => {
@@ -4456,7 +4462,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
   describe('triage 回合结束仍未转发 → app 兜底转给 architect（TK-518）', () => {
     const GRACE = 30_000
     const architectWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
-    const routedOf = async (seq: number): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'routed' && e.inputSeq === seq).map((e) => e.text)
+    const routedOf = async (seq: number): Promise<string[]> => (buildRouting(await controller.listEvents(1)).routes.get(seq) ?? []).map((r) => `→ ${r.target}: ${r.summary}`)
     const fallbackNotes = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'session_status' && e.text.includes('兜底')).map((e) => e.text)
 
     /** 发一条普通输入（不 @、不回复），triage 空闲时写出；返回输入编号。 */
@@ -4479,8 +4485,8 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
       expect(await fallbackNotes()).toEqual([])
       await controller.checkUndelivered(t0 + 5_000 + GRACE)
       expect(await fallbackNotes()).toHaveLength(1)
-      expect(await routedOf(seq)).toEqual([expect.stringContaining('alpha-architect')])
       await waitFor(() => expect(architectWrites().some((w) => w.includes(`[input #${seq}]`) && w.includes('用户消息：怎样启动 demo？'))).toBe(true))
+      await waitFor(async () => expect(await routedOf(seq)).toEqual([expect.stringContaining('alpha-architect')]))
       await controller.checkUndelivered(t0 + 10 * MIN)
       await controller.checkUndelivered(t0 + 11 * MIN)
       expect(await fallbackNotes()).toHaveLength(1)
