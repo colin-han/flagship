@@ -1187,9 +1187,9 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     }
     case 'check-ignore': {
       // 路径从命令行给，或 `-z --stdin` 从标准输入给（NUL 分隔）
-      const f = parse(args, '-q -z --stdin')
+      const f = parse(args, '-q -z --stdin --no-index')
       const given = f.has('--stdin') ? (input?.toString() ?? '').split('\0').filter((p) => p !== '') : [...f.rest, ...(f.paths ?? [])]
-      const hits = given.filter((p) => { const rel = r.toRel(p) + (p.endsWith('/') ? '/' : ''); return !r.readIndex().has(rel) && r.isIgnored(rel) })
+      const hits = given.filter((p) => { const rel = r.toRel(p) + (p.endsWith('/') ? '/' : ''); return (f.has('--no-index') || !r.readIndex().has(rel)) && r.isIgnored(rel) })
       return { code: hits.length > 0 ? 0 : 1, stdout: f.has('-q') ? '' : hits.map((h) => `${h}${f.has('-z') ? '\0' : '\n'}`).join(''), stderr: '' }
     }
     case 'fast-import': return fastImport(r, input ?? Buffer.alloc(0))
