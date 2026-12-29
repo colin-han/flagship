@@ -43,3 +43,4 @@
 .csv-table tr.hit > * { background-image: linear-gradient(color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent), color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent)); }
 .topic-box.text-topic .topic-body .csv-view { padding: 6px; }
 .topic-box.text-topic .topic-body .csv-scroll { max-height: 320px; }
+.file-sub-repo { padding: 8px 12px; border-top: 1px solid var(--border); }

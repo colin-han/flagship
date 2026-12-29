@@ -16,6 +16,9 @@ import type { FilePreview, RepoTreeResult } from '../../shared/fileRefs'
 import type { IntegrationDirInfo } from '../../shared/integrationDir'
 import { integrationLocationOfCtx, projectFileRoot } from './integration'
 import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
+import { listSubRepos, subRepoOf, subRepoTree } from '../files/subRepos'
+import { isIgnoredFile, listDirs, treeStatus } from '../files/fileTreeFs'
+import type { DirListing, FileTreeStatus } from '../../shared/fileRefs'
 import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
 import { visibleRuntimes } from '../../shared/roleSwitches'
@@ -209,23 +212,47 @@ export class SessionIoService {
   async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
     const ctx = this.h.requireBound(windowId)
     const root = await projectFileRoot(ctx)
+    let subRepo: string | undefined
     const p = await previewProjectFile(root, path, {
       lastCommit: async (rel) => {
-        const out = (await defaultGit(root, ['log', '-1', '--format=%h%x1f%s%x1f%cI', '--', rel])).trim()
+        // 子仓库里的文件取子仓库自己的提交记录
+        subRepo = await subRepoOf(root, rel)
+        const [dir, file] = subRepo === undefined ? [root, rel] : [join(root, subRepo), rel.slice(subRepo.length + 1)]
+        const out = (await defaultGit(dir, ['log', '-1', '--format=%h%x1f%s%x1f%cI', '--', file])).trim()
         const [hash, subject, date] = out.split('\x1f')
         return hash && subject !== undefined && date ? { hash, subject, date } : undefined
       },
       htmlUrl: (rel) => artifactUrl(ctx.cfg.slug, `file:${rel}`, rel.split('/').pop() as string)
     })
     if (!p) return null
+    if (subRepo !== undefined) p.subRepo = subRepo
+    else if (await isIgnoredFile(root, p.path)) p.ignored = true
     const d = (await ctx.board.listDiscussions()).find((x) => x.repoPath === p.path)
     return d ? { ...p, discussion: { id: d.id, title: d.title, status: d.status } } : p
   }
 
-  /** 右栏「文件」页：集成目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。 */
+  /** 右栏「文件」页：集成目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。子仓库只给位置与分支（TK-610）。 */
   async repoTree(windowId: WindowId): Promise<RepoTreeResult> {
     const root = await projectFileRoot(this.h.requireBound(windowId))
-    return repoTreeEntries(root, timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS))
+    const git = timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS)
+    const [main, repos] = await Promise.all([repoTreeEntries(root, git), listSubRepos(root, git)])
+    if (repos.length === 0) return main
+    return { ...main, files: main.files.filter((f) => !repos.some((r) => f === r.path || f.startsWith(`${r.path}/`))), repos }
+  }
+
+  /** 一个子仓库的文件（TK-610）：超时与条目上限各算各的。 */
+  async repoSubTree(windowId: WindowId, repo: string): Promise<RepoTreeResult> {
+    const root = await projectFileRoot(this.h.requireBound(windowId))
+    return subRepoTree(root, repo, timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS))
+  }
+
+  /** 「文件」页展开目录：读磁盘（TK-610）。 */
+  async fileTreeList(windowId: WindowId, dirs: string[]): Promise<DirListing[]> {
+    return listDirs(await projectFileRoot(this.h.requireBound(windowId)), dirs)
+  }
+
+  async fileTreeStatus(windowId: WindowId): Promise<FileTreeStatus> {
+    return treeStatus(await projectFileRoot(this.h.requireBound(windowId)))
   }
 
   /** 在系统文件管理器中显示该文件。 */

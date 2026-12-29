@@ -117,6 +117,10 @@ export const FILE_PREVIEW_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 
 export interface FilePreview {
   path: string
+  /** 文件在子仓库里时是子仓库路径（TK-610） */
+  subRepo?: string
+  /** 文件被主仓库忽略（TK-610） */
+  ignored?: boolean
   size: number
   kind: FilePreviewKind
   /** binary / toolarge：不能预览的原因（含哪一种不可见字符 / 超过了哪个上限），界面直接显示 */
@@ -197,7 +201,60 @@ export interface RepoTreeResult {
   files: string[]
   /** 超过条目上限被截断 */
   truncated: boolean
+  /** 集成目录里的子仓库（TK-610，只在主仓库的结果里给出）；它们的文件展开时另取 */
+  repos?: SubRepoInfo[]
 }
+
+export interface SubRepoInfo {
+  /** 相对集成目录的路径 */
+  path: string
+  /** 当前分支；未检出分支时不给 */
+  branch?: string
+  /** 未检出分支时的提交号 */
+  commit?: string
+}
+
+/** 被忽略的文件不能发起讨论 / 绑定的原因。 */
+export const IGNORED_NO_DISCUSSION = '被 git 忽略的文件不能发起讨论或绑定讨论（它不会入库）'
+
+/** 目录里的一项（TK-610）。 */
+export interface DirEntry {
+  name: string
+  /** 可展开的目录（指向项目内目录的符号链接也是） */
+  dir: boolean
+  /** 符号链接：指向文件 / 目录 / 项目目录之外 / 不存在的目标 */
+  link?: 'file' | 'dir' | 'outside' | 'broken'
+  /** 子仓库 */
+  repo?: boolean
+  /** 被所在仓库忽略 */
+  ignored?: boolean
+}
+
+export interface DirListing {
+  /** 相对集成目录，根目录为空串 */
+  dir: string
+  entries?: DirEntry[]
+  error?: string
+}
+
+/** M 修改 / A 新增（已暂存）/ U 未跟踪 / R 重命名 / C 冲突 / D 删除 */
+export type GitChangeKind = 'M' | 'A' | 'U' | 'R' | 'C' | 'D'
+
+export interface GitChange {
+  /** 相对集成目录 */
+  path: string
+  kind: GitChangeKind
+}
+
+export interface FileTreeStatus {
+  repos: SubRepoInfo[]
+  changes: GitChange[]
+  /** 读取状态失败的仓库（空串 = 主仓库） */
+  errors: { repo: string; error: string }[]
+}
+
+/** 子仓库文件不能发起讨论 / 绑定的原因（界面与主进程同一句话）。 */
+export const SUB_REPO_NO_DISCUSSION = '子仓库里的文件不能发起讨论或绑定讨论（讨论定论会提交到主仓库）'
 
 /**
  * 文件引用指向的文件若已绑定讨论（讨论的 repoPath），返回该讨论的 id（TK-489：点击文件时直接打开讨论详情）；否则 undefined。

@@ -1173,6 +1173,9 @@ export class AppController {
   fileRefsCheck(...a: Parameters<SessionIoService['fileRefsCheck']>): ReturnType<SessionIoService['fileRefsCheck']> { return this.sessionIo.fileRefsCheck(...a) }
   filePreview(...a: Parameters<SessionIoService['filePreview']>): ReturnType<SessionIoService['filePreview']> { return this.sessionIo.filePreview(...a) }
   repoTree(...a: Parameters<SessionIoService['repoTree']>): ReturnType<SessionIoService['repoTree']> { return this.sessionIo.repoTree(...a) }
+  repoSubTree(...a: Parameters<SessionIoService['repoSubTree']>): ReturnType<SessionIoService['repoSubTree']> { return this.sessionIo.repoSubTree(...a) }
+  fileTreeList(...a: Parameters<SessionIoService['fileTreeList']>): ReturnType<SessionIoService['fileTreeList']> { return this.sessionIo.fileTreeList(...a) }
+  fileTreeStatus(...a: Parameters<SessionIoService['fileTreeStatus']>): ReturnType<SessionIoService['fileTreeStatus']> { return this.sessionIo.fileTreeStatus(...a) }
   integrationDirInfo(...a: Parameters<SessionIoService['integrationDirInfo']>): ReturnType<SessionIoService['integrationDirInfo']> { return this.sessionIo.integrationDirInfo(...a) }
   fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
   projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
