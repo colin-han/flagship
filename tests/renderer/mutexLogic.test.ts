@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { blockedLine, blockedWaitLabel, buildMutexInput, checkResultText, emptyMutexForm, formOfMutex, heldMutexNames, mutexDeleteBlockReason, mutexFormDirty, taskMutexView } from '../../src/renderer/mutexLogic'
-import { secondaryChips } from '../../src/renderer/taskRowLogic'
+import { BLOCKED_NO_REASON, secondaryChips } from '../../src/renderer/taskRowLogic'
 import type { MutexView, MutexWaiter } from '../../src/shared/mutexResources'
 import type { Task } from '../../src/shared/types'
 
@@ -65,5 +65,11 @@ describe('任务上的互斥资源', () => {
     expect(blockedWaitLabel(t, 60, undefined, 'demo', [held])).toBe('等本地栈：TK-1 正在使用；等确认')
     expect(blockedWaitLabel(t, 60, undefined, 'demo', [view({ queue: [waiter('TK-2')], lastCheck: { status: 'busy', detail: '端口被占用', at: '' } })])).toBe('等本地栈：检查发现仍被占用（端口被占用）；等确认')
     expect(blockedWaitLabel(t, 60, undefined, 'demo', undefined)).toBe('🔒 MX-1；等确认')
+  })
+
+  it('没有任何等待条件的挂起：等待说明为空，界面回退到「等待原因未填写」提示（TK-618）', () => {
+    const t = task('TK-7', 'blocked')
+    expect(blockedWaitLabel(t, 60, undefined, 'demo', undefined)).toBe('')
+    expect(BLOCKED_NO_REASON).toBe('等待原因未填写，可在任务详情的「挂起」里补充')
   })
 })
