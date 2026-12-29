@@ -12,6 +12,8 @@ export interface NotificationCandidate {
 }
 
 const USER_ACTOR = 'user'
+/** 与 setupEventText('集成目录', …) 的开头一致 */
+const INTEGRATION_SETUP_FAILED = 'worktree 初始化失败（集成目录）'
 
 /**
  * 事件 → 通知（同步可判定的三类）：讨论变为 needs-user、合并被驳回（冲突或检查失败）、会话失败 / 环境自检不一致。
@@ -51,6 +53,8 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
         return { key: `watchdog:${e.ref}:${label}`, // 「长时间卡住」详情里已写显示名，标题不再带内部会话名（TK-537）
         title: label === STUCK_USER_LABEL ? `${projectName}：${label}` : `${projectName}：${label}（${e.ref}）`, body: rest.join('：'), ref: `session:${e.ref}` }
       }
+      // 集成目录初始化失败（TK-607）：不挂在某个会话上，点击只打开项目（原因在项目设置里看）
+      if (e.text.startsWith(INTEGRATION_SETUP_FAILED)) return { key: 'integration-setup', title: `${projectName}：集成目录初始化失败`, body: e.text, ref: '' }
       // 会话启动失败（状态直接置为 failed，不一定有 session_status 事件）。
       if (!e.ref || !sessionNames.has(e.ref) || !(e.text.includes('启动失败') || e.text.includes('初始化失败'))) return undefined
       return sessionCandidate(e.ref, projectName, e.text)
