@@ -36,7 +36,7 @@ volta run yarn check:merge
 - **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
 - **压力段**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
 
-**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的；但读取 `src/`、`scripts/` 等目录的守护测试与改动没有导入关系，`--related` 时总是运行，名单见 `scripts/check-merge-lib.mjs` 的 `SCAN_GUARD_TESTS`，TK-615），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
 
 以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
 
