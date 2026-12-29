@@ -159,6 +159,23 @@ describe('回复 / 追问并入原分组（TK-482）', () => {
   })
 })
 
+describe('接着上一条说（TK-609）', () => {
+  it('连续三条，后两条带 followUpOf：三条及回应串成一组、按时间排列', () => {
+    seq = 0
+    const a = input()
+    const ra = ev('message_to_user', 'p-a', { inputSeq: a.seq })
+    const b = ev('user_input', 'user', { followUpOf: a.seq })
+    const other = ev('message_to_user', 'p-b')
+    const rb = ev('message_to_user', 'p-a', { inputSeq: b.seq })
+    const c = ev('user_input', 'user', { followUpOf: b.seq })
+    const rc = ev('message_to_user', 'p-a', { inputSeq: c.seq })
+    const events = [a, routedTo(a.seq, 'p-a'), ra, b, other, rb, c, rc, routedTo(b.seq, 'p-a'), routedTo(c.seq, 'p-a')]
+    const r = arrange(events)
+    expect(r.order).toEqual([other.seq, a.seq, ra.seq, b.seq, rb.seq, c.seq, rc.seq])
+    expect(r.followUps).toEqual([b.seq, c.seq])
+  })
+})
+
 describe('isMainEntryView', () => {
   it('只认 timeline / grouped', () => {
     expect(isMainEntryView('timeline')).toBe(true)

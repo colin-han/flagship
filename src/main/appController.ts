@@ -1001,6 +1001,7 @@ export class AppController {
   sendUserInput(...a: Parameters<UserInputService['sendUserInput']>): ReturnType<UserInputService['sendUserInput']> { return this.userInput.sendUserInput(...a) }
   listOpenProjects(...a: Parameters<UserInputService['listOpenProjects']>): ReturnType<UserInputService['listOpenProjects']> { return this.userInput.listOpenProjects(...a) }
   forwardUserInput(...a: Parameters<UserInputService['forwardUserInput']>): ReturnType<UserInputService['forwardUserInput']> { return this.userInput.forwardUserInput(...a) }
+  detachFollowUp(...a: Parameters<UserInputService['detachFollowUp']>): ReturnType<UserInputService['detachFollowUp']> { return this.userInput.detachFollowUp(...a) }
   moveUserInput(...a: Parameters<UserInputService['moveUserInput']>): ReturnType<UserInputService['moveUserInput']> { return this.userInput.moveUserInput(...a) }
   saveAttachment(...a: Parameters<UserInputService['saveAttachment']>): ReturnType<UserInputService['saveAttachment']> { return this.userInput.saveAttachment(...a) }
   readAttachment(...a: Parameters<UserInputService['readAttachment']>): ReturnType<UserInputService['readAttachment']> { return this.userInput.readAttachment(...a) }

@@ -461,6 +461,11 @@ export class UserInputService {
     this.h.deps.host.focus(targetWindow)
   }
 
+  /** 用户把归错组的消息移出会话（TK-609）：之后 agent 再标记也不生效。 */
+  async detachFollowUp(windowId: WindowId, inputSeq: number): Promise<void> {
+    this.h.requireBound(windowId).events.setFollowUp(inputSeq, 'remove')
+  }
+
   /**
    * 把已发出的用户消息移到另一个已打开项目（TK-137，消息发错项目后的补救）：
    * 原文经 forwardUserInput 送到目标项目（标注"从 <原项目> 移来"）；原项目记 input_moved 事件（气泡灰显、不能重发）；

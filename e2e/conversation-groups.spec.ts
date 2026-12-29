@@ -108,3 +108,32 @@ test('对话分组：追问某组里的回应，追问与它的回应并入该�
   await setView('timeline')
   await expect(window.locator('.event', { hasText: '追问乙：具体是哪天？' }).locator('[data-testid="reply-quote"]')).toHaveCount(1)
 })
+
+// 接着上一条说（TK-609）：带 followUpOf 的独立消息并入上一条所在的组；右键「移出这个会话」后分开，重新加载仍然分开
+test('对话分组：接着上一条说的消息并入上一组，右键可移出', async () => {
+  const { window } = app
+  const a = 'eta-dev-architect'
+  await setView('grouped')
+  seedEvents(
+    projectDir,
+    [
+      ev(6001, 'user', 'user_input', '接着问：包括回滚吗？', { followUpOf: 5001, ts: '2026-01-01T02:00:00.000Z' }),
+      ev(6002, 'flagship-app', 'routed', `→ ${a}: 由 triage 转发`, { inputSeq: 6001, ts: '2026-01-01T02:00:01.000Z' }),
+      ev(6003, a, 'message_to_user', '回应接着问：包括', { inputSeq: 6001, ts: '2026-01-01T02:01:00.000Z' })
+    ].map((e) => JSON.parse(e))
+  )
+  await window.reload()
+  const row = window.locator('.event', { hasText: '接着问：包括回滚吗？' })
+  await expect(row).toHaveClass(/follow-up/, { timeout: 30_000 })
+  await expect(row.locator('[data-testid="reply-quote"]')).toHaveCount(0)
+  await window.screenshot({ path: screenshotPath('609-follow-up-grouped') })
+
+  await row.click({ button: 'right' })
+  await window.screenshot({ path: screenshotPath('609-follow-up-menu') })
+  await window.getByTestId('message-menu-detach-follow-up').click()
+  await expect(row).not.toHaveClass(/follow-up/)
+  await window.screenshot({ path: screenshotPath('609-follow-up-detached') })
+  await window.reload()
+  await expect(row).toBeVisible({ timeout: 30_000 })
+  await expect(row).not.toHaveClass(/follow-up/)
+})

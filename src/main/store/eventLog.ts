@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { appendFile, mkdir, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { FollowUpAction } from '../../shared/followUp'
 import type { FlagshipEvent } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
 import { closeTimeline, commitTimeline, timelineOf } from './timeline/timelineStore'
@@ -32,6 +33,7 @@ export class EventLog extends EventEmitter {
   }
 
   override on(eventName: 'event', listener: (e: FlagshipEvent) => void): this
+  override on(eventName: 'updated', listener: (e: FlagshipEvent) => void): this
   override on(eventName: 'listenerError', listener: (err: unknown, e: FlagshipEvent) => void): this
   override on(eventName: string | symbol, listener: (...args: never[]) => void): this {
     return super.on(eventName, listener as (...args: unknown[]) => void)
@@ -40,6 +42,15 @@ export class EventLog extends EventEmitter {
   async append(e: NewEvent, more: Omit<NewItem, 'event' | 'record' | 'sourceKey'> = {}): Promise<FlagshipEvent> {
     const [event] = await this.commit([{ event: e, ...more }])
     return event as FlagshipEvent
+  }
+
+  /** 「接着上一条说」的标记（TK-609）。改了时发 'updated'（不是新事件），返回给 agent 的说明。 */
+  setFollowUp(seq: number, action: FollowUpAction): string {
+    const db = this.timeline()
+    if (!db) return '这个项目的时间线还没迁移，followUp 已忽略'
+    const { note, event } = db.setFollowUp(seq, action)
+    if (event) this.emit('updated', event)
+    return note
   }
 
   /**
