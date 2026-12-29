@@ -204,6 +204,22 @@ test('CSV：默认显示表格，可切到源文本；行号引用定位到未�
   await drawer().getByTestId('csv-clear').click()
   await expect(drawer().getByTestId('csv-size')).toHaveText('1500 行数据 · 3 列')
   await expect(firstRow).toContainText('多行')
+
+  // 从可选值里勾选两个（TK-617）：同列是「或」；Esc 只关面板
+  const values = window.getByTestId('csv-values')
+  await table.getByTestId('csv-filter').nth(2).click()
+  await expect(values.getByTestId('csv-value')).toHaveCount(7)
+  await values.getByTestId('csv-value').nth(1).click()
+  await values.getByTestId('csv-value').nth(2).click()
+  await expect(drawer().getByTestId('csv-size')).toHaveText('匹配 429 / 1500 行 · 3 列')
+  await expect(table.getByTestId('csv-picked')).toHaveText('已选 2')
+  await window.screenshot({ path: screenshotPath('617-csv-values') })
+  await window.keyboard.press('Escape')
+  await expect(values).toHaveCount(0)
+  await expect(table.getByTestId('csv-picked')).toHaveText('已选 2')
+  await drawer().getByTestId('csv-clear').click()
+  await expect(drawer().getByTestId('csv-size')).toHaveText('1500 行数据 · 3 列')
+  await expect(table.getByTestId('csv-picked')).toHaveCount(0)
   await drawer().getByTestId('csv-filters-toggle').click()
 
   await drawer().getByTestId('csv-mode-source').click()
