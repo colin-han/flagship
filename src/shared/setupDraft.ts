@@ -7,6 +7,7 @@ import { setupSlugOf, SLUG_RE } from './projectDefaults'
 import { DEFAULT_IDLE_MIN, type AutoHibernate } from './hibernate'
 import { normalizeAutoHibernate, parsePortableField, PORTABLE_LABELS, type PortableProjectSettings, type PortableSessionSettings } from './projectSettingsFile'
 import type { ExtraPrompts } from './types'
+import { DEFAULT_WORKER_COUNTS, isWorkerCount, type WorkerCounts } from './workerCounts'
 
 /**
  * 建项目助手的预览草案（D-96 场景一，TK-472）：助手会话通过专用 MCP 工具写入，用户在预览区逐条编辑；
@@ -48,6 +49,8 @@ export interface SetupDraftSettings {
   autoHibernate?: AutoHibernate
   /** 会话列表（可移植字段）；空 = 默认会话 */
   sessions?: PortableSessionSettings[]
+  /** 各档 worker 数量（TK-619，用户在预览区改）；空 = 默认 1 / 2 / 2；有会话列表时不用它 */
+  workers?: WorkerCounts
 }
 
 /** 设置的部分更新：字符串传空串 = 恢复默认；icon / mergeChecks 传 null = 恢复默认。 */
@@ -69,6 +72,7 @@ export interface SetupSettingsPatch {
   extraPrompts?: ExtraPrompts | null
   autoHibernate?: AutoHibernate | null
   sessions?: PortableSessionSettings[] | null
+  workers?: WorkerCounts
 }
 
 export interface DraftDiscussion {
@@ -191,6 +195,12 @@ function applySettingsPatch(target: SetupDraftSettings, patch: SetupSettingsPatc
   if (patch.autoHibernate !== undefined) {
     if (patch.autoHibernate === null) delete out.autoHibernate
     else out.autoHibernate = parsePortableField('autoHibernate', patch.autoHibernate)
+  }
+  if (patch.workers !== undefined) {
+    const { H, M, L } = patch.workers
+    if (![H, M, L].every(isWorkerCount)) throw new Error('各档 worker 数量必须是 0–5 的整数')
+    if (H === DEFAULT_WORKER_COUNTS.H && M === DEFAULT_WORKER_COUNTS.M && L === DEFAULT_WORKER_COUNTS.L) delete out.workers
+    else out.workers = { H, M, L }
   }
   if (patch.sessions !== undefined) {
     if (patch.sessions === null) delete out.sessions
@@ -418,6 +428,7 @@ export function draftSummary(d: SetupDraft): string {
     `自动休眠：${s.autoHibernate ? describeAutoHibernate(s.autoHibernate) : '（默认：开启，空闲 10 分钟）'}${mark('autoHibernate')}`,
     `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}${mark('modelProfile')}`,
     `会话：${s.sessions ? s.sessions.map(describeSession).join('；') : '（默认会话）'}${mark('sessions')}`,
+    ...(s.workers && !s.sessions ? [`Worker 数量（用户在预览里选的）：H ${s.workers.H}、M ${s.workers.M}、L ${s.workers.L}`] : []),
     `D-1 需求初稿：${d.requirement ? `${d.requirement.length} 字` : '（空）'}`,
     `讨论草案：${d.discussions.length === 0 ? '无' : d.discussions.map((x) => `${x.key}「${x.title}」`).join('、')}`,
     `任务草案：${d.tasks.length === 0 ? '无' : d.tasks.map((x) => `${x.key}「${x.title}」${x.priority} L${x.level}`).join('、')}`

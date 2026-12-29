@@ -133,3 +133,9 @@
 /* 「来自仓库文件」标记：标在仍与文件一致的字段旁 */
 .repo-tag { margin-left: 6px; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .theme-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border: 1px solid var(--border); border-radius: 2px; vertical-align: -1px; }
+/* 新建项目的 worker 数量（TK-619） */
+.worker-counts { display: flex; flex-direction: column; gap: 4px; }
+.worker-counts .row { display: flex; gap: 12px; }
+.worker-counts label.worker-count { flex-direction: row; align-items: center; gap: 6px; }
+.worker-counts label.worker-count input { width: 64px; }
+.worker-counts .worker-counts-warning { color: var(--warn, #c98a00); }

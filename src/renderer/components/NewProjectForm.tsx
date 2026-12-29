@@ -17,6 +17,8 @@ import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, ne
 import { BaseBranchConfirm } from './BaseBranchConfirm'
 import { PathHint } from './PathHint'
 import { usePathInput } from '../usePathInput'
+import { WorkerCountsField } from './WorkerCountsField'
+import { DEFAULT_WORKER_COUNTS, workerCountsInputOf } from '@shared/workerCounts'
 
 export { buildProjectConfig, type NewProjectFormValues } from '../newProjectLogic'
 
@@ -41,7 +43,8 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
     worktreeRoot: '',
     worktreeSetup: '',
     mergeChecks: EMPTY_MERGE_CHECKS_FORM,
-    modelProfile: ''
+    modelProfile: '',
+    workers: workerCountsInputOf(DEFAULT_WORKER_COUNTS)
   })
   const [defaults, setDefaults] = useState<SessionConfig[]>([])
   const staticProfileNames = Object.keys(useStore((s) => s.settings?.settings.modelProfiles) ?? {})
@@ -243,6 +246,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
         <input value={form.mainBranch} onChange={(e) => patch({ mainBranch: e.target.value })} disabled={submitting} />
         <em className="hint">团队的改动都合并到这个分支；同一仓库的多个项目可以各用一个。</em>
       </label>
+      <WorkerCountsField value={form.workers ?? workerCountsInputOf(DEFAULT_WORKER_COUNTS)} onChange={(workers) => patch({ workers })} disabled={submitting} />
       {/* 用 formValues：带默认选中的模型 Profile（没手动选过时 form.modelProfile 是空串，预检会按未引用 Profile 回退到 claude-official） */}
       <PreflightPanel form={formValues} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
       <div className="field">

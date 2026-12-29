@@ -213,7 +213,9 @@ const draftOp = z.discriminatedUnion('op', [
       artifactDir: z.string().max(500).optional(),
       extraPrompts: portableField('extraPrompts').nullable().optional(),
       autoHibernate: portableField('autoHibernate').nullable().optional(),
-      sessions: portableField('sessions').nullable().optional()
+      sessions: portableField('sessions').nullable().optional(),
+      // 各档 worker 数量（TK-619）：范围由共享的 applyDraftOp 校验
+      workers: z.object({ H: z.number(), M: z.number(), L: z.number() }).strict().optional()
     })
     .strict() }).strict(),
   z.object({ op: z.literal('requirement'), text: draftText }).strict(),
