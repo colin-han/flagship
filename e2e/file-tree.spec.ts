@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
@@ -327,6 +327,11 @@ test('文件页：子仓库、被忽略的文件与 git 状态（TK-610）', asy
   put('services/api/out.txt')
   put('node_modules/pkg/index.js')
   put('draft.md', '# 草稿\n')
+  // 新仓库要先标记为已被 Claude Code 信任（临时 HOME），否则建项目预检不通过
+  const claudeJson = join(app.env.home, '.claude.json')
+  const cfg = JSON.parse(readFileSync(claudeJson, 'utf8')) as { projects: Record<string, unknown> }
+  cfg.projects[realpathSync(repo)] = { hasTrustDialogAccepted: true }
+  writeFileSync(claudeJson, JSON.stringify(cfg))
 
   let win2: Page = window
   if (await window.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).isVisible().catch(() => false)) {
