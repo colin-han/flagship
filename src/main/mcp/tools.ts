@@ -190,6 +190,11 @@ function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expe
 
 /** 回应的是哪条用户输入（处理带 `[input #n]` 的消息时传 n；主入口时间线据此显示处理状态，D-96 M3） */
 const inputSeqParam = z.number().int().positive().optional().describe('回应的用户消息编号：处理带 [input #n] 的消息（主入口、讨论回复、任务留言都带）时传 n')
+/** 接着上一条说（TK-609）：和 inputSeq 配套 */
+const followUpParam = z.boolean().optional().describe('主入口这条消息接着上一条说（追问、补充、更正）传 true，false 撤销；须同时传 inputSeq')
+function assertFollowUp(inputSeq: number | undefined, followUp: boolean | undefined): void {
+  if (followUp !== undefined && inputSeq === undefined) throw new Error('followUp 要和 inputSeq 一起传：说明是哪条用户消息接着上一条说')
+}
 const discussionStatus = z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed'])
 /** 结构化题目（TK-223）：与 shared/discussionForm 的 FormQuestion 一致，细节校验（选项数、建议下标）在 validateQuestions 里。 */
 const formQuestions = z.array(
@@ -237,6 +242,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   registerArtifactTools(server)
   registerAgentTools(server, ctx)
   registerFlagshipReadTools(server, ctx)
+
+  /** 接着上一条说的标记（TK-609）；返回接在工具结果后面的说明 */
+  const markFollowUp = (inputSeq: number | undefined, followUp: boolean | undefined): string =>
+    followUp === undefined || inputSeq === undefined ? '' : `。${events.setFollowUp(inputSeq, followUp ? 'on' : 'off')}`
 
   server.registerTool(
     'project_info',
@@ -521,10 +530,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，md / html 文档与其余文本文件都可以（图片不行），不能含 .. 或以 . 开头的路径段，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次。' + TEXT_FILE_RULE + '（绑定已有的文本文件时 body 留空；要新建一个文本文件：先建不绑定的讨论，用 discussion_update_topic(format="text") 写好内容，再 discussion_bind）',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录；md / html 文档或其余文本文件，图片不行）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录；md / html 文档或其余文本文件，图片不行）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq }) =>
+    ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq, followUp }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         // 先校验路径（规则、是否已被别的讨论绑定），不合格就不建讨论
         if (repoPath !== undefined) await repoDocs().checkPath(repoPath)
         const split = splitQuestionBody(body, undefined, questions)
@@ -538,12 +548,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(inputSeq !== undefined ? { inputSeq } : {}),
           ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
         })
-        if (repoPath === undefined) return `已创建讨论 ${d.id}（${d.status}）`
+        const marked = markFollowUp(inputSeq, followUp)
+        if (repoPath === undefined) return `已创建讨论 ${d.id}（${d.status}）${marked}`
         try {
           const r = await repoDocs().bind(d.id, repoPath, session)
-          return `已创建讨论 ${d.id}（${r.discussion.status}）。${r.text}`
+          return `已创建讨论 ${d.id}（${r.discussion.status}）。${r.text}${marked}`
         } catch (e) {
-          return `已创建讨论 ${d.id}（${d.status}），但绑定 ${repoPath} 失败：${e instanceof Error ? e.message : String(e)}。可稍后用 discussion_bind 重试`
+          return `已创建讨论 ${d.id}（${d.status}），但绑定 ${repoPath} 失败：${e instanceof Error ? e.message : String(e)}。可稍后用 discussion_bind 重试${marked}`
         }
       })
   )
@@ -555,16 +566,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息：文档 docs(discussion): D-n <标题>，其余文本文件 chore(discussion): D-n <标题>），成功后才定论；主题是 text 格式（绑定了文本文件，本机看板 D-7）时不检查结论段——不能往文件原文里加 `## 结论`，结论就写在这次回复的 body 里，app 会把它记进关联任务的进展；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
-      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, inputSeq: inputSeqParam, ack: ackParam }
+      inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, inputSeq: inputSeqParam, followUp: followUpParam, ack: ackParam }
     },
-    ({ id, body, status, questions, images, inputSeq, ack }) =>
+    ({ id, body, status, questions, images, inputSeq, followUp, ack }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         if (ack && status !== undefined) throw new Error('ack=true（只是先回一句）时不能同时改状态：给出结果时再改')
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
         if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status, { ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
         const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
-        return `已回复讨论 ${d.id}（${d.status}）${committed}`
+        return `已回复讨论 ${d.id}（${d.status}）${committed}${markFollowUp(inputSeq, followUp)}`
       })
   )
 
@@ -724,9 +736,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       'research_start',
       {
         description: '派一个只读的调研助手查一个问题，立即返回编号 R-n，不用等。传了 inputSeq 时完整回答由 app 直接发给用户，你收到一份报告。用法见 guide(research)',
-        inputSchema: { question: z.string().min(1).max(4000), background: z.string().max(20_000).optional().describe('它看不到你的对话：写必要的已知信息和要看哪里'), inputSeq: inputSeqParam, target: z.string().max(200).optional().describe('要看改动的提交或分支（代码审查）'), continueFrom: researchId.optional().describe('接着哪一次调研查（追问）') }
+        inputSchema: { question: z.string().min(1).max(4000), background: z.string().max(20_000).optional().describe('它看不到你的对话：写必要的已知信息和要看哪里'), inputSeq: inputSeqParam, followUp: followUpParam, target: z.string().max(200).optional().describe('要看改动的提交或分支（代码审查）'), continueFrom: researchId.optional().describe('接着哪一次调研查（追问）') }
       },
-      (i) => guarded(() => research.start(i))
+      ({ followUp, ...i }) =>
+        guarded(async () => {
+          assertFollowUp(i.inputSeq, followUp)
+          const started = await research.start(i)
+          return `${started}${markFollowUp(i.inputSeq, followUp)}`
+        })
     )
     server.registerTool('research_get', { description: '调研全文：回答、依据、没把握的地方，以及所用脚本和输出', inputSchema: { id: researchId } }, ({ id }) => guarded(() => research.get(id)))
     server.registerTool('research_cancel', { description: '取消还没结束的调研；app 不会告诉用户，由你回复', inputSchema: { id: researchId } }, ({ id }) => guarded(() => research.cancel(id)))
@@ -736,12 +753,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'quick_change_start',
     {
       description: `发起小改动直改（仅 architect，D-122；适用条件与步骤见 guide(quick-change)）：预留讨论编号 D-n，从主工作分支最新提交切出独立分支并返回分支名。上限：${QUICK_LIMIT_TEXT}。改完提交后调 quick_change_submit。undoOf = 要撤销的已合入审查 D-n（只在用户点了「撤销」时传）`,
-      inputSchema: { title: z.string().min(1).max(200), undoOf: z.string().optional() }
+      inputSchema: { title: z.string().min(1).max(200), undoOf: z.string().optional(), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ title, undoOf }) =>
+    ({ title, undoOf, inputSeq, followUp }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         const { id, branch } = await quickOf().start({ title, actor: session, ...(undoOf?.trim() ? { undoOf: undoOf.trim() } : {}) })
-        return `直改 ${id} 已建立，分支 ${branch}。在你的 worktree 里 git switch ${branch}，修改并提交（提交说明写上 ${id}），再 quick_change_submit(id="${id}", body=…)`
+        return `直改 ${id} 已建立，分支 ${branch}。在你的 worktree 里 git switch ${branch}，修改并提交（提交说明写上 ${id}），再 quick_change_submit(id="${id}", body=…)${markFollowUp(inputSeq, followUp)}`
       })
   )
 
@@ -750,10 +768,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '提交直改给用户审查（仅 architect）：分支必须检出在你的 worktree 里且没有未提交的内容。app 统计规模（超限自动转为任务，改动保留），再运行项目设置的直改检查；改了或新增了单元测试时一定运行它们。检查在后台跑，结果以 [flagship-event] 通知，提交后结束本轮。通过后第一次开审查讨论，之后追加新的一版。body = 改了什么、为什么改（第一次必填，写进讨论主题）；note = 这一版改了什么（追加版本时必填）；testCommand = 运行单元测试的命令，只在项目没有设置单元测试命令时用，{files} 表示改动的测试文件（已转义，不要放在引号里）。合入只能由用户在讨论里点按钮',
-      inputSchema: { id: z.string(), body: z.string().optional(), note: z.string().optional(), testCommand: z.string().max(500).optional(), inputSeq: inputSeqParam }
+      inputSchema: { id: z.string(), body: z.string().optional(), note: z.string().optional(), testCommand: z.string().max(500).optional(), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ id, body, note, testCommand, inputSeq }) =>
-      guarded(() => quickOf().submit(id.trim(), { ...(body !== undefined ? { body } : {}), ...(note !== undefined ? { note } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}) }))
+    ({ id, body, note, testCommand, inputSeq, followUp }) =>
+      guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
+        const submitted = await quickOf().submit(id.trim(), { ...(body !== undefined ? { body } : {}), ...(note !== undefined ? { note } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}) })
+        return `${submitted}${markFollowUp(inputSeq, followUp)}`
+      })
   )
 
   server.registerTool('quick_change_list', { description: '列出没结束的小改动直改与各自的状态（仅 architect）：会话恢复后用它接着做' }, () =>
@@ -794,10 +816,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时只跑轻量段，标记的任务合并后进入待跑压力段，没有合并排队时补跑；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属主任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是主任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam }
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属主任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是主任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, resources, discussions, parent, tentative, worker, inputSeq }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         if (stressCheck !== undefined) assertStressSetter()
         if (parent?.trim() || tentative !== undefined) assertMainTaskSetter()
         const claims = checkedClaims(resources)
@@ -808,12 +831,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
         const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(stressCheck ? { stressCheck: true } : {}), ...(claims?.length ? { resources: claims } : {}), ...(discussions?.length ? { discussions } : {}), ...(parent?.trim() ? { parentId: parent.trim() } : {}), ...(tentative !== undefined ? { tentative } : {}) })
+        const marked = markFollowUp(inputSeq, followUp)
         if (selfAssign) {
           const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
           const c = await board.claimTask(t.id, session, branch)
-          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}`
+          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}${marked}`
         }
-        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}主任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}`
+        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}主任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
       })
   )
 
@@ -1361,16 +1385,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（留言 #k，不是 [input #n] 的 n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
-      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, inputSeq: inputSeqParam, ack: ackParam }
+      inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, inputSeq: inputSeqParam, followUp: followUpParam, ack: ackParam }
     },
-    ({ id, body, replyTo, images, inputSeq, ack }) =>
+    ({ id, body, replyTo, images, inputSeq, followUp, ack }) =>
       guarded(async () => {
         const t = await board.getTask(id)
         const me = callerRole()
         const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
         if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
         const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
-        return `已在 ${id} 留言 #${comment.n}${comment.replyTo !== undefined ? `（回复 #${comment.replyTo}）` : ''}`
+        return `已在 ${id} 留言 #${comment.n}${comment.replyTo !== undefined ? `（回复 #${comment.replyTo}）` : ''}${markFollowUp(inputSeq, followUp)}`
       })
   )
 
@@ -1590,12 +1614,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'message_to_user',
     {
       description: '向用户发布一条 markdown 消息（仅知会 / 汇报进展，也用来直接回答只读的简单问题）；需要用户回答或决策的事不要用它，改用 question_to_user。回应带 [input #n] 的用户消息时传 inputSeq=n',
-      inputSchema: { markdown: z.string(), inputSeq: inputSeqParam, ack: ackParam }
+      inputSchema: { markdown: z.string(), inputSeq: inputSeqParam, followUp: followUpParam, ack: ackParam }
     },
-    ({ markdown, inputSeq, ack }) =>
+    ({ markdown, inputSeq, followUp, ack }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         await events.append({ actor: session, kind: 'message_to_user', text: markdown, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
-        return '已发送给用户'
+        return `已发送给用户${markFollowUp(inputSeq, followUp)}`
       })
   )
 
@@ -1604,14 +1629,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         `向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 ${direct ? 'app 直接' : 'triage '}转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标`,
-      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam }
+      inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ title, body, options, questions, images, quick, inputSeq }) =>
+    ({ title, body, options, questions, images, quick, inputSeq, followUp }) =>
       guarded(async () => {
+        assertFollowUp(inputSeq, followUp)
         const split = splitQuestionBody(body, options, questions)
         const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
-        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你`
+        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你${markFollowUp(inputSeq, followUp)}`
       })
   )
 

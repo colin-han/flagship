@@ -146,6 +146,7 @@ export class ContextFactory {
     })
     const links = new TimelineLinks({ timeline: () => events.timeline(), collect: () => agentMessages.collect(), sessions: sessionSet, now: Date.now, updated: (e) => this.h.pushProject(ctx.cfg.slug, IPC_PUSH.event, e), log: (m) => console.error(m) })
     events.enrich = (items) => links.enrich(items)
+    events.on('updated', (e) => this.h.pushProject(ctx.cfg.slug, IPC_PUSH.event, e))
     // 系统通知：不依赖是否有窗口，监听每个项目的事件流（用户自己的操作不通知）。
     events.on('event', (e) => {
       const names = new Set(Object.values(sessionNamesOf(paths, ctx.cfg)))

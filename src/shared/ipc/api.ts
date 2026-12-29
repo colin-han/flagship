@@ -487,6 +487,8 @@ export interface FlagshipApi {
   listOpenProjects(): Promise<OpenProjects>
   /** 把已发出的用户消息移到另一个已打开项目（TK-137）：原项目标记已移走并通知原收件人作废 */
   moveUserInput(inputSeq: number, targetSlug: string): Promise<void>
+  /** 把标记为「接着上一条说」的消息移出那个会话（TK-609），之后不会再被归进去 */
+  detachFollowUp(inputSeq: number): Promise<void>
   getUpdateStatus(): Promise<UpdateState>
   /** 手动安装（autoUpdate=false，或构建失败后重试）：弹窗确认后运行安装脚本；取消返回 cancelled。 */
   installUpdate(): Promise<InstallOutcome>

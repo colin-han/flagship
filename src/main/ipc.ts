@@ -461,6 +461,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.networkCancel, () => c.smartNetwork.gate.cancel())
   handle(IPC.networkHint, (_e, reason: unknown) => c.smartNetwork.trigger(parse(z.string().max(40), reason, 'reason')))
   handle(IPC.listOpenProjects, (e) => c.listOpenProjects(e.sender.id))
+  handle(IPC.detachFollowUp, (e, n: unknown) => c.detachFollowUp(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq')))
   handle(IPC.moveUserInput, (e, n: unknown, s: unknown) => c.moveUserInput(e.sender.id, parse(z.number().int().positive(), n, 'inputSeq'), parse(slugParam, s, 'targetSlug')))
   handle(IPC.getUpdateStatus, (e) => c.getUpdateStatus(e.sender.id))
   handle(IPC.installUpdate, (e) => c.installUpdate(e.sender.id))

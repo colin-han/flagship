@@ -235,6 +235,7 @@ const api: FlagshipApi = {
   onAgentRequestsChanged: (cb) => subscribe(IPC_PUSH.agentRequestsChanged, cb),
   listOpenProjects: () => ipcRenderer.invoke(IPC.listOpenProjects),
   moveUserInput: (seq, slug) => ipcRenderer.invoke(IPC.moveUserInput, seq, slug),
+  detachFollowUp: (seq) => ipcRenderer.invoke(IPC.detachFollowUp, seq),
   getUpdateStatus: () => ipcRenderer.invoke(IPC.getUpdateStatus),
   installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
   getAppLocation: () => ipcRenderer.invoke(IPC.getAppLocation),

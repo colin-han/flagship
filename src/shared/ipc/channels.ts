@@ -227,6 +227,7 @@ export const IPC = {
   agentGrantRevoke: 'flagship:agentGrantRevoke',
   listOpenProjects: 'flagship:listOpenProjects',
   moveUserInput: 'flagship:moveUserInput',
+  detachFollowUp: 'flagship:detachFollowUp',
   getUpdateStatus: 'flagship:getUpdateStatus',
   installUpdate: 'flagship:installUpdate',
   getAppLocation: 'flagship:getAppLocation',
