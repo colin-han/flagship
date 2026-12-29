@@ -45,6 +45,16 @@
 .csv-head-name { overflow: hidden; text-overflow: ellipsis; }
 .csv-arrow { font-size: 9px; opacity: 0.8; }
 .csv-filters input { width: 100%; min-width: 56px; font: inherit; font-weight: 400; }
+.csv-filter-cell { display: flex; gap: 4px; align-items: center; }
+.csv-picked { flex: none; font-weight: 400; color: var(--accent, #4a8cff); }
+.csv-values { width: 260px; max-width: calc(100vw - 16px); padding: 6px; font-size: 12px; }
+.csv-values-body { display: flex; flex-direction: column; gap: 6px; }
+.csv-values-actions { display: flex; gap: 6px; }
+.csv-values-list { max-height: min(280px, 40vh); overflow: auto; }
+.csv-value { display: flex; gap: 6px; align-items: center; padding: 2px 0; cursor: pointer; }
+.csv-value input { flex: none; margin: 0; }
+.csv-value-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csv-value-count { flex: none; opacity: 0.6; }
 .csv-table .csv-line { text-align: right; font-weight: 400; opacity: 0.6; user-select: none; }
 .csv-table thead .csv-line { opacity: 1; }
 .csv-table tr.hit > * { background-image: linear-gradient(color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent), color-mix(in srgb, var(--accent, #4a8cff) 26%, transparent)); }
