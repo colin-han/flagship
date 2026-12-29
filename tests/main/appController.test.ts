@@ -1679,6 +1679,18 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
   })
 })
 
+describe('没有 worker 的项目 (TK-619)', () => {
+  it('打开、关掉再打开：不会被补回 worker', async () => {
+    const base = project('zeta')
+    await new ProjectStore(paths).save({ ...base, sessions: base.sessions.filter((s) => !s.role.startsWith('worker-')) })
+    await controller.openProject(1, 'zeta')
+    controller.windowClosed(1)
+    await controller.openProject(2, 'zeta')
+    expect((await controller.getSessions(2)).filter((s) => s.role.startsWith('worker-'))).toEqual([])
+    expect((await new ProjectStore(paths).get('zeta'))?.sessions.filter((s) => s.role.startsWith('worker-'))).toEqual([])
+  })
+})
+
 describe('旧项目补齐 task-manager (TK-11)', () => {
   const legacyRoles = ['triage', 'architect', 'worker-1', 'reviewer']
 
