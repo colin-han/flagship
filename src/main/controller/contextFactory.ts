@@ -35,7 +35,7 @@ import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
@@ -45,10 +45,12 @@ import { sessionNamesOf } from '../project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
 import { monitorLabel } from '../../shared/monitorIdentity'
 import { BatchSessionGate } from '../monitor/batchSessionGate'
-import { roleGroup } from '../../shared/roles'
+import { MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
-import { runSetupCommand, setupEnv } from '../git/worktreeSetup'
+import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
+import { processesIn } from '../review/leftoverProcess'
+import { MergeDirectory, mergeNameFree } from '../review/mergeDir'
 import { resolveProfile } from '../session/modelProvider'
 import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
@@ -486,16 +488,37 @@ export class ContextFactory {
       notifyReviewer,
       log: (m) => console.log(m)
     })
-    const mergeCwd = async (): Promise<Awaited<ReturnType<ReturnType<ContextFactoryHost['gitOps']>['resolveSessionCwd']>>> => {
-      const s = mergeSessionConfig(ctx)
+    /** 合并目录或 reviewer 会话目录的配置 */
+    const mergeSession = (name: string): SessionConfig => {
+      const s = name === MERGE_DIR_NAME ? { role: name, cwd: 'worktree' as const } : mergeSessionConfig(ctx)
       if (s.cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree')
-      return this.h.gitOps().resolveSessionCwd(ctx.cfg, s as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
+      return s as SessionConfig
     }
+    const mergeCwd = (name: string): ReturnType<ReturnType<ContextFactoryHost['gitOps']>['resolveSessionCwd']> => this.h.gitOps().resolveSessionCwd(ctx.cfg, mergeSession(name), this.h.worktreeBranchOpts(ctx.cfg.slug))
     const pathExists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
     ctx.mergeWorktreeBranch = async () => {
-      const { dir: cwd } = await mergeCwd()
+      const { dir: cwd } = await mergeCwd('reviewer')
       return (await pathExists(cwd)) ? (await docGit.git(cwd, ['branch', '--show-current'])).stdout.trim() || undefined : undefined
     }
+    const setupFailed = (r: SetupResult | undefined): void => {
+      if (r && !r.ok) console.warn(`[app 合并] 合并目录初始化失败：${r.error}（日志：${r.logFile}）`)
+    }
+    const mergeDir = new MergeDirectory({
+      dir,
+      wanted: () => appMergeOn() && mergeNameFree(ctx.cfg),
+      repo: () => ctx.cfg.repoPath,
+      pathOf: async (name) => (await mergeCwd(name)).dir,
+      git: docGit.git,
+      exists: pathExists,
+      inUse: processesIn,
+      ensure: async (name) => {
+        const r = await this.h.setup.ensure(this.h.gitOps(), ctx.cfg, mergeSession(name), await mergeCwd(name))
+        setupFailed(r.setup)
+        return r.created
+      },
+      setup: async (cwd) => setupFailed(await this.h.setup.run(ctx.cfg, { role: MERGE_DIR_NAME }, cwd)),
+      log: (m) => console.log(m)
+    })
     // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
     ctx.appMerge = new AppMerger({
       dir,
@@ -504,14 +527,10 @@ export class ContextFactory {
       git: docGit.git,
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       exists: pathExists,
-      worktree: async (create) => {
-        const resolved = await mergeCwd()
-        if (create) await ensureMonitorCwd({ cfg: ctx.cfg, session: mergeSessionConfig(ctx), resolved, git: this.h.gitOps(), setup: this.h.setup, log: (m) => console.warn(m) })
-        return resolved.dir
-      },
+      worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
       mergeChecks: () => ctx.cfg.mergeChecks,
       // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
-      exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
+      exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
       review: createDecisionReviewer({
         board,
         binary: () => this.h.claudeRuntime.claudeBinary(),

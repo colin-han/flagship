@@ -24,7 +24,7 @@ import { MERGE_HISTORY_FILE, RunProgress, addHistory, readHistory, stepKey } fro
 import { failedTestNames, stripAnsi } from './stressFailures'
 
 /**
- * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在它原来的 worktree 里一次处理一个任务。
+ * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在合并目录（mergeDir.ts）里一次处理一个任务。
  *
  * 切临时分支 → 试合并 → 按改动文件选档执行检查 → 关联了讨论的做一次性审查 → 正常提交（提交钩子照跑）→ 快进。
  *
@@ -64,6 +64,8 @@ interface RunState {
   target?: string
   /** 合入的只是子任务里解决主线冲突的那部分：任务接着做，不算合并 */
   fix?: true
+  /** 在哪个目录里做的；旧版本没有记 */
+  dir?: string
 }
 
 interface State {
@@ -79,7 +81,7 @@ export interface AppMergerDeps {
   git: (cwd: string, args: readonly string[]) => Promise<GitResult>
   repo: () => { path: string; mainBranch: string }
   exists: (path: string) => Promise<boolean>
-  /** 合并用的 worktree；create 时不存在就创建并初始化，否则可能返回还不存在的目录 */
+  /** 合并目录；create 时（没有别的在用）搬好或建好，否则只返回现在的位置，可能还不存在 */
   worktree: (create: boolean) => Promise<string>
   mergeChecks: () => MergeChecks | undefined
   /** 执行一条命令，输出追加到 logFile；base = 合入的分支（不是主工作分支时） */
@@ -183,7 +185,8 @@ export class AppMerger {
     await this.pumping
     this.state = await this.read()
     const run = this.state.run
-    const dir = await this.d.worktree(false).catch(() => undefined)
+    // 上次用的目录：关掉开关、等手上的做完时退出的，和现在该用的不是同一个
+    const dir = run?.dir ?? (await this.d.worktree(false).catch(() => undefined))
     if (dir !== undefined) await killLeftover(this.procFile, dir)
     if (!run) return
     this.d.log(`[app 合并] 上次没有做完：${run.taskId ?? '压力段'}`)
@@ -657,7 +660,7 @@ export class AppMerger {
     this.step(cur, fix ? '合入主线冲突的解决' : '试合并', tryKey)
     const reviewBranch = reviewBranchName(taskId, new Date(this.d.now()))
     const run: RunState = { kind: 'merge', taskId, reviewBranch, ...(target !== undefined ? { target } : {}), ...(fix ? { fix } : {}) }
-    await this.save((s) => void (s.run = run))
+    await this.save((s) => void (s.run = { ...run, dir }))
     const conflicts = await this.tryMerge(dir, main, reviewBranch, t.branch)
     if (conflicts) return this.reject(cur, t, { reason: 'conflict', conflicts })
     if ((await this.out(dir, ['rev-parse', 'MERGE_HEAD'])) !== head) this.abort('moved')
@@ -687,7 +690,7 @@ export class AppMerger {
     const commit = await this.out(dir, ['rev-parse', 'HEAD'])
     if ((await this.out(dir, ['rev-parse', 'HEAD^{tree}'])) !== tree) return this.reject(cur, t, { reason: 'other', note: '提交钩子改动了文件，提交的内容和检查过的不一致', checkOutput: c.output })
     const note = opinions.join('\n')
-    await this.save((s) => void (s.run = { ...run, commit, note }))
+    await this.save((s) => void (s.run = { ...run, dir, commit, note }))
     await this.check(cur)
     await this.landCommit(cur, commit, note, () => (fix ? this.recordFix(taskId) : this.ensureRecorded(taskId, commit, note)))
   }
@@ -717,7 +720,7 @@ export class AppMerger {
     const tryKey = stepKey('sync', '', '同步主工作分支')
     this.step(cur, '同步主工作分支', tryKey)
     const reviewBranch = reviewBranchName(taskId, new Date(this.d.now()))
-    await this.save((s) => void (s.run = { kind: 'sync', taskId, reviewBranch, target: branch }))
+    await this.save((s) => void (s.run = { kind: 'sync', taskId, reviewBranch, target: branch, dir }))
     const files = await this.tryMerge(dir, head, reviewBranch, main, `Merge branch '${this.d.repo().mainBranch}' into ${branch}`)
     if (files) return this.syncProblem(taskId, { main, files })
     const tree = await this.out(dir, ['write-tree'])
@@ -886,7 +889,7 @@ export class AppMerger {
   // ---------- 压力段 ----------
 
   private async runStress(cur: Current, dir: string): Promise<void> {
-    await this.save((s) => void (s.run = { kind: 'stress' }))
+    await this.save((s) => void (s.run = { kind: 'stress', dir }))
     await this.out(dir, ['switch', '--quiet', '--detach', await this.mainTip()])
     await this.d.stress.start(this.d.appActor)
     cur.taskIds = (await this.d.stress.running())?.taskIds ?? []

@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
 import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../project/workers'
-import { isWorker } from '../../shared/roles'
+import { assertRoleAllowed, isWorker } from '../../shared/roles'
 import { autoDisplayName, internalRoleOf, nextWorkerIdOf, validateDisplayName, workerRef } from '../../shared/workerIdentity'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import { isKnownProfile, resolveProfile } from '../session/modelProvider'
@@ -251,6 +251,7 @@ export class WorkerConfigService {
     await (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+      assertRoleAllowed(role)
       return { ...cfg, ...extra, sessions: [...cfg.sessions, session] }
     })
     ctx.sessions.addSession(session)
