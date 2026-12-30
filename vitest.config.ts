@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
+import timingsReporter from './scripts/test-timings-vitest.mjs'
 import { testGitEnv } from './tests/helpers/gitEnv'
 import { REAL_PROCESS_TIMEOUT_MS, REAL_PROCESS_WAIT_MS } from './tests/helpers/timeouts'
 
@@ -84,6 +85,8 @@ const alias = { '@shared': resolve(__dirname, 'src/shared') }
 export default defineConfig({
   resolve: { alias },
   test: {
+    // 默认的控制台输出照旧，另外给成套运行写用时记录（本机看板 TK-631）
+    reporters: [...configDefaults.reporters, timingsReporter()],
     projects: [
       {
         resolve: { alias },

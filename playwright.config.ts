@@ -17,7 +17,7 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: true,
-  reporter: [['list']],
+  reporter: [['list'], ['./scripts/test-timings-playwright.mjs']],
   use: {
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure'
