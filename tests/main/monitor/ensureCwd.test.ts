@@ -21,6 +21,15 @@ function harness(opts: { existsSeq: boolean[]; ensureError?: Error }) {
 }
 
 describe('ensureMonitorCwd（TK-525）', () => {
+  it('主工作目录还没创建：按主工作分支创建后脚本才启动；创建失败抛出原因（TK-660）', async () => {
+    const main = { session: { role: 'm-1', cwd: 'integration' as const }, resolved: { dir: '/tmp/demo-worktrees/integration', branch: 'develop' } }
+    const h = harness({ existsSeq: [false, true] })
+    expect(await ensureMonitorCwd({ cfg, ...main, git: h.git, exists: h.exists })).toBe(true)
+    expect(h.calls).toEqual(['ensure /repo /tmp/demo-worktrees/integration develop undefined true'])
+    const bad = harness({ existsSeq: [false], ensureError: new Error('分支被占用') })
+    await expect(ensureMonitorCwd({ cfg, ...main, git: bad.git, exists: bad.exists })).rejects.toThrow('分支被占用')
+  })
+
   it('目录存在：不重建', async () => {
     const h = harness({ existsSeq: [true] })
     expect(await ensureMonitorCwd({ cfg, session, resolved, git: h.git, exists: h.exists })).toBe(false)

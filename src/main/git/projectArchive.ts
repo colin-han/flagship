@@ -1,7 +1,7 @@
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { MERGE_DIR_NAME } from '../../shared/roles'
+import { isMonitor, MERGE_DIR_NAME } from '../../shared/roles'
 import { ownedMergeDir } from '../review/mergeDir'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
@@ -196,7 +196,13 @@ async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<Sc
   const mainDir = entries[0]?.dir
   const repoReal = await realpathOr(cfg.repoPath)
   const out: ScannedWorktree[] = []
-  for (const { role, dir } of sessionWorktreeDirs(cfg, projectDir)) {
+  // 改到主工作目录的 Monitor 可能还留着有改动的原 worktree（TK-660）：还在的一起归档
+  const leftover: Array<{ role: string; dir: string }> = []
+  for (const s of cfg.sessions.filter((x) => isMonitor(x) && x.cwd !== 'worktree')) {
+    const dir = path.join(cfg.worktreeRoot, s.role)
+    if (await exists(dir)) leftover.push({ role: s.role, dir })
+  }
+  for (const { role, dir } of [...sessionWorktreeDirs(cfg, projectDir), ...leftover]) {
     const real = (await exists(dir)) ? await realpathOr(dir) : undefined
     const entry = real && real !== mainDir && real !== repoReal ? entries.find((e) => e.dir === real) : undefined
     if (!entry) {
