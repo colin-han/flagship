@@ -53,3 +53,4 @@
 @import './styles/46-sub-repos.css'; /* 子仓库：登记与任务详情里的合入情况 */
 @import './styles/47-full-test.css'; /* 全量测试：设置、页面 */
 @import './styles/48-verify.css'; /* 合并前验证：任务详情里的测试清单 */
+@import './styles/49-sticky-root-heads.css'; /* 根分组标题常驻：左栏分组、右栏看板标题（TK-698） */

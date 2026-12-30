@@ -54,6 +54,7 @@ import { longRunBadge, mergingText } from '../loadLogic'
 import { glossaryHint } from '@shared/glossary'
 import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
 import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, groupSubtitle, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
+import { activateRootHeadFrom, useStickyRootHeads } from '../stickyRootHeads'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   busy: '忙碌',
@@ -462,13 +463,13 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)
   return (
-    <div className="group-head-row">
+    <div className="group-head-row root-head">
     <button
       type="button"
       className={`group-head${holdsSelected ? ' active' : ''}`}
       aria-expanded={!collapsed}
       data-testid={`group-head-${group}`}
-      onClick={onToggle}
+      onClick={(e) => activateRootHeadFrom(e.currentTarget, !collapsed, onToggle)}
     >
       <span className="caret">{collapsed ? '▸' : '▾'}</span>
       <span className="group-title" title={GROUP_HINT[group]}>{GROUP_LABEL[group]}</span>
@@ -605,8 +606,8 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
   }
   return (
     <div className="session-group" data-testid="monitor-group">
-      <div className="group-head-row">
-        <button type="button" className="group-head" aria-expanded={!collapsed} data-testid="group-head-monitor" onClick={toggle}>
+      <div className="group-head-row root-head">
+        <button type="button" className="group-head" aria-expanded={!collapsed} data-testid="group-head-monitor" onClick={(e) => activateRootHeadFrom(e.currentTarget, !collapsed, toggle)}>
           <span className="caret">{collapsed ? '▸' : '▾'}</span>
           <span className="group-title">Monitor</span>
           <span className="count">{list.length}</span>
@@ -724,8 +725,8 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
   }
   return (
     <div className="session-group" data-testid="scheduler-group">
-      <div className="group-head-row">
-        <button type="button" className="group-head" aria-expanded={!current.collapsed} data-testid="group-head-scheduler" onClick={toggle}>
+      <div className="group-head-row root-head">
+        <button type="button" className="group-head" aria-expanded={!current.collapsed} data-testid="group-head-scheduler" onClick={(e) => activateRootHeadFrom(e.currentTarget, !current.collapsed, toggle)}>
           <span className="caret">{current.collapsed ? '▸' : '▾'}</span>
           <span className="group-title">Scheduler</span>
           <span className="count">{list.length}</span>
@@ -849,6 +850,8 @@ export function Sidebar(): React.JSX.Element {
   const [width, setWidth] = useState(() => loadSidebarWidth(localStorage))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  useStickyRootHeads(listRef, '.root-head')
   const projectTextRef = useRef<HTMLSpanElement>(null)
   const projectNameRef = useRef<HTMLSpanElement>(null)
   const projectHibernated = currentProject ? isProjectHibernated(sessions) : false
@@ -995,7 +998,7 @@ export function Sidebar(): React.JSX.Element {
           onClose={closeProjectMenu}
         />
       ) : null}
-      <div className="sidebar-list">
+      <div className="sidebar-list" ref={listRef}>
         {currentSlug !== null ? (
           <>
             <div className={`row main-row${selected === 'main' ? ' active' : ''}`} onClick={() => select('main')}>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, Task } from '@shared/types'
 import { REJECTION_LABEL } from '@shared/rejection'
 import { seenKey, unreadBadgeCount } from '../commentLogic'
@@ -32,6 +32,7 @@ import { MenuZone } from './BoardMenu'
 import { PanelCollapseButton } from './PanelToggle'
 import { useResources } from '../resourceStore'
 import { heldMutexNames } from '../mutexLogic'
+import { activateRootHeadFrom, useStickyRootHeads } from '../stickyRootHeads'
 
 interface SectionProps {
   title: string
@@ -47,8 +48,8 @@ interface SectionProps {
 function Section({ title, total, attention, collapsed, onToggle, action, children }: SectionProps): React.JSX.Element {
   return (
     <section className={`board-section${collapsed ? ' collapsed' : ''}`}>
-      <div className="board-section-header">
-        <button type="button" className="board-section-head" aria-expanded={!collapsed} onClick={onToggle}>
+      <div className="board-section-header root-head">
+        <button type="button" className="board-section-head" aria-expanded={!collapsed} onClick={(e) => activateRootHeadFrom(e.currentTarget, !collapsed, onToggle)}>
           <span className="caret">{collapsed ? '▸' : '▾'}</span>
           <span className="board-section-title">{title}</span>
           <span className="count">{total}</span>
@@ -479,6 +480,8 @@ export function RightPanel(): React.JSX.Element {
 }
 
 function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
+  const panelRef = useRef<HTMLDivElement>(null)
+  useStickyRootHeads(panelRef, '.root-head', '.right-panel-head')
   const discussions = useStore((s) => s.discussions)
   const discussionReads = useStore((s) => s.discussionReads)
   const events = useStore((s) => s.events)
@@ -532,7 +535,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const groupCtx: GroupCtx = { now, numbers, collapsed, toggle, releaseBranch, aheadOfRelease, showPhase: hasPhases(phases) }
 
   return (
-    <div className="right-panel">
+    <div className="right-panel" ref={panelRef}>
       <div className="right-panel-head">
         <div className="right-panel-tabs" role="tablist" aria-label="右栏页签">
           {PANEL_TABS.map((t) => (
@@ -555,7 +558,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
         <PanelCollapseButton side="right" />
       </div>
       {/* 未激活的页保持挂载（折叠状态 / 滚动位置不丢），只是不可见且不参与键盘聚焦 / 无障碍树 */}
-      <div className="right-panel-page" hidden={tab !== 'board'} data-testid="right-page-board">
+      <div className="right-panel-page board-page" hidden={tab !== 'board'} data-testid="right-page-board">
         <Section
           title="讨论"
           total={discussionGroups.active.length}
