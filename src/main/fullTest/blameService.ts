@@ -13,7 +13,7 @@ import { failedTestNames, filesOfTests } from '../review/testFailures'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import { mergedCommit } from '../verify/mergedCommit'
-import { CannotTell, findCause, parentsOf, passedRecord } from './findCause'
+import { CannotTell, environmentSign, findCause, parentsOf, passedRecord } from './findCause'
 import type { FullTestDir } from './fullTestDir'
 
 /**
@@ -21,7 +21,8 @@ import type { FullTestDir } from './fullTestDir'
  *
  * - 只跑失败的测试；次数和时长有上限，到了就写「没查出来」。
  * - 每跑一次就存盘：被全量测试或独占打断、app 重启后，跑过的不再跑。
- * - 结果写进修复任务。偶发的改成偶发任务；环境问题不再拦住发布，只告诉用户。漏选交给 onMiss。
+ * - 结果写进修复任务。偶发的改成偶发任务；有明确迹象的环境问题不再拦住发布，只告诉用户；
+ *   和改动无关但原因不明的保留任务、继续拦住。漏选交给 onMiss。
  */
 
 export const BLAME_FILE = 'blame.json'
@@ -45,6 +46,8 @@ interface Entry extends BlameItem {
   ms: number
   /** `提交 命令 第几次` → 失败的测试名；'ok' = 命令通过；'?原因' = 不能判断 */
   seen: Record<string, string[] | 'ok' | `?${string}`>
+  /** seen 里同一个键：那次失败的输出里认出的环境迹象 */
+  signs?: Record<string, string>
   /** `base head` → 合出来的提交，没有冲突的 */
   trees: Record<string, string>
 }
@@ -84,6 +87,9 @@ export interface BlameDeps {
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 /** 失败的是测试，不是整条命令 */
 const isTest = (name: string, command: FullTestCommand): boolean => name !== commandFailure(command.run)
+
+const runKey = (commit: string, command: FullTestCommand, again: boolean): string => `${commit} ${command.run} ${again ? 2 : 1}`
+const testList = (causes: readonly Cause[]): string => `${causes.map((c) => c.test).slice(0, 5).join('；')}${causes.length > 5 ? ` 等 ${causes.length} 个` : ''}`
 
 export class BlameService {
   private state: State = { queue: [] }
@@ -133,6 +139,7 @@ export class BlameService {
             tasks,
             records,
             fails: (commit, again) => this.fails(e, t, commit, again === true, logFile, signal),
+            sign: (commit, again) => e.signs?.[runKey(commit, t.command, again === true)],
             merged: (base, head) => this.merged(e, base, head)
           })
         )
@@ -174,8 +181,8 @@ export class BlameService {
     const [file] = filesOfTests([name])
     // 那时还没有这个测试
     if (test && !(await this.exists(e, commit, file))) return false
-    const key = `${commit} ${command.run} ${again ? 2 : 1}`
-    const r = (e.seen[key] ??= await this.probe(e, command, commit, logFile, signal))
+    const key = runKey(commit, command, again)
+    const r = (e.seen[key] ??= await this.probe(e, command, commit, key, logFile, signal))
     await this.save(() => undefined)
     if (r === 'ok') return false
     if (typeof r === 'string') throw new CannotTell(`在 ${commit.slice(0, 7)} 上${r.slice(1)}`)
@@ -186,7 +193,7 @@ export class BlameService {
   }
 
   /** 在某个提交上把这条命令里失败过的测试一起跑一遍。 */
-  private async probe(e: Entry, command: FullTestCommand, commit: string, logFile: string, signal: AbortSignal): Promise<string[] | 'ok' | `?${string}`> {
+  private async probe(e: Entry, command: FullTestCommand, commit: string, key: string, logFile: string, signal: AbortSignal): Promise<string[] | 'ok' | `?${string}`> {
     if (e.runs >= BLAME_MAX_RUNS) throw new CannotTell(`已经跑了 ${BLAME_MAX_RUNS} 次还没查到，不再继续`)
     if (e.ms >= BLAME_MAX_MS) throw new CannotTell(`已经查了 ${BLAME_MAX_MS / 60_000} 分钟还没查到，不再继续`)
     const names = e.tests.filter((t) => t.command.run === command.run && isTest(t.name, command)).map((t) => t.name)
@@ -202,6 +209,8 @@ export class BlameService {
     e.ms += this.d.now() - startedAt
     await this.cleanUp()
     if (r.ok) return 'ok'
+    const sign = environmentSign(r.output)
+    if (sign !== undefined) (e.signs ??= {})[key] = sign
     return r.timedOut ? '?超时' : failedTestNames(r.output)
   }
 
@@ -209,12 +218,22 @@ export class BlameService {
 
   /** 写进修复任务，挑出漏选；全部是环境问题时返回 true。 */
   private async apply(e: Entry, causes: readonly Cause[], tasks: readonly Task[], records: readonly VerifyRecord[]): Promise<boolean> {
+    // 没有失败可查：不改任务、不通知
+    if (causes.length === 0) return false
     const all = (...kinds: Cause['kind'][]): boolean => causes.every((c) => kinds.includes(c.kind))
     const environment = all('environment')
     const flaky = !environment && all('environment', 'flaky')
     const missed = await this.missed(e, causes, tasks, records)
     const lines = causes.map((c) => `  - ${causeText(c)}${missed.notes.get(c.test) ?? ''}`)
-    const what = environment ? '。是环境问题，不再拦住发布；环境恢复后不需要改代码就可以结束本任务' : flaky ? '。改按偶发处理，不再拦住发布' : ''
+    // 一次失败里只要有说不清的，就保留修复任务
+    const unrelated = causes.filter((c) => c.kind === 'unrelated')
+    const what = environment
+      ? '。是环境问题，不再拦住发布；环境恢复后不需要改代码就可以结束本任务'
+      : flaky
+        ? '。改按偶发处理，不再拦住发布'
+        : unrelated.length > 0
+          ? '。有的失败和这段时间的改动无关，可能是测试依赖日期，也可能是环境，所以保留本任务、继续拦住发布；确认是环境问题时，取消本任务即可解除拦截'
+          : ''
     const fix = await this.d.board.editTask(e.fixId, this.d.appActor, `app 查了是哪次合入引起的（跑了 ${e.runs} 次）${what}：\n${lines.join('\n')}`, (t) => {
       if (!t.testFix) return
       if (environment) t.testFix.environment = true
@@ -224,7 +243,9 @@ export class BlameService {
     if (environment) {
       // 还没人接手就不用做了
       if (fix.status === 'todo') await this.d.board.updateTask(e.fixId, this.d.appActor, { status: 'cancelled', note: '环境问题，不需要改代码' })
-      await this.d.notifyUser(`全量测试的失败是环境问题，不是代码引起的，不再拦住发布：${causes.map((c) => c.test).slice(0, 5).join('；')}${causes.length > 5 ? ` 等 ${causes.length} 个` : ''}。${causes[0].note}。请检查电脑的网络、磁盘和依赖，处理好后在左栏「全量测试」里重新开始。`, e.fixId)
+      await this.d.notifyUser(`全量测试的失败是环境问题，不是代码引起的，不再拦住发布：${testList(causes)}。${causes[0].note}。请检查电脑的网络、磁盘和依赖，处理好后在左栏「全量测试」里重新开始。`, e.fixId)
+    } else if (unrelated.length > 0) {
+      await this.d.notifyUser(`全量测试的失败和这段时间的改动无关，可能是测试依赖日期，也可能是环境：${testList(unrelated)}。修复任务 ${e.fixId} 保留，仍然拦住发布；确认是环境问题时，取消 ${e.fixId} 即可解除拦截。`, e.fixId)
     }
     for (const m of missed.list) await this.d.onMiss(m)
     return environment

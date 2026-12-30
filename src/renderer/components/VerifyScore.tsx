@@ -44,6 +44,7 @@ function Change({ c, revert }: { c: MemoryChange; revert: (id: number) => void }
     <li data-testid={`verify-change-${c.id}`}>
       <div className="hint">
         {when(c.at)} · 依据 {c.taskId} 的漏选 · 回放了 {c.replayed} 个历史问题
+        {c.unreplayed !== undefined ? `，还有 ${c.unreplayed} 个没回放` : ''}
       </div>
       {c.add.map((r) => (
         <div key={r}>新增：{r}</div>

@@ -7,9 +7,9 @@ import type { VerifyRecord } from './verify'
 
 /**
  * task：某个任务引起；combo：单独没问题、合在一起才出现；other：不是任务带来的提交（直改、文档等）；
- * flaky：偶发；environment：代码没变、上次通过的提交现在也失败；unknown：没查出来。
+ * flaky：偶发；environment：上次通过的提交现在也失败，输出里有环境迹象；unrelated：同样现在也失败，但没有明确迹象；unknown：没查出来。
  */
-export type CauseKind = 'task' | 'combo' | 'other' | 'flaky' | 'environment' | 'unknown'
+export type CauseKind = 'task' | 'combo' | 'other' | 'flaky' | 'environment' | 'unrelated' | 'unknown'
 
 export interface Cause {
   test: string
@@ -62,6 +62,8 @@ export interface MemoryChange {
   remove: string[]
   /** 回放了几个历史问题 */
   replayed: number
+  /** 到了回放上限、或提交找不到，没回放的个数；都回放了的不记 */
+  unreplayed?: number
   /** 用户退回的时间 */
   revertedAt?: string
 }
@@ -140,7 +142,7 @@ export function scoreHint(v: VerifyScoreView): string | undefined {
   return undefined
 }
 
-const KIND_TEXT: Record<CauseKind, string> = { task: '某个任务引起', combo: '合在一起才出现', other: '不是任务带来的提交引起', flaky: '偶发', environment: '环境问题', unknown: '没查出来' }
+const KIND_TEXT: Record<CauseKind, string> = { task: '某个任务引起', combo: '合在一起才出现', other: '不是任务带来的提交引起', flaky: '偶发', environment: '环境问题', unrelated: '和改动无关，原因不明', unknown: '没查出来' }
 
 /** 写进修复任务的一条。 */
 export const causeText = (c: Cause): string => `${c.test}：${c.kind === 'task' ? `${c.taskId} 引起` : KIND_TEXT[c.kind]}。${c.note}`

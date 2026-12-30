@@ -143,7 +143,7 @@ export class MemoryCoach {
   async view(): Promise<VerifyScoreView> {
     await this.load()
     const [records, fullRuns] = [await this.d.records(), await this.d.fullRuns()]
-    const changes = this.state.changes.map(({ id, at, missId, taskId, why, add, remove, replayed, revertedAt }): MemoryChange => ({ id, at, missId, taskId, why, add, remove, replayed, ...(revertedAt !== undefined ? { revertedAt } : {}) }))
+    const changes = this.state.changes.map(({ id, at, missId, taskId, why, add, remove, replayed, unreplayed, revertedAt }): MemoryChange => ({ id, at, missId, taskId, why, add, remove, replayed, ...(unreplayed !== undefined ? { unreplayed } : {}), ...(revertedAt !== undefined ? { revertedAt } : {}) }))
     return scoreView({ now: this.d.now(), records, misses: this.state.misses, changes, fullRuns })
   }
 
@@ -199,13 +199,14 @@ export class MemoryCoach {
       if (e instanceof MemoryConflictError) throw new TryLater('memory 刚被修改过')
       throw e
     }
+    const left = replay.total - replay.count
     let id = 0
     await this.save((s) => {
       id = ++s.seq
-      s.changes.push({ id, at: new Date(this.d.now()).toISOString(), missId: miss.id, taskId: miss.taskId, why, add, remove, replayed: replay.count, before: memory.content })
+      s.changes.push({ id, at: new Date(this.d.now()).toISOString(), missId: miss.id, taskId: miss.taskId, why, add, remove, replayed: replay.count, ...(left > 0 ? { unreplayed: left } : {}), before: memory.content })
       s.changes = s.changes.slice(-KEEP_CHANGES)
     })
-    await this.d.appendEvent({ actor: this.d.appActor, kind: 'memory_updated', ref: VERIFY_MEMORY, text: `按 ${miss.taskId} 的漏选修改了验证 agent 的 memory` })
+    await this.d.appendEvent({ actor: this.d.appActor, kind: 'memory_updated', ref: VERIFY_MEMORY, text: `按 ${miss.taskId} 的漏选修改了验证 agent 的 memory${left > 0 ? `（回放了 ${replay.count} 个历史问题，还有 ${left} 个没回放）` : ''}` })
     await this.d.notifyUser(
       [
         `修改了验证 agent 的 memory，依据是 ${miss.taskId} 合入后 ${miss.files.join('、')} 失败，而合并前没有选到。`,
@@ -215,7 +216,7 @@ export class MemoryCoach {
         ...add.map((r) => `- 新增：${r}`),
         ...remove.map((r) => `- 去掉：${r}`),
         '',
-        `采用前用新 memory 对 ${replay.count} 个历史问题重新选过，都能选到。不合适可以在左栏「合并」页面的考核里退回。`
+        `${left > 0 ? `采用前用新 memory 回放了 ${replay.count} 个历史问题，还有 ${left} 个没回放（到了回放上限，或当时的提交、测试已经找不到）。` : `采用前用新 memory 对 ${replay.count} 个历史问题重新选过，都能选到。`}不合适可以在左栏「合并」页面的考核里退回。`
       ].join('\n'),
       miss.taskId
     )
@@ -269,9 +270,11 @@ export class MemoryCoach {
     return [{ taskId: miss.taskId, files: miss.files, record: miss.record }, ...past].filter((c) => !seen.has(c.taskId) && seen.add(c.taskId))
   }
 
-  private async replay(miss: StoredMiss, memory: string, cfg: VerifyConfig, signal: AbortSignal): Promise<{ count: number; failed?: string }> {
+  private async replay(miss: StoredMiss, memory: string, cfg: VerifyConfig, signal: AbortSignal): Promise<{ count: number; total: number; failed?: string }> {
     let [calls, count] = [0, 0]
-    for (const [i, c] of (await this.cases(miss)).entries()) {
+    const cases = await this.cases(miss)
+    const total = cases.length
+    for (const [i, c] of cases.entries()) {
       if (calls >= MAX_REPLAYS) break
       this.step = `回放 ${c.taskId}：看新 memory 能不能选到`
       this.d.onChange()
@@ -280,12 +283,12 @@ export class MemoryCoach {
       const files = new Set(tests?.flatMap((t) => t.files))
       // 提交已经被清理、或测试不在可选范围里了：这一个没法比
       if (!at || !tests || !c.files.some((f) => files.has(f))) {
-        if (i === 0) return { count, failed: '当时的提交或测试已经找不到' }
+        if (i === 0) return { count, total, failed: '当时的提交或测试已经找不到' }
         continue
       }
       let picked: string[] | undefined
       while (picked === undefined) {
-        if (calls >= MAX_REPLAYS) return i === 0 ? { count, failed: '回放次数用完了' } : { count }
+        if (calls >= MAX_REPLAYS) return i === 0 ? { count, total, failed: '回放次数用完了' } : { count, total }
         calls++
         const r = await this.d.select({ taskId: c.taskId, cwd: at.dir, base: c.record.base, head: at.commit, background: brief(await this.d.getTask(c.taskId)), memory, staleInMemory: staleTests(memory, tests), tests, reference: c.record.reference, failedBefore: [] }, signal)
         signal.throwIfAborted()
@@ -293,10 +296,10 @@ export class MemoryCoach {
         else if (!r.retryable) throw new Error(`回放 ${c.taskId} 没做成：${r.reason}`)
         else if (calls >= MAX_REPLAYS) throw new TryLater(`回放 ${c.taskId} 没做成：${r.reason}`)
       }
-      if (!c.files.some((f) => picked.includes(f))) return { count, failed: i === 0 ? `用新 memory 仍然没选到 ${c.files.join('、')}` : `以前能选到的 ${c.files.join('、')}（${c.taskId}）现在漏了` }
+      if (!c.files.some((f) => picked.includes(f))) return { count, total, failed: i === 0 ? `用新 memory 仍然没选到 ${c.files.join('、')}` : `以前能选到的 ${c.files.join('、')}（${c.taskId}）现在漏了` }
       count++
     }
-    return { count }
+    return { count, total }
   }
 
   /** 把当时验证的样子检出来；提交已经找不到时返回 undefined。 */

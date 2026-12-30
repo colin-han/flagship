@@ -5,9 +5,11 @@ import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { BLAME_MAX_RUNS, BlameService, type BlameItem, type FoundMiss } from '../../../src/main/fullTest/blameService'
+import { environmentSign } from '../../../src/main/fullTest/findCause'
 import { mergedCommit } from '../../../src/main/verify/mergedCommit'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
+import { blockingFixes } from '../../../src/shared/fullTest'
 import type { VerifyRecord } from '../../../src/shared/verify'
 import type { Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
@@ -35,6 +37,8 @@ let ran: string[]
 let bad: (files: string[], times: number) => boolean
 let onRun: (() => void) | undefined
 let prepareError: string | undefined
+/** 失败时额外打到输出里的内容 */
+let noise: (command: string) => string
 
 const git = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const filesAt = (commit: string): string[] => git('ls-tree', '-r', '--name-only', commit).split('\n')
@@ -86,6 +90,7 @@ function service(): BlameService {
       clock.advance(1000)
       const failed = bad(filesAt(cwd), ran.filter((c) => c === cwd).length)
       if (!failed) return { ok: true, logFile }
+      await appendFile(logFile, `${noise(command)}\n`)
       if (command.startsWith('only') || command === 'test') await appendFile(logFile, ` FAIL  ${T}\n`)
       return { ok: false, error: '退出码 1', logFile, timedOut: false }
     },
@@ -126,6 +131,7 @@ beforeEach(async () => {
   good = git('rev-parse', 'main')
   ;[records, misses, told, ran] = [[], [], [], []]
   onRun = prepareError = undefined
+  noise = () => '断言失败'
 })
 afterEach(() => rm(tmp, { recursive: true, force: true, maxRetries: 5 }))
 
@@ -199,13 +205,51 @@ describe('归因', () => {
     expect((await blame()).fix.testFix?.kind).toBe('flaky')
   })
 
-  it('环境问题：上次通过的提交现在也失败。取消没人接手的任务，只告诉用户', async () => {
+  it('上次通过的提交现在也失败、输出里有环境迹象：取消没人接手的任务，只告诉用户', async () => {
     await add('one')
     bad = () => true
+    noise = () => 'Error: ENOSPC: no space left on device'
     const { fix, result } = await blame()
     expect([fix.status, fix.testFix?.environment, ran.length]).toEqual(['cancelled', true, 2])
     expect(result).toEqual({ environment: git('rev-parse', 'main') })
     expect(told).toEqual([expect.stringContaining('环境问题')])
+  })
+
+  it('上次通过的提交现在也失败、没有环境迹象：保留修复任务继续拦住发布，通知一次；取消后解除', async () => {
+    const one = await add('one')
+    verified(one)
+    bad = () => true
+    const { fix, result } = await blame()
+    expect([fix.status, fix.priority, fix.testFix?.kind, fix.testFix?.environment]).toEqual(['todo', 'P0', 'stable', undefined])
+    expect(fix.body).toContain('和这段时间的改动无关，可能是测试依赖日期，也可能是环境')
+    expect(fix.body).toContain('取消本任务')
+    expect([result, misses]).toEqual([{}, []])
+    expect(told).toEqual([expect.stringContaining(`取消 ${fix.id}`)])
+    expect(blockingFixes(await board.listTasks()).map((t) => t.id)).toEqual([fix.id])
+    await board.updateTask(fix.id, 'pm', { status: 'cancelled' })
+    expect(blockingFixes(await board.listTasks())).toEqual([])
+  })
+
+  it('一次失败里有的有环境迹象、有的没有：按没有处理', async () => {
+    await add('one')
+    bad = () => true
+    noise = (command) => (command === 'lint' ? 'sh: eslint: command not found' : '断言失败')
+    const { fix, result } = await blame({
+      tests: [
+        { name: '命令失败：lint', command: { run: 'lint' }, output: '' },
+        { name: T, command: COMMAND, output: '' }
+      ]
+    })
+    expect([fix.status, fix.testFix?.environment, result]).toEqual(['todo', undefined, {}])
+    expect(fix.body).toContain('命令失败：lint：环境问题')
+    expect(told).toEqual([expect.stringContaining('取消')])
+  })
+
+  it('没有要查的失败：不改任务、不通知', async () => {
+    const { fix, result } = await blame({ tests: [] })
+    expect([result, told, fix.status]).toEqual([{}, [], 'todo'])
+    expect(fix.body).not.toContain('app 查了')
+    expect(await service().next(new AbortController().signal)).toBeUndefined()
   })
 
   it('不是任务带来的提交', async () => {
@@ -244,6 +288,27 @@ describe('归因', () => {
     const { fix } = await blame({ tests: [{ name: '命令失败：lint', command: { run: 'lint' }, output: '' }] })
     expect(fix.body).toContain(`${two.task.id} 引起`)
     expect(misses).toEqual([])
+  })
+})
+
+describe('环境迹象', () => {
+  const signs = [
+    'Error: getaddrinfo ENOTFOUND registry.example.invalid',
+    'connect ECONNREFUSED 10.0.0.1:443',
+    'fatal: Could not resolve host: example.invalid',
+    'write failed: No space left on device',
+    'sh: eslint: command not found',
+    'Error: spawn rg ENOENT',
+    "Error: Cannot find module 'left-pad'",
+    "Error: Cannot find package '@scope/pkg' imported from /repo/a.mjs",
+    "browserType.launch: Executable doesn't exist at /repo/browser"
+  ]
+  it('认得出网络、磁盘、依赖或命令缺失', () => {
+    expect(signs.filter((s) => environmentSign(s) === undefined)).toEqual([])
+  })
+  it('认不出的、缺的是自己代码里的文件、或同一段输出里还有断言失败：都不算', () => {
+    const not = ['断言失败', "Cannot find module './gone'", "Cannot find module '/repo/src/gone'", 'ENOENT: no such file, open "a"', 'connect ECONNREFUSED\nAssertionError: expected 1 to be 2', 'ETIMEDOUT\n    Expected: 1\n    Received: 2']
+    expect(not.filter((s) => environmentSign(s) !== undefined)).toEqual([])
   })
 })
 

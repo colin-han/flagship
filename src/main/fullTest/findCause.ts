@@ -21,6 +21,8 @@ export interface CauseDeps {
   records: readonly VerifyRecord[]
   /** 测试在这个提交上失败吗；again = 不用以前的结果，再跑一次。不能判断时抛 CannotTell */
   fails: (commit: string, again?: boolean) => Promise<boolean>
+  /** 这个提交上那次失败的输出里认出的环境迹象（fails 返回 true 之后查）；没有时返回 undefined */
+  sign: (commit: string, again?: boolean) => string | undefined
   /** 把 head 合到 base 上的结果；有冲突返回 undefined */
   merged: (base: string, head: string) => Promise<string | undefined>
 }
@@ -45,13 +47,36 @@ export async function parentsOf(git: CauseDeps['git'], commit: string): Promise<
   return out
 }
 
+/** 网络、磁盘、依赖或命令缺失：只认各种工具通用的系统错误文字。缺的是自己代码里的文件（相对或绝对路径）不算。 */
+const ENVIRONMENT_SIGNS: readonly RegExp[] = [
+  /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b/,
+  /Could not resolve host|Network is unreachable/i,
+  /\bENOSPC\b|No space left on device/i,
+  /command not found|\bspawn \S+ ENOENT\b/i,
+  /Cannot find (module|package) ['"][^./'"][^'"]*['"]|Executable doesn't exist at/
+]
+/** 同一段输出里还有断言失败：环境的字样可能只是别的测试打印的，不能算数 */
+const ASSERTION = /AssertionError|\bexpect\(|^\s*(Expected|Received)\b.*:/m
+
+export function environmentSign(output: string): string | undefined {
+  if (ASSERTION.test(output)) return undefined
+  for (const re of ENVIRONMENT_SIGNS) {
+    const hit = re.exec(output)
+    if (hit) return hit[0]
+  }
+  return undefined
+}
+
 export async function findCause(test: string, good: string | undefined, bad: string, d: CauseDeps): Promise<Cause> {
   const done = (c: Omit<Cause, 'test'>): Cause => ({ test, ...c })
   try {
     if (good === undefined) return done({ kind: 'unknown', note: '全量测试还没有通过过，没有可以比较的提交' })
     if (await d.fails(good)) {
       if (!(await d.fails(good, true))) return done({ kind: 'flaky', note: `上次通过的 ${short(good)} 上也时好时坏` })
-      return done({ kind: 'environment', note: `上次通过的 ${short(good)} 现在也失败，和这段时间的改动无关：多半是网络、磁盘、依赖等环境问题，也可能是测试依赖当前日期` })
+      // 两次都认得出环境迹象才算数
+      const sign = d.sign(good) && d.sign(good, true)
+      if (sign !== undefined) return done({ kind: 'environment', note: `上次通过的 ${short(good)} 现在也失败，输出里有「${sign}」，和这段时间的改动无关` })
+      return done({ kind: 'unrelated', note: `上次通过的 ${short(good)} 现在也失败：和这段时间的改动无关，可能是测试依赖日期，也可能是环境` })
     }
     if (good === bad) return done({ kind: 'flaky', note: `同一个提交 ${short(good)} 又通过了` })
     const top = d.tasks.filter((t) => t.parentId === undefined)
