@@ -12,6 +12,8 @@ else
   NODE_CMD="${NODE_CMD:-node}"
   YARN_CMD="${YARN_CMD:-yarn}"
 fi
-export YARN_CMD
+# yarn 把 YARN_ 开头的环境变量当配置项（YARN_CMD 会让它直接报错），换个名字传给入口
+export WORKTREE_SETUP_YARN="$YARN_CMD"
+unset YARN_CMD
 # shellcheck disable=SC2086
 exec $NODE_CMD "$SCRIPT_DIR/worktree-setup.mjs" "$@"

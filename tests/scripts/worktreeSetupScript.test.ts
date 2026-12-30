@@ -24,7 +24,7 @@ describe.skipIf(process.platform !== 'darwin')('worktree-setup.sh', () => {
     git(repo, 'worktree', 'add', '-q', '-b', 'task/x', worktree)
     // 假 yarn：只记下在哪个目录被调用；集成目录里「装」出依赖
     const yarn = join(root, 'yarn')
-    writeFileSync(yarn, `#!/bin/sh\necho "$(pwd -P) $*" >> "${root}/yarn.log"\nif [ "$(pwd -P)" = "${integration}" ]; then mkdir -p node_modules/pkg node_modules/.vite && echo ok > node_modules/pkg/file; fi\n`)
+    writeFileSync(yarn, `#!/bin/sh\n[ -z "\${YARN_CMD+set}" ] || exit 3\necho "$(pwd -P) $*" >> "${root}/yarn.log"\nif [ "$(pwd -P)" = "${integration}" ]; then mkdir -p node_modules/pkg node_modules/.vite && echo ok > node_modules/pkg/file; fi\n`)
     chmodSync(yarn, 0o755)
 
     const out = execFileSync('bash', [SCRIPT], { cwd: worktree, encoding: 'utf8', env: { ...process.env, YARN_CMD: yarn, FLAGSHIP_MAIN_BRANCH: 'develop', FLAGSHIP_INTEGRATION: '' } })

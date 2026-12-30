@@ -53,7 +53,7 @@ const result = await setupWorktree(
     pid: process.pid,
     platform: process.platform,
     env: process.env,
-    yarn: (process.env.YARN_CMD || 'yarn').split(' ').filter(Boolean),
+    yarn: (process.env.WORKTREE_SETUP_YARN || 'yarn').split(' ').filter(Boolean),
     signal: controller.signal
   }
 )
