@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { executorOf, foldChips, mainStatusOf, openRank, requirementBadge, secondaryChips, shortSessionName, shortWait, sortOpenTasks, taskNumber, waitReasonOf } from '../../src/renderer/taskRowLogic'
+import { executorOf, foldChips, mainStatusOf, openRank, requirementBadge, secondaryChips, shortSessionName, rowWait, shortWait, sortOpenTasks, taskNumber, type WaitOf } from '../../src/renderer/taskRowLogic'
 import { splitTasks } from '../../src/renderer/rightPanelLogic'
 import { phaseSections } from '../../src/renderer/phaseLogic'
+import { waitLookup } from '../../src/shared/taskWait'
 import { numberMap, primaryTargets } from '../../src/renderer/shortcuts'
 
 const NOW = Date.parse('2026-02-01T12:00:00Z')
@@ -20,11 +21,15 @@ const task = (id: string, status: Task['status'], over: Partial<Task> = {}): Tas
   ...over
 })
 
+const lookup = (tasks: readonly Task[], discussions: { id: string; status: 'needs-user' | 'discussing' }[] = []): WaitOf => waitLookup({ now: NOW, project: 'demo', tasks, discussions, phases: [], resources: null })
+const later = new Date(NOW + 60 * MIN).toISOString()
+
 describe('mainStatusOf：每个任务一个主状态', () => {
-  const st = (t: Task, hasRelease = false): ReturnType<typeof mainStatusOf> => mainStatusOf(t, t.status, NOW, hasRelease)
-  it('按优先级取：挂起 > 已暂停 > 打回 > 停滞 > 执行中 > 待合并 > 待派单', () => {
-    expect(st(task('TK-1', 'blocked', { pausedReason: 'x' })).kind).toBe('blocked')
-    expect(st(task('TK-1', 'todo', { pausedReason: 'x' })).kind).toBe('paused')
+  const st = (t: Task, hasRelease = false): ReturnType<typeof mainStatusOf> => mainStatusOf(t, t.status, NOW, hasRelease, [], lookup([t], [{ id: 'D-1', status: 'needs-user' }])(t))
+  it('按优先级取：等待中 > 打回 > 停滞 > 执行中 > 待合并 > 待派单', () => {
+    expect(st(task('TK-1', 'blocked', { blockedOn: { reason: '等结论' } }))).toEqual({ kind: 'waiting', label: '等待中', tone: 'blocked' })
+    expect(st(task('TK-1', 'todo', { notBefore: later }))).toEqual({ kind: 'waiting', label: '等待中', tone: 'blocked' })
+    expect(st(task('TK-1', 'blocked', { blockedOn: { discussions: ['D-1'] } })).tone).toBe('alert') // 等用户处理的用醒目颜色
     expect(st(task('TK-1', 'rejected')).kind).toBe('rejected')
     expect(st(task('TK-1', 'in_progress', { updatedAt: at(5 * 60 * MIN) })).kind).toBe('stalled')
     expect(st(task('TK-1', 'in_progress')).kind).toBe('running')
@@ -57,17 +62,18 @@ describe('执行者：负责人短名', () => {
 })
 
 describe('组内排序：状态档 → 优先级 → 任务号倒序', () => {
-  it('需要关注 → 执行中 → 待合并 → 待派单 → 已暂停 → 挂起', () => {
+  it('等用户处理 → 需要关注 → 执行中 → 待合并 → 待派单 → 其他等待中', () => {
     const tasks = [
-      task('TK-1', 'blocked'),
-      task('TK-2', 'todo', { pausedReason: 'x' }),
+      task('TK-1', 'blocked', { blockedOn: { reason: 'x' } }),
+      task('TK-2', 'todo', { notBefore: later }),
+      task('TK-8', 'blocked', { blockedOn: { discussions: ['D-1'] } }),
       task('TK-3', 'todo'),
       task('TK-4', 'review'),
       task('TK-5', 'in_progress'),
       task('TK-6', 'rejected'),
       task('TK-7', 'in_progress', { updatedAt: at(5 * 60 * MIN) })
     ]
-    expect(sortOpenTasks(tasks, NOW).map((t) => t.id)).toEqual(['TK-7', 'TK-6', 'TK-5', 'TK-4', 'TK-3', 'TK-2', 'TK-1'])
+    expect(sortOpenTasks(tasks, NOW, undefined, lookup(tasks, [{ id: 'D-1', status: 'needs-user' }])).map((t) => t.id)).toEqual(['TK-8', 'TK-7', 'TK-6', 'TK-5', 'TK-4', 'TK-3', 'TK-2', 'TK-1'])
   })
   it('同档先按优先级，再按任务号倒序；不修改入参', () => {
     const tasks = [task('TK-9', 'todo'), task('TK-10', 'todo'), task('TK-2', 'todo', { priority: 'P0' }), task('TK-3', 'todo', { priority: 'P2' })]
@@ -75,13 +81,20 @@ describe('组内排序：状态档 → 优先级 → 任务号倒序', () => {
     expect(sortOpenTasks(tasks, NOW).map((t) => t.id)).toEqual(['TK-2', 'TK-10', 'TK-9', 'TK-3'])
     expect(tasks).toEqual(copy)
     expect(taskNumber('TK-199')).toBe(199)
-    expect(openRank(task('TK-1', 'in_progress'), NOW)).toBe(1)
+    expect(openRank(task('TK-1', 'in_progress'), NOW)).toBe(2)
+  })
+  it('主任务只等自己的子任务时不算等待中', () => {
+    const main = task('TK-1', 'todo', { main: { tentative: false } })
+    const all = [main, task('TK-2', 'todo', { parentId: 'TK-1' })]
+    expect(rowWait(main, lookup(all)(main))).toBeUndefined()
+    const held = { ...main, notBefore: later }
+    expect(rowWait(held, lookup([held, all[1]])(held))?.items.map((i) => i.kind)).toEqual(['subtasks', 'time'])
   })
 })
 
 describe('⌘数字编号与右栏显示顺序一致', () => {
   const tasks = [task('TK-1', 'todo'), task('TK-2', 'review'), task('TK-3', 'in_progress'), task('TK-4', 'rejected'), task('TK-5', 'blocked'), task('TK-6', 'todo', { priority: 'P0' })]
-  it('无阶段：编号顺序 = splitTasks.open 里可编号的任务（挂起不编号）', () => {
+  it('无阶段：编号顺序 = splitTasks.open 里可编号的任务（等待中的 blocked 不编号）', () => {
     const shown = splitTasks(tasks, NOW, false).open.map((t) => t.id)
     expect(shown).toEqual(['TK-4', 'TK-3', 'TK-2', 'TK-6', 'TK-1', 'TK-5'])
     const nums = numberMap(primaryTargets([], [], tasks, NOW, false))
@@ -101,8 +114,8 @@ describe('⌘数字编号与右栏显示顺序一致', () => {
 describe('次要信息折叠', () => {
   const all = secondaryChips({
     unread: 2,
-    dep: { text: '等待 TK-1', title: '依赖 TK-1', waiting: true },
-    schedule: { text: '⏰ 18:00-09:00', title: '执行时段', waiting: false },
+    dep: { title: '依赖 TK-1' },
+    schedule: { text: '⏰ 18:00-09:00', title: '执行时段' },
     rejection: '合并冲突',
     merge: { text: 'abc1234 11-20 10:00', title: 'abc1234' },
     phase: 'P-2'
@@ -134,27 +147,14 @@ describe('级别标识与等待原因（D-40）', () => {
     expect(requirementBadge({ level: 2 })?.title).toContain('可接档位 H / M')
   })
 
-  it('waitReasonOf：优先用派单引擎推送的原因；没有时用同一个 notReadyReason 推算；都没有说明在等派单', () => {
-    const t = task('TK-5', 'todo')
-    expect(waitReasonOf(t, { 'TK-5': '需要 H 档（1 级），H 都在忙' }, [t], NOW, [])).toBe('需要 H 档（1 级），H 都在忙')
-    const dep = task('TK-6', 'todo', { dependsOn: ['TK-5'] })
-    expect(waitReasonOf(dep, undefined, [t, dep], NOW, [])).toBe('等依赖 TK-5')
-    expect(waitReasonOf(t, {}, [t], NOW, [])).toBe('等待派单')
-  })
-
-  it('waitReasonOf：非 todo、已暂停（由“暂停到”标识说明）不显示', () => {
-    expect(waitReasonOf(task('TK-1', 'in_progress'), { 'TK-1': 'x' }, [], NOW, [])).toBeUndefined()
-    expect(waitReasonOf(task('TK-2', 'todo', { pausedReason: 'p' }), { 'TK-2': 'x' }, [], NOW, [])).toBeUndefined()
-  })
-
   it('shortWait：去掉括号补充并限长', () => {
     expect(shortWait('预留名额只接快速通道（P0 / 用户在等的小改动）')).toBe('预留名额只接快速通道')
     expect(shortWait('等原负责人 flagship-worker-ui（最多 15 分钟，之后改派）')).toBe('等原负责人 flagship…')
     expect(shortWait('没有空闲 worker')).toBe('没有空闲 worker')
   })
 
-  it('secondaryChips：等待原因排在未读之后、依赖之前；复杂度标识在时间类之后', () => {
-    const chips = secondaryChips({ unread: 1, wait: { text: '没有空闲 worker', title: '没有空闲 worker' }, dep: { text: '等待 TK-1', title: 't', waiting: true }, req: { text: 'L·明确', title: 't' }, rejection: '冲突' })
+  it('secondaryChips：排队原因排在未读之后、依赖之前；复杂度标识在时间类之后', () => {
+    const chips = secondaryChips({ unread: 1, wait: { text: '没有空闲 worker', title: '没有空闲 worker' }, dep: { title: 't' }, req: { text: 'L·明确', title: 't' }, rejection: '冲突' })
     expect(chips.map((c) => c.key)).toEqual(['unread', 'wait', 'dep', 'req', 'rejection'])
     expect(chips[1]).toMatchObject({ text: '⏳ 没有空闲 worker', tone: 'waiting' })
   })

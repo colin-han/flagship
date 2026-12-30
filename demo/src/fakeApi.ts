@@ -241,6 +241,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     archiveScheduler: idle<Scheduler>,
     importCoserProfile: idle,
     testProfileConnection: idle,
+    startTaskNow: idle,
     resourceDecide: idle,
     resourceCancel: idle,
     resourceUpdateDef: idle,

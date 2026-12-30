@@ -1,6 +1,6 @@
 import type { Task, TaskSchedule } from '@shared/types'
 import type { TaskTimingPatch } from '@shared/ipc'
-import { formatWindow, inWindow, normalizeSchedule } from '@shared/schedule'
+import { normalizeSchedule } from '@shared/schedule'
 
 /** 任务详情里"执行时段 / 不早于"编辑表单的值（TK-106）。 */
 export interface TaskTimingForm {
@@ -66,14 +66,4 @@ export function buildTimingPatch(task: Pick<Task, 'schedule' | 'notBefore' | 'st
     }
   }
   return { ok: true, patch }
-}
-
-/** 正挡着派单的时间限制（D-146）：给出说明和一键解除要提交的修改。只解除此刻挡着的那几项（执行时段只跳过本次）；没有就返回 undefined。 */
-export function timingHold(t: Pick<Task, 'status' | 'schedule' | 'notBefore'>, now: number = Date.now()): { text: string; patch: TaskTimingPatch } | undefined {
-  if (t.status !== 'todo') return undefined
-  const paused = t.notBefore !== undefined && Date.parse(t.notBefore) > now
-  const outside = t.schedule !== undefined && !inWindow(t.schedule, now)
-  if (!paused && !outside) return undefined
-  const text = [paused ? `${toLocalInput(t.notBefore).replace('T', ' ')} 之前不派` : '', outside && t.schedule ? `只在 ${formatWindow(t.schedule)} 执行` : ''].filter(Boolean).join('；')
-  return { text, patch: { ...(paused ? { notBefore: null } : {}), ...(outside ? { skipSchedule: true as const } : {}) } }
 }

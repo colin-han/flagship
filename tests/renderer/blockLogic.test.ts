@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { canBlock, parseDiscussionIds } from '../../src/renderer/blockLogic'
 
 describe('blockLogic（TK-159）', () => {
-  it('todo / in_progress / rejected 可以挂起，其余不行', () => {
+  it('todo / in_progress / rejected 可以先等着，其余不行', () => {
     expect(['todo', 'in_progress', 'rejected'].every((status) => canBlock({ status: status as 'todo' }))).toBe(true)
     expect(['blocked', 'review', 'merged', 'done', 'cancelled', 'released'].some((status) => canBlock({ status: status as 'todo' }))).toBe(false)
   })

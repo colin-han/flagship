@@ -74,13 +74,13 @@ test('右栏讨论行右键：Pin 与改状态', async () => {
   await expect(row.locator('.tag')).toHaveText('已定论')
 })
 
-test('右栏任务行右键：挂起中的任务可解除挂起；详情里分支名可拷贝', async () => {
+test('右栏任务行右键：等待中的任务可以「现在就做」；详情里分支名可拷贝', async () => {
   const { window } = app
   const row = window.locator('.task-item', { hasText: 'TK-7' })
   await row.click({ button: 'right' })
   const menu = window.locator('[data-testid="pop-menu"]')
   await expect(menu.getByRole('menuitem', { name: '拷贝编号与标题' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: '解除挂起' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: '现在就做' })).toBeVisible()
   await window.screenshot({ path: screenshotPath('93-task-row-menu') })
   await menu.getByRole('menuitem', { name: '打开' }).click()
   const drawer = window.locator('[data-testid="detail-drawer"]')

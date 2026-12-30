@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
-import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
+import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@flagship/board-core'
 import { stressGate, stressGateText } from '@shared/stress'
+import { effectiveReleaseBranch } from '@shared/release'
+import { taskStatusText } from '../mainView'
 import { useStore } from '../store'
+import { useNow } from '../useNow'
+import { useWaitOf } from '../useWait'
 import { completionPrompt, phaseActions, progressPercent, reorderPatches, roadmapExchanges, roadmapTargetLabel, startDisabledReason } from '../phaseLogic'
 import { AttachmentStrip } from './Attachments'
 import { useDetailAttachments } from '../useDetailAttachments'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { PHASE_REF_RE, TASK_STATUS_LABEL } from './labels'
+import { PHASE_REF_RE } from './labels'
 import { Markdown } from './Markdown'
 import { OnboardingCard, useCardDismissed } from './OnboardingCard'
 import { ROADMAP_PLAN_PROMPT, showRoadmapCard } from '../onboardingLogic'
@@ -90,6 +94,8 @@ function PhaseForm({ initial, submitLabel, onSubmit, onCancel }: { initial?: Pha
 
 function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: Phase; phases: readonly Phase[]; first: boolean; last: boolean; selected: boolean; onSelect(): void }): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
+  const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
+  const waitOf = useWaitOf(useNow())
   const refreshBoard = useStore((s) => s.refreshBoard)
   const openDetail = useStore((s) => s.openDetail)
   const [open, setOpen] = useState(phase.status === 'active')
@@ -266,7 +272,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
                 <div key={t.id} className="phase-task">
                   <button type="button" className="link-btn mono" onClick={() => openDetail(t.id)}>{t.id}</button>
                   <span className="phase-task-title">{t.title}</span>
-                  <span className="tag tag-neutral">{unmergedToMain(t, tasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]}</span>
+                  <span className="tag tag-neutral">{taskStatusText(t, tasks, hasRelease, waitOf(t))}</span>
                 </div>
               ))}
             </>

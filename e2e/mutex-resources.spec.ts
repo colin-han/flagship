@@ -154,14 +154,14 @@ test('占用 → 挂起排队 → 释放 → 自动恢复派单；强制释放',
   expect(await mcp(workerB, 'resource_acquire', { taskId: 'TK-2', resource: 'MX-1' })).toContain('没有拿到')
   await create('任务丙：开工前就要', { resources: [{ resource: 'MX-1' }] })
 
-  // 挂起列表与任务行
+  // 任务行
   const rowA = page.locator('.task-item', { hasText: '任务甲' })
   const rowB = page.locator('.task-item', { hasText: '任务乙' })
   await expect(rowA.getByTestId('mutex-holding')).toContainText('本地栈', { timeout: 30_000 })
-  await expect(rowB.getByTestId('blocked-reason')).toHaveText('等本地栈：TK-1 正在使用', { timeout: 30_000 })
+  await expect(rowB.getByTestId('task-wait')).toHaveText('等本地栈：TK-1 正在使用', { timeout: 30_000 })
   await rowB.click()
-  await expect(page.getByTestId('task-mutex-waiting')).toHaveText('等本地栈：TK-1 正在使用')
-  await page.getByTestId('task-mutex-waiting').scrollIntoViewIfNeeded()
+  await expect(page.getByTestId('wait-item')).toHaveText('等本地栈：TK-1 正在使用')
+  await page.getByTestId('wait-item').scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('545-task-waiting'), animations: 'disabled' })
 
   // 设置页：使用者、两个排队、不能删除；调整顺序后任务上的文字跟着变
@@ -184,7 +184,7 @@ test('占用 → 挂起排队 → 释放 → 自动恢复派单；强制释放',
   await items.first().getByRole('button', { name: '下移 TK-2' }).click()
   await expect(items).toHaveText([/TK-3/, /TK-2/])
   await closeSettings()
-  await expect(rowB.getByTestId('blocked-reason')).toContainText('前面还有 1 个')
+  await expect(rowB.getByTestId('task-wait')).toContainText('前面还有 1 个')
   await openResourceSettings()
   await items.first().getByRole('button', { name: '下移 TK-3' }).click()
   await expect(items).toHaveText([/TK-2/, /TK-3/])

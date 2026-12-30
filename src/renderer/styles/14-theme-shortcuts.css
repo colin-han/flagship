@@ -61,9 +61,10 @@
 .shortcut-row dt { flex: none; width: 110px; }
 .shortcut-row dt .kbd-static { margin: 0; }
 .shortcut-row dd { margin: 0; }
-/* 快捷键列表两列（TK-364）：窗口宽度 ≥ 1200px 时弹层加宽、分两列；分组不跨列，高度仍受 .modal 的 80vh 限制（超出在弹层内滚动） */
+/* 快捷键列表两列（TK-364）：窗口宽度 ≥ 1200px 时弹层加宽、分两列；分组不跨列。
+   快捷键越加越多，弹层尽量宽（少换行）、高度放宽到 92vh，让全部条目不用滚动就能看到（TK-651）；更矮的窗口仍在弹层内滚动 */
 @media (min-width: 1200px) {
-  .shortcuts-dialog { width: min(1080px, calc(100vw - 48px)); }
+  .modal.shortcuts-dialog { width: min(1360px, calc(100vw - 48px)); max-width: none; max-height: 92vh; }
   .shortcut-columns { columns: 2; column-gap: 32px; }
   .shortcut-group { break-inside: avoid; }
 }

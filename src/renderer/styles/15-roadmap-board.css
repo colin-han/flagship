@@ -52,6 +52,7 @@
 .chip-waiting { opacity: 0.8; }
 .chip-mono { font-family: var(--mono); }
 .chip-more { border: 1px solid var(--border); border-radius: 8px; padding: 0 5px; cursor: help; }
+.task-note.needs-user { color: var(--red); }
 .task-note { margin-top: 2px; color: var(--text-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .session-row.disabled { opacity: 0.5; }
@@ -134,6 +135,3 @@ button.attention-chip:hover { background: color-mix(in srgb, var(--red) 26%, tra
 .task-changes-stat { flex: none; color: var(--text-dim); }
 .task-changes .stat-add { color: #2da44e; }
 .task-changes .stat-del { color: #cf222e; }
-
-.wait-done { color: var(--text-dim); text-decoration: line-through; opacity: 0.7; }
-

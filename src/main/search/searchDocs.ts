@@ -6,6 +6,7 @@ import type { SearchDoc, SearchHistoryEntry } from '../../shared/search'
 import { terminalRef } from '../../shared/search'
 import { sessionLabel } from '../../shared/workerIdentity'
 import { DISCUSSION_KIND_LABEL, discussionKindOf, PHASE_STATUS_LABEL, REVIEW_STATUS_LABEL } from '@flagship/board-core'
+import { WAITING_LABEL, type TaskWait } from '../../shared/taskWait'
 import { splitSchedulerBody } from '../../shared/scheduler'
 
 /**
@@ -13,7 +14,7 @@ import { splitSchedulerBody } from '../../shared/scheduler'
  * 同一段文本只算一次；正文与历史记录拆分为 内容 / 历史记录 两档。
  */
 
-const TASK_STATUS_TEXT: Record<Task['status'], string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '被打回', blocked: '挂起', merged: '待发布', released: '已发布', done: '已完成', cancelled: '已取消' }
+const TASK_STATUS_TEXT: Record<Task['status'], string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '被打回', blocked: '等待中', merged: '待发布', released: '已发布', done: '已完成', cancelled: '已取消' }
 const DISCUSSION_STATUS_TEXT: Record<Discussion['status'], string> = { discussing: '讨论中', 'needs-user': '等你回答', answered: '已回答', settled: '已定论', closed: '已关闭' }
 const SESSION_STATUS_TEXT: Partial<Record<SessionRuntime['status'], string>> = { busy: '忙碌', idle: '空闲', waiting: '等待', starting: '启动中', offline: '离线', dormant: '休眠', failed: '失败' }
 const DONE_TASK = new Set<Task['status']>(['merged', 'released', 'done', 'cancelled'])
@@ -73,7 +74,7 @@ const preview = (text: string | undefined): string | undefined => {
 /** 会话名 → 对外标签（W-n（显示名）/ 角色名）。 */
 export type Labeler = (sessionName: string) => string
 
-export function taskDoc(t: Task, label: Labeler, all: readonly Task[] = []): SearchDoc {
+export function taskDoc(t: Task, label: Labeler, all: readonly Task[] = [], wait?: TaskWait): SearchDoc {
   const parent = t.parentId === undefined ? undefined : all.find((x) => x.id === t.parentId)
   const { content, history } = splitTaskBody(t.body)
   const comments = (t.comments ?? []).map((c) => ({ label: `留言 · ${mmdd(c.at)}`, text: `${c.author}：${c.body}` }))
@@ -90,7 +91,7 @@ export function taskDoc(t: Task, label: Labeler, all: readonly Task[] = []): Sea
     history: [...history, ...comments],
     done: DONE_TASK.has(t.status),
     updatedAt: t.updatedAt,
-    meta: [`状态：${unmergedToMain(t, all) ? IN_MAIN_LABEL : TASK_STATUS_TEXT[t.status]}`, ...(parent ? [`主任务：${parent.id} ${parent.title}`] : []), ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
+    meta: [`状态：${unmergedToMain(t, all) ? IN_MAIN_LABEL : wait ? `${WAITING_LABEL} · ${wait.text}` : TASK_STATUS_TEXT[t.status]}`, ...(parent ? [`主任务：${parent.id} ${parent.title}`] : []), ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
     ...(preview(content) ? { preview: preview(content) } : {}),
     actions: [{ type: 'detail', label: '打开详情', target: t.id }],
     refs: [t.id]

@@ -4,19 +4,12 @@ import { LEVEL_HINT, type TaskLevel } from '@shared/dispatchRules'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { buildDispatchPatch, canEditDispatch, formOfDispatch, LEVELS, levelTiersText, type TaskDispatchForm } from '../taskDispatchLogic'
-import { waitReasonOf } from '../taskRowLogic'
-import { useNow } from '../useNow'
 
 /**
- * 任务详情里的“难度级别”编辑（D-40，最小实现，界面由后续任务完善）：显示可接档位；待派单的任务显示完整的等待原因
- * （与右栏同一来源：派单引擎的计划）。修改由后端写进展与事件并触发一轮派单。
+ * 任务详情里的“难度级别”编辑（D-40，最小实现，界面由后续任务完善）：显示可接档位。修改由后端写进展与事件并触发一轮派单。
  */
 export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
-  const now = useNow()
-  const tasks = useStore((s) => s.tasks)
-  const phases = useStore((s) => s.phases)
-  const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
   const [form, setForm] = useState<TaskDispatchForm>(() => formOfDispatch(t))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -24,7 +17,6 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
   const patch = buildDispatchPatch(t, form)
   const dirty = Object.keys(patch).length > 0
   const runMode = useStore((s) => s.settings?.settings.runMode)
-  const wait = waitReasonOf(t, waits, tasks, now, phases)
 
   const save = (): void => {
     setError(null)
@@ -66,11 +58,6 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
       <div className="hint" data-testid="dispatch-min-tier">
         可接档位：{levelTiersText(form, runMode)}（1 级最难；用户在等的任务直接定为 P0）
       </div>
-      {wait ? (
-        <div className="hint dispatch-wait" data-testid="dispatch-wait">
-          等待原因：{wait}
-        </div>
-      ) : null}
       {editable ? (
         <div className="row actions">
           <button type="button" className="btn small" disabled={!dirty || saving} onClick={save} data-testid="dispatch-save">

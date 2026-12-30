@@ -25,6 +25,8 @@ import { applySkill, filterSkills, skillTrigger, skillWatermark, type SkillEntry
 import type { RepoFileSearch } from '@shared/discussionRepo'
 import { objectKindOf, targetLabel, type MentionObject } from '@shared/mentionObject'
 import { AttentionBar } from './AttentionBar'
+import { useNow } from '../useNow'
+import { useWaitOf } from '../useWait'
 import { applyMention, fileCandidates, mentionToken, removeMention, filterCandidates, MENTION_GROUP_LABEL, mentionTrigger, serializeMentions, tokenBeforeCaret, tokenTable, toCandidates, type MentionCandidate, type MentionTrigger } from '../mentionLogic'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -161,9 +163,10 @@ export function MainEntry(): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
   const phases = useStore((s) => s.phases)
   const target: MentionObject | undefined = mainDraft.target
+  const waitOf = useWaitOf(useNow())
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases }, project?.sessions ?? []),
-    [sessions, project, monitors, schedulers, discussions, tasks, phases]
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, waitOf }, project?.sessions ?? []),
+    [sessions, project, monitors, schedulers, discussions, tasks, phases, waitOf]
   )
   // @ 文件补全（D-74）：向主进程的文件索引查（含「新建文档」项）；过期结果丢弃
   const [fileSearch, setFileSearch] = useState<{ query: string; result: RepoFileSearch } | null>(null)

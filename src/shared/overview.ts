@@ -5,6 +5,8 @@
 import type { Discussion, Phase, PhaseStatus, Scheduler, SessionRuntime, Task, TaskStatus } from './types'
 import { isDiscussionUnread, phaseProgress, sortPhases, type DiscussionReads } from '@flagship/board-core'
 import type { QuotaUsage } from './quotaUsage'
+import type { ResourceSnapshot } from './resources'
+import { queueTextOf, waitLookup, type DispatchWait } from './taskWait'
 import type { MonitorView } from './monitor'
 import { isProjectHibernated } from './hibernate'
 
@@ -55,8 +57,17 @@ export interface OverviewPending {
   title: string
   /** 开始等待派单的时间（ISO） */
   since: string
-  /** 派单引擎给出的等待原因（D-32）；项目未运行时为"项目未运行，不派单" */
+  /** 在排什么队（D-32）；项目未运行时为"项目未运行，不派单" */
   reason?: string
+}
+
+/** 等待中的任务：还有条件没满足 */
+export interface OverviewWaiting {
+  id: string
+  title: string
+  /** 在等什么（最关键的一件） */
+  text: string
+  needsUser: boolean
 }
 
 export interface OverviewSession {
@@ -91,8 +102,10 @@ export interface OverviewProject {
   needsUser: OverviewDiscussion[]
   /** 执行中：in_progress / review / rejected 的任务 */
   active: OverviewTask[]
-  /** 待派单：todo 任务（最久的在前） */
+  /** 待派单：随时可以开始的任务（最久的在前） */
   pending: OverviewPending[]
+  /** 等待中：还有条件没满足的任务（要用户处理的在前） */
+  waiting: OverviewWaiting[]
   /** 异常会话 */
   sessions: OverviewSession[]
   /** 未批准或出错的 Monitor */
@@ -167,8 +180,11 @@ export interface OverviewInput {
   phases?: readonly Phase[]
   /** 讨论已读状态（TK-306）：用于统计等你回答且未读的讨论；缺省视为都没读过 */
   discussionReads?: Readonly<DiscussionReads>
-  /** 派单等待原因：任务号 → 原因 */
-  waits: Readonly<Record<string, string>>
+  /** 派单引擎的原因：任务号 → 原因 */
+  waits: Readonly<Record<string, DispatchWait>>
+  /** 资源全貌，判断任务在等什么 */
+  resources: ResourceSnapshot | null
+  now: number
 }
 
 /** 阶段节点：按 sortPhases 排序、排除 archived，进度取 phaseProgress（已收尾 / 总数）。 */
@@ -268,10 +284,18 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
   const active = i.tasks
     .filter((t) => ACTIVE.has(t.status))
     .map((t) => ({ id: t.id, title: t.title, status: t.status, ...(t.assignee ? { assignee: t.assignee } : {}), updatedAt: t.updatedAt }))
+  const waitOf = waitLookup({ now: i.now, project: i.slug, tasks: i.tasks, discussions: i.discussions, phases: i.phases ?? [], resources: i.resources, dispatches: i.waits })
+  const waiting = i.tasks
+    .flatMap((t): OverviewWaiting[] => {
+      const wait = waitOf(t)
+      return wait ? [{ id: t.id, title: t.title, text: wait.text, needsUser: wait.needsUser }] : []
+    })
+    .sort((a, b) => Number(b.needsUser) - Number(a.needsUser))
+  const waitingIds = new Set(waiting.map((t) => t.id))
   const pending = i.tasks
-    .filter((t) => t.status === 'todo')
+    .filter((t) => t.status === 'todo' && !waitingIds.has(t.id))
     .map((t) => {
-      const reason = state === 'closed' ? NOT_RUNNING_REASON : i.waits[t.id]
+      const reason = state === 'closed' ? NOT_RUNNING_REASON : i.waits[t.id] && queueTextOf(t, i.waits[t.id])
       return { id: t.id, title: t.title, since: t.unassignedAt ?? t.createdAt, ...(reason ? { reason } : {}) }
     })
     .sort((a, b) => a.since.localeCompare(b.since))
@@ -290,7 +314,7 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
   const labels = i.labels && Object.keys(i.labels).length > 0 ? { labels: { ...i.labels } } : {}
   const backgroundRun = state === 'background' ? { backgroundRun: buildBackgroundRun(i) } : {}
   const jobs = state === 'running' || state === 'background' ? { jobs: { monitors: liveMonitorsOf(i.monitors), schedulers: enabledSchedulersOf(i.schedulers ?? []) } } : {}
-  return { slug: i.slug, name: i.name, state, needsUser, active, pending, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks), ...backgroundRun, ...jobs }
+  return { slug: i.slug, name: i.name, state, needsUser, active, pending, waiting, sessions, monitors, ...labels, roadmap: buildRoadmap(i.phases ?? [], i.tasks), ...backgroundRun, ...jobs }
 }
 
 /** 项目块里需要关注的条目数（等你回答 + 异常），用于排序与标记。 */

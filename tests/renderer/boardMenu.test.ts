@@ -47,18 +47,19 @@ describe('右栏行菜单（TK-302）', () => {
     expect(discussionRowItems(base, { hasAgentMessage: true, unread: false })[2]).toMatchObject({ label: '标为未读', action: { type: 'mark-read', id: 'D-5', read: false } })
   })
 
-  it('任务行：仅挂起中的任务有「解除挂起」；拷贝编号与标题', () => {
-    expect(keys(taskRowItems({ id: 'TK-1', title: '标题', status: 'todo' }))).toEqual(['open', 'copy-id', 'copy-id-title'])
-    const blocked = taskRowItems({ id: 'TK-1', title: '标题', status: 'blocked' })
-    expect(keys(blocked)).toEqual(['open', 'unblock', 'copy-id', 'copy-id-title'])
-    expect(blocked[1].action).toEqual({ type: 'unblock', id: 'TK-1' })
+  it('任务行：等待中且可以跳过的任务有「现在就做」；拷贝编号与标题', () => {
+    expect(keys(taskRowItems({ id: 'TK-1', title: '标题' }))).toEqual(['open', 'copy-id', 'copy-id-title'])
+    const blocked = taskRowItems({ id: 'TK-1', title: '标题' }, { startNow: 'confirm' })
+    expect(keys(blocked)).toEqual(['open', 'start-now', 'copy-id', 'copy-id-title'])
+    expect(blocked[1]).toMatchObject({ label: '现在就做', action: { type: 'start-now', id: 'TK-1' } })
+    for (const startNow of ['blocked', 'none'] as const) expect(keys(taskRowItems({ id: 'TK-1', title: '标题' }, { startNow }))).not.toContain('start-now')
     expect(blocked[3].action).toEqual({ type: 'copy', text: 'TK-1 标题' })
   })
 
   it('阶段行：打开 Roadmap、拷贝编号；菜单里没有任何危险操作', () => {
     const items = phaseRowItems('P-2', '@roadmap')
     expect(items.map((i) => [i.key, i.action])).toEqual([['open', { type: 'open', ref: '@roadmap' }], ['copy-id', { type: 'copy', text: 'P-2' }]])
-    const all = [...discussionRowItems({ id: 'D-1', status: 'discussing' }), ...taskRowItems({ id: 'TK-1', title: 't', status: 'blocked' }), ...items]
+    const all = [...discussionRowItems({ id: 'D-1', status: 'discussing' }), ...taskRowItems({ id: 'TK-1', title: 't' }, { startNow: 'direct' }), ...items]
     expect(all.some((i) => /cancel|archive|delete/.test(i.key))).toBe(false)
   })
 })
