@@ -17,7 +17,7 @@ import { filesOfTests } from '../review/testFailures'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
-import { listTests, parseReference, resolveSelection } from './selection'
+import { listTests, parseReference, resolveSelection, staleTests } from './selection'
 import type { TestSelector } from './testSelector'
 
 /**
@@ -272,7 +272,10 @@ export class Verifier {
       if (cur.why === undefined) {
         this.d.log(`[合并前验证] ${taskId} 出错：${errText(e)}`)
         // 不能一直重来：这个提交按原来的合并检查
-        if (cur.source) await this.mark(taskId, cur.source.head, 'normal')
+        if (cur.source) {
+          await this.mark(taskId, cur.source.head, 'normal')
+          await this.tellBroken(taskId, errText(e))
+        }
       }
     } finally {
       this.lastLog = { title: taskId, file: cur.logFile }
@@ -342,6 +345,7 @@ export class Verifier {
     }
     const memory = await this.d.memory()
     draft.memory = memory.version
+    const staleInMemory = staleTests(memory.content, tests)
     const { background } = await collectEvidence(this.d.board, t.id, async () => undefined)
     const last = (await this.records()).findLast((r) => r.taskId === t.id)
     const failedBefore = last?.outcome === 'failed' ? filesOfTests(last.stable) : []
@@ -349,12 +353,12 @@ export class Verifier {
     for (let i = 0; ; i++) {
       this.step(cur, i === 0 ? '选择测试' : `选择测试（第 ${i + 1} 次）`)
       const r = await this.cmds.tracked((onSpawn) =>
-        this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, tests, reference: draft.reference, failedBefore, onSpawn }, cur.ctl.signal)
+        this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, staleInMemory, tests, reference: draft.reference, failedBefore, onSpawn }, cur.ctl.signal)
       )
       draft.usage.push(...r.usage)
       this.alive(cur)
       if (r.ok) {
-        const s = resolveSelection(r.raw, tests, draft.reference, failedBefore, memory.content)
+        const s = resolveSelection(r.raw, tests, draft.reference, failedBefore, staleInMemory)
         draft.tests = s.tests
         draft.skipped = s.skipped
         break
@@ -430,6 +434,16 @@ export class Verifier {
     await this.d.board.updateTask(t.id, this.d.appActor, { note: `合并前验证没做成：${note}。改跑完整的合并检查` })
     await this.mark(t.id, draft.head, 'normal')
     await this.d.notifyUser(t.id, `${t.id} 的合并前验证没做成：${note}。已改跑完整的合并检查，不影响合并。`)
+  }
+
+  /** 验证环节自己出错：结论已改成完整的合并检查，告诉用户。已经打回的不用说。 */
+  private async tellBroken(taskId: string, why: string): Promise<void> {
+    try {
+      if ((await this.d.board.getTask(taskId)).status !== 'review') return
+      await this.d.notifyUser(taskId, `${taskId} 的合并前验证出错：${why.slice(0, 500)}。已改跑完整的合并检查，不影响合并。`)
+    } catch (e) {
+      this.d.log(`[合并前验证] ${taskId} 出错后没能通知用户：${errText(e)}`)
+    }
   }
 
   private async mark(taskId: string, head: string, gate: 'passed' | 'normal'): Promise<void> {

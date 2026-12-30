@@ -42,6 +42,7 @@ let checks: MergeChecks
 let appMerge: boolean
 let busy: string | undefined
 let told: string[]
+let memory: string
 /** 执行过的命令（git 除外），前面标明在哪个目录 */
 let ran: string[]
 let run: (command: string, times: number) => { output?: string; ok?: boolean } | 'hang'
@@ -108,7 +109,7 @@ async function boot(): Promise<{ merger: AppMerger; verifier: Verifier }> {
       asked.push(i)
       return select(i, asked.length)
     },
-    memory: async () => ({ content: '规律', version: 'm1' }),
+    memory: async () => ({ content: memory, version: 'm1' }),
     blocked: () => busy,
     notifyUser: async (_id, t) => void told.push(t),
     now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer
@@ -151,6 +152,7 @@ beforeAll(async () => {
 afterAll(() => fs.rm(template, { recursive: true, force: true, maxRetries: 5 }))
 
 beforeEach(async () => {
+  memory = '规律'
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'verify-')))
   repo = path.join(tmp, 'repo')
   data = path.join(tmp, 'data')
@@ -243,7 +245,7 @@ describe('验证通过', () => {
 })
 
 describe('测试失败', () => {
-  it('重跑仍失败：打回给原来的 worker，附输出；同一提交再请求也重新验证，上次失败的一定跑', async () => {
+  it('重跑仍失败：打回给原来的 worker，附输出；同一提交再请求也重新验证，上次失败的没写理由就补上', async () => {
     const t = await reviewTask('src/b.ts', 'b\n')
     select = () => pick('tests/*')
     run = (c) => (c.includes(B) ? fail(B) : {})
@@ -301,6 +303,31 @@ describe('没验证成：改跑完整的合并检查，并告诉用户', () => {
       expect((await a.verifier.records())[0]).toMatchObject({ outcome: 'fallback', note: expect.stringContaining(why) as string })
     })
   }
+
+  it('选了 memory 里过时的测试：先告诉它哪些没有了；仍然选了就退回，并提醒更新 memory', async () => {
+    memory = '总是要选 `tests/old.test.ts`'
+    select = () => pick(A, 'tests/old.test.ts')
+    const t = await reviewTask('src/b.ts', 'b\n')
+    await boot()
+    await reaches(t.id, 'merged')
+    expect(asked[0].staleInMemory).toEqual(['tests/old.test.ts'])
+    expect(ran).toEqual(['merge: full'])
+    expect(told).toEqual([expect.stringMatching(/选了不存在的测试：tests\/old\.test\.ts.*更新/)])
+  })
+
+  it('验证环节自己出错：也退回并告诉用户', async () => {
+    const t = await reviewTask('src/b.ts', 'b\n')
+    const update = board.updateTask.bind(board)
+    const spy = vi.spyOn(board, 'updateTask').mockImplementation(async (id, actor, patch) => {
+      if (patch.note?.startsWith('合并前验证通过')) throw new Error('写入失败')
+      return update(id, actor, patch)
+    })
+    await boot()
+    await reaches(t.id, 'merged')
+    spy.mockRestore()
+    expect(ran.at(-1)).toBe('merge: full')
+    expect(told).toEqual([expect.stringContaining('合并前验证出错：写入失败')])
+  })
 
   it('网络等问题先重试，用完才退回', async () => {
     select = () => ({ ok: false, reason: '超时', retryable: true, usage: [] })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listTests, parseReference, parseSelection, resolveSelection } from '../../../src/main/verify/selection'
+import { listTests, parseReference, parseSelection, resolveSelection, staleTests } from '../../../src/main/verify/selection'
 
 const groups = [
   { name: '界面测试', files: ['e2e/*.spec.ts'], run: 'yarn e2e {files}' },
@@ -31,12 +31,13 @@ describe('选测试', () => {
     expect(() => resolveSelection({ tests: [], skipped: [] }, tests, [], [])).toThrow('一个测试也没有选')
   })
 
-  it('memory 里写着、现在已经没有的测试：忽略并记下来；只剩它时仍不能用', () => {
-    const memory = '- `tests/old.test.ts`：改了 a 要跑'
-    const go = (...files: string[]): ReturnType<typeof resolveSelection> => resolveSelection({ tests: [{ files, reason: 'r' }], skipped: [] }, tests, [], [], memory)
-    expect(go('tests/a.test.ts', 'tests/old.test.ts')).toMatchObject({ tests: [{ file: 'tests/a.test.ts' }], skipped: [{ files: ['tests/old.test.ts'], reason: expect.stringContaining('更新 memory') as string }] })
-    expect(() => go('tests/old.test.ts')).toThrow('一个测试也没有选')
-    expect(() => go('tests/a.test.ts', 'tests/other.test.ts')).toThrow('不存在')
+  it('memory 里过时的测试：整个路径一致才算；仍然选了它就不能用，并说明原因', () => {
+    const memory = '- `tests/old.test.ts`、`tests/a.test.ts` → 改了 `src/gone.ts` 要跑；`tests/ui/*.test.ts`、`tests/gone/*.test.ts`，见 e2e/keys.spec.ts。'
+    const stale = staleTests(memory, tests)
+    expect(stale).toEqual(['tests/old.test.ts', 'tests/gone/*.test.ts'])
+    const go = (f: string): unknown => resolveSelection({ tests: [{ files: ['tests/a.test.ts', f], reason: 'r' }], skipped: [] }, tests, [], [], stale)
+    expect(() => go('tests/old.test.ts')).toThrow(/选了不存在的测试：tests\/old\.test\.ts（.*memory/)
+    expect(() => go('old.test.ts')).toThrow(/选了不存在的测试：old\.test\.ts$/)
   })
 
   it('补上参考里没选也没写理由的，和上次没通过的', () => {
@@ -46,5 +47,7 @@ describe('选测试', () => {
     )
     expect(r.tests.map((t) => [t.file, t.auto === true])).toEqual([['e2e/keys.spec.ts', true], ['tests/a.test.ts', false], ['tests/ui/[c].test.ts', true]])
     expect(r.skipped).toEqual([{ files: ['tests/ui/b*'], reason: '只是间接引用' }])
+    const declined = resolveSelection({ tests: [{ files: ['tests/a.test.ts'], reason: '改了 a' }], skipped: [{ files: ['e2e/keys.spec.ts'], reason: '这次撤回了那处改动' }] }, tests, [], ['e2e/keys.spec.ts'])
+    expect(declined.tests.map((t) => t.file)).toEqual(['tests/a.test.ts'])
   })
 })

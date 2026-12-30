@@ -41,7 +41,7 @@ beforeAll(async () => {
   git('config', 'user.name', 'a')
   const base = await commit('one\n')
   input = {
-    taskId: 'TK-1', cwd: join(root, 'repo'), base, head: await commit('two\n'), background: '任务说明', memory: '改快捷键要跑布局测试',
+    taskId: 'TK-1', cwd: join(root, 'repo'), base, head: await commit('two\n'), background: '任务说明', memory: '改快捷键要跑布局测试', staleInMemory: [],
     tests: [{ group: { name: '单元', files: [], run: '' }, files: ['tests/a.test.ts', 'tests/b.test.ts'] }], reference: ['tests/a.test.ts'], failedBefore: ['tests/b.test.ts']
   }
 })
