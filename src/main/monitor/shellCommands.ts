@@ -12,6 +12,8 @@ export interface ShellWord {
 
 export interface ShellCommand {
   words: ShellWord[]
+  /** 重定向到 / 来自的文件 */
+  redirects: string[]
   /** 标准输入来自管道或 `<` */
   stdin: boolean
   /** heredoc 正文 */
@@ -33,7 +35,7 @@ export function parseShellCommands(script: string): ShellCommand[] {
 
 class Parser {
   private i = 0
-  private command: ShellCommand = { words: [], stdin: false }
+  private command: ShellCommand = { words: [], redirects: [], stdin: false }
   private readonly heredocs: PendingHeredoc[] = []
   private caseDepth = 0
   private inPattern = false
@@ -90,7 +92,7 @@ class Parser {
         this.i++
         if (this.inPattern) {
           this.inPattern = false
-          this.command = { words: [], stdin: false }
+          this.command = { words: [], redirects: [], stdin: false }
         } else {
           this.end()
           if (depth > 0) depth--
@@ -112,7 +114,7 @@ class Parser {
       else words.push(this.word())
     }
     this.i++
-    this.out.push({ words, stdin: false })
+    this.out.push({ words, redirects: [], stdin: false })
   }
 
   private addWord(word: ShellWord): void {
@@ -135,9 +137,9 @@ class Parser {
   }
 
   private end(): void {
-    if (this.command.words.length > 0) this.out.push(this.command)
+    if (this.command.words.length > 0 || this.command.redirects.length > 0) this.out.push(this.command)
     else if (!this.command.heredoc) return
-    this.command = { words: [], stdin: false }
+    this.command = { words: [], redirects: [], stdin: false }
   }
 
   private redirect(): void {
@@ -155,7 +157,11 @@ class Parser {
       const quoted = /['"\\]/.test(this.s.slice(start, this.i))
       this.command.stdin = true
       this.heredocs.push({ command: this.command, delimiter: target.text, quoted, dash: op === '<<-' })
-    } else if (op === '<' || op === '<<<') this.command.stdin = true
+    } else {
+      if (op === '<' || op === '<<<') this.command.stdin = true
+      // `<<<` 后面是内容，`>&2` 后面是文件描述符
+      if (op !== '<<<' && target.text !== '' && !/^(?:\d+|-)$/.test(target.text)) this.command.redirects.push(target.text)
+    }
   }
 
   private readHeredocs(): void {
@@ -171,11 +177,14 @@ class Parser {
       h.command.heredoc = body.join('\n')
       // 不带引号的 heredoc 里 `$(…)` 照样执行
       if (!h.quoted) {
-        for (const m of h.command.heredoc.matchAll(/\$\((?!\()/g)) {
-          new Parser(h.command.heredoc.slice(m.index + 2), this.out).run(true)
-        }
+        this.nested(h.command.heredoc)
       }
     }
+  }
+
+  /** 一段文本里的 `$(…)` 照样执行 */
+  private nested(text: string): void {
+    for (const m of text.matchAll(/\$\((?!\()/g)) new Parser(text.slice(m.index + 2), this.out).run(true)
   }
 
   /** 当前位置在 `$(` / `<(` 之后：解析里面的命令并跳到配对的 `)` 之后。 */
@@ -202,13 +211,18 @@ class Parser {
     this.i++
     const c = this.s[this.i]
     if (c === '(') {
-      if (this.s[this.i + 1] === '(') this.skipBalanced()
-      else {
+      if (this.s[this.i + 1] === '(') {
+        this.skipBalanced()
+        this.nested(this.s.slice(start + 2, this.i))
+      } else {
         this.i++
         this.substitution()
         return '$()'
       }
-    } else if (c === '{') this.skipBalanced()
+    } else if (c === '{') {
+      this.skipBalanced()
+      this.nested(this.s.slice(start + 1, this.i))
+    }
     else {
       const name = /^(?:[A-Za-z_]\w*|[\d?*@#!$-])/.exec(this.s.slice(this.i))?.[0] ?? ''
       this.i += name.length

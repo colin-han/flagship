@@ -2,12 +2,10 @@
  * 监视脚本能不能换运行目录（D-161「改进二」，TK-660）：旧 Monitor 的脚本在自己的 worktree 里运行，改到 Monitor 数据目录前，
  * 先看它依不依赖原来的目录。宁可错留不可错迁：有依赖、或看不出来的写法一律算作依赖，保持原样并把原因告诉用户。
  */
-import { commandReasons } from './commandBlockers'
+import { commandReasons, CWD_COMMANDS, GIT_EXPLICIT } from './commandBlockers'
 
 /** 默认对当前目录动手的命令：出现就按依赖原目录处理。 */
-const CWD_COMMANDS = ['volta', 'yarn', 'npm', 'npx', 'pnpm', 'make', 'gh', 'glab', 'cargo', 'go', 'mvn', 'gradle', 'docker-compose']
 const COMMAND_START = String.raw`(?:^|[;&|(!]|\$\(|\b(?:then|do|else|if|elif|while|until|exec|time|nohup|xargs)\s)\s*`
-const FILE_EXT = /\.(?:sh|bash|js|mjs|cjs|ts|py|rb|json|jsonl|log|md|txt|yml|yaml|toml|conf|cfg|csv|tsv|pid|lock|state|db|sqlite|out|err)$/i
 
 /** 去掉整行注释与行尾注释（引号里的 `#` 保留）。 */
 function stripComments(script: string): string[] {
@@ -24,24 +22,6 @@ function stripComments(script: string): string[] {
     }
     return line
   })
-}
-
-/** `git` 明确指定了目录（绝对路径，或指向仓库 / 主工作目录的环境变量）。 */
-const GIT_EXPLICIT = /^\s*(?:-C\s+|--git-dir[=\s])["']?(?:\/|~\/|\$HOME\/|\$\{?FLAGSHIP_(?:REPO|INTEGRATION_DIR)\}?)/
-
-/** 一个词看起来是不是相对路径。 */
-function relativePath(word: string, entries: ReadonlySet<string>): boolean {
-  let w = word.replace(/^(?:--?[\w-]+=|[A-Za-z_]\w*=)/, '')
-  w = w.replace(/^["']+|["']+$/g, '')
-  if (w === '' || w.startsWith('-')) return false
-  if (w === 'console.log') return false // JS 内联代码
-  if (w === '..' || w.startsWith('./') || w.startsWith('../')) return true
-  if (w === '.') return true
-  if (/^[/~$]/.test(w) || w.includes('://')) return false
-  if (/^(?:application|text|image|multipart)\//.test(w)) return false // HTTP 内容类型
-  if (/^s([/|#]).*\1.*\1[a-z]*$/.test(w)) return false // sed 替换式
-  if (entries.has(w.split('/')[0])) return true
-  return w.includes('/') ? /^[\w.@-]+(?:\/[\w.@*-]*)+$/.test(w) : FILE_EXT.test(w) && /^[\w.@*-]+$/.test(w)
 }
 
 /**
@@ -62,12 +42,7 @@ export function monitorScriptBlockers(script: string, o: { oldDir: string; entri
     }
     const cmd = new RegExp(`${COMMAND_START}(${CWD_COMMANDS.join('|')})(?=\\s|$)`).exec(line)?.[1]
     if (cmd) reasons.add(`运行了 ${cmd}（默认作用于当前目录）`)
-    if (new RegExp(`${COMMAND_START}find\\s+(?!["']?[/~$])`).test(line)) reasons.add('find 从当前目录查找')
-    // `-name '*.log'` 这类是匹配模式，不是路径
-    const words = line.replace(/(?:-i?name|-i?path|--include|--exclude)(?:\s+|=)(?:"[^"]*"|'[^']*'|\S+)/g, ' ')
-    const rel = words.split(/[\s;|&<>()`]+/).find((w) => relativePath(w, entries))
-    if (rel) reasons.add(`用了相对路径（${rel.slice(0, 60)}）`)
   }
-  for (const reason of commandReasons(script)) reasons.add(reason)
+  for (const reason of commandReasons(script, { entries })) reasons.add(reason)
   return [...reasons]
 }
