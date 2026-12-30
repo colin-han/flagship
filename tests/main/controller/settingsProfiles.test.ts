@@ -26,7 +26,8 @@ beforeEach(async () => {
     sleepGuard: { refresh: async () => undefined },
     store: { list: async () => projects },
     // 智能 Profile（TK-333）：这些用例不涉及网络确认
-    smartNetwork: { defaults: () => ({}), gate: { confirmedMap: () => ({}) }, refresh: async () => undefined }
+    smartNetwork: { defaults: () => ({}), gate: { confirmedMap: () => ({}) }, refresh: async () => undefined },
+    coordinator: { settingsChanged: () => undefined }
   } as unknown as SettingsServiceHost
   svc = new SettingsService(host, { coserDir: coser })
   const { mkdir } = await import('node:fs/promises')
@@ -172,7 +173,8 @@ describe('保存 Profile 时校验槽位 context 上限（TK-59）', () => {
       store: { list: async () => projects },
       smartNetwork: { defaults: () => ({}), gate: { confirmedMap: () => ({}) }, refresh: async () => undefined },
       applyModelProfilesChange: async () => undefined,
-      contexts: new Map()
+      contexts: new Map(),
+      coordinator: { settingsChanged: () => undefined }
     } as unknown as SettingsServiceHost
     return new SettingsService(host)
   }

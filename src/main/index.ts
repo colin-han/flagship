@@ -736,6 +736,7 @@ if (settings) {
           port: paths.mcpPort,
           resolve: (p, s, t) => c.resolveMcp(p, s, t),
           resolveResearch: (p, s, t) => c.resolveResearchMcp(p, s, t),
+          resolveCoordinator: (s, t) => c.coordinator.resolveMcp(s, t),
           resolveSetup: (s, t) => c.setupAssistants.resolveMcp(s, t),
           external: c.external.api(await writeCliAccess(paths.dataDir, paths.mcpPort))
         })
@@ -767,6 +768,7 @@ if (settings) {
       c.sleeps.start() // 检测系统休眠，超时只计清醒时长（TK-579）
       c.startSleepGuard()
       c.startCost()
+      c.coordinator.settingsChanged() // 上次退出时没答完的消息接着处理
       c.smartNetwork.start() // 智能 Profile（TK-333）：有项目引用时才检测网络
       // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
       let suspendedAt: number | undefined

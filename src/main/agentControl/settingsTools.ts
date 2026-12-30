@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
-import { normalizeModelProfiles } from '../../shared/modelProfiles'
+import { MODEL_SLOTS, normalizeModelProfiles } from '../../shared/modelProfiles'
 import { normalizeSmartProfiles } from '../../shared/smartProfiles'
 import type { AppSettings, CustomModelProvider, SettingsPatch } from '../../shared/types'
 import { validateCustomProfile } from '../session/modelProvider'
@@ -40,6 +40,8 @@ export const APP_SETTING_SCHEMAS = {
   autoRestartStaleSessions: z.boolean(),
   backgroundStatusLine: z.boolean(),
   showActivity: z.boolean(),
+  coordinator: z.boolean(),
+  coordinatorSlot: z.enum(MODEL_SLOTS),
   disabledSessionPlugins: z.array(z.string()),
   preventIdleSleep: z.boolean(),
   hangGuard: z.boolean(),

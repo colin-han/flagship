@@ -8,7 +8,7 @@ import { normalizeRecentCustomModels } from '../shared/modelName'
 import { isRunMode } from '../shared/dispatchRules'
 import { isMainEntryView } from '../shared/conversationGroups'
 import { isJevConfidence, isTriageRouter, MAX_JEV_CONFIDENCE, MIN_JEV_CONFIDENCE } from '../shared/triageRouter'
-import { normalizeModelProfiles } from '../shared/modelProfiles'
+import { MODEL_SLOTS, normalizeModelProfiles, type ModelSlot } from '../shared/modelProfiles'
 import { normalizeSmartProfiles } from '../shared/smartProfiles'
 import { validateCustomProfile } from './session/modelProvider'
 import { writeFileAtomic } from './store/atomicFile'
@@ -193,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, coordinator, coordinatorSlot, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -254,6 +254,12 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (showActivity !== undefined && typeof showActivity !== 'boolean') {
     throw new Error(`${file} 中 showActivity 必须是布尔值`)
   }
+  if (coordinator !== undefined && typeof coordinator !== 'boolean') {
+    throw new Error(`${file} 中 coordinator 必须是布尔值`)
+  }
+  if (coordinatorSlot !== undefined && !(MODEL_SLOTS as readonly unknown[]).includes(coordinatorSlot)) {
+    throw new Error(`${file} 中 coordinatorSlot 必须是 ${MODEL_SLOTS.join(' / ')}`)
+  }
   if (backgroundStatusLine !== undefined && typeof backgroundStatusLine !== 'boolean') {
     throw new Error(`${file} 中 backgroundStatusLine 必须是布尔值`)
   }
@@ -292,6 +298,8 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     autoRestartStaleSessions,
     backgroundStatusLine,
     showActivity,
+    coordinator,
+    coordinatorSlot: coordinatorSlot as ModelSlot | undefined,
     disabledSessionPlugins,
     preventIdleSleep,
     hangGuard,
@@ -447,6 +455,8 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   autoRestartStaleSessions: 'immediate',
   backgroundStatusLine: 'sessions',
   showActivity: 'immediate',
+  coordinator: 'immediate',
+  coordinatorSlot: 'immediate',
   disabledSessionPlugins: 'sessions',
   preventIdleSleep: 'immediate',
   hangGuard: 'immediate',

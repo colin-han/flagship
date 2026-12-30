@@ -585,6 +585,10 @@ export interface AppSettings {
   backgroundStatusLine?: boolean
   /** 左栏显示成员正在做什么（TK-540：Haiku 总结最近活动），默认 true */
   showActivity?: boolean
+  /** 跨项目协调者（docs/requirements/coordinator.md），默认 false */
+  coordinator?: boolean
+  /** 协调者用哪个模型槽位；缺省 worker-middle */
+  coordinatorSlot?: ModelSlot
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */
   disabledSessionPlugins?: string[]
   /** 有未完成任务时阻止系统空闲休眠（默认 true）；TK-98 */

@@ -102,6 +102,9 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     appMergeLog: async () => null,
     resourceSnapshot: async () => world().resources.snapshot,
     externalSnapshot: async () => ({ sources: [], pending: [] }),
+    coordinatorView: async () => ({ messages: [], status: 'dormant', activity: null }),
+    coordinatorMemory: async () => memory,
+    coordinatorSaveMemory: idle,
     getMemory: async (role) => world().memories[role] ?? memory,
     readAttachment: async (path) => {
       const data = world().attachments[path.replace(/^attachments\//, '')]

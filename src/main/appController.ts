@@ -91,6 +91,8 @@ import { WorkerConfigService } from './controller/workerConfig'
 import { StaleLoginService } from './controller/staleLogin'
 import { UpdateReleaseService } from './controller/updateRelease'
 import { SettingsService } from './controller/settingsOps'
+import { CoordinatorOps, coordinatorDir, coordinatorSessionName } from './controller/coordinatorOps'
+import { coordinatorCwd } from './coordinator/coordinatorService'
 import { OverviewService } from './controller/overview'
 import { BackgroundIdleCloser, inspectBackground } from './controller/backgroundIdleClose'
 import { ContextFactory } from './controller/contextFactory'
@@ -167,6 +169,8 @@ export class AppController {
   readonly trustTerminals: TrustTerminalService
   /** 建项目助手（D-96 / TK-472） */
   readonly setupAssistants: SetupAssistantService
+  /** 跨项目协调者（docs/requirements/coordinator.md） */
+  readonly coordinator: CoordinatorOps
   readonly store: ProjectStore
   readonly stateFile: string
   readonly contexts = new Map<string, ProjectContext>()
@@ -449,6 +453,7 @@ export class AppController {
       tasks: (slug) => new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listTasks(),
       discussions: async (slug) => [...(await new BoardStore(deps.paths.projectDir(slug), new EventLog(deps.paths.projectDir(slug))).listDiscussions())],
       prices: () => deps.settings.costPrices,
+      coordinator: { session: coordinatorSessionName(deps.paths.isDev), cwd: coordinatorCwd(coordinatorDir(deps.paths.dataDir)) },
       activeSlugs: () => new Set([...this.contexts.values()].filter((ctx) => ctx.activated).map((ctx) => ctx.cfg.slug)),
       onChange: () => this.deps.host.broadcast(IPC_PUSH.costUpdated)
     })
@@ -624,6 +629,7 @@ export class AppController {
       readRepoSettings: (repoPath, mainBranch) => this.lifecycle.readRepoProjectSettings(repoPath, mainBranch),
       onStarted: (sessionName, repoPath) => void this.cost.registerSetupSession({ sessionName, repoPath }).catch((e: unknown) => console.error('[成本] 登记建项目助手会话失败：', e instanceof Error ? e.message : String(e)))
     })
+    this.coordinator = new CoordinatorOps(this)
     // 上次异常退出遗留的助手会话文件（含 token）：启动时清掉
     void rm(join(dataDir, 'setup'), { recursive: true, force: true }).catch(() => undefined)
     for (const w of sessionEnv.warnings) this.reportAppError(w)
@@ -903,6 +909,7 @@ export class AppController {
     this.ptyHub.dispose()
     this.trustTerminals.dispose()
     this.setupAssistants.dispose()
+    this.coordinator.dispose()
   }
 
   /** dispose 之后再等后台还没结束的加锁写入（events 追加等）收尾：测试删除数据目录前必须等它（TK-142）。 */

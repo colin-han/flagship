@@ -1,0 +1,150 @@
+/** 跨项目协调者的接线（docs/requirements/coordinator.md）：把各项目的看板与运行状态交给它查，不给任何写入的途径。 */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DEFAULT_COORDINATOR_SLOT, type CoordinatorPush, type CoordinatorView } from '../../shared/coordinator'
+import { IPC_PUSH, type MemoryView, type SaveMemoryResult } from '../../shared/ipc'
+import { visibleRuntimes } from '../../shared/roleSwitches'
+import type { ProjectConfig } from '../../shared/types'
+import { CoordinatorService } from '../coordinator/coordinatorService'
+import { COORDINATOR_CONTEXT_LIMIT } from '../coordinator/prompt'
+import { CoordinatorQueries, type ProjectSource } from '../coordinator/queries'
+import type { CoordinatorToolContext } from '../coordinator/tools'
+import { MonitorStore } from '../monitor/monitorStore'
+import { sessionNamesOf } from '../project/createProject'
+import { resolveSetupRuntime, type SetupRuntimeConfig } from '../project/setupRuntime'
+import { redactOutput } from '../research/redactOutput'
+import { SchedulerService } from '../scheduler/schedulerService'
+import { createTranscriptLocator } from '../session/contextUsage'
+import { BoardStore } from '../store/boardStore'
+import { EventLog } from '../store/eventLog'
+import type { AppController } from '../appController'
+
+export type CoordinatorOpsHost = Pick<AppController, 'deps' | 'store' | 'contexts' | 'overview' | 'resources' | 'external' | 'settingsOps' | 'smartNetwork' | 'claudeRuntime' | 'sessionEnv'>
+
+export const coordinatorDir = (dataDir: string): string => join(dataDir, 'coordinator')
+export const coordinatorSessionName = (isDev: boolean): string => (isDev ? 'flagship-dev-coordinator' : 'flagship-coordinator')
+
+export class CoordinatorOps {
+  private readonly service: CoordinatorService
+  private readonly queries: CoordinatorQueries
+
+  constructor(private readonly h: CoordinatorOpsHost) {
+    const { paths, host } = h.deps
+    const redact = (text: string): string => redactOutput(text, this.secrets())
+    this.queries = new CoordinatorQueries({
+      projects: () => h.store.list(),
+      source: (cfg) => this.source(cfg),
+      overview: () => h.overview.snapshot(),
+      resources: () => h.resources.snapshot(),
+      externalPending: () => h.external.service.snapshot().pending,
+      redact
+    })
+    const locate = h.deps.locateTranscript ?? createTranscriptLocator({})
+    this.service = new CoordinatorService({
+      dir: coordinatorDir(paths.dataDir),
+      enabled: () => h.deps.settings.coordinator === true,
+      runtime: () => this.runtime(),
+      spawn: (cwd, args) => h.claudeRuntime.spawnSetup(cwd, args),
+      mcpPort: paths.mcpPort,
+      sessionName: coordinatorSessionName(paths.isDev),
+      queries: this.queries,
+      redact,
+      readTranscript: async (cwd, sessionId) => {
+        const file = await locate(cwd, sessionId)
+        return file === undefined ? undefined : readFile(file, 'utf8')
+      },
+      push: (ev: CoordinatorPush) => host.broadcast(IPC_PUSH.coordinator, ev)
+    })
+  }
+
+  private secrets(): string[] {
+    try {
+      return Object.values(this.h.settingsOps.readSecrets())
+    } catch {
+      return [] // 密钥库不可用：取不到值，仍按外形打码
+    }
+  }
+
+  private runtime(): SetupRuntimeConfig {
+    const s = this.h.deps.settings
+    const rt = resolveSetupRuntime({
+      profiles: s.modelProfiles,
+      defaults: this.h.smartNetwork.defaults(),
+      defaultModel: s.defaultModel || 'sonnet',
+      sessionEnv: this.h.sessionEnv,
+      disabledPlugins: s.disabledSessionPlugins,
+      slot: s.coordinatorSlot ?? DEFAULT_COORDINATOR_SLOT,
+      contextLimit: COORDINATOR_CONTEXT_LIMIT
+    })
+    if (rt.settings === undefined) return rt
+    // 不接收其他会话发来的消息：它只听用户的
+    const settings = JSON.parse(rt.settings) as Record<string, unknown>
+    delete settings.crossSessionInbound
+    return { ...rt, settings: JSON.stringify(settings) }
+  }
+
+  /** 正在运行的项目用现成的服务，没运行的直接读看板文件 */
+  private source(cfg: ProjectConfig): ProjectSource {
+    const ctx = this.h.contexts.get(cfg.slug)
+    if (ctx) {
+      const offline = new Set(ctx.manuallyStopped)
+      for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) offline.add(ctx.sessionNames[s.role])
+      return {
+        board: ctx.board,
+        schedulers: () => ctx.schedulers.list(),
+        unapprovedMonitors: async () => (await ctx.monitors.list()).filter((m) => m.config.enabled && !m.config.approved).map((m) => m.config.displayName ?? m.name),
+        sessionNames: ctx.sessionNames,
+        sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()),
+        expectedOffline: offline,
+        agentRequests: () => ctx.agentControl.list()
+      }
+    }
+    const dir = this.h.deps.paths.projectDir(cfg.slug)
+    const events = new EventLog(dir)
+    const board = new BoardStore(dir, events)
+    return {
+      board,
+      schedulers: () => new SchedulerService(dir, events, board).list(),
+      unapprovedMonitors: async () => (await new MonitorStore(dir).list()).filter((m) => m.config.enabled && !m.config.approved).map((m) => m.config.displayName ?? m.name),
+      sessionNames: sessionNamesOf(this.h.deps.paths, cfg)
+    }
+  }
+
+  view(): Promise<CoordinatorView> {
+    return this.service.view()
+  }
+  send(id: string, text: string): Promise<void> {
+    return this.service.send(id, text)
+  }
+  retry(id: string): Promise<void> {
+    return this.service.retry(id)
+  }
+  stop(): Promise<void> {
+    return this.service.stop()
+  }
+  getMemory(): Promise<MemoryView> {
+    return this.service.getMemory()
+  }
+  saveMemory(content: string, version: string): Promise<SaveMemoryResult> {
+    return this.service.saveMemory(content, version)
+  }
+  /** 点开回答里的编号：先核对它存在，再跳到那个项目 */
+  async openRef(slug: string, ref: string): Promise<void> {
+    await this.queries.checkRef(slug, ref)
+    await this.h.overview.jump(slug, ref)
+    const opened: CoordinatorPush = { t: 'opened', slug }
+    this.h.deps.host.broadcast(IPC_PUSH.coordinator, opened)
+  }
+  resolveMcp(session: string, token: string): CoordinatorToolContext | undefined {
+    return this.service.resolveMcp(session, token)
+  }
+  settingsChanged(): void {
+    this.service.settingsChanged()
+  }
+  dispose(): void {
+    this.service.dispose()
+  }
+  whenIdle(): Promise<void> {
+    return this.service.whenIdle()
+  }
+}

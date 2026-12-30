@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { registerAssistantTools, type AssistantToolContext } from '../research/assistantTools'
 import { registerTools, type ToolContext } from './tools'
 import { EXTERNAL_PATH } from '../../shared/externalMessages'
+import { COORDINATOR_MCP_PROJECT, registerCoordinatorTools, type CoordinatorToolContext } from '../coordinator/tools'
 import { registerSetupTools, SETUP_MCP_PROJECT, type SetupToolContext } from './setupTools'
 
 export type { ToolContext } from './tools'
@@ -16,6 +17,8 @@ export interface McpServerOptions {
   resolve: (project: string, session: string, token: string) => ToolContext | undefined | Promise<ToolContext | undefined>
   /** 建项目助手会话（项目段为 SETUP_MCP_PROJECT，TK-472）：只注册 setup_* 工具；缺省时这类请求一律 401 */
   resolveSetup?: (session: string, token: string) => SetupToolContext | undefined
+  /** 跨项目协调者（项目段为 COORDINATOR_MCP_PROJECT）：只注册它自己的只读工具 */
+  resolveCoordinator?: (session: string, token: string) => CoordinatorToolContext | undefined
   /** 调研助手（research/）：只注册它自己的只读工具；凭证只在那次调研运行期间有效 */
   resolveResearch?: (project: string, session: string, token: string) => AssistantToolContext | undefined
   /** `flagship` 命令行的接口（D-117）：独立路径、独立凭证，只有发消息与列会话；缺省时一律 401 */
@@ -84,6 +87,7 @@ async function handle(
   resolve: McpServerOptions['resolve'],
   resolveSetup?: McpServerOptions['resolveSetup'],
   resolveResearch?: McpServerOptions['resolveResearch'],
+  resolveCoordinator?: McpServerOptions['resolveCoordinator'],
   external?: ExternalApi
 ): Promise<void> {
   // 未认证可达：任何路径/编码错误都与"未知会话/错误 token"返回完全相同的 401。
@@ -110,6 +114,9 @@ async function handle(
     if (names[0] === SETUP_MCP_PROJECT) {
       const setup = resolveSetup?.(names[1], token)
       if (setup) register = (server) => registerSetupTools(server, setup)
+    } else if (names[0] === COORDINATOR_MCP_PROJECT) {
+      const coordinator = resolveCoordinator?.(names[1], token)
+      if (coordinator) register = (server) => registerCoordinatorTools(server, coordinator)
     } else {
       const assistant = resolveResearch?.(names[0], names[1], token)
       const ctx = assistant ? undefined : await resolve(names[0], names[1], token)
@@ -152,7 +159,7 @@ async function handle(
 
 export async function startMcpServer(opts: McpServerOptions): Promise<{ close(): Promise<void> }> {
   const httpServer = createServer((req, res) => {
-    handle(req, res, opts.resolve, opts.resolveSetup, opts.resolveResearch, opts.external).catch((e: unknown) => {
+    handle(req, res, opts.resolve, opts.resolveSetup, opts.resolveResearch, opts.resolveCoordinator, opts.external).catch((e: unknown) => {
       console.error('[MCP] 处理请求失败：', e instanceof Error ? e.message : String(e))
       if (!res.headersSent) sendJson(res, 500, { error: 'internal error' })
       else res.end()
