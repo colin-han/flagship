@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { availabilityOf, formatHM, LOCAL_COMPUTE, queueOf, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
 import { grantOf } from '@shared/resourceGrants'
-import { queuedRequestText } from '@shared/taskWait'
+import { jointLabel, queuedRequestText } from '@shared/taskWait'
 import { errMsg } from '../newProjectLogic'
 import { buildResourcePatch, formOfDef, moveInQueue, queueHint, REQUEST_STATUS_LABEL, statusBarView, windowText, type ResourceForm } from '../resourceLogic'
 import { useResources } from '../resourceStore'
@@ -201,7 +201,7 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
               <span>
                 {nameOf(r.project)} {r.task}
               </span>
-              <span className="dim">{r.status === 'pending' ? '等你批准' : '已发放'}</span>
+              <span className="dim">{r.status === 'pending' ? '等你批准' : r.handback ? '释放中，之后一起申请' : '已发放'}</span>
             </li>
           ))}
         </ul>
@@ -216,6 +216,7 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
               <span>
                 {nameOf(r.project)} {r.task}
               </span>
+              {snap && r.joint ? <span data-testid="resource-queue-joint">联合申请：{jointLabel(r, snap)}</span> : null}
               <span className="dim" data-testid="resource-queue-status">
                 {statusOf(r)}
               </span>

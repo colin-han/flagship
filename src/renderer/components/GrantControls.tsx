@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { canGrantNow, grantLogRows, type GrantEntry, type GrantLogEntry } from '@shared/resourceGrants'
-import { formatHM } from '@shared/resources'
+import { formatHM, LOCAL_COMPUTE, type ResourceSnapshot } from '@shared/resources'
+import { mutexNames } from '@shared/taskWait'
 import { useCoordinator } from '../coordinatorStore'
 import { errMsg } from '../newProjectLogic'
+import { useResources } from '../resourceStore'
 import { useStore } from '../store'
 
 /** 「由协调者安排资源」打开后资源面板里的操作与记录（D-147）。 */
@@ -14,10 +16,17 @@ export function OpenCoordinatorButton(): React.JSX.Element {
   )
 }
 
+function confirmText(e: GrantEntry, snap: ResourceSnapshot | null): string {
+  if (e.kind !== 'exclusive') return `现在就把 ${mutexNames(e.resources, snap)} 给 ${e.task}？`
+  const what = e.joint ? `本机独占和${mutexNames(e.resources.filter((id) => id !== LOCAL_COMPUTE), snap)}一起给 ${e.task}` : `独占给 ${e.task}`
+  return `现在就把${what}？本机其他任务会停下。`
+}
+
 export function GrantNowButton({ entry }: { entry: GrantEntry | undefined }): React.JSX.Element | null {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const snap = useResources((s) => s.snapshot)
   if (!entry || !canGrantNow(entry)) return null
   const give = async (): Promise<void> => {
     setBusy(true)
@@ -35,7 +44,7 @@ export function GrantNowButton({ entry }: { entry: GrantEntry | undefined }): Re
     <>
       {confirming ? (
         <span className="resource-grant-confirm" role="alertdialog" data-testid="resource-grant-confirm">
-          <span>{entry.kind === 'exclusive' ? `现在就给 ${entry.task} 独占？本机其他任务会停下。` : `现在就把资源给 ${entry.task}？`}</span>
+          <span>{confirmText(entry, snap)}</span>
           <button type="button" className="btn small primary" disabled={busy} onClick={() => void give()} data-testid="resource-grant-yes">
             确认
           </button>

@@ -23,7 +23,7 @@ import {
   type MutexState,
   type MutexWaiter
 } from '../../shared/mutexResources'
-import { grantText, grantWaitText, type GrantDeferral, type GrantItem } from '../../shared/resourceGrants'
+import { grantText, grantWaitPhrase, type GrantDeferral, type GrantItem } from '../../shared/resourceGrants'
 import { isConditionId } from '../../shared/conditionResources'
 import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
@@ -638,7 +638,7 @@ export class MutexOps {
     const leaving = r.status === 'running' && r.handback !== undefined
     if (!(t.status === 'in_progress' && (leaving || r.status !== 'running')) && !(t.status === 'todo' && leaving) && !(leaving && t.status === 'blocked' && !t.blockedOn?.resources?.includes(r.id))) return
     const names = this.namesOf(joint.mutexes)
-    const why = joint.deferred ? `协调者先不给：${joint.deferred.reason}（等 ${grantWaitText(joint.deferred.wait)}）` : `${names}此刻用不了`
+    const why = joint.deferred ? `协调者先不给：${joint.deferred.reason}（${grantWaitPhrase(joint.deferred.wait)}）` : `${names}此刻用不了`
     await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, {
       ...(t.status === 'blocked' ? {} : { status: 'blocked' as const }),
       waitFor: { resources: [r.id, ...joint.mutexes] },

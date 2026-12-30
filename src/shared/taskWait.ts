@@ -155,8 +155,17 @@ function exclusiveStartText(def: ResourceDef | undefined, from: number, now: num
 /** 排队中的独占申请此刻在等什么：协调者的决定优先，否则是独占时段。资源面板与任务列表、详情共用。 */
 export function queuedRequestText(r: ExclusiveRequest, snap: ResourceSnapshot, now: number): string {
   const from = Math.max(now, r.notBefore ? Date.parse(r.notBefore) : 0)
-  return grantText(grantOf(snap.grants, r.id)) ?? exclusiveStartText(snap.resources.find((d) => d.id === r.resource), from, now)
+  const entry = grantOf(snap.grants, r.id)
+  // 联合申请的「先不给」在交给询问记录之前写在申请上
+  const carried = !entry && snap.grants?.active && r.joint?.deferred ? grantText({ phase: 'deferred', deferred: r.joint.deferred }) : undefined
+  return grantText(entry) ?? carried ?? exclusiveStartText(snap.resources.find((d) => d.id === r.resource), from, now)
 }
+
+/** 互斥资源的名称；查不到写编号 */
+export const mutexNames = (ids: readonly string[], snap: ResourceSnapshot | null): string => ids.map((id) => snap?.mutexes?.find((v) => v.id === id)?.name ?? id).join('、')
+
+/** 联合申请要的东西；不是联合申请返回 undefined */
+export const jointLabel = (r: ExclusiveRequest, snap: ResourceSnapshot): string | undefined => (r.joint ? `本机独占和${mutexNames(r.joint.mutexes, snap)}（一起给）` : undefined)
 
 const XR_RE = /XR-\d+/g
 
@@ -175,9 +184,10 @@ function requestItem(r: ExclusiveRequest, snap: ResourceSnapshot, now: number): 
       return item(`等你批准独占（${r.id}）`, true)
     case 'approved':
     case 'suspended':
+      if (r.joint) return item(`等${jointLabel(r, snap)}（${r.id}，${queuedRequestText(r, snap, now)}）`)
       return item(`等本机独占（${r.id} ${r.status === 'approved' ? '已批准' : '已中断，回到队列'}，${queuedRequestText(r, snap, now)}）`)
     case 'running':
-      return undefined
+      return r.handback && r.joint ? item(`正在释放本机独占，之后申请${jointLabel(r, snap)}（${r.id}）`) : undefined
     case 'rejected':
       return item(`独占申请 ${r.id} 已被拒绝，等 Architect 处理`)
     case 'done':
@@ -242,7 +252,10 @@ function resourceItems(t: Task, ctx: WaitContext): WaitItem[] {
   const { project, resources: snap } = ctx
   if (project === null || snap === null) return waited.map((id) => ({ kind: isMutexId(id) ? 'mutex' : isConditionId(id) ? 'condition' : 'exclusive', key: `resource:${id}`, text: `等资源 ${id}`, skip: 'never' }))
   const queued = (snap.mutexes ?? []).filter((v) => v.queue.some((w) => w.project === project && w.task === t.id)).map((v) => v.id)
-  const mutexes = [...new Set([...mutexClaims(t.resources), ...waited.filter(isMutexId), ...queued])]
+  // 联合申请里的互斥资源由独占那一条说明
+  const own = activeRequest(snap.requests, project, t.id)
+  const joint = new Set(own?.joint && (own.status !== 'running' || own.handback) ? own.joint.mutexes : [])
+  const mutexes = [...new Set([...mutexClaims(t.resources), ...waited.filter(isMutexId), ...queued])].filter((id) => !joint.has(id))
   return [
     ...computeItems(t, project, snap, ctx.now),
     ...mutexes.flatMap((id) => mutexItem(id, snap.mutexes?.find((v) => v.id === id), t, project, grantText(grantOf(snap.grants, waiterKey({ project, task: t.id })))) ?? []),

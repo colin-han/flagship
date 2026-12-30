@@ -280,6 +280,9 @@ function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
   const nameOf = useProjectName()
   const [error, setError] = useState<string | null>(null)
   const grants = useResources((s) => s.snapshot?.grants)
+  const requests = useResources((s) => s.snapshot?.requests)
+  const jointOf = (w: { project: string; task: string }): string | undefined =>
+    requests?.find((r) => r.project === w.project && r.task === w.task && r.joint?.mutexes.includes(v.id) && (r.status === 'approved' || r.status === 'suspended' || r.handback))?.id
   if (v.queue.length === 0) return null
   const keys = v.queue.map(waiterKey)
   const move = (key: string, delta: -1 | 1): void => {
@@ -296,6 +299,11 @@ function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
               {nameOf(w.project)} {w.task}
             </span>
             <span className="dim">{w.priority}</span>
+            {jointOf(w) ? (
+              <span className="dim" data-testid="mutex-queue-joint">
+                和本机独占一起申请（{jointOf(w)}）
+              </span>
+            ) : null}
             {grantOf(grants, waiterKey(w)) ? (
               <span className="dim" data-testid="mutex-queue-status">
                 {grantText(grantOf(grants, waiterKey(w))) ?? '已同意，等发放'}

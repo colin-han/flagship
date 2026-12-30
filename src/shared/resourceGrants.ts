@@ -151,11 +151,17 @@ export function grantWaitText(w: GrantWait): string {
   ].join('，并且')
 }
 
+/** 「等 demo TK-3 结束」；只等时间时是「到 12/30 22:00」，不写成「等 到」 */
+export function grantWaitPhrase(w: GrantWait): string {
+  const text = grantWaitText(w)
+  return text.startsWith('到 ') ? text : `等 ${text}`
+}
+
 /** 一条申请此刻在等什么；已经同意或不在询问中的返回 undefined */
-export function grantText(e: GrantEntry | undefined): string | undefined {
+export function grantText(e: Pick<GrantEntry, 'phase' | 'unanswered' | 'deferred'> | undefined): string | undefined {
   if (!e) return undefined
   if (e.phase === 'new' || e.phase === 'asking') return e.unanswered ? '协调者没有答复，继续等' : '正在询问协调者'
-  if (e.phase === 'deferred' && e.deferred) return `协调者先不给：${e.deferred.reason}（等 ${grantWaitText(e.deferred.wait)}）`
+  if (e.phase === 'deferred' && e.deferred) return `协调者先不给：${e.deferred.reason}（${grantWaitPhrase(e.deferred.wait)}）`
   return undefined
 }
 
@@ -192,7 +198,7 @@ export function grantLogRows(log: readonly GrantLogEntry[]): GrantLogRow[] {
     .slice(-GRANT_LOG_SHOWN)
     .reverse()
     .map((e) => {
-      const reason = [e.reason, e.wait ? `（等 ${grantWaitText(e.wait)}）` : ''].filter(Boolean).join('')
+      const reason = [e.reason, e.wait ? `（${grantWaitPhrase(e.wait)}）` : ''].filter(Boolean).join('')
       return { at: e.at, project: e.project, task: e.task, ...LOG_TEXT[e.action], ...(reason ? { reason } : {}) }
     })
 }

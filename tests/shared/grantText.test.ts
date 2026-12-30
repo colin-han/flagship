@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { canGrantNow, grantLogRows, grantOf, grantText, type GrantEntry, type GrantsView } from '../../src/shared/resourceGrants'
 import { LOCAL_COMPUTE, type ExclusiveRequest, type ResourceSnapshot } from '../../src/shared/resources'
-import { queuedRequestText } from '../../src/shared/taskWait'
+import { queuedRequestText, taskWaitOf } from '../../src/shared/taskWait'
+import type { Task } from '../../src/shared/types'
 
 /** 界面上各状态的文案（TK-645）。 */
 const entry = (patch: Partial<GrantEntry>): GrantEntry => ({ key: 'XR-1', kind: 'exclusive', project: 'demo', task: 'TK-1', resources: [LOCAL_COMPUTE], version: 1, phase: 'asking', ...patch })
@@ -58,4 +59,27 @@ describe('决定记录', () => {
   it('只显示最近 30 条', () => {
     expect(grantLogRows(Array.from({ length: 40 }, () => ({ ...base, action: 'give' as const })))).toHaveLength(30)
   })
+})
+
+describe('联合申请（独占和互斥资源一起给）', () => {
+  const joint: ExclusiveRequest = { ...request, status: 'suspended', joint: { mutexes: ['MX-1'], deferred: deferred.deferred } }
+  const task = { id: 'TK-1', status: 'blocked', resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }], blockedOn: { resources: ['XR-1', 'MX-1'] } } as unknown as Task
+  const textsOf = (r: ExclusiveRequest, entries: GrantEntry[] = []): string[] => {
+    const resources = { ...snap(entries), requests: [r] }
+    return (taskWaitOf(task, { now: noon, project: 'demo', tasks: [task], discussions: [], phases: [], resources })?.items ?? []).map((i) => i.text)
+  }
+
+  it('任务上合成一条，写明两个资源、原因和等待条件', () => {
+    expect(textsOf(joint)).toEqual(['等本机独占和MX-1（一起给）（XR-1，协调者先不给：先跑完测试（等 demo TK-2 结束））'])
+  })
+
+  it('正在交回独占时也看得到', () => {
+    const leaving: ExclusiveRequest = { ...joint, status: 'running', handback: { at: '2030-01-01T00:00:00.000Z', until: '2030-01-01T00:10:00.000Z' } }
+    expect(textsOf(leaving)).toEqual(['正在释放本机独占，之后申请本机独占和MX-1（一起给）（XR-1）'])
+  })
+})
+
+it('只等时间时不写成「等 到」', () => {
+  const until = new Date(2030, 0, 1, 22, 0).toISOString()
+  expect(grantText(entry({ phase: 'deferred', deferred: { reason: '晚点', wait: { until }, at: until } }))).toBe('协调者先不给：晚点（到 01/01 22:00）')
 })

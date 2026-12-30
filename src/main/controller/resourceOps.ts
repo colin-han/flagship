@@ -160,6 +160,8 @@ export class ResourceOps {
   /** 应用设置变了：「由协调者安排资源」可能开关了 */
   settingsChanged(): void {
     this.grants.settingsChanged()
+    // 开关决定界面上显示什么：没有待定申请时发放方不会另行广播
+    this.h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot())
   }
 
   /** 用户点「现在就给」：跳过询问，不跳过硬条件；现在给不了就抛出原因 */
