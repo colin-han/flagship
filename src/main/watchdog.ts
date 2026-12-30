@@ -534,6 +534,7 @@ export class Watchdog {
   private async checkZombies(p: WatchdogProject, tasks: readonly Task[], status: ReadonlyMap<string, string>, now: number): Promise<void> {
     if (!this.deps.notifyTaskManager) return
     const commitAt = new Map<string, number | undefined>()
+    const unsure = new Set<string>()
     const inProgress = tasks.filter((x) => x.status === 'in_progress' && x.assignee)
     const counts = new Map<string, number>()
     for (const x of inProgress) counts.set(x.assignee as string, (counts.get(x.assignee as string) ?? 0) + 1)
@@ -542,10 +543,10 @@ export class Watchdog {
       try {
         commitAt.set(x.id, await this.deps.branchCommitAt?.(p.slug, x.branch))
       } catch {
-        commitAt.set(x.id, undefined)
+        unsure.add(x.id) // 查不全（如子仓库查不了）：这一轮不当作没有新提交
       }
     }
-    const suspects = findZombieSuspects({ tasks, now, sessionStatus: (n) => status.get(n), branchCommitAt: (x) => commitAt.get(x.id) })
+    const suspects = findZombieSuspects({ tasks, now, sessionStatus: (n) => status.get(n), branchCommitAt: (x) => commitAt.get(x.id) }).filter((s) => !unsure.has(s.task.id))
     const live = new Set(suspects.map((s) => `${p.slug}:${s.task.id}`))
     for (const k of [...this.zombieNotified.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.zombieNotified.delete(k)
     for (const s of suspects) {

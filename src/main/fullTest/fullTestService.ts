@@ -543,6 +543,12 @@ export class FullTestService {
     }
   }
 
+  /** 这个提交后来又没通过：以前的通过记录作废，阶段完成前和每晚都要重跑（TK-693）。 */
+  private forgetPassed(s: State, commit: string): void {
+    if (s.passed?.commit === commit) delete s.passed
+    if (s.phases) s.phases = Object.fromEntries(Object.entries(s.phases).filter(([, at]) => at !== commit))
+  }
+
   private async finish(cur: Current, cfg: FullTestConfig, o: Outcome): Promise<void> {
     const { n, commit } = cur
     const [stable, flaky] = [namesOf(o.stable), namesOf(o.flaky)]
@@ -564,6 +570,8 @@ export class FullTestService {
       if (passed) {
         s.passed = { n, commit }
         this.notePhases(s, reasons, commit)
+      } else {
+        this.forgetPassed(s, commit)
       }
     })
     const made = fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : ''

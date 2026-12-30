@@ -532,6 +532,20 @@ describe('任务状态一致性巡检 (TK-49)', () => {
       expect(h.tasks.map((t) => t.status)).toEqual(['in_progress', 'in_progress'])
     })
 
+    it('TK-689：分支提交时间查不出来的任务不提示疑似僵尸', async () => {
+      const sent: string[] = []
+      const h = th([task('TK-1', 'in_progress', { body: '' }), task('TK-2', 'in_progress', { body: '' })], [session('worker-1', 'busy')], {
+        branchCommitAt: async (_slug, branch) => {
+          if (branch === 'task/TK-1') throw new Error('子仓库查不了')
+          return undefined
+        },
+        notifyTaskManager: (_slug, _key, text) => void sent.push(text)
+      })
+      await tick(h, 1)
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toContain('疑似僵尸任务 TK-2')
+    })
+
     describe('TK-308：执行中任务的负责人闲置 / 休眠', () => {
       interface Idle {
         nudges: Array<{ name: string; text: string }>

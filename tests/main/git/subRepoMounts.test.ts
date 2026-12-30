@@ -229,9 +229,9 @@ describe('补齐主工作目录里的子仓库', () => {
     expect(at(target())).toBe(loose)
   })
 
-  it('巡检用的仓库目录：没挂进主工作目录的也能找到，带各自的工作分支', async () => {
+  it('巡检用的仓库目录：没挂进主工作目录的也能找到，带各自的工作分支；找不到共用仓库的列出但没有目录', async () => {
     cfg.subRepos = [{ path: 'libs/web', branch: 'develop' }, { path: 'libs/gone' }]
     const dirs = await svc.repoDirs()
-    expect(dirs).toEqual([{ path: 'libs/web', dir: web(worker), branch: 'develop' }])
+    expect(dirs).toEqual([{ path: 'libs/web', dir: web(worker), branch: 'develop' }, { path: 'libs/gone', branch: cfg.mainBranch }])
   })
 })

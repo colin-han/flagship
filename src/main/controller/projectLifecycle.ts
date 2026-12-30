@@ -1,4 +1,5 @@
 import { MERGE_DIR_NAME } from '../../shared/roles'
+import { isMergedTransition } from '../project/mergeRecord'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -664,7 +665,7 @@ export class ProjectLifecycleService {
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
-      if (e.kind === 'merge_result') void ctx.subRepos.syncMounts()
+      if (isMergedTransition(e)) void ctx.subRepos.syncMounts()
       // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
