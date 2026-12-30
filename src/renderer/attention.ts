@@ -1,4 +1,5 @@
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
+import { STALL_ACTIVE_MS, STALL_REVIEW_MS, stalledForMs } from '@shared/taskStall'
 import { TASK_STATUS_LABEL } from './components/labels'
 
 const DISCUSSION_RANK: Record<Discussion['status'], number> = { 'needs-user': 0, answered: 1, discussing: 2, settled: 3, closed: 4 }
@@ -15,25 +16,7 @@ const TASK_RANK: Record<TaskStatus, number> = {
   cancelled: 4
 }
 
-/** review 超过此时长未更新视为停滞（reviewer 可能没收到合并请求）。 */
-export const STALL_REVIEW_MS = 30 * 60 * 1000
-/** in_progress / rejected 超过此时长未更新视为停滞（负责人可能卡住）。 */
-export const STALL_ACTIVE_MS = 2 * 60 * 60 * 1000
-
-const STALL_THRESHOLD_MS: Partial<Record<TaskStatus, number>> = {
-  review: STALL_REVIEW_MS,
-  in_progress: STALL_ACTIVE_MS,
-  rejected: STALL_ACTIVE_MS
-}
-
-/** 任务自上次更新起经过的毫秒数；停滞则返回该值，否则 undefined。updatedAt 无法解析时视为未停滞。 */
-export function stalledForMs(t: Pick<Task, 'status' | 'updatedAt'>, now: number): number | undefined {
-  const limit = STALL_THRESHOLD_MS[t.status]
-  const updated = Date.parse(t.updatedAt)
-  if (limit === undefined || Number.isNaN(updated)) return undefined
-  const age = now - updated
-  return age > limit ? age : undefined
-}
+export { STALL_ACTIVE_MS, STALL_REVIEW_MS, stalledForMs }
 
 export function isStalled(t: Task, now: number): boolean {
   return stalledForMs(t, now) !== undefined

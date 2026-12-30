@@ -18,6 +18,7 @@ import type { DirListing, FilePreview, FileTreeStatus, RepoTreeResult } from '..
 import type { AgentDecision, AgentGrant, AgentRequest } from '../agentControl'
 import type { SearchHit, SearchResult, SearchTab } from '../search'
 import type { OverviewSnapshot } from '../overview'
+import type { CoordinatorPush, CoordinatorView } from '../coordinator'
 import type { SkillEntry } from '../skills'
 import type { ProjectCloseResult, ProjectDeleteOptions, ProjectDeleteResult } from '../projectRemoval'
 import type { MentionObjectKind } from '../mentionObject'
@@ -58,6 +59,18 @@ export interface FlagshipApi {
   overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
   /** 打开（或聚焦）总览独立窗口。 */
   openOverviewWindow(): Promise<void>
+  /** 跨项目协调者（docs/requirements/coordinator.md）：对话与状态 */
+  coordinatorView(): Promise<CoordinatorView>
+  /** 发一条消息；id 是界面生成的 UUID，重复发同一个只算一次。落盘后才返回 */
+  coordinatorSend(id: string, text: string): Promise<void>
+  /** 重试没答成的消息 */
+  coordinatorRetry(id: string): Promise<void>
+  /** 停止正在进行的回答 */
+  coordinatorStop(): Promise<void>
+  /** 点开回答里的编号：核对存在后跳到对应项目 */
+  coordinatorOpenRef(slug: string, ref: string): Promise<void>
+  coordinatorMemory(): Promise<MemoryView>
+  coordinatorSaveMemory(content: string, version: string): Promise<SaveMemoryResult>
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299）。 */
   openNewProjectWindow(): Promise<void>
   /** 归档（先关闭）/ 取消归档 */
@@ -606,4 +619,5 @@ export interface FlagshipApi {
   onArchiveConfirm(cb: (p: ArchiveConfirmPush) => void): Unsubscribe
   /** 跨项目总览有变化（TK-211） */
   onOverviewChanged(cb: () => void): Unsubscribe
+  onCoordinator(cb: (ev: CoordinatorPush) => void): Unsubscribe
 }

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CostService, defaultSessionCwds } from '../../../src/main/cost/costService'
 import { encodeProjectDir } from '../../../src/main/session/contextUsage'
-import { SETUP_ASSISTANT_ROLE, UNATTRIBUTED_SLUG, type ModelPrice } from '../../../src/shared/cost'
+import { SETUP_ASSISTANT_ROLE, COORDINATOR_COST_SLUG, UNATTRIBUTED_SLUG, type ModelPrice } from '../../../src/shared/cost'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -181,6 +181,31 @@ describe('CostService', () => {
       const { svc } = mkSvc(() => [cfg])
       expect((await svc.summary({ range: {} })).projects.map((p) => p.slug)).toEqual(['p'])
     })
+  })
+
+  it('协调者单独一行，不算进任何项目，只在「全部项目」视图里出现', async () => {
+    const cwd = '/data/coordinator/cwd'
+    const claude = join(root, 'claude')
+    const svc = new CostService({
+      dataDir: join(root, 'data'),
+      projectDir: (s) => join(root, 'data', 'projects', s),
+      listProjects: async () => [cfg],
+      sessionName: (s, r) => `${s}-${r}`,
+      events: async () => [],
+      tasks: async () => [],
+      claudeProjectsDir: claude,
+      sessionCwds: () => ['/repo/p-worktrees/worker-1'],
+      now: () => NOW,
+      coordinator: { session: 'flagship-coordinator', cwd }
+    })
+    expect((await svc.summary({ range: {} })).projects.map((p) => p.slug)).toEqual(['p'])
+    const dir = join(claude, encodeProjectDir(cwd))
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'c1.jsonl'), [JSON.stringify({ type: 'agent-name', agentName: 'flagship-coordinator', sessionId: 'c1' }), line('c-1', 0), line('c-2', 1)].join('\n') + '\n')
+    const all = await svc.summary({ range: {} })
+    expect(all.projects.find((p) => p.slug === 'p')?.totals.messages).toBe(0)
+    expect(all.projects.find((p) => p.slug === COORDINATOR_COST_SLUG)).toMatchObject({ name: '协调者', totals: { messages: 2 }, agents: [{ role: '协调者' }] })
+    expect((await svc.summary({ range: {}, projects: ['p'] })).projects.map((p) => p.slug)).toEqual(['p'])
   })
 
   it('sessions.json 的历史 sessionId 可补认没有 agent-name 的 transcript', async () => {

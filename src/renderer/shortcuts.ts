@@ -95,6 +95,10 @@ export function projectSwitchIndex(e: KeyLike, isMac: boolean): number | null {
 }
 
 /** ⇧⌘M（TK-183）：打开 / 关闭 Roadmap 面板。主修饰键 + Shift，不带 ⌥ / ⌃。 */
+export function isCoordinatorKey(e: KeyLike, isMac: boolean): boolean {
+  return (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyE'
+}
+
 export function isRoadmapKey(e: KeyLike, isMac: boolean): boolean {
   return (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyM'
 }

@@ -1,5 +1,6 @@
 import type { Discussion, Phase, ProjectConfig, Scheduler, SessionRuntime, Task } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
+import { findCoordinatorRefs } from '@shared/coordinator'
 import { monitorRef } from '@shared/monitorIdentity'
 import { workerRef } from '@shared/workerIdentity'
 import { MONITOR_REF_PREFIX, WORKER_REF_PREFIX } from './components/labels'
@@ -13,6 +14,8 @@ import { MONITOR_REF_PREFIX, WORKER_REF_PREFIX } from './components/labels'
 
 /** 链接的 href 前缀：`flagship-ref:<详情引用>`（Markdown 组件据此识别，点击调用 openDetail）。 */
 export const REF_HREF_PREFIX = 'flagship-ref:'
+/** 跨项目引用：`flagship-xref:<项目标识>/<编号>` */
+export const COORDINATOR_REF_PREFIX = 'flagship-xref:'
 
 export interface RefTarget {
   /** 详情面板的引用（`TK-3`、`D-5`、`session:<会话名>` …） */
@@ -166,6 +169,33 @@ function linkify(node: MdNode, index: RefIndex): void {
     if (pos < text.length) out.push({ type: 'text', value: text.slice(pos) })
   }
   node.children = out
+}
+
+/** 协调者回答里的 `项目标识/编号`：换成跨项目链接。模型有时会写成行内代码，也认。 */
+export function remarkCoordinatorRefs(slugs: ReadonlySet<string>): () => (tree: MdNode) => void {
+  const walk = (node: MdNode): void => {
+    if (!node.children || SKIP_PARENTS.has(node.type)) return
+    node.children = node.children.flatMap((child): MdNode[] => {
+      if ((child.type !== 'text' && child.type !== 'inlineCode') || child.value === undefined) {
+        walk(child)
+        return [child]
+      }
+      const text = child.value
+      const refs = findCoordinatorRefs(text, slugs)
+      if (refs.length === 0) return [child]
+      const out: MdNode[] = []
+      let pos = 0
+      for (const r of refs) {
+        if (r.start > pos) out.push({ type: child.type, value: text.slice(pos, r.start) })
+        const label = text.slice(r.start, r.end)
+        out.push({ type: 'link', url: `${COORDINATOR_REF_PREFIX}${label}`, title: `打开 ${label}`, children: [{ type: 'text', value: label }] })
+        pos = r.end
+      }
+      if (pos < text.length) out.push({ type: child.type, value: text.slice(pos) })
+      return out
+    })
+  }
+  return () => walk
 }
 
 /** remark 插件工厂：index 变化（对象改名 / 新增）时重新创建。 */

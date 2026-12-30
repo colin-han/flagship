@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ACTIVITY_ROLE, ACTIVITY_SESSION, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, RESEARCH_ROLE, RESEARCH_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
+import { ACTIVITY_ROLE, ACTIVITY_SESSION, COORDINATOR_COST_SLUG, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, RESEARCH_ROLE, RESEARCH_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
+import { COORDINATOR_NAME } from '../../shared/coordinator'
 import { roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
@@ -36,6 +37,8 @@ export interface CostServiceDeps {
   sessionCwds?: (cfg: ProjectConfig) => string[]
   /** 常驻扫描只处理这些项目（已启动 activated，含后台运行）；缺省 = 全部项目 */
   activeSlugs?: () => ReadonlySet<string>
+  /** 跨项目协调者的会话名与工作目录 */
+  coordinator?: { session: string; cwd: string }
   /** 当前时间（毫秒，测试注入） */
   now?: () => number
   /** 数据变化（有新增消息）时通知 */
@@ -143,6 +146,22 @@ export class CostService {
   private setupNames = new Set<string>()
   private setupRoster = 0
 
+  private coordinatorIndex: ProjectCostIndex | undefined
+
+  private coordinator(): ProjectCostIndex | undefined {
+    const c = this.deps.coordinator
+    if (!c) return undefined
+    this.coordinatorIndex ??= new ProjectCostIndex({
+      dir: join(this.deps.dataDir, 'cost', COORDINATOR_COST_SLUG),
+      ...(this.deps.now ? { now: this.deps.now } : {}),
+      rosterKey: () => c.session,
+      transcriptDirs: async () => [join(this.projectsDir(), encodeProjectDir(c.cwd))],
+      isManaged: (n) => n === c.session,
+      knownSessions: async () => new Map()
+    })
+    return this.coordinatorIndex
+  }
+
   private indexFor(cfg: ProjectConfig): ProjectCostIndex {
     // 索引按项目缓存，但会话名单 / 目录必须跟随最新配置：运行中新增 worker（如 worker-glm）后，
     // 它的 transcript 才会被识别为受管会话（TK-190：之前用建索引时的快照，新 worker 的成本永远统计不到）。
@@ -207,12 +226,13 @@ export class CostService {
       read += idx.lastStats.read
       bytes += idx.lastStats.bytes
     }
-    const un = await this.unowned() // 全局的「未归属」索引不属于任何项目，不受 activeSlugs 限制
-    if (un) {
-      added += await un.refresh()
-      files += un.lastStats.files
-      read += un.lastStats.read
-      bytes += un.lastStats.bytes
+    // 「未归属」与协调者的索引不属于任何项目，不受 activeSlugs 限制
+    for (const idx of [await this.unowned(), this.coordinator()]) {
+      if (!idx) continue
+      added += await idx.refresh()
+      files += idx.lastStats.files
+      read += idx.lastStats.read
+      bytes += idx.lastStats.bytes
     }
     const ms = Date.now() - t0
     // 只在有读取或偏慢时记一行，避免每分钟刷屏（TK-326）
@@ -296,8 +316,14 @@ export class CostService {
         sessions.set(JEV_EVAL_SESSION, { role: JEV_EVAL_ROLE, group: 'infra' })
         out.push({ slug: UNATTRIBUTED_SLUG, name: UNATTRIBUTED_NAME, records, events: [], sessions, tasks: new Map() })
       }
+      const own = (await this.coordinator()?.all()) ?? []
+      if (own.length > 0) out.push({ slug: COORDINATOR_COST_SLUG, name: COORDINATOR_NAME, records: own, events: [], sessions: this.coordinatorSessions(), tasks: new Map() })
     }
     return out
+  }
+
+  private coordinatorSessions(): Map<string, { role: string; group: 'infra' }> {
+    return new Map([[this.deps.coordinator?.session ?? '', { role: COORDINATOR_NAME, group: 'infra' }]])
   }
 
   async summary(q: { range: CostRange; projects?: string[] }): Promise<CostSummary> {
@@ -328,6 +354,8 @@ export class CostService {
     if (!q.projects || q.projects.length === 0) {
       const evalRows = jevMinuteRows(await this.evalEntries())
       if (evalRows.length > 0) projects.push({ slug: UNATTRIBUTED_SLUG, name: UNATTRIBUTED_NAME, rows: evalRows, sessions: new Map([[JEV_EVAL_SESSION, { role: JEV_EVAL_ROLE }]]) })
+      const own = (await this.coordinator()?.minuteRows()) ?? []
+      if (own.length > 0) projects.push({ slug: COORDINATOR_COST_SLUG, name: COORDINATOR_NAME, rows: own, sessions: this.coordinatorSessions() })
     }
     return costRealtime(projects, q, this.deps.prices?.(), (this.deps.now ?? Date.now)())
   }
