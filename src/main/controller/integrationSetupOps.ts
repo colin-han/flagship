@@ -18,7 +18,7 @@ export class IntegrationSetupOps {
   /** 建出主工作目录；是这次新建的就执行初始化。wait = 等它结束（随后要写这个目录时用）。 */
   async ensureCreated(ctx: ProjectContext, loc: IntegrationLocation, wait: boolean): Promise<void> {
     if ((await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })) !== 'created') return
-    const done = this.start(ctx, loc.dir, 'run').catch((e: unknown) => console.error('[主工作目录初始化]', errMsg(e)))
+    const done = this.start(ctx, loc.dir, 'run').catch((e: unknown) => console.error('[主工作目录初始化]', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     if (wait) await done
   }
 
@@ -41,6 +41,7 @@ export class IntegrationSetupOps {
     if (!ctx.cfg.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
     if (!loc.exists) throw new Error('主工作目录尚未创建')
     const r = await this.start(ctx, loc.dir, 'run')
+    await ctx.subRepos.syncMounts()
     return !r || r.ok ? { ok: true } : { ok: false, error: r.error }
   }
 

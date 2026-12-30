@@ -25,7 +25,7 @@ const within = (p: string, root: string): boolean => {
 }
 
 /** 打开 root 里的子仓库；没有或不是有效仓库时返回原因。 */
-async function mounted(git: GitResultFn, root: string, rel: string): Promise<Mounted | { problem: string }> {
+export async function mounted(git: GitResultFn, root: string, rel: string): Promise<Mounted | { problem: string }> {
   let dir: string
   let base: string
   try {
@@ -47,7 +47,7 @@ async function mounted(git: GitResultFn, root: string, rel: string): Promise<Mou
  * 找共用的仓库（返回挂着它的一个目录）：先找从别处挂过来的 worktree，它们共用同一份分支；
  * 都是独立克隆时，以主工作目录（其次是仓库目录）里的那份为准，会话自己的克隆不算。
  */
-async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions: SubRepoRoots, rel: string): Promise<string | undefined> {
+export async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions: SubRepoRoots, rel: string): Promise<string | undefined> {
   let own: string | undefined
   for (const [i, root] of [...base, ...sessions].entries()) {
     const m = await mounted(git, root, rel)
@@ -78,7 +78,7 @@ export interface SubRepoPlaces {
 }
 
 /** `git status --porcelain -z` → 改动的文件；ignore 是登记在它里面的其他子仓库 */
-function changedFiles(out: string, ignore: readonly string[]): string[] {
+export function changedFiles(out: string, ignore: readonly string[]): string[] {
   const parts = out.split('\0')
   const files: string[] = []
   for (let i = 0; i < parts.length; i++) {

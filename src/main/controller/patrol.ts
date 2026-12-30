@@ -42,11 +42,19 @@ export class PatrolService {
    * 检出的可能是别的分支（本机看板 TK-48），不读它的工作区。主工作目录还没创建时只剩根仓库：对它只跑 git 对象层面的命令
    * （log / rev-parse / merge-base / cat-file），在哪个目录执行结果都一样。
    */
-  private async repoDirs(ctx: ProjectContext): Promise<string[]> {
+  private async repoDirs(ctx: ProjectContext): Promise<Array<{ dir: string; mainBranch: string }>> {
+    const main = ctx.cfg.mainBranch
     const loc = await integrationLocationOfCtx(ctx)
-    if (!loc.exists) return [ctx.cfg.repoPath]
-    const nested = await findNestedRepos(loc.dir, this.h.deps.gitDeps ?? realDeps).catch(() => [])
-    return [loc.dir, ...nested.map((rel) => join(loc.dir, rel))]
+    const root = loc.exists ? loc.dir : ctx.cfg.repoPath
+    // 登记过的子仓库按它自己的工作分支查，主工作目录里挂没挂上都能查到（TK-667）
+    const registered = ctx.cfg.subRepos?.length ? await ctx.subRepos.repoDirs().catch(() => []) : []
+    const paths = new Set((ctx.cfg.subRepos ?? []).map((r) => r.path))
+    const nested = loc.exists ? await findNestedRepos(loc.dir, this.h.deps.gitDeps ?? realDeps).catch(() => []) : []
+    return [
+      { dir: root, mainBranch: main },
+      ...nested.filter((rel) => !paths.has(rel)).map((rel) => ({ dir: join(loc.dir, rel), mainBranch: main })),
+      ...registered.map((r) => ({ dir: r.dir, mainBranch: r.branch }))
+    ]
   }
 
   /**
@@ -58,9 +66,9 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     let latest: number | undefined
-    for (const dir of await this.repoDirs(ctx)) {
+    for (const { dir, mainBranch } of await this.repoDirs(ctx)) {
       try {
-        const out = (await git(dir, ['log', '-1', '--format=%ct', `${ctx.cfg.mainBranch}..${branch}`])).trim()
+        const out = (await git(dir, ['log', '-1', '--format=%ct', `${mainBranch}..${branch}`])).trim()
         const sec = Number(out)
         if (out !== '' && Number.isFinite(sec) && (latest === undefined || sec * 1000 > latest)) latest = sec * 1000
       } catch {
@@ -80,7 +88,7 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     const results: Array<boolean | undefined> = []
-    for (const dir of await this.repoDirs(ctx)) results.push(await repoBranchMerged(git, dir, branch, ctx.cfg.mainBranch))
+    for (const { dir, mainBranch } of await this.repoDirs(ctx)) results.push(await repoBranchMerged(git, dir, branch, mainBranch))
     if (results.includes(false)) return false
     return results.includes(true) ? true : undefined
   }
@@ -90,7 +98,7 @@ export class PatrolService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return false
     const git = this.h.deps.update?.git ?? defaultGit
-    for (const dir of await this.repoDirs(ctx)) {
+    for (const { dir } of await this.repoDirs(ctx)) {
       try {
         await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
         return true
@@ -110,7 +118,7 @@ export class PatrolService {
     if (!ctx) return undefined
     const git = this.h.deps.update?.git ?? defaultGit
     const results: Array<boolean | undefined> = []
-    for (const dir of await this.repoDirs(ctx)) {
+    for (const { dir, mainBranch } of await this.repoDirs(ctx)) {
       try {
         await git(dir, ['cat-file', '-e', `${commit}^{commit}`])
       } catch {
@@ -118,7 +126,7 @@ export class PatrolService {
         continue
       }
       try {
-        await git(dir, ['merge-base', '--is-ancestor', commit, ctx.cfg.mainBranch])
+        await git(dir, ['merge-base', '--is-ancestor', commit, mainBranch])
         results.push(true)
       } catch (e) {
         results.push((e as { code?: unknown }).code === 1 ? false : undefined)
