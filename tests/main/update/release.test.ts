@@ -54,7 +54,7 @@ const project: ProjectConfig = { slug: 'flagship', name: 'F', repoPath: '/repo',
 function fakeSpawn(code: number, rec: { args?: string[]; cwd?: string } = {}, echo?: (commit: string) => string | undefined): SpawnFn {
   return (_cmd, args, o) => {
     Object.assign(rec, { args, cwd: o.cwd })
-    if (args.includes('--dry-run')) {
+    if (args.includes('--dry-run') || args.includes('--catch-up')) {
       const commit = args[args.indexOf('--commit') + 1] ?? ''
       const line = echo ? echo(commit) : `FLAGSHIP_DRY_RUN_COMMIT=${commit}`
       if (line !== undefined) writeSync(o.stdout, `${line}\n`)
@@ -347,6 +347,30 @@ describe('Releaser.releaseCommit：自动发布指定提交（TK-686）', () => 
     const { r } = make({ spawn: fakeSpawn(0, rec) }, fakeGit({ count: '0' }).git)
     expect(await r.releaseCommit(C)).toEqual({ status: 'nothing' })
     expect(rec.args).toBeUndefined()
+  })
+
+  /** 脚本声明支持跳过连不上的远端（TK-696） */
+  const skipCapable = { declares: async () => true }
+
+  it('脚本支持时带 --skip-unreachable，核对提交时也带', async () => {
+    const rec: { args?: string[]; all?: string[][] } = {}
+    const spawn = fakeSpawn(0, rec)
+    const calls: string[][] = []
+    const { r } = make({ ...skipCapable, spawn: (cmd, args, opts) => (calls.push([...args]), spawn(cmd, args, opts)) })
+    expect((await r.releaseCommit(C)).status).toBe('done')
+    expect(calls.map((a) => a.includes('--skip-unreachable'))).toEqual([true, true])
+  })
+
+  it('没有新内容：只补推落后的远端，结果带回来', async () => {
+    const rec: { args?: string[] } = {}
+    const { r } = make({ ...skipCapable, spawn: fakeSpawn(0, rec, () => 'FLAGSHIP_PUSH=pushed\nFLAGSHIP_PUSH_REMOTES=origin:pushed') }, fakeGit({ count: '0' }).git)
+    expect(await r.releaseCommit(C)).toEqual({ status: 'nothing', push: { status: 'pushed', remotes: [{ name: 'origin', status: 'pushed' }] } })
+    expect(rec.args?.slice(-2)).toEqual(['--catch-up', '--skip-unreachable'])
+    expect(await r.catchUp()).toMatchObject({ status: 'nothing' })
+  })
+
+  it('解析跳过的远端', () => {
+    expect(parsePush('FLAGSHIP_PUSH=pushed\nFLAGSHIP_PUSH_REMOTES=github:pushed,origin:skipped')?.remotes?.[1]).toEqual({ name: 'origin', status: 'skipped' })
   })
 
   it('手动发布进行中返回 busy', async () => {

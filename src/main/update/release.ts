@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import type { DevelopSyncResult, PushRemoteResult, PushResult, ReleaseLevel, ReleaseOutcome, ReleaseState } from '../../shared/ipc'
@@ -29,7 +30,7 @@ function parsePushRemotes(text: string | undefined): PushRemoteResult[] {
   if (!text) return []
   const out: PushRemoteResult[] = []
   for (const item of text.split(',')) {
-    const m = /^(.+):(pushed|failed)$/.exec(item.trim())
+    const m = /^(.+):(pushed|failed|skipped)$/.exec(item.trim())
     if (m) out.push({ name: m[1], status: m[2] as PushRemoteResult['status'] })
   }
   return out
@@ -103,15 +104,25 @@ export interface ReleaserDeps {
   env?: NodeJS.ProcessEnv
   home?: string
   onError?: (message: string) => void
+  /** 脚本是否声明了某项支持（测试注入） */
+  declares?: (repoPath: string, name: string) => Promise<boolean>
 }
 
 const IDLE: ReleaseState = { phase: 'idle' }
 
 /** 发布指定提交（自动发布）的结果：busy = 另一次发布正在进行；nothing = 没有新内容 */
 export type CommitReleaseOutcome =
-  | { status: 'busy' | 'nothing' }
+  | { status: 'busy' }
+  /** 没有新内容；push = 补推了落后远端的结果（TK-696） */
+  | { status: 'nothing'; push?: PushResult }
   | { status: 'done'; version: string; push?: PushResult }
   | { status: 'failed'; error: string; version?: string }
+
+/** 脚本里有独占一行的声明 `<name>=1`（注释里提到不算）。 */
+export async function releaseScriptDeclares(repoPath: string, name: string): Promise<boolean> {
+  const text = await readFile(join(repoPath, 'scripts', 'release.sh'), 'utf8').catch(() => '')
+  return new RegExp(`^${name}=1[ \\t]*$`, 'm').test(text)
+}
 
 /** 界面一键发布（D-2）：develop 有不在 main 中的提交时提示，确认后运行 scripts/release.sh。 */
 export class Releaser {
@@ -208,28 +219,73 @@ export class Releaser {
       this.set(prev)
       return { status: 'failed', error: e instanceof Error ? e.message : String(e) }
     }
-    if (ahead === 0) {
-      this.set(prev)
-      return { status: 'nothing' }
-    }
+    const skip = await this.skipArgs(project)
+    if (ahead === 0) return this.runCatchUp(project, prev, skip)
     // 发布前核对（TK-692）：dry-run 回显的提交必须就是测过的那个，不一致就不发布
-    const mismatch = await this.verifyCommit(project, commit)
+    const mismatch = await this.verifyCommit(project, commit, skip)
     if (mismatch !== undefined) {
       this.set(prev)
       return { status: 'failed', error: mismatch }
     }
-    const r = await this.run(project, 'patch', ahead, ['patch', '--commit', commit])
+    const r = await this.run(project, 'patch', ahead, ['patch', '--commit', commit, ...skip])
     if (r.status === 'done') return { status: 'done', version: r.version, ...(r.push ? { push: r.push } : {}) }
     const version = r.status === 'failed' && r.logFile ? await readFile(r.logFile, 'utf8').then((t) => /→ 新版本 (\d+\.\d+\.\d+)/.exec(t)?.[1], () => undefined) : undefined
     return { status: 'failed', error: r.status === 'failed' ? r.error : '发布没有执行', ...(version ? { version } : {}) }
   }
 
-  /** 用 --dry-run 问脚本它要发布哪个提交：必须就是 commit（测过的那个）。一致返回 undefined，否则返回原因。 */
-  private async verifyCommit(project: ProjectConfig, commit: string): Promise<string | undefined> {
+  /** 只把落后远端的 main 与漏推的版本 tag 补上（脚本不支持时什么都不做）。 */
+  async catchUp(): Promise<CommitReleaseOutcome> {
+    const prev = this.current
+    if (prev.phase === 'releasing') return { status: 'busy' }
+    this.set({ phase: 'releasing', level: 'patch' })
+    let project: ProjectConfig | undefined
+    try {
+      project = await this.deps.getProject()
+    } catch (e) {
+      this.set(prev)
+      return { status: 'failed', error: e instanceof Error ? e.message : String(e) }
+    }
+    if (!project) {
+      this.set(prev)
+      return { status: 'failed', error: '找不到要发布的项目' }
+    }
+    return this.runCatchUp(project, prev, await this.skipArgs(project))
+  }
+
+  /** 脚本声明支持时，自动发布跳过连不上的远端（TK-696）。 */
+  private async skipArgs(project: ProjectConfig): Promise<string[]> {
+    const declares = this.deps.declares ?? releaseScriptDeclares
+    return (await declares(project.repoPath, 'RELEASE_SUPPORTS_SKIP_UNREACHABLE')) ? ['--skip-unreachable'] : []
+  }
+
+  private async runCatchUp(project: ProjectConfig, prev: ReleaseState, skip: readonly string[]): Promise<CommitReleaseOutcome> {
+    if (skip.length === 0) {
+      this.set(prev)
+      return { status: 'nothing' }
+    }
     const r = await runLogged({
       repoPath: project.repoPath,
       script: 'scripts/release.sh',
-      args: ['patch', '--commit', commit, '--dry-run'],
+      args: ['--catch-up', ...skip],
+      logDir: this.deps.logDir,
+      logPrefix: 'release-catch-up',
+      label: '发布脚本（补推远端）',
+      env: withToolPath(this.deps.env ?? process.env, this.deps.home ?? homedir()),
+      spawn: this.deps.spawn
+    })
+    this.set(prev)
+    const { push } = await readReleaseMarkers(r.logFile)
+    // 推送失败时脚本以非零退出，结果在标记里
+    if (r.status === 'failed' && !push) return { status: 'failed', error: r.error }
+    return { status: 'nothing', ...(push ? { push } : {}) }
+  }
+
+  /** 用 --dry-run 问脚本它要发布哪个提交：必须就是 commit（测过的那个）。一致返回 undefined，否则返回原因。 */
+  private async verifyCommit(project: ProjectConfig, commit: string, skip: readonly string[]): Promise<string | undefined> {
+    const r = await runLogged({
+      repoPath: project.repoPath,
+      script: 'scripts/release.sh',
+      args: ['patch', '--commit', commit, '--dry-run', ...skip],
       logDir: this.deps.logDir,
       logPrefix: 'release-check',
       label: '发布脚本（核对提交）',

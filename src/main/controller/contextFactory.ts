@@ -592,6 +592,7 @@ export class ContextFactory {
       blocked: async () => blockingFixesText(await board.listTasks()),
       mainBranch: () => ctx.cfg.mainBranch,
       release: (commit) => releaser.releaseCommit(commit),
+      catchUp: () => releaser.catchUp(),
       notify: (text) => notifyUser(text),
       log: (m) => console.log(m)
     })
