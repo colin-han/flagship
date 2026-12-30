@@ -33,6 +33,7 @@ export interface MergeChecksForm {
   full: FullTestCommandForm[]
   nightly: boolean
   nightlyAt: string
+  autoRelease: boolean
   /** 合并前验证 */
   verify: boolean
   verifyRequired: string
@@ -47,7 +48,7 @@ export interface MergeChecksForm {
   quickTestFiles: string
 }
 
-export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], full: [], nightly: false, nightlyAt: DEFAULT_NIGHTLY_AT, verify: false, verifyRequired: '', verifyGroups: [], verifyReference: '', verifySlot: DEFAULT_VERIFY_SLOT, notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
+export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], full: [], nightly: false, nightlyAt: DEFAULT_NIGHTLY_AT, autoRelease: false, verify: false, verifyRequired: '', verifyGroups: [], verifyReference: '', verifySlot: DEFAULT_VERIFY_SLOT, notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
 
 export const EMPTY_TIER_FORM: MergeCheckTierForm = { name: '', when: '', commands: '' }
 
@@ -59,6 +60,7 @@ export function mergeChecksFormOf(mc: MergeChecks | undefined): MergeChecksForm 
     full: (mc.full?.commands ?? []).map((c) => ({ run: c.run, retry: c.retry ?? '' })),
     nightly: mc.full?.nightly === true,
     nightlyAt: mc.full?.nightlyAt ?? DEFAULT_NIGHTLY_AT,
+    autoRelease: mc.full?.autoRelease === true,
     verify: mc.verify?.enabled === true,
     verifyRequired: mc.verify?.required.join('\n') ?? '',
     verifyGroups: (mc.verify?.groups ?? []).map((g) => ({ name: g.name, files: g.files.join('\n'), run: g.run })),
@@ -92,7 +94,7 @@ export function mergeChecksOfForm(f: MergeChecksForm): MergeChecksParse {
   const notes = f.notes.trim() === '' ? undefined : f.notes
   const fullCommands = f.full.map((c) => ({ run: c.run.trim(), retry: c.retry.trim() })).filter((c) => c.run !== '' || c.retry !== '')
   if (fullCommands.some((c) => c.run === '')) return { ok: false, error: '全量测试：填了重跑命令的，也要填运行的命令' }
-  const full = fullCommands.length > 0 ? { commands: fullCommands, nightly: f.nightly, nightlyAt: f.nightlyAt } : undefined
+  const full = fullCommands.length > 0 ? { commands: fullCommands, nightly: f.nightly, nightlyAt: f.nightlyAt, autoRelease: f.nightly && f.autoRelease } : undefined
   const groups = f.verifyGroups.map((g) => ({ name: g.name.trim(), files: splitLines(g.files), run: g.run.trim() })).filter((g) => g.name !== '' || g.files.length > 0 || g.run !== '')
   const required = splitLines(f.verifyRequired)
   const reference = f.verifyReference.trim()

@@ -73,6 +73,8 @@ export interface FullTestView {
   mergedSincePass?: number
   /** 有没有通过过 */
   everPassed: boolean
+  /** 项目没有发布方式（不能打开自动发布）的原因 */
+  releaseUnavailable?: string
 }
 
 const CLOSED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])

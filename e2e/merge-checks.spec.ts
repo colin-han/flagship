@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
@@ -80,6 +80,10 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await editor.getByLabel('全量测试第 1 条的重跑命令').fill('yarn e2e {files}')
   await editor.getByTestId('full-test-nightly').check()
   await editor.getByTestId('full-test-nightly-at').fill('21:30')
+  // 自动发布（TK-686）：仓库里没有发布脚本时打不开，写明原因
+  const auto = editor.getByTestId('full-test-auto-release')
+  await expect(auto).toBeDisabled()
+  await expect(editor.getByTestId('full-test-auto-release-hint')).toContainText('没有 scripts/release.sh')
   await expect(bar).toContainText('● 1 项未保存')
   await expect(form.locator('[data-testid="project-nav-merge"] .settings-nav-dot')).toBeVisible()
   await page.screenshot({ path: screenshotPath('131-project-settings-merge-checks') })
@@ -91,6 +95,17 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   expect(readCfg().mergeChecks?.full).toEqual({ commands: [{ run: 'yarn e2e', retry: 'yarn e2e {files}' }], nightly: true, nightlyAt: '21:30' })
   await editor.getByTestId('full-test-editor').scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('685-settings-full-test') })
+  // 有了支持 --commit 的脚本就能打开
+  mkdirSync(join(app.env.repoPath, 'scripts'), { recursive: true })
+  writeFileSync(join(app.env.repoPath, 'scripts', 'release.sh'), '# --commit\n')
+  await editor.getByTestId('full-test-nightly-at').fill('21:45')
+  await bar.getByRole('button', { name: '保存' }).click()
+  await expect(auto).toBeEnabled()
+  await auto.check()
+  await bar.getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => readCfg().mergeChecks?.full).toMatchObject({ nightly: true, autoRelease: true })
+  await auto.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('686-settings-auto-release') })
   await expect.poll(() => reviewerPrompt()).toContain('改界面时跑 e2e')
   expect(reviewerPrompt()).not.toContain('yarn e2e') // 由 app 执行，不进提示词
 

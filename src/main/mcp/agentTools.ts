@@ -133,7 +133,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     commands: z.array(z.string()),
     tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()).min(1), commands: z.array(z.string()) })).optional(),
     full: z
-      .object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() })).min(1), nightly: z.boolean().optional(), nightlyAt: z.string().optional() })
+      .object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() })).min(1), nightly: z.boolean().optional(), nightlyAt: z.string().optional(), autoRelease: z.boolean().optional() })
       .optional(),
     verify: z
       .object({ enabled: z.boolean().optional(), required: z.array(z.string()), groups: z.array(z.object({ name: z.string(), files: z.array(z.string()), run: z.string() })), reference: z.string().optional(), slot: z.enum(MODEL_SLOTS).optional() })

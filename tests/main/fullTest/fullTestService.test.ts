@@ -38,7 +38,7 @@ const FAIL = (...names: string[]): { output: string; ok: false } => ({ output: n
 const A = 'tests/a.test.ts > 甲'
 const B = 'tests/b.test.ts > 乙'
 
-function make(): FullTestService {
+function make(autoRelease?: FullTestDeps['release']): FullTestService {
   const git: FullTestDeps['git'] = async (_cwd, args) => {
     const ok = (stdout: string): { code: number; stdout: string; stderr: string } => ({ code: 0, stdout, stderr: '' })
     const idx = (ref: string): number => (ref.startsWith('refs/heads/') ? commits.length - 1 : commits.indexOf(ref))
@@ -53,6 +53,7 @@ function make(): FullTestService {
   }
   const svc = new FullTestService({
     dir, board, git, now: clock.now, appActor: 'app',
+    ...(autoRelease ? { release: autoRelease } : {}),
     appendEvent: (e) => events.append(e),
     repo: () => ({ path: '/repo', mainBranch: 'develop' }),
     config: () => config,
@@ -324,9 +325,19 @@ describe('失败处理', () => {
     ran.length = 0
     run = (c) => (c === 'make check' ? { ...FAIL(A), timedOut: true } : {})
     await runAll(s)
-    // 整条命令跑不过：后面的不再跑
-    expect(ran).toEqual(['make check', 'make check'])
+    // 超时的命令：后面的命令照跑，但这次不算全部通过（没跑到的测试没有结果）
+    expect(ran).toEqual(['make check', 'make check', 'make e2e'])
     expect((await fixes()).at(-1)?.testFix).toMatchObject({ kind: 'stable', tests: ['命令失败：make check'] })
+  })
+
+  it('一条命令稳定失败：后面的命令照跑，各自的失败都建任务', async () => {
+    config = { commands: [{ run: 'yarn lint' }, { run: 'yarn test' }] }
+    const s = await boot()
+    run = (c) => (c === 'yarn lint' ? { ok: false, output: 'lint 报错' } : c === 'yarn test' ? FAIL(A) : {})
+    await runAll(s)
+    expect(ran).toEqual(['yarn lint', 'yarn lint', 'yarn test', 'yarn test'])
+    // 同一次运行的稳定失败合成一个修复任务
+    expect((await fixes()).map((t) => t.testFix?.tests)).toEqual([['命令失败：yarn lint', A]])
   })
 })
 
@@ -373,6 +384,23 @@ describe('阶段完成前', () => {
     expect(await s.phaseBlock('P-1')).toBeUndefined()
   })
 
+  it('同一提交上通过过，之后又稳定失败：阶段不能完成；修好并再次通过后才放行', async () => {
+    await merged({ phase: 'P-1' })
+    const s = await boot()
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+    run = () => FAIL(A)
+    await runAll(s)
+    const msg = await s.phaseBlock('P-1')
+    const [fix] = await fixes()
+    expect([msg?.includes(fix.id), fix.phase]).toEqual([true, 'P-1'])
+    commits.push('c9'.padEnd(40, '0'))
+    await finish(fix.id)
+    run = () => ({})
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+  })
+
   it('偶发失败不挡阶段', async () => {
     await merged({ phase: 'P-1' })
     run = (c) => (c === 'yarn test' ? FAIL(A) : {})
@@ -408,4 +436,53 @@ it('升级后：旧的拦截清单按现在的任务重写，说明一次', asyn
   s.stop()
   await boot()
   expect(told).toHaveLength(1)
+})
+
+describe('每晚通过后请求自动发布（TK-686）', () => {
+  let requested: string[]
+  const bootAuto = async (): Promise<FullTestService> => {
+    requested = []
+    const s = make({ request: async (c) => void requested.push(c), tick: async () => undefined, working: false, unavailable: async () => undefined })
+    await s.start()
+    return s
+  }
+  const night = async (s: FullTestService, day: number): Promise<void> => {
+    clock.advance(at(day, 20, 1) - clock.now())
+    await s.tick()
+    await s.stopped()
+  }
+  beforeEach(() => {
+    config = { commands: [{ run: 'yarn test' }], nightly: true }
+  })
+
+  it('每晚通过（含偶发失败）才请求；手动、阶段完成前的不请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    await runAll(s)
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await merged({ phase: 'P-1' })
+    await s.phaseBlock('P-1')
+    await s.stopped()
+    expect(requested).toEqual([])
+    await merged()
+    run = (_c, times) => (times === 1 ? FAIL(A) : {})
+    await night(s, 1)
+    expect(requested).toEqual([commits[commits.length - 1]])
+  })
+
+  it('稳定失败不请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    run = () => FAIL(B)
+    await night(s, 1)
+    expect(requested).toEqual([])
+  })
+
+  it('到点时这个提交白天已经通过：照样请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    await runAll(s)
+    await night(s, 1)
+    expect(requested).toEqual([commits[commits.length - 1]])
+  })
 })

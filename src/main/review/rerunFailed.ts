@@ -10,7 +10,7 @@ export interface TestFailure {
 }
 
 /** 认不出是哪个测试失败时，用命令代替测试名。 */
-export const commandFailure = (command: string): string => `命令失败：${command}`
+const commandFailure = (command: string): string => `命令失败：${command}`
 
 export const namesOf = (list: readonly TestFailure[]): string[] => [...new Set(list.flatMap((f) => f.names))]
 
@@ -21,7 +21,7 @@ export async function rerunFailed(o: {
   /** 只重跑这些测试文件的命令；没有 = 重跑整条命令 */
   retry: ((files: readonly string[]) => string) | undefined
   exec: (command: string) => Promise<CommandResult>
-}): Promise<{ stable: TestFailure[]; flaky: TestFailure[] }> {
+}): Promise<{ stable: TestFailure[]; flaky: TestFailure[]; /** 有一次超时：后面没跑到的测试没有结果 */ timedOut: boolean }> {
   const { command, first } = o
   const out: { stable: TestFailure[]; flaky: TestFailure[] } = { stable: [], flaky: [] }
   const names = failedTestNames(first.output)
@@ -41,5 +41,5 @@ export async function rerunFailed(o: {
     add(out.stable, failed.filter((x) => again.includes(x)), second.output)
     add(out.flaky, [...new Set([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))])], first.output)
   }
-  return out
+  return { ...out, timedOut: first.timedOut === true || second.timedOut === true }
 }

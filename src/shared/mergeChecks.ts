@@ -36,6 +36,8 @@ export interface FullTestConfig {
   nightly?: boolean
   /** 每晚几点（HH:mm，本机时区）；不设 = 20:00 */
   nightlyAt?: string
+  /** 每晚通过后自动发布测过的提交；不设 = 关闭 */
+  autoRelease?: boolean
 }
 
 /** 一组可以单独运行的测试。 */
@@ -180,7 +182,7 @@ export function migrateStressChecks(raw: Record<string, unknown>): Record<string
 function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('全量测试必须是对象')
-  checkKeys(raw, ['commands', 'nightly', 'nightlyAt'], '全量测试')
+  checkKeys(raw, ['commands', 'nightly', 'nightlyAt', 'autoRelease'], '全量测试')
   const L = MERGE_CHECK_LIMITS
   const list = raw['commands']
   if (!Array.isArray(list) || list.length === 0) throw new Error('全量测试的命令至少要有一条')
@@ -199,7 +201,10 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   const at = raw['nightlyAt']
   if (at !== undefined && at !== null && (typeof at !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(at))) throw new Error('每晚运行的时间必须是 HH:mm，如 20:00')
   if (raw['nightly'] !== undefined && raw['nightly'] !== null && typeof raw['nightly'] !== 'boolean') throw new Error('每晚运行必须是 true 或 false')
-  return { commands, ...(raw['nightly'] === true ? { nightly: true } : {}), ...(typeof at === 'string' && at !== DEFAULT_NIGHTLY_AT ? { nightlyAt: at } : {}) }
+  const auto = raw['autoRelease']
+  if (auto !== undefined && auto !== null && typeof auto !== 'boolean') throw new Error('自动发布必须是 true 或 false')
+  if (auto === true && raw['nightly'] !== true) throw new Error('自动发布只由每晚那次全量测试触发，要同时打开「每晚自动运行」')
+  return { commands, ...(raw['nightly'] === true ? { nightly: true } : {}), ...(typeof at === 'string' && at !== DEFAULT_NIGHTLY_AT ? { nightlyAt: at } : {}), ...(auto === true ? { autoRelease: true } : {}) }
 }
 
 function normalizeVerify(raw: unknown): VerifyConfig | undefined {

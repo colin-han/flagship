@@ -24,10 +24,11 @@ import type { GitResult } from '../artifacts/artifactGit'
 import { killLeftover } from '../review/leftoverProcess'
 import { LoggedCommands, tail, type CommandResult, type ExecCommand } from '../review/loggedCommands'
 import { RunProgress, addHistory, readHistory, stepKey } from '../review/mergeProgress'
-import { commandFailure, namesOf, rerunFailed, type TestFailure } from '../review/rerunFailed'
+import { namesOf, rerunFailed, type TestFailure } from '../review/rerunFailed'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { NewEvent } from '../store/eventLog'
+import type { AutoRelease } from './autoRelease'
 import type { FullTestDir } from './fullTestDir'
 import { takeStressMigrationNotice } from './stressMigration'
 
@@ -39,14 +40,17 @@ import { takeStressMigrationNotice } from './stressMigration'
  *   已有没做完的任务在修同样的测试时，只追加进展。
  * - 稳定失败没修好时，在 git 公共目录写标记文件，发布脚本据此拒绝发布。
  *
+ * 每晚那次通过后请求自动发布（autoRelease.ts）。
  * `full-test.json` 记着正在跑的、排着的和上次的结果；app 重启后没跑完的重新跑。
  */
 
 export const FULL_TEST_FILE = 'full-test.json'
 const HISTORY_FILE = 'full-test-history.json'
 const PROC_FILE = 'full-test-proc.json'
-/** 发布拦截标记；沿用压力段时期的文件名，发布脚本读它 */
-export const RELEASE_BLOCK_FILE = 'flagship-stress-pending'
+/** 发布拦截标记，发布脚本读它 */
+export const RELEASE_BLOCK_FILE = 'flagship-release-blocked'
+/** 旧文件名：项目里还没更新的发布脚本只认它，两个一起写 */
+export const LEGACY_BLOCK_FILE = 'flagship-stress-pending'
 /** 每条命令的时长上限：完整的端到端测试可能很久。 */
 export const COMMAND_TIMEOUT_SEC = 2 * 60 * 60
 /** 因环境问题没跑成，隔这么久再试。 */
@@ -86,6 +90,8 @@ export interface FullTestDeps {
   busy: () => string | undefined
   notifyUser: (text: string, ref?: string) => Promise<void>
   onChange: () => void
+  /** 每晚通过后的自动发布（TK-686） */
+  release?: Pick<AutoRelease, 'request' | 'tick' | 'working' | 'unavailable'>
   appActor: string
   now: () => number
   log: (m: string) => void
@@ -103,7 +109,7 @@ interface Current extends FullTestCurrent {
 interface Outcome {
   stable: TestFailure[]
   flaky: TestFailure[]
-  /** 全部命令都执行过 */
+  /** 没有命令超时：超时的命令后面还没跑到的测试没有结果，不能算「全部通过」 */
   complete: boolean
 }
 
@@ -166,7 +172,7 @@ export class FullTestService {
 
   /** 正在跑：项目不能算空闲。 */
   get working(): boolean {
-    return this.cur !== undefined
+    return this.cur !== undefined || this.d.release?.working === true
   }
 
   get current(): FullTestCurrent | undefined {
@@ -189,6 +195,7 @@ export class FullTestService {
     await this.load()
     await this.checkNightly()
     this.kick()
+    await this.d.release?.tick()
   }
 
   private async checkNightly(): Promise<void> {
@@ -209,7 +216,11 @@ export class FullTestService {
       s.nightly = { at, due }
       if (!unchanged) this.add(s, 'nightly')
     })
-    if (unchanged) await this.event(`每晚全量测试跳过：${this.d.repo().mainBranch} 从上次通过到现在没有变化`)
+    if (unchanged) {
+      await this.event(`每晚全量测试跳过：${this.d.repo().mainBranch} 从上次通过到现在没有变化`)
+      // 白天已经测过的提交，也算这一晚通过
+      await this.d.release?.request(head)
+    }
   }
 
   /** 用户手动开始；正在跑就并进去。 */
@@ -265,10 +276,13 @@ export class FullTestService {
     await this.load()
     const head = await this.head()
     if (head === undefined) return '读不到主工作分支的提交'
-    if (this.state.passed?.commit === head) return undefined
     const tasks = await this.d.board.listTasks()
-    const at = this.state.phases?.[phaseId]
-    if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    // 放行前先看有没有没修好的稳定失败：同一提交上通过过，也不能完成阶段（TK-691）
+    if (blockingFixes(tasks).length === 0) {
+      if (this.state.passed?.commit === head) return undefined
+      const at = this.state.phases?.[phaseId]
+      if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    }
     const reason: FullTestReason = `phase:${phaseId}`
     if (this.cur && this.cur.why === undefined) {
       // 正在测的提交缺这个阶段的改动时，跑完再来一次
@@ -303,7 +317,9 @@ export class FullTestService {
     const { current } = this
     const waiting = current ? undefined : this.waiting()
     const since = this.state.passed && (await this.mergedSince(this.state.passed.commit))
+    const releaseUnavailable = await this.d.release?.unavailable()
     return {
+      ...(releaseUnavailable !== undefined ? { releaseUnavailable } : {}),
       configured: cfg !== undefined,
       everPassed: this.state.passed !== undefined,
       ...(cfg?.nightly ? { nightlyAt: cfg.nightlyAt ?? DEFAULT_NIGHTLY_AT } : {}),
@@ -397,6 +413,7 @@ export class FullTestService {
         this.notePhases(s, pending, commit)
       })
       await this.event(`全量测试跳过（${reasonsText(pending)}）：这个提交已经通过`)
+      if (pending.includes('nightly')) await this.d.release?.request(commit)
       return true
     }
     await this.execute(cfg, commit)
@@ -511,11 +528,8 @@ export class FullTestService {
       })
       out.stable.push(...r.stable)
       out.flaky.push(...r.flaky)
-      // 不是某个测试失败（如装依赖、构建）：后面的命令多半也跑不了
-      if (namesOf(out.stable).includes(commandFailure(c.run)) && i < commands.length - 1) {
-        out.complete = false
-        break
-      }
+      // 超时：这条命令后面没跑到的测试没有结果，这次不足以判断它们通过了（TK-691）
+      if (r.timedOut) out.complete = false
     }
     return out
   }
@@ -555,6 +569,7 @@ export class FullTestService {
     const made = fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : ''
     await this.event(`全量测试 #${n}（${reasonsText(reasons)}）${resultText(result)}，用时 ${result.minutes} 分钟，${this.short(commit)}${made}`, fixes[0])
     await this.syncMarker()
+    if (passed && reasons.includes('nightly')) await this.d.release?.request(commit)
     // 每晚和阶段完成前的只在没通过时说；手动开始的，结果都告诉用户
     if (!passed) await this.d.notifyUser(`全量测试没通过（${reasonsText(reasons)}，${this.short(commit)}）：稳定失败 ${stable.length} 个${flaky.length > 0 ? `，偶发失败 ${flaky.length} 个` : ''}${made}。稳定失败修好前不能发布。`, fixes[0])
     else if (reasons.includes('manual')) await this.d.notifyUser(`全量测试${resultText(result)}（${this.short(commit)}，用时 ${result.minutes} 分钟）${made}。`)
@@ -622,9 +637,11 @@ export class FullTestService {
       if (content === this.lastMarker) return
       const r = await this.git(['rev-parse', '--path-format=absolute', '--git-common-dir'])
       if (r.code !== 0) return
-      const file = join(r.stdout.trim(), RELEASE_BLOCK_FILE)
-      if (content === undefined) await unlink(file).catch(() => undefined)
-      else await writeFileAtomic(file, content)
+      for (const name of [RELEASE_BLOCK_FILE, LEGACY_BLOCK_FILE]) {
+        const file = join(r.stdout.trim(), name)
+        if (content === undefined) await unlink(file).catch(() => undefined)
+        else await writeFileAtomic(file, content)
+      }
       this.lastMarker = content
     } catch (e) {
       this.d.log(`[全量测试] 同步发布拦截标记失败：${errText(e)}`)
