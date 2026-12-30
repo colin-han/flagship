@@ -1,0 +1,192 @@
+import { createHash } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import type { NestedRisk, NestedRiskKind } from '../../shared/nestedRisk'
+import { findNestedRepos, realDeps, type GitDeps } from './gitStatus'
+
+/**
+ * 删除 worktree 之前检查里面的子仓库（TK-665）：子仓库通常被主仓库忽略，`git worktree remove` 不会因为它们拒绝，归档也不保存。
+ * 只做本地判断，不联网；任何一步失败都算有问题，不当作没问题。
+ */
+
+/** 子仓库扫描的深度；依赖目录与 .git 之外都看（构建目录、隐藏目录里也可能放着仓库） */
+const MAX_DEPTH = 4
+const SKIP = new Set(['node_modules', '.git'])
+/** 每条风险列几个示例 */
+const DETAILS = 5
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const realpathOr = (p: string): Promise<string> => fs.realpath(p).catch(() => path.resolve(p))
+const within = (a: string, b: string): boolean => {
+  const rel = path.relative(b, a)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+const lines = (out: string): string[] => out.split('\n').filter((l) => l !== '')
+
+function risk(worktree: string, repo: string, kind: NestedRiskKind, count: number, details: string[], fingerprint: string): NestedRisk {
+  const id = createHash('sha256').update([worktree, repo, kind, fingerprint].join('\0')).digest('hex').slice(0, 16)
+  return { id, worktree, repo, kind, count, details: details.slice(0, DETAILS) }
+}
+
+/** 读不了的目录要报出来（gitStatus 的 realFs 会当成空目录） */
+const strictDeps = (deps: GitDeps): GitDeps => ({
+  run: deps.run,
+  fs: {
+    ...deps.fs,
+    subdirs: async (dir) => (await fs.readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory() && !SKIP.has(d.name)).map((d) => d.name)
+  }
+})
+
+const nestedIn = (root: string, deps: GitDeps): Promise<string[]> => findNestedRepos(root, strictDeps(deps), { maxDepth: MAX_DEPTH, hidden: true, descend: true })
+
+interface Ref {
+  oid: string
+  name: string
+}
+
+async function refsOf(deps: GitDeps, dir: string): Promise<Ref[]> {
+  return lines(await deps.run(dir, ['for-each-ref', '--format=%(objectname) %(objecttype) %(refname)'])).flatMap((l) => {
+    const [oid, type, name] = l.split(' ') as [string, string, string]
+    return type === 'commit' || type === 'tag' ? [{ oid, name }] : []
+  })
+}
+
+/** HEAD 指向的提交；还没有任何提交返回 undefined */
+async function headOf(deps: GitDeps, dir: string): Promise<string | undefined> {
+  try {
+    return (await deps.run(dir, ['rev-parse', '--verify', '-q', 'HEAD'])).trim()
+  } catch (e) {
+    await deps.run(dir, ['symbolic-ref', '-q', 'HEAD']).catch(() => {
+      throw e
+    })
+    return undefined
+  }
+}
+
+/** 只在 tips 里、不在 excludes 里的提交 */
+async function onlyIn(deps: GitDeps, dir: string, tips: readonly string[], excludes: readonly string[]): Promise<string[]> {
+  if (tips.length === 0) return []
+  return lines(await deps.run(dir, ['rev-list', '--ignore-missing', ...new Set(tips), ...[...new Set(excludes)].map((o) => `^${o}`)]))
+}
+
+const subjects = async (deps: GitDeps, dir: string, oids: readonly string[]): Promise<string[]> =>
+  Promise.all(oids.slice(0, DETAILS).map(async (o) => (await deps.run(dir, ['log', '-n1', '--format=%h %s', o])).trim()))
+
+/** 删除之后仍在的仓库：本项目里不删的目录中的子仓库（主工作目录等） */
+async function survivorTips(deps: GitDeps, repoPath: string, doomed: readonly string[]): Promise<string[]> {
+  const listed = lines(await deps.run(repoPath, ['worktree', 'list', '--porcelain'])).filter((l) => l.startsWith('worktree '))
+  const dirs = await Promise.all(listed.map((l) => realpathOr(l.slice('worktree '.length))))
+  const tips: string[] = []
+  for (const root of new Set([await realpathOr(repoPath), ...dirs])) {
+    if (doomed.some((d) => within(root, d))) continue
+    // 别处的仓库读不了只是少排除一些提交（结果偏保守），不算这次删除的问题
+    const rels = await nestedIn(root, deps).catch(() => [])
+    for (const rel of rels) {
+      const dir = path.join(root, rel)
+      try {
+        tips.push(...(await refsOf(deps, dir)).map((r) => r.oid))
+        const head = await headOf(deps, dir)
+        if (head) tips.push(head)
+      } catch (e) {
+        console.warn(`[子仓库检查] 读取 ${dir} 失败：${errText(e)}`)
+      }
+    }
+  }
+  return tips
+}
+
+async function uncommitted(deps: GitDeps, worktree: string, rel: string, dir: string): Promise<NestedRisk[]> {
+  const parts = (await deps.run(dir, ['status', '--porcelain', '-z', '--untracked-files=all'])).split('\0')
+  const files: string[] = []
+  const marks: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i] as string
+    if (entry === '') continue
+    const xy = entry.slice(0, 2)
+    const file = entry.slice(3)
+    if (/[RC]/.test(xy)) i++ // 下一项是改名前的路径
+    const st = await fs.lstat(path.join(dir, file)).catch(() => undefined)
+    files.push(file)
+    marks.push(`${xy} ${file} ${st ? `${st.size} ${st.mtimeMs}` : '-'}`)
+  }
+  return files.length === 0 ? [] : [risk(worktree, rel, 'uncommitted', files.length, files, marks.sort().join('\n'))]
+}
+
+interface Scan {
+  deps: GitDeps
+  repoPath: string
+  doomed: readonly string[]
+  survivors?: Promise<string[]>
+}
+
+async function checkRepo(s: Scan, worktree: string, worktreeGitDir: string, rel: string): Promise<NestedRisk[]> {
+  const { deps } = s
+  const dir = path.join(worktree, rel)
+  // .git 损坏时 git 会一直向上找到外层仓库，看起来是干净的
+  const top = (await deps.run(dir, ['rev-parse', '--show-toplevel'])).trim()
+  if ((await realpathOr(top)) !== (await realpathOr(dir))) throw new Error('.git 无法识别')
+  const out = await uncommitted(deps, worktree, rel, dir)
+  const common = await realpathOr((await deps.run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim())
+  // 仓库数据随这次删除一起没了（独立克隆、子模块），还是留在别处（共用仓库的 worktree）
+  const lost = [...s.doomed, worktreeGitDir].some((d) => within(common, d))
+  const refs = await refsOf(deps, dir)
+  const head = await headOf(deps, dir)
+  const tips = head ? [head] : []
+  if (!lost) {
+    const kept = refs.filter((r) => /^refs\/(heads|tags|remotes)\//.test(r.name)).map((r) => r.oid)
+    const loose = await onlyIn(deps, dir, tips, kept)
+    if (loose.length > 0) out.push(risk(worktree, rel, 'detached', loose.length, await subjects(deps, dir, loose), [...loose].sort().join('\n')))
+    return out
+  }
+  tips.push(...refs.filter((r) => !r.name.startsWith('refs/remotes/') && r.name !== 'refs/stash').map((r) => r.oid))
+  const remotes = refs.filter((r) => r.name.startsWith('refs/remotes/')).map((r) => r.oid)
+  let only = await onlyIn(deps, dir, tips, remotes)
+  if (only.length > 0) {
+    s.survivors ??= survivorTips(deps, s.repoPath, s.doomed)
+    only = await onlyIn(deps, dir, tips, [...remotes, ...(await s.survivors)])
+  }
+  if (only.length > 0) out.push(risk(worktree, rel, 'commits', only.length, await subjects(deps, dir, only), [...only].sort().join('\n')))
+  if (refs.some((r) => r.name === 'refs/stash')) {
+    const stashes = lines(await deps.run(dir, ['stash', 'list', '--format=%H %gs']))
+    if (stashes.length > 0) out.push(risk(worktree, rel, 'stash', stashes.length, stashes.map((l) => l.slice(l.indexOf(' ') + 1)), stashes.join('\n')))
+  }
+  return out
+}
+
+/**
+ * 扫描 targets 里的子仓库。doomed 是这次操作要删除的全部 worktree（缺省 = targets），里面的内容不能算「别处还有」。
+ * 不存在的目录跳过；没有子仓库时不执行任何 git 命令。
+ */
+export async function scanNestedRisks(repoPath: string, targets: readonly string[], opts: { doomed?: readonly string[]; deps?: GitDeps } = {}): Promise<NestedRisk[]> {
+  const deps = opts.deps ?? realDeps
+  const s: Scan = { deps, repoPath, doomed: await Promise.all((opts.doomed ?? targets).map(realpathOr)) }
+  const out: NestedRisk[] = []
+  for (const worktree of targets) {
+    if (!(await deps.fs.exists(worktree))) continue
+    const real = await realpathOr(worktree)
+    const failed = (rel: string, e: unknown): NestedRisk => risk(worktree, rel, 'error', 0, [errText(e)], errText(e))
+    let rels: string[]
+    try {
+      rels = await nestedIn(real, deps)
+    } catch (e) {
+      out.push(failed('', e))
+      continue
+    }
+    if (rels.length === 0) continue
+    let gitDir: string
+    try {
+      gitDir = await realpathOr((await deps.run(real, ['rev-parse', '--absolute-git-dir'])).trim())
+    } catch (e) {
+      out.push(failed('', e))
+      continue
+    }
+    for (const rel of rels) {
+      try {
+        out.push(...(await checkRepo(s, worktree, gitDir, rel)))
+      } catch (e) {
+        out.push(failed(rel, e))
+      }
+    }
+  }
+  return out
+}

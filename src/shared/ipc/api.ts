@@ -81,7 +81,7 @@ export interface FlagshipApi {
   /** 已归档项目的归档记录（archive.json：归档时间、释放空间、压缩包路径…）；旧式归档（没有压缩包）为 null */
   archiveInfo(slug: string): Promise<ArchiveInfo | null>
   /** 归档（D-69）：停止项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
-  archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
+  archiveProject(slug: string, discard?: string[]): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
   unarchiveProject(slug: string): Promise<UnarchiveResult>
   /** 恢复并打开（TK-523）：reopen = 聚焦已有窗口或新开窗口（总览）；switch = 在发起窗口里切换（侧栏） */
@@ -93,11 +93,13 @@ export interface FlagshipApi {
   /** 确认框数据：预检 + 清单各项大小 + 预计压缩包大小与释放空间 */
   archivePlanView(id: string): Promise<ArchivePlanView>
   /** 确认按清单归档 */
-  archiveRequestConfirm(id: string): Promise<ArchiveResult | { cancelled: true }>
+  archiveRequestConfirm(id: string, discard?: string[]): Promise<ArchiveResult | { cancelled: true }>
   /** 进行中的归档请求 */
   listArchiveRequests(): Promise<ArchiveRequest[]>
   /** 总览窗口取走待弹的确认框（发起窗口已关闭时）；没有为 null */
   takeArchiveConfirm(): Promise<ArchiveConfirmPush | null>
+  /** 删除各 worktree 会丢的子仓库内容（TK-665） */
+  deletePreview(slug: string): Promise<import('../nestedRisk').NestedRisk[]>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */

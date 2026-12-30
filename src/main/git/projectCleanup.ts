@@ -6,6 +6,9 @@ import { ownedMergeDir } from '../review/mergeDir'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projectRemoval'
+import { nestedRiskTitle, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import type { GitDeps } from './gitStatus'
+import { scanNestedRisks } from './nestedRisk'
 
 /**
  * 删除项目（TK-209 / E1）的清理动作：只删确认过的内容。
@@ -97,11 +100,26 @@ export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 's
   return [...dirs]
 }
 
+export interface NestedOpts {
+  /** 用户确认「不要了」的子仓库风险标识 */
+  discard?: readonly string[]
+  deps?: GitDeps
+}
+
+/** 删除项目时会连子仓库内容一起丢的项（预检用）。主仓库的 worktree 列表读不到时没有可删的目录 */
+export async function cleanupRisks(cfg: ProjectConfig, projectDir: string, deps?: GitDeps): Promise<NestedRisk[]> {
+  const entries = await listWorktrees(cfg.repoPath).catch(() => [])
+  const registered = new Set(entries.slice(1).map((e) => e.dir))
+  const dirs: string[] = []
+  for (const d of projectWorktreeDirs(cfg, ownedMergeDir(projectDir, cfg))) if (registered.has(await realpathOr(d))) dirs.push(d)
+  return scanNestedRisks(cfg.repoPath, dirs, deps ? { deps } : {})
+}
+
 /**
  * 删除给定的 worktree（`git worktree remove`，不加 --force）：
  * 目录不存在 / 不是该仓库的 worktree / 是主 worktree / 不干净 都跳过并说明原因。
  */
-export async function removeWorktrees(repoPath: string, dirs: readonly string[]): Promise<ProjectDeleteItem[]> {
+export async function removeWorktrees(repoPath: string, dirs: readonly string[], opts: NestedOpts = {}): Promise<ProjectDeleteItem[]> {
   const out: ProjectDeleteItem[] = []
   const repoReal = await realpathOr(repoPath)
   let entries: WorktreeEntry[]
@@ -140,6 +158,12 @@ export async function removeWorktrees(repoPath: string, dirs: readonly string[])
     if (dirty !== '') {
       const n = dirty.split(/\r?\n/).length
       out.push(item(false, `worktree 不干净（${n} 处未提交改动 / 未跟踪文件），未删除`))
+      continue
+    }
+    // git 不会因为被忽略的子仓库拒绝删除（TK-665）
+    const risks = unconfirmedRisks(await scanNestedRisks(repoPath, [d], { doomed: dirs, ...(opts.deps ? { deps: opts.deps } : {}) }), opts.discard)
+    if (risks.length > 0) {
+      out.push(item(false, `子仓库里有会丢的内容，未删除：${risks.map(nestedRiskTitle).join('、')}`))
       continue
     }
     try {
@@ -219,11 +243,12 @@ export async function removeDataDir(dir: string): Promise<ProjectDeleteItem> {
 export async function cleanupProject(
   dataDir: string,
   cfg: ProjectConfig,
-  opts: { worktrees: boolean; branches: boolean }
+  opts: { worktrees: boolean; branches: boolean; discard?: readonly string[] },
+  deps?: GitDeps
 ): Promise<ProjectDeleteReport> {
   const dir = await deletableDataDir(dataDir, cfg.slug, cfg)
   const items: ProjectDeleteItem[] = []
-  if (opts.worktrees) items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg, ownedMergeDir(dir, cfg)))))
+  if (opts.worktrees) items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg, ownedMergeDir(dir, cfg)), { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
   if (opts.branches) items.push(...(await removeMergedTaskBranches(cfg.repoPath, cfg.mainBranch, cfg.releaseBranch ? [cfg.releaseBranch] : [])))
   items.push(await removeDataDir(dir))
   return { slug: cfg.slug, name: cfg.name, items }

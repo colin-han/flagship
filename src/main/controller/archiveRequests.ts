@@ -47,7 +47,7 @@ export interface ArchiveRequestDeps {
   validate?: (input: { include: readonly ArchivePlanItem[]; cleanup: readonly ArchivePlanItem[] }, scope: PlanScope) => Promise<ResolvedPlan>
   dirBytes: (path: string) => Promise<number>
   /** 按清单归档（停止项目、打包、清理、删 worktree）；用户在忙碌确认框里取消返回 cancelled */
-  archive: (windowId: number | undefined, slug: string, plan: ResolvedPlan) => Promise<ArchiveResult | { cancelled: true }>
+  archive: (windowId: number | undefined, slug: string, plan: ResolvedPlan, discard?: string[]) => Promise<ArchiveResult | { cancelled: true }>
   windowExists: (id: number) => boolean
   /** 发给发起窗口并把它提到前台 */
   sendConfirm: (windowId: number, push: ArchiveConfirmPush) => void
@@ -224,7 +224,7 @@ export class ArchiveRequestService {
   }
 
   /** 用户在确认框里确认：重新校验清单后按清单归档。失败 / 在忙碌确认框里取消都回到「待确认」，可以再试。 */
-  async confirm(windowId: number | undefined, id: string): Promise<ArchiveResult | { cancelled: true }> {
+  async confirm(windowId: number | undefined, id: string, discard?: string[]): Promise<ArchiveResult | { cancelled: true }> {
     const req = await this.need(id)
     if (req.status !== 'confirming' || !req.plan) throw new Error(`归档请求 ${id} 不在待确认状态`)
     // 清单提交后文件可能变了：执行前按同一白名单再校验一次
@@ -232,7 +232,7 @@ export class ArchiveRequestService {
     await this.d.store.update(id, { status: 'archiving', lastError: undefined, ...(windowId !== undefined ? { origin: windowId } : {}) })
     await this.changed()
     try {
-      const r = await this.d.archive(windowId, req.slug, resolved)
+      const r = await this.d.archive(windowId, req.slug, resolved, discard)
       if ('cancelled' in r) {
         await this.d.store.update(id, { status: 'confirming' })
         return r

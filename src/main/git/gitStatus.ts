@@ -228,15 +228,21 @@ export async function repoStatus(dir: string, mainBranch: string, deps: GitDeps 
 const SKIP_DIRS: ReadonlySet<string> = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
 
 /** worktree 根目录下深度 ≤ maxDepth、自带 .git 的子目录（找到后不再向下）。返回相对路径。 */
-export async function findNestedRepos(root: string, deps: GitDeps = realDeps, maxDepth = 2): Promise<string[]> {
+export async function findNestedRepos(
+  root: string,
+  deps: GitDeps = realDeps,
+  opts: { maxDepth?: number; /** 隐藏目录与构建产物也看 */ hidden?: boolean; /** 找到仓库后继续向下找 */ descend?: boolean } = {}
+): Promise<string[]> {
+  const maxDepth = opts.maxDepth ?? 2
   const found: string[] = []
   const walk = async (rel: string, depth: number): Promise<void> => {
     const dir = path.join(root, rel)
     for (const name of (await deps.fs.subdirs(dir)).sort()) {
-      if (name.startsWith('.') || SKIP_DIRS.has(name)) continue
+      if (!opts.hidden && (name.startsWith('.') || SKIP_DIRS.has(name))) continue
       const childRel = rel === '' ? name : path.join(rel, name)
-      if (await deps.fs.exists(path.join(root, childRel, '.git'))) found.push(childRel)
-      else if (depth < maxDepth) await walk(childRel, depth + 1)
+      const isRepo = await deps.fs.exists(path.join(root, childRel, '.git'))
+      if (isRepo) found.push(childRel)
+      if ((!isRepo || opts.descend) && depth < maxDepth) await walk(childRel, depth + 1)
     }
   }
   await walk('', 1)
