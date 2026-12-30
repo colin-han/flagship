@@ -29,7 +29,7 @@ import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import { mutexHolderOf } from '../../shared/mutexResources'
-import { MutexOps } from './mutexOps'
+import { HANDOFF_GRACE_MS, MutexOps } from './mutexOps'
 import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -100,6 +100,8 @@ export class ResourceOps {
   readonly grants: GrantBroker
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
+  /** 正在交回独占的申请里，worker 收到通知后运行过的：停下就说明已收尾 */
+  private readonly wrapping = new Set<string>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
 
   constructor(private readonly h: ResourceOpsHost) {
@@ -125,6 +127,7 @@ export class ResourceOps {
       grants: this.grants,
       sharedHolders: () => this.sharedHolders(),
       taskStates: (rs) => this.taskStates(rs),
+      handbackDone: (r) => this.handbackDone(r),
       apply: (e, def) => this.apply(e, def),
       onChange: () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()),
       onPending: (rs) => void this.onPending(rs),
@@ -296,6 +299,12 @@ export class ResourceOps {
     return r ? { project: r.project, task: r.task } : undefined
   }
 
+  /** 挂起任务等的资源此刻是否都拿得到（D-150：据此决定要不要请 Architect 核对剩下的原因） */
+  resourcesReady(ctx: ProjectContext, t: Task): boolean {
+    const granted = new Set(this.service.snapshot().requests.filter((r) => r.status === 'approved' || r.status === 'suspended' || r.status === 'running').map((r) => r.id))
+    return this.condition.satisfied(ctx, t) && this.mutex.obtainable(ctx, t) && (t.blockedOn?.resources ?? []).every((id) => !id.startsWith('XR-') || granted.has(id))
+  }
+
   /**
    * 授锁前检查申请对应的任务能否执行（TK-509）。项目没打开 / 任务读不到时不判断（按能执行处理）。
    * 挂起且只在等这个申请（waitFor.resources 含它，或没有讨论、依赖已满足、自由文本原因里引用了它）= 能执行（授锁时自动解除挂起）。
@@ -329,6 +338,24 @@ export class ResourceOps {
     if (!r || !ctx) return
     const t = await ctx.board.getTask(r.task).catch(() => undefined)
     if (t?.status === 'todo' && !this.mutex.free(r.project, t)) await this.service.requeue(r.id, '独占期间互斥资源不可用')
+  }
+
+  /**
+   * 交回独占前 worker 停下没有。通知刚发出时会话可能还闲着，没见它运行过的多等一会儿，免得它还没收尾就恢复其他任务。
+   * 任务还没挂起时不算停下。
+   */
+  private async handbackDone(r: ExclusiveRequest): Promise<boolean> {
+    const ctx = this.h.contexts.get(r.project)
+    const { worker, at } = r.handback ?? {}
+    if (!ctx?.activated) return true
+    const status = (await ctx.board.getTask(r.task).catch(() => undefined))?.status
+    if (status === 'in_progress' || status === 'todo') return false
+    if (worker === undefined || at === undefined) return true
+    if (this.sessionRunning(ctx, worker)) {
+      this.wrapping.add(r.id)
+      return false
+    }
+    return this.wrapping.has(r.id) || (this.h.deps.now?.() ?? Date.now()) >= Date.parse(at) + HANDOFF_GRACE_MS
   }
 
   /** 共享持有者数：执行中的共享任务、被让出但会话仍在运行的 worker、有待合并任务且正在运行的 reviewer */
@@ -454,6 +481,15 @@ export class ResourceOps {
         const ctx = this.h.contexts.get(e.request.project)
         const t = ctx ? await ctx.board.getTask(e.request.task).catch(() => undefined) : undefined
         if (ctx && t?.assignee) this.notify(ctx, t.assignee, `resource-expiry:${e.request.id}:${e.windowEnd}`, expiryWarnMessage(t.id, def, e.windowEnd))
+        return
+      }
+      case 'handedBack': {
+        this.wrapping.delete(e.request.id)
+        const ctx = this.h.contexts.get(e.request.project)
+        if (ctx?.activated && e.forced && e.worker && this.sessionRunning(ctx, e.worker)) {
+          this.interruptSession(ctx, e.worker, `释放独占的宽限（${def.preemptGraceMin} 分钟）已到`)
+          await ctx.board.updateTask(e.request.task, APP_EVENT_ACTOR, { note: interruptedNote(e.worker, '释放独占的宽限已到') })
+        }
         return
       }
       case 'windowEnd': {

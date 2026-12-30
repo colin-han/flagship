@@ -186,7 +186,7 @@ export async function makeE2eEnv(): Promise<E2eEnv> {
   // app 设置：claude 指向 stub、空闲 MCP 端口、关掉通知 / 自动更新 / 休眠阻止
   await writeFile(
     join(dataDir, 'settings.json'),
-    JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, hotUpdate: false, preventIdleSleep: false, modelProfiles: { 'Claude Official': officialProfile() } })
+    JSON.stringify({ claudePath: claudeStub, mcpPort, notifications: false, autoUpdate: false, preventIdleSleep: false, modelProfiles: { 'Claude Official': officialProfile() } })
   )
 
   // 首次启动欢迎页（TK-453）：默认标记为已看过，免得遮住其余用例；覆盖欢迎页的用例在 beforeLaunch 里删掉这个文件

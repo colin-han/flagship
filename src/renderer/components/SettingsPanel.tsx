@@ -57,20 +57,6 @@ function Check({ id, effect, checked, disabled, onChange }: { id: string; effect
   )
 }
 
-/** 主题：目前只跟随系统，给出不可改的选择框，让它看起来是一个设置项而不是一行说明。 */
-function ThemeRow(): React.JSX.Element {
-  const m = metaOf('theme')
-  return (
-    <label className="settings-row" data-setting-id="theme">
-      <span className="settings-label">{m.label}</span>
-      <select value="system" disabled aria-label="主题">
-        <option value="system">跟随系统</option>
-      </select>
-      {m.hint ? <Hint text={m.hint} /> : null}
-    </label>
-  )
-}
-
 function SectionBlock({ on, id, children }: { on: readonly SectionId[]; id: SectionId; children: React.ReactNode }): React.JSX.Element | null {
   if (!on.includes(id)) return null
   return (
@@ -358,7 +344,6 @@ export function SettingsPanel(): React.JSX.Element {
               </Field>
             ) : null}
             {show('hangGuard') ? <Check id="hangGuard" effect={eff('hangGuard')} checked={form.hangGuard} onChange={(v) => patchForm({ hangGuard: v })} /> : null}
-            {show('theme') ? <ThemeRow /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="models">
@@ -481,7 +466,6 @@ export function SettingsPanel(): React.JSX.Element {
 
           <SectionBlock on={sections} id="release">
             {show('autoUpdate') ? <Check id="autoUpdate" effect={eff('autoUpdate')} checked={form.autoUpdate} onChange={(v) => patchForm({ autoUpdate: v })} /> : null}
-            {show('hotUpdate') ? <Check id="hotUpdate" effect={eff('hotUpdate')} checked={form.hotUpdate} onChange={(v) => patchForm({ hotUpdate: v })} /> : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="appearance">
@@ -530,25 +514,6 @@ export function SettingsPanel(): React.JSX.Element {
             {show('selfProject') ? (
               <Field id="selfProject" effect={eff('selfProject')} extra={blank(d.selfProject)}>
                 <input value={form.selfProject} onChange={(e) => patchForm({ selfProject: e.target.value })} placeholder={d.selfProject} />
-              </Field>
-            ) : null}
-            {show('releaseBranch') ? (
-              <Field id="releaseBranch">
-                <div className="row">
-                  <input value={form.releaseBranch === '' ? d.releaseBranch : form.releaseBranch} readOnly aria-readonly="true" />
-                  {currentSlug !== null ? (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => {
-                        close()
-                        openProjectSettings()
-                      }}
-                    >
-                      去项目设置
-                    </button>
-                  ) : null}
-                </div>
               </Field>
             ) : null}
             {show('claudePath') ? (

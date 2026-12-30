@@ -56,7 +56,6 @@
 
 .sleep-guard, .commit-icon { cursor: help; }
 .commit-icon { display: inline-flex; }
-.commit-icon.hot { color: var(--orange); }
 /* 左栏底部一行：版本号和图标靠左，两个下拉框靠右 */
 .app-version > .run-mode-select { margin-left: auto; }
 .run-mode-select { font-size: 11px; max-width: 80px; padding: 1px 18px 1px 6px; }

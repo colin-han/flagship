@@ -1,6 +1,6 @@
 import type { TaskSchedule } from './types'
 
-/** 任务"执行时段"（TK-103）：每天重复的时间窗口 `HH:MM-HH:MM`，可跨午夜（如 18:00-09:00）；时区缺省为本机。 */
+/** 任务"每天时段"（TK-103）：每天重复的时间窗口 `HH:MM-HH:MM`，可跨午夜（如 18:00-09:00）；时区缺省为本机。 */
 
 const WINDOW_RE = /^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/
 
@@ -27,7 +27,7 @@ function validTz(tz: string): boolean {
 /** 校验并规范化（窗口补零成 HH:MM-HH:MM）；不合法抛出带原因的错误。 */
 export function normalizeSchedule(s: TaskSchedule): TaskSchedule {
   const w = parseWindow(s.window)
-  if (!w) throw new Error(`执行时段格式必须是 HH:MM-HH:MM（起止不能相同，可跨午夜，如 18:00-09:00），收到：${s.window}`)
+  if (!w) throw new Error(`每天时段格式必须是 HH:MM-HH:MM（起止不能相同，可跨午夜，如 18:00-09:00），收到：${s.window}`)
   const tz = s.tz?.trim()
   if (tz && !validTz(tz)) throw new Error(`未知的时区：${tz}（应为 IANA 时区名，如 Asia/Shanghai）`)
   const p = (n: number): string => String(n).padStart(2, '0')

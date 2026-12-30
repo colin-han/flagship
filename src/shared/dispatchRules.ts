@@ -228,7 +228,7 @@ export interface DispatchPlan {
 export const dispatchWaitsOf = (plan: Pick<DispatchPlan, 'waits' | 'kinds'>): Record<string, DispatchWait> =>
   Object.fromEntries(Object.entries(plan.waits).map(([id, text]) => [id, { text, kind: plan.kinds[id] ?? 'queue' }]))
 
-/** 任务本身不可派的原因（子任务 / 依赖 / 暂停 / 执行时段 / 阶段），与界面的「等待中」同一份判断；可派返回 undefined。 */
+/** 任务本身不可派的原因（子任务 / 依赖 / 暂停 / 每天时段 / 阶段），与界面的「等待中」同一份判断；可派返回 undefined。 */
 export function notReadyReason(t: Task, all: readonly Task[], now: number, phases?: readonly Pick<Phase, 'id' | 'status'>[]): string | undefined {
   const items = readinessItems(t, all, now, phases)
   return items.length === 0 ? undefined : items.map((i) => i.text).join('；')

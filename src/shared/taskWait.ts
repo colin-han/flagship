@@ -62,6 +62,8 @@ export interface TaskWait {
   startNow: 'direct' | 'confirm' | 'blocked' | 'none'
   /** 不能跳过的 */
   blockers: WaitItem[]
+  /** 挂起时写的说明（不是在等的事） */
+  note?: string
 }
 
 /** 派单引擎给出的原因：notReady 条件没满足、gate 资源门槛、quota 额度用完、queue 排队等 worker */
@@ -127,7 +129,7 @@ export function readinessItems(t: Task, all: readonly Task[], now: number, phase
   if (until > now) out.push({ kind: 'time', key: 'time', text: `到${whenOf(until, now)}`, skip: 'direct', ...(t.pausedReason ? { note: t.pausedReason } : {}) })
   if (t.schedule && !inWindow(t.schedule, now)) {
     const next = nextWindowStart(t.schedule, now)
-    const name = `执行时段 ${formatWindow(t.schedule)}`
+    const name = `每天时段 ${formatWindow(t.schedule)}`
     out.push({ kind: 'schedule', key: 'schedule', text: next === undefined ? `等${name}` : `到${whenOf(next, now)}（${name}）`, skip: 'direct' })
   }
   if (t.phase && isHeldByPhase(t, phases)) out.push({ kind: 'phase', key: `phase:${t.phase}`, text: `等阶段 ${t.phase} 开始`, skip: 'direct' })
@@ -251,7 +253,7 @@ function resourceItems(t: Task, ctx: WaitContext): WaitItem[] {
 // ---------- 讨论与写明的原因 ----------
 
 /** app 因资源挂起时写的原因：由资源状态说明，不算「还要等的事」。 */
-const isResourceReason = (reason: string): boolean => isYieldReason(reason) || reason.startsWith(WINDOW_END_REASON)
+export const isResourceReason = (reason: string): boolean => isYieldReason(reason) || reason.startsWith(WINDOW_END_REASON)
 
 function blockedItems(t: Task, ctx: WaitContext): WaitItem[] {
   if (t.status !== 'blocked') return []
@@ -287,7 +289,8 @@ export function taskWaitOf(t: Task, ctx: WaitContext): TaskWait | undefined {
     text: `${items[0].text}${items.length > 1 ? `（共 ${items.length} 件）` : ''}`,
     needsUser: items.some((i) => i.needsUser),
     startNow: blockers.length > 0 ? 'blocked' : items.some((i) => i.skip === 'confirm') ? 'confirm' : items.some((i) => i.skip === 'direct') ? 'direct' : 'none',
-    blockers
+    blockers,
+    ...(t.status === 'blocked' && t.blockedOn?.note ? { note: t.blockedOn.note } : {})
   }
 }
 

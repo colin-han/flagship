@@ -47,7 +47,7 @@ flowchart LR
 - **会话管理**：查看各会话的终端（默认只读，可以切换为干预模式）、实际使用的模型、context 占用。项目空闲时自动休眠，有活时按需唤醒；遇到 token 限额自动挂起，额度恢复后继续。
 - **模型 Profile 与 Model Provider**：全局定义 Provider（官方 Claude、第三方兼容端点、代理等）和 Profile 槽位，项目只需引用一个 Profile。支持按网络环境自动切换 Profile。
 - **状态窗口**：解析各会话的 transcript，按项目 / agent / 任务统计 token 用量与等效金额，并显示实时消耗曲线。
-- **自更新与热更新**：主分支前进后自动构建、安装并重启。只改前端的发布走热更新，各窗口原地刷新界面，不影响正在运行的会话。
+- **自更新**：主分支前进后自动构建、安装并重启，不影响正在运行的会话。
 - **agent 操控 Flagship**：architect 可以经 MCP 修改项目配置、会话、worker 等。每一次修改都先进入待确认队列，由你批准后才执行。
 - **跨项目沟通**：不同项目的 architect 之间可以提问或请求建任务，由 app 中转。
 
@@ -116,7 +116,7 @@ src/
   shared/      主进程与界面共用的类型和逻辑
 tests/         Vitest 单元测试
 e2e/           Playwright 端到端测试
-scripts/       发布、安装、热更新、签名、git 钩子等脚本
+scripts/       发布、安装、签名、git 钩子等脚本
 resources/     图标等打包资源
 docs/
   requirements/  需求与设计文档

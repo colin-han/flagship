@@ -92,7 +92,7 @@ describe('taskChipOf', () => {
   })
 })
 
-describe('执行时段标注（TK-103）', () => {
+describe('每天时段标注（TK-103）', () => {
   it('左栏任务号旁加 ⏰，悬停显示窗口', () => {
     const t = { ...task('TK-79', 'in_progress', W), schedule: { window: '18:00-09:00' } }
     const chip = taskChipOf([t], { name: W }, sess('busy'))

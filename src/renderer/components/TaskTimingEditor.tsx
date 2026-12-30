@@ -2,10 +2,12 @@ import { useState } from 'react'
 import type { Task } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, type TaskTimingForm } from '../taskTimingLogic'
+import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, notBeforeReadOnly, timingModeOptions, type TaskTimingForm, type TimingMode } from '../taskTimingLogic'
+
+const MODE_LABEL: Record<TimingMode, string> = { none: '不限', after: '某个时间之后', daily: '每天某时段', both: '两个都要' }
 
 /**
- * 任务详情里的"执行时段 / 不早于"编辑（TK-106）：用户在界面上改不受角色限制，也是 MCP 工具参数过期时的兜底。
+ * 任务详情里「等到某时间」的设置（TK-106、D-150）：用户在界面上改不受角色限制，也是 MCP 工具参数过期时的兜底。
  * 修改由后端写进展与事件。
  */
 export function TaskTimingEditor({ t }: { t: Task }): React.JSX.Element | null {
@@ -31,22 +33,35 @@ export function TaskTimingEditor({ t }: { t: Task }): React.JSX.Element | null {
 
   return (
     <div className="task-timing" data-testid="task-timing">
-      <div className="field-label">执行时段与调度</div>
       <label className="timing-row">
-        <span>执行时段</span>
-        <input value={form.window} onChange={(e) => patchForm({ window: e.target.value })} placeholder="18:00-09:00（可跨午夜；留空 = 不限）" data-testid="timing-window" />
+        <span>等到某时间</span>
+        <select value={form.mode} onChange={(e) => patchForm({ mode: e.target.value as TimingMode })} data-testid="timing-mode">
+          {timingModeOptions(t).map((m) => (
+            <option key={m} value={m}>
+              {MODE_LABEL[m]}
+            </option>
+          ))}
+        </select>
       </label>
-      <label className="timing-row">
-        <span>时区</span>
-        <input value={form.tz} onChange={(e) => patchForm({ tz: e.target.value })} placeholder="留空 = 本机时区；如 Asia/Shanghai" data-testid="timing-tz" />
-      </label>
-      {canEditNotBefore(t) ? (
+      {(form.mode === 'after' || form.mode === 'both') && (canEditNotBefore(t) || t.notBefore) ? (
         <label className="timing-row">
-          <span>不早于</span>
-          <input type="datetime-local" value={form.notBefore} onChange={(e) => patchForm({ notBefore: e.target.value })} data-testid="timing-notbefore" />
+          <span>时间</span>
+          <input type="datetime-local" value={form.notBefore} disabled={!canEditNotBefore(t)} onChange={(e) => patchForm({ notBefore: e.target.value })} data-testid="timing-notbefore" />
         </label>
       ) : null}
-      <div className="hint">执行时段：只在每天该窗口内派单与执行，窗口结束时会通知负责人暂停。清空输入框并保存 = 清除。{canEditNotBefore(t) ? '不早于：此时间之前不派单。' : '"不早于"只有还没开工的任务可改。'}</div>
+      {form.mode === 'daily' || form.mode === 'both' ? (
+        <>
+          <label className="timing-row">
+            <span>时段</span>
+            <input value={form.window} onChange={(e) => patchForm({ window: e.target.value })} placeholder="18:00-09:00（可跨午夜）" data-testid="timing-window" />
+          </label>
+          <label className="timing-row">
+            <span>时区</span>
+            <input value={form.tz} onChange={(e) => patchForm({ tz: e.target.value })} placeholder="留空 = 本机时区；如 Asia/Shanghai" data-testid="timing-tz" />
+          </label>
+        </>
+      ) : null}
+      <div className="hint">到了时间才派单。每天某时段：只在该时段内派单与执行，时段结束时会通知负责人暂停。{canEditNotBefore(t) ? '' : notBeforeReadOnly(t) ? '「某个时间之后」已不能修改（任务已开工），保存时保留。' : '「某个时间之后」只有还没开工的任务可设。'}</div>
       <div className="row actions">
         <button type="button" className="btn small" disabled={!dirty || saving} onClick={save} data-testid="timing-save">
           {saving ? '保存中…' : '保存'}

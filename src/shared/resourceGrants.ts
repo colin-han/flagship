@@ -18,6 +18,17 @@ export interface GrantItem {
   resources: string[]
   /** 申请理由（独占申请才有；来自 agent，只作参考） */
   reason?: string
+  /** 任务正持有本机独占（整机都在等它）；先不给就释放独占，改为联合申请 */
+  holding?: true
+  /** 联合申请：独占和互斥资源一起给，不会只给其中一个 */
+  joint?: true
+}
+
+/** 「先不给」的原因、等什么、什么时候答复的 */
+export interface GrantDeferral {
+  reason: string
+  wait: GrantWait
+  at: string
 }
 
 /** 「先不给」时等什么；写了几个就要全部满足 */
@@ -82,7 +93,7 @@ export interface GrantEntry extends InquiryItem {
   /** 互斥资源：询问期间暂时不满足硬条件（如 worker 刚好在忙），到点时不满足就撤回 */
   away?: true
   /** 先不给 */
-  deferred?: { reason: string; wait: GrantWait; at: string }
+  deferred?: GrantDeferral
   /** 等的条件已满足（或太久没问），一满足硬条件就再问 */
   due?: true
   allowedBy?: GrantBy

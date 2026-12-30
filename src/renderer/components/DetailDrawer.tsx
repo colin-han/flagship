@@ -125,7 +125,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
   const discussions = useStore((st) => st.discussions)
   const events = useStore((st) => st.events)
-  const openDetail = useStore((st) => st.openDetail)
+  const openDetailSilently = useStore((st) => st.openDetailSilently)
   const now = useNow()
   const questionOrder = useMemo(() => splitDiscussions(discussions, events, now).active, [discussions, events, now])
   const nextId = useMemo(() => nextQuestionId(questionOrder, d.id), [questionOrder, d.id])
@@ -155,11 +155,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   // 草稿存在 store（按讨论 id），切换不会丢。
   const gotoNext = useCallback((): void => {
-    if (nextId !== undefined) openDetail(nextId)
-  }, [nextId, openDetail])
+    if (nextId !== undefined) openDetailSilently(nextId)
+  }, [nextId, openDetailSilently])
   const gotoPrev = useCallback((): void => {
-    if (prevId !== undefined) openDetail(prevId)
-  }, [prevId, openDetail])
+    if (prevId !== undefined) openDetailSilently(prevId)
+  }, [prevId, openDetailSilently])
 
   // Cmd+Shift+↓ / ↑：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
   useEffect(() => {
@@ -554,7 +554,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               </Field>
               <Field label="发起">{person(t.createdBy)}</Field>
               {schedule ? (
-                <Field label="执行时段">
+                <Field label="每天时段">
                   <span title={schedule.title}>{schedule.text}</span>
                 </Field>
               ) : null}
@@ -562,7 +562,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
             </div>
           </TaskFold>
-          <TaskFold title="调整" summary="等待条件 · 派单级别 · 执行时段" testId="task-adjust">
+          <TaskFold title="调整" summary="等待条件 · 派单级别 · 时间" testId="task-adjust">
             <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
             <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
