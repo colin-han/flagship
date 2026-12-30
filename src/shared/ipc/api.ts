@@ -66,6 +66,8 @@ export interface FlagshipApi {
   coordinatorSend(id: string, text: string): Promise<void>
   /** 重试没答成的消息 */
   coordinatorRetry(id: string): Promise<void>
+  /** 协调者给用户的留言看过了 */
+  coordinatorMarkRead(): Promise<void>
   /** 停止正在进行的回答 */
   coordinatorStop(): Promise<void>
   /** 点开回答里的编号：核对存在后跳到对应项目 */
@@ -460,6 +462,8 @@ export interface FlagshipApi {
   resourceReorder(resource: string, ids: string[]): Promise<void>
   /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期；「随时」下改为切到「禁止」 */
   resourceEndNow(resource: string): Promise<void>
+  /** 「现在就给」：不等协调者决定（key 见 resourceSnapshot().grants）；硬条件不满足时抛出原因 */
+  resourceGrantNow(key: string): Promise<void>
   /** 互斥资源（TK-544）：新建；占用与队列在 resourceSnapshot().mutexes，变化经 onResourceChanged 推送 */
   mutexCreate(input: import('../mutexResources').MutexDefInput): Promise<import('../mutexResources').MutexResourceDef>
   /** 修改；checkCommand 传空字符串清除 */
@@ -488,6 +492,10 @@ export interface FlagshipApi {
   researchView(): Promise<import('../research').ResearchView | null>
   researchCancel(id: string): Promise<void>
   onResearch(cb: (view: import('../research').ResearchView) => void): Unsubscribe
+  /** 扫描主工作目录和各会话目录里的子仓库 */
+  subReposScan(): Promise<import('../subRepos').SubRepoCandidate[]>
+  /** 任务改过的子仓库，以及各自是否已合入 */
+  taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
   appMergeLog(stress?: boolean): Promise<import('../appMerge').AppMergeLog | null>

@@ -98,6 +98,8 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
 
     resourcePendingList: async () => world().resources.pending,
     appMergeView: async () => null,
+    subReposScan: async () => [],
+    taskSubRepos: async () => [],
     researchView: async () => null,
     appMergeLog: async () => null,
     resourceSnapshot: async () => world().resources.snapshot,

@@ -11,6 +11,7 @@ import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
+import { MAX_SUB_REPOS } from '../shared/subRepos'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { readSetupChat } from './project/setupChatLog'
@@ -100,6 +101,8 @@ const projectSettingsPatch = z
     artifactDir: z.string().trim().max(500).nullable().optional(),
     directToArchitect: z.boolean().nullable().optional(),
     appMerge: z.boolean().nullable().optional(),
+    // 路径与分支的规则由 normalizeSubRepos 校验（需要主工作分支名）
+    subRepos: z.array(z.object({ path: z.string().max(500), branch: z.string().max(200).optional() }).strict()).max(MAX_SUB_REPOS).nullable().optional(),
     research: z.boolean().nullable().optional(),
     researchSlot: z.enum(MODEL_SLOTS).nullable().optional()
   })
@@ -306,6 +309,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.coordinatorSend, (_e, id: unknown, text: unknown) => c.coordinator.send(parse(z.string().uuid(), id, 'id'), parse(z.string().min(1).max(100_000), text, 'text')))
   handle(IPC.coordinatorRetry, (_e, id: unknown) => c.coordinator.retry(parse(z.string().uuid(), id, 'id')))
   handle(IPC.coordinatorStop, () => c.coordinator.stop())
+  handle(IPC.coordinatorMarkRead, () => c.coordinator.markRead())
   handle(IPC.coordinatorOpenRef, (_e, slug: unknown, ref: unknown) => c.coordinator.openRef(slugArg(slug), parse(z.string().regex(/^(TK|D|P|S)-\d+$/), ref, 'ref')))
   handle(IPC.coordinatorMemory, () => c.coordinator.getMemory())
   handle(IPC.coordinatorSaveMemory, (_e, content: unknown, version: unknown) => c.coordinator.saveMemory(parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version')))
@@ -529,6 +533,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resourcePreviewAlways, () => c.resources.previewAlways())
   handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
   handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
+  handle(IPC.resourceGrantNow, (_e, key: unknown) => c.resources.grantNow(parse(z.string().regex(/^(XR-\d+|[^:]+:TK-\d+)$/), key, 'key')))
   // 互斥资源（TK-544）：占用检查命令会在本机执行，只能从这里（用户在设置页）写入，MCP 没有对应入口
   const mutexId = z.string().regex(/^MX-\d+$/)
   const mutexDef = z.object({ name: z.string().min(1).max(40), usage: z.string().max(4000).optional(), remindAfterMin: z.number().int().min(1).max(1440).optional(), checkCommand: z.string().max(2000).optional() }).strict()
@@ -606,6 +611,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
+  handle(IPC.subReposScan, (e) => c.subReposScan(e.sender.id))
+  handle(IPC.taskSubRepos, (e, id: unknown) => c.taskSubRepos(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>
     c.updateTaskDispatch(

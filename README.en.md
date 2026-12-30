@@ -1,5 +1,7 @@
 # Flagship
 
+<p align="center"><img src="resources/mascot/lookout.png" alt="Captain Otter keeping watch" width="160"></p>
+
 [中文](README.md) | [English](README.en.md)
 
 Flagship is a macOS desktop app that organizes several [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions into a software team: a development cockpit where multiple agents collaborate on one project.

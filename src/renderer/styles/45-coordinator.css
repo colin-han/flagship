@@ -15,3 +15,7 @@
 .coordinator-float.hidden { visibility: hidden; }
 .coordinator:focus { outline: none; }
 .coordinator-config label { display: flex; align-items: center; gap: 8px; }
+[data-coordinator-toggle] { position: relative; }
+.unread-dot { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+.coordinator-notice { align-self: stretch; color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+.coordinator-notice summary { cursor: pointer; }

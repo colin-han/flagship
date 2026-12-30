@@ -645,6 +645,8 @@ export class ProjectLifecycleService {
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
     // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
+    // 有没登记的子仓库时在主入口说明一次
+    void ctx.subRepos.announce().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {

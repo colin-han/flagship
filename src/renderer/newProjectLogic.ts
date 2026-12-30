@@ -9,6 +9,8 @@ import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
 import { newProjectSessions, parseWorkerCounts, type WorkerCountsInput } from '@shared/workerCounts'
 import { HEAD_BASE, type PreflightFixId, type PreflightItem, type PreflightLevel } from '@shared/projectPreflight'
+import { normalizeSubRepos, sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '@shared/subRepos'
+import { subReposFormOf, type SubRepoForm } from './subReposLogic'
 import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
 export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
@@ -119,6 +121,8 @@ export interface ProjectSettingsForm {
   researchSlot: ModelSlot
   /** app 自动合并（TK-557） */
   appMerge: boolean
+  /** 登记的子仓库 */
+  subRepos: SubRepoForm[]
 }
 
 export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
@@ -138,7 +142,8 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     directToArchitect: cfg.directToArchitect === true,
     research: cfg.research === true,
     researchSlot: cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT,
-    appMerge: cfg.appMerge === true
+    appMerge: cfg.appMerge === true,
+    subRepos: subReposFormOf(cfg.subRepos)
   }
 }
 
@@ -159,6 +164,12 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   if (!checks.ok) return checks.error
   if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
   if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
+  if (f.appMerge && f.subRepos.length > 0) return SUB_REPOS_BLOCK_APP_MERGE
+  try {
+    normalizeSubRepos(f.subRepos, '')
+  } catch (e) {
+    return errMsg(e)
+  }
   void f.modelProfile // 存在性在保存时由 main 校验（可能刚被删）
   for (const [k, v] of Object.entries(f.extra)) {
     if (v.length > EXTRA_PROMPT_MAX) return `附加提示词（${k}）超过 ${EXTRA_PROMPT_MAX} 字符`
@@ -199,7 +210,20 @@ export function settingsPatchOf(
   if (f.research !== (cfg.research === true)) patch.research = f.research ? true : null
   if (f.researchSlot !== (cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT)) patch.researchSlot = f.researchSlot === DEFAULT_RESEARCH_SLOT ? null : f.researchSlot
   if (f.appMerge !== (cfg.appMerge === true)) patch.appMerge = f.appMerge ? true : null
+  if (JSON.stringify(f.subRepos) !== JSON.stringify(subReposFormOf(cfg.subRepos))) {
+    const next = subReposPatch(f.subRepos, cfg.mainBranch)
+    if (next && !sameSubRepos(next, cfg.subRepos)) patch.subRepos = next.length > 0 ? next : null
+  }
   return Object.keys(patch).length > 0 ? patch : undefined
+}
+
+/** 登记列表规整后的值；不合法返回 undefined（原因由 settingsFormProblem 显示） */
+function subReposPatch(form: readonly SubRepoForm[], mainBranch: string): SubRepoConfig[] | undefined {
+  try {
+    return normalizeSubRepos(form, mainBranch) ?? []
+  } catch {
+    return undefined
+  }
 }
 
 function sortKeys(o: ExtraPrompts | undefined): Array<[string, string | undefined]> {

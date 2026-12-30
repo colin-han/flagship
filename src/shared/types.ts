@@ -63,6 +63,8 @@ export interface ProjectSettingsPatch {
   directToArchitect?: boolean | null
   /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
   appMerge?: boolean | null
+  /** 登记的子仓库：整体替换；空数组 / null = 取消登记。打开「app 自动合并」时不能登记 */
+  subRepos?: import('./subRepos').SubRepoConfig[] | null
   /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
   research?: boolean | null
   /** 调研助手用哪个模型槽位；null = 缺省（M 档 worker） */
@@ -99,6 +101,8 @@ export interface ProjectConfig {
   directToArchitect?: boolean
   /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
   appMerge?: boolean
+  /** 登记的子仓库（docs/requirements/multi-repo.md）；缺省 = 没有登记，合并时只看主仓库 */
+  subRepos?: import('./subRepos').SubRepoConfig[]
   /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */
   research?: boolean
   /** 调研助手用的模型槽位；缺省 M 档 worker */
@@ -160,6 +164,10 @@ export interface Task extends BoardTask {
   mergedAt?: string
   /** 无法判定合并提交（存量任务回填不到）：留在待发布组，可手动标为已完成 */
   mergeUnknown?: boolean
+  /** 最近一次请求合并时记下的子仓库改动；空数组 = 查过、没有改动，缺省 = 当时没有登记子仓库 */
+  subRepoChanges?: import('./subRepos').SubRepoChange[]
+  /** reviewer 没按提交号核对、写明理由放行 */
+  subRepoWaiver?: string
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
   /** 每天时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
@@ -588,6 +596,8 @@ export interface AppSettings {
   showActivity?: boolean
   /** 跨项目协调者（docs/requirements/coordinator.md），默认 false */
   coordinator?: boolean
+  /** 由协调者安排资源：发放独占和互斥资源前先问它（resources.md §6.6）；coordinator 打开才有效，默认 false */
+  coordinatorResources?: boolean
   /** 协调者用哪个模型槽位；缺省 worker-middle */
   coordinatorSlot?: ModelSlot
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

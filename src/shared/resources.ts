@@ -10,6 +10,7 @@
 
 import { isMutexId, type MutexLocks, type MutexView } from './mutexResources'
 import { isConditionId, type ConditionLocks, type ConditionView } from './conditionResources'
+import type { GrantDeferral, GrantsView } from './resourceGrants'
 
 export const LOCAL_HOST = 'local'
 export const LOCAL_COMPUTE = 'local:compute'
@@ -73,6 +74,13 @@ export interface ExclusiveRequest {
   notBefore?: string
   /** 结束 / 挂起的原因（如「可独占期结束」「申请方撤回」） */
   note?: string
+  /**
+   * 联合申请（D-147）：和这些互斥资源要么一起给、要么都不给。取得互斥资源后去掉。
+   * deferred = 协调者的「先不给」，交给询问方后以那边为准，开始发放时去掉
+   */
+  joint?: { mutexes: string[]; deferred?: GrantDeferral }
+  /** 正在交回独占：等 worker 收尾，最晚到 until（ISO）；没有 worker 时立即交回 */
+  handback?: { worker?: string; at: string; until: string }
 }
 
 export type LockPhase = 'shared' | 'yielding' | 'exclusive'
@@ -132,6 +140,8 @@ export interface ResourceSnapshot {
   mutexes?: MutexView[]
   /** 条件资源（D-136） */
   conditions?: ConditionView[]
+  /** 发放前询问协调者（D-147）：没用过时没有 */
+  grants?: GrantsView
 }
 
 /** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */
@@ -325,7 +335,7 @@ export function queueHead(requests: readonly ExclusiveRequest[], resource: strin
  * - ended：任务已结束（done / cancelled / merged / released）——申请收尾，不让出；
  * 没有给出的申请（项目没打开、任务读不到）按 ok 处理，保持原有行为。
  */
-export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string } | { state: 'ended'; taskStatus: string }
+export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string; /** 只差互斥资源的占用检查还没出结果 */ checking?: true } | { state: 'ended'; taskStatus: string }
 
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
@@ -361,6 +371,33 @@ export function pickHead(requests: readonly ExclusiveRequest[], resource: string
   return { ...(head ? { head } : {}), ended, skipped }
 }
 
+/** 此刻能否新授权独占（只看独占时段模式）；end = null 表示没有结束时间 */
+export function openAt(def: ResourceDef, now: number): { end: number | null } | null {
+  const mode = availabilityOf(def)
+  if (mode === 'always') return { end: null }
+  const win = mode === 'window' ? currentWindow(def.exclusiveWindows, now) : null
+  return win && { end: win.end }
+}
+
+/** 没有让出中的，也没有正在独占的任务（含前一个独占任务刚结束） */
+export function exclusiveFree(state: ResourceLockState, requests: readonly ExclusiveRequest[]): boolean {
+  return state.phase === 'shared' || (state.phase === 'exclusive' && requests.find((r) => r.id === state.request)?.status !== 'running')
+}
+
+/** 满足全部硬条件、此刻可以授锁的申请（按队列先后）；checking = 只差占用检查结果 */
+export function grantable(i: Pick<StepInput, 'def' | 'state' | 'requests' | 'now' | 'taskStates'>): { ready: ExclusiveRequest[]; checking: ExclusiveRequest[] } {
+  if (!openAt(i.def, i.now) || !exclusiveFree(i.state, i.requests)) return { ready: [], checking: [] }
+  const q = queueOf(i.requests, i.def.id).filter((r) => !r.notBefore || Date.parse(r.notBefore) <= i.now)
+  const st = (r: ExclusiveRequest): RequestTaskState => i.taskStates?.[r.id] ?? { state: 'ok' }
+  return {
+    ready: q.filter((r) => st(r).state === 'ok'),
+    checking: q.filter((r) => {
+      const s = st(r)
+      return s.state === 'blocked' && s.checking === true
+    })
+  }
+}
+
 // ---------- 锁获取 ----------
 
 /**
@@ -387,6 +424,8 @@ export type LockEffect =
   | { kind: 'grant'; resource: string; request: ExclusiveRequest; windowEnd: number | null }
   /** 到期前提醒持锁 worker 收尾 */
   | { kind: 'expiryWarn'; resource: string; request: ExclusiveRequest; windowEnd: number }
+  /** 联合申请：独占已交回，申请回队列；forced = 宽限到了 worker 还没停 */
+  | { kind: 'handedBack'; resource: string; request: ExclusiveRequest; worker?: string; forced: boolean }
   /** 可独占期结束：未完成的独占任务挂起、申请回队列；仍在运行的会话中断当前一轮 */
   | { kind: 'windowEnd'; resource: string; request: ExclusiveRequest }
   /** 回到共享状态：因让出而挂起的任务恢复、暂缓的合并 / 跳过的压力段补跑恢复 */
@@ -407,6 +446,10 @@ export interface StepInput {
   sharedHolders: number
   /** 各申请对应任务此刻能否执行（TK-509）；缺省 = 都能执行 */
   taskStates?: RequestTaskStates
+  /** 发放前要先询问（D-147）：只授给 allowed 里的申请，按其中的先后；waiting = 前一个独占刚结束、下一个正在等答复，先不恢复共享 */
+  approval?: { allowed: readonly string[]; waiting: boolean }
+  /** 正在交回独占的任务已经停下 */
+  handbackDone?: boolean
 }
 
 export interface StepOutput {
@@ -421,6 +464,18 @@ function setRequest(requests: ExclusiveRequest[], id: string, patch: Partial<Exc
   return requests.map((r) => (r.id === id ? { ...r, ...patch } : r))
 }
 
+/** 开始发放：之前的「先不给」不再有效 */
+function dropDeferral(requests: ExclusiveRequest[], id: string): ExclusiveRequest[] {
+  return requests.map((r) => (r.id === id && r.joint?.deferred ? { ...r, joint: { mutexes: r.joint.mutexes } } : r))
+}
+
+/** 持锁的申请退回队列 */
+export function suspendRequest(r: ExclusiveRequest, note: string): ExclusiveRequest {
+  const { handback, ...rest } = r
+  void handback
+  return { ...rest, status: 'suspended', note }
+}
+
 /**
  * 推进一个资源的锁状态机，返回新状态、更新后的申请与要执行的副作用。
  * 同一输入重复调用结果稳定（幂等）：副作用只在状态迁移时产生一次。
@@ -432,9 +487,7 @@ export function stepLock(input: StepInput): StepOutput {
   let requests = input.requests
   const effects: LockEffect[] = []
   const resource = def.id
-  const win = currentWindow(def.exclusiveWindows, now)
-  /** 此刻能否新授权独占；end = null 表示没有结束时间 */
-  const open: { end: number | null } | null = mode === 'always' ? { end: null } : mode === 'window' && win ? { end: win.end } : null
+  const open = openAt(def, now)
 
   const setEnd = (end: number | null): void => {
     if (end === null) delete state.windowEnd
@@ -485,16 +538,19 @@ export function stepLock(input: StepInput): StepOutput {
     if (open) {
       const key = open.end === null ? 'always' : iso(open.end)
       for (const { request, detail } of p.skipped) {
-        if (state.skipNotified?.[request.id] === key) continue
+        // 联合申请等互斥资源空出来是正常的，不用申请方处理
+        if (request.joint || state.skipNotified?.[request.id] === key) continue
         state = { ...state, skipNotified: { ...state.skipNotified, [request.id]: key } }
         effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd: open.end })
       }
     }
-    return p.head
+    if (!input.approval) return p.head
+    const ready = grantable({ ...input, state, requests }).ready
+    return input.approval.allowed.map((id) => ready.find((r) => r.id === id)).find((r) => r !== undefined)
   }
 
   const grant = (req: ExclusiveRequest, end: number | null): void => {
-    requests = setRequest(requests, req.id, { status: 'running', startedAt: iso(now) })
+    requests = setRequest(dropDeferral(requests, req.id), req.id, { status: 'running', startedAt: iso(now) })
     const running = requests.find((r) => r.id === req.id) ?? req
     state = { ...state, phase: 'exclusive', request: req.id, warned: false }
     setEnd(end)
@@ -508,6 +564,7 @@ export function stepLock(input: StepInput): StepOutput {
       // 可授权且队列非空：进入让出中。挂起共享任务后由调用方再推进一次，持有者都已停下就立即授权
       state = { ...state, phase: 'yielding', request: head.id, yieldStartedAt: iso(now) }
       setEnd(open.end)
+      requests = dropDeferral(requests, head.id)
       effects.push({ kind: 'yieldStart', resource, request: head, graceEnd: now + def.preemptGraceMin * 60_000 })
     }
     return { state, requests, effects }
@@ -534,16 +591,24 @@ export function stepLock(input: StepInput): StepOutput {
   const holder = requests.find((r) => r.id === state.request)
   const windowEnd = state.windowEnd ? Date.parse(state.windowEnd) : null
   if (holder && holder.status === 'running' && windowEnd !== null && now >= windowEnd) {
-    requests = setRequest(requests, holder.id, { status: 'suspended', note: '可独占期结束' })
+    requests = requests.map((r) => (r.id === holder.id ? suspendRequest(r, '可独占期结束') : r))
     effects.push({ kind: 'windowEnd', resource, request: requests.find((r) => r.id === holder.id) ?? holder })
     toShared()
+    return { state, requests, effects }
+  }
+  if (holder?.status === 'running' && holder.handback) {
+    const { worker, until } = holder.handback
+    if (!input.handbackDone && now < Date.parse(until)) return { state, requests, effects }
+    // 只退回队列，锁留给下一轮按「前一个独占刚结束」处理：给下一个申请，或恢复共享
+    requests = requests.map((r) => (r.id === holder.id ? suspendRequest(r, '协调者先不给互斥资源，改为一起等') : r))
+    effects.push({ kind: 'handedBack', resource, request: requests.find((r) => r.id === holder.id) ?? holder, ...(worker === undefined ? {} : { worker }), forced: !input.handbackDone })
     return { state, requests, effects }
   }
   if (!holder || holder.status !== 'running') {
     // 持锁任务已结束（done / cancelled）：交给下一个，队列空了（或此刻不能授权）就释放
     const next = pick()
     if (next && open) grant(next, open.end)
-    else toShared()
+    else if (!open || !input.approval?.waiting) toShared()
     return { state, requests, effects }
   }
   if (windowEnd !== null && !state.warned && now >= windowEnd - def.expiryWarnMin * 60_000) {
@@ -568,6 +633,7 @@ export function nextWake(def: ResourceDef, state: ResourceLockState, requests: r
     cands.push(end)
     if (!state.warned) cands.push(end - def.expiryWarnMin * 60_000)
   }
+  for (const r of requests) if (r.status === 'running' && r.handback) cands.push(Date.parse(r.handback.until))
   for (const r of requests) if (r.notBefore && QUEUED.has(r.status)) cands.push(Date.parse(r.notBefore))
   const future = cands.filter((t) => Number.isFinite(t) && t > now)
   return future.length > 0 ? Math.min(...future) : null
@@ -603,6 +669,7 @@ export function lockStatusText(def: ResourceDef, state: ResourceLockState | unde
   if (!state || state.phase === 'shared') return null
   const req = requests.find((r) => r.id === state.request)
   const who = req ? `（${req.project} ${req.task}）` : ''
+  if (state.phase === 'exclusive' && req?.handback) return `${def.name}：释放中${who} · 等它保存进度`
   if (state.phase === 'exclusive') return `${def.name}：独占中${who}${state.windowEnd ? ` · 至 ${formatHM(Date.parse(state.windowEnd))}` : ''}`
   const graceEnd = Date.parse(state.yieldStartedAt ?? new Date(now).toISOString()) + def.preemptGraceMin * 60_000
   const left = Math.max(0, Math.ceil((graceEnd - now) / 60_000))

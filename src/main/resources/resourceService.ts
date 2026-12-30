@@ -4,9 +4,13 @@ import { withLock, writeFileAtomic } from '../store/atomicFile'
 export type { ExclusiveDecision, ResourceSnapshot } from '../../shared/resources'
 import {
   availabilityOf,
+  AVAILABILITY_LABEL,
   defaultResources,
   emptyLocks,
   exclusiveClaim,
+  exclusiveFree,
+  grantable,
+  openAt,
   effectiveClaims,
   formatHM,
   HISTORY_MAX,
@@ -17,17 +21,21 @@ import {
   sharedState,
   startFromNextNight,
   stepLock,
+  suspendRequest,
   validateResourceDef,
   type ExclusiveDecision,
   type ExclusiveRequest,
   type LockEffect,
   type RequestTaskStates,
   type ResourceSnapshot,
+  type StepInput,
   type ResourceDef,
   type ResourceLocksFile,
   type ResourceLockState,
   type TaskResourceClaim
 } from '../../shared/resources'
+import { grantText, type GrantItem } from '../../shared/resourceGrants'
+import type { GrantBroker } from './grantBroker'
 import {
   emptyMutexLocks,
   mutexHolderOf,
@@ -78,6 +86,8 @@ export interface ResourceServiceDeps {
   sharedHolders: (resource: string) => Promise<number>
   /** 各队列申请对应任务此刻能否执行（TK-509，授锁前检查）；没有给出的申请按能执行处理 */
   taskStates?: (requests: readonly ExclusiveRequest[]) => Promise<RequestTaskStates>
+  /** 正在交回独占的任务停下没有（worker 已收尾、会话不在运行） */
+  handbackDone?: (request: ExclusiveRequest) => Promise<boolean>
   /** 执行状态机产生的副作用（挂起 / 恢复任务、通知、中断会话……）；抛错只记日志 */
   apply: (effect: LockEffect, def: ResourceDef) => Promise<void>
   /** 锁状态 / 队列 / 定义变化（广播给所有窗口） */
@@ -85,6 +95,8 @@ export interface ResourceServiceDeps {
   /** 有新的独占申请等待用户确认（弹确认卡） */
   onPending?: (requests: ExclusiveRequest[]) => void
   log?: (msg: string) => void
+  /** 授锁前先询问（D-147）；它不生效时按原规则 */
+  grants?: GrantBroker
 }
 
 /**
@@ -197,7 +209,8 @@ export class ResourceService {
       const mode = availabilityOf(def)
       if (mode === 'never') return `独占申请 ${r.id} 已批准，已禁止独占，等解除`
       const pos = queueOf(this.locks.requests, c.resource).findIndex((x) => x.id === r.id)
-      return `独占申请 ${r.id} 排队中${pos >= 0 ? `（第 ${pos + 1} 位）` : ''}${mode === 'window' ? '，等可独占期' : ''}`
+      const asking = this.deps.grants?.active ? grantText(this.deps.grants.entry(r.id)) : undefined
+      return `独占申请 ${r.id} 排队中${pos >= 0 ? `（第 ${pos + 1} 位）` : ''}${asking ? `，${asking}` : mode === 'window' ? '，等可独占期' : ''}`
     }
     return undefined
   }
@@ -336,8 +349,7 @@ export class ResourceService {
     await this.mutate((f, now) => {
       const r = f.requests.find((x) => x.id === id)
       if (!r || r.status !== 'running') return
-      r.status = 'suspended'
-      r.note = note
+      f.requests = f.requests.map((x) => (x === r ? suspendRequest(r, note) : x))
       this.history(f, now, r.resource, `${r.project} ${r.task} ${note}，独占退回队列`, id)
     })
     // 不在这里等：调用方可能正处在 tick 的副作用里
@@ -354,12 +366,9 @@ export class ResourceService {
     if (always) await this.serial(() => this.saveDef(resource, { availability: 'never' }))
     await this.mutate((f, now) => {
       const next = def && !always ? startFromNextNight(def.exclusiveWindows, now) : null
+      f.requests = f.requests.map((r) => (r.resource === resource && r.status === 'running' ? suspendRequest(r, '用户立即结束独占') : r))
       for (const r of f.requests) {
         if (r.resource !== resource) continue
-        if (r.status === 'running') {
-          r.status = 'suspended'
-          r.note = '用户立即结束独占'
-        }
         if ((r.status === 'approved' || r.status === 'suspended') && next !== null) r.notBefore = new Date(next).toISOString()
       }
       this.history(f, now, resource, always ? '用户立即结束独占；独占时段切换为「禁止」' : '用户立即结束独占；队列顺延到下一个可独占期')
@@ -380,6 +389,10 @@ export class ResourceService {
         for (const d of this.defs) holders.set(d.id, await this.deps.sharedHolders(d.id).catch(() => 0))
         const holdersChanged = JSON.stringify(this.holders) !== JSON.stringify(Object.fromEntries(holders))
         this.holders = Object.fromEntries(holders)
+        const grants = this.deps.grants
+        await grants?.refresh()
+        const leaving = this.locks.requests.find((r) => r.status === 'running' && r.handback)
+        const handbackDone = leaving !== undefined && ((await this.deps.handbackDone?.(leaving).catch(() => false)) ?? true)
         await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
           const f = await this.readLocks()
           const now = this.deps.now()
@@ -387,7 +400,8 @@ export class ResourceService {
           const taskStates: RequestTaskStates = queued.length > 0 ? ((await this.deps.taskStates?.(queued).catch((): RequestTaskStates => ({}))) ?? {}) : {}
           for (const def of this.defs) {
             const state = f.states.find((s) => s.resource === def.id) ?? sharedState(def.id)
-            const o = stepLock({ def, state, requests: f.requests, now, sharedHolders: holders.get(def.id) ?? 0, taskStates })
+            const step = { def, state, requests: f.requests, now, sharedHolders: holders.get(def.id) ?? 0, taskStates, handbackDone }
+            const o = stepLock(grants?.active ? { ...step, approval: this.consult(grants, step) } : step)
             f.requests = o.requests
             f.states = [...f.states.filter((s) => s.resource !== def.id), o.state]
             for (const e of o.effects) {
@@ -399,6 +413,7 @@ export class ResourceService {
           if (JSON.stringify(f) !== JSON.stringify(this.locks)) await this.writeLocks(f)
           this.locks = f
         })
+        for (const { effect } of effects) if (effect.kind === 'yieldStart' || effect.kind === 'grant') grants?.consume(effect.request.id)
         if (effects.length > 0 || holdersChanged) this.deps.onChange(this.snapshot())
         for (const { effect, def } of effects) {
           this.log(effectText(effect) ?? effect.kind)
@@ -408,6 +423,34 @@ export class ResourceService {
       }
       this.schedule()
     })
+  }
+
+  /** 把此刻能授锁的申请报给询问方，取回已同意的 */
+  private consult(grants: GrantBroker, step: Pick<StepInput, 'def' | 'state' | 'requests' | 'now' | 'taskStates'>): NonNullable<StepInput['approval']> {
+    const { ready, checking } = grantable(step)
+    const queue = queueOf(step.requests, step.def.id).map((r) => r.id)
+    for (const r of queueOf(step.requests, step.def.id)) if (r.joint?.deferred) grants.adopt(grantItem(r), r.joint.deferred)
+    grants.sync('exclusive', { alive: new Set(queue), ready: ready.map(grantItem), hold: new Set(checking.map((r) => r.id)) })
+    return { allowed: grants.allowed('exclusive', queue), waiting: [...ready, ...checking].some((r) => grants.pending(r.id)) }
+  }
+
+  /** 用户要「现在就给」时核对硬条件；不能给就抛出原因 */
+  async grantableNow(id: string): Promise<GrantItem> {
+    const r = this.locks.requests.find((x) => x.id === id)
+    if (!r || (r.status !== 'approved' && r.status !== 'suspended')) throw new Error(`独占申请 ${id} 没有在等发放`)
+    const def = this.def(r.resource) as ResourceDef
+    const now = this.deps.now()
+    const state = this.stateOf(def.id)
+    if (!exclusiveFree(state, this.locks.requests)) throw new Error(`现在还不能给：${this.busyText(def.id) ?? '资源正在使用'}`)
+    if (!openAt(def, now)) throw new Error(`现在还不能给：不在独占时段内（当前设置：${AVAILABILITY_LABEL[availabilityOf(def)]}）`)
+    if (r.notBefore && Date.parse(r.notBefore) > now) throw new Error(`现在还不能给：你批准时选了从 ${new Date(r.notBefore).toLocaleString()} 开始`)
+    const taskStates = (await this.deps.taskStates?.([r])) ?? {}
+    const { ready, checking } = grantable({ def, state, requests: this.locks.requests, now, taskStates })
+    if (![...ready, ...checking].some((x) => x.id === id)) {
+      const st = taskStates[id]
+      throw new Error(`现在还不能给：${r.task} 不能执行${st?.state === 'blocked' ? `（${st.detail}）` : ''}`)
+    }
+    return grantItem(r)
   }
 
   private schedule(): void {
@@ -481,14 +524,14 @@ export class ResourceService {
    * 读-改-写互斥资源的占用与队列，有变化才写回并广播。
    * 只用文件锁、不进串行队列：派单检查会在独占锁副作用（tick 的 apply，已占着串行队列）里执行，进队列会互等。
    */
-  async mutateMutex<T>(fn: (m: MutexLocks, now: number, history: (resource: string, text: string) => void) => T | Promise<T>): Promise<T> {
+  async mutateMutex<T>(fn: (m: MutexLocks, now: number, history: (resource: string, text: string) => void, requests: ExclusiveRequest[]) => T | Promise<T>): Promise<T> {
     let changed = false
     const out = await withLock(join(this.deps.dataDir, LOCKS_LOCK), async () => {
       const f = await this.readLocks()
       const before = JSON.stringify(f)
       const now = this.deps.now()
       const m = (f.mutex ??= emptyMutexLocks())
-      const r = await fn(m, now, (resource, text) => this.history(f, now, resource, text))
+      const r = await fn(m, now, (resource, text) => this.history(f, now, resource, text), f.requests)
       if (JSON.stringify(f) !== before) {
         await this.writeLocks(f)
         this.locks = f
@@ -746,6 +789,8 @@ export class ResourceService {
   }
 }
 
+const grantItem = (r: ExclusiveRequest): GrantItem => ({ key: r.id, kind: 'exclusive', project: r.project, task: r.task, resources: [r.resource, ...(r.joint?.mutexes ?? [])], reason: r.reason, ...(r.joint ? { joint: true } : {}) })
+
 /** 副作用的历史文字 */
 export function effectText(e: LockEffect): string | undefined {
   switch (e.kind) {
@@ -757,6 +802,8 @@ export function effectText(e: LockEffect): string | undefined {
       return `授权独占给 ${e.request.project} ${e.request.task}（${e.request.id}），${e.windowEnd === null ? '任务完成前一直独占' : `至 ${formatHM(e.windowEnd)}`}`
     case 'expiryWarn':
       return `可独占期将于 ${formatHM(e.windowEnd)} 结束，已提醒 ${e.request.project} ${e.request.task} 收尾`
+    case 'handedBack':
+      return `${e.request.project} ${e.request.task} 交回独占${e.forced ? '（宽限到期，强制释放）' : ''}：和 ${e.request.joint?.mutexes.join('、') ?? '互斥资源'} 一起重新排队`
     case 'windowEnd':
       return `可独占期结束：${e.request.project} ${e.request.task} 未完成，挂起并回到队列`
     case 'release':

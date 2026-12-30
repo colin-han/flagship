@@ -50,3 +50,4 @@
 @import './styles/43-subtasks.css'; /* 父任务与子任务：层级、详情、合回确认（TK-574） */
 @import './styles/44-research.css'; /* 调研助手：左栏进行中的调研 */
 @import './styles/45-coordinator.css'; /* 跨项目协调者面板 */
+@import './styles/46-sub-repos.css'; /* 子仓库：登记与任务详情里的合入情况 */

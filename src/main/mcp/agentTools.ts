@@ -156,7 +156,8 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
         directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
-        appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开'),
+        appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开；登记了子仓库时不能打开'),
+        subRepos: z.array(z.object({ path: z.string().min(1), branch: z.string().optional() })).nullable().optional().describe('登记的子仓库：path = 相对各会话目录根的路径，branch = 工作分支（缺省与主工作分支同名）。整体替换，改一项时把其余的一起传；登记后任务要全部仓库都合入才标「已合并」。打开「app 自动合并」时不能登记'),
         reason: reasonParam,
         project: projectParam
       }

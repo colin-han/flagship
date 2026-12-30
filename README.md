@@ -1,5 +1,7 @@
 # Flagship
 
+<p align="center"><img src="resources/mascot/lookout.png" alt="海獭船长在瞭望" width="160"></p>
+
 [中文](README.md) | [English](README.en.md)
 
 Flagship 是一个 macOS 桌面应用：把多个 [Claude Code](https://docs.claude.com/en/docs/claude-code) 会话组织成一支软件团队，为一个项目提供多 agent 协作的开发驾驶舱。

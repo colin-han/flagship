@@ -93,6 +93,7 @@ const UNRELATED_PATTERNS = [
   /^\.gitignore$/,
   /^LICENSE$/,
   /^resources\/icon/,
+  /^resources\/mascot\//,
   /^packages\/dsh-plugin\//,
   /\.md$/
 ]

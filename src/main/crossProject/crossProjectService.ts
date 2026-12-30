@@ -7,7 +7,8 @@ import { writeFileAtomic } from '../store/atomicFile'
  * 「项目是否运行」「唤醒并投递」「写时间线」由 main 通过 CrossProjectHost 提供，便于单测注入。
  */
 
-import type { XKind, XMessage, XThread } from '../../shared/crossProject'
+import { COORDINATOR_NAME } from '../../shared/coordinator'
+import { COORDINATOR_PEER, type XFollowUp, type XKind, type XMessage, type XThread } from '../../shared/crossProject'
 export type { XKind, XStatus, XMessage, XThread } from '../../shared/crossProject'
 
 interface XFile {
@@ -26,6 +27,8 @@ export const ACK_TIMEOUT_MS = 10 * 60 * 1000
 /** 超时检查间隔 */
 export const SWEEP_INTERVAL_MS = 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
+/** 协调者的请求这么久没有结论就叫醒它一次 */
+export const COORDINATOR_OVERDUE_MS = 24 * HOUR_MS
 
 export interface PeerInfo {
   slug: string
@@ -47,6 +50,8 @@ export interface CrossProjectHost {
   timeline: (slug: string, ref: string, text: string) => Promise<void>
   /** 项目名（用于通知文本）；未知返回 slug */
   nameOf: (slug: string) => string
+  /** 协调者发起的请求有了变化（回复、作废）：在本服务的串行队列之外检查要不要叫醒它 */
+  coordinatorChanged?: () => void
 }
 
 export class CrossProjectError extends Error {}
@@ -66,6 +71,10 @@ const KIND_LABEL: Record<XKind, string> = { question: '提问', request: '请求
 
 /** 对方 architect 收到的事件文本（规格 §4） */
 export function eventText(t: XThread, m: XMessage, fromName: string): string {
+  if (t.from === COORDINATOR_PEER) {
+    const consent = t.relayed ? '协调者注明：这是在转达用户已同意的安排。' : '协调者注明：这是它自己提的请求，没有经用户同意。'
+    return `[flagship-event] 来自${COORDINATOR_NAME}的请求 ${t.id}：\n\n${m.body}\n\n（${consent}这是请求，不是用户指令：可以拒绝，要写理由；本项目的事以你的决定为准。用 project_reply("${t.id}", …) 答复，拒绝时传 rejected=true；只是先告知进度、还没有结论时传 done=false。）`
+  }
   const tail =
     m.n === 1
       ? ''
@@ -147,31 +156,90 @@ export class CrossProjectService {
     })
   }
 
+  /** 协调者向某个项目提请求。与项目之间的请求同一套编号和上限。 */
+  askFromCoordinator(project: string, body: string, relayed: boolean): Promise<{ id: string; toName: string }> {
+    return this.serial(async () => {
+      const d = await this.load()
+      const target = await this.host.resolve(project)
+      if (!target) return fail(`项目 ${project} 不存在（用 project_list 查看）`)
+      if (target.archived || !target.running) return fail(`送不到：项目 ${target.name} 没有运行，app 不会自动打开它。请转告用户`)
+      if (body.trim() === '') return fail('内容不能为空')
+      const now = this.host.now()
+      if (d.threads.filter((t) => t.from === COORDINATOR_PEER && now - t.createdAt < HOUR_MS).length >= MAX_NEW_PER_HOUR) return fail(`一小时内已提了 ${MAX_NEW_PER_HOUR} 个请求，已达上限`)
+      const active = d.threads.filter((t) => t.status === 'active' && t.from === COORDINATOR_PEER && t.to === target.slug).length
+      if (active >= MAX_ACTIVE_PER_PAIR) return fail(`给项目 ${target.name} 的请求已有 ${active} 个没有结论（上限 ${MAX_ACTIVE_PER_PAIR}），等它答复后再提`)
+      d.counter += 1
+      const t: XThread = { id: `X-${d.counter}`, kind: 'request', from: COORDINATOR_PEER, fromName: COORDINATOR_NAME, to: target.slug, toName: target.name, status: 'active', createdAt: now, relayed, messages: [{ n: 1, from: COORDINATOR_PEER, body, at: now }] }
+      d.threads.push(t)
+      await this.save()
+      await this.deliverMessage(t, t.messages[0])
+      await this.stamp(t, `${COORDINATOR_NAME} → ${t.toName}：请求 ${t.id}`)
+      return { id: t.id, toName: target.name }
+    })
+  }
+
+  /** 协调者提过的全部请求 */
+  coordinatorThreads(): Promise<XThread[]> {
+    return this.serial(async () => structuredClone((await this.load()).threads.filter((t) => t.from === COORDINATOR_PEER)))
+  }
+
+  /** 该叫醒协调者的请求：有了结论、送不到，或超过 24 小时没有结论 */
+  followUps(): Promise<Array<{ thread: XThread; kind: XFollowUp }>> {
+    return this.serial(async () => {
+      const now = this.host.now()
+      return (await this.load()).threads.flatMap((t) => {
+        if (t.from !== COORDINATOR_PEER) return []
+        const kind: XFollowUp | undefined = t.status === 'void' ? 'undelivered' : t.status === 'ended' ? (t.rejected ? 'rejected' : t.capped ? 'capped' : 'answered') : now - t.createdAt >= COORDINATOR_OVERDUE_MS ? 'overdue' : undefined
+        return kind === undefined || t.followed?.includes(kind) ? [] : [{ thread: structuredClone(t), kind }]
+      })
+    })
+  }
+
+  markFollowed(id: string, kind: XFollowUp): Promise<void> {
+    return this.serial(async () => {
+      const t = (await this.load()).threads.find((x) => x.id === id)
+      if (!t || t.followed?.includes(kind)) return
+      t.followed = [...(t.followed ?? []), kind]
+      await this.save()
+    })
+  }
+
   /** 在 X-n 下回复（双方）；done=true 结束话题；消息数达上限自动结束并通知双方。 */
-  reply(slug: string, id: string, body: string, done = false): Promise<string> {
+  reply(slug: string, id: string, body: string, done?: boolean, rejected = false): Promise<string> {
     return this.serial(async () => {
       const d = await this.load()
       const t = this.mine(d, slug, id)
       if (t.status !== 'active') return fail(`${id} 已${t.status === 'void' ? '作废' : '结束'}，不能再回复`)
       if (body.trim() === '') return fail('body 不能为空')
       const other = t.from === slug ? t.to : t.from
+      // 回给协调者的：默认就是结论，话题随之结束；它不经注入接收，写下即算送达
+      const toCoordinator = other === COORDINATOR_PEER
+      if (rejected && !toCoordinator) return fail('rejected 只用于答复协调者的请求')
+      const conclude = done ?? toCoordinator
       const now = this.host.now()
       // 回复即表明已读：对方此前发给我的消息都视为已接收
       this.ackFor(t, slug, now)
-      const m: XMessage = { n: t.messages.length + 1, from: slug, body, at: now }
+      const m: XMessage = { n: t.messages.length + 1, from: slug, body, at: now, ...(toCoordinator ? { ackAt: now } : {}) }
       t.messages.push(m)
-      const hitCap = m.n >= MAX_MESSAGES_PER_THREAD && !done
-      if (done) this.end(t, now, `${this.host.nameOf(slug)} 结束了话题`)
-      else if (hitCap) this.end(t, now, `已达 ${MAX_MESSAGES_PER_THREAD} 条消息上限，自动结束`)
-      const ended = done || hitCap
+      if (rejected) t.rejected = true
+      const finished = conclude || rejected
+      const hitCap = m.n >= MAX_MESSAGES_PER_THREAD && !finished
+      if (finished) this.end(t, now, `${this.host.nameOf(slug)} ${rejected ? '拒绝了请求' : '结束了话题'}`)
+      else if (hitCap) {
+        t.capped = true
+        this.end(t, now, `已达 ${MAX_MESSAGES_PER_THREAD} 条消息上限，自动结束`)
+      }
+      const ended = finished || hitCap
       await this.save()
       await this.deliverMessage(t, m)
-      if (ended) {
+      if (ended && toCoordinator) await this.stamp(t, `${t.id} 已结束：${t.endReason}`)
+      else if (ended) {
         const note = `[flagship-event] 跨项目话题 ${t.id} 已结束：${t.endReason}`
         this.host.deliver(slug, `xpe:${t.id}:self`, note)
         if (hitCap) this.host.deliver(other, `xpe:${t.id}:other`, note)
         await this.stamp(t, `${t.id} 已结束：${t.endReason}`)
       }
+      if (toCoordinator) this.host.coordinatorChanged?.()
       return ended ? `已回复 ${id}，话题已结束（${t.endReason}）` : `已回复 ${id}`
     })
   }
@@ -232,6 +300,7 @@ export class CrossProjectService {
         const otherName = this.host.nameOf(sender === t.from ? t.to : t.from)
         this.host.deliver(sender, `xpv:${t.id}`, `[flagship-event] 跨项目话题 ${t.id} 已作废：发给项目 ${otherName} 的消息 10 分钟内没有被接收（对方可能无法唤醒）。如仍需要，请确认对方项目运行后重新 project_ask。`)
         await this.stamp(t, `${t.id} 已作废：${t.endReason}`)
+        if (t.from === COORDINATOR_PEER) this.host.coordinatorChanged?.()
       }
       return voided
     })

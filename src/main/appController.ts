@@ -84,6 +84,7 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { SubRepoCandidate, SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -339,7 +340,8 @@ export class AppController {
       timeline: async (slug, ref, text) => {
         await this.contexts.get(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'cross_project', ref, text })
       },
-      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
+      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug,
+      coordinatorChanged: () => void this.coordinator.checkFollowUps()
     })
     this.injection.onDelivered = (slug, key, session) => {
       const delivered = this.contexts.get(slug)
@@ -780,7 +782,7 @@ export class AppController {
       crossProject: {
         peers: () => this.crossProject.peers(ctx.cfg.slug),
         ask: (project, body, kind) => this.crossProject.ask(ctx.cfg.slug, project, body, kind),
-        reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
+        reply: (id, body, done, rejected) => this.crossProject.reply(ctx.cfg.slug, id, body, done, rejected),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       resources: {
@@ -808,6 +810,7 @@ export class AppController {
         return undefined
       },
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
+      subRepos: ctx.subRepos,
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       research: {
         start: (i) => ctx.research.start(i),
@@ -1044,7 +1047,10 @@ export class AppController {
   checkSchedules(...a: Parameters<TaskCycleService['checkSchedules']>): ReturnType<TaskCycleService['checkSchedules']> { return this.taskCycle.checkSchedules(...a) }
   /** 定期作废超过 10 分钟没被接收的跨项目话题（TK-361） */
   startCrossProject(): void {
-    this.crossProjectTimer ??= setInterval(() => void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e))), SWEEP_INTERVAL_MS)
+    this.crossProjectTimer ??= setInterval(() => {
+      void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e)))
+      void this.coordinator.checkFollowUps()
+    }, SWEEP_INTERVAL_MS)
   }
   startSchedulers(...a: Parameters<TaskCycleService['startSchedulers']>): ReturnType<TaskCycleService['startSchedulers']> { return this.taskCycle.startSchedulers(...a) }
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }
@@ -1101,6 +1107,8 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
+  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
+  async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId, stress?: boolean): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log(stress)) ?? null }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
