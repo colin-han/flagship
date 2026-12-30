@@ -141,7 +141,7 @@ test('持有独占时要互斥资源：先不给 → 挂起并释放全部 → �
   await page.getByTestId('coordinator-close').click()
   await page.locator('.task-item', { hasText: '跑性能测量' }).click()
   await expect(page.getByTestId('detail-drawer')).toContainText('先跑完全量测试')
-  await page.screenshot({ path: screenshotPath('641-joint-waiting') })
+  await page.screenshot({ path: screenshotPath('641-joint-waiting'), animations: 'disabled' })
 
   // 等的任务结束：两个合成一条再问，同意后一起发放并派单，不用重新批准
   await mcp(tester, 'task_update', { id: 'TK-2', status: 'done', note: '全部通过' })
@@ -153,5 +153,5 @@ test('持有独占时要互斥资源：先不给 → 挂起并释放全部 → �
   expect((await snapshot()).requests).toHaveLength(1)
   await page.getByTestId('coordinator-close').click()
   await expect(page.locator('.task-item', { hasText: '跑性能测量' }).getByTestId('mutex-holding')).toContainText('本地整套服务')
-  await page.screenshot({ path: screenshotPath('641-joint-granted') })
+  await page.screenshot({ path: screenshotPath('641-joint-granted'), animations: 'disabled' })
 })
