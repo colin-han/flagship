@@ -49,6 +49,15 @@ const RANK = { user: 0, arbiter: 1, timeout: 2 } as const
 
 const iso = (ms: number): string => new Date(ms).toISOString()
 
+/** 持有独占的任务最晚等到什么时候（整机都在等它）：第一次询问起两个答复时限 */
+const holdLimit = (e: GrantEntry): number | undefined => (e.holding && e.holdSince ? Date.parse(e.holdSince) + 2 * GRANT_ANSWER_MS : undefined)
+
+/** 这次等待有了结果，下次重新计时 */
+function endWaiting(e: GrantEntry): void {
+  delete e.holdSince
+  delete e.warned
+}
+
 /**
  * 发放资源前的询问（docs/requirements/resources.md §6.6）。
  *
@@ -153,6 +162,7 @@ export class GrantBroker {
         delete e.joint
         delete e.away
         Object.assign(e, item)
+        if (!e.holding) endWaiting(e)
         if (more && e.phase !== 'idle' && e.phase !== 'new') {
           e.why = 'changed'
           this.queue(e, item)
@@ -203,6 +213,7 @@ export class GrantBroker {
       this.f.entries.push(e)
     }
     this.log(e, 'user')
+    endWaiting(e)
     this.allow(e, 'user')
     void this.changed()
     this.d.kick()
@@ -233,6 +244,7 @@ export class GrantBroker {
         out.push({ key: a.key, ok: false, error })
         continue
       }
+      endWaiting(e)
       if (a.give) {
         this.log(e, 'give', a.reason)
         this.allow(e, 'arbiter')
@@ -304,6 +316,8 @@ export class GrantBroker {
     const at: number[] = this.flushAt === undefined ? [] : [this.flushAt]
     for (const e of this.f.entries) {
       const asked = Date.parse(e.askedAt ?? '')
+      const limit = holdLimit(e)
+      if (limit !== undefined && (e.phase === 'new' || e.phase === 'asking')) at.push(limit)
       if (e.phase === 'asking') at.push(asked + (e.unanswered ? GRANT_REASK_MS : GRANT_ANSWER_MS))
       if (e.phase !== 'deferred' || e.due) continue
       at.push(asked + GRANT_REASK_MS)
@@ -328,15 +342,19 @@ export class GrantBroker {
     const unanswered: GrantEntry[] = []
     let resend = false
     for (const e of this.f.entries) {
-      if (e.phase !== 'asking' || now < Date.parse(e.askedAt ?? '') + (e.unanswered ? GRANT_REASK_MS : GRANT_ANSWER_MS)) continue
+      const limit = holdLimit(e)
+      const over = limit !== undefined && now >= limit && (e.phase === 'new' || e.phase === 'asking')
+      if (!over && (e.phase !== 'asking' || now < Date.parse(e.askedAt ?? '') + (e.unanswered ? GRANT_REASK_MS : GRANT_ANSWER_MS))) continue
       if (e.away) this.invalidate(e)
-      else if (e.unanswered || (e.tries ?? 1) < 2) {
+      // 持有独占的只看总时限，没到就一直重发
+      else if (!over && (limit !== undefined || e.unanswered || (e.tries ?? 1) < 2)) {
         e.tries = (e.tries ?? 1) + 1
         e.askedAt = iso(now)
         resend = true
       } else {
         e.unanswered = true
-        unanswered.push(structuredClone(e))
+        if (!e.warned) unanswered.push(structuredClone(e))
+        if (e.holding) e.warned = true
         this.log(e, 'timeout', e.kind === 'mutex' ? '协调者没有答复，按先到先得发放' : '协调者没有答复，继续等')
         if (e.kind === 'mutex') this.allow(e, 'timeout')
       }
@@ -355,7 +373,10 @@ export class GrantBroker {
   /** 把此刻全部待定的申请合成一次询问 */
   private async send(now: number): Promise<void> {
     const fresh = this.f.entries.filter((e) => e.phase === 'new')
-    for (const e of fresh) Object.assign(e, { phase: 'asking', askedAt: iso(now), tries: 1 })
+    for (const e of fresh) {
+      Object.assign(e, { phase: 'asking', askedAt: iso(now), tries: 1 })
+      if (e.holding) e.holdSince ??= iso(now)
+    }
     const items = this.f.entries.filter((e) => e.phase === 'asking' && !e.away)
     const inquiry: GrantInquiry = {
       id: `RQ-${this.f.nextInquiry++}`,

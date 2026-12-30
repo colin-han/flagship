@@ -90,6 +90,10 @@ export interface GrantEntry extends InquiryItem {
   tries?: number
   /** 重试后仍没有答复，已通知用户 */
   unanswered?: true
+  /** 持有独占的任务第一次问的时间（ISO）：中途多要资源、重启都不重新计时，有了答复才清掉 */
+  holdSince?: string
+  /** 从 holdSince 起的这次等待已经按没有答复通知过用户 */
+  warned?: true
   /** 互斥资源：询问期间暂时不满足硬条件（如 worker 刚好在忙），到点时不满足就撤回 */
   away?: true
   /** 先不给 */
