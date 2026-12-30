@@ -53,10 +53,48 @@ async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
 
+describe('MonitorRunner 退出时停止（TK-671）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stopAllForExit：立即 SIGTERM 再 SIGKILL，不等宽限；之后不会再重启', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    expect(h.procs).toHaveLength(1)
+    h.runner.stopAllForExit()
+    expect(h.procs[0].signals).toEqual(['SIGTERM', 'SIGKILL'])
+    expect(h.runner.status('w').state).toBe('stopped')
+    await advance(10 * 60_000)
+    expect(h.procs).toHaveLength(1)
+    expect(h.procs[0].signals).toEqual(['SIGTERM', 'SIGKILL'])
+  })
+})
+
 describe('MonitorRunner 节流合批（TK-120）', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
+  })
+
+  it('pause / resume 换运行目录：还没发出的输出不丢（TK-660）', async () => {
+    const h = harness()
+    await h.runner.start('m')
+    h.procs[0].emit('before')
+    await advance(1000)
+    expect(h.runner.pause('m')).toBe(true)
+    await advance(300_000)
+    expect(h.injected).toEqual([])
+    expect(await h.runner.resume('m')).toBe(true)
+    await advance(300_000)
+    expect(h.injected).toHaveLength(1)
+    expect(h.injected[0]).toContain('before')
+    h.runner.stop('m')
+    expect(h.runner.pause('m')).toBe(false)
   })
   afterEach(() => {
     vi.useRealTimers()

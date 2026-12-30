@@ -267,10 +267,10 @@ export class AppController {
           }
         }
       },
-      preview: (slug) => this.lifecycle.archivePreview(slug),
+      preview: (slug, packed, removals) => this.lifecycle.archivePreview(slug, packed, removals),
       planScope: (slug) => this.lifecycle.archivePlanScope(slug),
       dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
-      archive: (windowId, slug, plan) => this.lifecycle.archiveProject(windowId, slug, { plan }),
+      archive: (windowId, slug, plan, discard) => this.lifecycle.archiveProject(windowId, slug, { plan, ...(discard ? { discard } : {}) }),
       windowExists: (id) => deps.host.exists(id),
       sendConfirm: (windowId, push) => {
         deps.host.send(windowId, IPC_PUSH.archiveConfirm, push)
@@ -854,7 +854,13 @@ export class AppController {
       .catch((e: unknown) => console.error('[守护] 写入事件失败：', errMsg(e)))
   }
 
+  /** app 退出：立即结束全部项目的 watch 脚本（进程组）。正常退出与 e2e 收尾都走这里（TK-671）。 */
+  stopMonitorsForExit(): void {
+    for (const ctx of this.contexts.values()) ctx.monitors.stopForExit()
+  }
+
   dispose(): void {
+    this.stopMonitorsForExit()
     this.resources.dispose()
     this.external.service.dispose()
     this.smartNetwork.dispose()
@@ -1100,7 +1106,7 @@ export class AppController {
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
-  async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
+  async appMergeLog(windowId: WindowId, stress?: boolean): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log(stress)) ?? null }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
   appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }
@@ -1108,6 +1114,7 @@ export class AppController {
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
   createMonitorSession(...a: Parameters<WorkerConfigService['createMonitorSession']>): ReturnType<WorkerConfigService['createMonitorSession']> { return this.workers.createMonitorSession(...a) }
+  setMonitorCwd(...a: Parameters<WorkerConfigService['setMonitorCwd']>): ReturnType<WorkerConfigService['setMonitorCwd']> { return this.workers.setMonitorCwd(...a) }
   removeMonitorSession(...a: Parameters<WorkerConfigService['removeMonitorSession']>): ReturnType<WorkerConfigService['removeMonitorSession']> { return this.workers.removeMonitorSession(...a) }
   restartSessionsOf(...a: Parameters<WorkerConfigService['restartSessionsOf']>): ReturnType<WorkerConfigService['restartSessionsOf']> { return this.workers.restartSessionsOf(...a) }
   restartSessionsOfWindow(...a: Parameters<WorkerConfigService['restartSessionsOfWindow']>): ReturnType<WorkerConfigService['restartSessionsOfWindow']> { return this.workers.restartSessionsOfWindow(...a) }
@@ -1241,6 +1248,7 @@ export class AppController {
     this.pendingOverviewConfirm = undefined
     return p
   }
+  deletePreview(...a: Parameters<ProjectLifecycleService['deletePreview']>): ReturnType<ProjectLifecycleService['deletePreview']> { return this.lifecycle.deletePreview(...a) }
   archiveInfo(...a: Parameters<ProjectLifecycleService['archiveInfo']>): ReturnType<ProjectLifecycleService['archiveInfo']> { return this.lifecycle.archiveInfo(...a) }
   archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
   archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }

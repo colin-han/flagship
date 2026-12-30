@@ -53,6 +53,13 @@ describe('MonitorStore（TK-120）', () => {
     await expect(store.readHistory('w', 'script', '20200101T000000000Z')).rejects.toThrow('没有')
   })
 
+  it('工作目录迁移说明：同样的话只记一次，批准状态保留（TK-660）', async () => {
+    await store.create('m-1', { script: 'true', instructions: 'x', createdBy: 'architect', approved: true })
+    expect(await store.setWorkdirNote('m-1', '原因')).toBe(true)
+    expect(await store.setWorkdirNote('m-1', '原因')).toBe(false)
+    expect((await store.get('m-1')).config).toMatchObject({ approved: true, workdirNote: '原因' })
+  })
+
   it('节流参数校验；enabled 启停；approve；archive 后不能改', async () => {
     await store.create('w', { script: 's', instructions: 'i', createdBy: 'a' })
     await expect(store.update('w', { debounceSec: 0 })).rejects.toThrow('debounceSec')

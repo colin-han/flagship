@@ -33,6 +33,7 @@ export const IPC = {
   setProjectArchived: 'flagship:setProjectArchived',
   archivePreview: 'flagship:archivePreview',
   archiveInfo: 'flagship:archiveInfo',
+  deletePreview: 'flagship:deletePreview',
   archiveProject: 'flagship:archiveProject',
   unarchiveProject: 'flagship:unarchiveProject',
   restoreAndOpenProject: 'flagship:restoreAndOpenProject',

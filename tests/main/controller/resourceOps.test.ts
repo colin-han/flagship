@@ -72,7 +72,7 @@ function makeOps(): ResourceOps {
         sessions: { list: () => [...p.runtimes].map(([name, status]) => ({ name, status })) },
         appMerge: {
           get active() {
-            return p.appMerge.active ? {} : undefined
+            return p.appMerge.active ? [{}] : []
           },
           yieldResource: (force: boolean) => void p.appMerge.calls.push(force ? '立即停' : '让出'),
           kick: () => void p.appMerge.calls.push('继续')

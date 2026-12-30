@@ -5028,7 +5028,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(stopped).toEqual([]) // 手上的合并还没做完
     await waitFor(() => expect(ctxOf().appMerge.view()).toMatchObject({ enabled: true, queue: [id], waiting: '等 reviewer 做完手上的' }))
     await requested(id)
-    expect(ctxOf().appMerge.active).toBeUndefined()
+    expect(ctxOf().appMerge.active).toEqual([])
     expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([])
     branch = undefined
     await settle(62_000)

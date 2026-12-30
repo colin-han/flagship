@@ -1094,14 +1094,15 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       return f.has('-q', '--quiet') || !f.has('--hard') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`
     }
     case 'rev-list': {
-      const f = parse(args, '--count --left-right --no-merges --merges --max-count= -n=')
+      const f = parse(args, '--count --left-right --no-merges --merges --max-count= -n= --ignore-missing')
       const pair = f.rest[0]?.split('...')
       if (f.has('--left-right')) {
         if (pair?.length !== 2 || !f.has('--count')) return unsupported(args)
         const [a, b] = pair.map((s) => r.commit(s || 'HEAD')) as [string, string]
         return `${walk([a], [b]).length}\t${walk([b], [a]).length}\n`
       }
-      const { starts, excludes } = range(r, f.rest)
+      const known = f.has('--ignore-missing') ? f.rest.filter((s) => r.rev(s.replace(/^\^/, '')) !== undefined) : f.rest
+      const { starts, excludes } = range(r, known)
       let list = walk(starts, excludes)
       if (f.has('--no-merges')) list = list.filter((c) => c.parents.length < 2)
       if (f.has('--merges')) list = list.filter((c) => c.parents.length > 1)

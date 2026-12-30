@@ -11,6 +11,8 @@ export interface MonitorConfig {
   approved: boolean
   /** 已归档（删除即归档）：不运行，文件保留 */
   archived?: boolean
+  /** 工作目录迁移（TK-660）中最近一次告诉过用户的话：同样的话不重复说 */
+  workdirNote?: string
   /** 首行到达后等待多久合批（秒） */
   debounceSec: number
   /** 两批之间的最小间隔（秒），期间的输出并入下一批 */

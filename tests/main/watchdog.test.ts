@@ -276,6 +276,19 @@ describe('reviewer 主工作目录不干净', () => {
     expect(texts).not.toContain('reviewer')
   })
 
+  it('同步主线和压力段同时在跑：哪个超时报哪个', async () => {
+    const day = 24 * 60 * MIN
+    const labels = async (sync: number, stress: number): Promise<string[]> => {
+      const view: AppMergeView = { enabled: true, queue: [], held: [], current: { kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - sync }, stress: { kind: 'stress', taskIds: ['TK-1'], step: '第 1/2 条', startedAt: T0 - stress } }
+      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: view }] })
+      await h.wd.tick()
+      return h.reports.map((r) => `${r.label}：${r.detail}`)
+    }
+    expect(await labels(0, 0)).toEqual([])
+    expect((await labels(0, day)).join()).toContain('压力段长时间未完成：压力段（覆盖 TK-1）')
+    expect((await labels(day, 0)).join()).toContain('同步主线长时间未完成：把主线同步到父任务 TK-5')
+  })
+
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
     const h = harness([reviewer()])
     h.state.dirty = true
