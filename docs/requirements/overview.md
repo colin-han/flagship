@@ -255,8 +255,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「集成目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration` 是它的实际标识，保持不变 |
 | 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager 等只读角色使用主工作目录，不建会话目录 |
 | 合并目录 | Merge Directory | 合并、跑检查和压力段的 worktree | reviewer（检查通过后由 app 快进主工作分支） | 每个项目 1 个 | 现在的路径仍是 `reviewer`，改名只是叫法，路径暂不变 |
-| 父任务目录 | Parent Task Directory | 父任务（D-161 设计）自己的目录，子任务从它切出 | 父任务的负责人 | 每个父任务 1 个 | **还没实现**，文档里不要写成已完成 |
-| 数据目录 | Data Directory | app 存任务、讨论、设置的地方，不进 git | app | 每台机器 1 个 | 不是仓库里的目录 |
+| 父任务目录 | Parent Task Directory | 父任务自己的目录：派子任务前同步主线、子任务合入父任务分支（D-161） | app | 每个进行中的父任务 1 个，结束后删除 | **还没实现**，文档里不要写成已完成 |
+| 数据目录 | Data Directory | app 存任务、讨论、设置、日志的地方，不进 git | app | 整个 app 1 个，里面每个项目一份 | 不是仓库里的目录 |
 | 临时目录 | Temporary Directory | 一次性中间文件，用完就删 | 任何需要的进程 | 不限 | 用完即删，不作为持久数据 |
 
 ### 3.3 项目初始化时创建的实体
