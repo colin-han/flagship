@@ -1,9 +1,15 @@
-import type { Task } from '../../shared/types'
+import type { FlagshipEvent, Task } from '../../shared/types'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 
 /** 时间线文字；开头的「已合并」有多处代码依赖，不要改。 */
 export const mergedText = (t: Pick<Task, 'id' | 'parentId'>): string => `已合并 ${t.id}${t.parentId ? `（合入父任务 ${t.parentId} 的分支）` : ''}`
+
+/**
+ * 任务刚变为 merged 的事件（记录合并结果和直接改状态都会发，且只发这一次）。
+ * 事件文字见 BoardStore.updateTask。
+ */
+export const isMergedTransition = (e: Pick<FlagshipEvent, 'kind' | 'text'>): boolean => e.kind === 'task_updated' && /状态 \S+ → merged/.test(e.text)
 
 /** 进展记录：放行子仓库核对时附上理由 */
 export const withWaiver = (note: string | undefined, waiver: string | undefined): string | undefined =>
