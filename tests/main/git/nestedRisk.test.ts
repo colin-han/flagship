@@ -271,3 +271,78 @@ describe('清理项与打包清单（TK-673）', () => {
     expect(await exists(sub)).toBe(true)
   })
 })
+
+describe('清理项里的子仓库（TK-675）', () => {
+  const item = (p: string, kind: 'file' | 'dir' = 'dir'): ResolvedPlanItem => ({ path: p, reason: '测试', kind })
+  const plan = (cleanup: ResolvedPlanItem[], include: ResolvedPlanItem[] = []): ResolvedPlan => ({ include, cleanup })
+  /** 主仓库目录里被忽略的 libs/sub，带一个未提交的文件 */
+  const mainSub = async (): Promise<string> => {
+    const dir = path.join(repo, 'libs', 'sub')
+    await pushedSub(dir)
+    await fs.mkdir(path.join(dir, 'cache'))
+    await fs.writeFile(path.join(dir, 'cache', 'new.txt'), 'new\n')
+    return dir
+  }
+
+  it.each([
+    ['清理项目录里含子仓库', ['libs'], path.join('sub')],
+    ['清理项本身就是子仓库', ['libs', 'sub'], ''],
+    ['清理项在子仓库内部', ['libs', 'sub', 'cache'], '']
+  ])('%s（主仓库目录）：没确认就停下，什么都不删', async (_name, parts, rel) => {
+    const dir = await mainSub()
+    const target = path.join(repo, ...parts)
+    await expect(archiveProjectData(project(), ops(), plan([item(target)]))).rejects.toThrow('子仓库')
+    expect(await exists(path.join(dir, 'cache', 'new.txt'))).toBe(true)
+    expect(await exists(wt)).toBe(true)
+    const preview = await previewArchive(project(), ops(), [], [target])
+    expect(preview.risks).toMatchObject([{ worktree: target, repo: rel, kind: 'uncommitted', count: 1 }])
+    const r = await archiveProjectData(project(), ops({ discard: preview.risks?.map((x) => x.id) }), plan([item(target)]))
+    expect(r.info.cleaned).toEqual([target])
+    expect(r.manifest.discardedNested).toHaveLength(1)
+  })
+
+  it('子仓库内部的清理项不涉及未提交内容：不用确认', async () => {
+    const dir = await mainSub()
+    await fs.mkdir(path.join(dir, 'empty'))
+    await commit(dir, 'b.txt', '本地提交')
+    expect((await previewArchive(project(), ops(), [], [path.join(dir, 'empty')])).risks).toBeUndefined()
+  })
+
+  it('要删的独立子仓库有本地提交：不能把它自己当成别处还有', async () => {
+    const dir = path.join(repo, 'libs', 'sub')
+    await pushedSub(dir)
+    await commit(dir, 'b.txt', '本地提交')
+    expect((await previewArchive(project(), ops(), [], [dir])).risks).toMatchObject([{ kind: 'commits', count: 1 }])
+    await expect(archiveProjectData(project(), ops(), plan([item(dir)]))).rejects.toThrow('子仓库')
+    expect(await exists(dir)).toBe(true)
+  })
+
+  it('已完整打包的清理项不报', async () => {
+    const dir = await mainSub()
+    const r = await archiveProjectData(project(), ops(), plan([item(dir)], [item(dir)]))
+    expect(r.info.cleaned).toEqual([dir])
+    expect(r.manifest.discardedNested).toBeUndefined()
+  })
+
+  it('worktree 里超出扫描深度的子仓库：作为清理项时也检查', async () => {
+    const dir = path.join(wt, 'libs', 'a', 'b', 'c', 'sub')
+    await pushedSub(dir)
+    await fs.writeFile(path.join(dir, 'new.txt'), 'new\n')
+    await expect(archiveProjectData(project(), ops(), plan([item(path.join(wt, 'libs'))]))).rejects.toThrow('子仓库')
+    expect(await exists(path.join(dir, 'new.txt'))).toBe(true)
+  })
+
+  it('打包期间主仓库里的清理项内容变了：整个归档停下', async () => {
+    const dir = await mainSub()
+    const discard = (await previewArchive(project(), ops(), [], [dir])).risks?.map((x) => x.id)
+    const tar: TarOps = {
+      ...systemTar,
+      create: async (src, out) => {
+        await systemTar.create(src, out)
+        await fs.writeFile(path.join(dir, 'late.txt'), 'late\n')
+      }
+    }
+    await expect(archiveProjectData(project(), ops({ discard, tar }), plan([item(dir)]))).rejects.toThrow('归档期间变了')
+    expect(await exists(path.join(dir, 'late.txt'))).toBe(true)
+  })
+})

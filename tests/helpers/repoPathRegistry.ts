@@ -57,7 +57,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/git/integrationSetup.ts': { count: 1, category: 'git-objects', reason: '只比较主工作目录与仓库目录的路径（是同一个就不自动初始化），不读写仓库目录' },
   'src/main/controller/integrationSetupOps.ts': { count: 1, category: 'git-objects', reason: 'ensureWorktree 的起点（按需 git worktree add 建主工作目录，只登记 worktree，不读写仓库目录工作区）' },
   'src/main/git/projectArchive.ts': { count: 30, category: 'git-objects', reason: '归档 / 恢复（子仓库检查只读主仓库的 worktree 列表）：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录；未提交改动的保存与放回只在各 worktree（含主工作目录）里进行' },
-  'src/main/git/nestedRisk.ts': { count: 7, category: 'mixed', reason: '删除 worktree 前的子仓库检查（TK-665）：worktree list；只读扫描各检出目录（含仓库目录）里的子仓库提交，用来判断「删掉后别处还有」，不写任何文件' },
+  'src/main/git/nestedRisk.ts': { count: 8, category: 'mixed', reason: '删除 worktree 前的子仓库检查（TK-665）：worktree list；只读扫描各检出目录（含仓库目录）里的子仓库提交，用来判断「删掉后别处还有」；归档清理项在仓库目录里时只读检查它涉及的子仓库（TK-675）；不写任何文件' },
   'src/main/git/archivePlan.ts': { count: 2, category: 'exception-archive', reason: '归档清单的白名单校验（§11）：仓库目录是白名单区域之一与相对路径的基准；只对清单里的路径做存在性检查（lstat / realpath）与 check-ignore / ls-files，打包、清理、放回都只针对用户在确认框里确认过的真实路径' },
   'src/main/git/projectCleanup.ts': { count: 17, category: 'git-objects', reason: '删除项目（子仓库检查只读 worktree 列表）：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
   'src/main/git/reviewLanding.ts': { count: 0, category: 'git-objects', reason: '快进主工作分支：自己找主工作分支所在的 worktree' },

@@ -58,7 +58,7 @@ flowchart TD
 ### 4.2 压缩包内容
 
 - `worktrees/<会话名>/`（TK-521，只有存在未提交改动的 worktree 才有）：`changes.patch`（`git diff --binary HEAD`，含暂存与未暂存的已跟踪文件改动；没有则无此文件）与 `files/`（未跟踪、未被忽略的文件，按它们在 worktree 里的相对路径存放）；这个目录只在归档期间存在于数据目录里，打包后随其余数据一起被清理，恢复时也不当作项目数据放回；
-- 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），排除 `*.lock` 和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；
+- 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），只排除 Flagship 自己的锁（`*.lock`）和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；`extra/`、`worktrees/`、`restored-changes/`、`attachments/`、`monitors/` 里是用户内容，一律原样打包，同名文件也不跳过（TK-675）。打包按文件清单进行，打包与校验用同一份规则；macOS 上 `._*` 按普通文件打包和解包（`archive.json` 记 `literal: true`，旧压缩包按原方式解包）；套接字、管道打不进压缩包，归档按打包失败停下；
 - `manifest.json`：
 
 ```json
@@ -201,7 +201,7 @@ flowchart TD
 ### 11.5 归档执行与恢复
 
 - 在 §4 的流程上扩展：`include` 中的额外项复制到数据目录的 `extra/<序号>-<名字>` 下随数据一起打包，清单 `manifest.json` 版本号升为 **3**，`extras[]` 记原绝对路径、压缩包内路径、类型与理由，`cleanup[]` 记清理项；复制失败按打包失败处理（什么都不删）。
-- 删任何东西之前先复查子仓库（§12），内容变了整个归档停下：不清理、不删 worktree、不留压缩包。
+- 删任何东西之前先复查子仓库（§12），内容变了整个归档停下：不清理、不删 worktree、不留压缩包。打包清单里接下来要删的内容（在 worktree 里或在清理项里）在复制之后又变了，同样停下（TK-675）。
 - 校验通过后删除 `cleanup` 项（删除失败记入 `archive.json` 的 `failed`）：worktree 外的先删，worktree 里的在那个 worktree 复查通过后删，再删 worktree；`archive.json` 新增 `extras`（额外打包项数）与 `cleaned`（已清理的路径）。
 - 恢复时 `extra/` 不当作项目数据放回；worktree 重建之后把各额外项放回原路径，**已存在的文件不覆盖**（结果里写明没覆盖的文件数），失败只报告、不让恢复整体失败（内容仍在压缩包的 `extra/` 下）。
 - 旧版本（1、2）的压缩包照常恢复。
@@ -220,7 +220,7 @@ flowchart TD
 
 子仓库通常被主仓库忽略：`git worktree remove` 不会因为它们拒绝，归档也不保存，里面的内容会直接丢。所以 app 删除任何 worktree 之前（归档、删除项目勾选「删除 worktree」）都先检查，对所有项目生效，不需要登记子仓库；没有子仓库时流程不变。
 
-**范围**：worktree 里自带 `.git` 的嵌套目录（深度 ≤ 4，含隐藏目录和构建目录，不进 `node_modules`，子仓库里的子仓库也算）。
+**范围**：worktree 里自带 `.git` 的嵌套目录（深度 ≤ 4，含隐藏目录和构建目录，不进 `node_modules`，子仓库里的子仓库也算）。归档的清理项也会删除，不论在 worktree 还是主仓库目录里都检查（TK-675）：清理项本身是子仓库、里面含子仓库（深度从清理项算起）的按下表全部检查；清理项在子仓库内部的只看它里面未提交的改动（提交和 stash 还在）。
 
 **算会丢的内容**（只看本机，不联网）：
 

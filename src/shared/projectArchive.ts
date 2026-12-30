@@ -119,6 +119,8 @@ export interface ArchiveManifest {
 
 /** 归档后项目数据目录里的 archive.json（界面展示用，不必解包）。 */
 export interface ArchiveInfo {
+  /** 压缩包里 `._*` 都是真实文件，不是 macOS 元数据条目；旧压缩包没有这个字段 */
+  literal?: boolean
   archivePath: string
   archivedAt: string
   /** 释放的空间（字节，估算：删除的 worktree + 数据目录 − 压缩包） */

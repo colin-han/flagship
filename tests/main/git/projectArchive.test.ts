@@ -304,6 +304,41 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
     expect(existsSync(path.join(projectDir, 'manifest.json'))).toBe(false)
   })
 
+  // 这一条同时在真实 tar 上跑
+  both('打包项里的 *.lock、._* 等原样进包、恢复一致；数据目录自己的锁不打包（TK-675）', async () => {
+    const logs = path.join(repo, 'logs')
+    await fs.mkdir(path.join(logs, 'deps.lock'))
+    await fs.writeFile(path.join(logs, 'yarn.lock'), 'yarn\n')
+    await fs.writeFile(path.join(logs, 'deps.lock', 'a'), 'a\n')
+    await fs.writeFile(path.join(logs, '._run.log'), 'dot\n')
+    await fs.writeFile(path.join(logs, 'timeline.db-wal'), 'mine\n')
+    await fs.writeFile(path.join(wt1(), 'yarn.lock'), 'cargo\n') // 未提交改动里的锁文件
+    const r = await archiveProjectData(project(), ops(), plan())
+    const entries = await listTar(r.info.archivePath)
+    expect(entries).toEqual(expect.arrayContaining(['extra/0-logs/yarn.lock', 'extra/0-logs/deps.lock/a', 'extra/0-logs/._run.log', 'extra/0-logs/timeline.db-wal', 'worktrees/demo-worker-1/files/yarn.lock']))
+    expect(entries.some((e) => e.startsWith('board.lock'))).toBe(false)
+    const u = await restoreProjectData(project(), { projectDir })
+    expect(u.worktrees[0]).toMatchObject({ changes: 'applied' })
+    expect(await fs.readFile(path.join(logs, 'yarn.lock'), 'utf8')).toBe('yarn\n')
+    expect(await fs.readFile(path.join(logs, 'deps.lock', 'a'), 'utf8')).toBe('a\n')
+    expect(await fs.readFile(path.join(logs, '._run.log'), 'utf8')).toBe('dot\n')
+    expect(await fs.readFile(path.join(logs, 'timeline.db-wal'), 'utf8')).toBe('mine\n')
+    expect(await fs.readFile(path.join(wt1(), 'yarn.lock'), 'utf8')).toBe('cargo\n')
+  })
+
+  it('要删的打包项在复制之后又变了：停下，什么都不删（TK-675）', async () => {
+    const late = path.join(repo, 'logs', 'late.log')
+    const tar = {
+      ...systemTar,
+      create: async (src: string, out: string) => {
+        await systemTar.create(src, out)
+        await fs.writeFile(late, 'late\n')
+      }
+    }
+    await expect(archiveProjectData(project(), ops({ tar }), plan())).rejects.toThrow('复制之后又变了')
+    for (const p of [late, path.join(repo, '.cache'), claudeDir, wt1()]) expect(existsSync(p), p).toBe(true)
+  })
+
   it('放回失败只报告，不让恢复失败', async () => {
     const r = await archiveProjectData(project(), ops(), plan())
     // 原路径的父目录被一个普通文件占住：放不回去

@@ -38,6 +38,7 @@ const cfg = (slug: string, withArchitect = true): ProjectConfig => ({
 })
 
 let previewPacked: readonly string[] | undefined
+let previewRemovals: readonly string[] | undefined
 const preview: ArchivePreview = { slug: 'demo', name: 'DEMO', worktrees: [{ role: 'worker-1', session: 'demo-worker-1', label: 'W-1', path: '/repo-worktrees/worker-1', exists: true, dirtyFiles: 0, bytes: 4000 }], dataBytes: 1000, estimatedArchiveBytes: 1000, estimatedFreedBytes: 4000, archivePath: '/data/archives/demo.tar.gz', freeBytes: 1e9 }
 
 const okResult: ArchiveResult = { slug: 'demo', archivePath: '/data/archives/demo.tar.gz', freedBytes: 4000, removed: ['/repo-worktrees/worker-1'], failed: [], unstopped: [] }
@@ -65,8 +66,9 @@ function makeService(): ArchiveRequestService {
         event: async (text) => void events.push(text)
       }
     },
-    preview: async (_slug, packed) => {
+    preview: async (_slug, packed, removals) => {
       previewPacked = packed
+      previewRemovals = removals
       return preview
     },
     planScope: async () => ({ repoPath: '/repo', worktreeDirs: [], claudeDirs: [] }),
@@ -185,6 +187,7 @@ describe('归档前沟通：归档请求', () => {
     expect(v.estimatedArchiveBytes).toBe(1500)
     expect(v.estimatedFreedBytes).toBe(4000 + 1000 + 200 - 1500)
     expect(previewPacked).toEqual(['/repo/logs'])
+    expect(previewRemovals).toEqual(['/repo/.cache'])
 
     const r = await svc.confirm(3, req.id)
     expect(r).toBe(okResult)
