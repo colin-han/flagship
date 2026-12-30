@@ -1,6 +1,6 @@
 # 合并流程的 app 通知（D-81 q5，TK-422）
 
-> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查、提交和压力段都在 reviewer 原来的 worktree 里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
+> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查、提交和压力段都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
 
 ## 背景
 以前 `merge_request` 之后要 worker 自己 SendMessage reviewer，`merge_result` 之后要 reviewer 自己 SendMessage 负责人：app 只唤醒 reviewer、不投递消息，巡检多次报「reviewer 可能没收到合并请求」。reviewer 遇到发布锁 / 文档锁 / 主工作目录不干净会暂缓合并，锁释放后没人唤醒它，项目因此停过很久。现在三件事都由 app 做。
@@ -24,13 +24,13 @@ reviewer 休眠则先唤醒。注入 key 为 `merge-request:TK-n`，同一任务
 
 负责人取任务的 `assignee`（合并后仍保留），缺失时用 `lastAssignee`。architect 自己执行的任务（`selfAssign`，TK-418）负责人就是 architect，结果自然发给 architect。key 带触发事件序号，每次结果各发一条。
 
-### reviewer 在自己的 worktree 合并，app 快进主工作分支（TK-514）
+### reviewer 在合并目录里合并，app 快进主工作分支（TK-514）
 
 以前 reviewer 直接在主工作目录（检出主工作分支的目录）里 `merge --no-commit` → 跑检查 → 提交，检查期间主工作目录处于半合并状态，app 的文档入库、发布脚本同步 develop 都要等它，锁和未提交改动又会反过来挡住合并。现在：
 
 ```mermaid
 sequenceDiagram
-  participant R as 合并目录（reviewer worktree）
+  participant R as reviewer（合并目录）
   participant A as app
   participant I as 主工作目录（检出主工作分支）
   R->>R: git switch -c review/TK-n-<时间戳> <主工作分支>
@@ -39,7 +39,7 @@ sequenceDiagram
   A->>A: 持 flagship-artifact.lock；无 flagship-release.lock
   alt 主工作分支是 commit 的祖先
     A->>I: git merge --ff-only <commit>
-    A->>R: 删除临时分支，worktree 回到 detached
+    A->>R: 删除临时分支，合并目录回到 detached
     A-->>R: 已合并（记录 mergeCommit，通知负责人）
   else 主工作分支已前进
     A-->>R: 拒绝：主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证
@@ -48,14 +48,14 @@ sequenceDiagram
   end
 ```
 
-- **合并目录（reviewer worktree）**：就是 reviewer 会话的工作目录，现在它的用途是合并、跑检查和压力段，名字改为「合并目录」只是叫法，路径与配置（`cwd: 'worktree'`、`<worktreeRoot>/reviewer`）不变。它与 worker 同级，由 app 在 reviewer 启动时创建（首次创建停在停靠分支 `<slug>/reviewer`，第一次合并后起空闲时保持 detached）；`yarn install` 等初始化与 worker 相同。它**从不检出主工作分支**，所以发布脚本「develop 在某个 worktree 检出」的判断仍只命中主工作目录。
+- **合并目录**：没打开「app 自动合并」时就是 reviewer 会话自己的目录，会话配置 `cwd: 'worktree'`，与 worker 同级（`<worktreeRoot>/reviewer`），由 app 在 reviewer 启动时创建（首次创建停在停靠分支 `<slug>/reviewer`，第一次合并后起空闲时保持 detached）；`yarn install` 等初始化与 worker 相同。它**从不检出主工作分支**，所以发布脚本「develop 在某个 worktree 检出」的判断仍只命中主工作目录。
 - **迁移**：打开 reviewer 仍为 `cwd: 'integration'` 的旧项目时，app 把配置改为 `worktree` 并写回 `project.json`；reviewer 下次以**新会话**在新目录启动（已在旧目录运行的会话对账时不报「工作目录不一致」，标记需重启，空闲 / 任务边界自动重启）。
 - **旧项目迁移后一律新会话（TK-46，本机看板）**：reviewer 与 triage / Monitor 一样，**任何启动都是新会话**（不带 `--resume`）——它不认领任务，工作靠看板 `task_list(status="review")` 就够；迁移、提示词升级后带着旧对话历史被「恢复」，会按旧流程（在主工作目录合并、不在主工作分支就暂缓）办事，某个旧项目迁移后曾因此空转。新流程下 reviewer 误调 `merge_defer` 时 app 不记录暂缓、直接在工具结果里返回新流程的合并引导（`git switch -c review/<任务号>-<时间戳> <主工作分支>` 后合并即可），不会出现「解除 → 再暂缓」的反复注入。
 - **临时分支** `review/TK-n-<yyyymmddHHMMSS>`：从主工作分支最新提交切出；提交信息保持 git 默认的 `Merge branch '<任务分支>' into review/…`。**只在本地，永不推送。**
 - **快进由 app 做**（`merge_result` 带 `commit`）：app 先取 `flagship-artifact.lock`（与文档入库互斥），再确认没有 `flagship-release.lock`，然后检查主工作分支是否是该提交的祖先：是 → 在主工作目录 `git merge --ff-only <commit>`（主工作分支检出在那里，不能用 `update-ref`；没有任何目录检出时才用带旧值保护的 `update-ref`），记录 `mergeCommit`，删除已合入的临时分支并把检出它的合并目录切回 detached；否 → 拒绝并列出主工作分支新增改动的文件，reviewer 在同一临时分支 `git merge <主工作分支>` 后按新增改动**分档**重新验证（只多了文档就只跑文档档）。
 - **不合并的结果**（冲突、检查失败、违背用户决定、钩子拦下）：reviewer `merge --abort`，`git switch --detach` + `git branch -D` 丢弃临时分支，`merge_result(merged=false, …)`。主工作目录全程不受影响。
 - 不带 `commit` 的 `merge_result merged=true`（旧流程、分支无新提交）照旧：读取主工作分支当前提交作为 `mergeCommit`。
-- **兜底清理**：项目激活时（app 启动 / 打开项目）删除遗留的临时分支：已合入主工作分支的，和未合入但对应任务已不在 `review` 的；检出它的 worktree 工作区不干净时跳过。
+- **兜底清理**：项目激活时（app 启动 / 打开项目）删除遗留的临时分支：已合入主工作分支的，和未合入但对应任务已不在 `review` 的；检出它的目录不干净时跳过。
 
 ### 暂缓与自动唤醒
 
@@ -75,7 +75,7 @@ sequenceDiagram
 
 ### 压力段
 
-合并只跑轻量段；标记了 `stressCheck` 的任务合并后进入待跑清单，没有待合并请求时 app 通知 reviewer 在自己的 worktree 里切到主工作分支最新提交（detached）补跑（`stress_run`，不占用主工作目录），失败自动建修复任务、不打回。详见 [merge-checks.md §6](merge-checks.md)。
+合并只跑轻量段；标记了 `stressCheck` 的任务合并后进入待跑清单，没有待合并请求时 app 通知 reviewer 在合并目录里切到主工作分支最新提交（detached）补跑（`stress_run`，不占用主工作目录），失败自动建修复任务、不打回。详见 [merge-checks.md §6](merge-checks.md)。
 
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`（含快进暂缓与重试）；

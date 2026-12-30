@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { archivePreviewSummary, type ArchivePreview } from '../../shared/projectArchive'
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import type { WorkerTier } from '../../shared/dispatchRules'
+import { assertRoleAllowed } from '../../shared/roles'
 import { defaultSlotOfRole } from '../../shared/workerIdentity'
 import type { ModelSlot } from '../../shared/modelProfiles'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
@@ -170,6 +171,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   const profile = input.modelProfile?.trim()
   const base = (input.sessions ?? deps.defaultSessions()).map((s) => ({ ...s }))
   if (!base.some((s) => s.role === 'architect')) throw new Error('sessions 里必须有 architect')
+  for (const s of base) assertRoleAllowed(s.role)
   const sessions = base.map((s) => {
     const slot = profile && s.profileSlot === undefined ? defaultSlotOfRole(s.role) : undefined
     return slot ? { ...s, profileSlot: slot } : s
