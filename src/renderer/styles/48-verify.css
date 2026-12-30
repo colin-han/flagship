@@ -1,0 +1,18 @@
+/* 合并前验证：任务详情里的测试清单 */
+.verify-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.verify-picks {
+  margin: 0;
+  padding-left: 18px;
+}
+.verify-picks li {
+  margin-bottom: 6px;
+}
+.verify-picks .mono,
+.verify-picks.mono {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

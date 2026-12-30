@@ -1,11 +1,13 @@
 import { DEFAULT_TEST_PATTERNS } from '@shared/review/reviewDiff'
-import { EMPTY_TIER_FORM, type FullTestCommandForm, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
+import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
+import { DEFAULT_VERIFY_SLOT } from '@shared/verify'
+import { EMPTY_TIER_FORM, type VerifyGroupForm, type FullTestCommandForm, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
 
 /**
  * 合并前检查编辑器（TK-421）：默认命令、分档（名称 / glob / 命令）、补充说明。
  * 项目设置页与新建项目表单共用；校验与提交由调用方处理（mergeChecksOfForm）。
  */
-export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeChecksForm; onChange: (v: MergeChecksForm) => void; disabled?: boolean }): React.JSX.Element {
+export function MergeChecksEditor({ value, onChange, disabled, appMerge }: { value: MergeChecksForm; onChange: (v: MergeChecksForm) => void; disabled?: boolean; /** 打开了「app 自动合并」；不传 = 这里不能打开合并前验证 */ appMerge?: boolean }): React.JSX.Element {
   const setTier = (i: number, p: Partial<MergeCheckTierForm>): void => {
     onChange({ ...value, tiers: value.tiers.map((t, j) => (j === i ? { ...t, ...p } : t)) })
   }
@@ -19,6 +21,7 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
     onChange({ ...value, tiers })
   }
   const setFull = (i: number, p: Partial<FullTestCommandForm>): void => onChange({ ...value, full: value.full.map((c, j) => (j === i ? { ...c, ...p } : c)) })
+  const setGroup = (i: number, p: Partial<VerifyGroupForm>): void => onChange({ ...value, verifyGroups: value.verifyGroups.map((g, j) => (j === i ? { ...g, ...p } : g)) })
   return (
     <div className="merge-checks" data-testid="merge-checks-editor">
       <label>
@@ -88,6 +91,65 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
         <span className="hint">
           命令里的 <code>{'{files}'}</code> 会换成相关文件：直改检查是全部改动的文件，单元测试命令是改动的测试文件。文件名已转义，不要再加引号。
         </span>
+      </div>
+      <div className="field" data-testid="verify-editor" data-setting-id="verify">
+        <span className="field-head">
+          合并前验证（选填：由验证 agent 按改动选测试，app 在单独的目录里运行）
+          <button type="button" className="btn small" disabled={disabled} onClick={() => onChange({ ...value, verifyGroups: [...value.verifyGroups, { name: '', files: '', run: '' }] })} data-testid="verify-add-group">
+            添加一组测试
+          </button>
+        </span>
+        <label className="row">
+          <input type="checkbox" checked={value.verify} onChange={(e) => onChange({ ...value, verify: e.target.checked })} disabled={disabled || (!appMerge && !value.verify)} data-testid="verify-enabled" />
+          <span>打开合并前验证</span>
+        </label>
+        <span className="hint">
+          {appMerge ? '' : '要先打开下面的「app 自动合并」。'}任务请求合并后先验证，通过后合并时只跑下面的必跑命令；失败的重跑一次，仍失败就打回给原来的 worker。没验证成时改跑上面的默认命令，并告诉你。改动全部命中分档的不验证。
+        </span>
+        {value.verify || value.verifyGroups.length > 0 ? (
+          <>
+            <label>
+              <span>必跑命令（每行一条：验证通过后，合并时仍要跑的，如 lint、类型检查）</span>
+              <textarea rows={2} className="mono" value={value.verifyRequired} onChange={(e) => onChange({ ...value, verifyRequired: e.target.value })} disabled={disabled} placeholder={'例如：\nyarn lint\nyarn typecheck'} data-testid="verify-required" />
+            </label>
+            {value.verifyGroups.map((g, i) => (
+              <div key={i} className="merge-tier" data-testid={`verify-group-${i}`}>
+                <div className="merge-tier-head">
+                  <input value={g.name} onChange={(e) => setGroup(i, { name: e.target.value })} disabled={disabled} placeholder="名称，如 单元测试" aria-label={`第 ${i + 1} 组测试的名称`} />
+                  <button type="button" className="btn small" disabled={disabled} onClick={() => onChange({ ...value, verifyGroups: value.verifyGroups.filter((_, j) => j !== i) })} aria-label={`删除第 ${i + 1} 组测试`}>
+                    删除
+                  </button>
+                </div>
+                <div className="merge-tier-body">
+                  <label>
+                    <span>测试文件（glob，每行一条）</span>
+                    <textarea rows={2} className="mono" value={g.files} onChange={(e) => setGroup(i, { files: e.target.value })} disabled={disabled} placeholder="tests/**/*.test.ts" aria-label={`第 ${i + 1} 组测试的文件规则`} />
+                  </label>
+                  <label>
+                    <span>运行选中的文件</span>
+                    <input className="mono" value={g.run} onChange={(e) => setGroup(i, { run: e.target.value })} disabled={disabled} placeholder="yarn vitest run {files}" aria-label={`第 ${i + 1} 组测试的命令`} />
+                  </label>
+                </div>
+              </div>
+            ))}
+            <label>
+              <span>参考命令（选填：列出现有规则会选哪些测试，输出每行一个文件，给验证 agent 参考）</span>
+              <input className="mono" value={value.verifyReference} onChange={(e) => onChange({ ...value, verifyReference: e.target.value })} disabled={disabled} data-testid="verify-reference" />
+            </label>
+            <label>
+              <span>验证 agent 使用的模型槽位</span>
+              <select value={value.verifySlot} onChange={(e) => onChange({ ...value, verifySlot: e.target.value as ModelSlot })} disabled={disabled} data-testid="verify-slot">
+                {MODEL_SLOTS.map((s) => (
+                  <option key={s} value={s}>
+                    {SLOT_LABEL[s]}
+                    {s === DEFAULT_VERIFY_SLOT ? '（默认）' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="hint">验证 agent 的 memory 在左栏「合并」页面里查看和修改。</span>
+          </>
+        ) : null}
       </div>
       <div className="field" data-testid="full-test-editor" data-setting-id="fullTest">
         <span className="field-head">

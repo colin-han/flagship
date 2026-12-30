@@ -259,6 +259,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager、Monitor 等只读角色使用主工作目录，不建会话目录（旧 Monitor 迁移见 3.2.5） |
 | 合并目录 | Merge Directory | 合并、跑检查的 worktree | 打开「app 自动合并」时是 app，没打开时是 reviewer（都由 app 快进主工作分支） | 每个项目 1 个 | 打开「app 自动合并」的项目是 `<worktreeRoot>/merge`（第一次合并前从 `reviewer` 搬过来，搬不了时先用原来的，见 [lead-slot.md §5](lead-slot.md)）；没打开的就是 reviewer 会话自己的目录 `<worktreeRoot>/reviewer` |
 | 全量测试目录 | Full Test Directory | 固定检出主工作分支的一个提交，跑全量测试 | app | 设了全量测试命令的项目 1 个，第一次运行时建 | `<worktreeRoot>/full-test`，只检出提交、不占住分支，见 [merge-checks.md §6](merge-checks.md) |
+| 验证目录 | Verify Directory | 检出任务分支合到目标分支之后的样子，跑验证 agent 选的测试 | app | 打开合并前验证的项目 1 个，第一次验证时建 | `<worktreeRoot>/verify`，只检出提交、不占住分支，见 [merge-checks.md §7](merge-checks.md) |
 | 父任务目录 | Parent Task Directory | 派子任务前和验收前，把主线同步进父任务分支并跑检查（D-161）。子任务合入父任务分支仍在合并目录做，合入后它再跟上 | app | 每个进行中的父任务 1 个，结束后删除 | `<worktreeRoot>/parent-TK-n`，只检出提交、不占住父任务分支，见 [subtasks.md §6](subtasks.md) |
 | 数据目录 | Data Directory | app 存任务、讨论、设置、日志的地方，不进 git | app | 整个 app 1 个，里面每个项目一份 | 不是仓库里的目录 |
 | 临时目录 | Temporary Directory | 一次性中间文件，用完就删 | 任何需要的进程 | 不限 | 用完即删，不作为持久数据 |

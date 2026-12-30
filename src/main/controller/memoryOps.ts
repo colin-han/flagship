@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import type { ClaudeMemoryView, MemoryView, SaveMemoryResult } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import { MemoryConflictError } from '../store/memoryStore'
+import { VERIFY_MEMORY } from '../../shared/verify'
 import { claudeMemoryDir, readClaudeMemoryDir, repoRootFromCommonDir } from '../project/claudeMemory'
 import { realRun } from '../git/gitStatus'
 
@@ -21,6 +22,11 @@ export class MemoryOpsService {
 
   constructor(h: MemoryOpsServiceHost) {
     this.h = h
+  }
+
+  /** 验证 agent 没有常驻会话，memory 用保留名存。 */
+  private isVerifier(ctx: ProjectContext, role: string): boolean {
+    return role === VERIFY_MEMORY && !ctx.cfg.sessions.some((s) => s.role === role)
   }
 
   private requireRole(ctx: ProjectContext, role: string): void {
@@ -56,6 +62,7 @@ export class MemoryOpsService {
 
   async getMemory(windowId: WindowId, role: string): Promise<MemoryView> {
     const ctx = this.h.requireBound(windowId)
+    if (this.isVerifier(ctx, role)) return ctx.verifyMemory()
     this.requireRole(ctx, role)
     return ctx.memory.read(role)
   }
@@ -66,7 +73,8 @@ export class MemoryOpsService {
    */
   async saveMemory(windowId: WindowId, role: string, content: string, version: string): Promise<SaveMemoryResult> {
     const ctx = this.h.requireBound(windowId)
-    this.requireRole(ctx, role)
+    const verifier = this.isVerifier(ctx, role)
+    if (!verifier) this.requireRole(ctx, role)
     let memory: MemoryView
     try {
       memory = await ctx.memory.update(role, content, version, USER)
@@ -74,7 +82,8 @@ export class MemoryOpsService {
       if (e instanceof MemoryConflictError) return { ok: false, current: e.current }
       throw e
     }
-    await ctx.events.append({ actor: USER, kind: 'memory_updated', ref: role, text: `用户修改了 ${role} 的 memory` })
+    await ctx.events.append({ actor: USER, kind: 'memory_updated', ref: role, text: `用户修改了 ${verifier ? '验证 agent' : role} 的 memory` })
+    if (verifier) return { ok: true, memory } // 每次验证都是新会话，直接读最新的
     await this.refreshPromptOf(ctx, role)
     const name = ctx.sessionNames[role]
     if (name) this.h.injectorFor(ctx, name).enqueueOnce('memory-updated', MEMORY_UPDATED_MESSAGE)

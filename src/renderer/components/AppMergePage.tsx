@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppMergeCurrent, AppMergeView } from '@shared/appMerge'
+import { VERIFY_MEMORY, type VerifyView } from '@shared/verify'
+import { MEMORY_REF_PREFIX } from './labels'
 import { useAppMerge } from '../appMergeStore'
 import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
@@ -25,7 +27,7 @@ function TaskLink({ id }: { id: string }): React.JSX.Element {
 /** 主窗口里的「合并」页面（TK-594）。合并结束后停在这里；关掉「app 自动合并」使左栏那一行消失时回主入口。 */
 export function AppMergePage(): React.JSX.Element | null {
   const view = useAppMerge((s) => s.view)
-  const gone = view !== null && !view.enabled && !view.current
+  const gone = view !== null && !view.enabled && !view.current && !view.verify?.current
   useEffect(() => {
     // 不用 select()：它会顺带关掉正开着的设置页
     if (gone) useStore.setState({ selected: 'main' })
@@ -62,6 +64,49 @@ function CurrentCard({ c, act }: { c: AppMergeCurrent; act: (p: Promise<void>) =
   )
 }
 
+/** 合并前验证：正在验证的、排队的，和验证 agent 的 memory。 */
+function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => void }): React.JSX.Element {
+  const now = useNow()
+  const openDetail = useStore((s) => s.openDetail)
+  const c = v.current
+  return (
+    <div data-testid="verify-block">
+      <h4>合并前验证</h4>
+      {c ? (
+        <div className="app-merge-current" data-testid="verify-current">
+          <div>
+            <TaskLink id={c.taskId} />
+          </div>
+          <div className="hint" data-testid="verify-step">
+            {c.step} · 已进行 {Math.max(0, Math.floor((now - c.startedAt) / 60_000))} 分钟{c.tests ? ` · 选了 ${c.tests.length} 个测试文件` : ''}
+          </div>
+          <AppMergeBar current={c} label="验证进度" />
+          {c.command ? <div className="mono app-merge-command">{c.command}</div> : null}
+          <button type="button" className="btn small" title="任务留在待合并，可以手动重试" onClick={() => act(window.flagship.appMergeCancel(c.taskId))} data-testid="verify-cancel">
+            取消这次验证
+          </button>
+        </div>
+      ) : (
+        <p className="hint">{v.waiting ?? '现在没有在验证。'}</p>
+      )}
+      {v.queue.length > 0 ? (
+        <ul className="app-merge-list" aria-label="等待验证">
+          {v.queue.map((id) => (
+            <li key={id}>
+              <TaskLink id={id} />
+              <span className="hint">等待验证</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <button type="button" className="link-btn" onClick={() => openDetail(`${MEMORY_REF_PREFIX}${VERIFY_MEMORY}`)} data-testid="verify-memory">
+        查看和修改验证 agent 的 memory
+      </button>
+      <CommandLog load={window.flagship.verifyLog} running={c !== undefined} step={`${c?.taskId}:${c?.step}`} testId="verify-log" />
+    </div>
+  )
+}
+
 function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const c = view.current
@@ -74,6 +119,8 @@ function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
   return (
     <section className="app-merge-page" aria-label="合并" data-testid="app-merge-page">
       <h3>合并</h3>
+      {view.verify ? <VerifyBlock v={view.verify} act={act} /> : null}
+      {view.verify ? <h4>合入</h4> : null}
       {c ? (
         <CurrentCard c={c} act={act} />
       ) : (

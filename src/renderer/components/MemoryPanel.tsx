@@ -5,6 +5,7 @@ import { describeUpdater, lastMemoryChange, MEMORY_MAX_BYTES, memoryBytes, memor
 import { useRestartBlocker } from '../useRestartBlocker'
 import { Markdown } from './Markdown'
 import { ClaudeMemorySection } from './ClaudeMemorySection'
+import { VERIFY_MEMORY } from '@shared/verify'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -147,11 +148,11 @@ export function MemoryPanel({ role }: { role: string }): React.JSX.Element {
             <textarea className="memory-editor" rows={16} value={text} onChange={(e) => setText(e.target.value)} aria-label="memory 内容" />
           </>
         ) : memory.content === '' ? (
-          <div className="empty-hint">memory 还是空的。agent 会把收到的持久性指令记在这里，你也可以直接编辑。</div>
+          <div className="empty-hint">{role === VERIFY_MEMORY ? 'memory 还是空的。在这里写选测试的规律，验证 agent 每次都会先读，例如「改了快捷键列表，要跑快捷键弹层的布局测试」。' : 'memory 还是空的。agent 会把收到的持久性指令记在这里，你也可以直接编辑。'}</div>
         ) : (
           <Markdown>{memory.content}</Markdown>
         )}
-        <ClaudeMemorySection role={role} />
+        {role === VERIFY_MEMORY ? null : <ClaudeMemorySection role={role} />}
       </div>
       <div className="drawer-reply">
         {error ? <div className="composer-error">{error}</div> : null}

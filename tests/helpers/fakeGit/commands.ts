@@ -1198,6 +1198,16 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     }
     case 'mv': return move(r, args)
     case 'write-tree': return `${writeTree(r.indexTree())}\n`
+    case 'merge-tree': {
+      const f = parse(args, '--write-tree --no-messages')
+      if (!f.has('--write-tree') || !f.has('--no-messages') || f.rest.length !== 2) return unsupported(args)
+      const [ours, theirs] = f.rest.map((x) => r.commit(x)) as [string, string]
+      const base = mergeBase(ours, theirs)
+      if (!base) return fatal('refusing to merge unrelated histories')
+      const m = mergeTrees(readTree(readCommit(base).tree), readTree(readCommit(ours).tree), readTree(readCommit(theirs).tree), { ours: f.rest[0] as string, theirs: f.rest[1] as string })
+      // 有冲突时真 git 还会列出冲突文件；用到它的代码只看退出码
+      return m.conflicts.length > 0 ? { code: 1, stdout: '', stderr: '' } : `${writeTree(r.indexTree(m.index))}\n`
+    }
     case 'commit-tree': {
       const tree = r.rev(args[1] as string) as string
       const parents: string[] = []

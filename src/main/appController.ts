@@ -84,6 +84,7 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { TaskVerifyView } from '../shared/verify'
 import type { SubRepoCandidate, SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
@@ -1115,6 +1116,8 @@ export class AppController {
   async fullTestLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).fullTest.log()) ?? null }
   fullTestStart(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.runNow() }
   fullTestCancel(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.cancel() }
+  async verifyLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.verifyLog()) ?? null }
+  taskVerify(windowId: WindowId, taskId: string): Promise<TaskVerifyView> { return this.requireBound(windowId).appMerge.taskVerify(taskId) }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
   appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }

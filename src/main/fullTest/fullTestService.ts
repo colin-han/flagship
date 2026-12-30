@@ -24,7 +24,7 @@ import type { GitResult } from '../artifacts/artifactGit'
 import { killLeftover } from '../review/leftoverProcess'
 import { LoggedCommands, tail, type CommandResult, type ExecCommand } from '../review/loggedCommands'
 import { RunProgress, addHistory, readHistory, stepKey } from '../review/mergeProgress'
-import { failedTestNames, filesOfTests } from '../review/testFailures'
+import { commandFailure, namesOf, rerunFailed, type TestFailure } from '../review/rerunFailed'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { NewEvent } from '../store/eventLog'
@@ -100,25 +100,16 @@ interface Current extends FullTestCurrent {
   run: RunProgress
 }
 
-interface Failure {
-  command: string
-  output: string
-  names: string[]
-}
-
 interface Outcome {
-  stable: Failure[]
-  flaky: Failure[]
+  stable: TestFailure[]
+  flaky: TestFailure[]
   /** 全部命令都执行过 */
   complete: boolean
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const uniq = <T>(list: readonly T[]): T[] => [...new Set(list)]
-const namesOf = (list: readonly Failure[]): string[] => uniq(list.flatMap((f) => f.names))
 const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 5)
-/** 认不出是哪个测试失败时，用命令代替测试名。 */
-const commandName = (c: FullTestCommand): string => `命令失败：${c.run}`
 
 export class FullTestService {
   private started = false
@@ -507,28 +498,21 @@ export class FullTestService {
       }
       const first = await exec(c.run)
       if (first.ok) continue
-      const names = failedTestNames(first.output)
-      // 超时的后面还有没跑到的，认出几个也不够
-      const known = names.length > 0 && !first.timedOut
-      const failed = known ? names : [commandName(c)]
-      const retry = known && c.retry !== undefined ? fillFiles(c.retry, filesOfTests(names)) : c.run
-      cur.run.fail()
-      this.step(cur, `${label}：重跑失败的`, retry === c.run ? keys[i] : undefined, retry)
-      const second = await exec(retry)
-      const again = second.ok || second.timedOut ? [] : failedTestNames(second.output)
-      const add = (list: Failure[], x: string[], output: string): void => {
-        if (x.length > 0) list.push({ command: c.run, output, names: x })
-      }
-      if (second.ok) add(out.flaky, failed, first.output)
-      // 第二次认不出是哪个：第一次的都算；第一次认不出：以第二次的为准
-      else if (again.length === 0) add(out.stable, failed, second.output)
-      else if (!known) add(out.stable, again, second.output)
-      else {
-        add(out.stable, failed.filter((x) => again.includes(x)), second.output)
-        add(out.flaky, uniq([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))]), first.output)
-      }
+      const template = c.retry
+      const r = await rerunFailed({
+        command: c.run,
+        first,
+        retry: template === undefined ? undefined : (files) => fillFiles(template, files),
+        exec: (command) => {
+          cur.run.fail()
+          this.step(cur, `${label}：重跑失败的`, command === c.run ? keys[i] : undefined, command)
+          return exec(command)
+        }
+      })
+      out.stable.push(...r.stable)
+      out.flaky.push(...r.flaky)
       // 不是某个测试失败（如装依赖、构建）：后面的命令多半也跑不了
-      if (namesOf(out.stable).includes(commandName(c)) && i < commands.length - 1) {
+      if (namesOf(out.stable).includes(commandFailure(c.run)) && i < commands.length - 1) {
         out.complete = false
         break
       }
@@ -608,7 +592,7 @@ export class FullTestService {
       }
     }
     const since = this.state.passed ? await this.mergedSince(this.state.passed.commit, cur.commit) : undefined
-    const create = async (kind: 'stable' | 'flaky', names: string[], failures: readonly Failure[]): Promise<string[]> => {
+    const create = async (kind: 'stable' | 'flaky', names: string[], failures: readonly TestFailure[]): Promise<string[]> => {
       if (names.length === 0) return []
       const t = await this.d.board.createTask({
         title: fixTitle(kind, names),
@@ -659,7 +643,7 @@ function fixBody(x: {
   commit: string
   branch: string
   names: readonly string[]
-  failures: readonly Failure[]
+  failures: readonly TestFailure[]
   passed: { n: number; commit: string } | undefined
   since: readonly Task[] | undefined
   commands: readonly FullTestCommand[]

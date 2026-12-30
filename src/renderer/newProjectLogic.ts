@@ -164,6 +164,7 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   if (!checks.ok) return checks.error
   if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
   if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
+  if (f.mergeChecks.verify && !f.appMerge) return '「合并前验证」要先打开「app 自动合并」'
   if (f.appMerge && f.subRepos.length > 0) return SUB_REPOS_BLOCK_APP_MERGE
   try {
     normalizeSubRepos(f.subRepos, '')

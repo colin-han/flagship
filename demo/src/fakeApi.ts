@@ -24,7 +24,7 @@ type Answered = Omit<FlagshipApi, Silent>
 const EXPECTED = new Set<string>([
   'listProjects', 'getCurrentProject', 'getSessions', 'panelEvents', 'timelinePage', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
-  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
+  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'verifyLog', 'taskVerify', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
   'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
 ])
@@ -104,6 +104,8 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     appMergeLog: async () => null,
     fullTestView: async () => null,
     fullTestLog: async () => null,
+    verifyLog: async () => null,
+    taskVerify: async () => ({}),
     resourceSnapshot: async () => world().resources.snapshot,
     externalSnapshot: async () => ({ sources: [], pending: [] }),
     coordinatorView: async () => ({ messages: [], status: 'dormant', activity: null }),
