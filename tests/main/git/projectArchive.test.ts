@@ -366,6 +366,25 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
       expect(entries.some((e) => e.startsWith('extra/0-extra/link-to-wt/'))).toBe(false)
     })
 
+    it('worktree 里未跟踪的链接指向要删的内容：随未提交改动保存，确认前列出', async () => {
+      const dirty = path.join(wtRoot, 'worker-1', 'dirty.txt')
+      await fs.symlink(dirty, path.join(wtRoot, 'worker-1', 'link-dirty'))
+      const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(dirty)
+      await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
+      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), undefined)
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('worktrees/demo-worker-1/files/link-dirty')
+    })
+
+    it('数据目录里的链接指向要删的内容：确认前列出', async () => {
+      const dirty = path.join(wtRoot, 'worker-1', 'dirty.txt')
+      await fs.symlink(dirty, path.join(projectDir, 'tasks', 'link.md'))
+      const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(dirty)
+      await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
+    })
+
     it('链接指向别处（不会删）：不提示', async () => {
       const outside = path.join(tmp, 'outside.txt')
       await fs.writeFile(outside, 'o\n')

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { NestedRisk, NestedRiskKind } from '../../shared/nestedRisk'
+import { EXTRA_ROOT, SAVED_CHANGES_ROOT } from '../../shared/projectArchive'
 import { findNestedRepos, realDeps, type GitDeps } from './gitStatus'
 
 /**
@@ -149,6 +150,8 @@ interface Scan {
   doomed: readonly string[]
   /** 打包清单里的路径（真实路径） */
   packed: readonly string[]
+  /** 整个数据目录也会打包（真实路径，归档时才有） */
+  dataDir?: string
   survivors?: Promise<string[]>
 }
 
@@ -242,31 +245,37 @@ async function checkRemoval(s: Scan, item: string, roots: readonly string[], che
  * 归档专用（TK-676）：打包项里的符号链接指向会删的内容（且没打包），以及套接字与管道（tar 打不了，复制也会失败）。
  * 每个文件一条，内容变了标识就变。git 不跟踪套接字与管道，worktree 里的不会影响保存改动，不查。
  */
-async function archiveOnlyRisks(s: Scan): Promise<NestedRisk[]> {
+async function archiveOnlyRisks(s: Scan, worktrees: readonly string[]): Promise<NestedRisk[]> {
   const out: NestedRisk[] = []
   const ownerOf = (p: string): string | undefined => s.doomed.find((d) => within(p, d))
-  const packedBy = (p: string): boolean => s.packed.some((root) => within(p, root))
+  // 打包的范围：打包清单的项，加上整个数据目录（TK-676 复查）
+  const roots = s.dataDir === undefined ? s.packed : [...s.packed, s.dataDir]
+  const packedBy = (p: string): boolean => roots.some((root) => within(p, root))
   const special = (owner: string, full: string): void => {
     out.push(risk(owner, '', 'special', 1, [full], full))
   }
   // 不存在的项跳过（归档中途可能已被清理项删掉；缺失的打包项由复制步骤报告）
   const gone = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'ENOENT'
+  /** 链接指向要删的内容、且那内容没打包：提示（链接本身照常保存） */
+  const linkRisk = async (dir: string, full: string): Promise<void> => {
+    const raw = await fs.readlink(full).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
+    if (raw === undefined) return
+    const target = await realpathOr(path.resolve(dir, raw))
+    const owner = ownerOf(target)
+    if (owner !== undefined && !packedBy(target)) out.push(risk(owner, '', 'link', 1, [`${full} → ${target}`], `${full}\0${target}`))
+  }
   const walk = async (root: string, dir: string): Promise<void> => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e: unknown) => (gone(e) ? [] : Promise.reject(e)))
     for (const d of entries) {
       const full = path.join(dir, d.name)
+      // 归档复制出来的额外项与未提交改动副本：源头已经扫过，副本里的链接不是新的风险（复查时会出现）
+      if (dir === s.dataDir && [EXTRA_ROOT, SAVED_CHANGES_ROOT].includes(d.name)) continue
       if (d.isDirectory()) await walk(root, full)
       else if (d.isSocket() || d.isFIFO()) special(root, full)
-      else if (d.isSymbolicLink()) {
-        const raw = await fs.readlink(full).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
-        if (raw === undefined) continue
-        const target = await realpathOr(path.resolve(dir, raw))
-        const owner = ownerOf(target)
-        if (owner !== undefined && !packedBy(target)) out.push(risk(owner, '', 'link', 1, [`${full} → ${target}`], `${full}\0${target}`))
-      }
+      else if (d.isSymbolicLink()) await linkRisk(dir, full)
     }
   }
-  for (const root of s.packed) {
+  for (const root of roots) {
     try {
       const st = await fs.lstat(root).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
       if (st === undefined) continue
@@ -274,6 +283,19 @@ async function archiveOnlyRisks(s: Scan): Promise<NestedRisk[]> {
       else if (st.isSocket() || st.isFIFO()) special(root, root)
     } catch (e) {
       out.push(failedRisk(root, '', e))
+    }
+  }
+  // worktree 里未跟踪的链接会随未提交改动保存（TK-521）：目标在要删的内容里且没打包，同样提示
+  for (const dir of worktrees) {
+    if (!(await s.deps.fs.exists(dir))) continue
+    try {
+      const files = (await s.deps.run(dir, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => f !== '')
+      for (const f of files) {
+        const full = path.join(dir, f)
+        if ((await fs.lstat(full).catch(() => undefined))?.isSymbolicLink()) await linkRisk(dir, full)
+      }
+    } catch (e) {
+      out.push(failedRisk(dir, '', e))
     }
   }
   return out
@@ -285,10 +307,10 @@ async function archiveOnlyRisks(s: Scan): Promise<NestedRisk[]> {
  * packed 是归档打包清单里的路径：完整包含在里面的项标 covered。
  * 不存在的目录跳过；没有子仓库时不执行任何 git 命令。
  */
-export async function scanNestedRisks(repoPath: string, targets: readonly string[], opts: { doomed?: readonly string[]; removals?: readonly string[]; packed?: readonly string[]; deps?: GitDeps } = {}): Promise<NestedRisk[]> {
+export async function scanNestedRisks(repoPath: string, targets: readonly string[], opts: { doomed?: readonly string[]; removals?: readonly string[]; packed?: readonly string[]; dataDir?: string; deps?: GitDeps } = {}): Promise<NestedRisk[]> {
   const deps = opts.deps ?? realDeps
   const removals = opts.removals ?? []
-  const s: Scan = { deps, repoPath, doomed: await Promise.all([...(opts.doomed ?? targets), ...removals].map(realpathOr)), packed: await Promise.all((opts.packed ?? []).map(realpathOr)) }
+  const s: Scan = { deps, repoPath, doomed: await Promise.all([...(opts.doomed ?? targets), ...removals].map(realpathOr)), packed: await Promise.all((opts.packed ?? []).map(realpathOr)), ...(opts.dataDir === undefined ? {} : { dataDir: await realpathOr(opts.dataDir) }) }
   const out: NestedRisk[] = []
   const checked = new Set<string>()
   for (const worktree of targets) {
@@ -320,6 +342,6 @@ export async function scanNestedRisks(repoPath: string, targets: readonly string
   }
   const roots = await Promise.all([repoPath, ...(opts.doomed ?? targets)].map(realpathOr))
   for (const item of removals) out.push(...(await checkRemoval(s, item, roots, checked)))
-  if (opts.packed !== undefined) out.push(...(await archiveOnlyRisks(s)))
+  if (opts.packed !== undefined) out.push(...(await archiveOnlyRisks(s, targets)))
   return out
 }

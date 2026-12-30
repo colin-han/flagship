@@ -16,6 +16,7 @@ import {
   archiveFileName,
   detachedRefName,
   EXTRA_ROOT,
+  SAVED_CHANGES_ROOT,
   extraArchivedPath,
   restoredName,
   savedChangesDir,
@@ -48,8 +49,7 @@ const TAR_TIMEOUT_MS = 30 * 60_000
 export const MANIFEST_FILE = 'manifest.json'
 export const ARCHIVE_INFO_FILE = 'archive.json'
 export const PROJECT_FILE = 'project.json'
-/** 压缩包里保存各 worktree 未提交改动的顶层目录（TK-521）；恢复时不当作项目数据放回 */
-export const SAVED_CHANGES_ROOT = 'worktrees'
+export { SAVED_CHANGES_ROOT } from '../../shared/projectArchive'
 /** 恢复时没能放回的未提交改动保留在数据目录的这个目录下（`<会话名>/`） */
 export const KEPT_CHANGES_DIR = 'restored-changes'
 const CHANGES_PATCH = 'changes.patch'
@@ -247,7 +247,7 @@ async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<Sc
 /** 要删除的 worktree 里子仓库会丢的内容 */
 export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = [], removals: readonly string[] = []): Promise<NestedRisk[]> {
   const dirs = (await scanWorktrees(cfg, projectDir)).filter((w) => w.exists).map((w) => w.dir)
-  return scanNestedRisks(cfg.repoPath, dirs, { packed, removals, ...(gitDeps ? { deps: gitDeps } : {}) })
+  return scanNestedRisks(cfg.repoPath, dirs, { packed, removals, dataDir: projectDir, ...(gitDeps ? { deps: gitDeps } : {}) })
 }
 
 /** 时间线数据库的附属文件：归档前内容已并入主文件 */
@@ -350,7 +350,7 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed
   const archivePath = path.join(ops.archiveDir, archiveFileName(cfg.slug, (ops.now ?? (() => new Date()))()))
   const freeBytes = await (ops.freeBytes ?? volumeFreeBytes)(ops.archiveDir)
   if (freeBytes < estimatedArchiveBytes) throw new Error(`压缩包目录 ${ops.archiveDir} 所在卷剩余空间不足：需要约 ${estimatedArchiveBytes} 字节，剩余 ${freeBytes} 字节`)
-  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, removals, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
+  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, removals, dataDir: ops.projectDir, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
   return {
     ...(risks.length > 0 ? { risks } : {}),
     slug: cfg.slug,
@@ -448,7 +448,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   const doomed = scanned.map((w) => w.dir)
   // 清理项也会删：不论在 worktree 还是主仓库目录里，里面的子仓库一样检查（TK-675）
   const removals = (plan?.cleanup ?? []).map((c) => c.path)
-  const scanOpts = { doomed, removals, packed: (plan?.include ?? []).map((i) => i.path), ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
+  const scanOpts = { doomed, removals, packed: (plan?.include ?? []).map((i) => i.path), dataDir: ops.projectDir, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
   const found = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
   const unconfirmed = unconfirmedRisks(found, ops.discard)
   if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))

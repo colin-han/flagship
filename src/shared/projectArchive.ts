@@ -90,6 +90,8 @@ export interface ArchiveExtra {
 
 /** 压缩包里额外打包项所在的顶层目录；恢复时不当作项目数据放回。 */
 export const EXTRA_ROOT = 'extra'
+/** 压缩包里保存各 worktree 未提交改动的顶层目录（TK-521）；恢复时不当作项目数据放回 */
+export const SAVED_CHANGES_ROOT = 'worktrees'
 
 /** 额外打包项在压缩包里的相对路径：`extra/<序号>-<名字>`（名字里的非法字符换成 -）。 */
 export function extraArchivedPath(index: number, original: string): string {
