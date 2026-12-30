@@ -399,11 +399,11 @@ describe('collaboration rules in prompts (R20)', () => {
     }
   })
 
-  it('worker 提示词说明带执行时段的任务：先查时间、临近窗口结束不再启动压测、收到结束事件后释放 (TK-103)', () => {
+  it('worker 提示词说明带每天时段的任务：先查时间、临近窗口结束不再启动压测、收到结束事件后释放 (TK-103)', () => {
     const out = renderPrompt('worker-1', vars)
-    expect(out).toContain('带执行时段的任务')
+    expect(out).toContain('带每天时段的任务')
     expect(out).toContain('不足 30 分钟')
-    expect(out).toContain('执行时段已结束')
+    expect(out).toContain('每天时段已结束')
     expect(out).toContain('task_update(id, status="todo"')
   })
 
@@ -705,7 +705,7 @@ describe('task-manager (TK-11)', () => {
     expect(out).toContain('不认领、不实现')
     expect(out).toContain('## 恢复工作')
     expect(out).toContain('你不认领任务，没有进行中的任务需要恢复')
-    // 回复用户只用 message_to_user；执行时段 schedule；不再含档位表
+    // 回复用户只用 message_to_user；每天时段 schedule；不再含档位表
     expect(out).toContain('回复用户**只用 `message_to_user`**')
     expect(out).toContain('schedule={window:"HH:MM-HH:MM", tz?}')
     expect(out).toContain('`notBefore` 是推迟到某个时间点、一次性')
@@ -1371,7 +1371,7 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
     for (const s of [
       '**需求文档位置**',
       '`docs/requirements/`',
-      '**执行时段 `schedule`**',
+      '**每天时段 `schedule`**',
       '不要用 `schedule` 代替',
       '由 app 自动记进展',
       '**memory 只记持久规则与偏好**',
@@ -1388,7 +1388,7 @@ describe('architect 提示词改版（D-83 / TK-431）', () => {
 
   it('自建任务用 selfAssign；带 reason 的挂起不自动解除', () => {
     expect(raw).toContain('selfAssign=true')
-    expect(raw).toContain('带 `reason` 的挂起不自动解除')
+    expect(raw).toContain('app 判断不了的事才写 `reason`（不自动解除')
   })
 })
 

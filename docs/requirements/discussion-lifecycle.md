@@ -24,7 +24,7 @@ stateDiagram-v2
 - **绑定文件的讨论**（D-74）：主题改动先是本机草稿，`settled` 时由 app 提交一次。
 - **用户回复的投递**：app 直接发给订阅者（D-84），没有订阅者时发给 architect；停在 `answered` 超过 30 分钟会提醒。
 - **与任务的关系**：
-  - `waitFor.discussions` 等讨论定论后自动解除挂起；
+  - `waitFor.discussions` 等讨论定论后自动解除挂起（同时写了「还要等的事」`reason` 的不自动开工，通知 Architect 核对；D-150 取代 D-83 q3，见 [dispatch.md](dispatch.md) §4.9.2）；
   - 用户补充的决定由 architect 手工抄进任务，再通知 worker。
 
 ## 2. 现状：MCP 工具

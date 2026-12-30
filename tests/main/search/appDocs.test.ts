@@ -22,6 +22,11 @@ describe('⌘P 搜设置和操作', () => {
     expect(titles('tzxm')).toContain('停止项目')
   })
 
+  it('已删除的热更新、主题、发布分支设置（D-151）搜不到', () => {
+    for (const label of ['只改前端时热更新', '主题', '发布分支（只读）']) expect(titles(label, 'setting')).not.toContain(label)
+    expect(docs.some((d) => ['hotUpdate', 'theme', 'releaseBranch'].includes(d.key))).toBe(false)
+  })
+
   it('没有删除项目的操作；协调者没打开时不列出', () => {
     expect(titles('删除项目', 'command')).toEqual([])
     expect(docs.some((d) => d.kind === 'command' && d.key === 'coordinator')).toBe(false)

@@ -1,6 +1,6 @@
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
 import { execBounded, gitTimeout } from '../proc/boundedExec'
-import { mkdir, open, rm } from 'node:fs/promises'
+import { mkdir, open } from 'node:fs/promises'
 import { existsSync, watch as realWatch } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -9,7 +9,7 @@ import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared
 import type { ProjectConfig } from '../../shared/types'
 import { integrationDirMissing } from '../../shared/integrationDir'
 import { integrationLocationOf, type IntegrationCfg } from '../git/integrationDir'
-import { clearOverlays, decideHotUpdate, effectiveCommit, overlayTmpDir, publishOverlay, resolveOverlay, versionOf } from './hotUpdate'
+import { removeLegacyOverlay } from './legacyOverlay'
 import { clearPending, clearUpdateFailed, readPending, readUpdateFailed, writePending, writeUpdateFailed } from './launchState'
 
 /** 在 cwd 中运行 git，返回 stdout（可注入，便于测试）。 */
@@ -130,7 +130,7 @@ export function installEnv(base: NodeJS.ProcessEnv, home: string, verified = fal
 
 /**
  * app 自身项目里更新脚本所在的目录 = 主工作目录（检出主工作分支的目录，本机看板 TK-48）：
- * `scripts/install-local.sh`、`scripts/hot-update.sh`、`scripts/update-watchdog.sh` 都是主工作分支上的文件，从主工作目录读、以它为 cwd 运行。
+ * `scripts/install-local.sh`、`scripts/update-watchdog.sh` 都是主工作分支上的文件，从主工作目录读、以它为 cwd 运行。
  * 脚本用自身位置定位仓库根，再在临时 worktree 里构建目标提交，所以在仓库的任何一个 worktree 里跑结果都一样；
  * 而仓库目录 repoPath 检出的可能是别的分支（脚本可以是别的版本、甚至不存在），所以不读它的工作区。
  * 主工作目录还没创建时报错，不回退仓库目录。只走 git 对象的检查（新版本判定、验证标记）不受影响，仍在仓库目录执行。
@@ -260,9 +260,6 @@ const defaultSpawnWatchdog: SpawnWatchdog = (a) => {
 
 export const WATCHDOG_TIMEOUT_SEC = 90
 
-/** 热更新脚本（scripts/hot-update.sh）在仓库目录运行，输出写入 hot-update-<时间>.log。 */
-export const HOT_SCRIPT = 'scripts/hot-update.sh'
-
 export interface SelfUpdaterDeps {
   /** 是否启用（未打包的 dev 模式为 false） */
   enabled: boolean
@@ -289,10 +286,6 @@ export interface SelfUpdaterDeps {
   canRestart: () => boolean
   /** 重启 app */
   relaunch: () => void
-  /** 是否启用热更新（设置 hotUpdate，默认开启）；缺省视为关闭 */
-  hotEnabled?: () => boolean
-  /** 热更新生效：所有窗口加载（新的）renderer */
-  reloadWindows?: () => void
   /** 当前运行的 Flagship.app 路径（用于回滚守护）；未知则不启动守护 */
   appBundlePath?: string
   intervalMs?: number
@@ -337,11 +330,6 @@ export class SelfUpdater {
 
   get state(): UpdateState {
     return this.current
-  }
-
-  /** 有效版本的提交：热更新生效后是 overlay 的提交，否则是 app 构建提交（与发布分支比较、判定热更新都以它为准）。 */
-  private currentCommit(): string {
-    return effectiveCommit(this.deps.dataDir, this.deps.build)
   }
 
   private now(): number {
@@ -397,8 +385,12 @@ export class SelfUpdater {
   /** 读取上次更新留下的 update-pending / update-failed。 */
   async init(): Promise<void> {
     try {
-      // overlay 基于别的 app 构建（完整安装后首次启动）：作废并清除
-      if (!resolveOverlay(this.deps.dataDir, this.deps.build)) await clearOverlays(this.deps.dataDir)
+      const left = await removeLegacyOverlay(this.deps.dataDir)
+      if (left) this.deps.onError?.(`清理旧的界面缓存：${left}`)
+    } catch (e) {
+      this.deps.onError?.(`清理旧的界面缓存失败：${errText(e)}`)
+    }
+    try {
       const pending = await readPending(this.deps.dataDir)
       // 无论是切换成功（commit 与当前构建一致），还是已被回滚到旧版，这个标记都已完成使命。
       if (pending) await clearPending(this.deps.dataDir)
@@ -431,7 +423,7 @@ export class SelfUpdater {
     try {
       const project = await this.deps.getProject()
       const found = project
-        ? await checkForUpdate({ build: this.currentCommit(), repoPath: project.repoPath, branch: (this.lastBranch = this.deps.resolveBranch?.(project) ?? this.deps.branch), git: this.deps.git })
+        ? await checkForUpdate({ build: this.deps.build, repoPath: project.repoPath, branch: (this.lastBranch = this.deps.resolveBranch?.(project) ?? this.deps.branch), git: this.deps.git })
         : null
       this.lastError = undefined
       if (cancelled && (!found || found.head === this.cancelledHead)) return // 已取消的就是最新版本：保持「待手动重启」
@@ -500,17 +492,9 @@ export class SelfUpdater {
     }
     this.busy = true
     try {
-      // 只改前端的发布走热更新：只构建 renderer、各窗口刷新；判定失败 / 热更新失败都退回完整安装并记下原因。
-      let fullReason: string | undefined
-      if (this.deps.hotEnabled?.()) {
-        const hot = await this.tryHot(scriptDir, head, branch, auto)
-        if (hot.status === 'done') return hot.outcome
-        fullReason = hot.reason
-      }
       const verified = await isReleaseVerified(scriptDir, head, this.deps.git)
-      const flags = { ...(fullReason ? { fullReason } : {}), ...(verified ? { verified: true as const } : {}) }
+      const flags = verified ? { verified: true as const } : {}
       this.set({ phase: 'building', branch, head, ...flags })
-      if (fullReason) this.deps.onError?.(`走完整安装（${fullReason}）：${head.slice(0, 7)}`)
       if (verified) this.deps.onError?.(`${head.slice(0, 7)} 已由发布脚本验证，跳过重复检查`)
       const t0 = this.now()
       const r = await runInstall({
@@ -525,7 +509,6 @@ export class SelfUpdater {
       this.deps.onError?.(`完整安装${r.status === 'done' ? '完成' : '失败'}：${head.slice(0, 7)}，构建安装耗时 ${Math.round((this.now() - t0) / 1000)} 秒（各阶段耗时见 ${r.logFile}）`)
       if (r.status === 'done') {
         this.clearRetry()
-        await clearOverlays(this.deps.dataDir).catch((e: unknown) => this.deps.onError?.(`清除热更新 overlay 失败：${errText(e)}`))
         this.installedAt = this.now()
         this.set({ phase: 'installed', head, logFile: r.logFile, ...(auto ? { autoRestart: true } : {}) })
         if (auto) void this.recheck()
@@ -572,58 +555,6 @@ export class SelfUpdater {
   }
 
   /**
-   * 尝试热更新：判定（diff 只含 src/renderer/**，package.json 只改版本号）→ 运行 hot-update.sh（检查 + 构建 renderer）
-   * → 把产物发布为 overlay → 进入 installed（hot）等待生效。不能或失败时返回原因，由调用方退回完整安装。
-   */
-  private async tryHot(scriptDir: string, head: string, branch: string, auto: boolean): Promise<{ status: 'done'; outcome: InstallOutcome } | { status: 'full'; reason: string }> {
-    const current = this.currentCommit()
-    const git = this.deps.git ?? defaultGit
-    let version: string
-    try {
-      const files = (await git(scriptDir, ['diff', '--no-renames', '--name-only', `${current}..${head}`])).split('\n').map((l) => l.trim()).filter(Boolean)
-      const show = async (ref: string): Promise<string> => git(scriptDir, ['show', `${ref}:package.json`])
-      const newPkg = await show(head)
-      const oldPkg = files.includes('package.json') ? await show(current) : undefined
-      const d = decideHotUpdate({ files, newPackageJson: newPkg, ...(oldPkg !== undefined ? { oldPackageJson: oldPkg } : {}) })
-      if (!d.hot) return { status: 'full', reason: d.reason }
-      version = d.version
-      if (version === 'unknown') version = versionOf(newPkg) ?? 'unknown'
-    } catch (e) {
-      return { status: 'full', reason: `热更新判定失败：${errText(e)}` }
-    }
-    const verified = await isReleaseVerified(scriptDir, head, this.deps.git)
-    this.set({ phase: 'building', branch, head, hot: true, ...(verified ? { verified: true as const } : {}) })
-    if (verified) this.deps.onError?.(`${head.slice(0, 7)} 已由发布脚本验证，热更新跳过重复检查`)
-    const tmp = overlayTmpDir(this.deps.dataDir, head)
-    const t0 = this.now()
-    try {
-      await rm(tmp, { recursive: true, force: true })
-      const r = await runLogged({
-        repoPath: scriptDir,
-        script: HOT_SCRIPT,
-        args: [head, tmp],
-        logDir: this.deps.logDir,
-        logPrefix: 'hot-update',
-        label: '热更新脚本',
-        env: { ...withToolPath(process.env, homedir()), ...(verified ? { FLAGSHIP_HOT_SKIP_CHECKS: '1' } : {}) },
-        spawn: this.deps.spawn,
-        onStart: (logFile) => this.set({ phase: 'building', branch, head, logFile, hot: true, ...(verified ? { verified: true as const } : {}) })
-      })
-      this.deps.onError?.(`热更新构建${r.status === 'done' ? '完成' : '失败'}：${head.slice(0, 7)}，耗时 ${Math.round((this.now() - t0) / 1000)} 秒`)
-      if (r.status !== 'done') return { status: 'full', reason: `热更新失败：${r.error}（日志 ${r.logFile}）` }
-      await publishOverlay(this.deps.dataDir, tmp, { base: this.deps.build, commit: head, version, at: new Date(this.now()).toISOString() })
-      this.installedAt = this.now()
-      this.set({ phase: 'installed', head, logFile: r.logFile, hot: { version }, ...(auto ? { autoRestart: true } : {}) })
-      if (auto) void this.recheck()
-      return { status: 'done', outcome: { status: 'done', logFile: r.logFile } }
-    } catch (e) {
-      return { status: 'full', reason: `热更新失败：${errText(e)}` }
-    } finally {
-      await rm(tmp, { recursive: true, force: true }).catch(() => undefined)
-    }
-  }
-
-  /**
    * 重新判定能否自动重启（窗口的输入状态变化、或刚安装完时调用）：
    * 已安装且需要自动重启，并且所有窗口的输入框都已提交完，就重启。
    */
@@ -635,14 +566,14 @@ export class SelfUpdater {
   }
 
   /**
-   * 用户取消本次自动重启 / 刷新（TK-444）：新版本仍是「已就绪，待手动重启」（横幅保留立即重启 / 立即刷新），
+   * 用户取消本次自动重启（TK-444）：新版本仍是「已就绪，待手动重启」（横幅保留立即重启），
    * 不再自动倒计时；之后检测到更新的提交时按正常流程重新提示。没有待自动重启的更新时返回 false。
    */
   cancelAutoRestart(): boolean {
     const cur = this.current
     if (cur.phase !== 'installed' || !cur.autoRestart || this.restarting) return false
     this.cancelledHead = cur.head
-    this.deps.onError?.(`用户取消了本次自动${cur.hot ? '刷新' : '重启'}：${cur.head.slice(0, 7)} 保持已就绪，等待手动${cur.hot ? '刷新' : '重启'}`)
+    this.deps.onError?.(`用户取消了本次自动重启：${cur.head.slice(0, 7)} 保持已就绪，等待手动重启`)
     const { autoRestart: _drop, ...rest } = cur
     void _drop
     this.set(rest)
@@ -656,13 +587,6 @@ export class SelfUpdater {
     const cur = this.current
     if (cur.phase === 'installed' && this.installedAt !== undefined) {
       this.deps.onError?.(`安装完成到重启生效等待 ${Math.round((this.now() - this.installedAt) / 1000)} 秒（重启闸门）：${cur.head.slice(0, 7)}`)
-    }
-    if (cur.phase === 'installed' && cur.hot) {
-      // 热更新生效：各窗口加载 overlay 里的新界面，app 与 claude 会话都不重启
-      this.restarting = false
-      this.deps.reloadWindows?.()
-      this.set({ phase: 'hotUpdated', head: cur.head, version: cur.hot.version })
-      return
     }
     if (cur.phase === 'installed') await this.prepareSwitch(cur.head)
     this.deps.relaunch()
@@ -707,7 +631,7 @@ export class SelfUpdater {
         this.deps.onError?.(`保存更新状态失败：${errText(e)}`)
       )
       this.set(IDLE_UPDATE)
-    } else if (cur.phase === 'failed' || cur.phase === 'hotUpdated') {
+    } else if (cur.phase === 'failed') {
       this.set(IDLE_UPDATE)
     }
   }

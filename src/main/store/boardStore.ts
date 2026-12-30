@@ -18,7 +18,7 @@ import type {
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
-import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, hasWaitCondition, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -902,7 +902,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     createdBy: string
     /** 难度级别（D-40）：1 最难、5 最简单；缺省按 3 */
     level?: TaskLevel
-    /** 执行时段（TK-103），可选 */
+    /** 每天时段（TK-103），可选 */
     schedule?: TaskSchedule
     /** 依赖的任务号（TK-127），可选 */
     dependsOn?: string[]
@@ -971,7 +971,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         kind: 'task_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
-        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（执行时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}父任务）` : ''}`
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（每天时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}父任务）` : ''}`
       }])
       if (parentId !== undefined) await this.subtaskAdded(parentId, id, input.createdBy)
       return t
@@ -1176,16 +1176,16 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       level?: TaskLevel
       /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
       notBefore?: string
-      /** 执行时段（TK-103）：设置；null 清除；不传不变 */
+      /** 每天时段（TK-103）：设置；null 清除；不传不变 */
       schedule?: TaskSchedule | null
-      /** 跳过执行时段的本次等待到这个时间（TK-613，仅 app）；重新设置执行时段时自然去掉 */
+      /** 跳过每天时段的本次等待到这个时间（TK-613，仅 app）；重新设置每天时段时自然去掉 */
       skipScheduleUntil?: string
       /** 依赖的任务号（TK-127）：整体替换；空数组清除；不传不变 */
       dependsOn?: string[]
       /** 所属阶段（TK-182）：P-n；空字符串清除（= "随时"通道）；不传不变 */
       phase?: string
       /** 挂起（status=blocked）时等待的讨论与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
-      waitFor?: { discussions?: string[]; resources?: string[]; reason?: string }
+      waitFor?: { discussions?: string[]; resources?: string[]; reason?: string; note?: string }
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
@@ -1220,10 +1220,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           const wf = await this.normalizeWaitFor(patch.waitFor)
           const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks(), doc.parentId) : (doc.dependsOn ?? [])
           assertBlockedCondition(id, deps, wf)
-          if (wf.discussions?.length || wf.resources?.length || wf.reason) doc.blockedOn = wf
+          if (wf.discussions?.length || wf.resources?.length || wf.reason || wf.note) doc.blockedOn = wf
           else delete doc.blockedOn
           unassign(doc, new Date())
         } else if (from === 'blocked') {
+          if (patch.status === 'todo' && doc.blockedOn?.note) doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(new Date())} · ${actor}：挂起时的说明：${doc.blockedOn.note}\n`
           delete doc.blockedOn // 解除挂起 / 取消：清除等待条件
         }
         if (patch.status === 'todo' && from !== 'blocked') {
@@ -1250,8 +1251,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (patch.waitFor !== undefined && !(patch.status === 'blocked' && from !== 'blocked')) {
         if (doc.status !== 'blocked') throw new Error(`任务 ${id} 当前是 ${doc.status}，waitFor 只能在挂起（status=blocked）时设置`)
         const wf = await this.normalizeWaitFor(patch.waitFor)
-        if (!hasWaitCondition({ tasks: doc.dependsOn ?? [], discussions: wf.discussions ?? [], resources: wf.resources, reason: wf.reason })) throw new Error(`挂起任务 ${id} 必须至少保留一项等待条件`)
-        if (wf.discussions?.length || wf.resources?.length || wf.reason) doc.blockedOn = wf
+        assertBlockedCondition(id, doc.dependsOn ?? [], wf)
+        if (wf.discussions?.length || wf.resources?.length || wf.reason || wf.note) doc.blockedOn = wf
         else delete doc.blockedOn
       }
       // 单独修改 / 清除 notBefore（TK-104）：只在任务处于 todo 时允许；空字符串清除；非 todo 明确报错，不静默忽略。
@@ -1303,7 +1304,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           if (next) doc.schedule = next
           else delete doc.schedule
           const show = (s: TaskSchedule | undefined): string => (s ? `${formatWindow(s)}${s.tz ? `（${s.tz}）` : ''}` : '无')
-          trace.push(`执行时段 ${show(fromSchedule)} → ${show(next)}${fromSchedule?.skipUntil ? '（取消本次跳过）' : ''}`)
+          trace.push(`每天时段 ${show(fromSchedule)} → ${show(next)}${fromSchedule?.skipUntil ? '（取消本次跳过）' : ''}`)
         }
       }
       if (patch.skipScheduleUntil !== undefined && doc.schedule) doc.schedule = { ...doc.schedule, skipUntil: patch.skipScheduleUntil }
@@ -1550,8 +1551,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return normalizeDiscussionIds(raw, new Set((await this.listDiscussions()).map((d) => d.id)))
   }
 
-  /** 规范化 waitFor：去重、校验讨论存在；reason 去首尾空白。 */
-  private async normalizeWaitFor(wf: { discussions?: string[]; resources?: string[]; reason?: string } | undefined): Promise<{ discussions?: string[]; resources?: string[]; reason?: string }> {
+  /** 规范化 waitFor：去重、校验讨论存在；reason、note 去首尾空白。 */
+  private async normalizeWaitFor(wf: { discussions?: string[]; resources?: string[]; reason?: string; note?: string } | undefined): Promise<{ discussions?: string[]; resources?: string[]; reason?: string; note?: string }> {
     const discussions = [...new Set((wf?.discussions ?? []).map((d) => d.trim()).filter(Boolean))]
     if (discussions.length > 0) {
       const known = new Set((await this.listDiscussions()).map((d) => d.id))
@@ -1560,13 +1561,24 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const resources = [...new Set((wf?.resources ?? []).map((r) => r.trim()).filter(Boolean))]
     for (const r of resources) if (!/^(XR|MX|CD)-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n、互斥资源编号 MX-n 或条件资源编号 CD-n：${r}`)
     const reason = wf?.reason?.trim()
-    return { ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
+    const note = wf?.note?.trim()
+    return { ...(note ? { note } : {}), ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
   }
 
   /** 任务 / 讨论变更后统一对账；返回最新的任务（对账可能刚刚把它挂起或解除）。 */
   private async afterChange(t: Task): Promise<Task> {
     const changed = await this.reconcileBlocked()
     return changed.includes(t.id) ? this.getTask(t.id) : t
+  }
+
+  /** 记下已请 Architect 核对过挂起原因；不改 updatedAt，「多久没变化」照旧从上次改动算。 */
+  async markReasonChecked(id: string, at: string, noted?: string): Promise<void> {
+    await withLock(this.lockFile, async () => {
+      const { path, doc } = await this.readTask(id)
+      if (doc.status !== 'blocked' || !doc.blockedOn) return
+      doc.blockedOn = { ...doc.blockedOn, checkedAt: at, ...(noted ? { noted: [...new Set([...(doc.blockedOn.noted ?? []), noted])] } : {}) }
+      await this.saveTask(path, doc, [])
+    })
   }
 
   /**
@@ -1611,9 +1623,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         unassign(doc, now)
         if (doc.main) delete doc.main.confirmed
       }
+      const said = a.to === 'todo' ? noteSuffix(doc) : ''
       delete doc.blockedOn
       doc.status = a.to
-      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}\n`
+      doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${said}\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${from} → ${a.to}（${a.note}）` }])
       if (owner !== undefined) this.onTaskWithdrawn?.(a.id, owner, a.note)

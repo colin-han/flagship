@@ -73,7 +73,7 @@ export class ReleaseGitService {
     await ctx.board.markReleased([taskId], USER, releaseBranch, '手动标记')
   }
 
-  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
+  /** 用户在任务详情里修改每天时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
   async updateTaskTiming(windowId: WindowId, taskId: string, patch: TaskTimingPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     // 负责人接手时会读进展：不写明就可能按原来的等待条件再次暂停（D-146）
@@ -114,7 +114,7 @@ export class ReleaseGitService {
    * 用户在任务详情让任务先等着（TK-159）：挂起并记录等什么。
    * 进行中（in_progress / rejected）的任务被挂起时，同时通知原负责人提交进度、去领别的任务。
    */
-  async setTaskBlocked(windowId: WindowId, taskId: string, waitFor: { discussions?: string[]; reason?: string }): Promise<void> {
+  async setTaskBlocked(windowId: WindowId, taskId: string, waitFor: { discussions?: string[]; reason?: string; note?: string }): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const before = await ctx.board.getTask(taskId)
     await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
@@ -122,7 +122,7 @@ export class ReleaseGitService {
     if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
       this.h.injectorFor(ctx, owner).enqueueOnce(
         `task-blocked:${taskId}:${Date.now()}`,
-        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
+        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
       )
     }
   }

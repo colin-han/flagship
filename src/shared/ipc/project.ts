@@ -21,7 +21,7 @@ export interface DispatchWaitsPush {
   waits: Record<string, DispatchWait>
 }
 
-/** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
+/** 任务详情里对每天时段 / notBefore 的修改：不传不变；null 清除 */
 export interface TaskTimingPatch {
   schedule?: TaskSchedule | null
   /** ISO 时间 */

@@ -99,8 +99,6 @@ export interface WindowHost {
   confirm: (windowId: number | undefined, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
-  /** 热更新生效：所有窗口加载（新的）renderer，不重启 app（TK-181） */
-  reloadRenderers?: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
   /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
@@ -222,7 +220,7 @@ export interface AppControllerDeps {
   conditionCheck?: (script: string) => Promise<ConditionCheckResult>
   resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
-  /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
+  /** 测试注入：派单 / 每天时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
   now?: () => number
   /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
   watchdogNow?: () => number

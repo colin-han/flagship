@@ -41,19 +41,19 @@
 |---|---|
 | 等<!--on:appMerge--><!--off--> reviewer <!--/-->合并结果 | 已 `merge_request`，直接结束本轮 |
 <!-- switch-off: directToArchitect -->
-| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 task-manager / architect 解除（app 会通知） |
+| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], note: "<为什么等>" })`；等前置任务先设 `dependsOn`；条件满足后自动派回你；`reason` 只写 app 判不了的事（不自动开工）；等用户做事用讨论提问 |
 <!-- /switch -->
 <!-- switch-on: directToArchitect -->
-| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], reason: "<等什么>" })`；等前置任务先设 `dependsOn`；条件满足后自动回待派单并优先派回你；只有 `reason` 的请 architect 解除（app 会通知） |
+| 等某件事（前置任务、讨论定论、环境恢复） | 提交进度，`task_update(id, status="blocked", note=…, waitFor={ discussions: ["D-n"], note: "<为什么等>" })`；等前置任务先设 `dependsOn`；条件满足后自动派回你；`reason` 只写 app 判不了的事（不自动开工）；等用户做事用讨论提问 |
 <!-- /switch -->
 | 等某个时间 / 被要求暂停 | 提交进度，`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间>")`，到点沿用原分支 |
 | 做不下去 | `task_escalate`，或联系 architect |
 | 用互斥资源 / VPN 等条件不可用 | 先 `resource_acquire` / 挂起等 `CD-n`；不后台排队（`guide(resources)`） |
 | **禁止** | “暂停但保持 in_progress”：会挡住空闲重启 |
 
-## 带执行时段的任务
+## 带每天时段的任务
 
-任务有「执行时段」时只能在窗口内执行：开工前和每个较长步骤前 `date` 确认；距结束不足 30 分钟不启动新的压测 / 全量测试，改为收尾；收到「执行时段已结束」时 5 分钟内找安全停点、终止长时间进程、提交进度，`task_update(id, status="todo", note=…)` 释放，下个窗口沿用原分支；资源让出 / 独占期通知照做（`guide(resources)`）。
+任务有「每天时段」时只能在窗口内执行：开工前和每个较长步骤前 `date` 确认；距结束不足 30 分钟不启动新的压测 / 全量测试，改为收尾；收到「每天时段已结束」时 5 分钟内找安全停点、终止长时间进程、提交进度，`task_update(id, status="todo", note=…)` 释放，下个窗口沿用原分支；资源让出 / 独占期通知照做（`guide(resources)`）。
 
 ## 共享环境安全
 

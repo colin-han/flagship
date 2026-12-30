@@ -56,7 +56,7 @@ export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<
   return parts.join('；')
 }
 
-/** 带原因的挂起在依赖 / 讨论都满足后，"仍在等原因"的说明只追加一次；记在 blockedOn.noted 里的记号（D-83 q3）。 */
+/** 带原因的挂起在依赖 / 讨论都满足后，"仍在等原因"的说明只追加一次；记在 blockedOn.noted 里的记号（D-150）。 */
 export const REASON_NOTED = 'reason'
 
 export interface BlockedAction {
@@ -68,11 +68,14 @@ export interface BlockedAction {
   note: string
 }
 
+/** 恢复时把挂起说明带进进展记录 */
+export const noteSuffix = (t: Pick<Task, 'blockedOn'>): string => (t.blockedOn?.note ? `；挂起时的说明：${t.blockedOn.note}` : '')
+
 /**
  * 自动挂起 / 解除的计划（纯函数）：
  * - todo 且 dependsOn 中有未完成（非 cancelled）的任务 → 自动挂起；
  * - blocked 且有可检查条件（dependsOn 或讨论）、全部满足（依赖都已 merged / released / done，关联讨论都已 settled）→ 解除回 todo；
- *   但带了 reason 的挂起（D-83 q3）条件满足也不解除，只追加一次"仍在等：<reason>"，需人工 task_update(status="todo") 解除；
+ *   但带了 reason 的挂起（D-150）条件满足也不解除，只追加一次"仍在等：<reason>"，需人工 task_update(status="todo") 解除；
  * - 没有任何等待条件的（如 dependsOn 被清空）→ 解除；只有 reason 的不自动解除；依赖被取消（cancelled）的不自动解除，交 task-manager 上报 architect 裁决。
  */
 export function planBlockedReconcile(tasks: readonly Task[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): BlockedAction[] {
@@ -93,7 +96,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
     if (t.status !== 'blocked') continue
     const w = waitingFor(t)
     if (!hasWaitCondition(w)) {
-      out.push({ id: t.id, to: 'todo', note: '挂起解除：已没有任何等待条件（依赖已清除）' }) // 如把 dependsOn 清空
+      out.push({ id: t.id, to: 'todo', note: `挂起解除：已没有任何等待条件（依赖已清除）${noteSuffix(t)}` }) // 如把 dependsOn 清空
       continue
     }
     if (w.tasks.length === 0 && w.discussions.length === 0) continue // 只有原因 / 只等资源：人工解除，或由资源锁管理器在授锁时解除（TK-509）
@@ -118,7 +121,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
     }
     const done = w.tasks.map((id) => `${id} ${mergedVerb(id)}`)
     const settled = w.discussions.map((d) => `${d} 已定论`)
-    out.push({ id: t.id, to: 'todo', note: `挂起解除：${[...done, ...settled].join(' / ')}` })
+    out.push({ id: t.id, to: 'todo', note: `挂起解除：${[...done, ...settled].join(' / ')}${noteSuffix(t)}` })
   }
   return out
 }

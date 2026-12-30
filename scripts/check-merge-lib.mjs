@@ -34,7 +34,6 @@ export const PATH_TESTS = {
   'scripts/sensitive-scan.mjs': ['tests/scripts/sensitiveScanCli.test.ts', 'tests/main/update/releaseScript.test.ts'],
   'scripts/sensitive-scan-lib.mjs': ['tests/scripts/sensitiveScanCli.test.ts', 'tests/main/update/releaseScript.test.ts'],
   'scripts/install-local.sh': ['tests/main/update/installScripts.test.ts'],
-  'scripts/hot-update.sh': ['tests/main/update/installScripts.test.ts'],
   'scripts/update-watchdog.sh': ['tests/scripts/updateWatchdog.test.ts'],
   'scripts/sign-mac.sh': ['tests/scripts/signMac.test.ts'],
   'scripts/sync-remote.sh': ['tests/scripts/syncRemote.test.ts'],
@@ -56,6 +55,11 @@ export const PATH_TESTS = {
   'scripts/test-timings-vitest.d.mts': [],
   'scripts/test-timings-playwright.mjs': [],
   'scripts/test-timings.mjs': [],
+  'scripts/worktree-setup.sh': ['tests/scripts/worktreeSetupScript.test.ts'],
+  'scripts/worktree-setup.mjs': ['tests/scripts/worktreeSetupScript.test.ts'],
+  // 逻辑由普通测试直接 import 覆盖，耗时测试跑一遍接线
+  'scripts/worktree-setup-lib.mjs': ['tests/scripts/worktreeSetupScript.test.ts'],
+  'scripts/worktree-setup-lib.d.mts': [],
   'scripts/spikes/attach-spike.ts': []
 }
 

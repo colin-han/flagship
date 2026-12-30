@@ -300,14 +300,14 @@ export interface FlagshipApi {
   gitFetch(): Promise<void>
   /** 把"无法判定合并提交"的已合并任务手动标为已完成 */
   markTaskReleased(taskId: string): Promise<void>
-  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
+  /** 用户在任务详情里修改每天时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
   /** 用户在任务详情修改难度级别（D-40）：不受角色限制；后端写进展与事件，并触发一轮派单 */
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
   getDispatchWaits(): Promise<Record<string, Record<string, DispatchWait>>>
   /** 用户让任务先等着（TK-159）：记录要等的讨论 / 原因 */
-  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string }): Promise<void>
+  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string; note?: string }): Promise<void>
   /** 「现在就做」（D-150）：跳过可以跳过的等待。seen = 用户确认过要跳过的事（WaitItem.key）；按提交时的最新状态核对 */
   startTaskNow(taskId: string, seen: string[]): Promise<StartNowResult>
   /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */

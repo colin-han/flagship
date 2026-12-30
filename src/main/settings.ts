@@ -193,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, hotUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, coordinator, coordinatorSlot, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, coordinator, coordinatorSlot, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -208,9 +208,6 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   }
   if (autoUpdate !== undefined && typeof autoUpdate !== 'boolean') {
     throw new Error(`${file} 中 autoUpdate 必须是布尔值`)
-  }
-  if (hotUpdate !== undefined && typeof hotUpdate !== 'boolean') {
-    throw new Error(`${file} 中 hotUpdate 必须是布尔值`)
   }
   if (signingNoticeDismissed !== undefined && typeof signingNoticeDismissed !== 'boolean') {
     throw new Error(`${file} 中 signingNoticeDismissed 必须是布尔值`)
@@ -284,7 +281,6 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     selfProject,
     notifications,
     autoUpdate,
-    hotUpdate,
     signingNoticeDismissed,
     releaseBranch,
     taskReviewIntervalMin,
@@ -445,7 +441,6 @@ export function resolveArchiveDir(settings: Pick<AppSettings, 'archiveDir'>, dat
 export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   notifications: 'restart-app',
   autoUpdate: 'restart-app',
-  hotUpdate: 'immediate',
   signingNoticeDismissed: 'immediate',
   releaseBranch: 'restart-app',
   selfProject: 'restart-app',

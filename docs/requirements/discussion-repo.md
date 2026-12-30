@@ -182,7 +182,7 @@ flowchart LR
 同时取消：
 
 - 右栏 Artifact 列表与文档详情面板（由 §6 取代）；
-- `artifact_list` / `artifact_get` / `artifact_reply` / `artifact_write` / `artifact_rename` 工具。旧会话调用时返回明确的错误，指向对应的讨论工具；
+- `artifact_list` / `artifact_get` / `artifact_reply` / `artifact_write` / `artifact_rename` 工具，已整个删除（D-151），改用讨论工具；
 - 项目设置里的「Artifact 目录」、每天 00:00 的讨论入库、worker 带任务号代写文档的通道；
 - 提示词里 Artifact 相关的全部段落。
 

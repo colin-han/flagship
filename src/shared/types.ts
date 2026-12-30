@@ -162,7 +162,7 @@ export interface Task extends BoardTask {
   mergeUnknown?: boolean
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
-  /** 执行时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
+  /** 每天时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
   /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
   stressCheck?: boolean
@@ -227,7 +227,7 @@ export interface Scheduler {
   lastTaskId?: string
   body: string
 }
-/** 任务执行时段：window 为 `HH:MM-HH:MM`（可跨午夜）；tz 为 IANA 时区名，缺省本机 */
+/** 任务每天时段：window 为 `HH:MM-HH:MM`（可跨午夜）；tz 为 IANA 时区名，缺省本机 */
 export interface TaskSchedule {
   window: string
   tz?: string
@@ -538,8 +538,6 @@ export interface AppSettings {
   selfProject?: string
   /** 发布分支前进时是否自动构建、安装并重启（默认 true）；false 时只提示，用户点击后安装 */
   autoUpdate?: boolean
-  /** 只改前端（src/renderer/**）的新版本走热更新：只构建 renderer、各窗口刷新，不打包不重启（默认 true；D-24 / TK-181） */
-  hotUpdate?: boolean
   /** 用户已选择不再提醒“app 是 ad-hoc 签名”（TK-220） */
   signingNoticeDismissed?: boolean
   /** 自更新跟踪的发布分支，默认 "main" */

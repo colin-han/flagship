@@ -131,7 +131,7 @@ export interface ChipInput {
   req?: { text: string; title: string }
   /** 有依赖（已满足）：完整说明 */
   dep?: { title: string }
-  /** 执行时段徽标（text 已带 ⏰） */
+  /** 每天时段徽标（text 已带 ⏰） */
   schedule?: { text: string; title: string }
   /** 打回原因文案 */
   rejection?: string
@@ -141,7 +141,7 @@ export interface ChipInput {
   merge?: { text: string; title: string }
 }
 
-/** 次要信息，按重要性排序：未读留言 > 排队原因 > 正在使用的互斥资源 > 依赖 > 执行时段 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
+/** 次要信息，按重要性排序：未读留言 > 排队原因 > 正在使用的互斥资源 > 依赖 > 每天时段 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
 export function secondaryChips(i: ChipInput): Chip[] {
   const out: Chip[] = []
   if (i.unread > 0) out.push({ key: 'unread', text: `💬${i.unread}`, title: '有未读的留言回复', tone: 'alert' })

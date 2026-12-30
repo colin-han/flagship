@@ -566,7 +566,7 @@ describe('mcp server', () => {
     expect(bad.content[0].text).toContain('updatedSince')
   })
 
-  it('执行时段：只有 task-manager / architect 能设置与清除；task_get / task_list 显示；非法窗口报错（TK-103）', async () => {
+  it('每天时段：只有 task-manager / architect 能设置与清除；task_get / task_list 显示；非法窗口报错（TK-103）', async () => {
     const w = await connect('p-worker')
     const tm = await connect('p-task-manager')
     const denied = await call(w, 'task_create', { title: '压测', body: 'b', priority: 'P2', schedule: { window: '18:00-09:00' } })
@@ -574,9 +574,9 @@ describe('mcp server', () => {
     expect(denied.content[0].text).toContain('只有 task-manager 与 architect')
     const created = await call(tm, 'task_create', { title: '压测', body: 'b', priority: 'P2', schedule: { window: '18:00-09:00', tz: 'Asia/Shanghai' } })
     expect(created.isError).toBeUndefined()
-    expect(created.content[0].text).toContain('执行时段 18:00-09:00')
-    expect((await call(tm, 'task_list', {})).content[0].text).toContain('执行时段 18:00-09:00 Asia/Shanghai')
-    expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('执行时段：18:00-09:00（Asia/Shanghai）')
+    expect(created.content[0].text).toContain('每天时段 18:00-09:00')
+    expect((await call(tm, 'task_list', {})).content[0].text).toContain('每天时段 18:00-09:00 Asia/Shanghai')
+    expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('每天时段：18:00-09:00（Asia/Shanghai）')
     expect((await call(w, 'task_update', { id: 'TK-1', schedule: { window: '' } })).isError).toBe(true) // worker 不能清除
     expect((await call(tm, 'task_update', { id: 'TK-1', schedule: { window: '20:00-06:00' } })).isError).toBeUndefined()
     expect((await board.getTask('TK-1')).schedule).toEqual({ window: '20:00-06:00' })

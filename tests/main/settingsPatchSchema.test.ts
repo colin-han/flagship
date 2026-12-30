@@ -18,7 +18,6 @@ const UI_PATCHES = {
   mcpPort: 47831,
   selfProject: 'flagship',
   autoUpdate: true,
-  hotUpdate: true,
   signingNoticeDismissed: true,
   releaseBranch: 'main',
   notifications: true,

@@ -25,7 +25,6 @@ const pos = z.number().int().nonnegative()
 /** 应用设置里允许 agent 修改的键（模型相关见 flagship_model_upsert；密钥、claudePath、MCP 端口、内部状态不开放） */
 export const APP_SETTING_SCHEMAS = {
   autoUpdate: z.boolean(),
-  hotUpdate: z.boolean(),
   releaseBranch: z.string().min(1),
   notifications: z.boolean(),
   taskReviewIntervalMin: pos,

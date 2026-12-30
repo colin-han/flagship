@@ -224,12 +224,12 @@ describe('discussions', () => {
     expect((await board.replyDiscussion('D-1', 'user', '定了', 'settled', { answerIfNeedsUser: true })).status).toBe('settled')
   })
 
-  describe('执行时段（TK-103）', () => {
+  describe('每天时段（TK-103）', () => {
     it('创建时可设（窗口规范化）；不合法的窗口 / 时区被拒绝', async () => {
       const t = await board.createTask({ title: '压测', body: 'b', priority: 'P2', createdBy: 'pm', schedule: { window: '18:00-9:00', tz: 'Asia/Shanghai' } })
       expect(t.schedule).toEqual({ window: '18:00-09:00', tz: 'Asia/Shanghai' })
       expect((await board.getTask(t.id)).schedule).toEqual({ window: '18:00-09:00', tz: 'Asia/Shanghai' }) // 已持久化
-      expect((await events.list()).at(-1)?.text).toContain('执行时段 18:00–09:00')
+      expect((await events.list()).at(-1)?.text).toContain('每天时段 18:00–09:00')
       await expect(board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'pm', schedule: { window: '25:00-09:00' } })).rejects.toThrow('HH:MM-HH:MM')
     })
 
@@ -237,7 +237,7 @@ describe('discussions', () => {
       const t = await board.createTask({ title: 'x', body: 'b', priority: 'P1', createdBy: 'pm' })
       expect((await board.updateTask(t.id, 'pm', { schedule: { window: '18:00-09:00' } })).schedule).toEqual({ window: '18:00-09:00' })
       const changed = await board.updateTask(t.id, 'pm', { schedule: { window: '20:00-06:00' } })
-      expect(changed.body).toContain('执行时段 18:00–09:00 → 20:00–06:00')
+      expect(changed.body).toContain('每天时段 18:00–09:00 → 20:00–06:00')
       await claim(t.id, 'w1', 'task/x')
       const released = await board.updateTask(t.id, 'w1', { status: 'todo', note: '窗口结束' })
       expect(released.schedule).toEqual({ window: '20:00-06:00' })
@@ -245,7 +245,7 @@ describe('discussions', () => {
       expect(kept.schedule).toEqual({ window: '20:00-06:00' })
       const cleared = await board.updateTask(t.id, 'pm', { schedule: null })
       expect(cleared.schedule).toBeUndefined()
-      expect(cleared.body).toContain('执行时段 20:00–06:00 → 无')
+      expect(cleared.body).toContain('每天时段 20:00–06:00 → 无')
       await expect(board.updateTask(t.id, 'pm', { schedule: { window: 'bad' } })).rejects.toThrow('HH:MM-HH:MM')
     })
   })
@@ -610,6 +610,19 @@ describe('任务挂起 blocked（TK-159）', () => {
     await board.updateTask('TK-1', 'architect', { status: 'todo' })
     expect(await status('TK-1')).toBe('todo')
     expect((await board.getTask('TK-1')).blockedOn).toBeUndefined()
+  })
+
+  it('挂起说明（D-150）：只有说明时拒绝；人工解除时说明记进进展；记核对时间不改 updatedAt', async () => {
+    await mkB('A')
+    await expect(board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { note: '先放一放' } })).rejects.toThrow('只写了说明')
+    const blocked = await board.updateTask('TK-1', 'architect', { status: 'blocked', waitFor: { note: ' 排在后面 ', reason: '等对方发版' } })
+    expect(blocked.blockedOn).toEqual({ note: '排在后面', reason: '等对方发版' })
+    await board.markReasonChecked('TK-1', '2026-01-04T00:00:00.000Z', 'reason-asked')
+    const marked = await board.getTask('TK-1')
+    expect(marked.blockedOn).toMatchObject({ checkedAt: '2026-01-04T00:00:00.000Z', noted: ['reason-asked'] })
+    expect(marked.updatedAt).toBe(blocked.updatedAt)
+    await board.updateTask('TK-1', 'architect', { status: 'todo' })
+    expect((await board.getTask('TK-1')).body).toContain('挂起时的说明：排在后面')
   })
 
   it('closed 讨论：必须写原因；等它的任务不自动解除、追加备注并触发通知钩子（TK-469）', async () => {
