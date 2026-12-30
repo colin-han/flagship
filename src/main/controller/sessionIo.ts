@@ -27,7 +27,7 @@ import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied' | 'deps'>
+export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied' | 'reportWatchdog' | 'deps'>
 
 /** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
 export class SessionIoService {
@@ -279,7 +279,13 @@ export class SessionIoService {
     let seq = 0
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true, onSaved: (n) => (seq = n), ...(input ? { input } : {}) })
     // 从主入口回复审查讨论，与在审查里提意见一样：之前点的「合入」作废
-    if (d.review) await ctx.reviews.withdraw(id).catch((e: unknown) => console.error(`[直改] 撤回 ${id} 的合入失败：`, e instanceof Error ? e.message : String(e)))
+    if (d.review)
+      await ctx.reviews.withdraw(id).catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : String(e)
+        console.error(`[直改] 撤回 ${id} 的合入失败：`, msg)
+        // 「合入」可能仍然有效，之后会被自动合入而用户不知道：告诉用户去审查里处理
+        this.h.reportWatchdog({ slug: ctx.cfg.slug, session: `${ctx.cfg.slug}-architect`, label: '直改的合入没有撤回', detail: `审查讨论 ${id} 的「合入」撤回失败（${msg}），它可能仍会被自动合入；你的回复已保存，请到审查里处理`, level: 'error' })
+      })
     this.h.notifyDiscussionReplied(ctx, d, body, seq)
   }
 
