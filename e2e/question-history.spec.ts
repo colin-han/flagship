@@ -326,19 +326,12 @@ test('表格行、代码行、mermaid 的标记对准位置；有无标记时正
   expect(await positions()).toBe(marked)
 })
 
-test('文本文件主题按行标记', async () => {
+test('旧的文本主题只读：能看当前原文与历史版本（D-151）', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '文本主题播种讨论' }).click()
   const box = window.locator('[data-testid="text-topic-box"]')
-  const line = (n: number) => box.locator(`[data-line="${n}"] [data-testid="topic-mark"]`)
-  await expect(line(2)).toHaveAttribute('data-kind', 'modified')
-  await expect(line(4)).toHaveAttribute('data-kind', 'deleted')
-  await expect(line(5)).toHaveAttribute('data-kind', 'added')
-  await expect(box.locator('[data-testid="topic-mark"]')).toHaveCount(3)
-  await line(4).click()
-  await expect(window.locator('[data-testid="topic-pop"] del')).toContainText(['four'])
-  await shoot('98-text-topic-marks')
-  await window.keyboard.press('Escape')
+  await expect(box.locator('[data-testid="text-topic-code"]')).toContainText('two changed')
+  await shoot('638-legacy-text-topic')
   await box.locator('[data-testid="baseline-select"]').click()
   await window.locator('[data-testid="qh-full-rev-1"]').click()
   await expect(box.locator('[data-testid="text-topic-version-code"]')).toContainText('four')

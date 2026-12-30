@@ -46,8 +46,6 @@ export interface Discussion {
   repoConflict?: string
   /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
   topicSource?: TopicSource
-  /** 绑定的文本文件当前不能作为主题显示的原因（本机看板 D-7 / TK-36：含不可见字符 / 超过 1MB）：主题保留最后一版，文件改回可显示后自动清除 */
-  repoTopicProblem?: string
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目

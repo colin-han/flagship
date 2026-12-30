@@ -2,10 +2,11 @@ import type { SearchHit, SearchResult, SearchTab } from '../../shared/search'
 import { SEARCH_TABS } from '../../shared/search'
 import type { ProjectContext, WindowId } from '../controller/types'
 import type { AppController } from '../appController'
+import { appDocs } from './appDocs'
 import { ProjectSearchIndex, type SearchSource } from './searchIndex'
 
 /** SearchService 依赖的 AppController 成员。 */
-export type SearchServiceHost = Pick<AppController, 'requireBound'>
+export type SearchServiceHost = Pick<AppController, 'requireBound' | 'deps'>
 
 /** 把项目上下文适配成索引的数据来源（cfg / sessionNames 每次现取，配置修改后不过期）。 */
 export function sourceOf(ctx: ProjectContext): SearchSource {
@@ -50,7 +51,7 @@ export class SearchService {
 
   search(windowId: WindowId, query: string, tab: SearchTab): Promise<SearchResult> {
     if (typeof query !== 'string' || !(SEARCH_TABS as readonly string[]).includes(tab)) throw new Error('搜索参数无效')
-    return this.indexOf(windowId).search(query.slice(0, 200), tab)
+    return this.indexOf(windowId).search(query.slice(0, 200), tab, appDocs({ coordinator: this.h.deps.settings.coordinator === true }))
   }
 
   searchRecent(windowId: WindowId): Promise<SearchHit[]> {

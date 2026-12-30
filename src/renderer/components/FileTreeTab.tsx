@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fileRefOf, isBindableFile, normalizeFileRef, type DirListing, type FileTreeStatus, type SubRepoInfo } from '@shared/fileRefs'
+import { fileRefOf, normalizeFileRef, type DirListing, type FileTreeStatus, type SubRepoInfo } from '@shared/fileRefs'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { useIntegrationDir } from '../integrationDir'
@@ -282,7 +282,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
 
   const boundMark = (path: string): React.JSX.Element | null => {
     const bound = boundByPath.get(path)
-    return bound !== undefined && isBindableFile(path) ? (
+    return bound !== undefined ? (
       <span className="file-tree-bound" title={`已绑定讨论：${bound.title}`} data-testid="file-tree-bound">
         {bound.id}
       </span>

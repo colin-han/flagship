@@ -71,37 +71,6 @@ export function changeRows(changes: TopicChanges, lines: readonly number[], dels
   })
 }
 
-export interface LineMark {
-  kind: 'added' | 'modified' | 'deleted'
-  /** 弹框里要列出的行与删除位置（同一段连续改动共用） */
-  lines: number[]
-  dels: number[]
-  /** 这一段的第一行（键盘只停在这里） */
-  first: boolean
-  /** 删除发生在这一行之后（文末） */
-  after?: boolean
-}
-
-/** 文本主题按行标记：行号（1 起）→ 这一行左侧的标记。连续同类的行算一段。 */
-export function lineMarks(changes: TopicChanges): Map<number, LineMark[]> {
-  const out = new Map<number, LineMark[]>()
-  const push = (line: number, mark: LineMark): void => void out.set(line, [...(out.get(line) ?? []), mark])
-  let run: { kind: LineMark['kind']; lines: number[]; next: number } | undefined
-  for (const [at, change] of [...changes.lines].sort((x, y) => x[0] - y[0])) {
-    const first = !(run && run.kind === change.kind && run.next === at)
-    if (first) run = { kind: change.kind, lines: [], next: at }
-    const current = run as NonNullable<typeof run>
-    current.lines.push(at)
-    current.next = at + 1
-    push(at + 1, { kind: change.kind, lines: current.lines, dels: [], first })
-  }
-  for (const at of changes.dels.keys()) {
-    const end = at >= changes.text.length
-    push(end ? Math.max(1, changes.text.length) : at + 1, { kind: 'deleted', lines: [], dels: [at], first: true, ...(end ? { after: true } : {}) })
-  }
-  return out
-}
-
 interface HastNode {
   type: string
   tagName?: string

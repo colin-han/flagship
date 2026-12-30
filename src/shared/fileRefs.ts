@@ -3,6 +3,7 @@
  * 点击后在详情面板预览（detailRef = `file:<相对路径>[:行号]`）。
  * 这里只做纯文本层面的识别与规范化；文件是否真实存在由主进程校验（只读、限定在集成目录内，防 `..` 与符号链接逃逸）。
  */
+import { kindOfFile } from './artifacts'
 
 export const FILE_REF_PREFIX = 'file:'
 
@@ -104,13 +105,13 @@ export function extractFileCandidates(markdown: string, repoRoot?: string): stri
 /** 预览详情的标题：路径（带行号）。 */
 export const fileRefTitle = (r: FileRef): string => (r.line === undefined ? r.path : `${r.path}:${r.line}`)
 
-/** 交给 architect 的「用户在预览文件下发起讨论」消息首行（文件是图片，不能绑定）。 */
+/** 交给 architect 的「用户在预览文件下发起讨论」消息首行（文件不能绑定：代码、图片等）。 */
 export const fileMessagePrefix = (id: string, ref: string): string => `[关于文件 ${ref}，讨论 ${id}]`
 
 /** 预览按内容分类：md / html 渲染，其他文本代码块，图片内联，含不可见字符与超大文件只显示信息。 */
 export type FilePreviewKind = 'md' | 'html' | 'text' | 'image' | 'binary' | 'toolarge'
 
-/** 文本类文件（md / html / text）的预览上限（1MB）：超过的只显示信息；文本文件超过它也不能绑定讨论（本机看板 D-7）。 */
+/** 文本类文件（md / html / text）的预览上限（1MB）：超过的只显示信息；超过它的文件不能转为讨论（本机看板 D-7）。 */
 export const FILE_PREVIEW_MAX_BYTES = 1024 * 1024
 /** 图片的预览上限（10MB，本机看板 D-7）：超过的只显示信息。 */
 export const FILE_PREVIEW_IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -138,7 +139,7 @@ export interface FilePreview {
 }
 
 const EXT_KIND: Record<string, FilePreviewKind> = { md: 'md', markdown: 'md', html: 'html', htm: 'html', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', ico: 'image', bmp: 'image', avif: 'image' }
-/** 图片扩展名（不含点，小写；本机看板 D-7）：按扩展名内联预览，不能绑定讨论。 */
+/** 图片扩展名（不含点，小写；本机看板 D-7）：按扩展名内联预览。 */
 export const IMAGE_EXTS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif'])
 
 /** 路径最后一段的扩展名（小写，不含点）；没有扩展名返回 undefined。 */
@@ -161,8 +162,8 @@ export const isImageFile = (path: string): boolean => {
   return ext !== undefined && IMAGE_EXTS.has(ext)
 }
 
-/** 能绑定讨论的文件（D-74 / 本机看板 D-7）：md / html 与其余文本文件；图片不能。 */
-export const isBindableFile = (path: string): boolean => previewKindByExt(path) !== 'image'
+/** 能绑定讨论的文件（D-74 / D-151）：只有 md / html 文档。 */
+export const isBindableFile = (path: string): boolean => kindOfFile(path) !== undefined
 
 // ---------- 不可见字符检查（本机看板 D-7）：预览与「能不能绑定讨论」共用 ----------
 

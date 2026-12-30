@@ -65,11 +65,12 @@ export function TopicVersionCopy({ d, topic, version, currentMd, label }: { d: D
   return typeof content === 'string' && content !== '' ? <CopyButton text={format === 'md' ? copyableBody(content) : content} label={label} className="copy-head" /> : null
 }
 
-/** 所选基准与当前版本左右并排（html 主题，或两版格式不同时）。 */
+/** 所选基准与当前版本左右并排（html / 旧 text 主题，或两版格式不同时）。 */
 export function TopicCompare({ d, topic, currentMd }: { d: Discussion; topic: TopicVersions; currentMd?: string }): React.JSX.Element | null {
   const current = d.questionVersion ?? 1
   if (!topic.comparing || topic.baseline === null) return null
-  if (topic.formatOf(current) !== 'html' && topic.formatOf(topic.baseline) === topic.formatOf(current)) return null
+  // 两版都是 md 时讨论正文里已有行级对比；其余（html、旧的 text）左右并排
+  if (topic.formatOf(current) === 'md' && topic.formatOf(topic.baseline) === 'md') return null
   return (
     <div className="topic-history" data-testid="topic-history">
       <div className="qhistory-head">
