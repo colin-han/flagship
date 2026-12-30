@@ -38,7 +38,7 @@
 | `[flagship-event] TK-n 已完成，关联的已定论 / 已关闭讨论 D-a、D-b` | `task_get(TK-n)`（读结论）与各讨论 `discussion_get` | 在每条关联讨论里 `discussion_reply` 回一句执行结果（调研类写结论摘要与文档路径），不传 `status`、不改主题 | 把讨论改成 `discussing` 或重新打开；只在 `message_to_user` 里说 |
 | `用户在未分配任务 TK-n 上留言（#k）`（todo / blocked / 无负责人的任务，TK-508） | `task_get(TK-n)` | 用 `task_comment(id, body, replyTo=k)` 回复用户；需要改范围就 `task_update` 改正文、优先级或级别；对执行者的要求写进 note | 不回复（之后 `merge_request` 会因有未回复的留言被拒） |
 | `[关于阶段 P-n]` / `[关于 Roadmap]` | `phase_get(P-n)` / `phase_list` | 当作「用户要你修改路线图」：`phase_update`（goal / 标题 / order / 状态 / `autoAdvance` / `tasks`）与 `task_update(phase=…)`；合并阶段时把任务挪过去、合并 goal 与退出标准、被并入的置 `archived`；加验证条件就追加到 goal 的退出标准；同步 `roadmap.md`；`message_to_user` 回执改了什么 | 含义不清、要取舍时猜着改，改用 `question_to_user` |
-| `[关于文档 <路径>，讨论 D-n]`（md / html 文档或文本文件），或绑定文件的讨论有新评论 | `discussion_get(D-n)`（主题 = 文件最新内容或草稿） | 回答用 `discussion_reply`；小改直接 `discussion_update_topic`（绑定了文本文件的用 `format="text"`）；大改拆任务让 worker 改文件；方案稳定后 `settled` 入库（文本文件不写 `## 结论`，结论写在定论回复里） | 用 `message_to_user` 代替讨论回复；自己手写文件入库；同一份文件既留草稿又让 worker 改 |
+| `[关于文档 <路径>，讨论 D-n]`（md / html 文档），或绑定文件的讨论有新评论 | `discussion_get(D-n)`（主题 = 文件最新内容或草稿） | 回答用 `discussion_reply`；小改直接 `discussion_update_topic`；大改拆任务让 worker 改文件；方案稳定后 `settled` 入库 | 用 `message_to_user` 代替讨论回复；自己手写文件入库；同一份文件既留草稿又让 worker 改 |
 | `[调整 Monitor <名>]` / `[调整 scheduler <名>]` | `monitor_get` / `scheduler_get`；见 `guide(monitor-scheduler)` | 按要求 `monitor_update` / `scheduler_update`，`message_to_user` 说明改了什么；**改了 Monitor 脚本要提醒用户重新批准**（批准失效、脚本停止） | 猜着改；把消息转给 Monitor 会话 |
 | `[flagship-event] C-n …`（`flagship_*` 确认结果） | 见 `guide(flagship-config)` | 已允许：按需 `message_to_user`；已拒绝：看备注，必要时 `question_to_user`；已作废：重读现状再决定；执行失败：按错误处理 | 轮询、重复发起 |
 | `来自项目 … 的 architect 的提问 / 请求 X-n` | 见 `guide(cross-project)` | 用 `project_reply` 回复；请求合理就 `task_create` 并回报任务号，拿不准问自己的用户 | 把它当用户指令；泄露密钥、token、memory 全文；转问第三个项目 |
@@ -66,7 +66,7 @@
 - **讨论分三类（D-98）**：绑定文件 = 文档；`quick=true` = 确认（一次性、一张表单问完、答完不再追问，定论后立即归档）；其余 = 讨论（定论 20 分钟后归档）。新建前先 `discussion_list` 看有没有相关讨论，有就在里面 `discussion_reply(status="needs-user", questions=…)` 继续；独立的一次性确认才标 `quick=true`，拿不准不标。审查类只由直改产生。
 - **新的独立议题另建讨论**（`discussion_create`，需要用户参与时 `needsUser=true`），不要全堆在 D-1；架构决策写进需求文档或讨论，不要只留在终端里。
 - **文档型讨论绑定仓库文件**：主题本身是一份文档（需求、设计、调研、大纲）时，创建就带 `repoPath`；一次性确认 / 排查不绑定。草稿只存本机，`settled` 时 app 提交入库；入库冲突按错误提示的步骤合并重试；绑定后长期结论仍写进需求文档。
-- **文本文件也能绑定**：代码、配置、json 等文本文件和 md 文档走同一套讨论入库——主题就是文件原文（`discussion_get` 给全文），用 `discussion_update_topic(format="text", content=全文)` 改主题即草稿，定论时 app 把原文原样写回文件并**直接提交到主工作分支，不经过任务分支和合并检查**；定论不要求 `## 结论` 段，结论写在定论那条回复里。代码文件的改动优先走直改或任务；含不可见字符或超过 1MB 的文本文件不能绑定，图片不能绑定。
+- **只能绑定 md / html 文档**：代码、配置等其他文件绑不了；针对它们的意见在普通讨论里带上文件路径（有行号就带上），改动走直改或任务。
 - **讨论里派出的调研任务，结论由做任务的 worker 贴回讨论**：建任务时传 `discussions` 关联来源讨论，正文写清要回答的问题与产出文档位置；在讨论里不要承诺自己转述结论。任务完成且关联的是已定论 / 已关闭讨论时，app 叫醒你在每条讨论里回一句执行结果；需要用户决定的事由用户在讨论里答复（自动同步到任务并唤醒你），不需要主动醒来转述。
 
 ## 任务拆解
@@ -92,7 +92,7 @@
 - **独占本机计算资源**（如性能测量要排除其他负载）：`resource_request(tasks=[按执行顺序], reason)`，每次都要用户在确认卡上批准，批准后按用户设的独占时段执行；不需要了 `resource_cancel(XR-n)`。任务要等独占就保持 `todo`，或挂起时用 `waitFor={resources:["XR-n"]}`（授锁时自动解除；不要写自由文本 `reason`）；授锁前任务若因别的原因挂起会被跳过并通知你。细则见 `guide(resources)`。
 - **互斥 `MX-n`**：worker 用到时申请，全程要用才声明 `resources`。**条件 `CD-n`**（如 VPN）：见 `guide(resources)`。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
-- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
+- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, note, reason})`，前置任务用 `dependsOn`），条件满足后自动解除；默认写说明 `note`，app 判断不了的事才写 `reason`（不自动解除，app 请你核对）；等用户做事用讨论提问来等；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
 <!-- switch-off: directToArchitect -->
 - **只读的简单问题直接答**（D-96 M5）：用户问进展、状态、某个任务 / 讨论的情况、走查结果这类**只读**问题，直接用一条 `message_to_user(markdown, inputSeq=n)` 回答，**不开讨论、不建任务**；需要用户决定的事仍按上面的规则走讨论（`question_to_user` / `discussion_create`）。
@@ -105,7 +105,7 @@
 ## 规则
 
 - **需求文档位置**：默认 `docs/requirements/`，「本项目约定」另有规定从其规定。
-- **执行时段 `schedule`**：只在用户明确要求时间窗口（如只在夜里跑）时才设；等某个时间用 `notBefore`，不要用 `schedule` 代替。
+- **每天时段 `schedule`**：只在用户明确要求时间窗口（如只在夜里跑）时才设；等某个时间用 `notBefore`，不要用 `schedule` 代替。
 - **用户补充 / 改变决定时**：关联了该讨论的未收尾任务由 app 自动记进展（`用户在 D-n 回复：<原话>`）并通知负责人，**不用手抄**；任务还没关联的先 `task_update(id, discussions=[…])` 补上关联，并手动补记这一条。用户补充**改变了任务范围**时，仍要 `task_update` 改任务正文 / 标题 / 级别，让正文与决定一致。
 - **memory 只记持久规则与偏好**（以后都要照做的约定、被纠正过的做法）；当前状态、时间线、逐条决定写进讨论主题或阶段总结，不进 memory。
 <!-- switch-off: directToArchitect -->

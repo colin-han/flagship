@@ -851,7 +851,8 @@ function diff(r: Repo, args: readonly string[], literal: boolean): GitResult | s
   const unmerged = [...index].filter(([p, e]) => e[0]?.stage && match(p)).map(([p]) => p)
   const fmt = formatOf(f, quote)
   if (f.get('--diff-filter') === 'U') return unmerged.map((p) => (fmt.z ? p : quote(p)) + (fmt.z ? '\0' : '\n')).join('')
-  if (f.get('--diff-filter') !== undefined) return unsupported(args)
+  const deletedOnly = f.get('--diff-filter') === 'D'
+  if (f.get('--diff-filter') !== undefined && (!deletedOnly || unmerged.length > 0)) return unsupported(args)
   const work = (): Tree => new Map([...index.keys()].flatMap((p) => { const w = r.workFile(p); return w ? [[p, w] as [string, TreeFile]] : [] }))
   let a: Tree
   let b: Tree
@@ -871,6 +872,7 @@ function diff(r: Repo, args: readonly string[], literal: boolean): GitResult | s
   }
   let list = compare(a, b).filter((d) => match(d.path))
   if (!f.has('--no-renames')) list = withRenames(list)
+  if (deletedOnly) list = list.filter((d) => !d.b)
   if (f.has('--binary') && fmt.mode === 'patch' && list.some((d) => [d.a, d.b].some((x) => x && isBinary(blobOf(x.oid))))) throw new Error('假 git 不支持二进制补丁')
   if (f.has('--quiet')) return { code: list.length > 0 || unmerged.length > 0 ? 1 : 0, stdout: '', stderr: '' }
   let out = render(list, fmt)
@@ -1048,7 +1050,7 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       return f.has('-q') ? '' : hits.map((p) => `rm '${p}'\n`).join('')
     }
     case 'reset': {
-      const f = parse(args, '--hard --quiet -q --soft --mixed')
+      const f = parse(args, '--hard --keep --quiet -q --soft --mixed')
       if (f.paths) {
         const match = pathMatcher(r, f.paths, literal)
         const src = f.rest[0] ? treeOf(r.commit(f.rest[0])) : r.headTree()
@@ -1060,6 +1062,19 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       }
       const oid = r.commit(f.rest[0] ?? 'HEAD')
       const to = treeOf(oid)
+      if (f.has('--keep')) {
+        if (readState(r, 'MERGE_HEAD') !== undefined) return fatal('Cannot do a keep reset in the middle of a merge.')
+        const from = r.headTree()
+        const index = r.readIndex()
+        const deltas = compare(from, to)
+        const stale = deltas.find((d) => d.a && (!same(index.get(d.path)?.[0], d.a) || !same(r.workFile(d.path), d.a)))
+        if (stale) throw new GitError(128, `error: Entry '${stale.path}' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision '${f.rest[0] ?? 'HEAD'}'.\n`)
+        for (const d of deltas) if (!d.b) r.writeWork(d.path, undefined)
+        for (const d of deltas) if (d.b) r.writeWork(d.path, d.b)
+        r.writeIndex(Repo.toIndex(to))
+        r.moveHead(oid)
+        return ''
+      }
       if (f.has('--hard')) {
         const index = r.readIndex()
         for (const p of new Set([...index.keys(), ...r.headTree().keys()])) if (!to.has(p)) r.writeWork(p, undefined)

@@ -174,7 +174,6 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
 
     // ── 写操作：原样返回当前数据，不改变任何东西 ──
     createProject: async () => ({ ok: true }),
-    closeProject: async () => closed,
     stopProjectAndClose: async () => closed,
     setProjectArchived: async () => closed,
     deleteProject: async () => closed,
@@ -242,6 +241,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     archiveScheduler: idle<Scheduler>,
     importCoserProfile: idle,
     testProfileConnection: idle,
+    startTaskNow: idle,
     resourceDecide: idle,
     resourceCancel: idle,
     resourceUpdateDef: idle,

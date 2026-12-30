@@ -31,6 +31,8 @@ export interface TimelineCriteria {
   /** 只要不在 kinds 里的（「其他」类） */
   exceptKinds?: string[]
   object?: string
+  /** 包括例行的会话状态变化（TK-635）；默认主时间线不读它们 */
+  routine?: boolean
 }
 
 export interface TimelineQuery {

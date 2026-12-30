@@ -98,6 +98,11 @@ describe('git fsmonitor 常驻进程默认排除（TK-550）', () => {
 })
 
 describe('longRunning / topCpu', () => {
+  it('CPU 合计整棵子进程树，含排除名单里的辅助进程（TK-635）', () => {
+    const procs = [p(1, 0, 'claude'), p(2, 1, 'yarn typecheck', { elapsedMs: 20 * MIN }), p(3, 2, 'node tsserver.js', { cpu: 40.04 }), p(4, 3, 'node worker.js', { cpu: 2.3 })]
+    expect(longRunning(procs, 1, 15 * MIN, DEFAULT_LONGRUN_EXCLUDE, 1_000_000_000).map((x) => x.cpu)).toEqual([42.3])
+  })
+
   it('只列运行超过阈值的子孙命令，最久的在前，并推算开始时间', () => {
     const procs = [p(1, 0, 'claude'), p(2, 1, 'yarn test', { elapsedMs: 20 * MIN, cpu: 50 }), p(3, 1, 'sleep 5', { elapsedMs: MIN }), p(4, 1, 'yarn lint', { elapsedMs: 30 * MIN })]
     const r = longRunning(procs, 1, 15 * MIN, [], 1_000_000_000)

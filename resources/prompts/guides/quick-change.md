@@ -9,8 +9,8 @@
 5. **看结果**（以 `[flagship-event] 直改 D-n：…` 通知）：
    - 没有通过：修好、提交，再 `quick_change_submit`；修不好就告诉用户，改为建任务。
    - 超过上限：app 已转为任务，改动在任务分支上；用 `task_get` 核对正文、级别和优先级，不合适就 `task_update`，再用 `message_to_user` 告诉用户。
-   - 审查已开：等用户，期间可以 `git switch` 到别的分支做别的事；可以同时有多个直改。
+   - 审查已开：等用户，期间可以 `git switch` 到别的分支做别的事；可以同时有多个直改。没有别的事就停在直改分支上、不留没提交的内容，`{{mainBranch}}` 前进时 app 才能自动合入。
 6. **用户提意见**：切回那个分支改好、提交，`quick_change_submit(id, note="这一版改了什么")`，再用 `review_comment_reply` 逐条回复，处理完的标 `resolved=true`。
-7. **`{{mainBranch}}` 前进了**（用户已点「合入」）：在直改分支上 `git merge {{mainBranch}}`，有冲突就解决，再 `quick_change_submit(id, note=…)`。改动没变由 app 自动合入，变了会请用户再看。
+7. **`{{mainBranch}}` 前进了**（用户已点「合入」）：app 自己把它合进直改分支，没有冲突、改动不变、检查通过就直接合入，期间不要动这个工作区。**收到「app 没能自动合入」的通知才要你处理**：先看通知里的原因，在直改分支上 `git merge {{mainBranch}}`，有冲突就解决，再 `quick_change_submit(id, note=…)`。改动没变由 app 自动合入，变了会请用户再看。
 8. **用户点了「撤销」**：按通知 `quick_change_start(title="撤销：…", undoOf="D-n")`，在新分支上 `git revert` 列出的提交，提交说明写上新编号，再提交审查。
 9. **会话恢复后**：`quick_change_list()` 看没结束的直改，接着做。

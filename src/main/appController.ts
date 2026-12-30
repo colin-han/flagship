@@ -360,10 +360,6 @@ export class AppController {
         const s = this.updater.state
         return s.phase === 'installed' && s.autoRestart === true ? s.head : undefined
       },
-      pendingHot: () => {
-        const s = this.updater.state
-        return s.phase === 'installed' && s.hot !== undefined
-      },
       blocked: () => this.restartBlocked.size > 0,
       countdownMs: deps.restartCountdownMs,
       ...deps.restartClock,
@@ -387,8 +383,6 @@ export class AppController {
       scriptDir: deps.update?.scriptDir,
       canRestart: () => this.restartGate.evaluate(),
       relaunch: () => deps.host.relaunch(),
-      hotEnabled: () => this.deps.settings.hotUpdate !== false && deps.host.reloadRenderers !== undefined,
-      reloadWindows: () => deps.host.reloadRenderers?.(),
       onChange: (state) => {
         this.pushProject(this.selfProject, IPC_PUSH.updateStatus, state)
         // 更新状态变化（装好 / 失败 / 回滚）：重新判定闸门，让各窗口的提示同步。
@@ -1076,7 +1070,8 @@ export class AppController {
   setTaskPhase(...a: Parameters<BoardIpcService['setTaskPhase']>): ReturnType<BoardIpcService['setTaskPhase']> { return this.boardIpc.setTaskPhase(...a) }
   checkReleased(...a: Parameters<ReleaseGitService['checkReleased']>): ReturnType<ReleaseGitService['checkReleased']> { return this.releaseGit.checkReleased(...a) }
   updateTaskDispatch(...a: Parameters<ReleaseGitService['updateTaskDispatch']>): ReturnType<ReleaseGitService['updateTaskDispatch']> { return this.releaseGit.updateTaskDispatch(...a) }
-  getDispatchWaits(): Record<string, Record<string, string>> { return this.taskCycle.allWaits() }
+  getDispatchWaits(): ReturnType<TaskCycleService['allWaits']> { return this.taskCycle.allWaits() }
+  startTaskNow(...a: Parameters<ReleaseGitService['startTaskNow']>): ReturnType<ReleaseGitService['startTaskNow']> { return this.releaseGit.startTaskNow(...a) }
   markTaskReleased(...a: Parameters<ReleaseGitService['markTaskReleased']>): ReturnType<ReleaseGitService['markTaskReleased']> { return this.releaseGit.markTaskReleased(...a) }
   updateTaskTiming(...a: Parameters<ReleaseGitService['updateTaskTiming']>): ReturnType<ReleaseGitService['updateTaskTiming']> { return this.releaseGit.updateTaskTiming(...a) }
   setTaskBlocked(...a: Parameters<ReleaseGitService['setTaskBlocked']>): ReturnType<ReleaseGitService['setTaskBlocked']> { return this.releaseGit.setTaskBlocked(...a) }
@@ -1233,7 +1228,6 @@ export class AppController {
   }
   getOverview(): ReturnType<OverviewService['snapshot']> { return this.overview.snapshot() }
   overviewJump(...a: Parameters<OverviewService['jump']>): ReturnType<OverviewService['jump']> { return this.overview.jump(...a) }
-  closeProject(...a: Parameters<ProjectLifecycleService['closeProject']>): ReturnType<ProjectLifecycleService['closeProject']> { return this.lifecycle.closeProject(...a) }
   stopProjectAndClose(...a: Parameters<ProjectLifecycleService['stopProjectAndClose']>): ReturnType<ProjectLifecycleService['stopProjectAndClose']> { return this.lifecycle.stopProjectAndClose(...a) }
   reopenProject(...a: Parameters<ProjectLifecycleService['reopenProject']>): ReturnType<ProjectLifecycleService['reopenProject']> { return this.lifecycle.reopenProject(...a) }
   startInBackground(...a: Parameters<ProjectLifecycleService['startInBackground']>): ReturnType<ProjectLifecycleService['startInBackground']> { return this.lifecycle.startInBackground(...a) }

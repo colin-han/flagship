@@ -5,11 +5,11 @@
  */
 
 /** 「全部」页签下的分组顺序，也是页签顺序 */
-export const SEARCH_KINDS = ['task', 'discussion', 'agent', 'monitor', 'scheduler', 'phase', 'doc'] as const
+export const SEARCH_KINDS = ['task', 'discussion', 'agent', 'monitor', 'scheduler', 'phase', 'doc', 'setting', 'command'] as const
 export const SEARCH_TABS = ['all', ...SEARCH_KINDS] as const
 export type SearchKind = (typeof SEARCH_KINDS)[number]
 export type SearchTab = (typeof SEARCH_TABS)[number]
-export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '讨论', agent: 'agent', monitor: 'Monitor', scheduler: 'scheduler', phase: '阶段', doc: '文档' }
+export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '讨论', agent: 'agent', monitor: 'Monitor', scheduler: 'scheduler', phase: '阶段', doc: '文档', setting: '设置', command: '操作' }
 
 /** 「全部」页签下每组最多显示的条数 */
 export const GROUP_LIMIT = 5
@@ -18,9 +18,12 @@ export const TAB_LIMIT = 200
 /** 最近访问保留的条数 */
 export const RECENT_LIMIT = 10
 
-/** 动作：detail = 在详情抽屉打开 target（任务 / 讨论 / 设置 / scheduler / 阶段）；terminal = 中栏打开会话终端（target 为会话名） */
+/**
+ * 动作：detail = 在详情抽屉打开 target（任务 / 讨论 / 设置 / scheduler / 阶段）；terminal = 中栏打开会话终端（target 为会话名）；
+ * setting = 打开设置页定位到 target（`global:<id>` / `project:<id>`）；command = 执行操作 target（commandCatalog 的 id）
+ */
 export interface SearchAction {
-  type: 'detail' | 'terminal'
+  type: 'detail' | 'terminal' | 'setting' | 'command'
   label: string
   target: string
 }
@@ -55,6 +58,10 @@ export interface SearchDoc {
   /** 内容（任务正文、讨论问题陈述、Monitor 处理要求、scheduler 模板）与其位置名（如“正文”） */
   content?: string
   contentLabel?: string
+  /** 只参与匹配、不显示的词（说明、同义词及其拼音首字母） */
+  keywords?: string
+  /** 结果行右侧显示的位置或快捷键 */
+  location?: string
   /** 历史记录（进展记录、留言、讨论回复） */
   history?: SearchHistoryEntry[]
   /** 已结束（已完成 / 已合并 / 已发布 / 已取消 / 已归档 / 已定论）：同档内排在后面 */
@@ -79,7 +86,7 @@ export interface SearchSnippet {
 
 /** 结果里的一条（不含大段正文，只带预览所需）。 */
 export interface SearchHit {
-  doc: Omit<SearchDoc, 'content' | 'history' | 'nameInitials' | 'titleInitials' | 'refs'>
+  doc: Omit<SearchDoc, 'content' | 'history' | 'nameInitials' | 'titleInitials' | 'refs' | 'keywords'>
   tier: SearchTier
   /** 命中位置（内容 / 历史记录），如“正文”“进展记录 · 11-25” */
   where?: string
@@ -204,7 +211,7 @@ function scoreText(doc: SearchDoc, terms: readonly string[]): Scored | undefined
   if (name.every((s) => s > 0)) return { doc, tier: 'name', exact: name.every((s) => s === 2) }
   const title = terms.map((t) => fuzzyScore(doc.title, doc.titleInitials, t))
   if (title.every((s) => s > 0)) return { doc, tier: 'title', exact: title.every((s) => s === 2) }
-  const content = doc.content?.toLowerCase() ?? ''
+  const content = `${doc.content ?? ''}\n${doc.keywords ?? ''}`.toLowerCase()
   const inContent = terms.map((t) => content.includes(t))
   if (inContent.every(Boolean)) return { doc, tier: 'content', exact: true, ...(doc.contentLabel ? { where: doc.contentLabel } : {}), ...snippetOf(doc.content ?? '', terms) }
   const history = doc.history ?? []
@@ -257,12 +264,13 @@ function compareId(digits: string) {
 
 /** 结果条目（去掉大段文本与内部字段，减小 IPC 体积）。 */
 export function toHit(s: Pick<Scored, 'doc' | 'tier' | 'where' | 'snippet'>): SearchHit {
-  const { content: _c, history: _h, nameInitials: _n, titleInitials: _t, refs: _r, ...doc } = s.doc
+  const { content: _c, history: _h, nameInitials: _n, titleInitials: _t, refs: _r, keywords: _k, ...doc } = s.doc
   void _c
   void _h
   void _n
   void _t
   void _r
+  void _k
   return { doc, tier: s.tier, ...(s.where ? { where: s.where } : {}), ...(s.snippet ? { snippet: s.snippet } : {}) }
 }
 

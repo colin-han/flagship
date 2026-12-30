@@ -40,16 +40,48 @@ test('创建项目 Omega', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Omega')
 })
 
-test('关闭项目：回到未打开项目，从切换菜单重新打开', async () => {
-  const page = app.window
-  await projectMenu('project-close')
-  await expect(page.locator('.empty-state')).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator('[data-testid="project-switch"]')).toContainText('选择项目')
-  await page.screenshot({ path: screenshotPath('40-project-closed'), fullPage: true })
-  await page.locator('[data-testid="project-switch"]').click()
-  await page.locator('[data-testid="project-item-omega"]').click()
-  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
-  await expect(page.locator('[data-testid="project-switch"]')).toContainText('Omega')
+/** 停止项目会关掉它的窗口：停止后通过菜单打开总览，从总览把项目重新打开。 */
+const stopAndReopen = async (trigger: () => Promise<void>): Promise<void> => {
+  const closed = app.window.waitForEvent('close', { timeout: 30_000 })
+  await trigger()
+  await closed
+  // 总览是过渡窗口（项目窗口一聚焦就自动关闭），所以等项目窗口关掉之后再开
+  const overviewOpened = app.electronApp.waitForEvent('window', { timeout: 30_000 })
+  await app.electronApp.evaluate(({ Menu }) => {
+    const item = (Menu.getApplicationMenu()?.items ?? []).flatMap((i) => i.submenu?.items ?? []).find((i) => i.label === '总览')
+    if (!item) throw new Error('找不到菜单项 总览')
+    item.click()
+  })
+  const overview = await overviewOpened
+  await expect(overview.locator('[data-testid="overview"]')).toBeVisible({ timeout: 30_000 })
+  const opened = app.electronApp.waitForEvent('window', { timeout: 30_000 })
+  // 项目窗口一打开总览就自动关闭，这次调用可能等不到返回
+  void overview.evaluate(() => (window as unknown as { flagship: { overviewJump(slug: string, ref: string): Promise<unknown> } }).flagship.overviewJump('omega', 'project')).catch(() => undefined)
+  app.window = await opened
+  await expect(app.window.locator('.composer textarea')).toBeVisible({ timeout: 60_000 })
+  await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Omega')
+}
+
+test('停止项目（⚙ 菜单）：窗口一起关闭，重新打开后接着做', async () => {
+  await stopAndReopen(async () => {
+    await app.window.getByRole('button', { name: '项目菜单' }).click()
+    await expect(app.window.locator('[data-testid="project-close"]')).toHaveCount(0)
+    await expect(app.window.locator('[data-testid="project-stop-close"]')).toHaveText('停止项目')
+    await app.window.screenshot({ path: screenshotPath('40-project-menu-stop'), fullPage: true })
+    await app.window.locator('[data-testid="project-stop-close"]').click()
+  })
+})
+
+test('停止项目（项目设置页）：窗口一起关闭', async () => {
+  await stopAndReopen(async () => {
+    await app.window.getByRole('button', { name: '项目菜单' }).click()
+    await app.window.getByText('项目设置', { exact: true }).click()
+    await app.window.locator('[data-testid="project-nav-danger"]').click()
+    const stop = app.window.locator('[data-testid="project-danger-zone"]').getByRole('button', { name: '停止项目' })
+    await expect(stop).toBeVisible()
+    await app.window.screenshot({ path: screenshotPath('45-project-settings-stop'), fullPage: true })
+    await stop.click()
+  })
 })
 
 test('归档项目：归档请求 → 清单定论 → 确认弹窗 → 归档；列表默认隐藏，"显示已归档"可见；点击打开恢复弹窗并恢复', async () => {

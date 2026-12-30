@@ -164,21 +164,18 @@ describe('fileCandidates：文件补全项区分类型（TK-37）', () => {
   const search = {
     files: [
       { path: 'docs/plan.md', kind: 'md' as const },
-      { path: 'src/index.ts', kind: 'text' as const, discussion: { id: 'D-6', status: 'discussing' as const, title: 't' } }
+      { path: 'docs/b.html', kind: 'html' as const, discussion: { id: 'D-6', status: 'discussing' as const, title: 't' } }
     ],
-    create: 'src/new.ts'
+    create: 'docs/new.md'
   }
-  it('条目 summary 标出「文档 / 文本」；已绑定的带讨论号', () => {
+  it('条目 summary 标出「文档」；已绑定的带讨论号', () => {
     const list = fileCandidates(search)
     expect(list).toHaveLength(3)
     expect(list[0]?.summary).toBe('文档')
-    expect(list[1]?.summary).toBe('文本 · D-6 · 讨论中')
+    expect(list[1]?.summary).toBe('文档 · D-6 · 讨论中')
   })
-  it('新建项文案：md / html 是「新建文档」，其余路径是「新建文件」', () => {
-    const list = fileCandidates(search)
-    expect(list[2]?.display).toBe('新建文件 src/new.ts')
-    const mdCreate = fileCandidates({ files: [], create: 'docs/new.md' })
-    expect(mdCreate[0]?.display).toBe('新建文档 docs/new.md')
+  it('新建项文案是「新建文档」', () => {
+    expect(fileCandidates(search)[2]?.display).toBe('新建文档 docs/new.md')
   })
   it('没有搜索结果时为空', () => {
     expect(fileCandidates(null)).toEqual([])

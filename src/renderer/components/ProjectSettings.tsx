@@ -1,7 +1,9 @@
 import { IntegrationSetupRow } from './IntegrationSetupRow'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
 import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { PROJECT_SETTING_ITEMS, projectSettingLabel } from '@shared/projectSettingsCatalog'
+import { flashSetting } from '../flashSetting'
 import { changedExtraKeys, rolesAffectedBy } from '@shared/extraPrompts'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
@@ -34,13 +36,27 @@ export function ProjectSettings(): React.JSX.Element | null {
       return 'basic'
     }
   })
+  // 从 ⌘P 指定了设置项：切到它所在的分区，渲染出来后定位一次
+  const goto = useStore((s) => s.projectSettingsGoto)
+  const [seenGoto, setSeenGoto] = useState(0)
+  if (goto && goto.seq !== seenGoto) {
+    setSeenGoto(goto.seq)
+    const item = PROJECT_SETTING_ITEMS.find((i) => i.id === goto.itemId)
+    if (item) setSection(item.section)
+  }
+  const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (!goto) return
+    // 调研槽位只在打开调研后出现
+    if (flashSetting(formRef.current, goto.itemId) || (goto.itemId === 'researchSlot' && flashSetting(formRef.current, 'research'))) useStore.setState({ projectSettingsGoto: null })
+  }, [goto, section])
   const [tab, setTab] = useState('common')
   const [preview, setPreview] = useState(false)
   const [restartRoles, setRestartRoles] = useState<string[]>([])
   const sessionAction = useStore((s) => s.sessionAction)
   const openQuarantineDialog = useStore((s) => s.openQuarantineDialog)
   const allProjects = useStore((s) => s.projects)
-  const closeProject = useStore((s) => s.closeProject)
+  const stopProjectAndClose = useStore((s) => s.stopProjectAndClose)
   const openSettings = useStore((s) => s.openSettings)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
@@ -105,7 +121,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const tabs = [{ key: 'common', label: '通用' }, { key: 'worker', label: 'worker' }, ...project.sessions.map((s) => ({ key: s.role, label: s.role }))]
 
   return (
-    <form className="new-project project-settings" onSubmit={(e) => void save(e)}>
+    <form ref={formRef} className="new-project project-settings" onSubmit={(e) => void save(e)}>
       <header className="settings-head">
         <h2>项目设置</h2>
         <button type="button" className="btn" onClick={close} disabled={saving}>
@@ -118,33 +134,33 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'basic' ? (
             <section className="settings-section" aria-label="基本信息">
               <h3>基本信息</h3>
-              <label>
-                <span>名称</span>
+              <label data-setting-id="name">
+                <span>{projectSettingLabel('name')}</span>
                 <input value={form.name} onChange={(e) => patch({ name: e.target.value })} disabled={saving} />
               </label>
-              <div className="field">
-                <span className="field-head">项目图标</span>
+              <div className="field" data-setting-id="icon">
+                <span className="field-head">{projectSettingLabel('icon')}</span>
                 <IconPicker slug={project.slug} name={form.name} repoPath={project.repoPath} value={form.icon} onChange={(icon) => patch({ icon })} disabled={saving} />
                 <Hint short="保存后该项目的所有窗口立即更新。" />
               </div>
-              <div className="field">
-                <span className="field-head">主题色</span>
+              <div className="field" data-setting-id="themeColor">
+                <span className="field-head">{projectSettingLabel('themeColor')}</span>
                 <ThemeColorPicker value={form.themeColor} auto={autoColor} onChange={(themeColor) => patch({ themeColor })} disabled={saving} />
                 <Hint short="用于顶栏、左栏色条与主入口输入框边框；留空按项目自动分配。" />
               </div>
-              <label>
-                <span>项目目标（Markdown，写入各会话提示词）</span>
+              <label data-setting-id="goal">
+                <span>{projectSettingLabel('goal')}（Markdown，写入各会话提示词）</span>
                 <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={saving} />
               </label>
-              <div className="field project-main-branch">
-                <span className="field-head">主工作分支</span>
+              <div className="field project-main-branch" data-setting-id="mainBranch">
+                <span className="field-head">{projectSettingLabel('mainBranch')}</span>
                 <span className="mono project-main-branch-value" data-testid="project-main-branch">
                   {project.mainBranch}
                 </span>
                 <Hint short="建项目时确定，之后不能修改；团队的改动最终合并进这个分支。" />
               </div>
-              <label>
-                <span>发布分支（留空 = 与主工作分支相同）</span>
+              <label data-setting-id="releaseBranch">
+                <span>{projectSettingLabel('releaseBranch')}（留空 = 与主工作分支相同）</span>
                 <ReleaseBranchSelect repoPath={project.repoPath} value={form.releaseBranch} onChange={(releaseBranch) => patch({ releaseBranch })} disabled={saving} />
                 <Hint short="自动更新与发布脚本以它为准。" more="Git 状态段显示主工作分支与它的差异。" />
               </label>
@@ -172,8 +188,8 @@ export function ProjectSettings(): React.JSX.Element | null {
                   去全局设置的模型页 →
                 </button>
               </div>
-              <label>
-                <span>模型 Profile（不使用 = 各会话按自身配置）</span>
+              <label data-setting-id="modelProfile">
+                <span>{projectSettingLabel('modelProfile')}（不使用 = 各会话按自身配置）</span>
                 <select value={form.modelProfile} onChange={(e) => patch({ modelProfile: e.target.value })} disabled={saving} data-testid="project-model-profile">
                   <option value="">不使用</option>
                   <option value={USE_DEFAULT}>{defaultProfileOptionText(defaultProfile)}</option>
@@ -200,33 +216,33 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'sleep' ? (
             <section className="settings-section" aria-label="会话与休眠">
               <h3>会话与休眠</h3>
-              <label className="row">
+              <label className="row" data-setting-id="hibernate">
                 <input type="checkbox" checked={form.hibernateEnabled} onChange={(e) => patch({ hibernateEnabled: e.target.checked })} disabled={saving} />
-                <span>项目空闲自动休眠（所有会话停止，有新消息时自动唤醒）</span>
+                <span>{projectSettingLabel('hibernate')}（所有会话停止，有新消息时自动唤醒）</span>
               </label>
               <label>
                 <span>空闲多少分钟后休眠（留空为 10）</span>
                 <input value={form.hibernateIdleMin} onChange={(e) => patch({ hibernateIdleMin: e.target.value })} disabled={saving || !form.hibernateEnabled} inputMode="numeric" />
               </label>
-              <label className="row">
+              <label className="row" data-setting-id="directToArchitect">
                 <input type="checkbox" checked={form.directToArchitect} onChange={(e) => patch({ directToArchitect: e.target.checked, ...(e.target.checked ? {} : { research: false }) })} disabled={saving} data-testid="setting-direct-to-architect" />
-                <span>消息直达 Architect</span>
+                <span>{projectSettingLabel('directToArchitect')}</span>
               </label>
               <Hint
                 short="停用 triage 与 task-manager：你的消息由 app 直接送给 Architect 或你 @ 的会话，对方正忙时也立即送达。"
                 more="打开后两个会话先处理完手上的消息再停止，并从左栏和 @ 列表里隐藏；看板操作、重启会话由 Architect 处理，不再定期走查看板。它们的配置和 memory 都保留，关掉开关即恢复。"
               />
-              <label className="row">
+              <label className="row" data-setting-id="research">
                 <input type="checkbox" checked={form.research} onChange={(e) => patch({ research: e.target.checked })} disabled={saving || !form.directToArchitect} data-testid="setting-research" />
-                <span>调研交给只读临时 agent</span>
+                <span>{projectSettingLabel('research')}</span>
               </label>
               <Hint
                 short="要查代码、日志或数据才能回答的问题，由 Architect 派一个用完就退出的「调研助手」去查，结果直接发给你。需要先打开「消息直达 Architect」。"
                 more="调研助手只能读当前项目，脚本在系统沙箱里运行：不能改文件、不能联网、读不到密钥。同时最多 2 个，每个最长 10 分钟；进行中的在左栏显示，可以取消。"
               />
               {form.research ? (
-                <label>
-                  <span>调研助手使用的模型槽位</span>
+                <label data-setting-id="researchSlot">
+                  <span>{projectSettingLabel('researchSlot')}</span>
                   <select value={form.researchSlot} onChange={(e) => patch({ researchSlot: e.target.value as ModelSlot })} disabled={saving} data-testid="setting-research-slot">
                     {MODEL_SLOTS.map((s) => (
                       <option key={s} value={s}>
@@ -242,7 +258,7 @@ export function ProjectSettings(): React.JSX.Element | null {
 
           {section === 'prompts' ? (
             <section className="settings-section" aria-label="附加提示词">
-              <h3>附加提示词（项目约定）</h3>
+              <h3 data-setting-id="extraPrompts">{projectSettingLabel('extraPrompts')}</h3>
               <Hint
                 short={
                   <>
@@ -288,12 +304,12 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'worktree' ? (
             <section className="settings-section" aria-label="worktree 初始化">
               <h3>worktree 初始化</h3>
-              <label>
+              <label data-setting-id="worktreeSetup">
                 <span>初始化命令（留空表示不配置）</span>
                 <input value={form.worktreeSetup} onChange={(e) => patch({ worktreeSetup: e.target.value })} disabled={saving} placeholder="例如 ./scripts/bootstrap.sh" />
               </label>
-              <label>
-                <span>初始化超时（秒，留空为 900）</span>
+              <label data-setting-id="worktreeTimeout">
+                <span>{projectSettingLabel('worktreeTimeout')}（秒，留空为 900）</span>
                 <input value={form.timeoutSec} onChange={(e) => patch({ timeoutSec: e.target.value })} disabled={saving} inputMode="numeric" />
               </label>
               <Hint
@@ -310,7 +326,7 @@ export function ProjectSettings(): React.JSX.Element | null {
 
           {section === 'merge' ? (
             <section className="settings-section" aria-label="合并检查">
-              <h3>合并前检查</h3>
+              <h3 data-setting-id="mergeChecks">{projectSettingLabel('mergeChecks')}</h3>
               <Hint
                 short={
                   <>
@@ -323,15 +339,15 @@ export function ProjectSettings(): React.JSX.Element | null {
               <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
               {restartHint}
               <h3>自动合并</h3>
-              <label className="row">
+              <label className="row" data-setting-id="appMerge">
                 <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving} data-testid="setting-app-merge" />
-                <span>app 自动合并</span>
+                <span>{projectSettingLabel('appMerge')}</span>
               </label>
               <Hint
                 short="停用 reviewer，由 app 自己合并、执行上面的检查和压力段。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />
-              <h3>集成目录隔离区</h3>
+              <h3 data-setting-id="quarantine">{projectSettingLabel('quarantine')}</h3>
               <Hint short="集成目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">
                 <button type="button" className="btn" data-testid="open-quarantine" onClick={() => openQuarantineDialog()}>
@@ -341,14 +357,18 @@ export function ProjectSettings(): React.JSX.Element | null {
             </section>
           ) : null}
 
-          {section === 'repo' ? <RepoSettingsSection project={project} dirtyCount={dirty.count} onApplied={(cfg) => setForm(settingsFormOf(cfg))} /> : null}
+          {section === 'repo' ? (
+            <div data-setting-id="repoSettings">
+              <RepoSettingsSection project={project} dirtyCount={dirty.count} onApplied={(cfg) => setForm(settingsFormOf(cfg))} />
+            </div>
+          ) : null}
 
           {section === 'danger' ? (
             <DangerZone testId="project-danger-zone">
-              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存，恢复时放回），可随时恢复。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
+              <Hint short="停止项目：停止全部 agent，窗口一起关闭，下次打开可接着做。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存，恢复时放回），可随时恢复。" more="删除：停止项目后删除看板、事件、memory、附件，需输入项目名确认。" />
               <div className="row actions">
-                <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
-                  关闭项目
+                <button type="button" className="btn" disabled={saving} title="停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做" onClick={() => void stopProjectAndClose(project.slug)}>
+                  停止项目
                 </button>
                 <button type="button" className="btn" disabled={saving} onClick={() => openArchiveDialog(project.slug, 'archive')}>
                   归档项目…

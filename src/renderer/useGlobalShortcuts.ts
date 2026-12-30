@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
+import { useResources } from './resourceStore'
+import { waitOfState } from './useWait'
 import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { layoutShortcut } from './layoutLogic'
@@ -9,6 +11,10 @@ import { panelTabShortcut } from './rightPanelLogic'
 import { mainExpanded } from './mainView'
 import { loadMainFoldsFor } from './rightPanelLogic'
 import { auxTargets, createHintTracker, isRoadmapKey, primaryTargets, projectSwitchIndex, resolveShortcut, shortcutAction } from './shortcuts'
+import { isQuestionCycleKey, nextQuestionRef } from './questionCycle'
+import { focusLeaves } from './focusLeave'
+import { splitDiscussions } from './discussionArchive'
+import { isDiscussionUnread } from '@flagship/board-core'
 
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
@@ -25,6 +31,10 @@ export function useGlobalShortcuts(): void {
     const tracker = createHintTracker({
       onChange: (held) => useStore.getState().setHeldMods(held)
     })
+    // ⌘D（TK-648）：上一次按键取定的循环顺序；连续按时沿用，打开即已读不改变顺序
+    let questionCycle: string[] | null = null
+    // 上一次 ⌘D 打开的讨论：关闭详情后再按，仍从它的下一个继续
+    let lastQuestion: string | null = null
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.isComposing) return
       tracker.keydown(e)
@@ -63,6 +73,7 @@ export function useGlobalShortcuts(): void {
         if (st.currentSlug === null || !st.detailPinned || st.detailRef === null) return
         e.preventDefault()
         e.stopPropagation()
+        focusLeaves()
         st.focusPane(pane)
         return
       }
@@ -101,6 +112,33 @@ export function useGlobalShortcuts(): void {
         e.stopPropagation()
         return
       }
+      if (isQuestionCycleKey(e, mac)) {
+        // ⌘D（TK-648）：逐个打开等你回答的讨论；输入框、讨论回复框里也生效（草稿保留）；有确认框或干预终端时不响应，按键照常交给对方
+        const st = useStore.getState()
+        if (st.currentSlug === null || st.intervening !== null || document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
+        e.preventDefault()
+        e.stopPropagation()
+        const active = splitDiscussions(st.discussions, st.events, Date.now()).active
+        const asks = st.discussions.filter((d) => d.status === 'needs-user').map((d) => d.id)
+        const res = nextQuestionRef({
+          asks,
+          rightOrder: active.map((d) => d.id),
+          isUnread: (id) => {
+            const d = st.discussions.find((x) => x.id === id)
+            return d !== undefined && isDiscussionUnread(d, st.discussionReads)
+          },
+          current: st.detailRef ?? lastQuestion,
+          cycle: questionCycle
+        })
+        if (res === null) {
+          st.setQuestionHint('没有等你回答的讨论')
+          return
+        }
+        questionCycle = res.cycle
+        lastQuestion = res.ref
+        st.openDetail(res.ref)
+        return
+      }
       const action = shortcutAction(e, mac)
       if (action === null) return
       const s = useStore.getState()
@@ -108,10 +146,12 @@ export function useGlobalShortcuts(): void {
       e.preventDefault()
       e.stopPropagation()
       const project = s.projects.find((p) => p.slug === s.currentSlug)
-      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases, (t) => mainExpanded(t, s.mainFolds[s.currentSlug ?? ''] ?? loadMainFoldsFor(localStorage, s.currentSlug ?? '')))
+      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases, (t) => mainExpanded(t, s.mainFolds[s.currentSlug ?? ''] ?? loadMainFoldsFor(localStorage, s.currentSlug ?? '')), waitOfState(s, useResources.getState().snapshot, Date.now()))
       const effect = resolveShortcut(action, primary, auxTargets(s.monitors, s.schedulers))
       if (effect === null) return
       if (effect.kind === 'focusMain') {
+        // 焦点移到主入口：协调者浮动窗口关闭（TK-650；移到详情面板时由 openDetail 处理）
+        focusLeaves()
         s.select('main')
         if (!s.detailPinned) s.closeDetail() // 主入口已有焦点时不会再触发 onFocus，这里显式收起详情面板（TK-196）；钉住（分屏）时面板保留
         s.requestFocus('main')

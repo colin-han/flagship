@@ -5,7 +5,7 @@ import { AvailabilitySelect } from './AvailabilitySelect'
 import { isWorker } from '@shared/roles'
 import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
-import { BUILD_COMMIT, isHotRenderer, versionLabel } from '@shared/version'
+import { BUILD_COMMIT, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { SidebarArchiveBanner } from './ArchiveRequestBadge'
 import { useActiveArchiveRequest } from '../archiveRequests'
@@ -38,6 +38,7 @@ import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenu
 import { PopMenu } from './PopMenu'
 import { AppMergeRow } from './AppMergeRow'
 import { ResearchRows } from './ResearchRows'
+import { commandLabel } from '@shared/commandCatalog'
 import { COORDINATOR_NAME } from '@shared/coordinator'
 import { useCoordinator } from '../coordinatorStore'
 import { CoordinatorIcon, CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
@@ -830,7 +831,6 @@ export function Sidebar(): React.JSX.Element {
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
-  const closeProject = useStore((s) => s.closeProject)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const archiveRequest = useActiveArchiveRequest(currentSlug ?? undefined)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
@@ -980,13 +980,12 @@ export function Sidebar(): React.JSX.Element {
         <PopMenu
           anchor={projectMenu}
           items={[
-            { label: '项目设置', onClick: openProjectSettings },
-            { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) },
+            { label: commandLabel('projectSettings'), onClick: openProjectSettings },
+            { label: commandLabel('restartSessions'), onClick: () => openRestartDialog({ kind: 'all' }) },
             ...(currentSlug !== null
               ? [
-                  { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
-                  { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
-                  { label: archiveRequest ? '继续归档…' : '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
+                  { label: commandLabel('stopProject'), title: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
+                  { label: archiveRequest ? '继续归档…' : commandLabel('archiveProject'), testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]
               : [])
@@ -1025,7 +1024,7 @@ export function Sidebar(): React.JSX.Element {
           entries={[
             { id: 'help', label: '帮助', hint: '术语表、项目如何运转、常见问题', icon: <HelpIcon />, onClick: () => useStore.getState().openHelp(), testId: 'open-help' },
             { id: 'overview', label: '总览', shortcut: shortcutKeys('overview'), hint: '打开总览窗口', icon: <OverviewIcon />, onClick: () => void window.flagship.openOverviewWindow(), testId: 'open-overview' },
-            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().setPane(!useCoordinator.getState().paneOpen), testId: 'open-coordinator' }] : []),
+            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().toggle(), testId: 'open-coordinator', coordinatorToggle: true }] : []),
             { id: 'cost', label: '状态窗口', shortcut: shortcutKeys('cost'), icon: <CostIcon />, onClick: () => void window.flagship.openCostWindow().catch(() => undefined), testId: 'open-cost' },
             { id: 'settings', label: '设置', shortcut: shortcutKeys('settings'), hint: '全局设置：模型、运行模式、通知、更新等', icon: <SettingsIcon />, onClick: () => openSettings(), testId: 'open-settings' }
           ]}
@@ -1037,7 +1036,7 @@ export function Sidebar(): React.JSX.Element {
         />
         <div className="app-version">
           <span title="版本号">{versionLabel(undefined, 'unknown')}</span>
-          <CommitIcon hot={isHotRenderer(window.location.pathname)} />
+          <CommitIcon />
           {sleepView ? (
             <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
               {sleepView.icon}
@@ -1068,12 +1067,12 @@ export function Sidebar(): React.JSX.Element {
   )
 }
 
-/** 构建提交：只显示图标，悬停看 hash；界面从热更新加载时图标变色并注明（D-134） */
-function CommitIcon({ hot }: { hot: boolean }): React.JSX.Element | null {
+/** 构建提交：只显示图标，悬停看 hash（D-134） */
+function CommitIcon(): React.JSX.Element | null {
   if (BUILD_COMMIT === 'unknown') return null
-  const title = `构建提交 ${BUILD_COMMIT.slice(0, 7)}${hot ? ' · 热更新' : ''}`
+  const title = `构建提交 ${BUILD_COMMIT.slice(0, 7)}`
   return (
-    <span className={`commit-icon${hot ? ' hot' : ''}`} role="img" aria-label={title} title={title} data-testid="build-commit">
+    <span className="commit-icon" role="img" aria-label={title} title={title} data-testid="build-commit">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
         <circle cx="8" cy="8" r="3" />
         <path d="M1 8h4M11 8h4" />

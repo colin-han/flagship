@@ -46,8 +46,6 @@ export interface Discussion {
   repoConflict?: string
   /** 当前主题版本的来源（D-74）：来自仓库某次提交 / agent 草稿 / 已入库 */
   topicSource?: TopicSource
-  /** 绑定的文本文件当前不能作为主题显示的原因（本机看板 D-7 / TK-36：含不可见字符 / 超过 1MB）：主题保留最后一版，文件改回可显示后自动清除 */
-  repoTopicProblem?: string
   createdAt: string
   updatedAt: string
   body: string // 问题陈述 + "## 讨论记录" 及其下全部条目
@@ -88,7 +86,12 @@ export interface BlockedOn {
   discussions?: string[]
   /** 等待的独占申请 XR-n（TK-509）：授锁时由 app 自动解除挂起；界面按申请的实时状态显示等待原因 */
   resources?: string[]
+  /** 还要等的事：app 判断不了的。其他条件满足后不自动开工，通知 Architect 核对（D-150） */
   reason?: string
+  /** 只解释为什么等，不算条件：其他条件满足后自动恢复，并记进进展告诉接手的人（D-150） */
+  note?: string
+  /** 上次请 Architect 核对 reason 的时间 */
+  checkedAt?: string
   /** 已写过「已满足」进展记录的条件号（TK-283，防重复） */
   noted?: string[]
 }
@@ -142,6 +145,8 @@ export interface BoardTask {
   pausedReason?: string
   /** 所属阶段（Roadmap，P-n）：属于 planned 阶段的任务不派单、不可认领（P0 例外）；不指定 = "随时"通道 */
   phase?: string
+  /** 用户点「现在就做」放行时任务所属的阶段：与 phase 相同就不再等这个阶段开始 */
+  phaseReleased?: string
   /** 任务进入 merged / done 时的 active 阶段（只用于阶段小结统计，不影响调度） */
   doneDuringPhase?: string
   /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足 */

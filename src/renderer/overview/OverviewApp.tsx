@@ -1,3 +1,4 @@
+import { WAITING_LABEL } from '@shared/taskWait'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewArchivedProject, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@flagship/board-core'
@@ -15,7 +16,7 @@ import { useArchiveRequests } from '../archiveRequests'
 import { useStore } from '../store'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { COORDINATOR_NAME } from '@shared/coordinator'
-import { CoordinatorChat } from '../components/CoordinatorChat'
+import { CoordinatorFloat } from '../components/CoordinatorChat'
 import { useCoordinator, useCoordinatorShortcut } from '../coordinatorStore'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
@@ -40,23 +41,6 @@ function loadArchivedExpanded(): boolean {
 function saveArchivedExpanded(expanded: boolean): void {
   try {
     localStorage.setItem(ARCHIVED_GROUP_KEY, expanded ? '1' : '0')
-  } catch {
-    // 存储不可用时仅本次运行有效
-  }
-}
-
-/** 协调者面板是否展开：默认展开，记住用户的选择。 */
-const COORDINATOR_OPEN_KEY = 'flagship.overview.coordinatorOpen'
-function loadCoordinatorOpen(): boolean {
-  try {
-    return localStorage.getItem(COORDINATOR_OPEN_KEY) !== '0'
-  } catch {
-    return true
-  }
-}
-function saveCoordinatorOpen(open: boolean): void {
-  try {
-    localStorage.setItem(COORDINATOR_OPEN_KEY, open ? '1' : '0')
   } catch {
     // 存储不可用时仅本次运行有效
   }
@@ -135,7 +119,7 @@ export function OverviewApp(): React.JSX.Element {
       .then(() => setJumpError(null))
       .catch((e: unknown) => setJumpError(e instanceof Error ? e.message : String(e)))
   }, [])
-  /** 彻底关闭后台项目（D-57）：有忙碌 agent 时主进程弹窗确认；停止全部 agent、kill Monitor 脚本、停用项目 */
+  /** 停止后台项目（D-57）：有忙碌 agent 时主进程弹窗确认；停止全部 agent、kill Monitor 脚本、停用项目 */
   const stop = useCallback((slug: string): void => {
     setBusySlug(slug)
     window.flagship
@@ -183,12 +167,7 @@ export function OverviewApp(): React.JSX.Element {
   const initCoordinator = useCoordinator((s) => s.init)
   useEffect(() => initCoordinator(), [initCoordinator])
   const coordinatorOn = useCoordinator((s) => s.enabled)
-  const [coordinatorOpen, setCoordinatorOpen] = useState(loadCoordinatorOpen)
-  const showCoordinator = useCallback((open: boolean): void => {
-    saveCoordinatorOpen(open)
-    setCoordinatorOpen(open)
-  }, [])
-  useCoordinatorShortcut(useCallback(() => showCoordinator(true), [showCoordinator]))
+  useCoordinatorShortcut()
   const main = (
     <div className="overview" data-testid="overview">
       {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
@@ -196,8 +175,8 @@ export function OverviewApp(): React.JSX.Element {
       <ArchiveDialog />
       <div className="overview-head">
         <h2>跨项目总览</h2>
-        {coordinatorOn && !coordinatorOpen ? (
-          <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => showCoordinator(true)} data-testid="overview-open-coordinator">
+        {coordinatorOn ? (
+          <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => useCoordinator.getState().toggle()} data-testid="overview-open-coordinator" data-coordinator-toggle>
             {COORDINATOR_NAME}
           </button>
         ) : null}
@@ -216,16 +195,8 @@ export function OverviewApp(): React.JSX.Element {
   return (
     <div className="overview-shell">
       <TitleBar title="总览" />
-      {coordinatorOn && coordinatorOpen ? (
-        <div className="overview-with-coordinator">
-          {main}
-          <aside className="overview-coordinator">
-            <CoordinatorChat onClose={() => showCoordinator(false)} />
-          </aside>
-        </div>
-      ) : (
-        main
-      )}
+      {main}
+      <CoordinatorFloat />
     </div>
   )
 }
@@ -295,7 +266,7 @@ function ClosedGroup({ projects, configs, expanded, onToggle, onOpen, onArchive 
 
 /**
  * 后台运行中的项目（D-57，TK-395 压缩为一行）：窗口已关闭、仍在运行的项目排成一行，每项显示「项目名: 计数」，
- * 悬停显示全称；点项目名「打开」（新窗口直接挂回，会话不重启），悬停时出现的 × 「彻底关闭」（停止全部 agent、kill Monitor 脚本、停用项目）。
+ * 悬停显示全称；点项目名「打开」（新窗口直接挂回，会话不重启），悬停时出现的 × 「停止项目」（停止全部 agent、kill Monitor 脚本、停用项目）。
  */
 function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: readonly OverviewProject[]; busySlug: string | null; onOpen(slug: string): void; onStop(slug: string): void }): React.JSX.Element {
   return (
@@ -329,8 +300,8 @@ function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: re
                 disabled={busySlug === p.slug}
                 onClick={() => onStop(p.slug)}
                 data-testid={`overview-stop-${p.slug}`}
-                aria-label={`彻底关闭 ${p.name}`}
-                title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）"
+                aria-label={`停止项目 ${p.name}`}
+                title="停止项目：停止全部 agent 和 Monitor 脚本，下次打开可接着做（有忙碌 agent 时先确认）"
               >
                 {busySlug === p.slug ? '…' : '×'}
               </button>
@@ -451,16 +422,16 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
   const oldest = p.pending[0]
   const jobs = p.jobs ?? { monitors: [], schedulers: [] }
   const jobCount = jobs.monitors.length + jobs.schedulers.length
-  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0 && jobCount === 0
+  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0 && p.waiting.length === 0 && jobCount === 0
   return (
     <section className={`overview-project state-${p.state}`} data-testid={`overview-project-${p.slug}`}>
       <div className="overview-project-head">
         <ProjectTitleButton name={p.name} icon={config ? <ProjectIconView project={config} size={24} /> : undefined} onOpen={onOpenProject} />
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
-        {/* 只有后台运行的项目显示「彻底关闭」（TK-397）：运行中 / 休眠 / 已关闭不显示 */}
+        {/* 只有后台运行的项目显示「停止项目」（TK-397）：运行中 / 休眠 / 已关闭不显示 */}
         {p.state === 'background' ? (
-          <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
-            {busy ? '正在关闭…' : '彻底关闭'}
+          <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="停止项目：停止全部 agent 和 Monitor 脚本，下次打开可接着做（有忙碌 agent 时先确认）">
+            {busy ? '正在停止…' : '停止项目'}
           </button>
         ) : null}
         <ArchiveButton
@@ -469,7 +440,7 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
           disabled={busy}
           onClick={onArchive}
           testId={`overview-card-archive-${p.slug}`}
-          title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
+          title="归档：停止项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
         />
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
@@ -520,6 +491,14 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
             <Row key={t.id} id={t.id} title={t.title} meta={t.reason ?? `已等 ${since(t.since, now)}`} onClick={() => onJump(t.id)} />
           ))}
           {p.pending.length > PENDING_SHOWN ? <div className="empty-hint">还有 {p.pending.length - PENDING_SHOWN} 个…</div> : null}
+        </Group>
+      ) : null}
+      {p.waiting.length > 0 ? (
+        <Group title={WAITING_LABEL} count={p.waiting.length} tone={p.waiting[0].needsUser ? 'attention' : undefined}>
+          {p.waiting.slice(0, PENDING_SHOWN).map((t) => (
+            <Row key={t.id} id={t.id} title={t.title} meta={t.text} onClick={() => onJump(t.id)} />
+          ))}
+          {p.waiting.length > PENDING_SHOWN ? <div className="empty-hint">还有 {p.waiting.length - PENDING_SHOWN} 个…</div> : null}
         </Group>
       ) : null}
       {quiet ? <div className="empty-hint">没有需要关注的事项</div> : null}

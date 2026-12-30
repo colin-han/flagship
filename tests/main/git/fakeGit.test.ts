@@ -153,7 +153,10 @@ describe('假 git 与真 git 结果一致', () => {
       put('a.txt', '没提交\n'), g('merge --no-edit t3'), g('checkout -q HEAD -- a.txt'), g('merge nope'), g('merge -q --no-edit t3'), put('a.txt', '解决\n'), put('n.txt', '解决\n'), g('add -A'), g('commit -q --no-edit'), g('log -1 --format=%B%p'), g('status --porcelain'),
       g('switch -q -c t4 HEAD~1'), put('late.txt', 't4\n'), g('add -A'), g('commit -q -m', 't4'), g('switch -q main'), put('late.txt', '没跟踪\n'), g('merge t4'), { del: 'late.txt' }, g('merge --no-edit t4'),
       g('switch -q -c msg t1'), put('msg.txt', '1\n'), g('add -A'), g('commit -q -m', 'msg'), g('merge --no-ff --no-commit -m', '同步 main', 't2'), g('commit --no-edit -q'), g('log -1 --format=%B%p'),
-      g('switch -q -c trunk t2'), g('merge --no-edit t3'), g('merge --abort'), g('switch -q -c t5 t1'), put('t5', '5\n'), g('add t5'), g('commit -q -m', 't5'), g('switch -q trunk'), g('merge -q --no-edit t5'), g('log -1 --format=%B')
+      g('switch -q -c trunk t2'), g('merge --no-edit t3'), g('merge --abort'), g('switch -q -c t5 t1'), put('t5', '5\n'), g('add t5'), g('commit -q -m', 't5'), g('switch -q trunk'), g('merge -q --no-edit t5'), g('log -1 --format=%B'),
+      // 撤销合并提交：不动没提交的改动，会盖掉时拒绝
+      put('run.log', '没跟踪\n'), put('t5', '改过\n'), g('reset --keep --quiet HEAD~1'), g('status --porcelain'), g('checkout -q -- t5'), put('t1.txt', '无关的改动\n'), g('diff --name-only --diff-filter=D -z'), { del: 't1.txt' }, g('diff --name-only --diff-filter=D -z'), put('t1.txt', '无关的改动\n'), g('reset --keep --quiet HEAD~1'), g('status --porcelain'), g('log -1 --format=%s'), g('checkout -q -- t1.txt'),
+      g('merge --no-ff --no-commit t5'), g('reset --keep --quiet HEAD~1'), g('merge --abort')
     ])
   })
 

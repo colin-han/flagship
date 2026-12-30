@@ -33,7 +33,6 @@ import { mergeLoginEnv, resolveLoginEnv } from './session/loginEnv'
 import { inspectAppLocation, bundleOf } from './update/appLocation'
 import { StartupLog } from './startupLog'
 import { writeLaunchOk } from './update/launchState'
-import { clearOverlays, overlayRoot, resolveOverlay } from './update/hotUpdate'
 import { HangGuard, hangReportText, takeHangReport } from './health/hangGuard'
 import { HealthMonitor } from './health/healthMonitor'
 import { PtyDrain } from './session/ptyDrain'
@@ -83,50 +82,9 @@ function maybeWriteLaunchOk(): void {
 
 const rendererDevUrl = process.env['ELECTRON_RENDERER_URL']
 const rendererFile = join(__dirname, '../renderer/index.html')
-/** 数据目录（热更新 overlay 所在）；paths 解析后设置。 */
-let dataDir: string | undefined
-
-/** 当前使用的 renderer 入口：热更新 overlay 有效就用它，否则是 app 包自带的。 */
-function rendererEntry(): { file: string; overlay: boolean } {
-  const ov = dataDir === undefined ? undefined : resolveOverlay(dataDir, BUILD_COMMIT)
-  return ov ? { file: join(ov.dir, 'index.html'), overlay: true } : { file: rendererFile, overlay: false }
-}
-
-/**
- * 在窗口里加载 renderer（热更新 overlay 优先）。overlay 加载失败（did-fail-load / 文件缺失）时清除 overlay，
- * 回退到 app 包自带的 renderer，并记录错误（TK-181）。
- */
+/** 在窗口里加载 app 自带的界面。 */
 function loadRenderer(win: BrowserWindow, hash?: string): void {
-  const { file, overlay } = rendererEntry()
-  const opts = hash ? { hash } : undefined
-  if (!overlay) {
-    void win.loadFile(file, opts)
-    return
-  }
-  const onFail = (_e: Electron.Event, code: number, desc: string, url: string, isMainFrame: boolean): void => {
-    if (!isMainFrame) return
-    win.webContents.off('did-fail-load', onFail)
-    console.error(`[热更新] overlay 加载失败（${desc}，错误码 ${code}，${url}），回退到 app 自带的界面`)
-    if (dataDir !== undefined) void clearOverlays(dataDir).catch((e: unknown) => console.error('[热更新] 清除 overlay 失败：', errMsg(e)))
-    if (!win.isDestroyed()) void win.loadFile(rendererFile, opts)
-  }
-  win.webContents.on('did-fail-load', onFail)
-  win.webContents.once('did-finish-load', () => win.webContents.off('did-fail-load', onFail))
-  win.loadFile(file, opts).catch((e: unknown) => console.error('[热更新] 加载 overlay 抛出异常：', errMsg(e)))
-}
-
-/** 热更新生效：所有窗口按各自当前的 hash 重新加载 renderer（会话与 app 都不重启；草稿已持久化，TK-68）。 */
-function reloadRenderers(): void {
-  for (const win of [...windows.values(), ...auxList()]) {
-    if (win.isDestroyed()) continue
-    let hash: string | undefined
-    try {
-      hash = new URL(win.webContents.getURL()).hash.slice(1) || undefined
-    } catch {
-      hash = undefined
-    }
-    loadRenderer(win, hash)
-  }
+  void win.loadFile(rendererFile, hash ? { hash } : undefined)
 }
 
 /** 是否为应用自身页面（dev 服务器同源，或打包后的 renderer/index.html）。 */
@@ -139,9 +97,7 @@ function isAppUrl(raw: string): boolean {
   }
   if (rendererDevUrl) return u.origin === new URL(rendererDevUrl).origin
   if (u.protocol !== 'file:') return false
-  if (u.pathname === pathToFileURL(rendererFile).pathname) return true
-  // 热更新 overlay：<数据目录>/renderer-overlay/<提交>/index.html
-  return dataDir !== undefined && u.pathname.startsWith(pathToFileURL(overlayRoot(dataDir)).pathname + '/') && u.pathname.endsWith('/index.html')
+  return u.pathname === pathToFileURL(rendererFile).pathname
 }
 
 /** http(s) 链接交给系统浏览器打开，绝不在带 preload 的窗口里加载外部页面。 */
@@ -509,6 +465,11 @@ const windowHost: WindowHost = {
   },
   openCostWindow: () => void openCostWindow(),
   openOverviewWindow: () => void openOverviewWindow(),
+  runMenuCommand: (id) => {
+    if (id === 'newWindow') menuHandlers?.onNewWindow()
+    else if (id === 'closeWindow') menuHandlers?.onCloseWindow()
+    else menuHandlers?.onRestart()
+  },
   openNewProjectWindow: () => void createWindow(undefined, { intent: 'new-project' }),
   openLocalNetworkSettings: () => {
     if (process.platform === 'darwin' && process.env.FLAGSHIP_E2E !== '1') void shell.openExternal(LOCAL_NETWORK_SETTINGS_URL)
@@ -537,7 +498,6 @@ const windowHost: WindowHost = {
     return win !== undefined && !win.isDestroyed() && win.isFocused()
   },
   createWindow,
-  reloadRenderers,
   notify: ({ title, body, onClick }) => {
     if (e2eHeadless || !Notification.isSupported()) return
     const n = new Notification({ title, body })
@@ -600,7 +560,6 @@ try {
 
 if (settings) {
   const paths = resolveAppPaths({ appDataDir, isPackaged: app.isPackaged, settings })
-  dataDir = paths.dataDir
   // 启动耗时记录（TK-227）：t0 = 进程启动时间；写 logs/startup-<时间>.log，只留最近 10 份
   const startup = new StartupLog({ dir: join(paths.dataDir, 'logs'), t0: Date.now() - Math.round(process.uptime() * 1000) })
   startup.mark('进程已启动、设置已读取')

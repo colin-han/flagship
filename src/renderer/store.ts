@@ -1,3 +1,4 @@
+import type { DispatchWait } from '@shared/taskWait'
 import { create } from 'zustand'
 import { AGENT_NOTIFY_REF_PREFIX } from '@shared/agentControl'
 import { boundDiscussionOf } from '@shared/fileRefs'
@@ -26,6 +27,7 @@ import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMai
 import { terminalRef, type SearchTab } from '@shared/search'
 import { DRAWER_PINNED_KEY, EMPTY_DETAIL_NAV, detailPinTarget, isFocusInDrawer, loadDrawerPinned, pushDetailNav, stepDetailNav, type DetailNav } from './drawerLogic'
 import { loadPanelTabFor, resolvePanelTabShortcut, loadMainFoldsFor, saveMainFoldsFor, savePanelTabFor, type PanelTab } from './rightPanelLogic'
+import { focusLeaves } from './focusLeave'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
@@ -45,7 +47,7 @@ interface UiState {
   /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
   backgroundProjects: string[]
   /** 派单引擎对 todo 任务的等待原因：项目 slug → 任务号 → 原因（D-32） */
-  dispatchWaits: Record<string, Record<string, string>>
+  dispatchWaits: Record<string, Record<string, DispatchWait>>
   currentSlug: string | null
   sessions: SessionRuntime[]
   /** 右栏、memory、Roadmap 面板要用的少数事件（@shared/timeline 的 wantsPanelEvent）；时间线的内容见 timelineFeed */
@@ -85,6 +87,9 @@ interface UiState {
   closeSearch(): void
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
+  /** 快捷键的一句话提示（如 ⌘D 没有等待回答的讨论），约 2.5 秒后由提醒条清除；null 为不显示 */
+  questionHint: string | null
+  setQuestionHint(text: string | null): void
   /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
   detailImages: Record<string, DetailImages>
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
@@ -100,7 +105,7 @@ interface UiState {
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
   settingsOpen: boolean
   /** 打开设置时指定的分区；seq 每次递增，设置页据此切页（TK-493） */
-  settingsGoto: { section: SectionId; seq: number } | null
+  settingsGoto: { section: SectionId; seq: number; itemId?: string } | null
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
@@ -166,7 +171,10 @@ interface UiState {
   init(): () => void
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
+  /** 打开详情并把焦点移到详情面板：协调者浮动窗口随之关闭（TK-650）。程序自动打开用 openDetailSilently */
   openDetail(ref: string): void
+  /** 打开详情但不动协调者浮动窗口（程序自动打开或刷新详情，不是用户操作） */
+  openDetailSilently(ref: string): void
   /** 打开某个对象（D-n / TK-n / S-n / M-n / P-n）的详情；给了 seq 则定位到那条消息 */
   openObject(object: string, seq?: number): void
   /** 详情要定位到的消息；详情处理后清空 */
@@ -225,7 +233,10 @@ interface UiState {
   openProjectSettings(): void
   openSettings(): void
   /** 打开全局设置并落在指定分区（顶部资源状态条等入口，TK-493） */
-  openSettingsAt(section: SectionId): void
+  openSettingsAt(section: SectionId, itemId?: string): void
+  /** 项目设置页要定位到的项（⌘P 选中设置时） */
+  projectSettingsGoto: { itemId: string; seq: number } | null
+  openProjectSettingsAt(itemId: string): void
   openRestartDialog(scope: RestartScope): void
   closeRestartDialog(): void
   openDisableDialog(role: string): void
@@ -236,9 +247,7 @@ interface UiState {
   closeQuarantineDialog(): void
   openDeleteDialog(slug: string): void
   closeDeleteDialog(): void
-  /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
-  closeProject(slug: string): Promise<void>
-  /** 停止项目并关闭窗口（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
+  /** 停止项目（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
   stopProjectAndClose(slug: string): Promise<void>
   closeSettings(): void
   closeProjectSettings(): void
@@ -367,6 +376,10 @@ export const useStore = create<UiState>((set, get) => {
       set({ search: null })
     },
     heldMods: null,
+    questionHint: null,
+    setQuestionHint(questionHint) {
+      set({ questionHint })
+    },
     drafts: {},
     detailImages: {},
     formDrafts: {},
@@ -514,7 +527,7 @@ export const useStore = create<UiState>((set, get) => {
           // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
           void api
             .getPendingDetail()
-            .then((ref) => ref && get().openDetail(ref))
+            .then((ref) => ref && get().openDetailSilently(ref))
             .catch(() => undefined)
         }
       }
@@ -537,7 +550,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => {
           // agent 操控的系统通知（TK-356）：只需打开项目窗口，确认弹窗自己会出现
-          if (ref && !ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetail(ref)
+          if (ref && !ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetailSilently(ref)
         }),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
@@ -577,7 +590,10 @@ export const useStore = create<UiState>((set, get) => {
         // ⌘W（TK-341）：焦点在详情面板内 → 取消钉住并关闭面板、窗口不关；否则让主进程关窗口
         api.onCloseWindowRequest(() => {
           const inDrawer = get().detailRef !== null && isFocusInDrawer(document.activeElement)
-          if (inDrawer) get().closeDetailRestoringFocus()
+          if (inDrawer) {
+            get().closeDetailRestoringFocus()
+            focusLeaves() // 焦点回到主入口（TK-650）
+          }
           void api.windowCloseReply(inDrawer)
         }),
         api.onReleaseStatus((releaseState) => set({ releaseState })),
@@ -730,6 +746,10 @@ export const useStore = create<UiState>((set, get) => {
       })
     },
     openDetail(ref) {
+      focusLeaves()
+      get().openDetailSilently(ref)
+    },
+    openDetailSilently(ref) {
       // `#seq`：主入口里的某条消息，不开详情面板
       if (/^#\d+$/.test(ref)) {
         set({ selected: 'main', mainJump: Number(ref.slice(1)) })
@@ -750,6 +770,7 @@ export const useStore = create<UiState>((set, get) => {
       const next = stepDetailNav(s.detailNav, dir)
       if (next === null) return
       set({ detailNav: next, detailRef: next.stack[next.index] })
+      focusLeaves()
     },
     toggleDetailPin() {
       const s = get()
@@ -902,7 +923,7 @@ export const useStore = create<UiState>((set, get) => {
       set({ projectSettingsOpen: true, newProjectOpen: false })
     },
     closeProjectSettings() {
-      set({ projectSettingsOpen: false })
+      set({ projectSettingsOpen: false, projectSettingsGoto: null })
     },
     openRestartDialog(scope) {
       set({ restartDialog: scope })
@@ -928,15 +949,6 @@ export const useStore = create<UiState>((set, get) => {
     closeDeleteDialog() {
       set({ deleteDialog: null })
     },
-    async closeProject(slug) {
-      try {
-        const r = await window.flagship.closeProject(slug)
-        if (r.ok && r.failed.length > 0) get().reportError(`项目已关闭，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
-      } catch (e) {
-        get().reportError(`关闭项目失败：${errMsg(e)}`)
-      }
-      await get().refreshProjects()
-    },
     async stopProjectAndClose(slug) {
       try {
         const r = await window.flagship.stopProjectAndClose(slug)
@@ -958,10 +970,15 @@ export const useStore = create<UiState>((set, get) => {
         .then((settings) => set({ settings }))
         .catch((e: unknown) => get().reportError(`加载设置失败：${errMsg(e)}`))
     },
-    openSettingsAt(section) {
+    openSettingsAt(section, itemId) {
       get().openSettings()
       settingsGotoSeq += 1
-      set({ settingsGoto: { section, seq: settingsGotoSeq } })
+      set({ settingsGoto: { section, seq: settingsGotoSeq, ...(itemId ? { itemId } : {}) } })
+    },
+    projectSettingsGoto: null,
+    openProjectSettingsAt(itemId) {
+      settingsGotoSeq += 1
+      set({ settingsOpen: false, newProjectOpen: false, projectSettingsOpen: true, projectSettingsGoto: { itemId, seq: settingsGotoSeq } })
     },
     closeSettings() {
       set({ settingsOpen: false })

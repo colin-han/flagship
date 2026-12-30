@@ -36,7 +36,8 @@ import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
+import type { DispatchWait } from '../taskWait'
+import type { StartNowResult, DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 /** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
@@ -51,13 +52,13 @@ export interface FlagshipApi {
   openProject(slug: string): Promise<void>
   /** 左上角 / ⌃数字 / 提示跳转切换项目（TK-253）：就是当前项目 → 不做事；已在别的窗口打开 → 聚焦；本窗口还没有项目 → 本窗口打开；否则新开窗口打开，本窗口保持原项目 */
   switchProject(slug: string): Promise<void>
-  /** 关闭项目（TK-209）：停止全部会话、移出已打开项目，数据保留；有忙碌会话时主进程弹窗确认 */
-  closeProject(slug: string): Promise<ProjectCloseResult>
   /** 跨项目总览快照（TK-211，只读） */
   getOverview(): Promise<OverviewSnapshot>
   /** 从总览窗口跳到项目详情：项目已在某个主窗口打开 → 聚焦它（'focused'）；否则新开该项目的主窗口（'opened'） */
   overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
   /** 打开（或聚焦）总览独立窗口。 */
+  /** ⌘P 执行应用菜单里的操作（新建 / 关闭窗口、重启应用），走菜单的同一套处理函数 */
+  runMenuCommand(id: import('../commandCatalog').MenuCommandId): Promise<void>
   openOverviewWindow(): Promise<void>
   /** 跨项目协调者（docs/requirements/coordinator.md）：对话与状态 */
   coordinatorView(): Promise<CoordinatorView>
@@ -79,7 +80,7 @@ export interface FlagshipApi {
   archivePreview(slug: string): Promise<ArchivePreview>
   /** 已归档项目的归档记录（archive.json：归档时间、释放空间、压缩包路径…）；旧式归档（没有压缩包）为 null */
   archiveInfo(slug: string): Promise<ArchiveInfo | null>
-  /** 归档（D-69）：关闭项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
+  /** 归档（D-69）：停止项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
   archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
   unarchiveProject(slug: string): Promise<UnarchiveResult>
@@ -185,11 +186,11 @@ export interface FlagshipApi {
   /** viaMention：用 @ 选中对象发的传 true；点「回复」、在详情里发的不传 */
   sendToObject(kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments?: Attachment[], viaMention?: boolean): Promise<void>
   /**
-   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（md / html 文档，或其余文本文件）。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
+   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（只能是 md / html 文档）。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
    * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）
    */
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
-  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的文件（md / html 文档与其余文本文件，项里带 kind）按路径模糊匹配；输入像一个新文件的路径但文件不存在时带「新建文档」项 */
+  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（项里带 kind）按路径模糊匹配；输入像一个新文件的路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
   /** 批量检查哪些相对路径是项目集成目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
   fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
@@ -211,8 +212,8 @@ export interface FlagshipApi {
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
-   * 文件预览下的输入（TK-488 / 本机看板 D-7）：文件已绑定讨论 → 追加回复；md / html 与其余文本文件 → 新建并绑定该文件的讨论；图片 → 新建普通讨论（主题引用文件路径与行号）。
-   * 含不可见字符的文件、超过 1MB 的文本文件不能转为讨论：报错「该文件不能转为讨论：<原因>」。返回讨论号（界面据此切到该讨论）
+   * 文件预览下的输入（TK-488 / 本机看板 D-7）：文件已绑定讨论 → 追加回复；md / html → 新建并绑定该文件的讨论；其他文件 → 新建普通讨论（主题引用文件路径与行号）。
+   * 含不可见字符的文件、超过 1MB 的文件不能转为讨论：报错「该文件不能转为讨论：<原因>」。返回讨论号（界面据此切到该讨论）
    */
   sendToFilePreview(path: string, line: number | undefined, text: string, attachments?: Attachment[]): Promise<string>
   /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
@@ -220,9 +221,9 @@ export interface FlagshipApi {
   /** 放弃草稿：主题回到仓库文件 */
   discussionDiscardDraft(id: string): Promise<void>
   /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 全文 / text 原文 / html 预览地址；没有绑定或文件不在为 null */
-  discussionRepoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'text'; content: string } | { kind: 'html'; url: string } | null>
+  discussionRepoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null>
   /**
-   * text 主题（绑定了文本文件的讨论，本机看板 D-7）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；
+   * 旧的 text 主题（D-151 起只读）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；
    * 该版本不是 text 格式、或副本不存在时为 null
    */
   discussionTextTopic(id: string, version?: number): Promise<string | null>
@@ -299,14 +300,16 @@ export interface FlagshipApi {
   gitFetch(): Promise<void>
   /** 把"无法判定合并提交"的已合并任务手动标为已完成 */
   markTaskReleased(taskId: string): Promise<void>
-  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
+  /** 用户在任务详情里修改每天时段 / notBefore（TK-106）：schedule 为 null 清除，notBefore 为 null 清除（仅 todo 状态可改 notBefore）；写进展与事件 */
   updateTaskTiming(taskId: string, patch: TaskTimingPatch): Promise<void>
   /** 用户在任务详情修改难度级别（D-40）：不受角色限制；后端写进展与事件，并触发一轮派单 */
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
-  getDispatchWaits(): Promise<Record<string, Record<string, string>>>
-  /** 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null 解除；否则挂起并记录等待的讨论 / 原因 */
-  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void>
+  getDispatchWaits(): Promise<Record<string, Record<string, DispatchWait>>>
+  /** 用户让任务先等着（TK-159）：记录要等的讨论 / 原因 */
+  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string; note?: string }): Promise<void>
+  /** 「现在就做」（D-150）：跳过可以跳过的等待。seen = 用户确认过要跳过的事（WaitItem.key）；按提交时的最新状态核对 */
+  startTaskNow(taskId: string, seen: string[]): Promise<StartNowResult>
   /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */
   listPhases(): Promise<Phase[]>
   /** ⌘P 全局搜索（TK-320）：查当前项目的内存索引；最近访问按项目存在主进程（跨窗口共享），ref 为详情 ref 或 `term:<会话名>` */
@@ -365,7 +368,7 @@ export interface FlagshipApi {
   listStartedProjects(): Promise<string[]>
   /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
   listBackgroundProjects(): Promise<string[]>
-  /** 停止项目并关闭窗口（D-57；总览的「彻底关闭」同此）：有忙碌会话时主进程弹窗确认；停止全部 agent、kill Monitor、关闭该项目的窗口 */
+  /** 停止项目（D-57；总览与后台项目菜单同此）：有忙碌会话时主进程弹窗确认；停止全部 agent、kill Monitor、关闭该项目的窗口 */
   stopProjectAndClose(slug: string): Promise<ProjectCloseResult>
   /** 打开后台运行中的项目：已有窗口则聚焦，否则新开窗口直接挂回（会话不重启） */
   reopenProject(slug: string): Promise<void>

@@ -55,7 +55,7 @@ beforeEach(async () => {
   const overview = async (): Promise<OverviewSnapshot> => ({
     projects: await Promise.all(
       configs.filter((c) => !c.archived).map(async (c) =>
-        buildOverviewProject({ slug: c.slug, name: c.name, loaded: running.has(c.slug), background: false, schedulers: [], discussions: await boardOf(c.slug).listDiscussions(), discussionReads: {}, tasks: await boardOf(c.slug).listTasks(), sessions: [], expectedOffline: new Set(), labels: {}, monitors: [], phases: [], waits: {} })
+        buildOverviewProject({ slug: c.slug, name: c.name, loaded: running.has(c.slug), background: false, schedulers: [], discussions: await boardOf(c.slug).listDiscussions(), discussionReads: {}, tasks: await boardOf(c.slug).listTasks(), sessions: [], expectedOffline: new Set(), labels: {}, monitors: [], phases: [], waits: {}, resources, now: Date.now() })
       )
     ),
     archived: [{ slug: 'old', name: '旧项目' }],
@@ -104,7 +104,7 @@ describe('查询', () => {
     await expect(q.checkRef('demo', 'TK-9')).rejects.toThrow()
   })
 
-  it('等用户处理的事：问题、申请、挂起与停摆的任务', async () => {
+  it('等用户处理的事：问题、申请、等待中与停摆的任务', async () => {
     const at = Date.now()
     await task('demo', '等拍板')
     await boardOf('demo').createDiscussion({ title: '选哪个', body: 'x', createdBy: 'architect', status: 'needs-user' } as Parameters<BoardStore['createDiscussion']>[0])
@@ -117,7 +117,7 @@ describe('查询', () => {
     expect(text).toMatch(/demo\/D-1 选哪个/)
     expect(text).toMatch(/独占本机：XR-1，任务 demo\/TK-2，理由：跑压测/)
     expect(text).toMatch(/操作确认 C-1/)
-    expect(text).toMatch(/挂起的任务\n- demo\/TK-1 等拍板，在等：D-1、等拍板/)
+    expect(text).toMatch(/等待中的任务\n- demo\/TK-1 等拍板，等你回答 D-1（共 2 件）/)
     expect(text).toMatch(/停摆的任务[^\n]*\n- demo\/TK-2 \[执行中\] 卡住的（小甲）/)
     expect(text).toMatch(/beta[\s\S]*Monitor「构建监视」/)
   })

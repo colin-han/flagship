@@ -36,7 +36,7 @@ export class ContextMonitorService {
       if (limit === undefined || prev === undefined || s.contextTokens === undefined) continue
       if (prev >= limit * 0.85 && s.contextTokens < prev * 0.7) {
         ctx.events
-          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: s.name, text: `已自动压缩 ${s.name} 的上下文（${prev.toLocaleString('en-US')} → ${s.contextTokens.toLocaleString('en-US')} tokens，上限 ${limit.toLocaleString('en-US')}）` })
+          .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', routine: true, ref: s.name, text: `已自动压缩 ${s.name} 的上下文（${prev.toLocaleString('en-US')} → ${s.contextTokens.toLocaleString('en-US')} tokens，上限 ${limit.toLocaleString('en-US')}）` })
           .catch((e: unknown) => console.error('[context] 写入压缩事件失败：', errMsg(e)))
       }
     }

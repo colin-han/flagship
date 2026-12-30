@@ -105,8 +105,10 @@ export interface ReviewApproval {
   /** 用户点合入时看的那一版（合入最新集成分支后改动没变时，换成新的一版） */
   version: number
   at: string
-  /** landing 正在快进；waiting 被挡住，解除后自动重试；updating 等 Architect 合入最新的集成分支 */
-  state: 'landing' | 'waiting' | 'updating'
+  /** landing 正在快进；waiting 被挡住，解除后自动重试；syncing app 正在合入最新的集成分支；updating 自动合入不成，等 Architect 处理 */
+  state: 'landing' | 'waiting' | 'syncing' | 'updating'
+  /** app 已经自动合入最新集成分支几次 */
+  round?: number
   /** 为什么还没合入 */
   reason?: string
 }

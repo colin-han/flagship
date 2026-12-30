@@ -1,3 +1,5 @@
+import { WAITING_LABEL } from '@shared/taskWait'
+import { rowWait, type WaitOf } from './taskRowLogic'
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { canComment, PHASE_STATUS_LABEL, sortPhases, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import type { RepoFileSearch } from '@shared/discussionRepo'
@@ -56,6 +58,8 @@ export interface MentionObjects {
   discussions?: readonly Discussion[]
   tasks?: readonly Task[]
   phases?: readonly Phase[]
+  /** 任务的等待状态 */
+  waitOf?: WaitOf
 }
 
 const STATUS_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
@@ -87,7 +91,7 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const ts = [...(o.tasks ?? [])].sort(byNum)
   for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
     const closed = !canComment(t.status)
-    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]
+    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : rowWait(t, o.waitOf?.(t)) ? WAITING_LABEL : TASK_STATUS_LABEL[t.status]
     const owner = t.parentId === undefined ? status : `${t.parentId} 的子任务 · ${status}`
     out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${owner}（留言已关闭）` : owner, ...(closed ? { disabled: true } : {}) })
   }
@@ -170,15 +174,12 @@ export function filterCandidates(all: MentionCandidate[], query: string): Mentio
     .map((x) => x.c)
 }
 
-/** 补全条目的类型标签（TK-37）：md / html 文档，其余文本文件。 */
-const fileKindLabel = (kind: string): string => (kind === 'md' || kind === 'html' ? '文档' : '文本')
-
-/** 「新建」项的文案（TK-37）：md / html 是「新建文档」，其余路径是「新建文件」。 */
-export const newFileCandidateLabel = (path: string): string => (/\.(md|markdown|html|htm)$/i.test(path) ? `新建文档 ${path}` : `新建文件 ${path}`)
+/** 「新建」项的文案。 */
+export const newFileCandidateLabel = (path: string): string => `新建文档 ${path}`
 
 /**
  * 文件候选（D-74 §4）：来自主进程的文件索引搜索，已按匹配度排好序，不再在渲染端过滤。
- * 条目带类型标签（文档 / 文本，TK-37）；已绑定讨论的文件显示 `D-n` 与讨论状态；输入像合法路径但文件不存在时末尾给「新建文档 / 新建文件 <路径>」。
+ * 条目带类型标签「文档」；已绑定讨论的文件显示 `D-n` 与讨论状态；输入像合法路径但文件不存在时末尾给「新建文档 <路径>」。
  */
 export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[] {
   if (!search) return []
@@ -190,7 +191,7 @@ export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[
     title: f.path,
     display: f.path,
     ref: f.path,
-    summary: [fileKindLabel(f.kind), ...(f.discussion ? [`${f.discussion.id} · ${DISCUSSION_STATUS_LABEL[f.discussion.status]}`] : [])].join(' · ')
+    summary: ['文档', ...(f.discussion ? [`${f.discussion.id} · ${DISCUSSION_STATUS_LABEL[f.discussion.status]}`] : [])].join(' · ')
   }))
   if (search.create) out.push({ kind: 'file', role: search.create, name: search.create, status: 'offline', title: newFileCandidateLabel(search.create), display: newFileCandidateLabel(search.create), ref: search.create, summary: '创建讨论并绑定该文件' })
   return out

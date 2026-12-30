@@ -347,8 +347,8 @@ export class UserInputService {
 
   /**
    * 文件预览下的输入（TK-488 / 本机看板 D-7）：
-   * - md / html 与其余文本文件 → 走 @ 文件的现有路径（已绑定讨论则追加回复；否则新建并绑定该文件的讨论）；
-   * - 图片（不能绑定）→ 新建普通讨论：主题引用文件路径（带行号），用户的话是第一条留言，订阅者为 architect，并把消息交给 architect；
+   * - md / html → 走 @ 文件的现有路径（已绑定讨论则追加回复；否则新建并绑定该文件的讨论）；
+   * - 其他文件（代码、配置、图片……，D-151 起不能绑定）→ 新建普通讨论：主题引用文件路径（带行号），用户的话是第一条留言，订阅者为 architect，并把消息交给 architect；
    * - 含不可见字符的文件、超过 1MB 的文本文件不能转为讨论：直接拒绝（界面隐藏输入框是后续任务，这里从主进程挡住）。
    * 返回讨论号。
    */
@@ -376,7 +376,7 @@ export class UserInputService {
     let seq = 0
     const d = await ctx.board.createDiscussion({
       title,
-      body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。该文件是图片，不能绑定到讨论，需要时请直接读取集成目录里的文件。`,
+      body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。需要时请直接读取集成目录里的文件；要改它走直改或任务。`,
       needsUser: false,
       createdBy: USER,
       subscribers: [architect],

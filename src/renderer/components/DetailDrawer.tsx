@@ -50,7 +50,7 @@ import { GitDetail } from './GitDetail'
 import { FileDetail } from './FileDetail'
 import { fileRefTitle, parseFileRef } from '@shared/fileRefs'
 import { parseGitRef } from '../gitLogic'
-import { formatMergedAt, formatNotBefore, shortCommit } from '../taskDisplay'
+import { formatMergedAt, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { TASK_STATUS_LABEL } from './labels'
 import { taskStatusText } from '../mainView'
@@ -79,7 +79,9 @@ import { scheduleBadge } from '../scheduleLogic'
 import { TaskBlockEditor } from './TaskBlockEditor'
 import { TaskFold } from './TaskFold'
 import { TaskTimingEditor } from './TaskTimingEditor'
-import { timingHold } from '../taskTimingLogic'
+import { TaskWaitCard } from './TaskWaitCard'
+import { rowWait } from '../taskRowLogic'
+import { useWaitOf } from '../useWait'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
 import { TaskResourceSection } from './TaskResourceSection'
 import { useNow } from '../useNow'
@@ -123,7 +125,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
   const discussions = useStore((st) => st.discussions)
   const events = useStore((st) => st.events)
-  const openDetail = useStore((st) => st.openDetail)
+  const openDetailSilently = useStore((st) => st.openDetailSilently)
   const now = useNow()
   const questionOrder = useMemo(() => splitDiscussions(discussions, events, now).active, [discussions, events, now])
   const nextId = useMemo(() => nextQuestionId(questionOrder, d.id), [questionOrder, d.id])
@@ -153,11 +155,11 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
 
   // 草稿存在 store（按讨论 id），切换不会丢。
   const gotoNext = useCallback((): void => {
-    if (nextId !== undefined) openDetail(nextId)
-  }, [nextId, openDetail])
+    if (nextId !== undefined) openDetailSilently(nextId)
+  }, [nextId, openDetailSilently])
   const gotoPrev = useCallback((): void => {
-    if (prevId !== undefined) openDetail(prevId)
-  }, [prevId, openDetail])
+    if (prevId !== undefined) openDetailSilently(prevId)
+  }, [prevId, openDetailSilently])
 
   // Cmd+Shift+↓ / ↑：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
   useEffect(() => {
@@ -184,7 +186,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const version = d.questionVersion ?? 1
   // html / 文本主题不在讨论正文组件里渲染，版本与对比基准在这里管（TK-570）
   const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
-  const [jump, setJump] = useState(0)
   const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
@@ -192,7 +193,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">主题加载中…</div>}
       </>
     ) : d.topicFormat === 'text' ? (
-      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} jump={jump} />
+      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} />
     ) : null
   const historyNode = d.topicFormat === 'html' || d.topicFormat === 'text' ? <TopicCompare d={d} topic={topic} /> : null
   const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
@@ -348,7 +349,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           onShowChange={(baseline) => {
             topic.setBaseline(baseline)
             topic.setComparing(true)
-            setJump((v) => v + 1)
           }}
         />
           <DetailTimeline ref={timelineRef} scrollerRef={scrollRef} scope={d.id} query={query} start={start} onReply={(text) => quoteInto(d.id, d.id, text)} onRevision={(before) => topicRef.current?.openRevision(before)} empty={<div className="empty-hint">还没有讨论记录</div>} />
@@ -430,7 +430,9 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [markError, setMarkError] = useState<string | null>(null)
   const hasRelease = releaseBranch !== undefined
-  const schedule = scheduleBadge(t, useNow())
+  const now = useNow()
+  const wait = useWaitOf(now)(t)
+  const schedule = scheduleBadge(t, now)
   const allTasks = useStore((s) => s.tasks)
   const openDetail = useStore((s) => s.openDetail)
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
@@ -452,7 +454,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
     <>
       <div className="task-summary" data-testid="task-summary">
         <div className="task-summary-chips">
-          <span className={`tag ${t.status === 'blocked' ? 'tag-blocked' : 'tag-neutral'}`} data-testid="task-status">{taskStatusText(t, allTasks, hasRelease)}</span>
+          <span className={`tag ${rowWait(t, wait) ? (wait?.needsUser ? 'status-alert' : 'tag-blocked') : 'tag-neutral'}`} data-testid="task-status">{taskStatusText(t, allTasks, hasRelease, wait)}</span>
           <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
           {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
           {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
@@ -483,22 +485,13 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
                 （{i.status === undefined ? '不存在' : depStatusText(i.id, i.status)}）
               </span>
             ))}
-            {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · 阻塞：${dep.cancelled.join('、')} 已取消，需 architect 裁决` : ` · 等待 ${dep.unmet.join('、')}`}
+            {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · ${dep.cancelled.join('、')} 已取消，等 Architect 处理` : ` · 还差 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
         <ParentTaskLine t={t} />
         <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
-        <TimingHoldLine key={t.updatedAt} t={t} />
-        {t.status === 'todo' && t.pausedReason ? (
-          <div className="task-summary-line" data-testid="task-paused">
-            <span className="tag tag-waiting tag-neutral">已暂停</span>
-            <span title={t.pausedReason}>
-              {t.pausedReason}
-              {t.notBefore ? `（${formatNotBefore(t.notBefore)} 之前不派）` : ''}
-            </span>
-          </div>
-        ) : null}
+        <TaskWaitCard key={t.id} t={t} />
       </div>
       <div className="drawer-scroll" data-testid="task-scroll" ref={scrollerRef}>
         <RejectionCard t={t} />
@@ -561,7 +554,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               </Field>
               <Field label="发起">{person(t.createdBy)}</Field>
               {schedule ? (
-                <Field label="执行时段">
+                <Field label="每天时段">
                   <span title={schedule.title}>{schedule.text}</span>
                 </Field>
               ) : null}
@@ -569,7 +562,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
               {t.releasedAt && releaseBranch ? <Field label={`发布到 ${releaseBranch}`}>{formatMergedAt(t.releasedAt)}</Field> : null}
             </div>
           </TaskFold>
-          <TaskFold title="调整" summary="挂起 · 派单级别 · 执行时段" testId="task-adjust">
+          <TaskFold title="调整" summary="等待条件 · 派单级别 · 时间" testId="task-adjust">
             <TaskBlockEditor key={`block:${t.id}:${t.updatedAt}`} t={t} />
             <TaskDispatchEditor key={`dispatch:${t.id}:${t.updatedAt}`} t={t} />
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
@@ -1341,34 +1334,6 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
         </span>
       </div>
       {content}
-    </div>
-  )
-}
-
-/** 任务详情顶部：被时间限制挡着时，一键解除并立即派单（D-146）。 */
-function TimingHoldLine({ t }: { t: Task }): React.JSX.Element | null {
-  const refreshBoard = useStore((s) => s.refreshBoard)
-  const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const hold = timingHold(t)
-  if (!hold) return null
-  const release = (): void => {
-    setError(null)
-    setSaving(true)
-    window.flagship
-      .updateTaskTiming(t.id, hold.patch)
-      .then(() => refreshBoard())
-      .catch((e: unknown) => setError(errMsg(e)))
-      .finally(() => setSaving(false))
-  }
-  return (
-    <div className="task-summary-line" data-testid="timing-hold">
-      <span className="field-label">⏱ 定时</span>
-      <span>{hold.text}</span>
-      <button type="button" className="btn small" disabled={saving} onClick={release} title={[hold.patch.notBefore === null ? '清除「不早于」' : '', hold.patch.skipSchedule ? '执行时段只跳过这一次，执行时段保留' : ''].filter(Boolean).join('；') + '；马上进入派单'} data-testid="timing-release">
-        立即开始
-      </button>
-      {error ? <span className="composer-error">{error}</span> : null}
     </div>
   )
 }

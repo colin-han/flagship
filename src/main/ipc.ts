@@ -15,6 +15,7 @@ import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { readSetupChat } from './project/setupChatLog'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
+import { MENU_COMMAND_IDS } from '../shared/commandCatalog'
 import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
@@ -240,7 +241,7 @@ const seqArg = z.number().int().min(0)
 const objectRef = z.string().regex(/^(D|TK|S|M|P)-\d+$/)
 const timelineCursor = z.object({ ts: z.string().max(40), seq: seqArg }).strict()
 const words = z.array(z.string().max(200)).max(200)
-const timelineCriteria = z.object({ actors: words.optional(), kinds: words.optional(), exceptKinds: words.optional(), object: objectRef.optional() }).strict()
+const timelineCriteria = z.object({ actors: words.optional(), kinds: words.optional(), exceptKinds: words.optional(), object: objectRef.optional(), routine: z.boolean().optional() }).strict()
 const timelineQuery = z.object({ of: objectRef.optional(), eventsOf: z.array(objectRef).max(500).optional(), where: timelineCriteria.optional() }).strict()
 const timelineLimit = z.number().int().min(1).max(1000)
 const timelinePageRequest = timelineQuery.extend({ before: timelineCursor.optional(), limit: timelineLimit, until: z.object({ seq: seqArg, grouped: z.boolean() }).strict().optional() }).strict()
@@ -300,6 +301,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getOverview, () => c.getOverview())
   handle(IPC.overviewJump, (_e, slug: unknown, ref: unknown) => c.overviewJump(slugArg(slug), parse(z.string().min(1).max(300), ref, 'ref')))
   handle(IPC.openOverviewWindow, () => c.openOverviewWindow())
+  handle(IPC.runMenuCommand, (_e, id: unknown) => c.deps.host.runMenuCommand?.(parse(z.enum(MENU_COMMAND_IDS), id, 'id')))
   handle(IPC.coordinatorView, () => c.coordinator.view())
   handle(IPC.coordinatorSend, (_e, id: unknown, text: unknown) => c.coordinator.send(parse(z.string().uuid(), id, 'id'), parse(z.string().min(1).max(100_000), text, 'text')))
   handle(IPC.coordinatorRetry, (_e, id: unknown) => c.coordinator.retry(parse(z.string().uuid(), id, 'id')))
@@ -309,7 +311,6 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.coordinatorSaveMemory, (_e, content: unknown, version: unknown) => c.coordinator.saveMemory(parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version')))
   handle(IPC.windowCloseReply, (e, handled: unknown) => c.deps.host.closeReply?.(e.sender.id, parse(z.boolean(), handled, 'handled')))
   handle(IPC.openNewProjectWindow, () => c.openNewProjectWindow())
-  handle(IPC.closeProject, (e, slug: unknown) => c.closeProject(e.sender.id, slugArg(slug)))
   handle(IPC.archivePreview, (_e, slug: unknown) => c.archivePreview(slugArg(slug)))
   handle(IPC.archiveInfo, (_e, slug: unknown) => c.archiveInfo(slugArg(slug)))
   handle(IPC.archiveProject, (e, slug: unknown) => c.archiveProject(e.sender.id, slugArg(slug)))
@@ -614,7 +615,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
       parse(
-        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), skipSchedule: z.literal(true).optional(), notBefore: z.string().max(40).nullable().optional() }),
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
         patch,
         'patch'
       )
@@ -624,8 +625,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.setTaskBlocked(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }).nullable(), wf, 'waitFor')
+      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional(), note: z.string().max(500).optional() }), wf, 'waitFor')
     )
+  )
+  handle(IPC.startTaskNow, (e, id: unknown, seen: unknown) =>
+    c.startTaskNow(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(z.array(z.string().max(5000)).max(50), seen, 'seen'))
   )
   const phaseId = z.string().regex(/^P-\d+$/)
   const phaseDate = z.string().max(10)

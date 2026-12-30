@@ -1,5 +1,5 @@
 import type { Scheduler } from '@shared/types'
-import { formatNotBefore } from './taskDisplay'
+import { formatNotBefore } from '@shared/taskWait'
 
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六']
 const p2 = (n: string | number): string => String(n).padStart(2, '0')

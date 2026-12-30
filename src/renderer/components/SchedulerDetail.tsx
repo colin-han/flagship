@@ -6,10 +6,11 @@ import { isAppActor } from '@shared/actors'
 import { splitSchedulerBody, type SchedulerUpdateInput } from '@shared/scheduler'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
+import { useWaitOf } from '../useWait'
 import { taskStatusText } from '../mainView'
 import { schedulerOwner, tasksCreatedBy } from '@shared/createdTasks'
 import { cronFormatProblem, cronToText, lastRunSummary, nextRunText, parseRunLog, relativeToNow, RUN_KIND_LABEL, RUN_LOG_VISIBLE, schedulerBadge } from '../schedulerLogic'
-import { formatNotBefore } from '../taskDisplay'
+import { formatNotBefore } from '@shared/taskWait'
 import { useNow } from '../useNow'
 import { DrawerTabBar, EffectTag, useDrawerTab, useOpensChat, type DrawerTab } from './DrawerTabs'
 import { ObjectChat } from './ObjectChat'
@@ -34,6 +35,7 @@ function TaskLink({ id }: { id: string }): React.JSX.Element {
   const task = useStore((st) => st.tasks.find((t) => t.id === id))
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
   const allTasks = useStore((st) => st.tasks)
+  const waitOf = useWaitOf(useNow())
   return (
     <span className="sch-task-link">
       <button type="button" className="link-btn" data-testid="scheduler-run-task" onClick={() => openDetail(id)}>
@@ -44,7 +46,7 @@ function TaskLink({ id }: { id: string }): React.JSX.Element {
           <span className="sch-task-title" title={task.title}>
             {task.title}
           </span>
-          <span className="sch-task-status">{taskStatusText(task, allTasks, hasRelease)}</span>
+          <span className="sch-task-status">{taskStatusText(task, allTasks, hasRelease, waitOf(task))}</span>
           <span className="sch-dim">
             {task.priority}
             {task.level !== undefined ? ` · L${task.level}` : ''}
@@ -265,6 +267,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   const tasks = useStore((st) => st.tasks)
   const hasRelease = useStore((st) => effectiveReleaseBranch(st.projects.find((p) => p.slug === st.currentSlug)) !== undefined)
   const allTasks = useStore((st) => st.tasks)
+  const waitOf = useWaitOf(useNow())
   const created = tasksCreatedBy(tasks, [schedulerOwner(sc.id)])
   const createdCount = created.length
   const latestCreated = created[0]
@@ -386,7 +389,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
                 已生成 {createdCount} 个任务
                 {latestCreated ? (
                   <>
-                    ，最近：<span className="mono">{latestCreated.id}</span>（{taskStatusText(latestCreated, allTasks, hasRelease)}）
+                    ，最近：<span className="mono">{latestCreated.id}</span>（{taskStatusText(latestCreated, allTasks, hasRelease, waitOf(latestCreated))}）
                   </>
                 ) : null}
               </span>

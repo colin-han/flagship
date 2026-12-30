@@ -4,7 +4,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 关窗后项目在后台继续运行（D-57 / TK-303）：关闭最后一个项目窗口 → 自动打开总览，顶部列出后台项目；
- * 项目窗口都关了时关闭总览等同 Cmd+Q（取消则保留总览）；「打开」直接挂回；「彻底关闭」停止项目。
+ * 项目窗口都关了时关闭总览等同 Cmd+Q（取消则保留总览）；「打开」直接挂回；「停止项目」停止项目。
  */
 
 let app: AppInstance
@@ -107,11 +107,11 @@ test('点击后台项目的名字：新开窗口直接挂回后台项目', async
   await main.screenshot({ path: screenshotPath('61-background-reopened') })
 })
 
-test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停止后台项目', async () => {
+test('还有项目窗口时关闭总览只关它自己；「停止项目」停止后台项目', async () => {
   const before = await dialogCount()
   // 上一步切到项目窗口后总览已自动关闭：重新从菜单打开，再关它（只关总览，项目窗口仍在）
   overview = await openOverviewViaMenu()
-  // TK-397：运行中（有项目窗口）的项目卡片上没有「彻底关闭」，只有后台运行的才有
+  // TK-397：运行中（有项目窗口）的项目卡片上没有「停止项目」，只有后台运行的才有
   await expect(overview.locator('[data-testid="overview-project-kappa"]')).toContainText('运行中')
   await expect(overview.locator('[data-testid="overview-card-stop-kappa"]')).toHaveCount(0)
   await overview.screenshot({ path: screenshotPath('174-overview-running-no-stop') })
@@ -123,7 +123,7 @@ test('还有项目窗口时关闭总览只关它自己；「彻底关闭」停�
   await closeWindow('main')
   overview = await opened
   await expect(overview.locator('[data-testid="overview-background-kappa"]')).toBeVisible({ timeout: 30_000 })
-  // TK-395：项目详情卡片上也有「彻底关闭」（后台运行时显示），与后台行的 × 走同一个确认流程
+  // TK-395：项目详情卡片上也有「停止项目」（后台运行时显示），与后台行的 × 走同一个确认流程
   await expect(overview.locator('[data-testid="overview-card-stop-kappa"]')).toBeVisible()
   await answerDialogs(0) // 有忙碌 agent 时的确认：停止
   await overview.locator('[data-testid="overview-card-stop-kappa"]').click()

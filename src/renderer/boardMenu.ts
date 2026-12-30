@@ -1,3 +1,4 @@
+import type { TaskWait } from '@shared/taskWait'
 import type { Discussion, DiscussionStatus, Task } from '@shared/types'
 import { stripForm } from '@flagship/board-core'
 import { markdownToPlainText } from './messageMenu'
@@ -11,7 +12,7 @@ export type BoardMenuAction =
   | { type: 'open'; ref: string }
   | { type: 'pin'; id: string; pinned: boolean }
   | { type: 'set-status'; id: string; status: DiscussionStatus }
-  | { type: 'unblock'; id: string }
+  | { type: 'start-now'; id: string }
   /** 讨论标为已读 / 未读（TK-306） */
   | { type: 'mark-read'; id: string; read: boolean }
   /** 把一段文字引用进回复框 / 留言框（草稿里追加 `> ` 引用） */
@@ -82,10 +83,11 @@ export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned
   ]
 }
 
-/** 右栏任务行：打开、解除挂起（仅挂起中）、拷贝编号、拷贝编号与标题。挂起 / 暂停需要填原因，在详情里操作，这里不重复。 */
-export function taskRowItems(t: Pick<Task, 'id' | 'title' | 'status'>): BoardMenuItem[] {
+/** 右栏任务行：打开、现在就做（有不能跳过的事时打开详情说明为什么）、拷贝编号、拷贝编号与标题。 */
+export function taskRowItems(t: Pick<Task, 'id' | 'title'>, wait?: Pick<TaskWait, 'startNow'>): BoardMenuItem[] {
   const items: BoardMenuItem[] = [{ key: 'open', label: '打开', action: { type: 'open', ref: t.id } }]
-  if (t.status === 'blocked') items.push({ key: 'unblock', label: '解除挂起', action: { type: 'unblock', id: t.id } })
+  if (wait?.startNow === 'direct' || wait?.startNow === 'confirm') items.push({ key: 'start-now', label: '现在就做', action: { type: 'start-now', id: t.id } })
+  else if (wait?.startNow === 'blocked') items.push({ key: 'start-now', label: '现在就做', action: { type: 'open', ref: t.id } })
   items.push({ key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: t.id }, separator: true }, { key: 'copy-id-title', label: '拷贝编号与标题', action: { type: 'copy', text: `${t.id} ${t.title}` } })
   return items
 }

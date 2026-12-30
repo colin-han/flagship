@@ -1,7 +1,7 @@
-import type { Phase, SessionStatus, Task, TaskSchedule } from './types'
+import type { Phase, SessionStatus, Task } from './types'
 import type { ModelPrice } from './cost'
-import { dependencyState, isHeldByPhase, type TaskLevel, readyToVerify, subtaskProgress, subtasksOf } from '@flagship/board-core'
-import { formatWindow, inWindow } from './schedule'
+import { type TaskLevel, subtasksOf } from '@flagship/board-core'
+import { readinessItems, type DispatchWait } from './taskWait'
 
 // 任务分配规则（D-32 / D-40，docs/requirements/dispatch.md）：纯函数，主进程派单引擎与界面共用。
 
@@ -220,40 +220,34 @@ export interface DispatchPlan {
   assignments: Assignment[]
   /** 仍在 todo 的任务 → 等待原因（本轮没派出去的，以及根本不可派的） */
   waits: Record<string, string>
+  /** 各原因的种类：区分条件没满足、额度用完与单纯排队 */
+  kinds: Record<string, DispatchWait['kind']>
 }
 
-const fmtMs = (iso: string): string => iso.replace('T', ' ').slice(0, 16)
+/** 合成界面用的原因（文字 + 种类） */
+export const dispatchWaitsOf = (plan: Pick<DispatchPlan, 'waits' | 'kinds'>): Record<string, DispatchWait> =>
+  Object.fromEntries(Object.entries(plan.waits).map(([id, text]) => [id, { text, kind: plan.kinds[id] ?? 'queue' }]))
 
-/** 任务本身不可派的原因（依赖 / 暂停 / 执行时段 / 阶段）；可派返回 undefined。 */
+/** 任务本身不可派的原因（子任务 / 依赖 / 暂停 / 每天时段 / 阶段），与界面的「等待中」同一份判断；可派返回 undefined。 */
 export function notReadyReason(t: Task, all: readonly Task[], now: number, phases?: readonly Pick<Phase, 'id' | 'status'>[]): string | undefined {
-  if (t.main && !readyToVerify(t.id, all)) {
-    const { finished, total } = subtaskProgress(t.id, all)
-    return total === 0 ? '还没有子任务' : `等子任务完成（${finished}/${total}）`
-  }
-  const parent = t.parentId === undefined ? undefined : all.find((x) => x.id === t.parentId)
-  if (parent && !dependencyState(parent, all).satisfied) return `主任务 ${parent.id} 在等依赖 ${dependencyState(parent, all).unmet.join('、')}`
-  const dep = dependencyState(t, all)
-  if (dep.cancelled.length > 0) return `依赖 ${dep.cancelled.join('、')} 已取消`
-  if (!dep.satisfied) return `等依赖 ${dep.unmet.join('、')}`
-  if (t.notBefore !== undefined && Date.parse(t.notBefore) > now) return `暂停到 ${fmtMs(t.notBefore)}`
-  if (!inWindow(t.schedule as TaskSchedule | undefined, now)) return `执行时段 ${t.schedule ? formatWindow(t.schedule) : ''} 外`
-  if (isHeldByPhase(t, phases)) return `阶段 ${t.phase} 未开始`
-  return undefined
+  const items = readinessItems(t, all, now, phases)
+  return items.length === 0 ? undefined : items.map((i) => i.text).join('；')
 }
 
 /** 「需要 H 档（1 级）」/「需要 H 或 M 档（2 级）」 */
 const needText = (level: TaskLevel, mode: RunMode): string => `需要 ${tiersFor(level, mode).join(' 或 ')} 档（${level} 级）`
 
 /** 派不出去的任务的等待原因（没有能做该级别的空闲 worker 时）。 */
-function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly DispatchWorkerState[], disabled: readonly DispatchWorkerState[]): string {
+function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly DispatchWorkerState[], disabled: readonly DispatchWorkerState[]): DispatchWait {
+  const queue = (text: string): DispatchWait => ({ text, kind: 'queue' })
   const fit = workers.filter((w) => canDo(w.tier, level, mode))
   if (fit.length === 0) {
-    if (disabled.some((w) => canDo(w.tier, level, mode))) return '够格的 worker 都已禁用'
-    return `${needText(level, mode)}，没有 ${tiersFor(level, mode).join(' / ')} 档 worker`
+    if (disabled.some((w) => canDo(w.tier, level, mode))) return queue('够格的 worker 都已禁用')
+    return queue(`${needText(level, mode)}，没有 ${tiersFor(level, mode).join(' / ')} 档 worker`)
   }
   const limited = fit.find((w) => w.limited)
-  if (limited && fit.every((w) => w.limited)) return limited.limited as string
-  return `${needText(level, mode)}，${tiersFor(level, mode).join(' / ')} 都在忙`
+  if (limited && fit.every((w) => w.limited)) return { text: limited.limited as string, kind: 'quota' }
+  return queue(`${needText(level, mode)}，${tiersFor(level, mode).join(' / ')} 都在忙`)
 }
 
 /**
@@ -270,13 +264,17 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const workers = input.workers.filter((w) => !w.disabled)
   const disabledWorkers = input.workers.filter((w) => w.disabled)
   const waits: Record<string, string> = {}
+  const kinds: DispatchPlan['kinds'] = {}
   const assignments: Assignment[] = []
   const ready: Task[] = []
   for (const t of tasks) {
     if (t.status !== 'todo') continue
-    const why = notReadyReason(t, tasks, now, phases) ?? input.resourceGate?.(t)
-    if (why) waits[t.id] = why
-    else ready.push(t)
+    const notReady = notReadyReason(t, tasks, now, phases)
+    const why = notReady ?? input.resourceGate?.(t)
+    if (why) {
+      waits[t.id] = why
+      kinds[t.id] = notReady === undefined ? 'gate' : 'notReady'
+    } else ready.push(t)
   }
   ready.sort(compareForDispatch)
 
@@ -338,8 +336,10 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     } else if (active >= limit && free.some((w) => canDo(w.tier, levelOf(t), mode))) {
       waits[t.id] = `已达并发上限（${limit}）`
     } else {
-      waits[t.id] = capacityReason(levelOf(t), mode, workers, disabledWorkers)
+      const w = capacityReason(levelOf(t), mode, workers, disabledWorkers)
+      waits[t.id] = w.text
+      kinds[t.id] = w.kind
     }
   }
-  return { assignments, waits }
+  return { assignments, waits, kinds }
 }

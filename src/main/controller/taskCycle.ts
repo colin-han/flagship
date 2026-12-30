@@ -9,17 +9,19 @@ import { DependencyNotices, dependencyMessage, findDependencyIssues } from '../p
 import { switchOn } from '../../shared/roleSwitches'
 import { formatWindow, inWindow } from '../../shared/schedule'
 import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
-import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
+import { dispatchWaitsOf, planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
+import type { DispatchWait } from '../../shared/taskWait'
 import { modelPriceForDispatch } from '../cost/pricing'
 import { customProfiles } from '../session/modelProvider'
 import { REVIEW_CHECK_MS, SCHEDULE_GRACE_MS, SCHEDULER_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { planReasonChecks, REASON_ASKED } from '../project/reasonChecks'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'sleeps' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
-/** task-manager 例行走查（TK-33）、执行时段、计划任务到期与派单检查 */
+/** task-manager 例行走查（TK-33）、每天时段、计划任务到期与派单检查 */
 export class TaskCycleService {
   reviewTimer: ReturnType<typeof setInterval> | undefined
   /** 项目 → 上次走查（或开始跟踪）的时间与事件编号 */
@@ -37,10 +39,10 @@ export class TaskCycleService {
   /** worker 变为空闲的时间（key = slug:会话名）：派单时空闲最久的优先 */
   private readonly idleSince = new Map<string, number>()
   /** 项目 → 最近一轮的等待原因（任务号 → 原因），供界面显示 */
-  readonly waits = new Map<string, DispatchPlan['waits']>()
+  readonly waits = new Map<string, Record<string, DispatchWait>>()
 
   /** 全部项目当前的等待原因（slug → 任务号 → 原因），给新打开的窗口取初值（D-32） */
-  allWaits(): Record<string, DispatchPlan['waits']> {
+  allWaits(): Record<string, Record<string, DispatchWait>> {
     return Object.fromEntries(this.waits)
   }
   private checkingSchedules = false
@@ -67,6 +69,7 @@ export class TaskCycleService {
     this.reviewTimer ??= setInterval(() => {
       void this.checkTaskReviews()
       void this.checkSchedules()
+      void this.checkReasons()
       void this.checkDispatch()
       void this.checkPhases()
       // 压力段兜底（TK-438）：待合并队列被取消 / 清空等不经过 merge_result 的情况，也能在空闲时通知 reviewer 补跑（同一批待跑项只通知一次）
@@ -80,7 +83,7 @@ export class TaskCycleService {
   }
 
   /**
-   * 执行时段（TK-103）：窗口已结束但仍处于 in_progress 的任务 → 经注入队列让负责人 5 分钟内找安全停点并释放（app 会在下一个窗口再派）；
+   * 每天时段（TK-103）：窗口已结束但仍处于 in_progress 的任务 → 经注入队列让负责人 5 分钟内找安全停点并释放（app 会在下一个窗口再派）；
    * 通知 10 分钟后仍是 in_progress → 写一条告警并通知用户（不强制终止）。review 中的任务不处理（负责人可能正在等合并）。
    * 窗口开始时的派单由 checkDispatch 完成（pendingTasks 会把进入窗口的 todo 纳入待派集合，签名变化立即触发）。
    */
@@ -93,11 +96,31 @@ export class TaskCycleService {
         try {
           await this.scheduleOf(ctx, now)
         } catch (e) {
-          console.error(`[执行时段] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+          console.error(`[每天时段] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
         }
       }
     } finally {
       this.checkingSchedules = false
+    }
+  }
+
+  /** 写着「还要等的事」的挂起：其他条件满足、或 3 天没变化时请 Architect 核对（D-150） */
+  async checkReasons(now: number = this.now()): Promise<void> {
+    for (const ctx of this.h.contexts.values()) {
+      if (!ctx.activated) continue
+      try {
+        const tasks = await ctx.board.listTasks()
+        if (!tasks.some((t) => t.status === 'blocked' && t.blockedOn?.reason)) continue
+        const due = planReasonChecks(tasks, await ctx.board.listDiscussions(), now, (t) => this.h.resources.resourcesReady(ctx, t))
+        for (const { task, why } of due) {
+          // 负责人刚挂起时发过的通知还没处理：处理完再说
+          if (await ctx.architectWaits.open(task.id)) continue
+          await ctx.architectWaits.review(task, why)
+          await ctx.board.markReasonChecked(task.id, new Date(now).toISOString(), why === 'satisfied' ? REASON_ASKED : undefined)
+        }
+      } catch (e) {
+        console.error(`[挂起核对] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e))
+      }
     }
   }
 
@@ -143,11 +166,11 @@ export class TaskCycleService {
         this.scheduleState.set(key, { noticeAt: now, warned: false })
         this.h.injectorFor(ctx, t.assignee).enqueueOnce(`schedule-end:${t.id}`, scheduleEndMessage(t.id, window))
         ctx.events
-          .append({ actor: APP_EVENT_ACTOR, kind: 'task_updated', ref: t.id, text: `${t.id} 的执行时段已结束（${window}），已通知 ${t.assignee} 暂停并释放` })
-          .catch((e: unknown) => console.error('[执行时段] 写入事件失败：', errMsg(e)))
+          .append({ actor: APP_EVENT_ACTOR, kind: 'task_updated', ref: t.id, text: `${t.id} 的每天时段已结束（${window}），已通知 ${t.assignee} 暂停并释放` })
+          .catch((e: unknown) => console.error('[每天时段] 写入事件失败：', errMsg(e)))
       } else if (!st.warned && now - st.noticeAt >= SCHEDULE_GRACE_MS) {
         st.warned = true
-        this.h.reportWatchdog({ slug, session: t.assignee, label: '执行时段已结束仍在执行', detail: `${t.id} 的执行时段（${window}）已结束超过 ${Math.round(SCHEDULE_GRACE_MS / 60_000)} 分钟，${t.assignee} 仍未释放任务；不会强制终止，请查看` })
+        this.h.reportWatchdog({ slug, session: t.assignee, label: '每天时段已结束仍在执行', detail: `${t.id} 的每天时段（${window}）已结束超过 ${Math.round(SCHEDULE_GRACE_MS / 60_000)} 分钟，${t.assignee} 仍未释放任务；不会强制终止，请查看` })
       }
     }
     // 已释放 / 完成 / 又进入窗口的任务：清除记录（下个窗口结束时重新通知）。
@@ -265,9 +288,10 @@ export class TaskCycleService {
     const input = await this.planInputOf(ctx, now)
     const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.condition.gate(t) ?? this.h.resources.mutex.gate(slug, t) })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
-    this.waits.set(slug, plan.waits)
-    if (JSON.stringify(plan.waits) !== prevWaits) {
-      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
+    const waits = dispatchWaitsOf(plan)
+    this.waits.set(slug, waits)
+    if (JSON.stringify(waits) !== prevWaits) {
+      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits })
       this.h.overview.changed()
     }
     // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
@@ -302,7 +326,7 @@ export class TaskCycleService {
         else held.set(taskId, hold.reason)
       }
       if (skipped.size > before) continue
-      return { assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
+      return { ...plan, assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
     }
   }
 

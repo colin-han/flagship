@@ -19,12 +19,13 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: 'search', group: '全局导航', keys: '⌘P', desc: '全局搜索：任务 / 讨论 / agent / Monitor / scheduler / 阶段（⌘←/⌘→ 切换分类，↩ 打开，⇧↩ 打开设置）' },
+  { id: 'search', group: '全局导航', keys: '⌘P', desc: '全局搜索：任务 / 讨论 / agent / Monitor / scheduler / 阶段 / 设置 / 操作（⌘←/⌘→ 切换分类，↩ 打开，⇧↩ 打开设置）' },
   { id: 'focusMain', group: '全局导航', keys: '⌘E', desc: '进入主入口并聚焦输入框（光标在末尾）' },
-  { id: 'coordinator', group: '全局导航', keys: '⇧⌘E', desc: '打开协调者并聚焦输入框（项目窗口与总览窗口；设置里打开「协调者」后才生效）' },
+  { id: 'coordinator', group: '全局导航', keys: '⇧⌘E', desc: '打开协调者并聚焦输入框，再按一次关闭（项目窗口与总览窗口；设置里打开「协调者」后才生效）' },
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 Monitor / scheduler 的详情（先 Monitor、后 scheduler）' },
   { id: 'roadmap', group: '全局导航', keys: '⇧⌘M', desc: '打开 / 关闭 Roadmap 面板（阶段列表与进度）' },
+  { id: 'questionCycle', group: '全局导航', keys: '⌘D', desc: '逐个打开等你回答的讨论：先没看过的，再按右栏顺序；走完回到第一个；没有时提示（输入框里也生效；有确认框或干预终端时不响应）' },
     { id: 'switchProject', group: '全局导航', keys: '⌃1~9', desc: '切换到第 n 个已启动的项目（按项目显示名字母序编号，未启动的不计）' },
   { id: 'showShortcuts', group: '全局导航', keys: '⌘/', desc: '显示 / 关闭快捷键列表', accelerator: 'CmdOrCtrl+/' },
   { id: 'hold', group: '全局导航', keys: '按住 ⌘ / ⌥', desc: '立即在对应入口旁显示快捷键提示（松开后消失）' },
@@ -48,7 +49,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'newWindow', group: '窗口与菜单', keys: '⇧⌘N', desc: '新建窗口（直接进入新建项目）', accelerator: 'CmdOrCtrl+Shift+N' },
   { id: 'overview', group: '窗口与菜单', keys: '⇧⌘O', desc: '打开总览窗口（各项目的等你回答、执行中、待派单与异常；已打开则聚焦）', accelerator: 'CmdOrCtrl+Shift+O' },
   { id: 'closeWindow', group: '窗口与菜单', keys: '⌘W', desc: '关闭窗口（项目在后台继续运行）；焦点在详情面板内时改为取消钉住并关闭面板', accelerator: 'CmdOrCtrl+W' },
-  { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⇧⌘W', desc: '彻底关闭项目：停止全部 agent 并关闭窗口，有 agent 在忙时先确认（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Shift+W' },
+  { id: 'stopProjectAndClose', group: '窗口与菜单', keys: '⇧⌘W', desc: '停止项目：停止全部 agent 和 Monitor 脚本，窗口一起关闭，有 agent 在忙时先确认（⌘W 只关窗口，项目在后台继续运行）', accelerator: 'CmdOrCtrl+Shift+W' },
   { id: 'stopProjectAndCloseAlt', group: '窗口与菜单', keys: '⌥⌘W', desc: '同 ⇧⌘W（原来的快捷键，继续可用）', accelerator: 'CmdOrCtrl+Alt+W' },
   { id: 'cost', group: '窗口与菜单', keys: '⇧⌘C', desc: '打开状态窗口', accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'settings', group: '窗口与菜单', keys: '⌘,', desc: '打开设置', accelerator: 'CmdOrCtrl+,' },

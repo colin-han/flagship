@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { GLOSSARY, glossaryEntries, glossaryHint, TASK_FLOW } from '@shared/glossary'
 
-/** docs/requirements/onboarding.md §4 概念清单里的 17 个概念，术语表必须全部覆盖。 */
-const ONBOARDING_CONCEPTS = ['项目', '主工作分支', '主入口', 'architect', 'worker', 'INFRA', '讨论', '任务', '阶段', '待合并', '待发布', '挂起', '已暂停', 'Monitor', 'Scheduler', '运行模式', '休眠', '配置确认', '跨项目']
+/** docs/requirements/onboarding.md §4 概念清单里的概念，术语表必须全部覆盖。 */
+const ONBOARDING_CONCEPTS = ['项目', '主工作分支', '主入口', 'architect', 'worker', 'INFRA', '讨论', '任务', '阶段', '待合并', '待发布', '待派单', '等待中', 'Monitor', 'Scheduler', '运行模式', '休眠', '配置确认', '跨项目']
 
 describe('glossary 术语表', () => {
   it('覆盖 onboarding §4 的全部概念', () => {

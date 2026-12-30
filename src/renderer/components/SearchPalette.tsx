@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { SearchHit, SearchResult, SearchSnippet, SearchTab } from '@shared/search'
 import { SEARCH_KIND_LABEL, SEARCH_TABS } from '@shared/search'
+import { openSetting, runCommand } from '../runCommand'
 import { useStore } from '../store'
+import { focusLeaves } from '../focusLeave'
 import { actionOf, moveHighlight, rowsOfGroups, rowsOfRecent, selectable, shiftTab, type SearchRow } from './searchRows'
 
 /** 实时搜索的去抖（D-59 要求 ≤50ms） */
@@ -29,7 +31,13 @@ function Preview({ hit }: { hit: SearchHit | undefined }): React.JSX.Element {
   return (
     <div className="search-preview" data-testid="search-preview">
       <div className="search-preview-kind">
-        {SEARCH_KIND_LABEL[doc.kind]} · <b data-testid="search-preview-id">{doc.label}</b>
+        {SEARCH_KIND_LABEL[doc.kind]}
+        {doc.label === SEARCH_KIND_LABEL[doc.kind] ? null : (
+          <>
+            {' '}
+            · <b data-testid="search-preview-id">{doc.label}</b>
+          </>
+        )}
       </div>
       <div className="search-preview-title">{titleOf(hit)}</div>
       <ul className="search-preview-meta">
@@ -126,8 +134,13 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
       return
     }
     close()
-    if (a.action.type === 'terminal') select(a.action.target)
-    else openDetail(a.action.target)
+    if (a.action.type === 'terminal') {
+      focusLeaves()
+      select(a.action.target)
+    }
+    else if (a.action.type === 'detail') openDetail(a.action.target)
+    else if (a.action.type === 'setting') openSetting(a.action.target)
+    else runCommand(a.action.target)
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -158,7 +171,7 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
           ref={inputRef}
           className="search-input"
           data-testid="search-input"
-          placeholder="搜索任务 / 讨论 / agent / Monitor / scheduler / 阶段；输入 t3、w1 按编号，t: d: w: m: s: p: 限定类型"
+          placeholder="搜索任务 / 讨论 / agent / Monitor / scheduler / 阶段 / 设置 / 操作；输入 t3、w1 按编号，t: d: w: m: s: p: 限定类型"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
@@ -203,7 +216,7 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
                       <span className="search-title" />
                     )}
                     {row.hit.doc.actions.length > 1 ? <span className="search-action">{row.action.label}</span> : null}
-                    {row.sub === 0 && row.hit.where ? <span className="search-where">{row.hit.where}</span> : null}
+                    {row.sub === 0 && (row.hit.where ?? row.hit.doc.location) ? <span className="search-where">{row.hit.where ?? row.hit.doc.location}</span> : null}
                     {row.sub === 0 && row.hit.snippet ? (
                       <span className="search-row-snippet">
                         <Snippet s={row.hit.snippet} />

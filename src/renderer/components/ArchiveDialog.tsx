@@ -284,7 +284,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
       <div className="modal archive-dialog archive-plan-dialog" role="dialog" aria-label={`确认归档项目 ${name}`} data-testid="archive-plan-dialog">
         <h3>确认归档项目 {name}</h3>
         <p className="hint">
-          清单已在讨论 <span className="mono">{v?.request.discussionId ?? ''}</span> 定论。确认后会关闭项目（停止全部 agent），按清单打包，再<strong>删除清理项和各 agent 的 worktree</strong>
+          清单已在讨论 <span className="mono">{v?.request.discussionId ?? ''}</span> 定论。确认后会停止项目（停止全部 agent），按清单打包，再<strong>删除清理项和各 agent 的 worktree</strong>
           。主仓库、全部分支与提交都不动；以后可以恢复，额外打包的内容会放回原路径。
         </p>
         {view.state === 'loading' ? <p className="hint" data-testid="archive-loading">正在计算各项大小…</p> : null}
@@ -386,7 +386,7 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
       <div className="modal archive-dialog" role="dialog" aria-label={`归档项目 ${name}`} data-testid="archive-dialog">
         <h3>归档项目 {name}</h3>
         <p className="hint">
-          会先关闭项目（停止全部 agent），把项目数据打包成压缩包，再<strong>删除各 agent 的 worktree</strong>来释放磁盘空间。主仓库、全部分支与提交、Claude 会话记录都不动；以后可以随时恢复。
+          会先停止项目（停止全部 agent），把项目数据打包成压缩包，再<strong>删除各 agent 的 worktree</strong>来释放磁盘空间。主仓库、全部分支与提交、Claude 会话记录都不动；以后可以随时恢复。
         </p>
         {loading ? <p className="hint" data-testid="archive-loading">正在检查 worktree 与目录大小…</p> : null}
         {preview.state === 'error' ? (

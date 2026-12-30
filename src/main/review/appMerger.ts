@@ -43,8 +43,6 @@ export const CHECK_TIMEOUT_SEC = 20 * 60
 export const STRESS_TIMEOUT_SEC = 2 * 60 * 60
 /** 审查没能完成时，隔这么久再试；用完就停下并通知用户。 */
 export const REVIEW_RETRY_MS: readonly number[] = [30_000, 120_000]
-/** 同一批压力段最多给合并让路几次。 */
-export const STRESS_MAX_YIELDS = 3
 /** 有任务在处理或排队时的检查间隔。 */
 export const APP_MERGE_TICK_MS = 15_000
 /** 压力段因环境问题没跑成，隔这么久再试。 */
@@ -71,7 +69,6 @@ interface RunState {
 interface State {
   run?: RunState
   held: Record<string, string>
-  stressYields: number
 }
 
 export interface AppMergerDeps {
@@ -151,20 +148,25 @@ interface CommandResult {
   output: string
 }
 
+/** 直接或间接依赖 id、还没结束的任务数。 */
+export function dependentCount(id: string, tasks: readonly Pick<Task, 'id' | 'status' | 'dependsOn'>[]): number {
+  const found = new Set([id])
+  for (const x of found) for (const t of tasks) if (t.dependsOn?.includes(x) && !isTaskClosed(t)) found.add(t.id)
+  return found.size - 1
+}
+
 export class AppMerger {
   private started = false
   private cur: Current | undefined
   private pumping: Promise<void> | undefined
   private again = false
   private timer: unknown
-  private state: State = { held: {}, stressYields: 0 }
+  private state: State = { held: {} }
   private queue: string[] = []
   private waiting: string | undefined
   /** 已经为合并目录用不了通知过用户 */
   private notReadyTold = false
   private stressRetryAt = 0
-  /** 压力段刚让过路：下一个先给合并 */
-  private yielded = false
   /** 等着同步主线的主任务；只在内存里，重启后派单时会再请求 */
   private readonly syncs = new Set<string>()
   private readonly syncRetryAt = new Map<string, number>()
@@ -258,7 +260,7 @@ export class AppMerger {
   /** 有任务请求合并：停下过的重新排队；压力段给它让路。 */
   async requested(taskId: string): Promise<void> {
     if (this.state.held[taskId] !== undefined) await this.save((s) => void delete s.held[taskId])
-    if (this.cur?.kind === 'stress' && this.state.stressYields < STRESS_MAX_YIELDS) this.abort('yield')
+    if (this.cur?.kind === 'stress') this.abort('yield')
     this.kick()
   }
 
@@ -266,7 +268,7 @@ export class AppMerger {
   requestSync(mainId: string): void {
     if (this.syncBlocked(mainId) || (this.cur?.kind === 'sync' && this.cur.taskId === mainId)) return
     this.syncs.add(mainId)
-    if (this.cur?.kind === 'stress' && this.state.stressYields < STRESS_MAX_YIELDS) this.abort('yield')
+    if (this.cur?.kind === 'stress') this.abort('yield')
     this.kick()
   }
 
@@ -375,9 +377,9 @@ export class AppMerger {
   private async read(): Promise<State> {
     try {
       const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<State>
-      return { ...(s.run ? { run: s.run } : {}), held: s.held ?? {}, stressYields: s.stressYields ?? 0 }
+      return { ...(s.run ? { run: s.run } : {}), held: s.held ?? {} }
     } catch {
-      return { held: {}, stressYields: 0 }
+      return { held: {} }
     }
   }
 
@@ -386,15 +388,16 @@ export class AppMerger {
     await withLock(`${this.file}.lock`, () => writeFileAtomic(this.file, JSON.stringify(this.state, null, 2)))
   }
 
-  /** 待合并的任务，按最近一次请求合并的先后。 */
+  /** 待合并的任务：等着它的任务多的在前，一样多按最近一次请求合并的先后（D-160）。 */
   private async refreshQueue(): Promise<void> {
-    const review = (await this.d.board.listTasks()).filter((t) => t.status === 'review' && !needsConfirm(t)).map((t) => t.id)
+    const tasks = await this.d.board.listTasks()
+    const review = tasks.filter((t) => t.status === 'review' && !needsConfirm(t)).map((t) => t.id)
     const gone = Object.keys(this.state.held).filter((id) => !review.includes(id))
     if (gone.length > 0) await this.save((s) => gone.forEach((id) => delete s.held[id]))
     const landing = new Set(this.d.landings())
     const at = new Map<string, number>()
     for (const e of await this.d.events.list()) if (e.kind === 'merge_requested' && e.ref) at.set(e.ref, e.seq)
-    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
+    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => dependentCount(b, tasks) - dependentCount(a, tasks) || (at.get(a) ?? 0) - (at.get(b) ?? 0))
   }
 
   // ---------- 队列 ----------
@@ -413,8 +416,8 @@ export class AppMerger {
     if (this.waiting !== undefined) return false
     const [first] = this.queue
     const [sync] = this.syncs
-    // 让路次数用完的压力段先跑完，不能一直跑不成
-    if (stress && ((first === undefined && sync === undefined) || (!this.yielded && this.state.stressYields >= STRESS_MAX_YIELDS))) return this.process('stress')
+    // 全部合并完才跑压力段（D-159）
+    if (stress && first === undefined && sync === undefined) return this.process('stress')
     // 同步很快，而且有 worker 在等
     if (sync !== undefined) return this.process('sync', sync)
     return first === undefined ? false : this.process('merge', first)
@@ -425,7 +428,6 @@ export class AppMerger {
     const at = this.d.now()
     const cur: Current = { kind, ...(taskId ? { taskId } : {}), step: '准备', startedAt: at, ctl: new AbortController(), logFile: join(this.logDir, `${taskId ?? 'stress'}-${at}-${++this.n}.log`), run: new RunProgress(history, this.d.now) }
     this.cur = cur
-    if (kind !== 'stress') this.yielded = false
     if (kind === 'sync' && taskId !== undefined) this.syncs.delete(taskId)
     this.changed()
     this.arm()
@@ -494,10 +496,6 @@ export class AppMerger {
 
   /** 收尾：丢掉临时分支与这次执行留下的文件。 */
   private async finish(cur: Current): Promise<void> {
-    if (cur.why === 'yield') {
-      this.yielded = true
-      await this.save((s) => void s.stressYields++)
-    }
     if (cur.kind === 'stress') await this.d.stress.abandon(this.d.appActor, STOP_TEXT[cur.why ?? 'stop']).catch(() => false)
     if (cur.taskId !== undefined) this.d.dropLanding(cur.taskId)
     try {
@@ -912,7 +910,6 @@ export class AppMerger {
       this.d.appActor
     )
     if (!failure) cur.ok = true
-    await this.save((s) => void (s.stressYields = 0))
   }
 
   // ---------- 执行命令 ----------

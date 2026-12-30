@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { answerIdOf, DEFAULT_COORDINATOR_SLOT, type CoordinatorView } from '@shared/coordinator'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { isCoordinatorKey } from './shortcuts'
+import { setFocusLeaveHandler } from './focusLeave'
 import { useStore } from './store'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -61,15 +62,19 @@ interface CoordinatorUiState {
   slugs: ReadonlySet<string>
   /** memory 变了几次，面板据此重新读取 */
   memoryRev: number
-  /** 项目窗口里面板是否打开 */
-  paneOpen: boolean
+  /** 本窗口里浮动窗口是否打开 */
+  open: boolean
   tab: 'chat' | 'config'
   /** 每次要求聚焦输入框加一 */
   focusSeq: number
   init(): () => void
-  setPane(open: boolean): void
+  /** 打开浮动窗口并聚焦，记下原来的焦点 */
+  show(): void
+  /** restoreFocus：手动关闭时焦点回到打开前的位置；因焦点移走而关闭时不抢焦点 */
+  hide(restoreFocus?: boolean): void
+  toggle(): void
   setTab(tab: 'chat' | 'config'): void
-  /** 切到对话并聚焦输入框 */
+  /** 打开、切到对话并聚焦输入框 */
   focusInput(): void
   setDraft(text: string): void
   send(): Promise<void>
@@ -81,6 +86,8 @@ interface CoordinatorUiState {
 
 /** 发送失败后重发同一段文字时沿用编号，主进程据此去重 */
 let pending: { id: string; text: string } | null = null
+/** 打开浮动窗口前焦点所在的元素 */
+let returnFocus: HTMLElement | null = null
 
 export const useCoordinator = create<CoordinatorUiState>((set, get) => {
   const run = (p: Promise<unknown>, what: string): void => {
@@ -94,7 +101,7 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
     draft: read(DRAFT_KEY),
     slugs: new Set(),
     memoryRev: 0,
-    paneOpen: false,
+    open: false,
     tab: loadMemoryDraft() ? 'config' : 'chat',
     focusSeq: 0,
     init() {
@@ -112,7 +119,7 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
       const apply = (s: { coordinator?: boolean; coordinatorSlot?: ModelSlot }): void => {
         const enabled = s.coordinator === true
         const was = get().enabled
-        set({ enabled, slot: s.coordinatorSlot ?? DEFAULT_COORDINATOR_SLOT, ...(enabled ? {} : { paneOpen: false }) })
+        set({ enabled, slot: s.coordinatorSlot ?? DEFAULT_COORDINATOR_SLOT, ...(enabled ? {} : { open: false }) })
         if (enabled && !was) {
           loadView()
           loadSlugs()
@@ -132,7 +139,10 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
           if (ev.t === 'opened') {
             // 设置页会盖住详情面板
             const st = useStore.getState()
-            if (st.currentSlug === ev.slug && st.settingsOpen) st.closeSettings()
+            if (st.currentSlug !== ev.slug) return
+            if (st.settingsOpen) st.closeSettings()
+            // 跳到了本窗口的详情
+            get().hide()
             return
           }
           if (ev.t === 'view') {
@@ -150,14 +160,27 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
         set({ enabled: false })
       }
     },
-    setPane(open) {
-      set({ paneOpen: open })
+    show() {
+      if (!get().enabled) return
+      if (!get().open) returnFocus = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null
+      set((s) => ({ open: true, focusSeq: s.focusSeq + 1 }))
+    },
+    hide(restoreFocus = false) {
+      if (!get().open) return
+      set({ open: false })
+      if (restoreFocus && returnFocus?.isConnected) returnFocus.focus()
+      returnFocus = null
+    },
+    toggle() {
+      if (get().open) get().hide(true)
+      else get().show()
     },
     setTab(tab) {
       set({ tab })
     },
     focusInput() {
-      set((s) => ({ tab: 'chat', focusSeq: s.focusSeq + 1 }))
+      set({ tab: 'chat' })
+      get().show()
     },
     setDraft(text) {
       write(DRAFT_KEY, text)
@@ -185,6 +208,7 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
       run(window.flagship.coordinatorStop(), '停止失败')
     },
     openRef(slug, ref) {
+      // 跳转成功后主进程广播 opened，本窗口的项目一致时由上面的 opened 处理关闭；失败留在窗口里显示原因（TK-650）
       run(window.flagship.coordinatorOpenRef(slug, ref), '打不开')
     },
     setSlot(slot) {
@@ -193,18 +217,22 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
   }
 })
 
-/** ⇧⌘E：打开协调者并聚焦输入框；开关关着时不处理，按键照常往下传。 */
-export function useCoordinatorShortcut(open: () => void): void {
+// 焦点被快捷键 / 命令移走时关闭浮动窗口（TK-650）：统一登记在这里，不关它的地方各自处理
+setFocusLeaveHandler(() => useCoordinator.getState().hide())
+
+/** ⇧⌘E：打开协调者并聚焦输入框，再按一次关闭；开关关着时不处理，按键照常往下传。 */
+export function useCoordinatorShortcut(): void {
   useEffect(() => {
     const mac = /Mac/i.test(navigator.platform)
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.isComposing || !isCoordinatorKey(e, mac) || !useCoordinator.getState().enabled) return
+      const st = useCoordinator.getState()
+      if (e.isComposing || !isCoordinatorKey(e, mac) || !st.enabled) return
       e.preventDefault()
       e.stopPropagation()
-      open()
-      useCoordinator.getState().focusInput()
+      if (st.open) st.hide(true)
+      else st.focusInput()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open])
+  }, [])
 }

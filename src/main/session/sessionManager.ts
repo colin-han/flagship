@@ -529,8 +529,8 @@ export class SessionManager extends EventEmitter {
     this.emit('change', this.list())
   }
 
-  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string): Promise<unknown> {
-    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text })
+  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string, routine?: boolean): Promise<unknown> {
+    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text, ...(routine === undefined ? {} : { routine }) })
     this.inflightWrites.add(p)
     const done = (): void => void this.inflightWrites.delete(p)
     p.then(done, done)
@@ -1014,7 +1014,8 @@ export class SessionManager extends EventEmitter {
         delete rt.pid
         delete rt.longRunning
         await this.setRestState(role, 'dormant')
-        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`).catch(() => undefined)
+        // 限额导致的强制休眠需要用户知道：不算例行事件，主时间线照常显示（TK-635）
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`, opts.force !== true).catch(() => undefined)
         this.emitChange()
         return true
       } finally {
@@ -1094,7 +1095,7 @@ export class SessionManager extends EventEmitter {
       const last = this.wakeLoggedAt.get(role)
       if (last === undefined || now - last >= WAKE_LOG_THROTTLE_MS) {
         this.wakeLoggedAt.set(role, now)
-        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 有工作要处理，自动唤醒（休眠 → 恢复）`).catch(() => undefined)
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 有工作要处理，自动唤醒（休眠 → 恢复）`, true).catch(() => undefined)
       }
       await this.doStart(role, false)
     })
@@ -1219,7 +1220,7 @@ export class SessionManager extends EventEmitter {
           const retire = !this.chains.has(role) && ACTIVE.has(before) ? await this.retiredByDaemon(rt) : undefined
           if (retire) {
             next = 'dormant'
-            if (retire.lowMemory) await this.logEvent('session_status', rt.name, `会话 ${rt.name} 因内存不足被守护进程回收（${retire.reason}），有活时自动唤醒`)
+            if (retire.lowMemory) await this.logEvent('session_status', rt.name, `会话 ${rt.name} 因内存不足被守护进程回收（${retire.reason}），有活时自动唤醒`, true)
           } else if (before === 'idle' && !this.chains.has(role) && Date.now() - (this.idleSince.get(role) ?? Date.now()) >= (this.deps.dormantIdleMs ?? DORMANT_IDLE_MS)) {
             next = 'dormant'
           } else {
@@ -1239,7 +1240,7 @@ export class SessionManager extends EventEmitter {
           if (next === 'dormant') await this.setRestState(role, 'dormant') // 守护进程回收 / 空闲消失：重启 app 后保持休眠（TK-227）
           changed = true
           if (!(QUIET.has(before) && QUIET.has(next))) {
-            await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`)
+            await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`, next !== 'offline' && next !== 'failed' && next !== 'waiting')
           }
         }
       }

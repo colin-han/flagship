@@ -132,7 +132,7 @@ async function dispatchSettled(board: BoardStore | undefined, id: string, worker
   }
 }
 
-/** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 执行时段检查不随真实时钟变化（TK-234） */
+/** 控制器默认注入的当前时间：本机时区 2026-11-17 12:00（落在 18:00–09:00 窗口之外），派单引擎 / 每天时段检查不随真实时钟变化（TK-234） */
 const FIXED_NOW = new Date(2026, 10, 17, 12, 0, 0).getTime()
 
 function makeController(extra: Partial<ConstructorParameters<typeof AppController>[0]> = {}): AppController {
@@ -835,7 +835,7 @@ describe('会话 context 占用 (TK-54)', () => {
     controller.windowClosed(1)
     await controller.refreshContext()
     expect(reads).toBeGreaterThan(0)
-    await controller.closeProject(2, 'alpha')
+    await controller.stopProjectAndClose(2, 'alpha')
     reads = 0
     await controller.refreshContext()
     expect(reads).toBe(0)
@@ -992,7 +992,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
   it('项目没有 task-manager 会话时不触发；关闭（停止）的项目不触发', async () => {
     await open()
     await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(1, 'alpha')
     await controller.checkTaskReviews(Date.now() + 31 * MIN)
     expect(reviewWrites()).toEqual([])
   })
@@ -1076,7 +1076,7 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
 
   it('关闭（停止）的项目不检查', async () => {
     const seq = await openWithInput()
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(1, 'alpha')
     await controller.checkUndelivered(Date.now() + 10 * MIN)
     const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
     expect((await ctx?.events.list())?.some((e) => e.inputSeq === seq && e.kind === 'error')).toBe(false)
@@ -2054,7 +2054,7 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
   it('关闭：只停该项目的会话，窗口回到未打开项目并移出已打开项目；重新打开能恢复', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    const r = await controller.closeProject(1, 'alpha')
+    const r = await controller.stopProjectAndClose(1, 'alpha')
     expect(r).toEqual({ ok: true, failed: [] })
     expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-alpha-${role}`).sort())
     expect(sentTo(1, IPC_PUSH.projectClosed).map((s) => s.args[0])).toEqual(['alpha'])
@@ -2077,9 +2077,9 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     setBusy('alpha-worker-1')
     await controller.openProject(1, 'alpha')
     confirmAnswer = false
-    expect(await controller.closeProject(1, 'alpha')).toEqual({ ok: false, cancelled: true })
+    expect(await controller.stopProjectAndClose(1, 'alpha')).toEqual({ ok: false, cancelled: true })
     expect(confirms).toHaveLength(1)
-    expect(confirms[0]).toContain('关闭项目 Project alpha')
+    expect(confirms[0]).toContain('停止项目 Project alpha')
     expect(stopped).toEqual([])
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
   })
@@ -2276,7 +2276,7 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
   })
 
   it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {
-    const r = await controller.closeProject(1, 'beta')
+    const r = await controller.stopProjectAndClose(1, 'beta')
     expect(r).toEqual({ ok: true, failed: [] })
     expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-beta-${role}`).sort())
   })
@@ -2513,7 +2513,7 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     })
   })
 
-  it('停止项目并关闭窗口：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
+  it('停止项目：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
     const closed: number[] = []
     host.closeWindow = (id) => void closed.push(id)
     try {
@@ -2536,7 +2536,7 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     }
   })
 
-  it('后台项目也能彻底关闭（总览 / 菜单，没有窗口）：停止后从后台列表消失', async () => {
+  it('后台项目也能停止项目（总览 / 菜单，没有窗口）：停止后从后台列表消失', async () => {
     await controller.openProject(1, 'alpha')
     controller.windowClosed(1)
     const r = await controller.stopProjectAndClose(undefined, 'alpha')
@@ -2570,8 +2570,8 @@ describe('state.json 持久化与恢复', () => {
   it('全部窗口关闭后恢复最后一个项目', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await controller.closeProject(2, 'beta')
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(2, 'beta')
+    await controller.stopProjectAndClose(1, 'alpha')
     await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: undefined }))
     await controller.openProject(1, 'beta')
     controller.windowClosed(1)
@@ -3029,7 +3029,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
   })
 })
 
-describe('任务执行时段（TK-103）', () => {
+describe('任务每天时段（TK-103）', () => {
   const MIN = 60_000
   const tm = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-worker-1:'))
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
@@ -3059,12 +3059,12 @@ describe('任务执行时段（TK-103）', () => {
   it('窗口结束时注入暂停通知给负责人一次；窗口内不打扰；review 状态不处理', async () => {
     const id = await setup()
     await controller.checkSchedules(evening) // 窗口内
-    expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(false)
+    expect(tm().some((w) => w.includes('每天时段已结束'))).toBe(false)
     await controller.checkSchedules(noon) // 窗口已结束
-    await vi.waitFor(() => expect(tm().filter((w) => w.includes(`${id} 的执行时段已结束（18:00–09:00）`))).toHaveLength(1))
+    await vi.waitFor(() => expect(tm().filter((w) => w.includes(`${id} 的每天时段已结束（18:00–09:00）`))).toHaveLength(1))
     await controller.checkSchedules(noon + MIN) // 不重复
-    expect(tm().filter((w) => w.includes('执行时段已结束'))).toHaveLength(1)
-    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.ref === id && e.text.includes('执行时段已结束'))).toBe(true))
+    expect(tm().filter((w) => w.includes('每天时段已结束'))).toHaveLength(1)
+    await vi.waitFor(async () => expect((await controller.listEvents(1)).some((e) => e.ref === id && e.text.includes('每天时段已结束'))).toBe(true))
 
     // review 中的任务：不处理
     const b = await board()
@@ -3078,7 +3078,7 @@ describe('任务执行时段（TK-103）', () => {
     const id = await setup()
     await controller.checkSchedules(noon)
     await controller.checkSchedules(noon + 9 * MIN)
-    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => (e.kind === 'error' || e.kind === 'notice') && e.text.includes('执行时段已结束仍在执行')).map((e) => e.text)
+    const warns = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => (e.kind === 'error' || e.kind === 'notice') && e.text.includes('每天时段已结束仍在执行')).map((e) => e.text)
     expect(await warns()).toEqual([])
     await controller.checkSchedules(noon + 11 * MIN)
     await vi.waitFor(async () => expect(await warns()).toHaveLength(1))
@@ -3093,7 +3093,7 @@ describe('任务执行时段（TK-103）', () => {
     await b?.claimTask(id, 'alpha-worker-1', 'task/x')
     ptyWrites = []
     await controller.checkSchedules(noon + 60 * MIN)
-    await vi.waitFor(() => expect(tm().some((w) => w.includes('执行时段已结束'))).toBe(true))
+    await vi.waitFor(() => expect(tm().some((w) => w.includes('每天时段已结束'))).toBe(true))
   })
 })
 
@@ -3120,7 +3120,7 @@ describe('会话版本含 MCP 工具定义版本（TK-106）', () => {
   })
 })
 
-describe('执行时段用例不依赖真实时钟（TK-234）', () => {
+describe('每天时段用例不依赖真实时钟（TK-234）', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -3145,7 +3145,7 @@ describe('执行时段用例不依赖真实时钟（TK-234）', () => {
   })
 })
 
-describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
+describe('任务详情修改每天时段 / notBefore（TK-106）', () => {
   const board = async () => (await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect'))?.board
   // 同 TK-103：固定系统日期，避免真实时间落进 18:00-09:00 窗口时被后台自动派单
   beforeEach(() => {
@@ -3156,24 +3156,24 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     vi.useRealTimers()
   })
 
-  it('跳过本次执行时段（TK-613）：时段保留、记到下一个窗口开始、写进展；重新设置时段后失效', async () => {
+  it('现在就做（TK-613 / D-150）：每天时段保留、只跳过到下一个窗口开始、写进展；重新设置时段后失效', async () => {
     await controller.openProject(1, 'alpha')
     const b = await board()
     const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     const id = t?.id ?? ''
     await controller.updateTaskTiming(1, id, { notBefore: new Date(2026, 10, 17, 15, 0).toISOString() })
-    await controller.updateTaskTiming(1, id, { notBefore: null, skipSchedule: true })
+    await controller.startTaskNow(1, id, [])
     let cur = await b?.getTask(id)
     expect(cur?.notBefore).toBeUndefined()
     expect(cur?.schedule).toEqual({ window: '18:00-09:00', skipUntil: new Date(2026, 10, 17, 18, 0).toISOString() })
-    expect(cur?.body).toContain('用户解除了定时限制')
+    expect(cur?.body).toContain('用户要求现在就做，跳过了：')
     expect(cur?.body).toContain('只跳过这一次：到 2026-11-17 18:00')
     await b?.updateTask(id, 'alpha-architect', { schedule: { window: '18:00-09:00' } })
     cur = await b?.getTask(id)
     expect(cur?.schedule).toEqual({ window: '18:00-09:00' })
   })
 
-  it('设置 / 清除执行时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
+  it('设置 / 清除每天时段与 notBefore，写进展与事件（actor=user）；非法窗口报错；非 todo 不能改 notBefore', async () => {
     await controller.openProject(1, 'alpha')
     const b = await board()
     const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect' })
@@ -3182,7 +3182,7 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     await controller.updateTaskTiming(1, id, { schedule: { window: '18:00-09:00' }, notBefore: nb })
     let cur = await b?.getTask(id)
     expect(cur).toMatchObject({ schedule: { window: '18:00-09:00' }, notBefore: nb })
-    expect(cur?.body).toContain('user：执行时段 无 → 18:00–09:00')
+    expect(cur?.body).toContain('user：每天时段 无 → 18:00–09:00')
     expect((await controller.listEvents(1)).some((e) => e.ref === id && e.actor === 'user' && e.text.includes('更新任务'))).toBe(true)
     await controller.updateTaskTiming(1, id, { schedule: null, notBefore: null })
     cur = await b?.getTask(id)
@@ -3194,7 +3194,7 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     await dispatchSettled(b, id)
     await b?.claimTask(id, (await b?.getTask(id))?.assignee ?? 'alpha-worker-1', 'task/x')
     await expect(controller.updateTaskTiming(1, id, { notBefore: nb })).rejects.toThrow('只有 todo')
-    await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改执行时段
+    await controller.updateTaskTiming(1, id, { schedule: { window: '20:00-06:00' } }) // 执行中的任务仍可改每天时段
     expect((await b?.getTask(id))?.schedule).toEqual({ window: '20:00-06:00' })
   })
 })
@@ -4069,7 +4069,7 @@ describe('临时禁用 worker（TK-215）', () => {
     const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await controller.checkDispatch(Date.now() + 60_000)
     expect((await r.board.getTask(t.id)).status).toBe('todo')
-    expect(controller.taskCycle.allWaits().alpha?.[t.id]).toContain('够格的 worker 都已禁用')
+    expect(controller.taskCycle.allWaits().alpha?.[t.id]).toEqual({ text: '够格的 worker 都已禁用', kind: 'queue' })
   })
 
   it('有进行中任务：禁用后继续运行，任务进入 review 后自动下线', async () => {

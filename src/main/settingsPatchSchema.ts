@@ -13,7 +13,6 @@ export const settingsPatch = z
     mcpPort: opt(z.number()),
     selfProject: opt(z.string().max(100)),
     autoUpdate: opt(z.boolean()),
-    hotUpdate: opt(z.boolean()),
     signingNoticeDismissed: opt(z.boolean()),
     releaseBranch: opt(z.string().max(200)),
     notifications: opt(z.boolean()),

@@ -97,17 +97,16 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/ReleaseBranchSelect.tsx': { count: 5, category: 'exception-create', reason: '新建项目 / 项目设置里选发布分支：列分支（git for-each-ref，只走 git 对象）' },
 
   // ---------- 讨论的绑定路径字段（相对路径，与目录无关） ----------
-  'src/main/discussionRepo/repoDocService.ts': { count: 27, category: 'mixed', reason: '讨论的绑定路径字段（d.repoPath / doc.repoPath，约 26 处）；另有 refSignature 用 cfg().repoPath 取公共 git 目录（只走 git 对象）' },
+  'src/main/discussionRepo/repoDocService.ts': { count: 28, category: 'mixed', reason: '讨论的绑定路径字段（d.repoPath / doc.repoPath，约 26 处）；另有 refSignature 用 cfg().repoPath 取公共 git 目录（只走 git 对象）' },
   'src/main/discussionRepo/artifactMigration.ts': { count: 0, category: 'binding', reason: 'Artifact 迁移在集成目录进行' },
   'src/main/controller/userInput.ts': { count: 3, category: 'binding', reason: '@ 文件消息首行里的绑定路径；直接送达时补回该标记' },
   'src/main/mcp/tools.ts': { count: 19, category: 'binding', reason: 'discussion_create / discussion_bind 的 repoPath 参数（绑定路径）与相关文案' },
-  'src/main/mcp/artifactTools.ts': { count: 0, category: 'binding', reason: '旧 Artifact 工具' },
   'src/main/review/decisionEvidence.ts': { count: 2, category: 'binding', reason: '审查依据：讨论的绑定路径（d.repoPath，需求文档的相对路径），内容按改动前的提交用 git show 读' },
   'src/main/search/searchDocs.ts': { count: 1, category: 'binding', reason: '搜索索引：绑定路径' },
   'src/main/search/searchIndex.ts': { count: 1, category: 'binding', reason: '搜索索引：绑定路径' },
   'src/renderer/components/FileDetail.tsx': { count: 1, category: 'binding', reason: '文件预览找绑定了该文件的讨论' },
-  'src/renderer/components/HtmlTopic.tsx': { count: 4, category: 'binding', reason: '文本主题标题里显示绑定路径，按扩展名判断代码语言与是否按 CSV 表格显示，并用它区分 CSV 的过滤排序条件属于哪个文件' },
-  'src/renderer/components/RepoDocViews.tsx': { count: 11, category: 'binding', reason: '绑定 / 改路径 / 解除绑定的界面' },
+  'src/renderer/components/HtmlTopic.tsx': { count: 2, category: 'binding', reason: '文本主题标题里显示绑定路径，按扩展名判断代码语言与是否按 CSV 表格显示，并用它区分 CSV 的过滤排序条件属于哪个文件' },
+  'src/renderer/components/RepoDocViews.tsx': { count: 10, category: 'binding', reason: '绑定 / 改路径 / 解除绑定的界面' },
   'src/renderer/components/TopicVersionViews.tsx': { count: 1, category: 'binding', reason: '文本主题旧版本按绑定路径的扩展名判断代码语言' },
   'src/renderer/fileTreeLogic.ts': { count: 4, category: 'binding', reason: '文件树里绑定讨论的标记与定位' },
   'src/renderer/refLinks.ts': { count: 2, category: 'binding', reason: '绑定路径 → 讨论的引用映射' },
@@ -120,7 +119,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/FileTreeTab.tsx': { count: 6, category: 'mixed', reason: '文件页目录提示里显示的仓库目录（info.repoPath，用来判断与集成目录是否相同，2 处）；其余 4 处是绑定讨论的标记（绑定路径字段）' },
 
   // ---------- 自动更新：脚本从集成目录读，其余只走 git 对象 ----------
-  'src/main/update/selfUpdate.ts': { count: 18, category: 'mixed', reason: '更新脚本（install-local.sh / hot-update.sh / update-watchdog.sh）从集成目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、热更新判定的 diff / show、监听 <仓库目录>/.git/refs' },
+  'src/main/update/selfUpdate.ts': { count: 17, category: 'mixed', reason: '更新脚本（install-local.sh / update-watchdog.sh）从集成目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、监听 <仓库目录>/.git/refs' },
 
   // ---------- IPC 与 preload：只转发参数 ----------
   'src/main/ipc.ts': { count: 15, category: 'mixed', reason: '参数校验与转发：新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用集成目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },

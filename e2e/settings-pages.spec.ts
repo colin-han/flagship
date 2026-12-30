@@ -32,16 +32,21 @@ test('分页：一次只显示一个分区，导航切页；设置页不显示�
   await expect(page.locator('[data-testid="board-slot"]')).toHaveCount(0)
   // 说明不再重复「留空 = 2；留空 = 2」
   await expect(page.locator('[data-setting-id="sleepGuardNotBeforeHours"]')).not.toContainText('留空 = 2；留空 = 2')
-  // 主题是一个（只读的）选择框，而不是一行纯文本
-  await expect(page.locator('[data-setting-id="theme"] select')).toBeDisabled()
+  // 已删除的设置项（D-151）
+  await expect(page.locator('[data-setting-id="theme"]')).toHaveCount(0)
   await expect(page.locator('.settings-section')).toHaveCount(1)
   await expect(page.locator('.settings-section h3')).toHaveText('通用')
   await page.screenshot({ path: screenshotPath('70-settings-page-general') })
+  await page.locator('.settings-nav-item', { hasText: '更新与发布' }).click()
+  await expect(page.locator('[data-setting-id="autoUpdate"]')).toBeVisible()
+  await expect(page.locator('[data-setting-id="hotUpdate"]')).toHaveCount(0)
+  await page.screenshot({ path: screenshotPath('639-settings-release') })
   await expandAdvancedSettings(page)
   await page.locator('.settings-nav-item', { hasText: '高级与诊断' }).click()
   await expect(page.locator('.settings-section')).toHaveCount(1)
   await expect(page.locator('.settings-section h3')).toHaveText('高级与诊断')
   await expect(page.getByText('MCP 端口').first()).toBeVisible()
+  await expect(page.locator('[data-setting-id="releaseBranch"]')).toHaveCount(0)
   await page.screenshot({ path: screenshotPath('71-settings-page-advanced') })
 })
 

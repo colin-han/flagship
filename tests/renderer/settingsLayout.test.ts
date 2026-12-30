@@ -14,9 +14,9 @@ describe('设置项分区清单', () => {
     expect(required.filter((k) => !covered.has(k))).toEqual([])
   })
 
-  it('不在表单里的设置（Model Provider / 密钥 / coser / context 与价格 / 子进程统计 / 主题）也各有设置项', () => {
+  it('不在表单里的设置（Model Provider / 密钥 / coser / context 与价格 / 子进程统计）也各有设置项', () => {
     const keys = new Set(ITEMS.flatMap((i) => i.keys))
-    for (const k of ['modelProviders', 'secretKeys', 'coser', 'contextWindow', 'costPrices', 'execStats', 'theme']) expect(keys.has(k)).toBe(true)
+    for (const k of ['modelProviders', 'secretKeys', 'coser', 'contextWindow', 'costPrices', 'execStats']) expect(keys.has(k)).toBe(true)
   })
 
   it('设置项 id 唯一，且都属于已定义的分区；每个分区至少一项', () => {
@@ -55,9 +55,16 @@ describe('搜索过滤', () => {
 
   it('也能按设置键名搜索，忽略大小写，多个词需同时满足', () => {
     expect(labelsOf('mcpport')).toEqual(['MCP 端口'])
-    expect(labelsOf('hotUpdate')).toEqual(['只改前端时热更新'])
-    expect(labelsOf('热更新 前端')).toEqual(['只改前端时热更新'])
     expect(labelsOf('巡检 字号')).toEqual([])
+  })
+
+  it('已删除的热更新、主题、发布分支（D-151）搜不到', () => {
+    const ids = ITEMS.map((i) => i.id)
+    for (const id of ['hotUpdate', 'theme', 'releaseBranch']) {
+      expect(ids).not.toContain(id)
+      expect(labelsOf(id)).toEqual([])
+    }
+    for (const q of ['热更新', '主题']) expect(labelsOf(q)).toEqual([])
   })
 
   it('没有匹配时没有可见分区', () => {
@@ -140,11 +147,11 @@ describe('保存语义（TK-327）', () => {
   it('设置分「常用 / 高级」两级（TK-456）：开发者向条目在高级页，常用页没有', () => {
     expect(SECTION_GROUP.general).toBe('common')
     expect(groupOfSection('advanced')).toBe('advanced')
-    for (const id of ['signing', 'selfProject', 'releaseBranch', 'claudePath', 'disabledPlugins']) {
+    for (const id of ['signing', 'selfProject', 'claudePath', 'disabledPlugins']) {
       const it = ITEMS.find((i) => i.id === id)
       expect(it && groupOfSection(it.section), id).toBe('advanced')
     }
-    for (const id of ['notifications', 'theme', 'runMode', 'secrets']) {
+    for (const id of ['notifications', 'runMode', 'secrets']) {
       const it = ITEMS.find((i) => i.id === id)
       expect(it && groupOfSection(it.section), id).toBe('common')
     }

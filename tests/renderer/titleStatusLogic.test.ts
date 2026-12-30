@@ -30,7 +30,7 @@ describe('buildBadges', () => {
 
   it('更新状态：进行中为中性色，构建失败 / 已回滚为 error', () => {
     expect(buildBadges({ ...base, update: { phase: 'available', branch: 'main', behind: 2, head: 'abcdef1234' } })).toEqual([{ id: 'update', tone: 'info', text: '有新版本' }])
-    const building = buildBadges({ ...base, update: { phase: 'building', branch: 'main', head: 'abcdef1234', hot: false } })
+    const building = buildBadges({ ...base, update: { phase: 'building', branch: 'main', head: 'abcdef1234' } })
     expect(building[0]).toMatchObject({ tone: 'info', text: 'abcdef1 构建中' })
     expect(buildBadges({ ...base, update: { phase: 'failed', head: 'abcdef1234', error: 'x', logFile: '/l' } })[0]).toMatchObject({ tone: 'error', text: '构建失败' })
     expect(buildBadges({ ...base, update: { phase: 'rolledBack', commit: 'abcdef1234', reason: 'x' } })[0]).toMatchObject({ tone: 'error', text: '已回滚' })

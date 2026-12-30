@@ -43,7 +43,7 @@
 - `flagship_project_create`：对已有仓库新建项目，一次带齐初始配置（见 §2）。会建 worktree、拉起会话、持续产生费用。
 - `flagship_project_update` 中的 `worktreeSetup` 钩子脚本：会执行任意命令。
 - `flagship_project_update` 中的 `mergeChecks` 合并前检查（TK-421）：reviewer 合并前、worker 提交前都会执行这些命令，同样整个请求升为 R2；`flagship_project_create` 也可以带它。字段说明见 [merge-checks.md](merge-checks.md)。
-- `flagship_app_settings_update`：应用设置，包括自动更新、热更新、通知、终端、禁用插件的全局默认值等。
+- `flagship_app_settings_update`：应用设置，包括自动更新、通知、终端、禁用插件的全局默认值等。
 - `flagship_model_upsert`：新建 / 修改 Model Provider（含 base URL）或 Profile、默认 Provider / Profile、智能 Profile 映射。
 - `flagship_secret_set`：写入密钥。只能写，不返回、不回显，弹窗里也只显示「将写入 <变量名>（长度 n）」。
 - `flagship_worker_remove`；`flagship_project_close` / `flagship_project_archive`；`flagship_sessions_restart_all`。

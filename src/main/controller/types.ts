@@ -99,8 +99,6 @@ export interface WindowHost {
   confirm: (windowId: number | undefined, opts: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>
   /** 重启 app */
   relaunch: () => void
-  /** 热更新生效：所有窗口加载（新的）renderer，不重启 app（TK-181） */
-  reloadRenderers?: () => void
   /** 退出当前实例并启动另一个 .app（切换到已安装的正式版本） */
   switchTo?: (appPath: string) => void
   /** 是否有可见（未最小化、未隐藏）的窗口；缺省视为可见 */
@@ -113,13 +111,15 @@ export interface WindowHost {
   openCostWindow?: () => void
   /** 打开（或聚焦）跨项目总览独立窗口（单例，不绑定项目，TK-252） */
   openOverviewWindow?: () => void
+  /** 执行应用菜单里的操作 */
+  runMenuCommand?: (id: import('../../shared/commandCatalog').MenuCommandId) => void
   /** 打开系统设置 → 隐私与安全性 → 本地网络（智能 Profile 取不到网关 MAC 时的入口，TK-334） */
   openLocalNetworkSettings?: () => void
   /** 新开一个窗口并直接进入新建项目表单（与 ⇧⌘N 相同，TK-299） */
   openNewProjectWindow?: () => void
   /** 渲染进程回答「⌘W 关闭窗口」请求（TK-341）：handled=false 时关闭该窗口；true 表示渲染进程已处理 */
   closeReply?: (windowId: number, handled: boolean) => void
-  /** 关闭窗口（「停止项目并关闭窗口」在项目停止后关闭它的窗口，D-57） */
+  /** 关闭窗口（「停止项目」在项目停止后关闭它的窗口，D-57） */
   closeWindow?: (windowId: number) => void
   /** 后台运行中（已启动、没有窗口）的项目变化（D-57）：main 据此更新 Dock 菜单与应用菜单 */
   onBackgroundProjects?: (projects: Array<{ slug: string; name: string }>) => void
@@ -220,7 +220,7 @@ export interface AppControllerDeps {
   conditionCheck?: (script: string) => Promise<ConditionCheckResult>
   resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
-  /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
+  /** 测试注入：派单 / 每天时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
   now?: () => number
   /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
   watchdogNow?: () => number

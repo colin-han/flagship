@@ -115,7 +115,7 @@ export class HibernateService {
     }
     this.hibernateIdleSince.delete(slug)
     if (n > 0) {
-      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒${aborted ? `（因${aborted}中止，其余会话保持运行）` : ''}` })
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', routine: true, text: `项目空闲 ${idleMin} 分钟，已休眠 ${n} 个会话，有新消息时自动唤醒${aborted ? `（因${aborted}中止，其余会话保持运行）` : ''}` })
     }
   }
 
@@ -165,7 +165,7 @@ export class HibernateService {
     }
     if (woken.length > 0) {
       await ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `用户开始输入，预唤醒 ${woken.map((n) => ctx.sessions.list().find((r) => r.name === n)?.role ?? n).join(' / ')}` })
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', routine: true, text: `用户开始输入，预唤醒 ${woken.map((n) => ctx.sessions.list().find((r) => r.name === n)?.role ?? n).join(' / ')}` })
         .catch((e: unknown) => console.error('[预唤醒] 写时间线事件失败：', errMsg(e)))
     }
     return woken

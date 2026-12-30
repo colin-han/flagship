@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import { commandLabel } from '@shared/commandCatalog'
 import { SHORTCUTS } from '@shared/shortcutRegistry'
 import { APP_NAME } from '@shared/version'
 
@@ -10,7 +11,7 @@ export interface BackgroundProject {
 
 export interface MenuHandlers {
   onNewWindow: () => void
-  /** 停止当前窗口的项目并关闭窗口（D-57） */
+  /** 停止当前窗口的项目，窗口一起关掉（D-57） */
   onStopProjectAndClose: () => void
   /** 打开后台运行中的项目（新开窗口直接挂回） */
   onOpenBackground: (slug: string) => void
@@ -44,7 +45,7 @@ function backgroundItems(opts: MenuHandlers, background: readonly BackgroundProj
     label: `${p.name}（后台运行中）`,
     submenu: [
       { label: '打开', click: () => opts.onOpenBackground(p.slug) },
-      { label: '停止项目…', click: () => opts.onStopBackground(p.slug) }
+      { label: '停止项目', toolTip: '停止全部 agent 和 Monitor 脚本，下次打开可接着做', click: () => opts.onStopBackground(p.slug) }
     ]
   }))
 }
@@ -58,7 +59,7 @@ export function buildDockMenuTemplate(opts: MenuHandlers, background: readonly B
 /** 应用菜单模板（纯数据，便于测试）：文件 / 项目 / 会话 / 编辑 / 视图 / 窗口 / 帮助。 */
 export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background: readonly BackgroundProject[] = []): MenuItemConstructorOptions[] {
   const bg = backgroundItems(opts, background)
-  const closeItem: MenuItemConstructorOptions = { id: 'closeWindow', label: '关闭窗口', accelerator: accel('closeWindow'), click: () => opts.onCloseWindow() }
+  const closeItem: MenuItemConstructorOptions = { id: 'closeWindow', label: commandLabel('closeWindow'), accelerator: accel('closeWindow'), click: () => opts.onCloseWindow() }
   return [
     ...(isMac
       ? [
@@ -67,8 +68,8 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
             submenu: [
               { role: 'about' as const },
               { type: 'separator' as const },
-              { label: '设置…', accelerator: accel('settings'), click: () => opts.onOpenSettings() },
-              { label: '重启 Flagship', click: () => opts.onRestart() },
+              { label: `${commandLabel('settings')}…`, accelerator: accel('settings'), click: () => opts.onOpenSettings() },
+              { label: commandLabel('restartApp'), click: () => opts.onRestart() },
               { type: 'separator' as const },
               { role: 'services' as const },
               { type: 'separator' as const },
@@ -84,8 +85,8 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
     {
       label: '文件',
       submenu: [
-        { label: '新建窗口', accelerator: accel('newWindow'), click: () => opts.onNewWindow() },
-        ...(isMac ? [] : [{ label: '设置…', accelerator: accel('settings'), click: () => opts.onOpenSettings() }, { label: '重启 Flagship', click: () => opts.onRestart() }]),
+        { label: commandLabel('newWindow'), accelerator: accel('newWindow'), click: () => opts.onNewWindow() },
+        ...(isMac ? [] : [{ label: `${commandLabel('settings')}…`, accelerator: accel('settings'), click: () => opts.onOpenSettings() }, { label: commandLabel('restartApp'), click: () => opts.onRestart() }]),
         { type: 'separator' },
         isMac ? closeItem : { role: 'quit' }
       ]
@@ -93,29 +94,29 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
     {
       label: '项目',
       submenu: [
-        { label: '项目设置…', accelerator: accel('projectSettings'), click: () => opts.onToggleProjectSettings() },
+        { label: `${commandLabel('projectSettings')}…`, accelerator: accel('projectSettings'), click: () => opts.onToggleProjectSettings() },
         { type: 'separator' },
-        { label: '停止项目并关闭窗口', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
+        { label: commandLabel('stopProject'), toolTip: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
         // 一个菜单项只能有一个快捷键：原来的 ⌥⌘W 放在隐藏项上，继续可用（D-149）
-        { label: '停止项目并关闭窗口（⌥⌘W）', accelerator: accel('stopProjectAndCloseAlt'), visible: false, acceleratorWorksWhenHidden: true, click: () => opts.onStopProjectAndClose() },
+        { label: '停止项目（⌥⌘W）', accelerator: accel('stopProjectAndCloseAlt'), visible: false, acceleratorWorksWhenHidden: true, click: () => opts.onStopProjectAndClose() },
         { type: 'separator' },
         ...(bg.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...bg] : [{ label: '没有后台运行中的项目', enabled: false }])
       ]
     },
-    { label: '会话', submenu: [{ label: '重启全部会话', click: () => opts.onRestartSessions() }] },
+    { label: '会话', submenu: [{ label: commandLabel('restartSessions'), click: () => opts.onRestartSessions() }] },
     { role: 'editMenu' },
     { role: 'viewMenu' },
     {
       label: '窗口',
       submenu: [
-        { label: '总览', accelerator: accel('overview'), click: () => opts.onOpenOverview() },
-        { label: '状态窗口', accelerator: accel('cost'), click: () => opts.onOpenCost() },
+        { label: commandLabel('overview'), accelerator: accel('overview'), click: () => opts.onOpenOverview() },
+        { label: commandLabel('status'), accelerator: accel('cost'), click: () => opts.onOpenCost() },
         { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },
         ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : [closeItem])
       ]
     },
-    { role: 'help', label: '帮助', submenu: [{ label: '帮助面板', click: () => opts.onShowHelp() }, { label: '欢迎指南', click: () => opts.onShowWelcome() }, { label: '键盘快捷键', accelerator: accel('showShortcuts'), click: () => opts.onShowShortcuts() }] }
+    { role: 'help', label: '帮助', submenu: [{ label: commandLabel('help'), click: () => opts.onShowHelp() }, { label: commandLabel('welcome'), click: () => opts.onShowWelcome() }, { label: commandLabel('shortcuts'), accelerator: accel('showShortcuts'), click: () => opts.onShowShortcuts() }] }
   ]
 }

@@ -1,8 +1,6 @@
 import path from 'node:path'
 import { withExecScope } from '../execStats'
-import { formatWindow, nextWindowStart } from '../../shared/schedule'
-import { formatInTz } from '../scheduler/cron'
-import type { TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
+import type { StartNowResult, TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
 import { checkReleases } from '../project/releaseTracking'
 import { effectiveReleaseBranch } from '../../shared/release'
 import { DELIVERY_PENDING, deliveredTo, unassignedCommentMessage, userCommentMessage } from '../../shared/comments'
@@ -11,13 +9,14 @@ import type { BranchCompare, GitSnapshot, TaskChanges } from '../../shared/git'
 import { getTaskChanges, taskChangesKey } from '../git/taskChanges'
 
 import { GIT_CACHE_MS, USER, errMsg } from './constants'
+import { startTaskNow } from './startNow'
 import type { ProjectContext, WindowId } from './types'
 import { inputKey } from '../project/directInput'
 import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
 
 /** ReleaseGitService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ReleaseGitServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'requireBound'>
+export type ReleaseGitServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'resources' | 'taskCycle'>
 
 /** 待发布 / 已发布判定（TK-67）与 Git 状态段（TK-66） */
 export class ReleaseGitService {
@@ -74,33 +73,29 @@ export class ReleaseGitService {
     await ctx.board.markReleased([taskId], USER, releaseBranch, '手动标记')
   }
 
-  /** 用户在任务详情里修改执行时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
+  /** 用户在任务详情里修改每天时段 / notBefore（TK-106）：不受角色限制；校验与写进展 / 事件由 BoardStore 负责。 */
   async updateTaskTiming(windowId: WindowId, taskId: string, patch: TaskTimingPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const skip = patch.skipSchedule ? await this.scheduleSkip(ctx, taskId) : undefined
     // 负责人接手时会读进展：不写明就可能按原来的等待条件再次暂停（D-146）
-    const release = [
-      ...(patch.notBefore === null || skip ? ['用户解除了定时限制，要求现在就执行：不要再按之前进展里的等待时间或等待条件暂停'] : []),
-      ...(skip ? [skip.note] : [])
-    ]
+    const release = patch.notBefore === null ? '用户解除了定时限制，要求现在就执行：不要再按之前进展里的等待时间或等待条件暂停' : undefined
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.schedule !== undefined ? { schedule: patch.schedule } : {}),
-      ...(skip ? { skipScheduleUntil: skip.until } : {}),
       ...(patch.notBefore !== undefined ? { notBefore: patch.notBefore ?? '' } : {}),
-      ...(release.length > 0 ? { note: release.join('；') } : {})
+      ...(release ? { note: release } : {})
     })
   }
 
-  /** 只跳过执行时段的这一次等待（TK-613）：到下一个窗口开始为止。 */
-  private async scheduleSkip(ctx: ProjectContext, taskId: string): Promise<{ until: string; note: string } | undefined> {
-    const { schedule } = await ctx.board.getTask(taskId)
-    const next = schedule ? nextWindowStart(schedule, this.h.deps.now?.() ?? Date.now()) : undefined
-    if (!schedule || next === undefined) return undefined
-    const tz = schedule.tz ? ` ${schedule.tz}` : '（本机时区）'
-    return {
-      until: new Date(next).toISOString(),
-      note: `执行时段 ${formatWindow(schedule)} 保留，只跳过这一次：到 ${formatInTz(new Date(next), schedule.tz)}${tz} 下一个时段开始前都视为在时段内`
-    }
+  /** 「现在就做」（D-150）：只有用户能用，不提供 MCP 工具。开始后立即触发一轮派单。 */
+  async startTaskNow(windowId: WindowId, taskId: string, seen: readonly string[]): Promise<StartNowResult> {
+    const ctx = this.h.requireBound(windowId)
+    const { slug } = ctx.cfg
+    const result = await startTaskNow(
+      { board: ctx.board, project: slug, resources: () => this.h.resources.snapshot(), dispatch: (id) => this.h.taskCycle.waits.get(slug)?.[id], now: () => this.h.deps.now?.() ?? Date.now() },
+      taskId,
+      seen
+    )
+    if (result.status === 'started') void this.h.checkDispatch()
+    return result
   }
 
   /** 用户在任务详情里修改难度级别（D-40）/ 需要压力段（TK-438）：校验与写进展由 BoardStore 负责；改完立即触发一轮派单。 */
@@ -116,23 +111,18 @@ export class ReleaseGitService {
   }
 
   /**
-   * 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null = 解除挂起（回 todo）；否则挂起并记录等什么。
+   * 用户在任务详情让任务先等着（TK-159）：挂起并记录等什么。
    * 进行中（in_progress / rejected）的任务被挂起时，同时通知原负责人提交进度、去领别的任务。
    */
-  async setTaskBlocked(windowId: WindowId, taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void> {
+  async setTaskBlocked(windowId: WindowId, taskId: string, waitFor: { discussions?: string[]; reason?: string; note?: string }): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const before = await ctx.board.getTask(taskId)
-    if (waitFor === null) {
-      if (before.status !== 'blocked') throw new Error(`任务 ${taskId} 当前是 ${before.status}，不是挂起状态`)
-      await ctx.board.updateTask(taskId, USER, { status: 'todo', note: '用户解除挂起' })
-      return
-    }
     await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
     const owner = before.assignee
     if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
       this.h.injectorFor(ctx, owner).enqueueOnce(
         `task-blocked:${taskId}:${Date.now()}`,
-        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
+        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
       )
     }
   }

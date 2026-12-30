@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectInWindow, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -107,4 +109,47 @@ test('搜索与过滤：⌘F 聚焦、命中计数与跳转、按类型过滤后
   await page.locator('[data-testid="timeline-filter-actor"] label').first().click()
   await expect(actorToggle).toHaveText(/^会话 · 1 ▾$/)
   await page.locator('[data-testid="timeline-filter-clear"]').click()
+})
+
+test('例行状态变化默认不显示，类型过滤里勾选「忙闲与休眠」后出现（TK-635）', async () => {
+  const { window, electronApp, env } = cur()
+  const dir = join(env.dataDir, 'projects', 'rho')
+  mkdirSync(dir, { recursive: true })
+  const ev = (seq: number, kind: string, text: string): string => JSON.stringify({ seq, ts: `2026-01-01T00:0${seq}:00.000Z`, actor: 'flagship', kind, text })
+  writeFileSync(
+    join(dir, 'events.jsonl'),
+    `${[ev(1, 'session_status', '会话 rho-worker-1 状态：idle → busy'), ev(2, 'session_status', '会话 rho-worker-1 状态：busy → offline'), ev(3, 'session_status', '会话 rho-worker-1 休眠：项目空闲自动休眠')].join('\n')}\n`
+  )
+  // 单独跑时在本窗口建项目；前一个用例建过项目后，从「新项目」开新窗口
+  let page: Page = window
+  if (await window.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).isVisible().catch(() => false)) {
+    await createProjectViaUi(window, { name: 'Rho', repoPath: env.repoPath })
+  } else {
+    const opened = electronApp.waitForEvent('window')
+    await window.locator('.sidebar-footer button', { hasText: '新项目' }).click()
+    page = await opened
+    await page.waitForLoadState('domcontentloaded')
+    await fillNewProjectInWindow(page, { name: 'Rho', repoPath: env.repoPath })
+  }
+
+  const timeline = page.locator('[data-testid="timeline"]')
+  const expandAll = async (): Promise<void> => {
+    for (const head of await timeline.locator('.event-group-head[aria-expanded="false"]').all()) await head.click()
+  }
+  await expect(timeline.locator('[data-testid="event-group"]').first()).toBeVisible({ timeout: 30_000 })
+  await expandAll()
+  await expect(timeline.getByText('busy → offline')).toBeVisible()
+  await expect(timeline.getByText('idle → busy')).toHaveCount(0)
+  await expect(timeline.getByText('项目空闲自动休眠')).toHaveCount(0)
+
+  await page.locator('[data-testid="timeline-filter-category-toggle"]').click()
+  await page.locator('[data-testid="timeline-filter-routine"]').check()
+  await page.screenshot({ path: screenshotPath('tk635-routine-filter') })
+  await page.keyboard.press('Escape')
+  await expect(async () => {
+    await expandAll()
+    await expect(timeline.getByText('idle → busy')).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 30_000 })
+  await expect(timeline.getByText('项目空闲自动休眠')).toBeVisible()
+  await page.screenshot({ path: screenshotPath('tk635-routine-shown') })
 })
