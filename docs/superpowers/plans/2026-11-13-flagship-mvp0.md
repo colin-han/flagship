@@ -252,7 +252,7 @@ export interface AgentListEntry { // `claude agents --json` 一行
   - `path occupied by non-worktree throws`：目录里放普通文件 → 抛错，且未创建分支。
   - `integration uses repo dir when main branch is checked out there`：mainBranch=`main` → dir 为 repoPath；mainBranch=`develop` → dir 为 `<worktreeRoot>/integration`。
 - [ ] **Step 2–4:** FAIL → 实现（`child_process.execFile('git', …)`，不经 shell）→ PASS + lint。
-- [ ] **Step 5: 提交** `git commit -m "feat(git): worktree 管理与集成目录解析"`。
+- [ ] **Step 5: 提交** `git commit -m "feat(git): worktree 管理与主工作目录解析"`。
 
 ### Task 7: env profile 与 claude CLI 封装
 
@@ -350,7 +350,7 @@ export interface AgentListEntry { // `claude agents --json` 一行
   - `initialPromptFor(role)`：triage/worker/reviewer 为"调用 session_hello 后待命"；architect 为"调用 session_hello，然后根据项目目标起草/完善 docs/requirements/，并在 D-1 中列出待澄清问题（文档改动走任务分支 + merge_request）"。
   - `createProject(input: ProjectConfig, deps): Promise<void>`：`validateSlug` → `assertRepoAndBranch` → 对每个非 repo 会话 `resolveSessionCwd`+`ensureWorktree` → `ProjectStore.save` → 若无 D-1 则 `createDiscussion({title:'requirement', needsUser:false, createdBy:'flagship-app', linkedDocs:['docs/requirements/'], body: goal})` 并订阅 architect → `SessionManager.reconcile()`。git 校验失败时不写任何项目文件。
   - `class TriageBridge { constructor(write: (sessionName: string, text: string) => void, triageName: string); userInput(text: string): void; discussionReplied(d: Discussion, replyBody: string): void }`：`userInput` 原样写入；`discussionReplied` 写 `[flagship-event] 用户回复了 <id>《<title>》，请用 SendMessage 转发给订阅者：<subscribers 逗号分隔>。回复内容：\n<body>`；写入序列使用 Task 2 的 `INPUT`。
-- 提示词内容要点按设计文档第 7 节逐条写入（triage 只分诊、默认转 architect、用 `route_note` 与 `post_to_user`；worker 的分支/提交/不 push 规则与 `merge_request` 后 SendMessage reviewer；reviewer 在集成目录 `git status --porcelain` 为空且在主工作分支才合并，`git merge --no-ff`，冲突 `git merge --abort` + `merge_result` + SendMessage worker；工作区不干净时 `post_to_user` 报告且不合并；公共部分：会话名单、需要用户确认的事建讨论话题、遵守仓库 CLAUDE.md）。
+- 提示词内容要点按设计文档第 7 节逐条写入（triage 只分诊、默认转 architect、用 `route_note` 与 `post_to_user`；worker 的分支/提交/不 push 规则与 `merge_request` 后 SendMessage reviewer；reviewer 在主工作目录 `git status --porcelain` 为空且在主工作分支才合并，`git merge --no-ff`，冲突 `git merge --abort` + `merge_result` + SendMessage worker；工作区不干净时 `post_to_user` 报告且不合并；公共部分：会话名单、需要用户确认的事建讨论话题、遵守仓库 CLAUDE.md）。
 
 - [ ] **Step 1: 写失败测试**
   - `renderPrompt replaces all placeholders`：结果不含 `{{`，含 `flagship-reviewer` 与 `develop`。

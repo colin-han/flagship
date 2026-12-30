@@ -180,7 +180,7 @@ describe('Releaser', () => {
 describe('develop 同步结果 (TK-85)', () => {
   it('parseDevelopSync 解析脚本输出的标记行；没有标记（旧脚本）返回 undefined', () => {
     expect(parseDevelopSync('[release] 发布完成\nFLAGSHIP_DEVELOP_SYNC=synced\n')).toEqual({ status: 'synced' })
-    expect(parseDevelopSync('x\nFLAGSHIP_DEVELOP_SYNC=unsynced\nFLAGSHIP_DEVELOP_SYNC_REASON=集成目录不干净\n')).toEqual({ status: 'unsynced', reason: '集成目录不干净' })
+    expect(parseDevelopSync('x\nFLAGSHIP_DEVELOP_SYNC=unsynced\nFLAGSHIP_DEVELOP_SYNC_REASON=主工作目录不干净\n')).toEqual({ status: 'unsynced', reason: '主工作目录不干净' })
     expect(parseDevelopSync('FLAGSHIP_DEVELOP_SYNC=skipped')).toEqual({ status: 'skipped' })
     expect(parseDevelopSync('没有标记')).toBeUndefined()
     expect(parseDevelopSync('FLAGSHIP_DEVELOP_SYNC=weird')).toBeUndefined()

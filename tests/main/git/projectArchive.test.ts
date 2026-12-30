@@ -114,7 +114,7 @@ describe('纯函数', () => {
   })
   it('sessionWorktreeDirs：worktree 类按角色，integration 合并为一个，repo 类不算', () => {
     const cfg = { worktreeRoot: '/w', sessions: [...project().sessions, { role: 'reviewer', model: 's', cwd: 'integration' as const, modelProvider: 'x' }, { role: 'r2', model: 's', cwd: 'integration' as const, modelProvider: 'x' }] }
-    expect(sessionWorktreeDirs(cfg).map((d) => d.dir)).toEqual(['/w/worker-1', '/w/worker-2', '/w/worker-3', '/w/integration'])
+    expect(sessionWorktreeDirs(cfg, '/none').map((d) => d.dir)).toEqual(['/w/worker-1', '/w/worker-2', '/w/worker-3', '/w/integration'])
   })
 })
 

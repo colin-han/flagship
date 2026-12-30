@@ -440,11 +440,11 @@ export class QuickChangeService {
       return `${why}，完成后自动合入`
     }
     // 被挡住：排队，解除后自动合入；同一个原因只在讨论里写一次
-    const why = r.block === 'release_lock' ? '正在发布' : r.block === 'artifact_lock' ? 'app 正在写入文档' : `集成目录不干净：${r.detail}`
+    const why = r.block === 'release_lock' ? '正在发布' : r.block === 'artifact_lock' ? 'app 正在写入文档' : `主工作目录不干净：${r.detail}`
     if (approval.reason !== why) {
       if (!(await this.d.reviews.updateApproval(id, { ...approval, state: 'waiting', reason: why }))) return ''
       await this.d.board.replyDiscussion(id, this.d.appActor, `暂时没有合入：${why}。解除后自动合入`, 'discussing')
-      if (r.block === 'dirty') this.notify(id, `用户同意合入，但集成目录不干净，需要有人清理，清理后 app 自动合入：${r.detail}`)
+      if (r.block === 'dirty') this.notify(id, `用户同意合入，但主工作目录不干净，需要有人清理，清理后 app 自动合入：${r.detail}`)
     }
     this.arm()
     return `${why}，解除后自动合入`

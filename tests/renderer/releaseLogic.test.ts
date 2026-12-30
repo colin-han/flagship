@@ -32,7 +32,7 @@ describe('developSyncText (TK-85)', () => {
   it('已同步 / 跳过 / 未同步（带原因）/ 没有结果', () => {
     expect(developSyncText({ status: 'synced' })).toBe('；develop 已同步到 main')
     expect(developSyncText({ status: 'skipped' })).toContain('已跳过')
-    expect(developSyncText({ status: 'unsynced', reason: '集成目录不干净' })).toBe('；⚠ develop 未同步：集成目录不干净')
+    expect(developSyncText({ status: 'unsynced', reason: '主工作目录不干净' })).toBe('；⚠ develop 未同步：主工作目录不干净')
     expect(developSyncText(undefined)).toBe('')
     const info = describeRelease({ phase: 'done', version: '1.2.3', logFile: '/l', developSync: { status: 'unsynced', reason: 'x' } })
     expect(info?.text).toContain('已发布 v1.2.3')

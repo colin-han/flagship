@@ -1,3 +1,4 @@
+import { MERGE_DIR_NAME } from '../../shared/roles'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -367,7 +368,7 @@ export class ProjectLifecycleService {
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
     }
-    // triage / task-manager 的工作目录从仓库目录改为集成目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
+    // triage / task-manager 的工作目录从仓库目录改为主工作目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
     for (const role of cwdMoved.roles) {
       await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
     }
@@ -630,11 +631,11 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
-    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[集成目录初始化] 补跑失败：', errMsg(e)))
+    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e)))
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
-    // 刷新集成目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
+    // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
     // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
     void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
@@ -651,7 +652,7 @@ export class ProjectLifecycleService {
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
-      // 尝试性主任务的确认：请求合并、任务变化、讨论里有回复或状态变化
+      // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
@@ -891,6 +892,7 @@ export class ProjectLifecycleService {
       sessionName: (role) => names[role] ?? role,
       label: (role) => {
         const s = cfg.sessions.find((x) => x.role === role)
+        if (!s && role === MERGE_DIR_NAME) return '合并目录'
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
@@ -914,9 +916,10 @@ export class ProjectLifecycleService {
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     const worktreeDirs: string[] = []
-    for (const { dir } of sessionWorktreeDirs(cfg)) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
+    const sessionDirs = sessionWorktreeDirs(cfg, this.h.deps.paths.projectDir(slug))
+    for (const { dir } of sessionDirs) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
     // 会话记录按 cwd 编码：repo 类会话用主仓库，其余用各自的 worktree
-    const cwds = new Set([cfg.repoPath, ...sessionWorktreeDirs(cfg).map((d) => d.dir)])
+    const cwds = new Set([cfg.repoPath, ...sessionDirs.map((d) => d.dir)])
     const projectsDir = join(homedir(), '.claude', 'projects')
     return { repoPath: cfg.repoPath, worktreeDirs, claudeDirs: [...cwds].map((c) => join(projectsDir, encodeProjectDir(c))) }
   }

@@ -238,7 +238,7 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
   }
 }
 
-/** app 合并用的目录就是 reviewer 的 worktree；没有 reviewer 会话的项目用同样的位置。 */
+/** reviewer 会话的目录；没有 reviewer 会话的项目用同样的位置。app 自动合并时搬成合并目录（review/mergeDir.ts），搬不了就接着用它。 */
 export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
@@ -263,7 +263,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     checkOff: async (ctx) => {
       const open = (await ctx.board.listTasks()).filter((t) => t.main && !isTaskClosed(t))
-      if (open.length > 0) throw new Error(`还有没做完的主任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
+      if (open.length > 0) throw new Error(`还有没做完的父任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)

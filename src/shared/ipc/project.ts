@@ -8,7 +8,7 @@ import type { ProjectSettingsFile, SettingsDiffEntry } from '../projectSettingsF
 export interface TaskDispatchPatch {
   level?: TaskLevel
   stressCheck?: boolean
-  /** 主任务的尝试性标记；改回普通只有用户可以 */
+  /** 父任务的尝试性标记；改回普通只有用户可以 */
   tentative?: boolean
 }
 

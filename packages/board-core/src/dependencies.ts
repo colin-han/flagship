@@ -5,7 +5,7 @@ export const DEPENDENCY_DONE: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['me
 
 export type DepInfo = Pick<Task, 'id' | 'status'> & Partial<Pick<Task, 'parentId'>>
 
-/** 子任务合入主任务分支只对同一个主任务内的依赖算满足，对外要等主任务合回主工作分支。 */
+/** 子任务合入父任务分支只对同一个父任务内的依赖算满足，对外要等父任务合回主工作分支。 */
 function isDone(dep: DepInfo, task: Partial<Pick<Task, 'parentId'>>, byId: ReadonlyMap<string, DepInfo>): boolean {
   if (!DEPENDENCY_DONE.has(dep.status)) return false
   if (dep.parentId === undefined || dep.status !== 'merged' || dep.parentId === task.parentId) return true
@@ -47,9 +47,9 @@ export function dependencyLabel(task: Pick<Task, 'dependsOn'> & Partial<Pick<Tas
 }
 
 /**
- * 校验设置 dependsOn：去重；引用的任务必须存在；不能依赖自己；不能形成循环；不能依赖别的主任务里的子任务。
- * selfId 为 undefined 表示新建任务（还没有 id，不可能被别人依赖）；parentId = 它所属的主任务。
- * 主任务要等全部子任务，查环时算作依赖它们。返回规范化后的列表。
+ * 校验设置 dependsOn：去重；引用的任务必须存在；不能依赖自己；不能形成循环；不能依赖别的父任务里的子任务。
+ * selfId 为 undefined 表示新建任务（还没有 id，不可能被别人依赖）；parentId = 它所属的父任务。
+ * 父任务要等全部子任务，查环时算作依赖它们。返回规范化后的列表。
  */
 export function validateDependsOn(selfId: string | undefined, deps: readonly string[], all: readonly (DepInfo & Pick<Task, 'dependsOn'>)[], parentId?: string): string[] {
   const list = [...new Set(deps.map((d) => d.trim()).filter(Boolean))]
@@ -58,10 +58,10 @@ export function validateDependsOn(selfId: string | undefined, deps: readonly str
     if (d === selfId) throw new Error(`任务 ${selfId} 不能依赖自己`)
     const dep = byId.get(d)
     if (!dep) throw new Error(`依赖的任务 ${d} 不存在`)
-    if (d === parentId) throw new Error(`子任务不能依赖自己的主任务 ${d}：主任务要等全部子任务完成`)
-    if (dep.parentId !== undefined && dep.parentId !== parentId) throw new Error(dep.parentId === selfId ? `${d} 是 ${selfId} 的子任务，不需要登记依赖` : `${d} 是主任务 ${dep.parentId} 的子任务，外面的任务只能依赖主任务 ${dep.parentId}`)
+    if (d === parentId) throw new Error(`子任务不能依赖自己的父任务 ${d}：父任务要等全部子任务完成`)
+    if (dep.parentId !== undefined && dep.parentId !== parentId) throw new Error(dep.parentId === selfId ? `${d} 是 ${selfId} 的子任务，不需要登记依赖` : `${d} 是父任务 ${dep.parentId} 的子任务，外面的任务只能依赖父任务 ${dep.parentId}`)
   }
-  // 从每个依赖出发沿 dependsOn（主任务另加它的子任务）走，走回自己或所属主任务即成环
+  // 从每个依赖出发沿 dependsOn（父任务另加它的子任务）走，走回自己或所属父任务即成环
   const seen = new Set<string>()
   const stack = [...list]
   while (stack.length > 0) {

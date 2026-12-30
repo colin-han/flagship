@@ -111,7 +111,7 @@ describe('findCheckout', () => {
 })
 
 describe('新 worktree', () => {
-  it('先更新集成目录的依赖，再克隆，删掉缓存，然后在 worktree 里安装', async () => {
+  it('先更新主工作目录的依赖，再克隆，删掉缓存，然后在 worktree 里安装', async () => {
     const r = await rig()
     expect(await setupWorktree({ cwd: worktree }, r.deps)).toEqual({ code: 0, cloned: true })
     expect(r.yarnCalls).toEqual(['integration: install --immutable', 'worker: install --immutable'])
@@ -124,8 +124,8 @@ describe('新 worktree', () => {
   it.each<[string, Options, string]>([
     ['不是 macOS', { platform: 'linux' }, '不是 macOS'],
     ['没有检出主工作分支的目录', { env: { FLAGSHIP_MAIN_BRANCH: 'other' } }, '没有找到检出 other 的目录'],
-    ['集成目录安装失败', { failYarn: { 'integration:install': 1 } }, 'yarn install --immutable 失败'],
-    ['集成目录安装后工作区变了', { statusAfterInstall: ' M yarn.lock' }, 'git status 有变化'],
+    ['主工作目录安装失败', { failYarn: { 'integration:install': 1 } }, 'yarn install --immutable 失败'],
+    ['主工作目录安装后工作区变了', { statusAfterInstall: ' M yarn.lock' }, 'git status 有变化'],
     ['克隆失败（半截目录删掉）', { cloneError: 'not supported' }, 'not supported']
   ])('%s：照常安装', async (_name, options, reason) => {
     const r = await rig(options)
@@ -176,7 +176,7 @@ describe('已有 node_modules', () => {
   })
 
   it.each<[string, Options]>([
-    ['集成目录安装失败', { failYarn: { 'integration:install': 1 } }],
+    ['主工作目录安装失败', { failYarn: { 'integration:install': 1 } }],
     ['克隆失败', { cloneError: 'boom' }],
     ['worktree 安装失败', { failYarn: { 'worker:install': 1 } }],
     ['类型检查失败', { failYarn: { 'worker:typecheck': 1 } }]
@@ -243,11 +243,11 @@ describe('已有 node_modules', () => {
   })
 
   it.each<[string, () => string, Record<string, string>]>([
-    ['当前目录就是集成目录', () => integration, {}],
+    ['当前目录就是主工作目录', () => integration, {}],
     ['FLAGSHIP_INTEGRATION=1', () => worktree, { FLAGSHIP_INTEGRATION: '1' }]
   ])('%s：--replace 也只安装', async (_name, dir, env) => {
     const r = await rig({ env })
-    expect(await setupWorktree({ cwd: dir(), replace: true }, r.deps)).toMatchObject({ code: 0, cloned: false, reason: '当前目录是集成目录' })
+    expect(await setupWorktree({ cwd: dir(), replace: true }, r.deps)).toMatchObject({ code: 0, cloned: false, reason: '当前目录是主工作目录' })
     expect(r.yarnCalls).toHaveLength(1)
   })
 })

@@ -156,7 +156,7 @@ export class StressService {
     return this.serial(async () => {
       const t = await this.deps.board.getTask(taskId).catch(() => undefined)
       if (!t || t.status !== 'merged' || !t.stressCheck || t.stressPending) return
-      // 子任务还不在主工作分支里，主任务的压力段在验收时跑过了：都不进清单，也就不会拦截发布
+      // 子任务还不在主工作分支里，父任务的压力段在验收时跑过了：都不进清单，也就不会拦截发布
       if (t.parentId !== undefined || t.main) return
       if (this.deps.stressCommands().length === 0) {
         this.deps.log?.(`[压力段] ${taskId} 标记了需要压力段，但项目没有声明压力段命令，不进入待跑清单`)
@@ -213,7 +213,7 @@ export class StressService {
       await this.write({ seq: Math.max(f.seq, n), running })
       await this.deps.appendEvent({ actor, kind: 'stress_check', text: `${f.running ? '重新开始' : '开始'}压力段 #${n}：覆盖 ${running.covered.join('、')}${head ? `（${head.slice(0, 7)}）` : ''}` })
       return [
-        `已开始压力段 #${n}，覆盖 ${running.covered.join('、')}。在你自己的 worktree 里切到主工作分支最新提交（git switch --detach <主工作分支>，工作区干净；不占用集成目录）后按顺序执行：`,
+        `已开始压力段 #${n}，覆盖 ${running.covered.join('、')}。在你自己的 worktree 里切到主工作分支最新提交（git switch --detach <主工作分支>，工作区干净；不占用主工作目录）后按顺序执行：`,
         '',
         ...commands.map((c) => `    ${c}`),
         '',

@@ -93,7 +93,7 @@ describe('预检与补全（真实 git）', () => {
       const done = await applyFixes(req, ['createMainBranch', 'gitignore', 'claudeMd'], { name: 'Demo' }, deps)
       expect(done).toHaveLength(3)
       const after = await runPreflight(req, deps)
-      // 补全的文件已自动提交在 develop 上，集成目录干净：预检全部通过
+      // 补全的文件已自动提交在 develop 上，主工作目录干净：预检全部通过
       expect(after.filter((i) => i.level !== 'ok')).toEqual([])
       const wt = path.join(tmp, 'wts', 'integration')
       expect(await fs.readFile(path.join(wt, '.gitignore'), 'utf8')).toBe('node_modules\n.env.local\n')
@@ -102,7 +102,7 @@ describe('预检与补全（真实 git）', () => {
       expect(await git(repo, 'rev-list', '--count', `${head}..develop`)).toBe('1')
       expect((await git(repo, 'show', '--name-only', '--format=%s', 'develop')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
       expect(done.join('；')).toMatch(/已提交 [0-9a-f]{7,}，在主工作分支 develop 上/)
-      // 仓库目录还在 main 上，历史与工作区都没变（补全的文件只出现在集成目录）
+      // 仓库目录还在 main 上，历史与工作区都没变（补全的文件只出现在主工作目录）
       expect(await git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
       expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
       expect(await git(repo, 'status', '--porcelain')).toBe('')
@@ -449,14 +449,14 @@ describe('预检与补全（真实 git）', () => {
     const files: PreflightFixId[] = ['gitignore', 'claudeMd']
 
     it(
-      '仓库目录检出 main、主工作分支 feature/x 已存在：补全的提交在 feature/x 上，集成目录干净；main 的工作区与历史不变',
+      '仓库目录检出 main、主工作分支 feature/x 已存在：补全的提交在 feature/x 上，主工作目录干净；main 的工作区与历史不变',
       async () => {
         const { req, head, integration } = await split()
         expect((await runPreflight(req, deps)).filter((i) => i.fix).map((i) => i.fix?.id)).toEqual(files)
-        expect(await exists(integration)).toBe(false) // 集成目录还没创建
+        expect(await exists(integration)).toBe(false) // 主工作目录还没创建
         const done = await applyFixes(req, files, { name: 'Demo' }, deps)
         expect(done.join('；')).toMatch(/已更新 \.gitignore.*已提交 [0-9a-f]{7,}，在主工作分支 feature\/x 上.*已生成 CLAUDE\.md.*在主工作分支 feature\/x 上/)
-        // 集成目录由 app 从 feature/x 建出：检出主工作分支，补全的两个文件已提交，工作区干净
+        // 主工作目录由 app 从 feature/x 建出：检出主工作分支，补全的两个文件已提交，工作区干净
         expect(await git(integration, 'symbolic-ref', '--short', 'HEAD')).toBe('feature/x')
         expect((await git(integration, 'show', '--name-only', '--format=%s', 'HEAD')).split('\n')).toEqual(['chore: 补全 .gitignore / CLAUDE.md（Flagship 新建项目）', '', '.gitignore', 'CLAUDE.md'])
         expect(await git(integration, 'status', '--porcelain')).toBe('')
@@ -474,7 +474,7 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      '只建分支、不补文件时照旧：主工作分支与发布分支都从基线创建，不建集成目录',
+      '只建分支、不补文件时照旧：主工作分支与发布分支都从基线创建，不建主工作目录',
       async () => {
         const { req, head, integration } = await split('missing')
         const done = await applyFixes({ ...req, releaseBranch: 'rel' }, ['createMainBranch', 'createReleaseBranch'], { name: 'Demo' }, deps)
@@ -500,7 +500,7 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      '主工作分支已经检出在别的 worktree：预检看那里的文件，补全也在那里提交，不再另建集成目录',
+      '主工作分支已经检出在别的 worktree：预检看那里的文件，补全也在那里提交，不再另建主工作目录',
       async () => {
         const { req, head, integration } = await split()
         const elsewhere = path.join(tmp, 'elsewhere', 'feature-x')
@@ -525,13 +525,13 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      '集成目录建不出来：补全失败并说明原因，不退回仓库目录；仓库目录没有被改动，移开占位目录后再补全成功',
+      '主工作目录建不出来：补全失败并说明原因，不退回仓库目录；仓库目录没有被改动，移开占位目录后再补全成功',
       async () => {
         const { req, head, integration } = await split()
-        // 集成目录的位置已经被一个普通目录占着（不是本仓库的 worktree）
+        // 主工作目录的位置已经被一个普通目录占着（不是本仓库的 worktree）
         await fs.mkdir(integration, { recursive: true })
         await fs.writeFile(path.join(integration, 'note.txt'), 'x')
-        await expect(applyFixes(req, files, { name: 'Demo' }, deps)).rejects.toThrow(/无法准备集成目录（主工作分支 feature\/x 的 worktree）.*仓库目录 .* 没有改动：.*不是仓库 .* 的 worktree/)
+        await expect(applyFixes(req, files, { name: 'Demo' }, deps)).rejects.toThrow(/无法准备主工作目录（主工作分支 feature\/x 的 worktree）.*仓库目录 .* 没有改动：.*不是仓库 .* 的 worktree/)
         expect(await fs.readFile(path.join(integration, 'note.txt'), 'utf8')).toBe('x')
         await mainUntouched(head)
         expect(await git(repo, 'rev-list', '--count', 'main..feature/x')).toBe('0')
@@ -545,7 +545,7 @@ describe('预检与补全（真实 git）', () => {
     )
 
     it(
-      '仓库目录是游离 HEAD（没有检出任何分支）：同样到集成目录补全，仓库目录不动',
+      '仓库目录是游离 HEAD（没有检出任何分支）：同样到主工作目录补全，仓库目录不动',
       async () => {
         const { req, head, integration } = await split()
         await git(repo, 'checkout', '-q', '--detach')

@@ -130,7 +130,7 @@ describe('ensureWorktree', () => {
   })
   it('并发确保同一目录：全部成功，不撞 already exists（TK-65）', async () => {
     const wt = path.join(tmp, 'wts', 'race')
-    // 多个调用方（补全 / 创建项目 / 会话启动）同时确保同一集成目录：输家重验后按复用成功，而不是报错
+    // 多个调用方（补全 / 创建项目 / 会话启动）同时确保同一主工作目录：输家重验后按复用成功，而不是报错
     const results = await Promise.all(Array.from({ length: 6 }, () => ensureWorktree(repo, wt, { branch: 'develop' })))
     expect(results.every((r) => r === 'created' || r === 'reused')).toBe(true)
     expect(results.some((r) => r === 'created')).toBe(true)

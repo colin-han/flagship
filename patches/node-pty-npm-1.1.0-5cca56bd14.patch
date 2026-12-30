@@ -1,0 +1,17 @@
+diff --git a/src/unix/spawn-helper.cc b/src/unix/spawn-helper.cc
+index 8066328f5d16b59f5278e2f49d6478950ec721d4..7fdcdec6bd46adee6fd92394f9066d8916688483 100644
+--- a/src/unix/spawn-helper.cc
++++ b/src/unix/spawn-helper.cc
+@@ -8,7 +8,12 @@ int main (int argc, char** argv) {
+   // open implicit attaches a process to a terminal device if:
+   // - process has no controlling terminal yet
+   // - O_NOCTTY is not set
++  // If the parent died already (master closed), open() never returns on macOS
++  // and the orphaned helper stays forever: let SIGALRM end it. The alarm
++  // survives exec, so cancel it once the open has returned.
++  alarm(10);
+   close(open(slave_path, O_RDWR));
++  alarm(0);
+ 
+   char *cwd = argv[1];
+   char *file = argv[2];

@@ -11,14 +11,14 @@ import type { AppController } from '../appController'
 /** ProjectIconService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ProjectIconServiceHost = Pick<AppController, 'contexts' | 'deps' | 'store'>
 
-/** 集成目录位置缓存多久（每次解析要起 git 进程；图标在侧栏里频繁重绘） */
+/** 主工作目录位置缓存多久（每次解析要起 git 进程；图标在侧栏里频繁重绘） */
 const ROOT_TTL_MS = 30_000
 
 type RootResult = { dir: string; error?: undefined } | { dir?: undefined; error: string }
 
 /**
  * 项目图标文件（TK-99）。
- * 图标是主工作分支上的文件，所以**已有项目**的图标一律在集成目录（检出主工作分支的目录，本机看板 TK-48）里找，
+ * 图标是主工作分支上的文件，所以**已有项目**的图标一律在主工作目录（检出主工作分支的目录，本机看板 TK-48）里找，
  * 不碰项目的仓库目录 repoPath——仓库目录检出的可能是别的分支，那个分支上可以没有这个文件。
  * 新建项目表单 / 建项目助手里项目还不存在（项目创建是这条规则的例外），按界面给的仓库目录找：界面同时给出 slug，
  * slug 对得上一个已有项目、且仓库目录也与它一致时，才按已有项目处理。
@@ -26,7 +26,7 @@ type RootResult = { dir: string; error?: undefined } | { dir?: undefined; error:
 export class ProjectIconService {
   /** 仓库图标文件的读取缓存（按 mtime，TK-99） */
   private readonly iconFiles: IconFileCache
-  /** 已有项目的集成目录（按 slug 缓存一小段时间） */
+  /** 已有项目的主工作目录（按 slug 缓存一小段时间） */
   private readonly roots = new Map<string, { repoPath: string; at: number; result: RootResult }>()
 
   private readonly h: ProjectIconServiceHost
@@ -45,7 +45,7 @@ export class ProjectIconService {
     return this.h.contexts.get(slug)?.cfg ?? this.h.store.get(slug).catch(() => undefined)
   }
 
-  /** 已有项目的集成目录；还没创建时返回原因（不退回仓库目录）。 */
+  /** 已有项目的主工作目录；还没创建时返回原因（不退回仓库目录）。 */
   private async integrationRootOf(cfg: ProjectConfig): Promise<RootResult> {
     const hit = this.roots.get(cfg.slug)
     const now = Date.now()
@@ -57,7 +57,7 @@ export class ProjectIconService {
   }
 
   /**
-   * 图标文件所在的目录。slug 是已有项目、且界面给的仓库目录就是它的仓库目录时用该项目的集成目录；
+   * 图标文件所在的目录。slug 是已有项目、且界面给的仓库目录就是它的仓库目录时用该项目的主工作目录；
    * 否则（项目还不存在）用界面给的仓库目录。
    */
   async iconRootDir(slug: string, repoPath: string): Promise<string> {

@@ -35,8 +35,8 @@ export function ProjectIconView({ project, size = 40 }: { project: Pick<ProjectC
 
 /**
  * 底层方块：icon 缺省 / 读取失败时画默认字母图标。
- * 仓库文件图标需要 source 说明去哪里读：不带 repoPath = 已保存的项目（按 slug，主进程去它的集成目录里找）；带 repoPath = 选择器预览，
- * 同时带上组件的 slug（项目已存在时主进程同样去集成目录里找，本机看板 TK-48）。
+ * 仓库文件图标需要 source 说明去哪里读：不带 repoPath = 已保存的项目（按 slug，主进程去它的主工作目录里找）；带 repoPath = 选择器预览，
+ * 同时带上组件的 slug（项目已存在时主进程同样去主工作目录里找，本机看板 TK-48）。
  */
 export function IconTile({
   icon,
@@ -53,7 +53,7 @@ export function IconTile({
   source?: { path: string; repoPath?: string }
 }): React.JSX.Element {
   const radius = Math.round(size * 0.25)
-  // 已保存的项目按 slug 读；选择器预览带上 slug：它是已有项目时主进程去集成目录里找（本机看板 TK-48）
+  // 已保存的项目按 slug 读；选择器预览带上 slug：它是已有项目时主进程去主工作目录里找（本机看板 TK-48）
   const fileSource: Parameters<typeof useFileIconData>[0] =
     isFileIcon(icon) && source ? (source.repoPath === undefined ? { slug } : { slug, repoPath: source.repoPath, path: source.path }) : undefined
   const file = useFileIconData(fileSource)

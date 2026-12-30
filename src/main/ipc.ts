@@ -399,7 +399,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.openRunStatMessage, (_e, p: unknown, r: unknown) => c.openRunStatMessage(parse(costSlug, p, 'project'), parse(z.string().regex(/^((TK|D)-|#)\d+$/), r, 'ref')))
   handle(IPC.projectIconData, (_e, slug: unknown) => c.projectIconData(parse(costSlug, slug, 'slug')))
   handle(IPC.crossProjectThreads, (_e, slug: unknown) => c.crossProjectThreads(slugArg(slug)))
-  // 图标文件（TK-99）：已有项目（slug 对得上）在它的集成目录里找，项目还不存在时按界面给的仓库目录（本机看板 TK-48）
+  // 图标文件（TK-99）：已有项目（slug 对得上）在它的主工作目录里找，项目还不存在时按界面给的仓库目录（本机看板 TK-48）
   const iconSlug = z.string().max(64)
   handle(IPC.previewIconFile, (_e, slug: unknown, repo: unknown, p: unknown) => c.previewIconFile(parse(iconSlug, slug, 'slug'), parse(absPath, repo, 'repoPath'), parse(z.string().max(500), p, 'path')))
   handle(IPC.listIconCandidates, (_e, slug: unknown, repo: unknown) => c.listIconCandidates(parse(iconSlug, slug, 'slug'), parse(absPath, repo, 'repoPath')))
@@ -453,12 +453,12 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.testProfileConnection, (_e, name: unknown) => c.testProfileConnection(parse(profileNameSchema, name, 'name')))
   // 主入口 `/` 的 skill 列表（TK-337）：只读扫描，缓存约 30 秒
-  // 缓存按项目（slug）：每次重新扫描都重新解析集成目录的位置（本机看板 TK-48）
+  // 缓存按项目（slug）：每次重新扫描都重新解析主工作目录的位置（本机看板 TK-48）
   const skillCache = new SkillCache(async (slug) => {
     const p = await c.store.get(slug)
     if (!p) return []
-    // 项目级 skill 是主工作分支上的文件：在集成目录（检出主工作分支的目录）里扫，不读仓库目录的工作区；
-    // 集成目录还没创建时只有用户级与插件的
+    // 项目级 skill 是主工作分支上的文件：在主工作目录（检出主工作分支的目录）里扫，不读仓库目录的工作区；
+    // 主工作目录还没创建时只有用户级与插件的
     const loc = await integrationLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
     return scanSkills({ repoPath: p.repoPath, projectDir: loc.exists ? loc.dir : null, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) })
   })

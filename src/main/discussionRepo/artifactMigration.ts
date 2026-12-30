@@ -15,7 +15,7 @@ import type { RepoDocService } from './repoDocService'
  * 1. 有讨论记录或被 Pin 的文档，各新建一个已定论、绑定该文件的讨论，记录按原时间与发言人导入（已绑定过的文件跳过）；
  * 2. 主工作分支上用一个提交删除全部 `.discussion.json`（回复不入库）；
  * 3. `artifacts/state.json` 改名留档，写完成标记。
- * 仓库里的读、删、提交都在集成目录（检出主工作分支的目录，本机看板 TK-47）进行，不在仓库目录 `repoPath`。
+ * 仓库里的读、删、提交都在主工作目录（检出主工作分支的目录，本机看板 TK-47）进行，不在仓库目录 `repoPath`。
  */
 
 export const MIGRATION_MARKER = 'migrated-to-discussions.json'

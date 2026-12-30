@@ -16,7 +16,7 @@ import { TopicFrame } from './HtmlTopic'
 import { Markdown } from './Markdown'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 
-/** 文件预览详情（TK-488 / TK-37）：只读预览集成目录里的文件（md / html / 图片 / 纯文本），底部输入框发起 / 续写与该文件关联的讨论。 */
+/** 文件预览详情（TK-488 / TK-37）：只读预览主工作目录里的文件（md / html / 图片 / 纯文本），底部输入框发起 / 续写与该文件关联的讨论。 */
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 

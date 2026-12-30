@@ -10,6 +10,8 @@ import { MergeDeferTracker } from '../../../src/main/project/mergeNotice'
 import { recordMerged } from '../../../src/main/project/mergeRecord'
 import { STRESS_MARKER, StressService } from '../../../src/main/project/stressRuns'
 import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, type AppMergerDeps } from '../../../src/main/review/appMerger'
+import { MergeDirectory } from '../../../src/main/review/mergeDir'
+import { processesIn } from '../../../src/main/review/leftoverProcess'
 import type { DecisionReviewer, DecisionReviewResult } from '../../../src/main/review/decisionReview'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
@@ -141,7 +143,7 @@ interface App {
 }
 
 /** 一次「启动」；重启 = 再来一个。 */
-async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed' } = {}): Promise<App> {
+async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: number; crashAt?: 'landed' | 'committed' } = {}): Promise<App> {
   let dead = false
   const inflight = new Set<Promise<unknown>>()
   const never = new Promise<never>(() => undefined)
@@ -185,7 +187,7 @@ async function boot(over: { timeoutSec?: number; crashAt?: 'landed' | 'committed
   const deps: AppMergerDeps = {
     dir: data, board: b, events, git: g, exists, stress,
     repo: () => ({ path: repo, mainBranch: MAIN }),
-    worktree: async () => wt,
+    worktree: over.worktree ?? (async () => wt),
     mergeChecks: () => checks,
     exec: live((o) => runSetupCommand({ ...o, ...(isRealGroup ? {} : inProcess()), timeoutSec: over.timeoutSec ?? o.timeoutSec, env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })),
     review: live((i, s) => { reviewCalls++; return review(i, s) }),
@@ -273,9 +275,25 @@ describe('合并与检查', () => {
     const done = await board.getTask(b.id)
     expect(done.mergeCommit).toBe(main())
     expect(git(repo, 'log', '-1', '--format=%s', MAIN)).toMatch(new RegExp(`^Merge branch 'task/${b.id}' into review/${b.id}-`))
-    expect(existsSync(path.join(repo, 'docs/x.md'))).toBe(true) // 集成目录跟着更新
+    expect(existsSync(path.join(repo, 'docs/x.md'))).toBe(true) // 主工作目录跟着更新
     expect(git(repo, 'status', '--porcelain')).toBe('')
     expect([await results(a.id), await results(b.id), reviewCalls]).toEqual([1, 1, 0])
+    await expectClean()
+  })
+
+  both('合并目录从 reviewer 搬成 merge，搬完照常检查和合并（D-161）', async () => {
+    const t = await reviewTask('src/b.ts', 'b\n')
+    const old = wt
+    const at = (name: string): string => path.join(tmp, 'wts', name)
+    const dir = new MergeDirectory({
+      dir: data, wanted: () => true, repo: () => repo, pathOf: async (n) => at(n), git: realGit(), exists: async (p) => existsSync(p),
+      inUse: isRealGroup ? processesIn : async () => undefined, ensure: async () => false, setup: async () => undefined, log: () => undefined
+    })
+    checks = { commands: [isRealGroup ? `pwd >> "${tmp}/ran"` : LOG(at('merge'))] } // 假 shell 没有 pwd
+    await boot({ worktree: (create) => (create ? dir.prepare() : dir.locate()) })
+    await reaches(t.id, 'merged')
+    wt = at('merge')
+    expect([existsSync(old), await ran()]).toEqual([false, [wt]])
     await expectClean()
   })
 
@@ -449,7 +467,7 @@ describe('作废', () => {
   })
 })
 
-describe('锁与集成目录', () => {
+describe('锁与主工作目录', () => {
   const waits = async (app: App, id: string): Promise<void> => {
     await waitFor(() => expect(app.merger.view().current?.step).toContain('等待合入'))
     await waitFor(async () => expect((await board.getTask(id)).body).toContain('合入暂缓'))
@@ -468,7 +486,7 @@ describe('锁与集成目录', () => {
     await expectClean()
   })
 
-  it('集成目录有改动挡住快进：不覆盖它，清理后自动合入', async () => {
+  it('主工作目录有改动挡住快进：不覆盖它，清理后自动合入', async () => {
     const t = await reviewTask('src/a.ts', 'export const a = 2\n')
     await put(repo, 'src/a.ts', '没提交的改动\n')
     const app = await boot()

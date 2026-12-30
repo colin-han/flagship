@@ -129,7 +129,7 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       got = await arch('discussion_get', { id: 'D-1' })
       expect(got.text).toContain('状态：discussing')
       expect(got.text).toContain('仓库里的文件已有更新')
-      expect(got.text).toContain('定论前请读取集成目录里的最新文件')
+      expect(got.text).toContain('定论前请读取主工作目录里的最新文件')
       await arch('discussion_update_topic', { id: 'D-1', reason: '合并仓库里的修改', content: '# 计划\n别人改的\n第三版\n\n## 结论\n按第三版执行' })
       const settled = await arch('discussion_reply', { id: 'D-1', body: '定论', status: 'settled' })
       expect(settled.isError).toBe(false)

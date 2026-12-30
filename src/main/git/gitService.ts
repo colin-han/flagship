@@ -103,7 +103,7 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
   return entries
 }
 
-/** `branch` 检出在哪个目录（真实路径）；没有检出返回 undefined。「检出主工作分支的目录」请用 integrationDir.ts 的集成目录解析。 */
+/** `branch` 检出在哪个目录（真实路径）；没有检出返回 undefined。「检出主工作分支的目录」请用 integrationDir.ts 的主工作目录解析。 */
 export async function branchCheckedOutAt(repoPath: string, branch: string): Promise<string | undefined> {
   const entries = await listWorktrees(repoPath)
   return entries.find((e) => e.branch === branch)?.dir
@@ -337,7 +337,7 @@ export async function resolveSessionCwd(
         createFrom: cfg.mainBranch
       }
     case 'integration': {
-      // 集成目录（检出主工作分支的目录，本机看板 TK-47）：与文件树 / 预览 / 讨论入库用的是同一个解析，保证会话和它们看的是同一个目录
+      // 主工作目录（检出主工作分支的目录，本机看板 TK-47）：与文件树 / 预览 / 讨论入库用的是同一个解析，保证会话和它们看的是同一个目录
       const dir = await integrationDirOf(cfg, (cwd, args) => git(cwd, [...args]))
       return { dir, branch: cfg.mainBranch }
     }

@@ -413,7 +413,7 @@ describe('SessionManager', () => {
     await m.start('worker-1')
     await m.start('reviewer')
     expect(seen).toContain('flagship-dev/worker-1')
-    const warns = (await devEvents.list()).filter((e) => e.text.includes('共用集成目录'))
+    const warns = (await devEvents.list()).filter((e) => e.text.includes('共用主工作目录'))
     expect(warns).toHaveLength(1)
     expect(warns[0].ref).toBe('flagship-dev-reviewer')
   })
@@ -421,7 +421,7 @@ describe('SessionManager', () => {
   it('prod mode does not warn about the integration dir', async () => {
     const m = make()
     await m.start('reviewer')
-    expect((await events.list()).some((e) => e.text.includes('共用集成目录'))).toBe(false)
+    expect((await events.list()).some((e) => e.text.includes('共用主工作目录'))).toBe(false)
   })
 
   it('start failure marks failed and logs error event', async () => {

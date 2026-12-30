@@ -7,7 +7,7 @@ import type { GitResult } from '../../../src/main/artifacts/artifactGit'
 import { collectDirtyDetail, formatDirtyDetail, listBatches, parsePorcelainZ, quarantineUntracked, restoreBatch } from '../../../src/main/git/integrationDirty'
 import { DIRTY_DETAIL_LIMIT, QUARANTINE_KEEP } from '../../../src/shared/integrationDirty'
 
-/** 集成目录不干净的明细与隔离区（TK-487）：git 用假实现（状态由测试给定），文件系统用真实临时目录。 */
+/** 主工作目录不干净的明细与隔离区（TK-487）：git 用假实现（状态由测试给定），文件系统用真实临时目录。 */
 
 let root: string
 let dir: string

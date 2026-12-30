@@ -32,7 +32,7 @@ export type FinishKind = 'merged' | 'done'
 const FINISH_LABEL: Record<FinishKind, string> = { merged: '已合并', done: '已标记完成' }
 
 /** 一句话说明任务到了哪个终态。 */
-export const finishRecord = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): string => `${t.id}《${t.title}》${FINISH_LABEL[kind]}${kind === 'merged' && t.parentId ? `（合入主任务 ${t.parentId} 的分支，还没进主工作分支）` : ''}`
+export const finishRecord = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): string => `${t.id}《${t.title}》${FINISH_LABEL[kind]}${kind === 'merged' && t.parentId ? `（合入父任务 ${t.parentId} 的分支，还没进主工作分支）` : ''}`
 
 /** 讨论记录里的全部条目（正文格式异常、没有记录区时为空）。 */
 export const entriesOf = (d: Pick<Discussion, 'body'>): DiscussionEntry[] => parseDiscussionBody(d.body)?.entries ?? []

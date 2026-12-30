@@ -109,7 +109,7 @@ describe('createProject + worktreeSetup', () => {
       expect((await fs.readFile(marker, 'utf8')).trim()).toBe(`${role}@demo ci=1`)
     }
     const results = reconcile.mock.calls[0][0] ?? {}
-    // triage / task-manager 的工作目录是集成目录（TK-49）：集成目录 worktree 也会创建并初始化；
+    // triage / task-manager 的工作目录是主工作目录（TK-49）：主工作目录 worktree 也会创建并初始化；
     // 两个会话共用同一个目录，初始化只在首次创建（triage）时跑一次，task-manager 复用、不重跑
     expect(Object.keys(results).sort()).toEqual(['architect', 'reviewer', 'triage', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'worker-5'])
     // reviewer 的 worktree（TK-514：reviewer 在自己的 worktree 合并）也会初始化
@@ -152,6 +152,15 @@ describe('createProject', () => {
     expect(reconcile).not.toHaveBeenCalled()
   })
 
+  it('会话不能用合并目录的名字；已有项目里叫这个名字的不受影响', async () => {
+    const cfg = project()
+    const named: ProjectConfig = { ...cfg, sessions: [...cfg.sessions, { role: 'merge', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }] }
+    await expect(createProject(named, deps())).rejects.toThrow('merge 是保留名')
+    expect(await store.get('demo')).toBeUndefined()
+    await store.save(named)
+    expect((await store.get('demo'))?.sessions.some((s) => s.role === 'merge')).toBe(true)
+  })
+
   it('aborts before writing when the repo is not trusted', async () => {
     const d = deps()
     d.ensureTrusted = async () => {
@@ -181,7 +190,7 @@ describe('createProject', () => {
     expect(await git(path.join(tmp, 'wts', 'architect'), 'branch', '--show-current')).toBe('demo/architect')
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
     expect(await git(path.join(tmp, 'wts', 'reviewer'), 'branch', '--show-current')).toBe('demo/reviewer')
-    // 集成目录（TK-49）：triage / task-manager 的工作目录是它，创建项目时就从主工作分支建出（检出主工作分支）
+    // 主工作目录（TK-49）：triage / task-manager 的工作目录是它，创建项目时就从主工作分支建出（检出主工作分支）
     expect(await exists(path.join(tmp, 'wts', 'integration'))).toBe(true)
     expect(await git(path.join(tmp, 'wts', 'integration'), 'branch', '--show-current')).toBe(cfg.mainBranch)
     for (const s of cfg.sessions) {
@@ -208,16 +217,16 @@ describe('createProject', () => {
     await expect(createProject(legacy(), deps())).rejects.toThrow(/integration|develop/)
   })
 
-  it('预检补全后创建项目（仓库目录检出 main、主工作分支是 develop）：补全提交在 develop 上；创建结束时仓库目录没有改动，集成目录干净、检出主工作分支（本机看板 TK-50）', async () => {
+  it('预检补全后创建项目（仓库目录检出 main、主工作分支是 develop）：补全提交在 develop 上；创建结束时仓库目录没有改动，主工作目录干净、检出主工作分支（本机看板 TK-50）', async () => {
     const head = await git(repo, 'rev-parse', 'HEAD')
     const preflightDeps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true }) }
     await applyFixes({ repoPath: repo, mainBranch: 'develop', worktreeRoot: path.join(tmp, 'wts') }, ['gitignore', 'claudeMd'], { name: 'Demo' }, preflightDeps)
     const integration = path.join(tmp, 'wts', 'integration')
-    // 有会话用集成目录：创建流程复用预检时建好的那个 worktree，不再另建
+    // 有会话用主工作目录：创建流程复用预检时建好的那个 worktree，不再另建
     const cfg: ProjectConfig = { ...project(), sessions: project().sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) }
     await createProject(cfg, deps())
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
-    expect(await exists(path.join(tmp, 'wts', 'architect'))).toBe(false) // architect 用集成目录，不再有自己的 worktree
+    expect(await exists(path.join(tmp, 'wts', 'architect'))).toBe(false) // architect 用主工作目录，不再有自己的 worktree
     expect(await git(integration, 'branch', '--show-current')).toBe('develop')
     expect(await git(integration, 'status', '--porcelain')).toBe('')
     expect(await git(integration, 'rev-list', '--count', 'main..develop')).toBe('1')
@@ -231,10 +240,10 @@ describe('createProject', () => {
   describe('TK-519 与 TK-50 叠加：主工作分支还不存在、仓库目录检出的是别的分支', () => {
     const preflightDeps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true }) }
     const files: PreflightFixId[] = ['gitignore', 'claudeMd']
-    /** architect 用集成目录的配置（主工作分支 feature/y） */
+    /** architect 用主工作目录的配置（主工作分支 feature/y） */
     const cfgOf = (): ProjectConfig => ({ ...project('feature/y'), sessions: project('feature/y').sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) })
     const req = (): { repoPath: string; mainBranch: string; worktreeRoot: string } => ({ repoPath: repo, mainBranch: 'feature/y', worktreeRoot: path.join(tmp, 'wts') })
-    /** 集成目录：检出主工作分支 feature/y，里面有补全提交（相对基线 trunk 多一个提交），工作区干净；仓库目录（main）没有被动过 */
+    /** 主工作目录：检出主工作分支 feature/y，里面有补全提交（相对基线 trunk 多一个提交），工作区干净；仓库目录（main）没有被动过 */
     const landed = async (head: string): Promise<void> => {
       const integration = path.join(tmp, 'wts', 'integration')
       expect(await git(integration, 'branch', '--show-current')).toBe('feature/y')
@@ -248,7 +257,7 @@ describe('createProject', () => {
       expect(await exists(path.join(repo, 'CLAUDE.md'))).toBe(false)
     }
 
-    it('先预检补全、再创建项目：主工作分支按用户选的基线创建，补全落在集成目录；创建时复用这个集成目录', async () => {
+    it('先预检补全、再创建项目：主工作分支按用户选的基线创建，补全落在主工作目录；创建时复用这个主工作目录', async () => {
       const head = await git(repo, 'rev-parse', 'HEAD')
       await git(repo, 'branch', 'trunk')
       // 预检面板把用户选的基线传给补全：主工作分支 feature/y 作为前提从 trunk 创建
@@ -261,20 +270,20 @@ describe('createProject', () => {
       await landed(head)
     })
 
-    it('先创建项目、再预检补全：创建时给出基线候选，主工作分支按所选基线建出、集成目录随之创建，之后的补全落在它上面', async () => {
+    it('先创建项目、再预检补全：创建时给出基线候选，主工作分支按所选基线建出、主工作目录随之创建，之后的补全落在它上面', async () => {
       const head = await git(repo, 'rev-parse', 'HEAD')
       await git(repo, 'branch', 'trunk')
       // 主工作分支不存在：界面据此让用户选「从哪个分支创建」
       await expect(createProject(cfgOf(), deps())).rejects.toMatchObject({ code: 'BRANCH_MISSING', branch: 'feature/y', bases: { branches: expect.arrayContaining(['main', 'develop', 'trunk']), suggested: 'develop' } })
       expect(await exists(path.join(tmp, 'wts'))).toBe(false)
       await createProject(cfgOf(), deps(), { createMainBranchFrom: 'trunk' })
-      // 创建流程结束时：集成目录已从 feature/y 建出（还没有 CLAUDE.md），仓库目录没有留下改动
+      // 创建流程结束时：主工作目录已从 feature/y 建出（还没有 CLAUDE.md），仓库目录没有留下改动
       const integration = path.join(tmp, 'wts', 'integration')
       expect(await git(integration, 'branch', '--show-current')).toBe('feature/y')
       expect(await exists(path.join(integration, 'CLAUDE.md'))).toBe(false)
       expect(await git(repo, 'rev-parse', 'HEAD')).toBe(head)
       expect(await git(repo, 'status', '--porcelain')).toBe('')
-      // 之后在预检里补全：提交落在集成目录的主工作分支上
+      // 之后在预检里补全：提交落在主工作目录的主工作分支上
       await applyFixes(req(), files, { name: 'Demo' }, preflightDeps)
       await landed(head)
     })

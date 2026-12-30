@@ -6,7 +6,7 @@ import type { GitRunner } from '../update/selfUpdate'
 import { repoTreeEntries } from './projectFiles'
 
 /**
- * 集成目录里挂着的子仓库（TK-610）：自带 `.git` 的嵌套目录，通常被主仓库忽略，主仓库的 `git ls-files` 看不到它里面的文件。
+ * 主工作目录里挂着的子仓库（TK-610）：自带 `.git` 的嵌套目录，通常被主仓库忽略，主仓库的 `git ls-files` 看不到它里面的文件。
  * 这里只读：扫描位置与当前分支，按子仓库自己的 `git ls-files` 列文件，不对子仓库做任何写操作。
  */
 
@@ -27,7 +27,7 @@ export async function listSubRepos(root: string, git: GitRunner): Promise<SubRep
   )
 }
 
-/** 一个子仓库的文件列表，路径带子仓库前缀（相对集成目录）。只接受扫描得到的子仓库。 */
+/** 一个子仓库的文件列表，路径带子仓库前缀（相对主工作目录）。只接受扫描得到的子仓库。 */
 export async function subRepoTree(root: string, repo: string, git: GitRunner): Promise<RepoTreeResult> {
   if (!(await findNestedRepos(root)).includes(repo)) throw new Error(`子仓库不存在：${repo}`)
   const dir = join(root, repo)

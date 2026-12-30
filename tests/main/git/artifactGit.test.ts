@@ -28,7 +28,7 @@ function fakeDeps(onSleep: (n: number) => Promise<void> | void = () => undefined
   }
 }
 
-describe('Artifact 提交到集成目录（TK-339）', () => {
+describe('Artifact 提交到主工作目录（TK-339）', () => {
   both(
     '只提交给定路径；没有变化时不提交；删除的路径一并提交',
     async () => {
@@ -50,7 +50,7 @@ describe('Artifact 提交到集成目录（TK-339）', () => {
   )
 
   it(
-    '集成目录正在合并（MERGE_HEAD）/ 发布同步中：等待重试，解除后提交',
+    '主工作目录正在合并（MERGE_HEAD）/ 发布同步中：等待重试，解除后提交',
     async () => {
       const r = await makeRepo()
       roots.push(r.root)
@@ -78,7 +78,7 @@ describe('Artifact 提交到集成目录（TK-339）', () => {
   )
 
   it(
-    '集成目录检出的不是主工作分支：立即报错（不等待、不退避），原因写明下一步',
+    '主工作目录检出的不是主工作分支：立即报错（不等待、不退避），原因写明下一步',
     async () => {
       const r = await makeRepo()
       roots.push(r.root)

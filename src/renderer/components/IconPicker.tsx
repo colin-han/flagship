@@ -34,7 +34,7 @@ function FileTab({ slug, name, repoPath, value, onChange, disabled }: Props): Re
       .listIconCandidates(slug, repoPath)
       .then((list) => alive && setCandidates(list))
       .catch((e: unknown) => {
-        // 读不了（如已有项目的集成目录还没创建）：说清楚原因，不只是没有候选
+        // 读不了（如已有项目的主工作目录还没创建）：说清楚原因，不只是没有候选
         if (!alive) return
         setCandidates([])
         setProblem(errText(e))

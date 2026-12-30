@@ -315,10 +315,10 @@ export function ProjectSettings(): React.JSX.Element | null {
               <Hint
                 short={
                   <>
-                    修改后只影响<strong>之后新建</strong>的 worktree；已有的可在会话详情里手动重新运行，集成目录在下面重新运行（按已保存的命令）。
+                    修改后只影响<strong>之后新建</strong>的 worktree；已有的可在会话详情里手动重新运行，主工作目录在下面重新运行（按已保存的命令）。
                   </>
                 }
-                more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1；在集成目录里运行时另有 FLAGSHIP_INTEGRATION=1（子仓库的同名分支可能已被别的目录检出，此时可改用 git worktree add --detach）。集成目录新建后自动执行；已存在而没执行过的，打开项目时补跑一次（仓库目录除外），失败不自动重试。"
+                more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1；在主工作目录里运行时另有 FLAGSHIP_INTEGRATION=1（子仓库的同名分支可能已被别的目录检出，此时可改用 git worktree add --detach）。主工作目录新建后自动执行；已存在而没执行过的，打开项目时补跑一次（仓库目录除外），失败不自动重试。"
               />
               <IntegrationSetupRow />
             </section>
@@ -348,7 +348,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />
               <h3 data-setting-id="quarantine">{projectSettingLabel('quarantine')}</h3>
-              <Hint short="集成目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
+              <Hint short="主工作目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">
                 <button type="button" className="btn" data-testid="open-quarantine" onClick={() => openQuarantineDialog()}>
                   隔离区…

@@ -10,7 +10,7 @@ import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import { makeSplitRepo } from './splitRepo'
 import { both, it } from '../../helpers/realGit'
 
-// 集成目录（检出主工作分支的目录）的解析，本机看板 TK-47：真实 git 仓库上的用例见 tests/helpers/timeouts.ts。
+// 主工作目录（检出主工作分支的目录）的解析，本机看板 TK-47：真实 git 仓库上的用例见 tests/helpers/timeouts.ts。
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
 const roots: string[] = []
@@ -38,7 +38,7 @@ describe('parseWorktreeList', () => {
   })
 })
 
-describe('集成目录的解析（本机看板 TK-47）', () => {
+describe('主工作目录的解析（本机看板 TK-47）', () => {
   it('规则：主工作分支检出的目录；没有检出用 <worktreeRoot>/integration；没有 worktreeRoot 退回仓库目录', () => {
     const base = { repoPath: '/repo', mainBranch: 'feature/x' }
     expect(integrationDirFrom([{ dir: '/repo', branch: 'main' }, { dir: '/wt/integration', branch: 'feature/x' }], base)).toBe('/wt/integration')
@@ -46,7 +46,7 @@ describe('集成目录的解析（本机看板 TK-47）', () => {
     expect(defaultIntegrationDir(base)).toBe('/repo')
   })
 
-  both('仓库目录检出 main、主工作分支 feature/x 检出在另一个 worktree：集成目录是那个 worktree', async () => {
+  both('仓库目录检出 main、主工作分支 feature/x 检出在另一个 worktree：主工作目录是那个 worktree', async () => {
     const r = await split()
     const cfg = { repoPath: r.repo, mainBranch: 'feature/x', worktreeRoot: r.worktreeRoot }
     const loc = await integrationLocationOf(cfg, run)
@@ -55,18 +55,18 @@ describe('集成目录的解析（本机看板 TK-47）', () => {
     expect(await resolveSessionCwd(cfg as unknown as ProjectConfig, { role: 'reviewer', cwd: 'integration' } as unknown as SessionConfig)).toEqual({ dir: r.integration, branch: 'feature/x' })
   })
 
-  it('主工作分支就检出的仓库目录（两者是同一个目录）：集成目录就是仓库目录', async () => {
+  it('主工作分支就检出的仓库目录（两者是同一个目录）：主工作目录就是仓库目录', async () => {
     const r = await split()
     const loc = await integrationLocationOf({ repoPath: r.repo, mainBranch: 'main', worktreeRoot: r.worktreeRoot }, run)
     expect(loc).toMatchObject({ dir: await fs.realpath(r.repo), checkedOut: true, exists: true })
   })
 
-  it('集成目录尚未创建（主工作分支没有检出、worktree 还没建）：给出它应该在的位置，exists = false；git 读不了时同样处理', async () => {
+  it('主工作目录尚未创建（主工作分支没有检出、worktree 还没建）：给出它应该在的位置，exists = false；git 读不了时同样处理', async () => {
     const r = await split()
     const worktreeRoot = join(r.root, 'wt2')
     const loc = await integrationLocationOf({ repoPath: r.repo, mainBranch: 'develop', worktreeRoot }, run)
     expect(loc).toEqual({ dir: join(worktreeRoot, 'integration'), branch: 'develop', checkedOut: false, exists: false })
-    // 目录在、但检出的不是主工作分支：位置照常给出，exists = true、checkedOut = false（读写的场合另由「集成目录当前不在主工作分支」挡住）
+    // 目录在、但检出的不是主工作分支：位置照常给出，exists = true、checkedOut = false（读写的场合另由「主工作目录当前不在主工作分支」挡住）
     const other = await integrationLocationOf({ repoPath: r.repo, mainBranch: 'feature/y', worktreeRoot: r.worktreeRoot }, run)
     expect(other).toEqual({ dir: r.integration, branch: 'feature/y', checkedOut: false, exists: true })
     // 不是 git 仓库：不抛错，按「主工作分支没有检出」处理
@@ -76,7 +76,7 @@ describe('集成目录的解析（本机看板 TK-47）', () => {
     expect((await resolveSessionCwd({ repoPath: r.repo, mainBranch: 'develop', worktreeRoot: r.worktreeRoot } as unknown as ProjectConfig, { role: 'reviewer', cwd: 'integration' } as unknown as SessionConfig)).dir).toBe(r.integration)
   })
 
-  it('集成目录换了位置：下一次调用重新解析，跟到新的目录', async () => {
+  it('主工作目录换了位置：下一次调用重新解析，跟到新的目录', async () => {
     const r = await split()
     const cfg = { repoPath: r.repo, mainBranch: 'feature/x', worktreeRoot: r.worktreeRoot }
     expect((await integrationLocationOf(cfg, run)).dir).toBe(r.integration)

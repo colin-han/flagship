@@ -12,7 +12,7 @@ import { isRejectionAlert, isStalled, isTaskDone } from './attention'
 export type WaitOf = (t: Task) => TaskWait | undefined
 export const noWait: WaitOf = () => undefined
 
-/** 主任务只差自己的子任务时按步骤显示（进行中 · 2/5），不算等待中。 */
+/** 父任务只差自己的子任务时按步骤显示（进行中 · 2/5），不算等待中。 */
 export const rowWait = (t: Pick<Task, 'main'>, wait: TaskWait | undefined): TaskWait | undefined => (t.main && wait?.items.every((i) => i.kind === 'subtasks') ? undefined : wait)
 
 /** 第 2 行唯一的主状态标签。 */
@@ -101,7 +101,7 @@ export const taskNumber = (id: string): number => {
   return m ? Number(m[1]) : 0
 }
 
-/** 未收尾组内排序：先按状态档，同档按优先级，再按任务号倒序；主任务按自己和未收尾子任务里最紧要的一个排。不修改入参。 */
+/** 未收尾组内排序：先按状态档，同档按优先级，再按任务号倒序；父任务按自己和未收尾子任务里最紧要的一个排。不修改入参。 */
 export function sortOpenTasks(tasks: readonly Task[], now: number, childrenOf: (id: string) => readonly Task[] = () => [], waitOf: WaitOf = noWait): Task[] {
   const own = new Map<string, number>()
   const ownRank = (t: Task): number => {

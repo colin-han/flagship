@@ -304,7 +304,7 @@ export function repoFileFields(draft: SetupDraft | null): Array<keyof typeof POR
 
 /** 一个会话的摘要：角色（档位）· 模型 · Model Provider · 运行目录。 */
 export function describeSession(s: PortableSessionSettings): string {
-  const cwd = s.cwd === 'repo' ? '仓库目录' : s.cwd === 'worktree' ? 'worktree' : '集成目录'
+  const cwd = s.cwd === 'repo' ? '仓库目录' : s.cwd === 'worktree' ? 'worktree' : '主工作目录'
   return [s.role + (s.tier ? `（${s.tier}）` : ''), s.model, s.modelProvider, cwd].join(' · ')
 }
 

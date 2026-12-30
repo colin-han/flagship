@@ -307,7 +307,7 @@ export class TaskCycleService {
   }
 
   /**
-   * 子任务与主任务验收：派出前主任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
+   * 子任务与父任务验收：派出前父任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
    * 正在同步时给它留着 worker，同步完马上派；短时间内同步不了的，worker 先去做别的。
    */
   private async planWithMains(ctx: ProjectContext, input: DispatchInput): Promise<DispatchPlan> {

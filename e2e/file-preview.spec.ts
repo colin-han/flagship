@@ -9,7 +9,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 文件引用与预览（TK-488）：任务正文 / 主入口时间线里指向集成目录文件的引用可点击，详情面板只读预览；
+ * 文件引用与预览（TK-488）：任务正文 / 主入口时间线里指向主工作目录文件的引用可点击，详情面板只读预览；
  * 预览下输入即创建（或续到）与该文件关联的讨论。
  * 只有 md / html 能绑定讨论（D-151）；代码、图片等预览下输入新建带文件路径的普通讨论。
  */

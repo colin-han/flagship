@@ -1,14 +1,14 @@
 /**
- * 文件引用（TK-488）：讨论 / 任务 / 主入口时间线的 Markdown 里指向「项目集成目录中的真实文件」的写法，
+ * 文件引用（TK-488）：讨论 / 任务 / 主入口时间线的 Markdown 里指向「项目主工作目录中的真实文件」的写法，
  * 点击后在详情面板预览（detailRef = `file:<相对路径>[:行号]`）。
- * 这里只做纯文本层面的识别与规范化；文件是否真实存在由主进程校验（只读、限定在集成目录内，防 `..` 与符号链接逃逸）。
+ * 这里只做纯文本层面的识别与规范化；文件是否真实存在由主进程校验（只读、限定在主工作目录内，防 `..` 与符号链接逃逸）。
  */
 import { kindOfFile } from './artifacts'
 
 export const FILE_REF_PREFIX = 'file:'
 
 export interface FileRef {
-  /** 相对集成目录的路径（`/` 分隔，无前导 `./`） */
+  /** 相对主工作目录的路径（`/` 分隔，无前导 `./`） */
   path: string
   /** 行号（1 起）；没写 = undefined */
   line?: number
@@ -81,14 +81,14 @@ export function normalizeFileRef(raw: string, repoRoot?: string, opts: { anyName
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 正文里以集成目录绝对路径开头的路径（含可选 :行号），用于文本节点识别。 */
+/** 正文里以主工作目录绝对路径开头的路径（含可选 :行号），用于文本节点识别。 */
 export function absPathRegex(repoRoot: string): RegExp {
   return new RegExp(`${escapeRe(repoRoot.replace(/\/+$/, ''))}/[\\p{L}\\p{N}_@+.\\-/]+(?::\\d+(?::\\d+)?)?`, 'gu')
 }
 
 /**
  * 从一段 Markdown 源码里找出所有「可能是文件引用」的候选路径（去重、保持出现顺序，最多 MAX_FILE_CHECK 个）：
- * 行内代码、markdown 链接地址、正文里的集成目录绝对路径。宽松过度识别没关系——真实存在与否由主进程校验，渲染层只把校验通过的变成链接。
+ * 行内代码、markdown 链接地址、正文里的主工作目录绝对路径。宽松过度识别没关系——真实存在与否由主进程校验，渲染层只把校验通过的变成链接。
  */
 export function extractFileCandidates(markdown: string, repoRoot?: string): string[] {
   const out = new Set<string>()
@@ -196,18 +196,18 @@ export function invisibleCharsReason(data: Uint8Array): string | undefined {
 /** 去掉开头的 BOM（文件开头的 BOM 不算不可见字符，显示时去掉）。 */
 export const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
 
-/** 右栏「文件」页的集成目录文件树（TK-32）：`git ls-files` 的结果。 */
+/** 右栏「文件」页的主工作目录文件树（TK-32）：`git ls-files` 的结果。 */
 export interface RepoTreeResult {
-  /** 相对集成目录的路径（`/` 分隔，无前导 `./`） */
+  /** 相对主工作目录的路径（`/` 分隔，无前导 `./`） */
   files: string[]
   /** 超过条目上限被截断 */
   truncated: boolean
-  /** 集成目录里的子仓库（TK-610，只在主仓库的结果里给出）；它们的文件展开时另取 */
+  /** 主工作目录里的子仓库（TK-610，只在主仓库的结果里给出）；它们的文件展开时另取 */
   repos?: SubRepoInfo[]
 }
 
 export interface SubRepoInfo {
-  /** 相对集成目录的路径 */
+  /** 相对主工作目录的路径 */
   path: string
   /** 当前分支；未检出分支时不给 */
   branch?: string
@@ -232,7 +232,7 @@ export interface DirEntry {
 }
 
 export interface DirListing {
-  /** 相对集成目录，根目录为空串 */
+  /** 相对主工作目录，根目录为空串 */
   dir: string
   entries?: DirEntry[]
   error?: string
@@ -242,7 +242,7 @@ export interface DirListing {
 export type GitChangeKind = 'M' | 'A' | 'U' | 'R' | 'C' | 'D'
 
 export interface GitChange {
-  /** 相对集成目录 */
+  /** 相对主工作目录 */
   path: string
   kind: GitChangeKind
 }

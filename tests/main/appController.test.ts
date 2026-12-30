@@ -1335,7 +1335,7 @@ describe('新版本提示与自动更新 (A1)', () => {
       settings: { selfProject: 'alpha', ...settings },
       restartCountdownMs: COUNTDOWN,
       restartClock: clock,
-      // 更新脚本从集成目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
+      // 更新脚本从主工作目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
       update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), scriptDir: () => Promise.resolve('/repo'), ...update }
     })
   }
@@ -1640,14 +1640,14 @@ describe('release branch 项目配置（TK-66）', () => {
 })
 
 describe('reviewer 迁到自己的 worktree（TK-514）', () => {
-  it('打开 reviewer 仍在集成目录的旧项目：配置改为 worktree 并写回，reviewer 以新会话在自己的 worktree 启动', async () => {
+  it('打开 reviewer 仍在主工作目录的旧项目：配置改为 worktree 并写回，reviewer 以新会话在自己的 worktree 启动', async () => {
     await seedProject('gamma')
     const legacy = project('gamma')
     await new ProjectStore(paths).save({ ...legacy, sessions: legacy.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
-    // triage / task-manager 同时被迁到集成目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
+    // triage / task-manager 同时被迁到主工作目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
     expect(cfg?.sessions.filter((s) => ['triage', 'task-manager'].includes(s.role)).every((s) => s.cwd === 'integration')).toBe(true)
     expect(cfg?.sessions.filter((s) => ['architect', 'worker-1'].includes(s.role)).every((s) => s.cwd === 'repo')).toBe(true)
     expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
@@ -2834,7 +2834,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.rerunWorktreeSetup(1, 'w-2')).toEqual({ ok: true })
     expect(calls).toHaveLength(2)
     expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBeUndefined()
-    // triage 现在的工作目录是集成目录（TK-49）：可以重跑初始化
+    // triage 现在的工作目录是主工作目录（TK-49）：可以重跑初始化
     expect(await controller.rerunWorktreeSetup(1, 'triage')).toEqual({ ok: true })
     // 使用仓库目录的会话没有 worktree 可初始化
     await expect(controller.rerunWorktreeSetup(1, 'architect')).rejects.toThrow('没有 worktree')
@@ -2865,6 +2865,15 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     await expect(controller.updateProjectSettings(1, { extraPrompts: { 'Bad Key': 'x' } })).rejects.toThrow('不合法')
     expect((await controller.updateProjectSettings(1, { extraPrompts: null })).extraPrompts).toBeUndefined()
     expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')).not.toContain('## 本项目约定')
+  })
+
+  it('新会话不能用合并目录的名字 merge，配置不变', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('no ctx')
+    const before = ctx.cfg.sessions.length
+    await expect(controller.createMonitorSession(ctx, 'merge')).rejects.toThrow('merge 是保留名')
+    expect(ctx.cfg.sessions).toHaveLength(before)
   })
 
   it('addWorker 拒绝未知 Model Provider，且不改配置', async () => {
@@ -4994,7 +5003,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
-  it('主任务与子任务：没打开时不能建；有没收尾的主任务时不能关', async () => {
+  it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {
     await controller.openProject(1, 'alpha')
     const mk = (): Promise<{ id: string }> => ctxOf().board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect', tentative: true })
     await expect(mk()).rejects.toThrow('app 自动合并')
@@ -5025,6 +5034,23 @@ describe('app 自动合并的开关（TK-557）', () => {
     await settle(62_000)
     await settle(130_000)
     expect(stopped).toEqual(['bg-alpha-reviewer'])
+  })
+
+  it('合并目录：打开后在 merge 里合并，数据目录留下归属标记；没打开时不建（D-161）', async () => {
+    await controller.openProject(1, 'alpha')
+    const first = await reviewing()
+    await requested(first)
+    await waitFor(() => expect(reviewerKeys()).toContain(`merge-request:${first}`))
+    const mark = join(ctxOf().dir, 'merge-dir.json')
+    expect(existsSync(mark)).toBe(false)
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+    await requested(first)
+    // 只看自己数据目录里的标记：ensureCalls 会混进上一条用例晚到的调用
+    await waitFor(async () => expect(await readFile(mark, 'utf8')).toContain('ready'))
+    expect(ensureCalls.some((c) => c.dir === '/wt/merge')).toBe(true)
   })
 
   it('关闭：先等 app 做完手上的，再启动 reviewer，并把待合并的任务交给它', async () => {

@@ -17,7 +17,7 @@ A project is made of several roles. Each role is a background Claude Code sessio
 | **triage** | Triages user input and app events and routes them to the right session; does no substantive work itself |
 | **architect** | Requirement discussion, maintains requirement docs, architecture decisions, breaks work into tasks |
 | **worker** | Implements tasks in its own git worktree on a task branch; grouped into H / M / L tiers and dispatched by task difficulty |
-| **reviewer** | Merges task branches into the main work branch in the integration directory, runs the full checks before merging, and sends back anything that fails |
+| **reviewer** | Merges task branches into the main work branch in the Main Working Directory, runs the full checks before merging, and sends back anything that fails |
 | **task-manager** | Handles simple management commands on the board (adjust priority, rename, cancel, etc.) and can create small, clearly specified tasks |
 
 ```mermaid

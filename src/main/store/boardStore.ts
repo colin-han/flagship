@@ -107,7 +107,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   private readonly readsFile: string
 
   /**
-   * 定论前的关卡（D-74 §3.3）：讨论要进入 settled 之前调用（在看板锁之外，可能等待集成目录的写入锁）；
+   * 定论前的关卡（D-74 §3.3）：讨论要进入 settled 之前调用（在看板锁之外，可能等待主工作目录的写入锁）；
    * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
@@ -920,9 +920,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     discussions?: string[]
     /** 资源声明（TK-544）：开工前就要的互斥资源 */
     resources?: TaskResourceClaim[]
-    /** 所属主任务 TK-n：建成它的子任务 */
+    /** 所属父任务 TK-n：建成它的子任务 */
     parentId?: string
-    /** 传了（true / false 都算）就是主任务：true = 尝试性，合回前必须由用户确认 */
+    /** 传了（true / false 都算）就是父任务：true = 尝试性，合回前必须由用户确认 */
     tentative?: boolean
     /** 已经有改动的分支（直改转为任务，D-122）：拿到任务号后、任务写入前调用，返回分支名；执行者沿用它 */
     branchFor?: (id: string) => Promise<string>
@@ -931,11 +931,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return withLock(this.lockFile, async () => {
       const parentId = input.parentId?.trim() || undefined
       if (parentId !== undefined || input.tentative !== undefined) this.assertMainTasksAllowed()
-      if (parentId !== undefined && input.tentative !== undefined) throw new Error('只有一层：子任务不能同时是主任务，尝试性标记只用于主任务')
-      if (input.selfAssign && (parentId !== undefined || input.tentative !== undefined)) throw new Error('主任务和子任务都由 app 派单，不能用 selfAssign')
+      if (parentId !== undefined && input.tentative !== undefined) throw new Error('只有一层：子任务不能同时是父任务，尝试性标记只用于父任务')
+      if (input.selfAssign && (parentId !== undefined || input.tentative !== undefined)) throw new Error('父任务和子任务都由 app 派单，不能用 selfAssign')
       if (parentId !== undefined) assertAcceptsSubtask(parentId, await this.listTasks())
       const deps = input.dependsOn?.length ? validateDependsOn(undefined, input.dependsOn, await this.listTasks(), parentId) : []
-      // 子任务默认跟着主任务的阶段
+      // 子任务默认跟着父任务的阶段
       const phaseId = input.phase?.trim() || (parentId !== undefined ? (await this.readTask(parentId)).doc.phase : undefined)
       const phase = phaseId ? await this.assertPhaseExists(phaseId) : undefined
       const discussions = input.discussions?.length ? await this.validateDiscussions(input.discussions) : []
@@ -971,16 +971,16 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         kind: 'task_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
-        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（每天时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}主任务）` : ''}`
+        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（每天时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}父任务）` : ''}`
       }])
       if (parentId !== undefined) await this.subtaskAdded(parentId, id, input.createdBy)
       return t
     })
   }
 
-  /** 主任务取消、或验收途中加了子任务，从负责人手里收回的任务；由宿主设置，通知负责人 */
+  /** 父任务取消、或验收途中加了子任务，从负责人手里收回的任务；由宿主设置，通知负责人 */
   onTaskWithdrawn?: (id: string, owner: string, why: string) => void
-  /** 不能用主任务 / 子任务的原因（没有打开「app 自动合并」）；由宿主设置 */
+  /** 不能用父任务 / 子任务的原因（没有打开「app 自动合并」）；由宿主设置 */
   mainTasksUnsupported?: () => string | undefined
 
   private assertMainTasksAllowed(): void {
@@ -988,7 +988,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     if (why !== undefined) throw new Error(why)
   }
 
-  /** 主任务下加了子任务：为等子任务而挂起的验收解除（退回等待由 reconcile 处理），之前的用户确认作废。须在锁内调用。 */
+  /** 父任务下加了子任务：为等子任务而挂起的验收解除（退回等待由 reconcile 处理），之前的用户确认作废。须在锁内调用。 */
   private async subtaskAdded(parentId: string, id: string, actor: string): Promise<void> {
     const { path, doc } = await this.readTask(parentId)
     if (!doc.main) return
@@ -1005,7 +1005,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: parentId, text: `更新任务 ${parentId}：加了子任务 ${id}` }])
   }
 
-  /** app 内部：在锁内改任务的主任务 / 子任务字段；fn 返回 false = 不改。note 写进展。 */
+  /** app 内部：在锁内改任务的父任务 / 子任务字段；fn 返回 false = 不改。note 写进展。 */
   async editTask(id: string, actor: string, note: string | undefined, fn: (t: Task, all: readonly Task[]) => boolean | void): Promise<Task> {
     const t = await withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -1056,7 +1056,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (doc.status !== 'todo') throw new InvalidTransitionError(id, doc.status, 'in_progress', `任务 ${id} 当前是 ${doc.status}，不能派单`)
       const all = await this.listTasks()
       if (!dependencyState(doc, all).satisfied) throw new Error(`任务 ${id} 的依赖尚未满足，不能派单`)
-      if (doc.main && !readyToVerify(id, all)) throw new Error(`主任务 ${id} 要等子任务全部完成后才派单验收`)
+      if (doc.main && !readyToVerify(id, all)) throw new Error(`父任务 ${id} 要等子任务全部完成后才派单验收`)
       if (doc.phase && isHeldByPhase(doc, await this.listPhases())) throw new Error(`任务 ${id} 属于未来阶段 ${doc.phase}，不能派单`)
       const now = new Date()
       doc.status = 'in_progress'
@@ -1195,9 +1195,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       stressPending?: StressPendingInfo | null
       /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
       discussions?: string[]
-      /** 把还没开工的普通任务改成这个主任务的子任务 */
+      /** 把还没开工的普通任务改成这个父任务的子任务 */
       parentId?: string
-      /** 尝试性标记；还没开工的普通任务传了就变成主任务。改回普通（true → false）只有用户可以 */
+      /** 尝试性标记；还没开工的普通任务传了就变成父任务。改回普通（true → false）只有用户可以 */
       tentative?: boolean
       /** 资源声明（TK-492）：整体替换；空数组 / null 清除（= 默认共享）；不传不变 */
       resources?: TaskResourceClaim[] | null
@@ -1211,9 +1211,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (patch.status !== undefined && patch.status !== from) {
         assertTransition(doc, patch.status)
         if (doc.main) {
-          if (patch.status === 'review' && !readyToVerify(id, await this.listTasks())) throw new Error(`主任务 ${id} 还有没完成的子任务，不能请求合并`)
-          if (patch.status === 'merged' && needsConfirm(doc)) throw new Error(`${id} 是尝试性的主任务，要等用户在确认讨论里选「合回」，不能直接合回主工作分支`)
-          if (patch.status === 'done') throw new Error(`${id} 是主任务：验收通过后用 merge_request 合回主工作分支，不能直接标为已完成`)
+          if (patch.status === 'review' && !readyToVerify(id, await this.listTasks())) throw new Error(`父任务 ${id} 还有没完成的子任务，不能请求合并`)
+          if (patch.status === 'merged' && needsConfirm(doc)) throw new Error(`${id} 是尝试性的父任务，要等用户在确认讨论里选「合回」，不能直接合回主工作分支`)
+          if (patch.status === 'done') throw new Error(`${id} 是父任务：验收通过后用 merge_request 合回主工作分支，不能直接标为已完成`)
         }
         if (patch.status === 'blocked') {
           // 挂起（TK-159）：保留分支与指定执行者、清空负责人；条件至少一项（前置任务 / 讨论 / 原因）
@@ -1385,7 +1385,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (stressFlagChanged) parts.push('修改压力段标记')
       if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
       if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
-      if (patch.tentative !== undefined) parts.push(`${doc.main?.tentative ? '尝试性' : '普通'}主任务`)
+      if (patch.tentative !== undefined) parts.push(`${doc.main?.tentative ? '尝试性' : '普通'}父任务`)
       if (addedTo !== undefined) parts.push(`改成 ${addedTo} 的子任务`)
       await this.saveTask(path, doc, [{
         actor,
@@ -1398,33 +1398,33 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 改尝试性标记，或把还没开工的普通任务变成主任务；返回进展说明，没有变化返回 undefined。须在锁内调用。 */
+  /** 改尝试性标记，或把还没开工的普通任务变成父任务；返回进展说明，没有变化返回 undefined。须在锁内调用。 */
   private async applyTentative(doc: Task, tentative: boolean, actor: string): Promise<string | undefined> {
     if (doc.main) {
       if (doc.main.tentative === tentative) return undefined
-      if (!tentative && actor !== USER_AUTHOR) throw new Error(`${doc.id} 是尝试性的主任务，只有用户可以改回普通`)
+      if (!tentative && actor !== USER_AUTHOR) throw new Error(`${doc.id} 是尝试性的父任务，只有用户可以改回普通`)
       const step = mainStepOf(doc, await this.listTasks())
-      if (step === 'landing' || step === 'merged' || step === 'cancelled') throw new Error(`主任务 ${doc.id} ${step === 'landing' ? '正在合回主工作分支' : '已收尾'}，不能再改尝试性标记`)
+      if (step === 'landing' || step === 'merged' || step === 'cancelled') throw new Error(`父任务 ${doc.id} ${step === 'landing' ? '正在合回主工作分支' : '已收尾'}，不能再改尝试性标记`)
       doc.main.tentative = tentative
       return tentative ? '改为尝试性：合回主工作分支前要由用户确认' : '改为普通：验收通过后自动合回主工作分支'
     }
     this.assertMainTasksAllowed()
-    if (doc.parentId !== undefined) throw new Error(`${doc.id} 是 ${doc.parentId} 的子任务，尝试性标记只用于主任务`)
-    if (!isUntouched(doc)) throw new Error(`${doc.id} 已经开工，不能再改成主任务`)
+    if (doc.parentId !== undefined) throw new Error(`${doc.id} 是 ${doc.parentId} 的子任务，尝试性标记只用于父任务`)
+    if (!isUntouched(doc)) throw new Error(`${doc.id} 已经开工，不能再改成父任务`)
     doc.main = { tentative }
-    return `改为${tentative ? '尝试性' : ''}主任务`
+    return `改为${tentative ? '尝试性' : ''}父任务`
   }
 
-  /** 把还没开工的普通任务改成子任务；返回主任务号。须在锁内调用。 */
+  /** 把还没开工的普通任务改成子任务；返回父任务号。须在锁内调用。 */
   private async applyParent(doc: Task, parentId: string, dependsOn: readonly string[] | undefined): Promise<string> {
     this.assertMainTasksAllowed()
     if (parentId === '' || doc.parentId !== undefined) throw new Error(`${doc.id} ${doc.parentId === undefined ? '不是子任务' : `已经是 ${doc.parentId} 的子任务，不能改到别处`}`)
-    if (doc.main) throw new Error(`${doc.id} 是主任务，不能再做别人的子任务（只有一层）`)
+    if (doc.main) throw new Error(`${doc.id} 是父任务，不能再做别人的子任务（只有一层）`)
     if (!isUntouched(doc)) throw new Error(`${doc.id} 已经开工，不能再改成子任务`)
     const all = await this.listTasks()
     assertAcceptsSubtask(parentId, all)
     const outside = all.filter((t) => t.dependsOn?.includes(doc.id) && t.parentId !== parentId)
-    if (outside.length > 0) throw new Error(`${outside.map((t) => t.id).join('、')} 依赖 ${doc.id}，外面的任务不能依赖子任务：先把它们的依赖改成主任务 ${parentId}`)
+    if (outside.length > 0) throw new Error(`${outside.map((t) => t.id).join('、')} 依赖 ${doc.id}，外面的任务不能依赖子任务：先把它们的依赖改成父任务 ${parentId}`)
     validateDependsOn(doc.id, dependsOn ?? doc.dependsOn ?? [], all, parentId)
     doc.parentId = parentId
     return parentId
@@ -1611,7 +1611,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 主任务与子任务之间跟着变的状态；返回改动的任务号。须在锁内调用。 */
+  /** 父任务与子任务之间跟着变的状态；返回改动的任务号。须在锁内调用。 */
   private async reconcileMains(actor: string): Promise<string[]> {
     const actions = planMainReconcile(await this.listTasks())
     for (const a of actions) {

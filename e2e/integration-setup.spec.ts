@@ -3,13 +3,13 @@ import { expect, test } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 集成目录的 worktree 初始化（TK-607）：项目设置里显示状态与失败原因，可手动重新运行。 */
+/** 主工作目录的 worktree 初始化（TK-607）：项目设置里显示状态与失败原因，可手动重新运行。 */
 
 let app: AppInstance
 
 test.beforeAll(async () => {
   app = await launchApp()
-  // 仓库目录切到别的分支：主工作分支的集成目录是单独的 worktree
+  // 仓库目录切到别的分支：主工作分支的主工作目录是单独的 worktree
   execFileSync('git', ['checkout', '-q', '-b', 'scratch'], { cwd: app.env.repoPath })
   await createProjectViaUi(app.window, { name: 'Olive', repoPath: app.env.repoPath })
 })

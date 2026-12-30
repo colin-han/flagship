@@ -24,7 +24,7 @@ describe('formatDiff', () => {
 })
 
 describe('行颜色', () => {
-  it('冲突标红；出错标红；集成目录有改动提示；子仓库冲突让整行标红', () => {
+  it('冲突标红；出错标红；主工作目录有改动提示；子仓库冲突让整行标红', () => {
     expect(rowTone(repo({ counts: { ...zero, conflicted: 1 } }))).toBe('conflict')
     expect(rowTone(repo({ error: 'x' }))).toBe('error')
     expect(rowTone(repo({ counts: { ...zero, modified: 1 } }), 'integration')).toBe('warn')

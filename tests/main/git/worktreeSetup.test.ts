@@ -159,7 +159,7 @@ describe('WorktreeSetupService', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('agent worktree 不要求检出指定分支（可已切到任务分支），集成目录仍严格校验 (C1)', async () => {
+  it('agent worktree 不要求检出指定分支（可已切到任务分支），主工作目录仍严格校验 (C1)', async () => {
     const svc = new WorktreeSetupService({ paths: paths(), run: async () => ({ ok: true, logFile: 'l' }), env: {}, home: '/h' })
     const calls: Array<{ requireBranch?: boolean }> = []
     const git = {

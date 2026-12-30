@@ -81,7 +81,7 @@ describe('checkReleases', () => {
     expect(r).toEqual(['TK-1', 'TK-3'])
     expect(released).toEqual([['TK-1', 'TK-3', 'main', 'f00dfee']])
   })
-  it('主任务没合回时，已合入它分支的子任务不算已发布，也不去查；合回并发布后一起标记', async () => {
+  it('父任务没合回时，已合入它分支的子任务不算已发布，也不去查；合回并发布后一起标记', async () => {
     const main = (status: Task['status']): Task => task('TK-1', { status, main: { tentative: false }, ...(status === 'merged' ? { mergeCommit: 'c1' } : {}) })
     const sub = task('TK-3', { parentId: 'TK-1', mergeCommit: 'c3' })
     const run = async (m: Task): Promise<[string[], string[]]> => {

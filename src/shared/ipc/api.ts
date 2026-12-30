@@ -194,21 +194,21 @@ export interface FlagshipApi {
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
   /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（项里带 kind）按路径模糊匹配；输入像一个新文件的路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
-  /** 批量检查哪些相对路径是项目集成目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
+  /** 批量检查哪些相对路径是项目主工作目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
   fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
   /** 文件预览（TK-488，只读）：不存在 / 越界返回 null */
   filePreview(path: string): Promise<FilePreview | null>
-  /** 右栏「文件」页的集成目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的集成目录） */
+  /** 右栏「文件」页的主工作目录文件树（TK-32，只读；不接受参数——路径只能是当前窗口绑定项目的主工作目录） */
   repoTree(): Promise<RepoTreeResult>
   /** 一个子仓库的文件（路径带子仓库前缀） */
   repoSubTree(repo: string): Promise<RepoTreeResult>
-  /** 批量读集成目录下的若干目录（各一层，读磁盘） */
+  /** 批量读主工作目录下的若干目录（各一层，读磁盘） */
   fileTreeList(dirs: string[]): Promise<DirListing[]>
   /** 主仓库与子仓库的未提交状态 */
   fileTreeStatus(): Promise<FileTreeStatus>
   /**
-   * 文件页正在浏览的目录：集成目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
-   * 集成目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。集成目录还没创建时 exists = false。
+   * 文件页正在浏览的目录：主工作目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
+   * 主工作目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。主工作目录还没创建时 exists = false。
    */
   integrationDirInfo(): Promise<IntegrationDirInfo>
   /** 在系统文件管理器中显示该文件 */
@@ -245,7 +245,7 @@ export interface FlagshipApi {
   /** 与本项目有关的跨项目话题（界面展示用，只读） */
   crossProjectThreads(slug: string): Promise<XThread[]>
   /**
-   * 预览仓库里的某个图片文件（选择器 / 项目设置页）。slug 是已有项目且 repoPath 是它的仓库目录时，在它的集成目录里找；
+   * 预览仓库里的某个图片文件（选择器 / 项目设置页）。slug 是已有项目且 repoPath 是它的仓库目录时，在它的主工作目录里找；
    * 项目还不存在（新建项目表单 / 建项目助手，slug 可为空串）时在 repoPath 里找。
    */
   previewIconFile(slug: string, repoPath: string, path: string): Promise<IconDataResult>
@@ -378,17 +378,17 @@ export interface FlagshipApi {
   updateSettings(patch: SettingsPatch): Promise<SettingsView>
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
-  /** 集成目录的 worktree 初始化状态 */
+  /** 主工作目录的 worktree 初始化状态 */
   integrationSetupView(): Promise<IntegrationSetupView>
-  /** 对集成目录重新运行 worktree 初始化；失败以 ok=false 返回 */
+  /** 对主工作目录重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunIntegrationSetup(): Promise<{ ok: boolean; error?: string }>
-  /** 在文件管理器里定位集成目录上次初始化的日志 */
+  /** 在文件管理器里定位主工作目录上次初始化的日志 */
   revealIntegrationSetupLog(): Promise<void>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */
   compareRepoProjectSettings(): Promise<RepoSettingsCompareView>
-  /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致返回 commit=null */
+  /** 「保存到仓库」：序列化当前可移植字段写入主工作目录并提交；内容一致返回 commit=null */
   saveRepoProjectSettings(): Promise<RepoSettingsSaveResult>
   /** 「从仓库读取」：应用仓库设置文件的可移植字段；返回应用后的配置与未应用的项 */
   applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
@@ -564,9 +564,9 @@ export interface FlagshipApi {
   getSystemLoad(): Promise<SystemLoadInfo | null>
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
-  /** 集成目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
+  /** 主工作目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
   integrationDirtyView(): Promise<IntegrationDirtyView>
-  /** 把集成目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
+  /** 把主工作目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
   integrationQuarantine(): Promise<QuarantineResult>
   /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
   integrationRestore(batchId: string): Promise<QuarantineBatch>

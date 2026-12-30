@@ -106,7 +106,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     expect(s.reviewer[0].text).toContain('TK-7、TK-8')
   })
 
-  it('集成目录不干净：恢复干净（在主分支、无未提交改动、无 MERGE_HEAD）后才通知', async () => {
+  it('主工作目录不干净：恢复干净（在主分支、无未提交改动、无 MERGE_HEAD）后才通知', async () => {
     const s = setup()
     s.state.status = ' M a.ts\n'
     s.tracker.defer('TK-7', 'dirty')

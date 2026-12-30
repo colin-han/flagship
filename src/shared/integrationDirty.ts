@@ -1,7 +1,7 @@
-/** 集成目录不干净的明细与隔离区（TK-487 / D-102）：主进程与界面共用的类型。 */
+/** 主工作目录不干净的明细与隔离区（TK-487 / D-102）：主进程与界面共用的类型。 */
 
-/** 巡检告警的标签；界面据此识别「集成目录不干净」的告警并提供处理入口。 */
-export const INTEGRATION_DIRTY_LABEL = '集成目录不干净'
+/** 巡检告警的标签；界面据此识别「主工作目录不干净」的告警并提供处理入口。 */
+export const INTEGRATION_DIRTY_LABEL = '主工作目录不干净'
 
 /** 明细最多列出的项数，超出写「还有 N 项」。 */
 export const DIRTY_DETAIL_LIMIT = 20
@@ -21,7 +21,7 @@ export const DIRTY_KIND_LABEL: Record<DirtyKind, string> = {
 }
 
 export interface DirtyItem {
-  /** 相对集成目录的路径（`/` 分隔） */
+  /** 相对主工作目录的路径（`/` 分隔） */
   path: string
   /** 重命名前的路径 */
   from?: string
@@ -33,7 +33,7 @@ export interface DirtyItem {
 }
 
 export interface IntegrationDirtyDetail {
-  /** 集成目录绝对路径 */
+  /** 主工作目录绝对路径 */
   dir: string
   branch: string
   mainBranch: string
@@ -78,7 +78,7 @@ export interface QuarantineBatch extends QuarantineManifest {
 
 export interface QuarantineResult {
   batch: QuarantineBatch
-  /** 移动后集成目录是否已干净 */
+  /** 移动后主工作目录是否已干净 */
   clean: boolean
 }
 

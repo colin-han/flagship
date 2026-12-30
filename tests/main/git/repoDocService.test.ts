@@ -211,7 +211,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '集成目录里该文件有未提交的改动：定论失败且不覆盖',
+    '主工作目录里该文件有未提交的改动：定论失败且不覆盖',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '旧' })
@@ -425,7 +425,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '集成目录暂时读不了（文件有未提交改动）时不镜像，条件恢复后轮询补上；主工作分支引用变化触发检查',
+    '主工作目录暂时读不了（文件有未提交改动）时不镜像，条件恢复后轮询补上；主工作分支引用变化触发检查',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': 'v1' })
@@ -469,7 +469,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       await expect(t.svc.openForFile('img/logo.png', 'x', ARCH)).rejects.toThrow('只能绑定 md / html 文档')
       await expect(t.svc.openForFile('docs/plan.discussion.json', 'x', ARCH)).rejects.toThrow('不能绑定')
       expect(await t.board.listDiscussions()).toHaveLength(2) // 被拒绝的两次没有留下讨论
-      // 文件在集成目录里但还没提交：标题取文档标题，按草稿处理；定论不覆盖它；提交后放弃草稿即回到文件
+      // 文件在主工作目录里但还没提交：标题取文档标题，按草稿处理；定论不覆盖它；提交后放弃草稿即回到文件
       await t.put('docs/wip.md', '# 还没提交的文档\n正文')
       const r4 = await t.svc.openForFile('docs/wip.md', '看看这份', ARCH)
       expect(r4).toMatchObject({ created: true, fileExists: false, uncommitted: true })
@@ -600,7 +600,7 @@ describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
     async () => {
       const t = await setup('docs/artifacts')
       await t.commit({ 'docs/artifacts/a.md': '# A', 'docs/artifacts/a.discussion.json': JSON.stringify({ version: 1, doc: 'a.md', messages: [{ at: '2026-11-01T02:00:00.000Z', actor: 'user', body: '问' }] }) })
-      // 集成目录正在合并：删除提交那一步等不到锁而失败（等待用注入的时钟，不真等）
+      // 主工作目录正在合并：删除提交那一步等不到锁而失败（等待用注入的时钟，不真等）
       await writeFile(join(t.repo, '.git', 'MERGE_HEAD'), `${t.git('rev-parse', 'HEAD')}`)
       await expect(t.migrate()).rejects.toThrow('暂时不能提交')
       expect(await t.board.listDiscussions()).toHaveLength(1)
@@ -619,7 +619,7 @@ describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
   })
 })
 
-describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47）', () => {
+describe('主工作目录与仓库目录不是同一个目录（本机看板 TK-47）', () => {
   /** 仓库目录检出 main、主工作分支 feature/x 检出在 <worktreeRoot>/integration（见 ./splitRepo.ts） */
   const setupSplit = async (mainBranch = 'feature/x', worktreeRootOf?: (r: Awaited<ReturnType<typeof makeSplitRepo>>) => string) => {
     const r = await makeSplitRepo()
@@ -666,7 +666,7 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
       t.git(t.repo, 'add', 'only-main.md')
       t.git(t.repo, 'commit', '-q', '-m', 'main only doc')
       const mainBefore = { ...t.mainSnapshot(), readme: await readFile(join(t.repo, 'README.md'), 'utf8') }
-      // @ 文件索引：集成目录的索引（含只在 feature/x 上的 v6/a.md，没有只在 main 上的 only-main.md）
+      // @ 文件索引：主工作目录的索引（含只在 feature/x 上的 v6/a.md，没有只在 main 上的 only-main.md）
       expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md'])
       expect(await t.svc.files()).not.toContain('only-main.md')
       // 绑定只在主工作分支上有的文件：可以绑定，主题就是它的内容
@@ -678,7 +678,7 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
       expect((await t.svc.bind(id, 'README.md', ARCH)).text).toContain('当前主题成为草稿')
       const d = await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
       expect(d.status).toBe('settled')
-      // 文件写进了集成目录，提交在 feature/x 上
+      // 文件写进了主工作目录，提交在 feature/x 上
       expect(await readFile(join(t.integration, 'README.md'), 'utf8')).toBe('# demo\n\n讨论里定下来的新版本\n')
       expect(t.git(t.integration, 'branch', '--show-current').trim()).toBe('feature/x')
       expect(t.git(t.integration, 'log', '--format=%s').trim().split('\n')).toEqual([`docs(discussion): ${id} README`, 'feature', 'init'])
@@ -697,15 +697,15 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
   )
 
   it(
-    '集成目录尚未创建：读路径（轮询、@ 补全、路径检查）只提示「集成目录尚未创建」，不为读取去建 worktree',
+    '主工作目录尚未创建：读路径（轮询、@ 补全、路径检查）只提示「主工作目录尚未创建」，不为读取去建 worktree',
     async () => {
       // 主工作分支（develop）还没有检出，<worktreeRoot>/integration 也不存在
       const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
       t.git(t.repo, 'branch', 'develop', 'main')
       expect(await t.svc.sync()).toBe(0)
-      expect(t.logs.some((m) => m.includes('集成目录尚未创建'))).toBe(true)
-      await expect(t.svc.checkPath('v6/a.md')).rejects.toThrow('集成目录尚未创建')
-      await expect(t.svc.searchFiles('v6')).rejects.toThrow('集成目录尚未创建')
+      expect(t.logs.some((m) => m.includes('主工作目录尚未创建'))).toBe(true)
+      await expect(t.svc.checkPath('v6/a.md')).rejects.toThrow('主工作目录尚未创建')
+      await expect(t.svc.searchFiles('v6')).rejects.toThrow('主工作目录尚未创建')
       expect(await stat(join(t.root, 'wt-not-created')).then(() => true, () => false)).toBe(false)
       // 仓库目录（main）完好：没有文件被写进去，也没有新提交
       expect(t.git(t.repo, 'status', '--porcelain')).toBe('')
@@ -715,7 +715,7 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
   )
 
   it(
-    '主工作分支没有在任何 worktree 检出、集成目录不存在：带草稿定论自动创建 worktree 并提交到主工作分支，讨论进入 settled（TK-531）',
+    '主工作分支没有在任何 worktree 检出、主工作目录不存在：带草稿定论自动创建 worktree 并提交到主工作分支，讨论进入 settled（TK-531）',
     async () => {
       const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
       t.git(t.repo, 'branch', 'develop', 'main')
@@ -736,13 +736,13 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
       // 仓库目录（main）不受影响
       expect(t.git(t.repo, 'status', '--porcelain')).toBe('')
       expect(t.git(t.repo, 'log', '--format=%s').trim().split('\n')).toEqual(['main only', 'init'])
-      expect(t.logs.some((m) => m.includes('已创建集成目录'))).toBe(true)
+      expect(t.logs.some((m) => m.includes('已创建主工作目录'))).toBe(true)
     },
     T
   )
 
   it(
-    '集成目录检出的不是主工作分支：定论立即报错（带目录与下一步），不退避等待，草稿保留（TK-531）',
+    '主工作目录检出的不是主工作分支：定论立即报错（带目录与下一步），不退避等待，草稿保留（TK-531）',
     async () => {
       // 主工作分支 develop；<worktreeRoot>/integration 存在但检出的是 feature/x
       const t = await setupSplit('develop')
@@ -765,14 +765,14 @@ describe('集成目录与仓库目录不是同一个目录（本机看板 TK-47�
   )
 
   it(
-    '集成目录换了位置：下一次操作跟到新的目录，@ 索引重新读取，写入落在新的目录',
+    '主工作目录换了位置：下一次操作跟到新的目录，@ 索引重新读取，写入落在新的目录',
     async () => {
       const t = await setupSplit()
       expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md'])
       const moved = join(t.worktreeRoot, 'integration-moved')
       t.git(t.repo, 'worktree', 'move', t.integration, moved)
       await expect(stat(t.integration)).rejects.toThrow()
-      // 索引缓存按集成目录失效：换位置后重新读
+      // 索引缓存按主工作目录失效：换位置后重新读
       await t.put(moved, 'v6/b.md', '# b\n')
       t.git(moved, 'add', '-A')
       t.git(moved, 'commit', '-q', '-m', 'b')

@@ -33,7 +33,7 @@ describe('validateWorkerName', () => {
   })
 
   it('保留名与重名被拒绝', () => {
-    for (const n of ['triage', 'architect', 'reviewer', 'task-manager', 'worker-manager']) expect(validateWorkerName(n, [])).toContain('保留名')
+    for (const n of ['triage', 'architect', 'reviewer', 'task-manager', 'worker-manager', 'merge']) expect(validateWorkerName(n, [])).toContain('保留名')
     expect(validateWorkerName('worker-1', existing)).toContain('已存在')
   })
 })

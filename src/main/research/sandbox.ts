@@ -125,7 +125,7 @@ export interface ScriptResult {
 }
 
 export interface SandboxOptions {
-  /** 只读目录：集成目录、导出数据的目录（脚本里是 $REPO、$DATA） */
+  /** 只读目录：主工作目录、导出数据的目录（脚本里是 $REPO、$DATA） */
   readDirs: string[]
   /** 本次调研的临时目录，唯一能写的地方；必须是解析过符号链接的真实路径 */
   workDir: string

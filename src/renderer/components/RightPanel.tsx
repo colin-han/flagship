@@ -208,7 +208,7 @@ interface FoldControl {
   toggle(): void
 }
 
-function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: number; /** 待发布 / 已完成里显示所属阶段小标签（TK-194） */ showPhase?: boolean; /** 有子任务的主任务：展开 / 收起 */ fold?: FoldControl }): React.JSX.Element {
+function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: number; /** 待发布 / 已完成里显示所属阶段小标签（TK-194） */ showPhase?: boolean; /** 有子任务的父任务：展开 / 收起 */ fold?: FoldControl }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const active = useStore((s) => s.detailRef === t.id)
   const stalledMs = stalledForMs(t, now)
@@ -284,7 +284,7 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
       </div>
       <div className="task-meta">
         {t.main?.tentative ? (
-          <span className="tag tag-waiting tag-neutral" data-testid="task-tentative" title="尝试性的主任务：合回主工作分支前要你确认">
+          <span className="tag tag-waiting tag-neutral" data-testid="task-tentative" title="尝试性的父任务：合回主工作分支前要你确认">
             尝试
           </span>
         ) : null}
