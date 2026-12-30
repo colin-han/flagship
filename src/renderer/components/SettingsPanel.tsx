@@ -17,9 +17,13 @@ import { SETUP_SIGNING_COMMAND, signingLabel } from '@shared/signing'
 import { ResourceSettings } from './ResourceSettings'
 import { ExternalSettings } from './ExternalSettings'
 import { ITEMS, MODELS_TABS, PROJECT_SETTINGS_ENTRY_KEY, SECTIONS, SECTION_GROUP_TITLE, SETTINGS_PAGE_KEY, groupOfSection, dirtyFields, dirtySections, matchItemIds, pageHasForm, pageLabel, restartNeeded, restorePage, visibleSections, type ModelsTab, type SectionId, type SettingItem } from '../settingsLayout'
+import { flashSetting } from '../flashSetting'
 import { buildPatch, formOf, WATCHDOG_FIELDS, type SettingsForm } from '../settingsLogic'
 import { Effect, Hint, metaOf } from './settingsParts'
 import { ProviderTab } from './ProviderSettings'
+
+/** 在 provider 卡片里编辑、没有独立输入行的项：定位到卡片区 */
+const anchorOfSetting = (id: string): string => (id === 'secrets' || id === 'coserImport' || id === 'modelLimits' ? 'modelProviders' : id)
 
 /** 设置项的输入行：标签与说明取自 settingsLayout 的清单，`extra` 补充随当前默认值变化的部分（如“留空 = 30”）。 */
 function Field({ id, effect, error, extra, children }: { id: string; effect?: SettingEffect; error?: string; extra?: string; children: React.ReactNode }): React.JSX.Element {
@@ -93,18 +97,22 @@ export function SettingsPanel(): React.JSX.Element {
   const gotoReq = useStore((s) => s.settingsGoto)
   const [active, setActive] = useState<SectionId>(gotoReq?.section ?? restored.section)
   // 从别处（如顶部资源状态条）指定落在某一页：渲染期同步，不用 effect（TK-493）
-  const [seenGoto, setSeenGoto] = useState(gotoReq?.seq ?? 0)
-  if (gotoReq && gotoReq.seq !== seenGoto) {
-    setSeenGoto(gotoReq.seq)
-    setActive(gotoReq.section)
-    setQuery('')
-  }
+  const [seenGoto, setSeenGoto] = useState(0)
   const [tab, setTab] = useState<ModelsTab>(restored.tab)
   const flashRef = useRef<string | null>(null)
   const [thresholdsOpen, setThresholdsOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(() => groupOfSection(restored.section) === 'advanced')
   const searchRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  if (gotoReq && gotoReq.seq !== seenGoto) {
+    setSeenGoto(gotoReq.seq)
+    setActive(gotoReq.section)
+    setQuery('')
+    if (groupOfSection(gotoReq.section) === 'advanced') setAdvancedOpen(true)
+    const item = ITEMS.find((i) => i.id === gotoReq.itemId)
+    if (item?.tab) setTab(item.tab)
+    if (item?.group === 'thresholds') setThresholdsOpen(true)
+  }
 
   // 视图到达（或被别处更新）且本地没有未保存修改时，用它重置表单。
   if (view && formFor !== view && (form === null || formFor === null || JSON.stringify(formOf(formFor)) === JSON.stringify(form))) {
@@ -139,12 +147,15 @@ export function SettingsPanel(): React.JSX.Element {
     const id = flashRef.current
     if (id === null || searching) return
     flashRef.current = null
-    const el = contentRef.current?.querySelector<HTMLElement>(`[data-setting-id="${id}"]`)
-    if (!el) return
-    el.scrollIntoView?.({ block: 'center' })
-    el.classList.add('settings-flash')
-    window.setTimeout(() => el.classList.remove('settings-flash'), 1800)
+    flashSetting(contentRef.current, anchorOfSetting(id))
   }, [searching, active, tab])
+  // 从别处指定了设置项（⌘P）：内容渲染出来后定位一次
+  const flashedSeq = useRef(0)
+  const loaded = form !== null
+  useEffect(() => {
+    if (!gotoReq?.itemId || flashedSeq.current === gotoReq.seq || !loaded) return
+    if (flashSetting(contentRef.current, anchorOfSetting(gotoReq.itemId))) flashedSeq.current = gotoReq.seq
+  }, [gotoReq, loaded, active, tab, thresholdsOpen, advancedOpen])
 
   // ⌘F：设置页打开期间聚焦搜索框
   useEffect(() => {
@@ -381,7 +392,9 @@ export function SettingsPanel(): React.JSX.Element {
               ))}
             </div>
             {tab === 'provider' ? (
-              <ProviderTab view={view} eff={eff} onSave={saveProfile} onDelete={deleteProfile} />
+              <div data-setting-id="modelProviders">
+                <ProviderTab view={view} eff={eff} onSave={saveProfile} onDelete={deleteProfile} />
+              </div>
             ) : (
               <div data-setting-id="modelProfiles">
                 <ModelProfilesSection view={view} />
@@ -496,11 +509,19 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="resources">
-            {show('resources') ? <ResourceSettings /> : null}
+            {show('resources') ? (
+              <div data-setting-id="resources">
+                <ResourceSettings />
+              </div>
+            ) : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="external">
-            {show('external') ? <ExternalSettings /> : null}
+            {show('external') ? (
+              <div data-setting-id="external">
+                <ExternalSettings />
+              </div>
+            ) : null}
           </SectionBlock>
 
           <SectionBlock on={sections} id="advanced">

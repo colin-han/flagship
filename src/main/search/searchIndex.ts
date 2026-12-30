@@ -85,8 +85,9 @@ export class ProjectSearchIndex {
     return [...this.docs, ...agents]
   }
 
-  async search(query: string, tab: SearchTab): Promise<SearchResult> {
-    return searchDocs(await this.allDocs(), query, tab)
+  /** extra：不属于看板的结果（设置、操作），不进最近访问 */
+  async search(query: string, tab: SearchTab, extra: readonly SearchDoc[] = []): Promise<SearchResult> {
+    return searchDocs([...(await this.allDocs()), ...extra], query, tab)
   }
 
   private async loadRecent(): Promise<RecentEntry[]> {

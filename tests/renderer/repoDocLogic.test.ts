@@ -34,22 +34,15 @@ describe('repoDocLogic（D-74）', () => {
   })
 })
 
-describe('绑定状态与文案（TK-37：text 主题）', () => {
-  it('bindingBadges 带上「文件当前不能作为主题显示」（topicProblem）', () => {
-    const base = { repoPath: 'src/a.ts', repoBase: 'x', repoSeen: 'x' }
-    expect(bindingBadges({ ...base, repoDraft: true })).toEqual([{ key: 'draft', text: '草稿，未入库' }])
-    expect(bindingBadges({ ...base, repoTopicProblem: '文件含不可见字符' })).toEqual([{ key: 'topicProblem', text: '文件当前不能作为主题显示' }])
-  })
-
-  it('repoKindLabel：md / html → 文档，text → 文本', () => {
+describe('绑定文案（D-151）', () => {
+  it('repoKindLabel：md / html → 文档；旧讨论里绑定的其他文件 → 只读，且不能对比', () => {
     expect(repoKindLabel('docs/a.md')).toBe('文档')
     expect(repoKindLabel('docs/b.html')).toBe('文档')
-    expect(repoKindLabel('src/a.ts')).toBe('文本')
-    expect(repoKindLabel('pkg.png')).toBeUndefined()
+    expect(repoKindLabel('src/a.ts')).toBe('只读')
+    expect(canCompareWithRepo(d({ repoPath: 'src/a.ts', repoDraft: true, repoBase: 'x', repoSeen: 'x' }))).toBe(false)
   })
 
-  it('bindHint：绑定提示不再写死 md', () => {
-    expect(bindHint()).toContain('文件')
-    expect(bindHint()).not.toContain('md 文件')
+  it('bindHint 写明只支持 md / html', () => {
+    expect(bindHint()).toContain('只支持 md / html')
   })
 })

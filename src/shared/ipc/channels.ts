@@ -19,6 +19,7 @@ export const IPC = {
   switchProject: 'flagship:switchProject',
   getOverview: 'flagship:getOverview',
   overviewJump: 'flagship:overviewJump',
+  runMenuCommand: 'flagship:runMenuCommand',
   openOverviewWindow: 'flagship:openOverviewWindow',
   coordinatorView: 'flagship:coordinatorView',
   coordinatorSend: 'flagship:coordinatorSend',

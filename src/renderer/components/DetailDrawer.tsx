@@ -186,7 +186,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const version = d.questionVersion ?? 1
   // html / 文本主题不在讨论正文组件里渲染，版本与对比基准在这里管（TK-570）
   const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
-  const [jump, setJump] = useState(0)
   const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
@@ -194,7 +193,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">主题加载中…</div>}
       </>
     ) : d.topicFormat === 'text' ? (
-      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} jump={jump} />
+      <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} />
     ) : null
   const historyNode = d.topicFormat === 'html' || d.topicFormat === 'text' ? <TopicCompare d={d} topic={topic} /> : null
   const pinnedTopic = topicInfo?.layout === 'fixed-16:9'
@@ -350,7 +349,6 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           onShowChange={(baseline) => {
             topic.setBaseline(baseline)
             topic.setComparing(true)
-            setJump((v) => v + 1)
           }}
         />
           <DetailTimeline ref={timelineRef} scrollerRef={scrollRef} scope={d.id} query={query} start={start} onReply={(text) => quoteInto(d.id, d.id, text)} onRevision={(before) => topicRef.current?.openRevision(before)} empty={<div className="empty-hint">还没有讨论记录</div>} />

@@ -80,13 +80,10 @@ describe('previewKindByExt / isBindableFile', () => {
     expect(isImageFile('a.json')).toBe(false)
   })
 
-  it('能绑定讨论的文件（D-74 / D-7）：md / html 与其余文本文件；图片不能', () => {
+  it('能绑定讨论的文件（D-74 / D-151）：只有 md / html', () => {
     expect(isBindableFile('a.md')).toBe(true)
     expect(isBindableFile('a.htm')).toBe(true)
-    expect(isBindableFile('a.ts')).toBe(true)
-    expect(isBindableFile('package.json')).toBe(true)
-    expect(isBindableFile('Makefile')).toBe(true)
-    for (const p of ['a.png', 'a.JPG', 'a.webp', 'a.svg', 'a.ico', 'a.bmp', 'a.avif']) expect(isBindableFile(p), p).toBe(false)
+    for (const p of ['a.ts', 'package.json', 'Makefile', 'a.png', 'a.svg']) expect(isBindableFile(p), p).toBe(false)
   })
 })
 

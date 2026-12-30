@@ -113,7 +113,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
   // 底部输入框：含不可见字符与超过上限的文件不显示（D-7）；已绑定的讨论链接在 meta 区仍然可见
   const canCompose = preview !== null && preview !== undefined && preview.subRepo === undefined && !preview.ignored && canComposePreview(preview)
 
-  const hint = previewHint(bound !== undefined, bindable)
+  const hint = previewHint(bound !== undefined && bindable, bindable)
 
   return (
     <>

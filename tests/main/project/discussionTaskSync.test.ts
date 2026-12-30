@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { seedTextTopic } from '../../helpers/legacyTextTopic'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { DiscussionTaskSync, discussionConclusion, textConclusion } from '../../../src/main/project/discussionTaskSync'
@@ -116,9 +117,9 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect(await discussionConclusion(board, await board.getDiscussion(d2.id))).toBe('- 做 A\n- 不做 B')
   })
 
-  it('text 主题（D-7）定论：不要求结论段，定论那条回复作为结论记进关联任务；只改状态定论时记一条提示', async () => {
+  it('旧的 text 主题定论：不要求结论段，定论那条回复作为结论记进关联任务；只改状态定论时记一条提示', async () => {
     const d = await board.createDiscussion({ title: '代码', body: '', needsUser: false, createdBy: 'p-architect' })
-    await board.updateTopic(d.id, 'p-architect', { format: 'text', content: 'export const a = 1\n' }, '改成 text')
+    await seedTextTopic(board, d.id, 'export const a = 1\n')
     expect(await discussionConclusion(board, await board.getDiscussion(d.id))).toBeUndefined()
     expect(textConclusion(await board.getDiscussion(d.id), '  保留 a 的导出\n去掉 b  ')).toBe('定论回复：保留 a 的导出\n去掉 b')
     const t = await taskIn('todo')
@@ -129,7 +130,7 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect(await lastNote(t.id)).toContain('> 去掉 b')
     // 只改状态定论（没有回复）
     const d2 = await board.createDiscussion({ title: '代码 2', body: '', needsUser: false, createdBy: 'p-architect' })
-    await board.updateTopic(d2.id, 'p-architect', { format: 'text', content: 'x' }, '改成 text')
+    await seedTextTopic(board, d2.id, 'x')
     const t2 = await board.createTask({ title: '关联 2', body: 'b', priority: 'P1', createdBy: 'p-architect', discussions: [d2.id] })
     await board.setDiscussionStatus(d2.id, 'user', 'settled')
     expect(await lastNote(t2.id)).toContain('已定论（文本主题不带「结论」段，详见讨论记录）')
