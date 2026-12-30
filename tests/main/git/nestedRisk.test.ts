@@ -101,7 +101,7 @@ describe('子仓库检查（TK-665）', () => {
     expect(await scan()).toMatchObject([{ worktree: wt, repo: path.join('libs', 'sub'), kind: 'uncommitted', count: 2 }])
   })
 
-  both('独立仓库里只在本地的提交', async () => {
+  it('独立仓库里只在本地的提交', async () => {
     await pushedSub(sub)
     await commit(sub, 'b.txt', '本地提交')
     const risks = await scan()
@@ -109,7 +109,7 @@ describe('子仓库检查（TK-665）', () => {
     expect(risks[0]?.details[0]).toContain('本地提交')
   })
 
-  both('共用仓库的 worktree：不在任何分支上的提交', async () => {
+  it('共用仓库的 worktree：不在任何分支上的提交', async () => {
     const shared = path.join(repo, 'libs', 'sub')
     await pushedSub(shared)
     await git(shared, 'worktree', 'add', '--detach', sub)
@@ -185,7 +185,7 @@ describe('删除 worktree 前停下（TK-665）', () => {
     expect(await exists(path.join(sub, 'late.txt'))).toBe(true)
   })
 
-  both('删除项目：子仓库有内容的 worktree 跳过，确认后删除', async () => {
+  it('删除项目：子仓库有内容的 worktree 跳过，确认后删除', async () => {
     await dirtySub()
     const skipped = await removeWorktrees(repo, [wt])
     expect(skipped).toMatchObject([{ ok: false }])
