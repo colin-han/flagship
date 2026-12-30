@@ -23,10 +23,12 @@ import {
   type MutexState,
   type MutexWaiter
 } from '../../shared/mutexResources'
+import { grantText, type GrantItem } from '../../shared/resourceGrants'
 import { isConditionId } from '../../shared/conditionResources'
 import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
 import { runMutexCheck } from '../resources/mutexCheck'
+import type { GrantBroker } from '../resources/grantBroker'
 import type { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
@@ -104,7 +106,9 @@ export class MutexOps {
     /** 条件资源不可用的任务不排队、不授予（D-136） */
     private readonly conditionGate: (t: Task) => string | undefined,
     /** 挂起任务在等的条件是否都满足 */
-    private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean
+    private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean,
+    /** 授予前先询问（D-147）；它不生效时按原规则 */
+    private readonly grants: GrantBroker
   ) {}
 
   dispose(): void {
@@ -141,7 +145,8 @@ export class MutexOps {
       const task = await this.ownTask(ctx, session, taskId)
       const mine = mutexHolderOf(this.service.mutexLocks(), def.id)
       const already = mine?.project === project && mine.task === taskId
-      let pass = already || (mine === undefined && !(await this.outranked(def.id, task)))
+      const ask = this.grants.active && !this.holdsExclusive(project, taskId)
+      let pass = already || (mine === undefined && !ask && !(await this.outranked(def.id, task)))
       let check: MutexCheckResult | undefined
       if (pass && !already && def.checkCommand) {
         check = await this.check(def, project)
@@ -171,7 +176,7 @@ export class MutexOps {
         this.schedule()
         return { granted: true, text: `已拿到「${def.name}」（${def.id}）。用完先关掉，再调用 resource_release。\n${usageText(def)}` }
       }
-      const why = check?.status === 'busy' ? `检查发现它正被占用${outputText(check.detail)}` : check?.status === 'failed' ? `占用检查失败${outputText(check.detail)}` : (this.waitText(project, taskId) ?? '')
+      const why = check?.status === 'busy' ? `检查发现它正被占用${outputText(check.detail)}` : check?.status === 'failed' ? `占用检查失败${outputText(check.detail)}` : ask && !mine ? '由协调者决定什么时候给' : (this.waitText(project, taskId) ?? '')
       try {
         await ctx.board.updateTask(taskId, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { resources: out.waitFor }, note: `申请「${def.name}」（${def.id}）没有拿到，已挂起并排队；${why}。空出来且有合适的空闲 worker 时自动恢复并派单` })
       } catch (e) {
@@ -313,7 +318,9 @@ export class MutexOps {
   // ---------- 派单 ----------
 
   waitText(project: string, taskId: string): string | undefined {
-    return mutexWaitText(this.service.mutexViews(), project, taskId)
+    const asking = this.grants.active ? grantText(this.grants.entry(keyOf(project, taskId))) : undefined
+    const text = mutexWaitText(this.service.mutexViews(), project, taskId)
+    return text && asking ? `${text}；${asking}` : text
   }
 
   /** 普通派单的门槛：需要互斥资源的任务只由 dispatchPass 派，这里一律给出等待原因 */
@@ -461,13 +468,84 @@ export class MutexOps {
     return first !== undefined && first.waiter.cls <= priorityClass(task.priority)
   }
 
+  /** 任务正持有整机独占：发放独占时已经问过，它要的互斥资源不再问，免得整机空等 */
+  private holdsExclusive(project: string, task: string): boolean {
+    const s = this.service.stateOf()
+    const r = s.phase === 'exclusive' ? this.service.activeRequestOf(project, task) : undefined
+    return r !== undefined && r.id === s.request
+  }
+
+  private itemOf(c: Candidate): GrantItem {
+    const project = c.ctx.cfg.slug
+    return { key: keyOf(project, c.task.id), kind: 'mutex', project, task: c.task.id, resources: c.resources }
+  }
+
+  /** 用户要「现在就给」时核对硬条件；不能给就抛出原因 */
+  async grantableNow(key: string): Promise<GrantItem> {
+    const w = this.service.mutexLocks().queue.find((x) => keyOf(x.project, x.task) === key)
+    if (!w) throw new Error(`${key.replace(':', ' ')} 没有在等互斥资源`)
+    const c = await this.candidateOf(w, this.clock.now())
+    if (!c || c.resources.some((r) => this.nextCheckAt.has(r))) throw new Error(`现在还不能给：${mutexWaitText(this.service.mutexViews(), w.project, w.task) ?? '任务还不能执行'}`)
+    return this.itemOf(c)
+  }
+
+  /**
+   * 由调度方决定先后的一轮授予：把此刻能派出去的任务报给它，只授予已同意的。
+   * 每个任务单独判断，前面的「先不给」不挡后面的。
+   */
+  private async arbitratedPass(): Promise<void> {
+    /** 派单失败的：本轮不再试，同意保留到下一轮 */
+    const failed = new Set<string>()
+    for (let again = true; again; ) {
+      again = false
+      const now = this.clock.now()
+      const queue = this.service.mutexDefs().flatMap((d) => mutexQueueOf(this.service.mutexLocks(), d.id))
+      const order = [...new Set(queue.map((w) => keyOf(w.project, w.task)))]
+      const hold = new Set(failed)
+      const found = new Map<string, Candidate>()
+      const ready: GrantItem[] = []
+      const direct: string[] = []
+      for (const key of order) {
+        const w = queue.find((x) => keyOf(x.project, x.task) === key) as MutexWaiter
+        if (failed.has(key)) continue
+        if (!this.openProject(w.project) || this.inFlight.has(key)) {
+          hold.add(key)
+          continue
+        }
+        const c = await this.candidateOf(w, now)
+        if (!c || c.resources.some((r) => (this.nextCheckAt.get(r) ?? 0) > now)) continue
+        found.set(key, c)
+        if (this.holdsExclusive(w.project, w.task)) direct.push(key)
+        // 没问过的要先通过占用检查；问过的等答复来了再检查，不必一直跑
+        else if (!this.grants.needsAsk(key) || (this.checksPassed(w.project, c.resources) && !(await c.ctx.mainTasks.gate(c.task)))) ready.push(this.itemOf(c))
+      }
+      this.grants.sync('mutex', { alive: new Set(order), ready, hold })
+      for (const key of [...direct, ...this.grants.allowed('mutex', order)]) {
+        const c = found.get(key)
+        if (!c || !this.checksPassed(c.ctx.cfg.slug, c.resources) || (await c.ctx.mainTasks.gate(c.task))) continue
+        if (await this.grant(c)) this.grants.consume(key)
+        else failed.add(key)
+        again = true // 占用变了：重新看剩下的
+        break
+      }
+    }
+  }
+
   /** 对账 → 逐个资源授予并派单 → 提醒 → 排下一次定时。没有互斥资源时什么都不做。 */
   async dispatchPass(): Promise<void> {
+    await this.grants.refresh() // 等的任务可能刚结束
     if (this.disposed || this.service.mutexDefs().length === 0) return
     this.graceUntil = undefined
     for (const ctx of this.h.contexts.values()) {
       if (ctx.activated) await this.sync(ctx).catch((e: unknown) => console.error(`[互斥资源] ${ctx.cfg.slug} 对账失败：`, errMsg(e)))
     }
+    if (this.grants.active) await this.arbitratedPass()
+    else await this.fifoPass()
+    await this.remind()
+    this.schedule()
+  }
+
+  private async fifoPass(): Promise<void> {
     const failed = new Set<string>()
     for (let again = true; again; ) {
       again = false
@@ -483,8 +561,6 @@ export class MutexOps {
         }
       }
     }
-    await this.remind()
-    this.schedule()
   }
 
   /** 需要的资源是否都确认空闲；没确认的在后台检查，通过后会再触发派单检查 */

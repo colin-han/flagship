@@ -22,6 +22,8 @@
 
 总开关 `coordinator` 与模型槽位 `coordinatorSlot`（默认 `worker-middle`，与 M 档 worker 相同）在应用设置里。
 
+「由协调者安排资源」（`coordinatorResources`，默认关闭）要总开关打开才有效，规则见 `resources.md` §6.6。
+
 成本在状态窗口单独一行「协调者」，不算进任何项目，只在「全部项目」视图里出现。
 
 ## 3. 会话

@@ -590,6 +590,8 @@ export interface AppSettings {
   showActivity?: boolean
   /** 跨项目协调者（docs/requirements/coordinator.md），默认 false */
   coordinator?: boolean
+  /** 由协调者安排资源：发放独占和互斥资源前先问它（resources.md §6.6）；coordinator 打开才有效，默认 false */
+  coordinatorResources?: boolean
   /** 协调者用哪个模型槽位；缺省 worker-middle */
   coordinatorSlot?: ModelSlot
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

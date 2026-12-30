@@ -4,6 +4,7 @@ import { IPC_PUSH } from '../../shared/ipc'
 import {
   availabilityOf,
   exclusiveClaim,
+  exclusiveFree,
   formatHM,
   LOCAL_COMPUTE,
   isYieldReason,
@@ -20,16 +21,21 @@ import {
   type ResourcePendingCard,
   type ResourceSnapshot
 } from '../../shared/resources'
+import type { GrantEntry } from '../../shared/resourceGrants'
 import type { Task } from '../../shared/types'
+import { GrantBroker } from '../resources/grantBroker'
 import { ResourceService } from '../resources/resourceService'
+import { BoardStore } from '../store/boardStore'
+import { EventLog } from '../store/eventLog'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { mutexHolderOf } from '../../shared/mutexResources'
 import { MutexOps } from './mutexOps'
 import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'taskCycle' | 'terminals' | 'wakeSession'>
+export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'store' | 'taskCycle' | 'terminals' | 'wakeSession'>
 
 /**
  * 中断后清空输入框（手工验证所得）：Claude Code 在一轮还没输出就被 Esc 打断时，会把原提示词放回输入框，
@@ -90,6 +96,8 @@ export class ResourceOps {
   readonly mutex: MutexOps
   /** 条件资源（D-136）：按检查脚本挂起 / 恢复任务 */
   readonly condition: ConditionOps
+  /** 发放前询问协调者（D-147）：调度方用 setArbiter 接入，要在 start 之前 */
+  readonly grants: GrantBroker
   /** 让出时被挂起任务的会话（slug → 会话名）：这些会话停下前都算共享持有者 */
   private readonly yielders = new Map<string, Set<string>>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
@@ -98,33 +106,91 @@ export class ResourceOps {
     const clock = h.deps.resourceClock
     this.setTimer = clock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref())
     const timing = { now: () => h.deps.now?.() ?? Date.now(), setTimer: this.setTimer, clearTimer: clock?.clearTimer ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>)) }
+    this.grants = new GrantBroker({
+      dataDir: h.deps.paths.dataDir,
+      ...timing,
+      enabled: () => h.deps.settings.coordinator === true && h.deps.settings.coordinatorResources === true,
+      taskState: (project, task) => this.taskState(project, task),
+      resourceFree: (id) => this.resourceFree(id),
+      kick: () => {
+        void this.service.tick().catch((e: unknown) => console.error('[资源] 重新评估独占申请失败：', errMsg(e)))
+        void h.checkDispatch()
+      },
+      onUnanswered: (es) => this.onUnanswered(es),
+      onChange: () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot())
+    })
     this.service = new ResourceService({
       dataDir: h.deps.paths.dataDir,
       ...timing,
+      grants: this.grants,
       sharedHolders: () => this.sharedHolders(),
       taskStates: (rs) => this.taskStates(rs),
       apply: (e, def) => this.apply(e, def),
-      onChange: (snap) => h.deps.host.broadcast(IPC_PUSH.resourceChanged, { ...snap, conditions: this.condition.views() }),
+      onChange: () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()),
       onPending: (rs) => void this.onPending(rs),
       log: (m) => console.log(m)
     })
     this.condition = new ConditionOps(h, this.service, timing, () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()))
-    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t))
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t), this.grants)
   }
 
   async start(): Promise<void> {
+    await this.grants.start()
     await this.service.start()
     if (this.service.mutexDefs().length > 0 || this.service.conditionDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列、重新检查条件
   }
 
   dispose(): void {
+    this.grants.dispose()
     this.mutex.dispose()
     this.condition.dispose()
     this.service.dispose()
   }
 
   snapshot(): ResourceSnapshot {
-    return { ...this.service.snapshot(), conditions: this.condition.views() }
+    const grants = this.grants.view()
+    return { ...this.service.snapshot(), conditions: this.condition.views(), ...(grants.active || grants.log.length > 0 ? { grants } : {}) }
+  }
+
+  // ---------- 发放前询问（D-147） ----------
+
+  /** 应用设置变了：「由协调者安排资源」可能开关了 */
+  settingsChanged(): void {
+    this.grants.settingsChanged()
+  }
+
+  /** 用户点「现在就给」：跳过询问，不跳过硬条件；现在给不了就抛出原因 */
+  async grantNow(key: string): Promise<void> {
+    if (!this.grants.active) throw new Error('现在没有由协调者安排资源，申请会按现有规则自动发放')
+    this.grants.allowByUser(key.startsWith('XR-') ? await this.service.grantableNow(key) : await this.mutex.grantableNow(key))
+  }
+
+  private async taskState(project: string, task: string): Promise<'open' | 'ended' | undefined> {
+    let board = this.h.contexts.get(project)?.board
+    if (!board) {
+      if (!(await this.h.store.list()).some((p) => p.slug === project)) return undefined
+      const dir = this.h.deps.paths.projectDir(project)
+      board = new BoardStore(dir, new EventLog(dir))
+    }
+    const t = await board.getTask(task).catch(() => undefined)
+    return t && (FINISHED.has(t.status) ? 'ended' : 'open')
+  }
+
+  private resourceFree(id: string): boolean | undefined {
+    if (id === LOCAL_COMPUTE) return exclusiveFree(this.service.stateOf(), this.service.snapshot().requests)
+    return this.service.mutexDef(id) && !mutexHolderOf(this.service.mutexLocks(), id)
+  }
+
+  private onUnanswered(entries: readonly GrantEntry[]): void {
+    const first = entries[0]
+    if (!first) return
+    const names = (kind: GrantEntry['kind']): string => entries.filter((e) => e.kind === kind).map((e) => `${e.project} ${e.task}`).join('、')
+    const exclusive = names('exclusive')
+    const mutex = names('mutex')
+    const detail = `协调者没有答复资源申请。${exclusive ? `${exclusive} 继续等独占，可以在资源面板点「现在就给」。` : ''}${mutex ? `${mutex} 等的互斥资源改为按先到先得发放。` : ''}`
+    const label = '协调者没有答复资源申请'
+    if (this.h.contexts.get(first.project)?.activated) this.h.reportWatchdog({ slug: first.project, session: first.task, label, detail, level: 'error' })
+    else this.h.notifier.notify(first.project, { key: `grant:${first.key}:${first.version}`, title: label, body: detail, ref: first.task })
   }
 
   /** 确认卡内容：申请 + 当前各项目正在执行的任务数（批准后进入可独占期时会被挂起） */
@@ -140,6 +206,7 @@ export class ResourceOps {
 
   /** 切到「随时」会立刻开始哪条申请、挂起几个任务（界面确认用）；不会立刻开始时 head 为 null */
   async previewAlways(): Promise<AlwaysPreview> {
+    if (this.grants.active) return { head: null, suspended: 0 } // 要先等协调者决定
     const { requests } = this.service.snapshot()
     const queued = requests.filter((r) => r.status === 'approved' || r.status === 'suspended')
     const head = this.service.isShared() ? pickHead(queued, LOCAL_COMPUTE, this.h.deps.now?.() ?? Date.now(), await this.taskStates(queued)).head : undefined
@@ -244,8 +311,11 @@ export class ResourceOps {
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
         if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
-        out[r.id] = { state: 'blocked', detail: blockedDetail(t) }
-      } else if (t.status === 'todo' && !this.mutex.obtainable(ctx, t)) out[r.id] = { state: 'blocked', detail: this.mutex.waitText(r.project, r.task) ?? '等互斥资源' }
+        const checking = this.mutex.free(r.project, t) && onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), true)
+        out[r.id] = { state: 'blocked', detail: blockedDetail(t), ...(checking ? { checking } : {}) }
+      } else if (t.status === 'todo' && !this.mutex.obtainable(ctx, t)) {
+        out[r.id] = { state: 'blocked', detail: this.mutex.waitText(r.project, r.task) ?? '等互斥资源', ...(this.mutex.free(r.project, t) ? { checking: true } : {}) }
+      }
     }
     return out
   }

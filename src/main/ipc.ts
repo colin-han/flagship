@@ -523,6 +523,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.resourcePreviewAlways, () => c.resources.previewAlways())
   handle(IPC.resourceReorder, (_e, r: unknown, ids: unknown) => c.resources.service.reorder(parse(resourceId, r, 'resource'), parse(z.array(z.string().regex(/^XR-\d+$/)).max(200), ids, 'ids')))
   handle(IPC.resourceEndNow, (_e, r: unknown) => c.resources.service.endExclusiveNow(parse(resourceId, r, 'resource')))
+  handle(IPC.resourceGrantNow, (_e, key: unknown) => c.resources.grantNow(parse(z.string().regex(/^(XR-\d+|[^:]+:TK-\d+)$/), key, 'key')))
   // 互斥资源（TK-544）：占用检查命令会在本机执行，只能从这里（用户在设置页）写入，MCP 没有对应入口
   const mutexId = z.string().regex(/^MX-\d+$/)
   const mutexDef = z.object({ name: z.string().min(1).max(40), usage: z.string().max(4000).optional(), remindAfterMin: z.number().int().min(1).max(1440).optional(), checkCommand: z.string().max(2000).optional() }).strict()

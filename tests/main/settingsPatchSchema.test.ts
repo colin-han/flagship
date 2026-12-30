@@ -32,6 +32,7 @@ const UI_PATCHES = {
   backgroundStatusLine: false,
   showActivity: false,
   coordinator: true,
+  coordinatorResources: true,
   coordinatorSlot: 'worker-low',
   disabledSessionPlugins: ['foo@bar'],
   preventIdleSleep: true,
