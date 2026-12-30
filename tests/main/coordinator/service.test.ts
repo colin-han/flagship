@@ -89,6 +89,7 @@ let procs: FakeProc[]
 let transcripts: Map<string, string>
 let pushes: CoordinatorPush[]
 let services: CoordinatorService[]
+let notified: string[]
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'coordinator-'))
@@ -99,6 +100,7 @@ beforeEach(async () => {
   transcripts = new Map()
   pushes = []
   services = []
+  notified = []
 })
 afterEach(async () => {
   for (const s of services) {
@@ -122,6 +124,8 @@ function make(): CoordinatorService {
     mcpPort: 1,
     sessionName: 'flagship-coordinator',
     queries: {} as CoordinatorQueries,
+    requests: { send: async () => ({ id: 'X-1', toName: 'demo' }), list: async () => [] },
+    notifyUser: (t) => void notified.push(t),
     redact: (t) => t.replaceAll('hunter2', '***'),
     readTranscript: async (_cwd, id) => transcripts.get(id),
     push: (ev) => void pushes.push(ev),
@@ -433,5 +437,61 @@ describe('deliveryOf', () => {
   it('后面别的消息的回答不算它的；补答那条算', () => {
     expect(deliveryOf([user(Q1, '一'), user(Q2, '二'), reply('乙', 'end_turn')].join('\n'), Q1)).toEqual({ state: 'unfinished' })
     expect(deliveryOf([user(Q1, '一'), reply('半', 'max_tokens'), user('y', `编号 ${Q1}`), reply('甲', 'end_turn')].join('\n'), Q1)).toEqual({ state: 'answered', text: '甲' })
+  })
+})
+
+describe('app 发起的事情', () => {
+  it('同一件事只收一次；回答标未读，重启后不重复', async () => {
+    const s = make()
+    await s.raise('follow:X-1:answered', '请求 X-1 有答复', '资料')
+    await s.raise('follow:X-1:answered', '请求 X-1 有答复', '资料')
+    await lineCount(1)
+    expect(procs[0].lines[0].message.content).toContain('不是用户说的话')
+    procs[0].answer('对方同意了')
+    await waitFor(async () => expect((await s.view()).messages.at(-1)).toMatchObject({ role: 'assistant', unread: true }))
+    expect(notified).toEqual([])
+    s.dispose()
+    await s.whenIdle()
+    const again = make()
+    await again.raise('follow:X-1:answered', '请求 X-1 有答复', '资料')
+    expect((await again.view()).messages.filter((m) => m.role === 'notice')).toHaveLength(1)
+    await again.markRead()
+    expect((await again.view()).messages.some((m) => m.unread)).toBe(false)
+  })
+
+  it('用户的提问排在 app 发起的事情前面，正在进行的不打断', async () => {
+    const s = make()
+    await s.raise('a', '甲', '事情甲')
+    await lineCount(1)
+    await s.raise('b', '乙', '事情乙')
+    await s.send(Q1, '我先问')
+    expect(procs[0].kills).toEqual([])
+    procs[0].answer('甲好了')
+    await lineCount(2)
+    expect(procs[0].lines[1].message.content).toContain('我先问')
+    procs[0].answer('回答用户')
+    await lineCount(3)
+    expect(procs[0].lines[2].message.content).toContain('事情乙')
+  })
+
+  it('需要用户答复时发通知；用户对话里不能用 ask_user', async () => {
+    const s = make()
+    await s.raise('c', '丙', '事情丙')
+    await lineCount(1)
+    s.resolveMcp(COORDINATOR_MCP_SESSION, await token())?.askUser('要不要换个时间？')
+    procs[0].answer('要不要换个时间？')
+    await waitFor(() => expect(notified).toEqual(['要不要换个时间？']))
+    expect((await s.view()).messages.at(-1)).toMatchObject({ needsReply: true, unread: true })
+    await s.send(Q1, '好')
+    await lineCount(2)
+    const ctx = s.resolveMcp(COORDINATOR_MCP_SESSION, await token())
+    expect(() => ctx?.askUser('x')).toThrow('直接在回答里问')
+  })
+
+  it('关着时不收', async () => {
+    enabled = false
+    const s = make()
+    expect(await s.raise('d', '丁', '事情丁')).toBe(false)
+    expect(procs).toHaveLength(0)
   })
 })

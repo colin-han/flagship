@@ -11,7 +11,7 @@ import type { PeerInfo, XKind, XThread } from '../crossProject/crossProjectServi
 export interface CrossProjectApi {
   peers: () => Promise<PeerInfo[]>
   ask: (project: string, body: string, kind: XKind) => Promise<{ id: string; toName: string }>
-  reply: (id: string, body: string, done: boolean) => Promise<string>
+  reply: (id: string, body: string, done: boolean | undefined, rejected: boolean) => Promise<string>
   thread: (id: string) => Promise<XThread>
 }
 
@@ -54,10 +54,10 @@ export function registerCrossProjectTools(server: McpServer, ctx: { crossProject
   server.registerTool(
     'project_reply',
     {
-      description: '（仅 architect）在跨项目话题 X-n 下回复（双方都可）。done=true 表示结束这个话题。同一个 X-n 最多 10 条消息，超过自动结束。回复请求时用它回报建好的任务号',
-      inputSchema: { id: z.string(), body: z.string().min(1), done: z.boolean().optional() }
+      description: '（仅 architect）在跨项目话题 X-n 下回复（双方都可）。done=true 表示结束这个话题。同一个 X-n 最多 10 条消息，超过自动结束。回复请求时用它回报建好的任务号。答复协调者的请求时默认就是结论并结束话题：拒绝传 rejected=true 并写理由，只是先告知进度传 done=false',
+      inputSchema: { id: z.string(), body: z.string().min(1), done: z.boolean().optional(), rejected: z.boolean().optional() }
     },
-    ({ id, body, done }) => run('project_reply', (api) => api.reply(id, body, done ?? false))
+    ({ id, body, done, rejected }) => run('project_reply', (api) => api.reply(id, body, done, rejected ?? false))
   )
 
   server.registerTool(

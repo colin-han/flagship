@@ -339,7 +339,8 @@ export class AppController {
       timeline: async (slug, ref, text) => {
         await this.contexts.get(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'cross_project', ref, text })
       },
-      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
+      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug,
+      coordinatorChanged: () => void this.coordinator.checkFollowUps()
     })
     this.injection.onDelivered = (slug, key, session) => {
       const delivered = this.contexts.get(slug)
@@ -786,7 +787,7 @@ export class AppController {
       crossProject: {
         peers: () => this.crossProject.peers(ctx.cfg.slug),
         ask: (project, body, kind) => this.crossProject.ask(ctx.cfg.slug, project, body, kind),
-        reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
+        reply: (id, body, done, rejected) => this.crossProject.reply(ctx.cfg.slug, id, body, done, rejected),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       resources: {
@@ -1044,7 +1045,10 @@ export class AppController {
   checkSchedules(...a: Parameters<TaskCycleService['checkSchedules']>): ReturnType<TaskCycleService['checkSchedules']> { return this.taskCycle.checkSchedules(...a) }
   /** 定期作废超过 10 分钟没被接收的跨项目话题（TK-361） */
   startCrossProject(): void {
-    this.crossProjectTimer ??= setInterval(() => void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e))), SWEEP_INTERVAL_MS)
+    this.crossProjectTimer ??= setInterval(() => {
+      void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e)))
+      void this.coordinator.checkFollowUps()
+    }, SWEEP_INTERVAL_MS)
   }
   startSchedulers(...a: Parameters<TaskCycleService['startSchedulers']>): ReturnType<TaskCycleService['startSchedulers']> { return this.taskCycle.startSchedulers(...a) }
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }

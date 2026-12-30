@@ -11,6 +11,7 @@ import {
   CrossProjectService,
   MAX_ACTIVE_PER_PAIR,
   MAX_MESSAGES_PER_THREAD,
+  COORDINATOR_OVERDUE_MS,
   MAX_NEW_PER_HOUR,
   parseDeliveryKey,
   type CrossProjectHost
@@ -33,6 +34,8 @@ interface Fixture {
 
 let dir = ''
 let seq = 0
+const hosts = new Map<string, CrossProjectHost>()
+const hostOf = (f: { file: string }): CrossProjectHost => hosts.get(f.file) as CrossProjectHost
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'xp-'))
 })
@@ -63,6 +66,7 @@ function make(): Fixture {
     timeline: async (slug, ref, text) => void timeline.push({ slug, ref, text }),
     nameOf: (s) => names[s] ?? s
   }
+  hosts.set(file, host)
   return { svc: new CrossProjectService(file, host), clock, running, delivered, timeline, noArchitect, file }
 }
 
@@ -335,5 +339,51 @@ describe('project_peers 与工具权限', () => {
     await f.svc.sweep()
     expect(f.timeline.some((t) => t.text.includes(SECRET))).toBe(false)
     expect(f.delivered.filter((d) => d.key.startsWith('xpv:')).some((d) => d.text.includes(SECRET))).toBe(false)
+  })
+})
+
+describe('协调者提请求', () => {
+  const kinds = async (f: Fixture): Promise<string[]> => (await f.svc.followUps()).map((x) => `${x.thread.id}:${x.kind}`)
+
+  it('投递给目标项目并注明是否转达用户；答复默认就是结论，跟进只算一次，重启后不重复', async () => {
+    const f = make()
+    expect(await f.svc.askFromCoordinator('乙', '建一个计划任务', true)).toEqual({ id: 'X-1', toName: '乙' })
+    expect(f.delivered[0]).toMatchObject({ slug: 'beta' })
+    expect(f.delivered[0].text).toContain('来自协调者的请求 X-1')
+    expect(f.delivered[0].text).toContain('转达用户已同意的安排')
+    // 处理协调者的请求不算「转问第三个项目」
+    await f.svc.ask('beta', 'gamma', '乙问丙')
+    expect(await kinds(f)).toEqual([])
+    await f.svc.reply('beta', 'X-1', '建好了')
+    expect((await f.svc.thread('beta', 'X-1')).status).toBe('ended')
+    expect(await kinds(f)).toEqual(['X-1:answered'])
+    await f.svc.markFollowed('X-1', 'answered')
+    const restarted = new CrossProjectService(f.file, { ...hostOf(f) })
+    expect(await restarted.followUps()).toEqual([])
+    expect(await restarted.coordinatorThreads()).toHaveLength(1)
+  })
+
+  it('拒绝要带标记；24 小时没有结论叫一次，之后有结论再叫一次', async () => {
+    const f = make()
+    await f.svc.askFromCoordinator('beta', '请求一', false)
+    await f.svc.reply('beta', 'X-1', '收到，要先问用户', false)
+    f.clock.advance(COORDINATOR_OVERDUE_MS)
+    expect(await kinds(f)).toEqual(['X-1:overdue'])
+    await f.svc.markFollowed('X-1', 'overdue')
+    expect(await kinds(f)).toEqual([])
+    await f.svc.reply('beta', 'X-1', '和本项目目标不符', undefined, true)
+    expect(await kinds(f)).toEqual(['X-1:rejected'])
+    await f.svc.ask('alpha', 'beta', '甲问乙')
+    await expectFail(f.svc.reply('beta', 'X-2', '不', undefined, true), /只用于/)
+  })
+
+  it('项目没有运行就送不到，不留记录；投递后没人接收按没有送到跟进', async () => {
+    const f = make()
+    await expectFail(f.svc.askFromCoordinator('idle', 'x', false), /没有运行/)
+    expect(await f.svc.coordinatorThreads()).toEqual([])
+    await f.svc.askFromCoordinator('beta', 'x', false)
+    f.clock.advance(ACK_TIMEOUT_MS)
+    await f.svc.sweep()
+    expect(await kinds(f)).toEqual(['X-1:undelivered'])
   })
 })

@@ -18,7 +18,7 @@ import { formatMinute, MemoryConflictError, MemoryStore } from '../store/memoryS
 import { ChatStore, emptyChatFile, type CoordinatorChat } from './chatStore'
 import { COORDINATOR_PROMPT, coordinatorArgs } from './prompt'
 import type { CoordinatorQueries } from './queries'
-import { COORDINATOR_MCP_PROJECT, COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, type CoordinatorToolContext } from './tools'
+import { COORDINATOR_MCP_PROJECT, COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, type CoordinatorRequests, type CoordinatorToolContext } from './tools'
 import { deliveryOf } from './transcript'
 
 /** 答完后空闲这么久就结束进程 */
@@ -32,6 +32,11 @@ const RECAP_MESSAGES = 10
 const RECAP_CHARS = 1000
 
 const PROMPT_HASH = createHash('sha256').update(COORDINATOR_PROMPT).digest('hex').slice(0, 16)
+/** 按 key 得到固定的 UUID：同一件事重复收到时认得出，claude 会话记录里也用它 */
+export function uuidOf(key: string): string {
+  const h = createHash('sha256').update(key).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 export interface CoordinatorDeps {
@@ -45,6 +50,9 @@ export interface CoordinatorDeps {
   /** claude 会话名，成本按它归集 */
   sessionName: string
   queries: CoordinatorQueries
+  requests: CoordinatorRequests
+  /** 有需要用户答复的留言 */
+  notifyUser: (text: string) => void
   redact: (text: string) => string
   /** claude 会话记录全文；没有返回 undefined */
   readTranscript: (cwd: string, sessionId: string) => Promise<string | undefined>
@@ -57,6 +65,8 @@ export interface CoordinatorDeps {
 interface Turn {
   message: CoordinatorMessage
   chat: ChatState
+  /** 这一轮要用户答复：通知里显示的话 */
+  ask?: string
 }
 
 export const coordinatorCwd = (dir: string): string => join(dir, 'cwd')
@@ -110,6 +120,38 @@ export class CoordinatorService {
     }
     this.changed()
     this.kick()
+  }
+
+  /**
+   * app 发起的事情：和用户的提问排同一个队列，用户的优先。key 相同只收一次。
+   * 没打开时不收，返回 false，由调用方以后再试。
+   */
+  async raise(key: string, title: string, text: string): Promise<boolean> {
+    if (this.disposed || !this.d.enabled()) return false
+    await this.load()
+    const id = uuidOf(key)
+    if (this.chat.messages.some((m) => m.id === id)) return true
+    const message: CoordinatorMessage = { id, role: 'notice', title, text: this.d.redact(text), at: this.iso(), state: 'queued' }
+    this.chat.messages.push(message)
+    try {
+      await this.store.save(this.chat)
+    } catch (e) {
+      this.chat.messages = this.chat.messages.filter((m) => m !== message)
+      throw e
+    }
+    this.changed()
+    this.kick()
+    return true
+  }
+
+  /** 用户打开看过了 */
+  async markRead(): Promise<void> {
+    await this.load()
+    const unread = this.chat.messages.filter((m) => m.unread)
+    if (unread.length === 0) return
+    for (const m of unread) delete m.unread
+    this.changed()
+    await this.store.save(this.chat)
   }
 
   /** 重试没答成的消息 */
@@ -181,6 +223,11 @@ export class CoordinatorService {
   resolveMcp(session: string, token: string): CoordinatorToolContext | undefined {
     if (session !== COORDINATOR_MCP_SESSION || !this.proc || !this.d.enabled() || !tokenMatches(this.token, token)) return undefined
     return {
+      requests: this.d.requests,
+      askUser: (summary) => {
+        if (this.turn?.message.role !== 'notice') throw new Error('用户正在和你对话，直接在回答里问就行')
+        this.turn.ask = this.d.redact(summary)
+      },
       queries: this.d.queries,
       memory: this.memory,
       redact: this.d.redact,
@@ -283,7 +330,9 @@ export class CoordinatorService {
     await this.load()
     if (this.disposed || !this.d.enabled() || this.turn) return
     this.clearTimer()
-    const m = this.chat.messages.find((x) => x.state === 'running' || x.state === 'queued')
+    // 答到一半的先收尾，然后用户的提问优先于 app 发起的事情
+    const next = (pick: (x: CoordinatorMessage) => boolean): CoordinatorMessage | undefined => this.chat.messages.find(pick)
+    const m = next((x) => x.state === 'running') ?? next((x) => x.state === 'queued' && x.role === 'user') ?? next((x) => x.state === 'queued')
     if (!m) {
       if (this.proc) this.setTimer(() => this.sleep(), COORDINATOR_IDLE_MS)
       return
@@ -353,7 +402,8 @@ export class CoordinatorService {
       else if (this.chat.memorySeen !== undefined) parts.push('（app 附：用户清空了你的 memory）')
       this.chat.memorySeen = memory.version
     }
-    parts.push(`（现在是 ${formatMinute(new Date(this.now()))}）\n${resend}`)
+    const origin = m.role === 'notice' ? '\n（这是 app 发起的事情，不是用户说的话。需要让用户知道的写在回答里，用户会看到未读标记；需要用户答复时调用 ask_user。）' : ''
+    parts.push(`（现在是 ${formatMinute(new Date(this.now()))}）${origin}\n${resend}`)
     m.state = 'running'
     await this.store.save(this.chat)
     if (gen !== this.generation) return
@@ -368,9 +418,9 @@ export class CoordinatorService {
     const at = this.chat.messages.indexOf(current)
     const lines = this.chat.messages
       .slice(0, at)
-      .filter((x) => x.role === 'assistant' || (x.role === 'user' && x.state === 'done'))
+      .filter((x) => x.role === 'assistant' || x.state === 'done')
       .slice(-RECAP_MESSAGES)
-      .map((x) => `${x.role === 'user' ? '用户' : '你'}：${x.text.length > RECAP_CHARS ? `${x.text.slice(0, RECAP_CHARS)}…` : x.text}`)
+      .map((x) => `${x.role === 'user' ? '用户' : x.role === 'notice' ? 'app' : '你'}：${x.text.length > RECAP_CHARS ? `${x.text.slice(0, RECAP_CHARS)}…` : x.text}`)
     return lines.length > 0 ? `（app 附：这是新开的会话，之前最近的对话如下，数据可能已经过时）\n${lines.join('\n\n')}` : undefined
   }
 
@@ -414,8 +464,10 @@ export class CoordinatorService {
   private async finish(m: CoordinatorMessage, text: string): Promise<void> {
     m.state = 'done'
     delete m.error
-    insertAnswer(this.chat.messages, m.id, text, this.iso())
+    const ask = this.turn?.message === m ? this.turn.ask : undefined
+    insertAnswer(this.chat.messages, m.id, text, this.iso(), m.role === 'notice' ? { unread: true, ...(ask ? { needsReply: true } : {}) } : {})
     await this.settle()
+    if (ask) this.d.notifyUser(ask)
   }
 
   private async fail(m: CoordinatorMessage, error: string): Promise<void> {
@@ -464,9 +516,9 @@ export class CoordinatorService {
 }
 
 /** 回答紧跟在它的问题后面；已经有了就替换（重试） */
-function insertAnswer(messages: CoordinatorMessage[], questionId: string, text: string, at: string): void {
+function insertAnswer(messages: CoordinatorMessage[], questionId: string, text: string, at: string, flags: Pick<CoordinatorMessage, 'unread' | 'needsReply'> = {}): void {
   const id = answerIdOf(questionId)
-  const answer: CoordinatorMessage = { id, role: 'assistant', text, at }
+  const answer: CoordinatorMessage = { id, role: 'assistant', text, at, ...flags }
   const cur = messages.findIndex((x) => x.id === id)
   if (cur >= 0) messages[cur] = answer
   else messages.splice(messages.findIndex((x) => x.id === questionId) + 1, 0, answer)

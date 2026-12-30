@@ -151,16 +151,17 @@ describe('MCP 工具', () => {
       })
     })
 
-  it('只有查询和自己的 memory：没有 shell、文件、网络、发消息、写入项目的工具；读不到各会话的 memory', async () => {
+  it('只有查询、自己的 memory、提请求和给用户留言：没有 shell、文件、网络、写入项目的工具；读不到各会话的 memory', async () => {
     await task('demo', '导出报表')
     await new MemoryStore(join(dir, 'demo')).append('architect', '会话自己的笔记', 'architect')
     const memory = new MemoryStore(join(dir, 'coordinator'))
     const versions: string[] = []
+    const sent: string[] = []
     const port = await freePort()
     const server = await startMcpServer({
       port,
       resolve: () => undefined,
-      resolveCoordinator: (s, t) => (s === COORDINATOR_MCP_SESSION && t === 'tok' ? { queries: q, memory, onMemory: (v) => void versions.push(v), redact: (x) => x } : undefined)
+      resolveCoordinator: (s, t) => (s === COORDINATOR_MCP_SESSION && t === 'tok' ? { queries: q, memory, onMemory: (v) => void versions.push(v), requests: { send: async (project, content) => (sent.push(`${project}:${content}`), { id: 'X-1', toName: project }), list: async () => [] }, askUser: () => undefined, redact: (x) => x } : undefined)
     })
     const connect = async (token: string, project = COORDINATOR_MCP_PROJECT): Promise<Client> => {
       const c = new Client({ name: 't', version: '1' })
@@ -173,14 +174,16 @@ describe('MCP 工具', () => {
       const c = await connect('tok')
       const names = (await c.listTools()).tools.map((t) => t.name).sort()
       expect(names).toEqual([...COORDINATOR_TOOLS].sort())
-      // 会写东西的只有它自己的 memory
-      expect(names.filter((n) => !/_(list|get)$/.test(n))).toEqual(['memory_append', 'memory_update'])
+      // 守护：查询之外只能写自己的 memory、给 Architect 提请求、给用户留言，没有任何能修改项目的工具
+      expect(names.filter((n) => !/_(list|get)$/.test(n))).toEqual(['ask_user', 'memory_append', 'memory_update', 'request_send'])
       const call = async (name: string, args: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean }> => {
         const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
         return { text: r.content[0].text, isError: r.isError === true }
       }
       expect((await call('task_list')).text).toContain('demo/TK-1')
       expect(await call('task_get', { project: 'demo', id: 'TK-9' })).toMatchObject({ isError: true })
+      expect((await call('request_send', { project: 'demo', what: '建计划任务', why: '夜里跑', relaying_user: true })).text).toContain('X-1')
+      expect(sent[0]).toContain('建计划任务')
       await call('memory_append', { note: '先说结论' })
       const m = await call('memory_get')
       expect(m.text).toContain('先说结论')

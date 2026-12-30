@@ -64,6 +64,8 @@ export interface FlagshipApi {
   /** 重试没答成的消息 */
   coordinatorRetry(id: string): Promise<void>
   /** 停止正在进行的回答 */
+  /** 协调者给用户的留言看过了 */
+  coordinatorMarkRead(): Promise<void>
   coordinatorStop(): Promise<void>
   /** 点开回答里的编号：核对存在后跳到对应项目 */
   coordinatorOpenRef(slug: string, ref: string): Promise<void>
