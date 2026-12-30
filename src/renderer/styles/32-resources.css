@@ -68,3 +68,8 @@
 .app-version { flex-wrap: wrap; }
 .availability-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .resource-form .resource-field > .ui-select { align-self: flex-start; }
+.resource-grant-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.resource-grant-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.resource-queue-list li { flex-wrap: wrap; }
+.resource-grant-log td { padding: 2px 10px 2px 0; vertical-align: top; }
+.resource-grant-log { font-size: 12px; }

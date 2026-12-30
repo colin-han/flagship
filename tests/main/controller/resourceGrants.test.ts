@@ -241,7 +241,7 @@ describe('独占：先查硬条件再询问', () => {
     await mk(a, '普通任务')
     await settle()
     expect((await get(a, 'TK-2')).status).toBe('in_progress')
-    expect(ops.service.gate('a', await get(a, 'TK-1'))).toContain('等协调者决定')
+    expect(ops.service.gate('a', await get(a, 'TK-1'))).toContain('正在询问协调者')
 
     expect(await give('XR-1')).toEqual([{ key: 'XR-1', ok: true }])
     expect((await get(b, 'TK-1')).status).toBe('blocked')
