@@ -25,3 +25,17 @@
   gap: 8px;
   padding: 2px 0;
 }
+.project-settings .sub-repo-row label.row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.task-sub-repos .field-label {
+  width: auto;
+  white-space: nowrap;
+}
+.task-sub-repos li[data-state='missing'] .sub-repo-state,
+.task-sub-repos li[data-state='unknown'] .sub-repo-state {
+  color: var(--red);
+}
