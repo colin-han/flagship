@@ -414,7 +414,7 @@ done <<< "$CHECKS"
 
 # --- 6. 快进 main ---
 NEW_SHA="$(w rev-parse HEAD)"
-# 全部检查通过：写验证标记 <git common dir>/flagship-verified/<sha>（TK-228），app 自动更新 / 热更新据此跳过对同一提交的重复检查；保留最近 20 个。
+# 全部检查通过：写验证标记 <git common dir>/flagship-verified/<sha>（TK-228），app 自动更新据此跳过对同一提交的重复检查；保留最近 20 个。
 write_verified_marker() {
   local common dir
   common="$(g rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0

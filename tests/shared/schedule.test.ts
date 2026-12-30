@@ -39,7 +39,7 @@ describe('inWindow', () => {
     expect(inWindow(day, local(16, 59))).toBe(true)
     expect(inWindow(day, local(17, 0))).toBe(false)
   })
-  it('没有执行时段 / 窗口不合法：视为一直在窗口内（任务不会因此永远派不出去）', () => {
+  it('没有每天时段 / 窗口不合法：视为一直在窗口内（任务不会因此永远派不出去）', () => {
     expect(inWindow(undefined, local(12))).toBe(true)
     expect(inWindow({ window: 'garbage' }, local(12))).toBe(true)
   })

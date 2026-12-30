@@ -87,7 +87,7 @@ stateDiagram-v2
 | 负责人 | worker 会话，由 app 按级别和档位派单 | 子 agent 自己认领；只有根能指派 |
 | 优先级 / 难度 | P0–P2、level 1–5 | 无 |
 | 依赖 | dependsOn（满足才派单） | blockedBy（满足才可认领） |
-| 挂起 / 定时 | blocked（等讨论 / 等原因）、notBefore、执行时段 | 无（只有 goal 级的 blocked） |
+| 挂起 / 定时 | blocked（等讨论 / 等原因）、notBefore、每天时段 | 无（只有 goal 级的 blocked） |
 | 关联 | 讨论双向关联、所属阶段、进展记录、用户留言 | 无 |
 | 完成语义 | 走 review：合并检查通过才 merged | complete 即完成，无审核 |
 | 代码隔离 | 每个 worker 一个 worktree + 任务分支 | 共用检出目录 |

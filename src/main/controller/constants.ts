@@ -7,7 +7,7 @@ export const UNDELIVERED_CHECK_MS = 15_000
 export const REVIEW_CHECK_MS = 60_000
 /** session_wake 等待唤醒完成的上限 */
 export const WAKE_WAIT_MS = 90_000
-/** 执行时段结束后，负责人仍未释放任务多久就告警 */
+/** 每天时段结束后，负责人仍未释放任务多久就告警 */
 export const SCHEDULE_GRACE_MS = 10 * 60_000
 export const STALE_CHECK_MS = 15_000
 /** 计划任务到期检查间隔：每次只读 schedulers 目录里的几个小文件，不开高频轮询 */

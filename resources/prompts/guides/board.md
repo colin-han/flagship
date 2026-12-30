@@ -6,8 +6,8 @@
 
 - 优先级 `priority="P0"|"P1"|"P2"`（用户说“我在等”→ P0）；标题 `title`；取消 `status="cancelled"`；备注 `note`；级别 `level=1–5` 只在用户明确指示时改。
 - 用户要把任务给某个 worker：不能指定执行者，说明由 app 按级别派，可以调级别来影响。
-- 推迟进行中的任务：`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`，保留分支、清空负责人。等某件事用 `status="blocked"` + `waitFor`；只有 `reason` 的挂起由你手动改回 `todo`。禁止“暂停但保持 in_progress”。
-- 执行时段（只在某时段执行）：`schedule={window:"HH:MM-HH:MM", tz?}`，`window` 传空串清除；阶段：`phase="P-n"`，空串回到“随时”。
+- 推迟进行中的任务：`task_update(id, status="todo", note="<原因>", notBefore="<ISO 时间，可选>")`，保留分支、清空负责人。等某件事用 `status="blocked"` + `waitFor`；默认写 `waitFor.note`（说明，条件满足后自动解除）；`reason` 只写 app 判断不了的事，这类挂起由你核对后手动改回 `todo`。等用户做事用关联讨论提问来等。禁止“暂停但保持 in_progress”。
+- 每天时段（只在某时段执行）：`schedule={window:"HH:MM-HH:MM", tz?}`，`window` 传空串清除；阶段：`phase="P-n"`，空串回到“随时”。
 - 禁用 / 改名（用户明确要求才做）：`worker_set_disabled(name, disabled, until?, reason?)`、`worker_rename` / `monitor_rename`，冲突时把服务端错误告诉用户。
 - 查询状态：`task_list` / `task_get` 后直接一条 `message_to_user` 回答，不开讨论、不建任务。指令含糊或找不到任务时 `question_to_user`，不要猜。
 

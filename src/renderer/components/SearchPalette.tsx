@@ -3,6 +3,7 @@ import type { SearchHit, SearchResult, SearchSnippet, SearchTab } from '@shared/
 import { SEARCH_KIND_LABEL, SEARCH_TABS } from '@shared/search'
 import { openSetting, runCommand } from '../runCommand'
 import { useStore } from '../store'
+import { focusLeaves } from '../focusLeave'
 import { actionOf, moveHighlight, rowsOfGroups, rowsOfRecent, selectable, shiftTab, type SearchRow } from './searchRows'
 
 /** 实时搜索的去抖（D-59 要求 ≤50ms） */
@@ -133,7 +134,10 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
       return
     }
     close()
-    if (a.action.type === 'terminal') select(a.action.target)
+    if (a.action.type === 'terminal') {
+      focusLeaves()
+      select(a.action.target)
+    }
     else if (a.action.type === 'detail') openDetail(a.action.target)
     else if (a.action.type === 'setting') openSetting(a.action.target)
     else runCommand(a.action.target)

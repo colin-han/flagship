@@ -2,8 +2,12 @@ import type { Task, TaskSchedule } from '@shared/types'
 import type { TaskTimingPatch } from '@shared/ipc'
 import { normalizeSchedule } from '@shared/schedule'
 
-/** 任务详情里"执行时段 / 不早于"编辑表单的值（TK-106）。 */
+/** 「等到某时间」的两种选择（D-150）：某个时间之后（notBefore）、每天某时段（schedule）；both 只给两样都设过的旧任务 */
+export type TimingMode = 'none' | 'after' | 'daily' | 'both'
+
+/** 任务详情里「等到某时间」表单的值（TK-106）。 */
 export interface TaskTimingForm {
+  mode: TimingMode
   /** 窗口 HH:MM-HH:MM；空 = 不设置（清除） */
   window: string
   /** IANA 时区；空 = 本机 */
@@ -22,15 +26,31 @@ export function toLocalInput(iso: string | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+export const modeOfTask = (t: Pick<Task, 'schedule' | 'notBefore'>): TimingMode => (t.schedule && t.notBefore ? 'both' : t.schedule ? 'daily' : t.notBefore ? 'after' : 'none')
+
 export const formOfTask = (t: Pick<Task, 'schedule' | 'notBefore'>): TaskTimingForm => ({
+  mode: modeOfTask(t),
   window: t.schedule?.window ?? '',
   tz: t.schedule?.tz ?? '',
   notBefore: toLocalInput(t.notBefore)
 })
 
-/** 哪些状态能改执行时段 / notBefore：执行时段在未完成的任务上都可改；notBefore 只有 todo 才有意义（后端也只允许 todo）。 */
+/** 哪些状态能改每天时段 / notBefore：时段在未完成的任务上都可改；notBefore 只有 todo 才有意义（后端也只允许 todo）。 */
 export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => t.status === 'todo' || t.status === 'in_progress' || t.status === 'rejected'
 export const canEditNotBefore = (t: Pick<Task, 'status'>): boolean => t.status === 'todo'
+
+/** 下拉框里要列出的选项：同时有两种设置的任务必须能显示「两个都要」（即使 notBefore 已不能改，TK-654）。 */
+export function timingModeOptions(t: Pick<Task, 'status' | 'schedule' | 'notBefore'>): TimingMode[] {
+  const cur = modeOfTask(t)
+  const opts: TimingMode[] = ['none']
+  if (canEditNotBefore(t) || cur === 'after' || cur === 'both') opts.push('after')
+  opts.push('daily')
+  if (cur === 'both') opts.push('both')
+  return opts
+}
+
+/** 「某个时间之后」的时间是否只读展示：任务已不是 todo、但仍带着 notBefore（保存时保留，不提交）。 */
+export const notBeforeReadOnly = (t: Pick<Task, 'status' | 'notBefore'>): boolean => !canEditNotBefore(t) && t.notBefore !== undefined
 
 export type BuildResult = { ok: true; patch: TaskTimingPatch } | { ok: false; error: string }
 
@@ -40,8 +60,13 @@ export type BuildResult = { ok: true; patch: TaskTimingPatch } | { ok: false; er
  */
 export function buildTimingPatch(task: Pick<Task, 'schedule' | 'notBefore' | 'status'>, form: TaskTimingForm): BuildResult {
   const patch: TaskTimingPatch = {}
+  // 没选中的那一种视为清除
+  const daily = form.mode === 'daily' || form.mode === 'both'
+  const after = form.mode === 'after' || form.mode === 'both'
+  if (form.mode === 'daily' && form.window.trim() === '') return { ok: false, error: '请填写每天的时段，如 18:00-09:00' }
+  if (form.mode === 'after' && form.notBefore.trim() === '') return { ok: false, error: '请填写时间' }
   if (canEditSchedule(task)) {
-    const window = form.window.trim()
+    const window = daily ? form.window.trim() : ''
     let next: TaskSchedule | null = null
     if (window !== '') {
       try {
@@ -55,12 +80,12 @@ export function buildTimingPatch(task: Pick<Task, 'schedule' | 'notBefore' | 'st
     if (JSON.stringify(next) !== JSON.stringify(current)) patch.schedule = next
   }
   if (canEditNotBefore(task)) {
-    const raw = form.notBefore.trim()
+    const raw = after ? form.notBefore.trim() : ''
     if (raw === '') {
       if (task.notBefore !== undefined) patch.notBefore = null
     } else {
       const ms = new Date(raw).getTime()
-      if (Number.isNaN(ms)) return { ok: false, error: `"不早于"不是合法的时间：${raw}` }
+      if (Number.isNaN(ms)) return { ok: false, error: `时间不合法：${raw}` }
       const iso = new Date(ms).toISOString()
       if (iso !== task.notBefore) patch.notBefore = iso
     }

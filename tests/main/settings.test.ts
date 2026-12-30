@@ -106,11 +106,9 @@ describe('parseSettings 校验', () => {
     expect(parseSettings({ recentCustomModels: ['haiku', 'glm-4.7', 'bad name', '-x', 'glm-4.7'] }, f).recentCustomModels).toEqual(['glm-4.7'])
     expect(parseSettings({ recentCustomModels: Array.from({ length: 15 }, (_, i) => `m-${i + 1}`) }, f).recentCustomModels).toHaveLength(10)
   })
-  it('hotUpdate（TK-181）：布尔值，未设置为 undefined（默认开启）；立即生效', () => {
-    expect(parseSettings({ hotUpdate: false }, f)).toMatchObject({ hotUpdate: false })
-    expect(parseSettings({}, f).hotUpdate).toBeUndefined()
-    expect(() => parseSettings({ hotUpdate: 'yes' }, f)).toThrow('hotUpdate')
-    expect(SETTING_EFFECTS['hotUpdate']).toBe('immediate')
+  it('旧设置里的 hotUpdate（D-151 起已删除）直接忽略，值不合法也不报错', () => {
+    for (const hotUpdate of [true, false, 'yes']) expect(parseSettings({ hotUpdate, autoUpdate: false }, f)).toEqual(parseSettings({ autoUpdate: false }, f))
+    expect(SETTING_EFFECTS['hotUpdate']).toBeUndefined()
   })
 
   it('hangGuard（TK-564）：缺省开启，类型校验', () => {

@@ -5,7 +5,7 @@ import { canComment } from '@flagship/board-core'
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
 
-export type BannerAction = 'install' | 'retry' | 'retryNow' | 'restartNow' | 'reloadNow' | 'dismiss'
+export type BannerAction = 'install' | 'retry' | 'retryNow' | 'restartNow' | 'dismiss'
 
 export interface BannerInfo {
   /** 样式：普通 / 失败 */
@@ -31,20 +31,11 @@ export function describeUpdate(state: UpdateState, blocked: boolean): BannerInfo
     case 'building':
       return {
         tone: 'info',
-        text: state.hot
-          ? `正在构建界面更新 ${shortSha(state.head)}（热更新，不重启 app）…${state.verified ? '（已由发布脚本验证，跳过重复检查）' : ''}`
-          : `正在构建新版本 ${shortSha(state.head)}…${state.fullReason ? `（完整安装：${state.fullReason}）` : ''}${state.verified ? '（已由发布脚本验证，跳过重复检查）' : ''}`,
+        text: `正在构建新版本 ${shortSha(state.head)}…${state.verified ? '（已由发布脚本验证，跳过重复检查）' : ''}`,
         logFile: state.logFile,
         actions: []
       }
-    case 'hotUpdated':
-      return { tone: 'info', text: `界面已更新到 v${state.version}（热更新）`, actions: ['dismiss'] }
     case 'installed':
-      if (state.hot) {
-        return state.autoRestart
-          ? { tone: 'info', text: blocked ? '界面更新已就绪，提交当前输入后将自动刷新（不重启 app）' : '界面更新已就绪，正在刷新…', logFile: state.logFile, actions: [] }
-          : { tone: 'info', text: '界面更新已就绪，刷新后生效（不重启 app）', logFile: state.logFile, actions: ['reloadNow'] }
-      }
       return state.autoRestart
         ? {
             tone: 'info',
