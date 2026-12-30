@@ -280,7 +280,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     APP_SETTINGS_TOOL,
     {
-      description: `修改应用设置（R2，始终逐次确认，全局生效）：settings 是「设置键 → 新值」，null = 恢复默认。可改的键：自动更新 / 热更新 / 通知 / 巡检间隔 / 终端 / 派单并发 / 会话环境等；Model Provider / Profile 用 flagship_model_upsert，密钥用 flagship_secret_set，claudePath 等不开放。${COMMON}`,
+      description: `修改应用设置（R2，始终逐次确认，全局生效）：settings 是「设置键 → 新值」，null = 恢复默认。可改的键：自动更新 / 通知 / 巡检间隔 / 终端 / 派单并发 / 会话环境等；Model Provider / Profile 用 flagship_model_upsert，密钥用 flagship_secret_set，claudePath 等不开放。${COMMON}`,
       inputSchema: { settings: z.record(z.string(), z.unknown()), reason: reasonParam, project: projectParam }
     },
     ({ settings, reason, project }) =>

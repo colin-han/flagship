@@ -34,7 +34,6 @@ export const PATH_TESTS = {
   'scripts/sensitive-scan.mjs': ['tests/scripts/sensitiveScanCli.test.ts', 'tests/main/update/releaseScript.test.ts'],
   'scripts/sensitive-scan-lib.mjs': ['tests/scripts/sensitiveScanCli.test.ts', 'tests/main/update/releaseScript.test.ts'],
   'scripts/install-local.sh': ['tests/main/update/installScripts.test.ts'],
-  'scripts/hot-update.sh': ['tests/main/update/installScripts.test.ts'],
   'scripts/update-watchdog.sh': ['tests/scripts/updateWatchdog.test.ts'],
   'scripts/sign-mac.sh': ['tests/scripts/signMac.test.ts'],
   'scripts/sync-remote.sh': ['tests/scripts/syncRemote.test.ts'],

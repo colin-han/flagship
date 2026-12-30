@@ -119,7 +119,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/FileTreeTab.tsx': { count: 6, category: 'mixed', reason: '文件页目录提示里显示的仓库目录（info.repoPath，用来判断与集成目录是否相同，2 处）；其余 4 处是绑定讨论的标记（绑定路径字段）' },
 
   // ---------- 自动更新：脚本从集成目录读，其余只走 git 对象 ----------
-  'src/main/update/selfUpdate.ts': { count: 18, category: 'mixed', reason: '更新脚本（install-local.sh / hot-update.sh / update-watchdog.sh）从集成目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、热更新判定的 diff / show、监听 <仓库目录>/.git/refs' },
+  'src/main/update/selfUpdate.ts': { count: 17, category: 'mixed', reason: '更新脚本（install-local.sh / update-watchdog.sh）从集成目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、监听 <仓库目录>/.git/refs' },
 
   // ---------- IPC 与 preload：只转发参数 ----------
   'src/main/ipc.ts': { count: 15, category: 'mixed', reason: '参数校验与转发：新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用集成目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },
