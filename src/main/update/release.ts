@@ -107,6 +107,12 @@ export interface ReleaserDeps {
 
 const IDLE: ReleaseState = { phase: 'idle' }
 
+/** 发布指定提交（自动发布）的结果：busy = 另一次发布正在进行；nothing = 没有新内容 */
+export type CommitReleaseOutcome =
+  | { status: 'busy' | 'nothing' }
+  | { status: 'done'; version: string; push?: PushResult }
+  | { status: 'failed'; error: string; version?: string }
+
 /** 界面一键发布（D-2）：develop 有不在 main 中的提交时提示，确认后运行 scripts/release.sh。 */
 export class Releaser {
   private current: ReleaseState = IDLE
@@ -184,10 +190,39 @@ export class Releaser {
       this.set(cur)
       return { status: 'cancelled' }
     }
+    return this.run(project, level, ahead, [level])
+  }
+
+  /** 只发布主工作分支上的这个提交（版本号加最后一位）：不弹确认框，和手动发布互斥。 */
+  async releaseCommit(commit: string): Promise<CommitReleaseOutcome> {
+    const prev = this.current
+    if (prev.phase === 'releasing') return { status: 'busy' }
+    this.set({ phase: 'releasing', level: 'patch' })
+    let project: ProjectConfig | undefined
+    let ahead: number
+    try {
+      project = await this.deps.getProject()
+      if (!project) throw new Error('找不到要发布的项目')
+      ahead = await countUnreleased({ repoPath: project.repoPath, source: commit, target: this.branchOf(project), git: this.deps.git })
+    } catch (e) {
+      this.set(prev)
+      return { status: 'failed', error: e instanceof Error ? e.message : String(e) }
+    }
+    if (ahead === 0) {
+      this.set(prev)
+      return { status: 'nothing' }
+    }
+    const r = await this.run(project, 'patch', ahead, ['patch', '--commit', commit])
+    if (r.status === 'done') return { status: 'done', version: r.version, ...(r.push ? { push: r.push } : {}) }
+    const version = r.status === 'failed' && r.logFile ? await readFile(r.logFile, 'utf8').then((t) => /→ 新版本 (\d+\.\d+\.\d+)/.exec(t)?.[1], () => undefined) : undefined
+    return { status: 'failed', error: r.status === 'failed' ? r.error : '发布没有执行', ...(version ? { version } : {}) }
+  }
+
+  private async run(project: ProjectConfig, level: ReleaseLevel, ahead: number, args: string[]): Promise<ReleaseOutcome> {
     const r = await runLogged({
       repoPath: project.repoPath,
       script: 'scripts/release.sh',
-      args: [level],
+      args,
       logDir: this.deps.logDir,
       logPrefix: 'release',
       label: '发布脚本',

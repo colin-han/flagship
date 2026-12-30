@@ -6,6 +6,7 @@ import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveS
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
+import { releaseMethodProblem } from '../fullTest/autoRelease'
 import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
@@ -295,6 +296,7 @@ export class WorkerConfigService {
     const prevProfile = ctx.cfg.modelProfile
     const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
     for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
+    const releaseProblem = patch.mergeChecks?.full?.autoRelease === true ? await releaseMethodProblem(ctx.cfg.repoPath) : undefined
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name
@@ -309,6 +311,8 @@ export class WorkerConfigService {
       else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
       if (patch.mergeChecks !== undefined) {
         const mc = normalizeMergeChecks(patch.mergeChecks)
+        // 只在打开时检查：脚本后来不见了，不妨碍保存别的设置
+        if (mc?.full?.autoRelease && !cfg.mergeChecks?.full?.autoRelease && releaseProblem !== undefined) throw new Error(releaseProblem)
         if (mc) next.mergeChecks = mc
         else delete next.mergeChecks
       }

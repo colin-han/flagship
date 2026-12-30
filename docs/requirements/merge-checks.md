@@ -105,12 +105,22 @@ flagship 仓库自己的检查分三层，见 §7。
 
 - 只有**稳定失败**挡住阶段和发布，偶发不挡。
 - 为阶段跑出的稳定失败，修复任务直接加进该阶段，阶段保持进行中，修好后再跑一次。用户取消了阶段完成前的测试时，不在同一提交上自动重跑，要手动开始。
-- 有稳定失败没修好时，app 在 git common dir 写 `flagship-stress-pending`（文件名沿用旧称；每行「fix、任务号、说明」），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-stress-pending`），界面一键发布在确认前拦下。修复任务结束，或之后某次全量里这些测试都通过，就放开。
-- 没有这类问题时可以随时手动发布：横幅和确认框显示上次全量通过后又合入了几个任务，由用户决定要不要先跑一次。测试通过不会自动发布。
+- 有稳定失败没修好时，app 在 git common dir 写 `flagship-release-blocked`（每行「fix、任务号、说明」），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-test-failures`），界面一键发布在确认前拦下。修复任务结束，或之后某次全量里这些测试都通过，就放开。
+  - 过渡：app 同时写旧文件名 `flagship-stress-pending`（项目里还没更新的脚本只认它）；脚本在新文件不存在时读旧文件，旧参数 `--allow-stress-pending` 仍认。
+- 没有这类问题时可以随时手动发布：横幅和确认框显示上次全量通过后又合入了几个任务，由用户决定要不要先跑一次。
+
+**每晚通过后自动发布**（TK-686，默认关闭）
+
+- 项目设置「合并检查 → 全量测试」里打开，要同时打开「每晚自动运行」。项目的发布方式 = 仓库目录里支持 `--commit` 的 `scripts/release.sh`；没有时不能打开，界面写明原因。
+- 只由每晚那次触发：通过（偶发失败不挡）才发布；阶段完成前和手动跑的通过后不发布。到点时当前提交白天已经通过、跳过不跑的，也按这一晚通过处理。
+- 执行 `release.sh patch --commit <测过的提交>`：后合入的留到下一晚，版本号加最后一位。没有新内容不发布、不通知。
+- 不弹确认框；成功、失败都通知用户一次，写明版本号、各远端推送结果和失败原因。
+- 与手动发布互斥：手动发布进行中就等它结束后再发。一个提交只尝试一次，失败不自动重试；发布中途 app 退出的，下次打开只提示核对，不重发（状态存数据目录 `auto-release.json`）。
+- 发布后的自动更新、重启等待和倒计时沿用现有规则。
 
 **从压力段升级**：项目设置里的压力段命令原样改成全量测试命令（每晚运行关闭），在主入口说明一次；任务上的 `stressCheck` 和待跑标记读取时忽略，没做完的压力段修复任务按稳定失败处理；历史时间线照常显示。
 
-**代码**：`src/shared/fullTest.ts`（判定与文字，主进程与界面共用）、`src/main/fullTest/`（`FullTestService`、`FullTestDir`、旧数据迁移）、`src/main/review/loggedCommands.ts`（执行命令与登记进程，和自动合并共用）、`src/main/review/testFailures.ts`（认出失败的测试）。状态存项目数据目录 `full-test.json`。
+**代码**：`src/shared/fullTest.ts`（判定与文字，主进程与界面共用）、`src/main/fullTest/`（`FullTestService`、`FullTestDir`、旧数据迁移、`autoRelease.ts` 自动发布）、`src/main/review/loggedCommands.ts`（执行命令与登记进程，和自动合并共用）、`src/main/review/testFailures.ts`（认出失败的测试）。状态存项目数据目录 `full-test.json`。
 
 ## 7. flagship 仓库的三层检查（D-127 / TK-572）
 

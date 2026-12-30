@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseState } from '../../../src/shared/ipc'
+import { waitFor } from '../../helpers/waitFor'
 import type { ProjectConfig } from '../../../src/shared/types'
 import { countUnreleased, listUnreleased, parseDevelopSync, parsePush, parseReleaseMarkers, Releaser, type ReleaserDeps } from '../../../src/main/update/release'
 import type { GitRunner, SpawnFn } from '../../../src/main/update/selfUpdate'
@@ -319,5 +320,42 @@ describe('失败提示保留到用户关闭 (TK-501)', () => {
     await r.refresh()
     await expect(r.release('patch')).rejects.toThrow('对话框炸了')
     expect(r.state).toMatchObject({ phase: 'failed', error: expect.stringContaining('对话框炸了') })
+  })
+})
+
+describe('Releaser.releaseCommit：自动发布指定提交（TK-686）', () => {
+  const C = 'c'.repeat(40)
+
+  it('不弹确认框，按 patch 带 --commit 运行脚本', async () => {
+    const rec: { args?: string[] } = {}
+    const { r, confirms } = make({ spawn: fakeSpawn(0, rec) })
+    const out = await r.releaseCommit(C)
+    expect(out.status).toBe('done')
+    expect(rec.args?.slice(-3)).toEqual(['patch', '--commit', C])
+    expect(confirms).toEqual([])
+  })
+
+  it('没有新内容：不运行脚本', async () => {
+    const rec: { args?: string[] } = {}
+    const { r } = make({ spawn: fakeSpawn(0, rec) }, fakeGit({ count: '0' }).git)
+    expect(await r.releaseCommit(C)).toEqual({ status: 'nothing' })
+    expect(rec.args).toBeUndefined()
+  })
+
+  it('手动发布进行中返回 busy', async () => {
+    let answer: (v: boolean) => void = () => undefined
+    let asked = false
+    const { r } = make({ confirm: () => new Promise<boolean>((res) => ((answer = res), (asked = true))) })
+    await r.refresh()
+    const manual = r.release('patch')
+    await waitFor(() => expect(asked).toBe(true))
+    expect(await r.releaseCommit(C)).toEqual({ status: 'busy' })
+    answer(false)
+    await manual
+  })
+
+  it('脚本失败带上原因', async () => {
+    const { r } = make({ spawn: fakeSpawn(1) })
+    expect(await r.releaseCommit(C)).toMatchObject({ status: 'failed', error: expect.any(String) })
   })
 })

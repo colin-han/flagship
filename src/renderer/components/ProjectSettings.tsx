@@ -15,6 +15,7 @@ import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from 
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
+import { useFullTest } from '../fullTestStore'
 import { sameMergeChecks } from '../mergeChecksLogic'
 import { sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '@shared/subRepos'
 import { SubReposEditor } from './SubReposEditor'
@@ -26,6 +27,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const project = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug))
   const close = useStore((s) => s.closeProjectSettings)
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
+  const releaseUnavailable = useFullTest((s) => s.view?.releaseUnavailable)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [section, setSection] = useState<ProjectSettingsSection>(() => {
@@ -339,7 +341,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
               />
-              <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} />
+              <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">
