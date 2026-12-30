@@ -4,6 +4,9 @@ import path from 'node:path'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
+import type { GitDeps } from './gitStatus'
+import { scanNestedRisks } from './nestedRisk'
+import { nestedRiskError, nestedRiskTitle, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
 import { closeTimeline, sealTimeline, TIMELINE_FILE, TIMELINE_MARKER } from '../store/timeline/timelineStore'
 import {
   archiveFileName,
@@ -137,6 +140,10 @@ export interface ArchiveOps {
   freeBytes?: (dir: string) => Promise<number>
   /** 删除 worktree（缺省 `git worktree remove --force --force`）；测试注入失败 */
   removeWorktree?: (repoPath: string, dir: string) => Promise<void>
+  /** 子仓库检查用的 git（缺省真实 git） */
+  gitDeps?: GitDeps
+  /** 用户确认「不要了」的子仓库风险标识（TK-665） */
+  discard?: readonly string[]
 }
 
 interface WorktreeEntry {
@@ -211,6 +218,12 @@ async function scanWorktrees(cfg: ProjectConfig): Promise<ScannedWorktree[]> {
   return out
 }
 
+/** 要删除的 worktree 里子仓库会丢的内容 */
+export async function archiveRisks(cfg: ProjectConfig, gitDeps?: GitDeps): Promise<NestedRisk[]> {
+  const dirs = (await scanWorktrees(cfg)).filter((w) => w.exists).map((w) => w.dir)
+  return scanNestedRisks(cfg.repoPath, dirs, gitDeps ? { deps: gitDeps } : {})
+}
+
 /** 时间线数据库的附属文件：归档前内容已并入主文件 */
 const SQLITE_SIDE_FILES: readonly string[] = [`${TIMELINE_FILE}-wal`, `${TIMELINE_FILE}-shm`]
 
@@ -268,7 +281,9 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps): Promi
   const archivePath = path.join(ops.archiveDir, archiveFileName(cfg.slug, (ops.now ?? (() => new Date()))()))
   const freeBytes = await (ops.freeBytes ?? volumeFreeBytes)(ops.archiveDir)
   if (freeBytes < estimatedArchiveBytes) throw new Error(`压缩包目录 ${ops.archiveDir} 所在卷剩余空间不足：需要约 ${estimatedArchiveBytes} 字节，剩余 ${freeBytes} 字节`)
+  const risks = await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), ops.gitDeps ? { deps: ops.gitDeps } : {})
   return {
+    ...(risks.length > 0 ? { risks } : {}),
     slug: cfg.slug,
     name: cfg.name,
     worktrees,
@@ -358,6 +373,14 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   for (const w of scanned) sizes.set(w.dir, await dirBytes(w.dir))
   const dataBytes = await dirBytes(ops.projectDir)
 
+  // 子仓库里有没确认过的内容：什么都不动（TK-665）
+  const doomed = scanned.map((w) => w.dir)
+  const scanOpts = { doomed, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
+  const risks = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
+  const unconfirmed = unconfirmedRisks(risks, ops.discard)
+  if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+  const discardedNested = risks.map(({ worktree, repo, kind, count, details }) => ({ worktree, repo, kind, count, details }))
+
   // detached HEAD 且提交不在任何分支上：建保护 ref，避免删除 worktree 后提交被 gc
   const createdRefs: string[] = []
   const worktrees: ArchiveManifestWorktree[] = []
@@ -403,6 +426,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     const extras = await collectExtras(plan, ops.projectDir, progress)
     files = await countFiles(ops.projectDir)
     manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion, { extras, cleanup: (plan?.cleanup ?? []).map((c) => ({ path: c.path, reason: c.reason })) })
+    if (discardedNested.length > 0) manifest.discardedNested = discardedNested
     await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     progress('packing', finalPath)
     // 消息数据库并成一个完整的文件再打包；打包期间别处读它会重新产生附属文件，那里没有新内容，不打包（TK-559）
@@ -437,6 +461,9 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   for (const w of worktrees) {
     progress('removing-worktrees', w.path)
     try {
+      // 打包期间内容可能又变了：删之前再看一遍
+      const changed = unconfirmedRisks(await scanNestedRisks(cfg.repoPath, [w.path], scanOpts), ops.discard)
+      if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
       await remove(cfg.repoPath, w.path)
       removed.push(w.path)
     } catch (e) {
@@ -462,7 +489,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     saved: worktrees.filter((w) => w.savedChanges).map((w) => ({ label: w.label, files: w.dirtyFiles })),
     failed,
     ...((manifest.extras ?? []).length > 0 ? { extras: (manifest.extras ?? []).length } : {}),
-    ...(cleaned.length > 0 ? { cleaned } : {})
+    ...(cleaned.length > 0 ? { cleaned } : {}),
+    ...(discardedNested.length > 0 ? { discardedNested } : {})
   }
   await fs.writeFile(path.join(ops.projectDir, ARCHIVE_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`)
   progress('done')

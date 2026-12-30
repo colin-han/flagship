@@ -270,7 +270,7 @@ export class AppController {
       preview: (slug) => this.lifecycle.archivePreview(slug),
       planScope: (slug) => this.lifecycle.archivePlanScope(slug),
       dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
-      archive: (windowId, slug, plan) => this.lifecycle.archiveProject(windowId, slug, { plan }),
+      archive: (windowId, slug, plan, discard) => this.lifecycle.archiveProject(windowId, slug, { plan, ...(discard ? { discard } : {}) }),
       windowExists: (id) => deps.host.exists(id),
       sendConfirm: (windowId, push) => {
         deps.host.send(windowId, IPC_PUSH.archiveConfirm, push)
@@ -1237,6 +1237,7 @@ export class AppController {
     this.pendingOverviewConfirm = undefined
     return p
   }
+  deletePreview(...a: Parameters<ProjectLifecycleService['deletePreview']>): ReturnType<ProjectLifecycleService['deletePreview']> { return this.lifecycle.deletePreview(...a) }
   archiveInfo(...a: Parameters<ProjectLifecycleService['archiveInfo']>): ReturnType<ProjectLifecycleService['archiveInfo']> { return this.lifecycle.archiveInfo(...a) }
   archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
   archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }
