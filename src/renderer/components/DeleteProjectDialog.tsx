@@ -80,7 +80,7 @@ export function DeleteProjectDialog(): React.JSX.Element | null {
       <div className="modal" role="dialog" aria-label={`删除项目 ${label}`} data-testid="delete-project-dialog">
         <h3>删除项目 {label}</h3>
         <p className="hint">
-          会先关闭项目（停止全部 agent），再删除它在 Flagship 里的全部数据：看板、事件、memory、附件。<strong>无法撤销。</strong>
+          会先停止项目（停止全部 agent），再删除它在 Flagship 里的全部数据：看板、事件、memory、附件。<strong>无法撤销。</strong>
           主仓库目录与 develop / main 等主分支不会被改动。
         </p>
         <label className="row">

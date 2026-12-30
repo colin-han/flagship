@@ -46,7 +46,7 @@ export interface ArchiveRequestDeps {
   planScope: (slug: string) => Promise<PlanScope>
   validate?: (input: { include: readonly ArchivePlanItem[]; cleanup: readonly ArchivePlanItem[] }, scope: PlanScope) => Promise<ResolvedPlan>
   dirBytes: (path: string) => Promise<number>
-  /** 按清单归档（关闭项目、打包、清理、删 worktree）；用户在忙碌确认框里取消返回 cancelled */
+  /** 按清单归档（停止项目、打包、清理、删 worktree）；用户在忙碌确认框里取消返回 cancelled */
   archive: (windowId: number | undefined, slug: string, plan: ResolvedPlan) => Promise<ArchiveResult | { cancelled: true }>
   windowExists: (id: number) => boolean
   /** 发给发起窗口并把它提到前台 */

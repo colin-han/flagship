@@ -100,11 +100,11 @@ describe('「项目」菜单与 Dock 菜单（D-57）', () => {
   const click = (item: MenuItemConstructorOptions | undefined): void => (item?.click as () => void)()
   const sub = (item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] => (item?.submenu as MenuItemConstructorOptions[]) ?? []
 
-  it('「项目」菜单有「停止项目并关闭窗口」⇧⌘W，原来的 ⌥⌘W 在隐藏项上继续可用；后台项目各有「打开」与「停止项目…」', () => {
+  it('「项目」菜单有「停止项目」⇧⌘W，原来的 ⌥⌘W 在隐藏项上继续可用；后台项目各有「打开」与「停止项目」', () => {
     const log: string[] = []
     const h: MenuHandlers = { ...handlers, onStopProjectAndClose: () => log.push('stop-close'), onOpenBackground: (s) => log.push(`open:${s}`), onStopBackground: (s) => log.push(`stop:${s}`) }
     const project = sub(buildMenuTemplate(h, true, [{ slug: 'a', name: 'Alpha' }]).find((m) => m.label === '项目'))
-    const stop = project.find((i) => i.label === '停止项目并关闭窗口')
+    const stop = project.find((i) => i.label === '停止项目')
     expect(stop?.accelerator).toBe('CmdOrCtrl+Shift+W')
     click(stop)
     const alt = project.find((i) => i.accelerator === 'CmdOrCtrl+Alt+W')
@@ -112,7 +112,7 @@ describe('「项目」菜单与 Dock 菜单（D-57）', () => {
     click(alt)
     const bg = project.find((i) => i.label === 'Alpha（后台运行中）')
     click(sub(bg).find((i) => i.label === '打开'))
-    click(sub(bg).find((i) => i.label === '停止项目…'))
+    click(sub(bg).find((i) => i.label === '停止项目'))
     expect(log).toEqual(['stop-close', 'stop-close', 'open:a', 'stop:a'])
   })
 

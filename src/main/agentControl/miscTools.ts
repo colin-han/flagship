@@ -214,7 +214,7 @@ export function planProjectClose(deps: MiscDeps): AgentOp[] {
   const st = deps.isClosedOrArchived()
   if (st.closed) throw new Error('项目已经是关闭状态')
   const p = deps.project()
-  return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'state', fieldLabel: '运行状态', before: '已打开', after: '已关闭（停止全部会话，数据保留，可重新打开）；你自己的会话也会停止，不会收到结果通知', warn: true }]
+  return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'state', fieldLabel: '运行状态', before: '已打开', after: '停止项目（停止全部会话，窗口一起关闭，数据保留，下次打开可接着做）；你自己的会话也会停止，不会收到结果通知', warn: true }]
 }
 
 export async function planProjectArchive(deps: MiscDeps, archived: boolean): Promise<AgentOp[]> {
@@ -227,7 +227,7 @@ export async function planProjectArchive(deps: MiscDeps, archived: boolean): Pro
   const after = viaRequest
     ? `发起归档请求（不会立即归档）：app 在本项目建「归档准备」讨论，由 architect 与用户确认打包 / 清理清单，讨论定论后弹确认框，用户确认才归档${preview ? `；预检：${preview}` : ''}`
     : archived
-      ? `已归档（先关闭项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}`
+      ? `已归档（先停止项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}`
       : '未归档（解包数据、按原分支重建 worktree；不自动打开）'
   return [{ target: p.slug, targetLabel: `项目 ${p.name}`, field: 'archived', fieldLabel: '归档', before: st.archived ? '已归档' : '未归档', after, warn: archived }]
 }

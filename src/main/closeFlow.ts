@@ -126,7 +126,7 @@ export class CloseCoordinator {
   /**
    * 用户关闭一个窗口（关闭按钮 / ⌘W）：D-57 起只关窗口，不确认、不停止 agent；项目在后台继续运行
    * （派单、scheduler、Monitor、消息注入照常），之后从项目菜单 / Dock 菜单 / 总览重新打开即直接挂回。
-   * 要停止项目用「停止项目并关闭窗口」（不经过这里）。
+   * 要停止项目用「停止项目」（不经过这里）。
    */
   async requestCloseWindow(windowId: number): Promise<void> {
     if (!this.begin('close-window')) return

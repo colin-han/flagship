@@ -835,7 +835,7 @@ describe('会话 context 占用 (TK-54)', () => {
     controller.windowClosed(1)
     await controller.refreshContext()
     expect(reads).toBeGreaterThan(0)
-    await controller.closeProject(2, 'alpha')
+    await controller.stopProjectAndClose(2, 'alpha')
     reads = 0
     await controller.refreshContext()
     expect(reads).toBe(0)
@@ -992,7 +992,7 @@ describe('task-manager 例行走查 (TK-33)', () => {
   it('项目没有 task-manager 会话时不触发；关闭（停止）的项目不触发', async () => {
     await open()
     await (await board())?.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(1, 'alpha')
     await controller.checkTaskReviews(Date.now() + 31 * MIN)
     expect(reviewWrites()).toEqual([])
   })
@@ -1076,7 +1076,7 @@ describe('用户输入丢失检测与重发 (TK-31)', () => {
 
   it('关闭（停止）的项目不检查', async () => {
     const seq = await openWithInput()
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(1, 'alpha')
     await controller.checkUndelivered(Date.now() + 10 * MIN)
     const ctx = await controller.resolveMcp('alpha', 'alpha-triage', 'tok-alpha-triage')
     expect((await ctx?.events.list())?.some((e) => e.inputSeq === seq && e.kind === 'error')).toBe(false)
@@ -2054,7 +2054,7 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
   it('关闭：只停该项目的会话，窗口回到未打开项目并移出已打开项目；重新打开能恢复', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    const r = await controller.closeProject(1, 'alpha')
+    const r = await controller.stopProjectAndClose(1, 'alpha')
     expect(r).toEqual({ ok: true, failed: [] })
     expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-alpha-${role}`).sort())
     expect(sentTo(1, IPC_PUSH.projectClosed).map((s) => s.args[0])).toEqual(['alpha'])
@@ -2077,9 +2077,9 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
     setBusy('alpha-worker-1')
     await controller.openProject(1, 'alpha')
     confirmAnswer = false
-    expect(await controller.closeProject(1, 'alpha')).toEqual({ ok: false, cancelled: true })
+    expect(await controller.stopProjectAndClose(1, 'alpha')).toEqual({ ok: false, cancelled: true })
     expect(confirms).toHaveLength(1)
-    expect(confirms[0]).toContain('关闭项目 Project alpha')
+    expect(confirms[0]).toContain('停止项目 Project alpha')
     expect(stopped).toEqual([])
     expect((await controller.getCurrentProject(1))?.slug).toBe('alpha')
   })
@@ -2276,7 +2276,7 @@ describe('项目的关闭、归档与删除 (TK-209)', () => {
   })
 
   it('关闭本次运行未打开过的项目：也会停止残留的后台会话', async () => {
-    const r = await controller.closeProject(1, 'beta')
+    const r = await controller.stopProjectAndClose(1, 'beta')
     expect(r).toEqual({ ok: true, failed: [] })
     expect([...stopped].sort()).toEqual(ROLES.map((role) => `bg-beta-${role}`).sort())
   })
@@ -2513,7 +2513,7 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     })
   })
 
-  it('停止项目并关闭窗口：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
+  it('停止项目：有忙碌 agent 时确认；确认后停止全部 agent、停用项目、关闭窗口', async () => {
     const closed: number[] = []
     host.closeWindow = (id) => void closed.push(id)
     try {
@@ -2536,7 +2536,7 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
     }
   })
 
-  it('后台项目也能彻底关闭（总览 / 菜单，没有窗口）：停止后从后台列表消失', async () => {
+  it('后台项目也能停止项目（总览 / 菜单，没有窗口）：停止后从后台列表消失', async () => {
     await controller.openProject(1, 'alpha')
     controller.windowClosed(1)
     const r = await controller.stopProjectAndClose(undefined, 'alpha')
@@ -2570,8 +2570,8 @@ describe('state.json 持久化与恢复', () => {
   it('全部窗口关闭后恢复最后一个项目', async () => {
     await controller.openProject(1, 'alpha')
     await controller.openProject(2, 'beta')
-    await controller.closeProject(2, 'beta')
-    await controller.closeProject(1, 'alpha')
+    await controller.stopProjectAndClose(2, 'beta')
+    await controller.stopProjectAndClose(1, 'alpha')
     await waitFor(async () => expect(await readState()).toEqual({ openProjects: [], lastProject: undefined }))
     await controller.openProject(1, 'beta')
     controller.windowClosed(1)

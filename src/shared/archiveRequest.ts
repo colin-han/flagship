@@ -113,7 +113,7 @@ export function defaultPlanLines(p: ArchivePreview): { include: string[]; cleanu
 export function archiveDiscussionTopic(req: Pick<ArchiveRequest, 'id'>, p: ArchivePreview): string {
   const lines = defaultPlanLines(p)
   return [
-    `用户要归档项目 **${p.name}**（归档请求 ${req.id}）。归档会关闭项目、把数据打包成压缩包，再删除 worktree 释放磁盘空间；主仓库、分支与提交都不动，以后可以恢复。`,
+    `用户要归档项目 **${p.name}**（归档请求 ${req.id}）。归档会停止项目、把数据打包成压缩包，再删除 worktree 释放磁盘空间；主仓库、分支与提交都不动，以后可以恢复。`,
     '',
     '请 architect 调查项目里还有哪些运行数据（运行日志、测试产物、缓存、Claude Code 会话记录等），和用户确认「要一起打包的内容」和「要删除清理的内容」，再用 `archive_plan_set` 提交最终清单并定论。定论后 app 会弹出确认框，用户确认才开始归档。',
     '',

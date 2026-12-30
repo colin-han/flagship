@@ -10,7 +10,7 @@ export interface BackgroundProject {
 
 export interface MenuHandlers {
   onNewWindow: () => void
-  /** 停止当前窗口的项目并关闭窗口（D-57） */
+  /** 停止当前窗口的项目，窗口一起关掉（D-57） */
   onStopProjectAndClose: () => void
   /** 打开后台运行中的项目（新开窗口直接挂回） */
   onOpenBackground: (slug: string) => void
@@ -44,7 +44,7 @@ function backgroundItems(opts: MenuHandlers, background: readonly BackgroundProj
     label: `${p.name}（后台运行中）`,
     submenu: [
       { label: '打开', click: () => opts.onOpenBackground(p.slug) },
-      { label: '停止项目…', click: () => opts.onStopBackground(p.slug) }
+      { label: '停止项目', toolTip: '停止全部 agent 和 Monitor 脚本，下次打开可接着做', click: () => opts.onStopBackground(p.slug) }
     ]
   }))
 }
@@ -95,9 +95,9 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
       submenu: [
         { label: '项目设置…', accelerator: accel('projectSettings'), click: () => opts.onToggleProjectSettings() },
         { type: 'separator' },
-        { label: '停止项目并关闭窗口', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
+        { label: '停止项目', toolTip: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
         // 一个菜单项只能有一个快捷键：原来的 ⌥⌘W 放在隐藏项上，继续可用（D-149）
-        { label: '停止项目并关闭窗口（⌥⌘W）', accelerator: accel('stopProjectAndCloseAlt'), visible: false, acceleratorWorksWhenHidden: true, click: () => opts.onStopProjectAndClose() },
+        { label: '停止项目（⌥⌘W）', accelerator: accel('stopProjectAndCloseAlt'), visible: false, acceleratorWorksWhenHidden: true, click: () => opts.onStopProjectAndClose() },
         { type: 'separator' },
         ...(bg.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...bg] : [{ label: '没有后台运行中的项目', enabled: false }])
       ]

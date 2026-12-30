@@ -41,7 +41,7 @@ export interface BackgroundIdleCloserDeps {
   backgroundSlugs(): string[]
   /** 读取项目的活动情况；项目不存在返回 undefined */
   inspect(slug: string): Promise<BackgroundActivity | undefined>
-  /** 关闭项目（先写时间线事件，再走“停止项目并关闭窗口”流程） */
+  /** 停止项目（先写时间线事件，再走「停止项目」流程） */
   close(slug: string): Promise<void>
   setTimer(fn: () => void, ms: number): unknown
   clearTimer(t: unknown): void
@@ -119,7 +119,7 @@ export class BackgroundIdleCloser {
       if (!this.d.backgroundSlugs().includes(slug)) return
       await this.d.close(slug)
     } catch (e) {
-      console.error(`[后台自动关闭] 关闭项目 ${slug} 失败：`, errMsg(e))
+      console.error(`[后台自动关闭] 停止项目 ${slug} 失败：`, errMsg(e))
     }
   }
 

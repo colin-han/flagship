@@ -16,6 +16,8 @@ export interface PopMenuItem {
   /** 前面画分隔线（危险操作组，TK-282） */
   separator?: boolean
   testId?: string
+  /** 悬停说明 */
+  title?: string
   /** 菜单底部的一行说明（不可点，TK-64）：如「对同一账号下的全部会话生效」 */
   hint?: string
 }
@@ -77,6 +79,7 @@ export function PopMenu({ anchor, items, onClose }: { anchor: { x: number; y: nu
             role="menuitem"
             className={`context-menu-item${it.icon ? ' with-icon' : ''}${it.active ? ' active' : ''}${it.danger ? ' danger' : ''}`}
             data-testid={it.testId}
+            title={it.title}
             onClick={() => {
               if (!it.keepOpen) onClose()
               it.onClick()
