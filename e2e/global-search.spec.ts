@@ -137,3 +137,36 @@ test('「已完成」组头的 🔍 打开浮层并预选「任务」页签', as
   await input().press('Escape')
   await expect(palette()).toHaveCount(0)
 })
+
+test('搜设置并定位、搜操作并执行', async () => {
+  const flashed = app.window.locator('.settings-flash')
+  const pick = async (query: string, title: string): Promise<void> => {
+    await pressCmdP()
+    await input().fill(query)
+    await expect(rows().first()).toContainText(title)
+    await input().press('Enter')
+    await expect(palette()).toBeHidden()
+  }
+
+  await pick('命令行工具', '命令行工具与外部消息来源')
+  await expect(app.window.locator('[data-setting-id="external"].settings-flash')).toBeVisible()
+  await pick('上下文', '模型')
+  await expect(flashed.first()).toBeVisible()
+  await pick('发布分支', '发布分支')
+  await expect(app.window.locator('.project-settings [data-setting-id="releaseBranch"].settings-flash')).toBeVisible()
+  await app.window.screenshot({ path: screenshotPath('637-search-setting') })
+  await pick('memory', '附加提示词')
+  await expect(app.window.locator('.project-settings [data-setting-id="extraPrompts"].settings-flash')).toBeVisible()
+  await pick('协调者', '协调者')
+  await expect(app.window.locator('[data-setting-id="coordinator"].settings-flash')).toBeVisible()
+
+  await pressCmdP()
+  await input().fill('删除项目')
+  await expect(app.window.locator('[data-testid="search-row"][data-key="操作:detail"]')).toHaveCount(0)
+  await input().fill('tzxm')
+  await expect(rows().first()).toContainText('停止项目')
+  await app.window.screenshot({ path: screenshotPath('637-search-command') })
+  const closed = app.window.waitForEvent('close')
+  await input().press('Enter')
+  await closed
+})

@@ -15,6 +15,7 @@ import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { readSetupChat } from './project/setupChatLog'
 import { MODEL_SLOTS } from '../shared/modelProfiles'
+import { MENU_COMMAND_IDS } from '../shared/commandCatalog'
 import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
@@ -300,6 +301,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.getOverview, () => c.getOverview())
   handle(IPC.overviewJump, (_e, slug: unknown, ref: unknown) => c.overviewJump(slugArg(slug), parse(z.string().min(1).max(300), ref, 'ref')))
   handle(IPC.openOverviewWindow, () => c.openOverviewWindow())
+  handle(IPC.runMenuCommand, (_e, id: unknown) => c.deps.host.runMenuCommand?.(parse(z.enum(MENU_COMMAND_IDS), id, 'id')))
   handle(IPC.coordinatorView, () => c.coordinator.view())
   handle(IPC.coordinatorSend, (_e, id: unknown, text: unknown) => c.coordinator.send(parse(z.string().uuid(), id, 'id'), parse(z.string().min(1).max(100_000), text, 'text')))
   handle(IPC.coordinatorRetry, (_e, id: unknown) => c.coordinator.retry(parse(z.string().uuid(), id, 'id')))

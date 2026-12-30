@@ -56,6 +56,8 @@ export interface FlagshipApi {
   /** 从总览窗口跳到项目详情：项目已在某个主窗口打开 → 聚焦它（'focused'）；否则新开该项目的主窗口（'opened'） */
   overviewJump(slug: string, ref: string): Promise<'focused' | 'opened'>
   /** 打开（或聚焦）总览独立窗口。 */
+  /** ⌘P 执行应用菜单里的操作（新建 / 关闭窗口、重启应用），走菜单的同一套处理函数 */
+  runMenuCommand(id: import('../commandCatalog').MenuCommandId): Promise<void>
   openOverviewWindow(): Promise<void>
   /** 跨项目协调者（docs/requirements/coordinator.md）：对话与状态 */
   coordinatorView(): Promise<CoordinatorView>

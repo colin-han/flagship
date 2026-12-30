@@ -509,6 +509,11 @@ const windowHost: WindowHost = {
   },
   openCostWindow: () => void openCostWindow(),
   openOverviewWindow: () => void openOverviewWindow(),
+  runMenuCommand: (id) => {
+    if (id === 'newWindow') menuHandlers?.onNewWindow()
+    else if (id === 'closeWindow') menuHandlers?.onCloseWindow()
+    else menuHandlers?.onRestart()
+  },
   openNewProjectWindow: () => void createWindow(undefined, { intent: 'new-project' }),
   openLocalNetworkSettings: () => {
     if (process.platform === 'darwin' && process.env.FLAGSHIP_E2E !== '1') void shell.openExternal(LOCAL_NETWORK_SETTINGS_URL)
