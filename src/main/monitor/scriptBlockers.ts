@@ -2,6 +2,7 @@
  * 监视脚本能不能换运行目录（D-161「改进二」，TK-660）：旧 Monitor 的脚本在自己的 worktree 里运行，改到 Monitor 数据目录前，
  * 先看它依不依赖原来的目录。宁可错留不可错迁：有依赖、或看不出来的写法一律算作依赖，保持原样并把原因告诉用户。
  */
+import { commandReasons } from './commandBlockers'
 
 /** 默认对当前目录动手的命令：出现就按依赖原目录处理。 */
 const CWD_COMMANDS = ['volta', 'yarn', 'npm', 'npx', 'pnpm', 'make', 'gh', 'glab', 'cargo', 'go', 'mvn', 'gradle', 'docker-compose']
@@ -33,6 +34,7 @@ function relativePath(word: string, entries: ReadonlySet<string>): boolean {
   let w = word.replace(/^(?:--?[\w-]+=|[A-Za-z_]\w*=)/, '')
   w = w.replace(/^["']+|["']+$/g, '')
   if (w === '' || w.startsWith('-')) return false
+  if (w === 'console.log') return false // JS 内联代码
   if (w === '..' || w.startsWith('./') || w.startsWith('../')) return true
   if (w === '.') return true
   if (/^[/~$]/.test(w) || w.includes('://')) return false
@@ -66,5 +68,6 @@ export function monitorScriptBlockers(script: string, o: { oldDir: string; entri
     const rel = words.split(/[\s;|&<>()`]+/).find((w) => relativePath(w, entries))
     if (rel) reasons.add(`用了相对路径（${rel.slice(0, 60)}）`)
   }
+  for (const reason of commandReasons(script)) reasons.add(reason)
   return [...reasons]
 }
