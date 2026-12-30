@@ -325,9 +325,31 @@ describe('失败处理', () => {
     ran.length = 0
     run = (c) => (c === 'make check' ? { ...FAIL(A), timedOut: true } : {})
     await runAll(s)
-    // 整条命令跑不过：后面的不再跑
-    expect(ran).toEqual(['make check', 'make check'])
+    // 整条命令跑不过：后面的照跑，最后汇总（TK-692）
+    expect(ran).toEqual(['make check', 'make check', 'make e2e'])
     expect((await fixes()).at(-1)?.testFix).toMatchObject({ kind: 'stable', tests: ['命令失败：make check'] })
+  })
+
+  it('同一提交先通过，之后手动重跑稳定失败：不再当作通过，阶段放行被拦住（TK-692）', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await merged({ phase: 'P-1' })
+    const s = await boot()
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+    run = () => FAIL(A)
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toContain('修好后')
+    expect(await fixes()).toHaveLength(1)
+  })
+
+  it('认不出测试名的命令失败：后面的命令照跑；依赖它的后续失败不另建修复任务（TK-692）', async () => {
+    config = { commands: [{ run: 'lint' }, { run: 'build' }, { run: 'make test' }] }
+    const s = await boot()
+    run = (c) => (c === 'lint' ? { ok: false, output: 'lint boom' } : c === 'build' ? { ok: false, output: 'build boom' } : {})
+    await runAll(s)
+    expect(ran).toEqual(['lint', 'lint', 'build', 'build', 'make test'])
+    expect((await fixes()).map((t) => t.testFix?.tests)).toEqual([['命令失败：lint']])
+    expect((await texts()).some((t) => t.includes('依赖前面失败的命令 1 条'))).toBe(true)
   })
 })
 

@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AutoRelease, type AutoReleaseDeps } from '../../../src/main/fullTest/autoRelease'
+import { AutoRelease, releaseMethodProblem, type AutoReleaseDeps } from '../../../src/main/fullTest/autoRelease'
 
 let dir: string
 let enabled: boolean
@@ -117,5 +117,36 @@ describe('每晚全量通过后自动发布', () => {
     await next.stopped()
     expect(released).toEqual([C1])
     expect(told).toEqual([expect.stringContaining('没有跑完')])
+  })
+})
+
+describe('发布方式的声明（TK-692）', () => {
+  let repo: string
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), 'flagship-release-method-'))
+    await mkdir(join(repo, 'scripts'))
+  })
+  afterEach(async () => {
+    await rm(repo, { recursive: true, force: true })
+  })
+  const script = (text: string): Promise<void> => writeFile(join(repo, 'scripts', 'release.sh'), text)
+
+  it('没有 scripts/release.sh：不能自动发布', async () => {
+    expect(await releaseMethodProblem(repo)).toContain('没有 scripts/release.sh')
+  })
+
+  it('只在注释里提到 --commit、没有声明：不算支持', async () => {
+    await script('# 支持 --commit 的话这里会声明\necho hi\n')
+    expect(await releaseMethodProblem(repo)).toContain('没有声明支持 --commit')
+  })
+
+  it('声明行被注释掉：不算支持', async () => {
+    await script('# RELEASE_SUPPORTS_COMMIT=1\n')
+    expect(await releaseMethodProblem(repo)).toContain('没有声明支持 --commit')
+  })
+
+  it('独占一行的声明：支持', async () => {
+    await script('#!/usr/bin/env bash\nRELEASE_SUPPORTS_COMMIT=1\n')
+    expect(await releaseMethodProblem(repo)).toBeUndefined()
   })
 })
