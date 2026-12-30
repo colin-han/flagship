@@ -46,9 +46,10 @@ export function developSyncText(s: { status: 'synced' | 'unsynced' | 'skipped'; 
 /** 发布完成提示里推送结果的文案（旧脚本没有结果时为空）。 */
 export function pushText(s: PushResult | undefined): string {
   if (!s) return ''
-  const names = (status: 'pushed' | 'failed'): string => (s.remotes ?? []).filter((r) => r.status === status).map((r) => r.name).join('、')
+  const names = (status: 'pushed' | 'failed' | 'skipped'): string => (s.remotes ?? []).filter((r) => r.status === status).map((r) => r.name).join('、')
   const ok = names('pushed')
-  if (s.status === 'pushed') return ok ? `；main 与 tag 已推送到 ${ok}` : '；main 与 tag 已推送到远端'
+  const skipped = names('skipped') ? `；${names('skipped')} 连不上，没有推送` : ''
+  if (s.status === 'pushed') return (ok ? `；main 与 tag 已推送到 ${ok}` : '；main 与 tag 已推送到远端') + skipped
   if (s.status === 'skipped') return `；未推送${s.reason ? `（${s.reason}）` : ''}`
   const okPart = ok ? `（已推送到 ${ok}；失败：${names('failed')}）` : '（本地发布已完成）'
   return `；⚠ 推送失败${okPart}：${s.reason ?? '原因未知'}`

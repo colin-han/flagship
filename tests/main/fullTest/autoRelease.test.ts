@@ -17,6 +17,8 @@ let gate: Promise<void> | undefined
 const C1 = 'a'.repeat(40)
 const C2 = 'b'.repeat(40)
 
+let caughtUp: number
+let catchUpResult: Awaited<ReturnType<AutoReleaseDeps['catchUp']>>
 const make = (): AutoRelease =>
   new AutoRelease({
     dir,
@@ -29,6 +31,10 @@ const make = (): AutoRelease =>
       await gate
       return result
     },
+    catchUp: async () => {
+      caughtUp++
+      return catchUpResult
+    },
     notify: async (text) => void told.push(text),
     log: () => undefined
   })
@@ -38,6 +44,8 @@ const request = async (s: AutoRelease, commit = C1): Promise<void> => {
 }
 
 beforeEach(async () => {
+  caughtUp = 0
+  catchUpResult = { status: 'nothing' }
   dir = await mkdtemp(join(tmpdir(), 'flagship-autorelease-'))
   enabled = true
   unavailable = blocked = undefined
@@ -148,5 +156,35 @@ describe('发布方式的声明（TK-692）', () => {
   it('独占一行的声明：支持', async () => {
     await script('#!/usr/bin/env bash\nRELEASE_SUPPORTS_COMMIT=1\n')
     expect(await releaseMethodProblem(repo)).toBeUndefined()
+  })
+})
+
+describe('跳过远端与补推（TK-696）', () => {
+  const remote = (name: string, status: 'pushed' | 'skipped' | 'failed'): { name: string; status: typeof status } => ({ name, status })
+
+  it('通知写明发到哪里、没发到哪里、什么时候补', async () => {
+    result = { status: 'done', version: '0.1.2', push: { status: 'pushed', reason: 'origin 连不上', remotes: [remote('github', 'pushed'), remote('origin', 'skipped')] } }
+    await request(make())
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('github 已推送，origin 连不上、没发到')
+    expect(told[0]).toContain('下次发布（或下一晚）时补推')
+    expect(told[0]).toContain('版本号可能重复')
+  })
+
+  it('已经发过的提交再次到点：只补推，有结果才通知', async () => {
+    const s = make()
+    await request(s)
+    told.length = 0
+    await request(s)
+    expect([released, caughtUp, told]).toEqual([[C1], 1, []])
+    catchUpResult = { status: 'nothing', push: { status: 'pushed', remotes: [remote('origin', 'pushed')] } }
+    await request(s)
+    expect(told).toEqual(['补推完成。推送：origin 已推送。'])
+  })
+
+  it('没有新内容时补推的结果也通知', async () => {
+    result = { status: 'nothing', push: { status: 'failed', reason: 'origin：远端 main 被更新过', remotes: [remote('origin', 'failed')] } }
+    await request(make())
+    expect(told).toEqual([expect.stringContaining('补推失败')])
   })
 })

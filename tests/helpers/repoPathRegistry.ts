@@ -71,7 +71,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
 
   // ---------- 例外：发布 ----------
   'src/main/fullTest/autoRelease.ts': { count: 2, category: 'exception-release', reason: '发布方式判定（TK-686）：读仓库目录的 scripts/release.sh（发布脚本就在仓库目录里执行），只读' },
-  'src/main/update/release.ts': { count: 18, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象；releaseCommit（TK-686，自动发布指定提交）同样在仓库目录跑脚本、只走 git 对象统计；verifyCommit（TK-692）在仓库目录跑 release.sh --dry-run 核对要发布的提交，不改任何引用' },
+  'src/main/update/release.ts': { count: 24, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象；releaseCommit（TK-686，自动发布指定提交）同样在仓库目录跑脚本、只走 git 对象统计；verifyCommit（TK-692）在仓库目录跑 release.sh --dry-run 核对要发布的提交，不改任何引用；TK-696 读仓库目录的 release.sh 看它声明支持什么，并在仓库目录跑 release.sh --catch-up 补推落后远端' },
 
   // ---------- 例外：项目创建 / 预检 / 建项目助手 ----------
   'src/main/project/preflight.ts': {
