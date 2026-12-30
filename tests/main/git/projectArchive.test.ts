@@ -11,6 +11,7 @@ import { archiveFileName, archivePreviewSummary, detachedRefName, extraArchivedP
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
 import type { ResolvedPlan } from '../../../src/main/git/archivePlan'
+import { MOUNTS_FILE } from '../../../src/main/git/subRepoMounts'
 import { both, it, realOnly } from '../../helpers/realGit'
 
 // 真实（临时）git 仓库 + 系统 tar：见 tests/helpers/timeouts.ts。
@@ -176,6 +177,24 @@ describe('未提交改动随包保存（TK-521）', () => {
     expect(await fs.readFile(path.join(wt1(), 'staged.txt'), 'utf8')).toBe('s\n')
     expect(await fs.readFile(path.join(wt1(), 'sub', 'deep', 'new.txt'), 'utf8')).toBe('new\n')
     expect(existsSync(path.join(wt1(), 'ignored.log'))).toBe(false)
+  })
+
+  it('app 挂在仓库目录里的子仓库一起卸掉（TK-667）', async () => {
+    const web = path.join(tmp, 'web')
+    const mount = path.join(repo, 'libs', 'web')
+    await fs.mkdir(web)
+    await git(web, 'init', '-b', 'main')
+    await git(web, 'config', 'user.name', 'Test')
+    await git(web, 'config', 'user.email', 'test@example.com')
+    await fs.writeFile(path.join(web, 'a.txt'), 'a\n')
+    await git(web, 'add', 'a.txt')
+    await git(web, 'commit', '-m', 'init')
+    await fs.mkdir(path.dirname(mount))
+    await git(web, 'worktree', 'add', '--detach', mount, 'main')
+    await fs.writeFile(path.join(await git(mount, 'rev-parse', '--absolute-git-dir'), 'flagship-mounted'), '')
+    await fs.writeFile(path.join(projectDir, MOUNTS_FILE), JSON.stringify({ mounts: [{ path: 'libs/web', dir: mount, repo: path.join(web, '.git') }] }))
+    await archiveProjectData(project(), ops())
+    expect(existsSync(mount)).toBe(false)
   })
 
   it('旧版本（version 1，没有 savedChanges）的压缩包仍能恢复', async () => {

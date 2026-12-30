@@ -114,3 +114,33 @@ describe('PatrolService.branchExists / commitMerged（TK-202）', () => {
     expect(await p.commitMerged('nope', 'aaa')).toBeUndefined()
   })
 })
+
+describe('登记了子仓库的项目（TK-667）', () => {
+  /** 子仓库没挂在主工作目录里，工作分支与主仓库不同名 */
+  const patrol = (state: 'merged' | 'unmerged'): PatrolService => {
+    const calls: Record<string, string> = {}
+    const git = async (cwd: string, args: string[]): Promise<string> => {
+      if (args[0] === 'rev-parse') {
+        if (cwd === ROOT) throw Object.assign(new Error('no branch'), { code: 1 })
+        return ''
+      }
+      if (args[0] === 'merge-base') {
+        calls[cwd] = args[3] as string
+        if (args[3] !== 'release' || state === 'unmerged') throw Object.assign(new Error('not ancestor'), { code: 1 })
+        return ''
+      }
+      throw new Error(`unexpected git ${args.join(' ')}`)
+    }
+    const host = {
+      contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', subRepos: [{ path: 'libs/web', branch: 'release' }] }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }), subRepos: { repoDirs: async () => [{ path: 'libs/web', dir: '/elsewhere/web', branch: 'release' }] } }]]),
+      deps: { update: { git }, gitDeps: { run: () => Promise.reject(new Error('unused')), fs: { subdirs: async () => [], exists: async () => false, mtimeMs: async () => undefined } } },
+      watchdog: {}
+    } as unknown as PatrolServiceHost
+    return new PatrolService(host)
+  }
+
+  it('按各子仓库自己的工作分支核对', async () => {
+    expect(await patrol('unmerged').branchMerged('p', 'task/TK-1')).toBe(false)
+    expect(await patrol('merged').branchMerged('p', 'task/TK-1')).toBe(true)
+  })
+})

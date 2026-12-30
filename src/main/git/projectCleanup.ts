@@ -1,4 +1,5 @@
 import { execBounded, gitTimeout } from '../proc/boundedExec'
+import { unmountProjectSubRepos } from './subRepoMounts'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { isMonitor } from '../../shared/roles'
@@ -252,7 +253,12 @@ export async function cleanupProject(
 ): Promise<ProjectDeleteReport> {
   const dir = await deletableDataDir(dataDir, cfg.slug, cfg)
   const items: ProjectDeleteItem[] = []
-  if (opts.worktrees) items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg, ownedDirs(dir, cfg)), { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
+  if (opts.worktrees) {
+    const dirs = projectWorktreeDirs(cfg, ownedDirs(dir, cfg))
+    items.push(...(await removeWorktrees(cfg.repoPath, dirs, { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
+    // 先检查、删 worktree，之后才处理 app 挂的子仓库（TK-667）
+    await unmountProjectSubRepos(dir, dirs)
+  }
   if (opts.branches) items.push(...(await removeMergedTaskBranches(cfg.repoPath, cfg.mainBranch, cfg.releaseBranch ? [cfg.releaseBranch] : [])))
   items.push(await removeDataDir(dir))
   return { slug: cfg.slug, name: cfg.name, items }

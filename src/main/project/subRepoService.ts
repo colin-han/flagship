@@ -1,10 +1,11 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
 import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRepoChange, type SubRepoChangeView } from '../../shared/subRepos'
 import { findNestedRepos } from '../git/gitStatus'
 import type { GitResultFn } from '../git/integrationDir'
-import { checkSubRepoChanges, collectSubRepoChanges, type SubRepoPlaces } from '../git/subRepoMerge'
+import { checkSubRepoChanges, collectSubRepoChanges, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
+import { MOUNTS_FILE, syncSubRepoMounts, type MountRecord } from '../git/subRepoMounts'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
 
@@ -19,6 +20,8 @@ export interface SubRepoServiceDeps {
   sessionDir: (s: SessionConfig) => Promise<string>
   /** 会话名 → 会话配置 */
   sessionOf: (name: string) => SessionConfig | undefined
+  /** 和初始化脚本、快进、文档写入共用的主工作目录锁 */
+  lock: <T>(fn: () => Promise<T>) => Promise<T>
   appendEvent: (e: NewEvent) => Promise<unknown>
   appActor: string
   log?: (m: string) => void
@@ -36,6 +39,8 @@ export interface SubRepoGateOptions {
 
 /** 多仓库项目（docs/requirements/multi-repo.md）：扫描候选、请求合并时记录改动、登记「已合并」前核对。 */
 export class SubRepoService {
+  private syncing: Promise<void> = Promise.resolve()
+
   constructor(private readonly d: SubRepoServiceDeps) {}
 
   private async sessionDirs(): Promise<Array<{ role: string; dir: string }>> {
@@ -100,6 +105,53 @@ export class SubRepoService {
     // 登记时已经核对或放行过，不随仓库以后的变化改变
     if (t.status === 'merged' || t.status === 'released') return changes.map((c) => ({ ...c, state: t.subRepoWaiver !== undefined ? 'waived' : 'merged' }))
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
+  }
+
+  /** 各已登记子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到共用仓库的跳过。 */
+  async repoDirs(): Promise<Array<{ path: string; dir: string; branch: string }>> {
+    const { subRepos, mainBranch } = this.d.cfg()
+    if (!subRepos?.length) return []
+    const places = await this.places()
+    const out: Array<{ path: string; dir: string; branch: string }> = []
+    for (const r of subRepos) {
+      const dir = await sharedRepo(this.d.git, places.base, places.sessions, r.path)
+      if (dir) out.push({ path: r.path, dir, branch: subRepoBranch(r, mainBranch) })
+    }
+    return out
+  }
+
+  /** 主工作目录里缺的子仓库挂上，app 挂的更新到工作分支最新（TK-667）。失败只提示，不抛错。 */
+  syncMounts(): Promise<void> {
+    this.syncing = this.syncing.then(() => this.sync()).catch((e: unknown) => this.d.log?.(`[子仓库] 同步主工作目录失败：${e instanceof Error ? e.message : String(e)}`))
+    return this.syncing
+  }
+
+  private async sync(): Promise<void> {
+    if (!this.d.cfg().subRepos?.length) return
+    const file = join(this.d.dir, MOUNTS_FILE)
+    const saved = await readFile(file, 'utf8').then((t) => JSON.parse(t) as { mounts?: MountRecord[]; told?: Record<string, string> }, () => ({}) as { mounts?: MountRecord[]; told?: Record<string, string> })
+    const save = (mounts: readonly MountRecord[], told: Record<string, string>): Promise<void> => writeFileAtomic(file, `${JSON.stringify({ mounts, told }, null, 2)}\n`)
+    let mounts = saved.mounts ?? []
+    let problems: Record<string, string>
+    try {
+      problems = await this.d.lock(async () => {
+        const { subRepos, mainBranch } = this.d.cfg()
+        const main = await this.d.mainDir()
+        if (!subRepos?.length || !(await stat(main).then((s) => s.isDirectory(), () => false))) return {}
+        const r = await syncSubRepoMounts(this.d.git, { main, all: subRepos, mainBranch, places: await this.places() })
+        mounts = [...mounts.filter((m) => !r.mounts.some((n) => n.dir === m.dir)), ...r.mounts]
+        // 在锁里就记下：中途退出也知道挂过哪些
+        await save(mounts, saved.told ?? {})
+        return r.problems
+      })
+    } catch (e) {
+      problems = { '': e instanceof Error ? e.message : String(e) }
+    }
+    for (const [path, problem] of Object.entries(problems)) {
+      if (saved.told?.[path] === problem) continue
+      await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'warn', text: path === '' ? `主工作目录的子仓库这次没有同步：${problem}` : `主工作目录里的子仓库 \`${path}\`：${problem}` })
+    }
+    if (mounts.length > 0 || Object.keys(problems).length > 0 || saved.told) await save(mounts, problems)
   }
 
   private async notified(): Promise<string[]> {

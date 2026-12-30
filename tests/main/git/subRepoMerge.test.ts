@@ -69,6 +69,7 @@ beforeEach(async () => {
     mainDir: async () => repo,
     sessionDir: async (s) => join(tmp, 'wts', s.role),
     sessionOf: (name) => cfg.sessions.find((s) => `demo-${s.role}` === name),
+    lock: (fn) => fn(),
     appendEvent: async (e) => events.push(e),
     appActor: 'flagship'
   })

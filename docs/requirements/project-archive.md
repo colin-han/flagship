@@ -24,6 +24,7 @@ TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归�
 
 - 主仓库目录（`repoPath`，即主工作目录）、主工作分支、所有分支与提交都不动；
 - Claude Code 会话记录（q2）；
+- 例外：多仓库项目里 app 挂进主工作目录的子仓库（[multi-repo.md §6](multi-repo.md)），即使主工作目录是仓库目录也会在归档 / 删除 worktree 时卸掉，恢复后打开项目重新补挂。有未提交改动、提交不在任何分支 / 标签上、里面还有别的仓库的保留不动；
 - 删除 worktree 用 `git worktree remove --force`（或等价操作），只删工作目录与 `.git/worktrees/<名>` 元数据，**提交都留在仓库里**；
 - **detached HEAD 保护**：worktree 处于 detached HEAD、且该提交不在任何分支上时，归档前先建 ref `refs/flagship-archive/<slug>/<会话名>` 指向它，避免提交变成悬空对象被 gc 掉；清单记录这个 ref，恢复时用它检出，恢复成功后删除该 ref。
 
