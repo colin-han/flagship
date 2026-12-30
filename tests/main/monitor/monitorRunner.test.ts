@@ -53,6 +53,28 @@ async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
 }
 
+describe('MonitorRunner 退出时停止（TK-671）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stopAllForExit：立即 SIGTERM 再 SIGKILL，不等宽限；之后不会再重启', async () => {
+    const h = harness()
+    await h.runner.start('w')
+    expect(h.procs).toHaveLength(1)
+    h.runner.stopAllForExit()
+    expect(h.procs[0].signals).toEqual(['SIGTERM', 'SIGKILL'])
+    expect(h.runner.status('w').state).toBe('stopped')
+    await advance(10 * 60_000)
+    expect(h.procs).toHaveLength(1)
+    expect(h.procs[0].signals).toEqual(['SIGTERM', 'SIGKILL'])
+  })
+})
+
 describe('MonitorRunner 节流合批（TK-120）', () => {
   beforeEach(() => {
     vi.useFakeTimers()
