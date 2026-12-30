@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, expandAdvancedSettings, launchApp, openSettingsViaPush, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForMcpConfig } from './helpers/mcpConfig'
 
 /**
  * 互斥资源界面（D-119，TK-545，docs/requirements/mutex-resources.md §5）：设置页新建 → 编辑 → 试运行 → 删除，
@@ -21,8 +22,7 @@ const busyFlag = (): string => join(app.env.root, 'stack-busy')
 const checkCommand = (): string => `if [ -f "${busyFlag()}" ]; then echo "端口 3000 被占用"; exit 1; fi`
 
 async function mcp(session: string, tool: string, args: Record<string, unknown>): Promise<string> {
-  const config = JSON.parse(readFileSync(join(projectDir(), 'mcp', `${session}.json`), 'utf8')) as { mcpServers: { flagship: { url: string; headers: Record<string, string> } } }
-  const { url, headers } = config.mcpServers.flagship
+  const { url, headers } = await waitForMcpConfig(join(projectDir(), 'mcp'), (f) => f === `${session}.json`)
   const client = new Client({ name: 'e2e', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
   try {
@@ -35,10 +35,12 @@ async function mcp(session: string, tool: string, args: Record<string, unknown>)
   }
 }
 
-const architect = (): string => {
-  const file = readdirSync(join(projectDir(), 'mcp')).find((f) => f.endsWith('architect.json'))
-  if (!file) throw new Error('没有 architect 的 MCP 配置')
-  return file.replace(/\.json$/, '')
+/** architect 的会话名（取它的 MCP 配置文件名）；配置随会话启动写出，等它出现 */
+async function architect(): Promise<string> {
+  const dir = join(projectDir(), 'mcp')
+  const find = (): string | undefined => (existsSync(dir) ? readdirSync(dir).find((f) => f.endsWith('architect.json')) : undefined)
+  await expect.poll(find, { message: '会话的 MCP 配置应已写出', timeout: 60_000 }).toBeTruthy()
+  return (find() ?? '').replace(/\.json$/, '')
 }
 
 function taskMeta(id: string): { status: string; assignee: string } {
@@ -139,9 +141,9 @@ test('占用 → 挂起排队 → 释放 → 自动恢复派单；强制释放',
   const page = app.window
   await closeSettings()
   const create = async (title: string, extra: Record<string, unknown> = {}): Promise<void> => {
-    const out = await mcp(architect(), 'task_create', { title, body: '## 背景\n\ne2e', priority: 'P1', level: 3, ...extra })
+    const out = await mcp(await architect(), 'task_create', { title, body: '## 背景\n\ne2e', priority: 'P1', level: 3, ...extra })
     // 建任务本身不立即触发派单检查（等定时轮询）；补一条进展让它马上检查
-    await mcp(architect(), 'task_update', { id: /TK-\d+/.exec(out)?.[0], note: 'e2e：触发派单检查' })
+    await mcp(await architect(), 'task_update', { id: /TK-\d+/.exec(out)?.[0], note: 'e2e：触发派单检查' })
   }
   await create('任务甲：占用本地栈')
   const workerA = await claim('TK-1')
