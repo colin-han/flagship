@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { writeSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,9 +50,15 @@ describe('countUnreleased / listUnreleased', () => {
 
 const project: ProjectConfig = { slug: 'flagship', name: 'F', repoPath: '/repo', mainBranch: 'develop', goal: '', worktreeRoot: '/wt', sessions: [] }
 
-function fakeSpawn(code: number, rec: { args?: string[]; cwd?: string } = {}): SpawnFn {
+/** 假脚本：--dry-run 时像真脚本一样回显要发布的提交（TK-692）；echo 可覆盖回显内容 */
+function fakeSpawn(code: number, rec: { args?: string[]; cwd?: string } = {}, echo?: (commit: string) => string | undefined): SpawnFn {
   return (_cmd, args, o) => {
     Object.assign(rec, { args, cwd: o.cwd })
+    if (args.includes('--dry-run') || args.includes('--catch-up')) {
+      const commit = args[args.indexOf('--commit') + 1] ?? ''
+      const line = echo ? echo(commit) : `FLAGSHIP_DRY_RUN_COMMIT=${commit}`
+      if (line !== undefined) writeSync(o.stdout, `${line}\n`)
+    }
     const child = new EventEmitter()
     queueMicrotask(() => child.emit('close', code))
     return child as never
@@ -342,6 +349,30 @@ describe('Releaser.releaseCommit：自动发布指定提交（TK-686）', () => 
     expect(rec.args).toBeUndefined()
   })
 
+  /** 脚本声明支持跳过连不上的远端（TK-696） */
+  const skipCapable = { declares: async () => true }
+
+  it('脚本支持时带 --skip-unreachable，核对提交时也带', async () => {
+    const rec: { args?: string[]; all?: string[][] } = {}
+    const spawn = fakeSpawn(0, rec)
+    const calls: string[][] = []
+    const { r } = make({ ...skipCapable, spawn: (cmd, args, opts) => (calls.push([...args]), spawn(cmd, args, opts)) })
+    expect((await r.releaseCommit(C)).status).toBe('done')
+    expect(calls.map((a) => a.includes('--skip-unreachable'))).toEqual([true, true])
+  })
+
+  it('没有新内容：只补推落后的远端，结果带回来', async () => {
+    const rec: { args?: string[] } = {}
+    const { r } = make({ ...skipCapable, spawn: fakeSpawn(0, rec, () => 'FLAGSHIP_PUSH=pushed\nFLAGSHIP_PUSH_REMOTES=origin:pushed') }, fakeGit({ count: '0' }).git)
+    expect(await r.releaseCommit(C)).toEqual({ status: 'nothing', push: { status: 'pushed', remotes: [{ name: 'origin', status: 'pushed' }] } })
+    expect(rec.args?.slice(-2)).toEqual(['--catch-up', '--skip-unreachable'])
+    expect(await r.catchUp()).toMatchObject({ status: 'nothing' })
+  })
+
+  it('解析跳过的远端', () => {
+    expect(parsePush('FLAGSHIP_PUSH=pushed\nFLAGSHIP_PUSH_REMOTES=github:pushed,origin:skipped')?.remotes?.[1]).toEqual({ name: 'origin', status: 'skipped' })
+  })
+
   it('手动发布进行中返回 busy', async () => {
     let answer: (v: boolean) => void = () => undefined
     let asked = false
@@ -357,5 +388,27 @@ describe('Releaser.releaseCommit：自动发布指定提交（TK-686）', () => 
   it('脚本失败带上原因', async () => {
     const { r } = make({ spawn: fakeSpawn(1) })
     expect(await r.releaseCommit(C)).toMatchObject({ status: 'failed', error: expect.any(String) })
+  })
+
+  it('核对时脚本回显的提交与测过的不一致：不发布，原因写明两个提交（TK-692）', async () => {
+    const rec: { args?: string[] } = {}
+    const other = 'd'.repeat(40)
+    const { r } = make({ spawn: fakeSpawn(0, rec, () => `FLAGSHIP_DRY_RUN_COMMIT=${other}`) })
+    const out = await r.releaseCommit(C)
+    expect(out).toMatchObject({ status: 'failed', error: expect.stringContaining('不一致') })
+    // 只跑了核对，没有真正发布
+    expect(rec.args).toContain('--dry-run')
+  })
+
+  it('核对时脚本没有回显提交：不发布（TK-692）', async () => {
+    const rec: { args?: string[] } = {}
+    const { r } = make({ spawn: fakeSpawn(0, rec, () => undefined) })
+    expect(await r.releaseCommit(C)).toMatchObject({ status: 'failed', error: expect.stringContaining('没有回显') })
+    expect(rec.args).toContain('--dry-run')
+  })
+
+  it('核对本身失败：不发布，原因写明（TK-692）', async () => {
+    const { r } = make({ spawn: fakeSpawn(1) })
+    expect(await r.releaseCommit(C)).toMatchObject({ status: 'failed', error: expect.stringContaining('核对要发布的提交没通过') })
   })
 })

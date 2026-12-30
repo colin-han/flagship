@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
-import { FullTestDir, ownedFullTestDir } from '../../../src/main/fullTest/fullTestDir'
+import { FullTestDir, ownedTestDirs } from '../../../src/main/fullTest/fullTestDir'
 import { ensureWorktree } from '../../../src/main/git/gitService'
 import { createDetached } from '../../../src/main/review/parentDirs'
 import { both, it } from '../../helpers/realGit'
@@ -82,12 +82,24 @@ it('不碰别人的东西：同名会话、已有的目录、开始前就有的�
   taken = false
   await fs.mkdir(dir, { recursive: true })
   await expect(make().prepare(head, signal)).rejects.toThrow('已被占用')
-  expect(ownedFullTestDir(data, { worktreeRoot: path.join(tmp, 'wts'), sessions: [] })).toBeUndefined()
+  expect(ownedTestDirs(data, { worktreeRoot: path.join(tmp, 'wts'), sessions: [] })).toEqual([])
   await fs.rm(dir, { recursive: true })
 
   await make().prepare(head, signal)
-  expect(ownedFullTestDir(data, { worktreeRoot: path.join(tmp, 'wts'), sessions: [] })).toBe(dir)
+  expect(ownedTestDirs(data, { worktreeRoot: path.join(tmp, 'wts'), sessions: [] })).toEqual([{ role: 'full-test', dir }])
   await fs.writeFile(path.join(dir, 'a.txt'), '有人改的\n')
   await expect(make().prepare(head, signal)).rejects.toThrow('未提交的改动')
   expect(await fs.readFile(path.join(dir, 'a.txt'), 'utf8')).toBe('有人改的\n')
+})
+
+it('只看代码：不初始化依赖；之后要执行时，依赖变过就补上', async () => {
+  const d = make()
+  const first = git(repo, 'rev-parse', 'HEAD')
+  await d.prepare(first, signal)
+  const before = setups
+  const changed = await commit('package.json', '{"a":1}\n')
+  expect(await d.prepare(changed, signal, true)).toBe(dir)
+  expect([git(dir, 'rev-parse', 'HEAD'), setups]).toEqual([changed, before])
+  await d.prepare(changed, signal)
+  expect(setups).toBe(before + 1)
 })

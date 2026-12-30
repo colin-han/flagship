@@ -43,7 +43,7 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
       </label>
       {t.testFix ? (
         <div className="hint" data-testid="dispatch-test-fix">
-          全量测试 #{t.testFix.run} {t.testFix.kind === 'stable' ? '稳定失败' : '偶发失败'}的修复任务：{t.testFix.tests.join('；')}
+          {t.testFix.from !== undefined ? `${t.testFix.from} 合并前验证` : `全量测试 #${t.testFix.run}`} {t.testFix.kind === 'stable' ? '稳定失败' : '偶发失败'}的修复任务：{t.testFix.tests.join('；')}
           {t.testFix.passed !== undefined ? `（#${t.testFix.passed} 已通过）` : ''}
         </div>
       ) : null}

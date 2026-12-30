@@ -1,26 +1,38 @@
 import { existsSync } from 'node:fs'
 import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { FULL_TEST_DIR_NAME } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, VERIFY_DIR_NAME } from '../../shared/roles'
 import type { ProjectConfig } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
 import { changesDependencies } from '../review/parentDirs'
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
- * 全量测试目录：`<worktreeRoot>/full-test`，只检出要测的提交（detached），合并、同步都不用它。
- * 数据目录里的 `full-test-dir.json` 表示它是 app 建的；没有这个文件而目录已经存在，就是别人的，不碰。
+ * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`。
+ * 只检出要测的提交（detached），合并、同步都不用它们。
+ * 数据目录里的登记文件表示它是 app 建的；没有登记而目录已经存在，就是别人的，不碰。
  */
-export const FULL_TEST_DIR_FILE = 'full-test-dir.json'
+export interface TestDirKind {
+  name: string
+  label: string
+  /** 数据目录里的登记文件 */
+  file: string
+}
+export const FULL_TEST_DIR: TestDirKind = { name: FULL_TEST_DIR_NAME, label: '全量测试目录', file: 'full-test-dir.json' }
+export const VERIFY_DIR: TestDirKind = { name: VERIFY_DIR_NAME, label: '合并前验证目录', file: 'verify-dir.json' }
 
 interface Entry {
   /** 依赖是按哪个提交装的；没有 = 还没初始化完 */
   setupAt?: string
   /** app 上次让它停在哪个提交 */
   at?: string
+  /** 正要切过去的提交：切到一半退出时，停在哪个都认得 */
+  to?: string
 }
 
 export interface FullTestDirDeps {
+  /** 不填 = 全量测试目录 */
+  kind?: TestDirKind
   /** 项目数据目录 */
   dir: string
   mainBranch: () => string
@@ -35,10 +47,11 @@ export interface FullTestDirDeps {
   setup: (dir: string, signal: AbortSignal) => Promise<string | undefined>
 }
 
-/** app 建的全量测试目录（清理、归档用）；没有建过返回 undefined。 */
-export function ownedFullTestDir(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string | undefined {
-  const taken = cfg.sessions.some((s) => s.role === FULL_TEST_DIR_NAME)
-  return !taken && existsSync(join(projectDir, FULL_TEST_DIR_FILE)) ? join(cfg.worktreeRoot, FULL_TEST_DIR_NAME) : undefined
+/** app 建的测试目录（清理、归档用）；没有建过的不列。 */
+export function ownedTestDirs(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): Array<{ role: string; dir: string }> {
+  return [FULL_TEST_DIR, VERIFY_DIR]
+    .filter((k) => !cfg.sessions.some((s) => s.role === k.name) && existsSync(join(projectDir, k.file)))
+    .map((k) => ({ role: k.name, dir: join(cfg.worktreeRoot, k.name) }))
 }
 
 export class FullTestDir {
@@ -47,15 +60,19 @@ export class FullTestDir {
 
   constructor(private readonly d: FullTestDirDeps) {}
 
+  private get kind(): TestDirKind {
+    return this.d.kind ?? FULL_TEST_DIR
+  }
+
   /** app 建过的目录；没有返回 undefined。 */
   async locate(): Promise<string | undefined> {
     const dir = await this.d.path()
     return (await this.read()) !== undefined && (await this.d.exists(dir)) ? dir : undefined
   }
 
-  /** 建好、停在 commit 上，依赖变了就重新初始化。用不了时抛出原因。 */
-  async prepare(commit: string, signal: AbortSignal): Promise<string> {
-    if (this.d.taken()) throw new Error(`已有会话叫 ${FULL_TEST_DIR_NAME}，全量测试目录不能用这个名字`)
+  /** 建好、停在 commit 上，依赖变了就重新初始化。codeOnly = 只看代码、不执行，不初始化。用不了时抛出原因。 */
+  async prepare(commit: string, signal: AbortSignal, codeOnly = false): Promise<string> {
+    if (this.d.taken()) throw new Error(`已有会话叫 ${this.kind.name}，${this.kind.label}不能用这个名字`)
     const dir = await this.d.path()
     let entry = await this.read()
     const there = await this.d.exists(dir)
@@ -63,6 +80,11 @@ export class FullTestDir {
     if (!there || entry === undefined) await this.save((entry = {}))
     await this.d.create()
     await this.moveTo(dir, commit, entry)
+    if (codeOnly) {
+      // 依赖还是原来那个提交的，下次要执行时再比
+      await this.save({ at: commit, ...(entry.setupAt !== undefined ? { setupAt: entry.setupAt } : {}) })
+      return dir
+    }
     // 比不出来（提交已被清理）就当作变了
     const stale = entry.setupAt === undefined || (entry.setupAt !== commit && (await this.changed(dir, entry.setupAt, commit).then(changesDependencies, () => true)))
     // 先记成没初始化：中途退出后下次重装
@@ -97,7 +119,8 @@ export class FullTestDir {
     const head = await this.out(dir, ['rev-parse', 'HEAD'])
     const branch = await this.out(dir, ['branch', '--show-current'])
     if (head === commit && branch === '') return
-    if (branch === '' && head !== entry.at && (await this.d.git(dir, ['merge-base', '--is-ancestor', head, `refs/heads/${this.d.mainBranch()}`])).code !== 0) throw new Error(`${dir} 有不在任何分支上的提交`)
+    if (branch === '' && head !== entry.at && head !== entry.to && (await this.d.git(dir, ['merge-base', '--is-ancestor', head, `refs/heads/${this.d.mainBranch()}`])).code !== 0) throw new Error(`${dir} 有不在任何分支上的提交`)
+    await this.save({ ...entry, to: commit })
     await this.out(dir, ['switch', '--quiet', '--detach', commit])
   }
 
@@ -112,7 +135,7 @@ export class FullTestDir {
   }
 
   private get file(): string {
-    return join(this.d.dir, FULL_TEST_DIR_FILE)
+    return join(this.d.dir, this.kind.file)
   }
 
   private async read(): Promise<Entry | undefined> {

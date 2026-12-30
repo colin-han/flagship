@@ -24,11 +24,12 @@ import type { GitResult } from '../artifacts/artifactGit'
 import { killLeftover } from '../review/leftoverProcess'
 import { LoggedCommands, tail, type CommandResult, type ExecCommand } from '../review/loggedCommands'
 import { RunProgress, addHistory, readHistory, stepKey } from '../review/mergeProgress'
-import { failedTestNames, filesOfTests } from '../review/testFailures'
+import { namesOf, rerunFailed, type TestFailure } from '../review/rerunFailed'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { NewEvent } from '../store/eventLog'
 import type { AutoRelease } from './autoRelease'
+import { blameTests, type BlameService } from './blameService'
 import type { FullTestDir } from './fullTestDir'
 import { takeStressMigrationNotice } from './stressMigration'
 
@@ -57,6 +58,7 @@ export const COMMAND_TIMEOUT_SEC = 2 * 60 * 60
 export const RETRY_MS = 30 * 60_000
 /** 修复任务正文里保留的输出末尾字符数 */
 const FIX_OUTPUT_TAIL = 4000
+const KEEP_RUNS = 40
 
 interface State {
   seq: number
@@ -68,8 +70,14 @@ interface State {
   passed?: { n: number; commit: string }
   /** 为某个阶段跑、并且通过的提交 */
   phases?: Record<string, string>
-  /** 用户取消了阶段完成前的测试：在这个提交上不再自动跑 */
+  /** 上次通过的提交；passed 作废后仍留着，查失败是谁引起的要用 */
+  good?: string
+  /** 最近完整跑完的几次用了多久，考核验证 agent 要用 */
+  runs?: { at: string; ms: number }[]
+  /** 用户取消了阶段完成前的测试，或失败是环境问题：在这个提交上不再自动跑 */
   held?: string
+  /** held 是因为环境问题 */
+  heldByEnvironment?: true
   /** 每晚运行：现在的时间设置，和已经处理过的到点时刻 */
   nightly?: { at: string; due: string }
   /** 没能跑起来，已经告诉过用户 */
@@ -92,6 +100,10 @@ export interface FullTestDeps {
   onChange: () => void
   /** 每晚通过后的自动发布（TK-686） */
   release?: Pick<AutoRelease, 'request' | 'tick' | 'working' | 'unavailable'>
+  /** 查稳定失败是谁引起的（TK-688） */
+  blame?: Pick<BlameService, 'enqueue' | 'next' | 'recover' | 'step'>
+  /** 改进验证 agent 的 memory（TK-688） */
+  coach?: { readonly step: string | undefined; next: (signal: AbortSignal) => Promise<boolean> }
   appActor: string
   now: () => number
   log: (m: string) => void
@@ -106,25 +118,16 @@ interface Current extends FullTestCurrent {
   run: RunProgress
 }
 
-interface Failure {
-  command: string
-  output: string
-  names: string[]
-}
-
 interface Outcome {
-  stable: Failure[]
-  flaky: Failure[]
-  /** 全部命令都执行过 */
+  stable: TestFailure[]
+  flaky: TestFailure[]
+  /** 没有命令超时：超时的命令后面没跑到的测试没有结果，不能算「全部通过」（TK-691） */
   complete: boolean
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const uniq = <T>(list: readonly T[]): T[] => [...new Set(list)]
-const namesOf = (list: readonly Failure[]): string[] => uniq(list.flatMap((f) => f.names))
 const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 5)
-/** 认不出是哪个测试失败时，用命令代替测试名。 */
-const commandName = (c: FullTestCommand): string => `命令失败：${c.run}`
 
 export class FullTestService {
   private started = false
@@ -132,6 +135,8 @@ export class FullTestService {
   private loading: Promise<void> | undefined
   private cur: Current | undefined
   private flight: Promise<void> | undefined
+  /** 正在归因或改进 memory */
+  private side: AbortController | undefined
   private retryAt = 0
   private error: string | undefined
   private lastLog: { title: string; file: string } | undefined
@@ -153,6 +158,7 @@ export class FullTestService {
     await this.load()
     const dir = await this.d.workdir.locate()
     if (dir !== undefined) await killLeftover(join(this.d.dir, PROC_FILE), dir)
+    await this.d.blame?.recover(dir)
     const { running } = this.state
     if (running) {
       await this.cleanUp()
@@ -172,6 +178,7 @@ export class FullTestService {
   /** 停下（项目关闭、app 退出）：结束正在执行的命令，下次打开时重新跑。 */
   stop(): void {
     this.started = false
+    this.side?.abort()
     this.abort('stop')
   }
 
@@ -181,7 +188,7 @@ export class FullTestService {
 
   /** 正在跑：项目不能算空闲。 */
   get working(): boolean {
-    return this.cur !== undefined || this.d.release?.working === true
+    return this.cur !== undefined || this.side !== undefined || this.d.release?.working === true
   }
 
   get current(): FullTestCurrent | undefined {
@@ -240,6 +247,7 @@ export class FullTestService {
     await this.save((s) => {
       this.add(s, 'manual')
       delete s.held
+      delete s.heldByEnvironment
     })
     this.kick()
     this.d.onChange()
@@ -253,6 +261,7 @@ export class FullTestService {
     await this.save((s) => {
       delete s.pending
       if (held !== undefined) s.held = held
+      delete s.heldByEnvironment
     })
     this.abort('cancel')
     this.d.onChange()
@@ -260,6 +269,7 @@ export class FullTestService {
 
   /** 本机计算资源要让出：停下，等回到共享后重新跑。 */
   yieldResource(): void {
+    this.side?.abort()
     this.abort('busy')
   }
 
@@ -285,10 +295,13 @@ export class FullTestService {
     await this.load()
     const head = await this.head()
     if (head === undefined) return '读不到主工作分支的提交'
-    if (this.state.passed?.commit === head) return undefined
     const tasks = await this.d.board.listTasks()
-    const at = this.state.phases?.[phaseId]
-    if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    // 放行前先看有没有没修好的稳定失败：同一提交上通过过，也不能完成阶段（TK-691）
+    if (blockingFixes(tasks).length === 0) {
+      if (this.state.passed?.commit === head) return undefined
+      const at = this.state.phases?.[phaseId]
+      if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    }
     const reason: FullTestReason = `phase:${phaseId}`
     if (this.cur && this.cur.why === undefined) {
       // 正在测的提交缺这个阶段的改动时，跑完再来一次
@@ -300,6 +313,7 @@ export class FullTestService {
       await this.d.board.assignTasksToPhase(phaseId, fixes.map((t) => t.id), this.d.appActor)
       return `${blockingFixesText(tasks)}。修好后会再跑一次全量测试，通过后才能完成阶段`
     }
+    if (this.state.held === head && this.state.heldByEnvironment) return '上次全量测试的失败是环境问题：处理好后在左栏「全量测试」里开始，通过后才能完成阶段'
     if (this.state.held === head) return '全量测试被取消了：在左栏「全量测试」里开始，通过后才能完成阶段'
     if (!this.state.pending?.includes(reason)) await this.save((s) => this.add(s, reason))
     this.kick()
@@ -322,6 +336,7 @@ export class FullTestService {
     const cfg = this.d.config()
     const { current } = this
     const waiting = current ? undefined : this.waiting()
+    const followUp = this.side && (this.d.blame?.step ?? this.d.coach?.step)
     const since = this.state.passed && (await this.mergedSince(this.state.passed.commit))
     const releaseUnavailable = await this.d.release?.unavailable()
     return {
@@ -331,6 +346,7 @@ export class FullTestService {
       ...(cfg?.nightly ? { nightlyAt: cfg.nightlyAt ?? DEFAULT_NIGHTLY_AT } : {}),
       ...(current ? { current } : {}),
       ...(waiting !== undefined ? { waiting } : {}),
+      ...(followUp !== undefined ? { followUp } : {}),
       ...(this.state.last ? { last: this.state.last } : {}),
       ...(since ? { mergedSincePass: since.length } : {})
     }
@@ -391,14 +407,51 @@ export class FullTestService {
   // ---------- 运行 ----------
 
   private kick(): void {
+    // 有全量测试要跑：归因和改进 memory 先让开
+    if (this.side && this.state.pending?.length && this.waiting() === undefined) this.side.abort()
     if (!this.started || this.flight) return
     this.flight = (async () => {
-      while (await this.next());
+      while ((await this.next()) || (await this.followUp()));
     })()
       .catch((e: unknown) => this.d.log(`[全量测试] 出错：${errText(e)}`))
       .finally(() => {
         this.flight = undefined
       })
+  }
+
+  /** 没有全量测试要跑时：先查失败是谁引起的，再改进验证 agent 的 memory。每次做一件；没有可做的返回 false。 */
+  private async followUp(): Promise<boolean> {
+    const { blame, coach } = this.d
+    if (!this.started || this.d.busy() !== undefined || (!blame && !coach)) return false
+    const ctl = (this.side = new AbortController())
+    try {
+      const found = await blame?.next(ctl.signal)
+      if (found) {
+        if (found.environment !== undefined && found.environment === (await this.head())) {
+          await this.save((s) => {
+            s.held = found.environment
+            s.heldByEnvironment = true
+          })
+        }
+        await this.syncMarker()
+        return true
+      }
+      return (await coach?.next(ctl.signal)) === true
+    } catch (e) {
+      // 让路的：有全量测试要跑就接着跑它，否则等下次定时检查
+      if (ctl.signal.aborted) return this.started && this.d.busy() === undefined && (this.state.pending?.length ?? 0) > 0
+      this.d.log(`[全量测试] 归因或改进 memory 出错：${errText(e)}`)
+      return false
+    } finally {
+      this.side = undefined
+      this.d.onChange()
+    }
+  }
+
+  /** 最近完整跑完的几次用了多久。 */
+  async fullRuns(): Promise<readonly { at: string; ms: number }[]> {
+    await this.load()
+    return this.state.runs ?? []
   }
 
   /** 跑一次；没有可跑的返回 false。 */
@@ -440,6 +493,7 @@ export class FullTestService {
         s.running = { n, commit, startedAt: new Date(startedAt).toISOString(), reasons }
         delete s.pending
         delete s.held
+        delete s.heldByEnvironment
       })
       this.d.onChange()
       await this.event(`开始全量测试 #${n}（${reasonsText(reasons)}）：${this.short(commit)}`)
@@ -521,31 +575,21 @@ export class FullTestService {
       }
       const first = await exec(c.run)
       if (first.ok) continue
-      const names = failedTestNames(first.output)
-      // 超时的后面还有没跑到的，认出几个也不够
-      const known = names.length > 0 && !first.timedOut
-      const failed = known ? names : [commandName(c)]
-      const retry = known && c.retry !== undefined ? fillFiles(c.retry, filesOfTests(names)) : c.run
-      cur.run.fail()
-      this.step(cur, `${label}：重跑失败的`, retry === c.run ? keys[i] : undefined, retry)
-      const second = await exec(retry)
-      const again = second.ok || second.timedOut ? [] : failedTestNames(second.output)
-      const add = (list: Failure[], x: string[], output: string): void => {
-        if (x.length > 0) list.push({ command: c.run, output, names: x })
-      }
-      if (second.ok) add(out.flaky, failed, first.output)
-      // 第二次认不出是哪个：第一次的都算；第一次认不出：以第二次的为准
-      else if (again.length === 0) add(out.stable, failed, second.output)
-      else if (!known) add(out.stable, again, second.output)
-      else {
-        add(out.stable, failed.filter((x) => again.includes(x)), second.output)
-        add(out.flaky, uniq([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))]), first.output)
-      }
-      // 不是某个测试失败（如装依赖、构建）：后面的命令多半也跑不了
-      if (namesOf(out.stable).includes(commandName(c)) && i < commands.length - 1) {
-        out.complete = false
-        break
-      }
+      const template = c.retry
+      const r = await rerunFailed({
+        command: c.run,
+        first,
+        retry: template === undefined ? undefined : (files) => fillFiles(template, files),
+        exec: (command) => {
+          cur.run.fail()
+          this.step(cur, `${label}：重跑失败的`, command === c.run ? keys[i] : undefined, command)
+          return exec(command)
+        }
+      })
+      out.stable.push(...r.stable)
+      out.flaky.push(...r.flaky)
+      // 超时：这条命令后面没跑到的测试没有结果，这次不足以判断它们通过了（TK-691）
+      if (r.timedOut) out.complete = false
     }
     return out
   }
@@ -557,6 +601,12 @@ export class FullTestService {
       const id = phaseOfReason(r)
       if (id !== undefined) s.phases = { ...s.phases, [id]: commit }
     }
+  }
+
+  /** 这个提交后来又没通过：以前的通过记录作废，阶段完成前和每晚都要重跑（TK-693）。 */
+  private forgetPassed(s: State, commit: string): void {
+    if (s.passed?.commit === commit) delete s.passed
+    if (s.phases) s.phases = Object.fromEntries(Object.entries(s.phases).filter(([, at]) => at !== commit))
   }
 
   private async finish(cur: Current, cfg: FullTestConfig, o: Outcome): Promise<void> {
@@ -577,9 +627,13 @@ export class FullTestService {
       delete s.running
       delete s.errorTold
       s.last = result
+      if (o.complete) s.runs = [...(s.runs ?? []), { at: result.at, ms: this.d.now() - cur.startedAt }].slice(-KEEP_RUNS)
       if (passed) {
+        s.good = commit
         s.passed = { n, commit }
         this.notePhases(s, reasons, commit)
+      } else {
+        this.forgetPassed(s, commit)
       }
     })
     const made = fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : ''
@@ -623,7 +677,7 @@ export class FullTestService {
       }
     }
     const since = this.state.passed ? await this.mergedSince(this.state.passed.commit, cur.commit) : undefined
-    const create = async (kind: 'stable' | 'flaky', names: string[], failures: readonly Failure[]): Promise<string[]> => {
+    const create = async (kind: 'stable' | 'flaky', names: string[], failures: readonly TestFailure[]): Promise<string[]> => {
       if (names.length === 0) return []
       const t = await this.d.board.createTask({
         title: fixTitle(kind, names),
@@ -633,6 +687,8 @@ export class FullTestService {
         createdBy: this.d.appActor,
         testFix: { kind, run: n, tests: names }
       })
+      const good = this.state.good ?? this.state.passed?.commit
+      if (kind === 'stable') await this.d.blame?.enqueue({ fixId: t.id, ...(good !== undefined ? { good } : {}), bad: cur.commit, tests: blameTests(names, failures, cfg.commands) })
       return [t.id]
     }
     return uniq([...(await create('stable', newStable, o.stable)), ...notes.keys(), ...(await create('flaky', newFlaky, o.flaky))])
@@ -676,7 +732,7 @@ function fixBody(x: {
   commit: string
   branch: string
   names: readonly string[]
-  failures: readonly Failure[]
+  failures: readonly TestFailure[]
   passed: { n: number; commit: string } | undefined
   since: readonly Task[] | undefined
   commands: readonly FullTestCommand[]
@@ -701,7 +757,7 @@ function fixBody(x: {
     '',
     '## 要做什么',
     '',
-    stable ? `在最新的 ${x.branch} 上复现，查清是哪个任务的改动引起的，写进进展记录，再修代码或测试。不要靠跳过或删除测试来通过。` : '查清为什么时好时坏（时序、共享状态、依赖真实耗时等），修好测试或产品代码。不要靠加重试或延长等待来掩盖。',
+    stable ? `在最新的 ${x.branch} 上复现，查清是哪个任务的改动引起的，写进进展记录，再修代码或测试。app 也会自动查，查完把结果写进进展记录。不要靠跳过或删除测试来通过。` : '查清为什么时好时坏（时序、共享状态、依赖真实耗时等），修好测试或产品代码。不要靠加重试或延长等待来掩盖。',
     '',
     '## 验收条件',
     '',

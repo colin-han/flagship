@@ -41,7 +41,8 @@ export interface PushResult {
 
 export interface PushRemoteResult {
   name: string
-  status: 'pushed' | 'failed'
+  /** skipped = 连不上、没推送（自动发布，TK-696） */
+  status: 'pushed' | 'failed' | 'skipped'
 }
 
 

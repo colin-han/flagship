@@ -341,7 +341,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
               />
-              <MergeChecksEditor value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
+              <MergeChecksEditor appMerge={form.appMerge} value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">

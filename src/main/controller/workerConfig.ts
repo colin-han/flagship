@@ -87,6 +87,8 @@ export class WorkerConfigService {
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
     // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
     ctx.fullTest.refresh()
+    // 打开或关闭合并前验证后，待合并的任务马上按新设置处理
+    ctx.appMerge.kick()
   }
 
   /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */
@@ -344,6 +346,7 @@ export class WorkerConfigService {
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
       if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
+      if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !next.appMerge) throw new Error('「合并前验证」要先打开「app 自动合并」')
       if (patch.subRepos !== undefined) {
         const list = normalizeSubRepos(patch.subRepos, cfg.mainBranch)
         if (list) next.subRepos = list

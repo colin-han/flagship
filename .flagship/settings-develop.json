@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "savedAt": "2026-12-27T03:42:50.277Z",
+  "savedAt": "2026-12-30T15:42:27.716Z",
   "settings": {
     "name": "Flagship",
     "goal": "完善这个项目",
@@ -10,6 +10,10 @@
       "path": "resources/icon.png"
     },
     "artifactDir": "docs/artifacts",
+    "worktreeSetup": {
+      "command": "bash scripts/worktree-setup.sh",
+      "timeoutSec": 900
+    },
     "mergeChecks": {
       "commands": [
         "volta run yarn install --immutable",
@@ -46,7 +50,9 @@
             "run": "volta run yarn e2e",
             "retry": "volta run yarn e2e {files}"
           }
-        ]
+        ],
+        "nightly": true,
+        "autoRelease": true
       },
       "notes": "**worker 提交前自测用 `volta run yarn check:merge --related`**（lint、类型检查、与改动有关的测试），不要跑上面默认档里的 `check:merge`，也不要跑完整的 `yarn test`：完整的由合并时统一跑，多处同时跑会让机器过载。只改文档 / 提示词的按文档档跑。\n\n全量测试（lint、类型检查、全部单元测试、全量 e2e）由 app 每晚和阶段完成前跑，不用给任务打标记。worker 不要自己跑全量 e2e；改了界面的任务，自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录里附截图路径。\n\n发布脚本仍跑全部测试（`yarn test`）。"
     },
@@ -117,7 +123,7 @@
         "role": "health-watcher",
         "model": "glm-5.3-flash[1m]",
         "modelProvider": "glm",
-        "cwd": "worktree",
+        "cwd": "integration",
         "kind": "monitor",
         "profileSlot": "worker-middle",
         "contextLimit": 400000

@@ -50,7 +50,7 @@ import { SleepGuard } from './sleepGuard'
 import { ProjectStore, validateSlug } from './store/projectStore'
 import { CrossProjectService, SWEEP_INTERVAL_MS } from './crossProject/crossProjectService'
 import type { XThread } from '../shared/crossProject'
-import { APP_EVENT_ACTOR, MAX_APP_ERRORS, errMsg } from './controller/constants'
+import { APP_EVENT_ACTOR, MAX_APP_ERRORS, USER, errMsg } from './controller/constants'
 export type { PtySpawner, WindowHost, UpdateDeps, ReleaseDeps, AppControllerDeps, WindowId, WindowGeometry, RestoreWindow } from './controller/types'
 import type { AppControllerDeps, ProjectContext, WindowId } from './controller/types'
 import { SessionIoService } from './controller/sessionIo'
@@ -84,6 +84,8 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { TaskVerifyView } from '../shared/verify'
+import type { VerifyScoreView } from '../shared/verifyReview'
 import type { SubRepoCandidate, SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
@@ -1115,6 +1117,10 @@ export class AppController {
   async fullTestLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).fullTest.log()) ?? null }
   fullTestStart(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.runNow() }
   fullTestCancel(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.cancel() }
+  async verifyLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.verifyLog()) ?? null }
+  verifyScore(windowId: WindowId): Promise<VerifyScoreView> { return this.requireBound(windowId).verifyCoach.view() }
+  verifyMemoryRevert(windowId: WindowId, id: number): Promise<void> { return this.requireBound(windowId).verifyCoach.revert(id, USER) }
+  taskVerify(windowId: WindowId, taskId: string): Promise<TaskVerifyView> { return this.requireBound(windowId).appMerge.taskVerify(taskId) }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
   appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }

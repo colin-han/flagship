@@ -15,12 +15,16 @@ export type TestFixKind = 'stable' | 'flaky'
 /** 全量测试建的修复任务上的标记：未完成期间，同样的失败只追加进展，不重复建任务。 */
 export interface TestFixInfo {
   kind: TestFixKind
-  /** 第几次全量测试 */
+  /** 第几次全量测试；合并前验证建的是 0 */
   run: number
+  /** 合并前验证建的：当时在验证哪个任务 */
+  from?: string
   /** 这个任务负责修的测试 */
   tests: string[]
   /** 之后的第几次全量测试里，这些测试都通过了：任务还没结束，但不再拦住发布 */
   passed?: number
+  /** 查明是环境问题，不是代码引起的：不再拦住发布 */
+  environment?: true
 }
 
 /** 为什么跑：每晚、用户手动、阶段 P-n 完成前。 */
@@ -66,6 +70,8 @@ export interface FullTestView {
   current?: FullTestCurrent
   /** 已经排上、还没开始的原因 */
   waiting?: string
+  /** 没在跑全量测试时，在查失败是谁引起的、或在改进验证 agent 的 memory */
+  followUp?: string
   last?: FullTestResult
   /** 上次通过后又合入了几个任务；没有通过过、或算不出来时没有 */
   mergedSincePass?: number
@@ -81,7 +87,7 @@ const CLOSED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released
 export const openTestFixes = (tasks: readonly Task[], kind: TestFixKind): Task[] => tasks.filter((t) => t.testFix?.kind === kind && !CLOSED.has(t.status))
 
 /** 稳定失败还没修好的任务：拦住发布和阶段完成。 */
-export const blockingFixes = (tasks: readonly Task[]): Task[] => openTestFixes(tasks, 'stable').filter((t) => t.testFix?.passed === undefined)
+export const blockingFixes = (tasks: readonly Task[]): Task[] => openTestFixes(tasks, 'stable').filter((t) => t.testFix?.passed === undefined && !t.testFix?.environment)
 
 /** 一句话说明；没有没修好的返回 undefined。 */
 export function blockingFixesText(tasks: readonly Task[]): string | undefined {
@@ -113,6 +119,7 @@ export function resultText(r: FullTestResult): string {
 export function fullTestLine(v: FullTestView): string {
   if (v.current) return `#${v.current.n}（${reasonsText(v.current.reasons)}）· ${v.current.step}`
   if (v.waiting !== undefined) return v.waiting
+  if (v.followUp !== undefined) return v.followUp
   if (v.last) return `上次${resultText(v.last)}`
   return v.nightlyAt !== undefined ? `还没跑过，每晚 ${v.nightlyAt} 运行` : '还没跑过'
 }

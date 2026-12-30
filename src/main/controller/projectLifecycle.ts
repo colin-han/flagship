@@ -1,4 +1,5 @@
 import { MERGE_DIR_NAME } from '../../shared/roles'
+import { isMergedTransition } from '../project/mergeRecord'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -27,7 +28,6 @@ import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
-import { currentLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -665,7 +665,7 @@ export class ProjectLifecycleService {
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
-      if (e.kind === 'merge_result') void ctx.subRepos.syncMounts()
+      if (isMergedTransition(e)) void ctx.subRepos.syncMounts()
       // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
@@ -802,7 +802,7 @@ export class ProjectLifecycleService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
-    if (ctx.appMerge.active) busy.push(`app：${currentLine(ctx.appMerge.active)}`)
+    if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true

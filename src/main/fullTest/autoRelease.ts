@@ -30,22 +30,30 @@ export interface AutoReleaseDeps {
   blocked: () => Promise<string | undefined>
   mainBranch: () => string
   release: (commit: string) => Promise<CommitReleaseOutcome>
+  /** 只补推落后的远端（TK-696） */
+  catchUp: () => Promise<CommitReleaseOutcome>
   notify: (text: string) => Promise<void>
   log: (m: string) => void
 }
 
-/** 项目的发布方式：仓库目录里支持 `--commit` 的 scripts/release.sh。没有时返回原因。 */
+/**
+ * 项目的发布方式：仓库目录里声明支持 `--commit` 的 scripts/release.sh。没有时返回原因。
+ * 只认独占一行的声明 `RELEASE_SUPPORTS_COMMIT=1`：注释里提到 --commit 不算（TK-692）。
+ */
 export async function releaseMethodProblem(repoPath: string): Promise<string | undefined> {
   const text = await readFile(join(repoPath, 'scripts', 'release.sh'), 'utf8').catch(() => undefined)
   if (text === undefined) return '项目没有发布方式：仓库目录里没有 scripts/release.sh'
-  return text.includes('--commit') ? undefined : '仓库目录里的 scripts/release.sh 不支持 --commit，没法只发布测过的提交'
+  return /^RELEASE_SUPPORTS_COMMIT=1[ \t]*$/m.test(text) ? undefined : '仓库目录里的 scripts/release.sh 没有声明支持 --commit（缺少 RELEASE_SUPPORTS_COMMIT=1），没法只发布测过的提交'
 }
+
+const REMOTE_TEXT = { pushed: '已推送', failed: '失败', skipped: '连不上、没发到' } as const
 
 const pushText = (push: PushResult | undefined): string => {
   if (!push) return ''
-  const remotes = (push.remotes ?? []).map((r) => `${r.name} ${r.status === 'pushed' ? '已推送' : '失败'}`).join('，')
+  const remotes = (push.remotes ?? []).map((r) => `${r.name} ${REMOTE_TEXT[r.status]}`).join('，')
   const summary = remotes || (push.status === 'skipped' ? '跳过' : push.status === 'pushed' ? '已推送' : '失败')
-  return `推送：${summary}${push.reason ? `（${push.reason}）` : ''}。`
+  const later = push.remotes?.some((r) => r.status === 'skipped') ? '没发到的下次发布（或下一晚）时补推；它上面如有别处发布的版本这次看不到，版本号可能重复。' : ''
+  return `推送：${summary}${push.reason ? `（${push.reason}）` : ''}。${later}`
 }
 
 export class AutoRelease {
@@ -66,7 +74,9 @@ export class AutoRelease {
   /** 每晚那次全量通过了这个提交。 */
   request(commit: string): Promise<void> {
     return this.queue(async (s) => {
-      if (!this.d.enabled() || s.done === commit || s.running === commit) return
+      if (!this.d.enabled() || s.running === commit) return
+      // 这个提交已经尝试过：不重发，只补推落后的远端
+      if (s.done === commit) return this.beginCatchUp()
       s.pending = commit
       await this.save(s)
       await this.begin(s)
@@ -142,6 +152,20 @@ export class AutoRelease {
     )
   }
 
+  private beginCatchUp(): void {
+    if (this.flight) return
+    this.flight = this.d
+      .catchUp()
+      .then((r) => this.tellCatchUp(r))
+      .catch((e: unknown) => this.d.log(`[自动发布] 补推出错：${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => void (this.flight = undefined))
+  }
+
+  private async tellCatchUp(r: CommitReleaseOutcome): Promise<void> {
+    if (r.status === 'failed') await this.d.notify(`补推远端失败：${r.error}。`)
+    else if (r.status === 'nothing' && r.push) await this.d.notify(`${r.push.status === 'failed' ? '补推失败' : r.push.status === 'skipped' ? '补推没有完成' : '补推完成'}。${pushText(r.push)}`)
+  }
+
   private async run(commit: string): Promise<boolean> {
     const r = await this.d.release(commit).catch((e: unknown): CommitReleaseOutcome => ({ status: 'failed', error: e instanceof Error ? e.message : String(e) }))
     await this.queue(async (s) => {
@@ -152,6 +176,7 @@ export class AutoRelease {
     })
     if (r.status === 'busy') return false
     if (r.status === 'done') await this.d.notify(`自动发布成功：v${r.version}（${this.short(commit)}）。${pushText(r.push)}`)
+    else if (r.status === 'nothing') await this.tellCatchUp(r)
     else if (r.status === 'failed') await this.d.notify(`自动发布失败：${r.version ? `v${r.version}` : '版本号未定'}（${this.short(commit)}）：${r.error}。`)
     return this.state?.pending !== undefined
   }

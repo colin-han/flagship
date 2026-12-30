@@ -150,6 +150,7 @@ describe('假 git 与真 git 结果一致', () => {
       g('switch -q main'), g('merge --ff-only -q t1'), g('merge t1'), g('log --oneline'),
       g('switch -q -c t2'), put('a.txt', lines(12, { 1: 't1', 10: 't2' })), g('commit -q -am', 't2'),
       g('switch -q main'), put('m.txt', 'm\n'), g('add -A'), g('commit -q -m', 'main 前进'), g('merge --ff-only t2'),
+      g('merge-tree --write-tree --no-messages main t2'), g('commit-tree main^{tree} -p main -p t2 -m', '两个父提交'),
       g('merge --no-ff --no-commit t2'), g('status --porcelain'), g('rev-parse MERGE_HEAD'), g('diff --cached --name-only --no-renames -z'), g('write-tree'), g('commit -q -m', '合并 t2'), g('log --format=%h%x20%p%x20%s'), g('rev-parse HEAD^1 HEAD^2'), g('log --merges -n1 --format=%H -F', '--grep=合并 t2'), g('diff --name-only -z HEAD^1 HEAD'),
       g('switch -q -c t3 HEAD~1'), put('a.txt', lines(12, { 10: 't3 改同一行' })), { del: 'm.txt' }, put('n.txt', 't3\n'), g('add -A'), g('commit -q -m', 't3'),
       g('switch -q main'), put('m.txt', 'm 改过\n'), put('n.txt', 'main\n'), g('add -A'), g('commit -q -m', 'main 再前进'),

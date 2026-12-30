@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, expandAdvancedSettings, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
 /**
@@ -48,7 +48,8 @@ async function openResources(): Promise<void> {
   const page = app.window
   if ((await page.locator('.settings-panel').count()) === 0) await page.getByTestId('open-settings').click()
   const nav = page.getByRole('navigation', { name: '设置分区' })
-  if (!(await nav.getByRole('button', { name: '资源', exact: true }).isVisible())) await page.getByTestId('settings-advanced-toggle').click()
+  // 「高级」已展开则不动；不用 isVisible() 判断：面板刚画出来时返回 false，会把已展开的分组点收起（TK-695）
+  await expandAdvancedSettings(page)
   await nav.getByRole('button', { name: '资源', exact: true }).click()
 }
 

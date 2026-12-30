@@ -38,7 +38,7 @@ import { SessionManager, type SessionManagerDeps } from '../session/sessionManag
 import type { AppSettings } from '../settings'
 import type { TranscriptApiError, TranscriptUsage } from '../session/contextUsage'
 import type { QuotaDeps } from '../quota'
-import { MemoryStore } from '../store/memoryStore'
+import { MemoryStore, type MemorySnapshot } from '../store/memoryStore'
 import { SessionInjector } from '../project/taskReview'
 import type { GitDeps } from '../git/gitStatus'
 
@@ -317,6 +317,10 @@ export interface ProjectContext {
   fullTest: FullTestService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
+  /** 验证 agent 的 memory；没写过时先用仓库里的初始内容 */
+  verifyMemory: () => Promise<MemorySnapshot>
+  /** 验证 agent 的漏选记录、考核和 memory 改进 */
+  verifyCoach: import('../verify/memoryCoach').MemoryCoach
   /** 调研助手：开关关闭时不接新的 */
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */

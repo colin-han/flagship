@@ -107,15 +107,15 @@ export class SubRepoService {
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
   }
 
-  /** 各已登记子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到共用仓库的跳过。 */
-  async repoDirs(): Promise<Array<{ path: string; dir: string; branch: string }>> {
+  /** 各已登记子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到共用仓库的没有 dir（查不了）。 */
+  async repoDirs(): Promise<Array<{ path: string; dir?: string; branch: string }>> {
     const { subRepos, mainBranch } = this.d.cfg()
     if (!subRepos?.length) return []
     const places = await this.places()
-    const out: Array<{ path: string; dir: string; branch: string }> = []
+    const out: Array<{ path: string; dir?: string; branch: string }> = []
     for (const r of subRepos) {
       const dir = await sharedRepo(this.d.git, places.base, places.sessions, r.path)
-      if (dir) out.push({ path: r.path, dir, branch: subRepoBranch(r, mainBranch) })
+      out.push({ path: r.path, ...(dir ? { dir } : {}), branch: subRepoBranch(r, mainBranch) })
     }
     return out
   }

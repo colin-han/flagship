@@ -66,9 +66,15 @@ export interface WatchdogProject {
 }
 
 /** 待合并很久的任务为什么没合并（app 自动合并）。 */
+/** 合并前验证超过这么久才提醒：要跑的测试可能很多，比合并的上限宽。 */
+const VERIFY_STALE_MIN = 90
+
 const appMergeNote = (v: AppMergeView, taskId: string): string => {
   const held = v.held.find((h) => h.taskId === taskId)
   if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  const verify = v.verify
+  if (verify?.current?.taskId === taskId) return `（正在做合并前验证：${verify.current.step}）`
+  if (verify?.queue.includes(taskId)) return `（等待合并前验证${verify.waiting ? `：${verify.waiting}` : ''}）`
   return v.waiting ? `（${v.waiting}）` : '（在合并队列中）'
 }
 
@@ -528,6 +534,7 @@ export class Watchdog {
   private async checkZombies(p: WatchdogProject, tasks: readonly Task[], status: ReadonlyMap<string, string>, now: number): Promise<void> {
     if (!this.deps.notifyTaskManager) return
     const commitAt = new Map<string, number | undefined>()
+    const unsure = new Set<string>()
     const inProgress = tasks.filter((x) => x.status === 'in_progress' && x.assignee)
     const counts = new Map<string, number>()
     for (const x of inProgress) counts.set(x.assignee as string, (counts.get(x.assignee as string) ?? 0) + 1)
@@ -536,10 +543,10 @@ export class Watchdog {
       try {
         commitAt.set(x.id, await this.deps.branchCommitAt?.(p.slug, x.branch))
       } catch {
-        commitAt.set(x.id, undefined)
+        unsure.add(x.id) // 查不全（如子仓库查不了）：这一轮不当作没有新提交
       }
     }
-    const suspects = findZombieSuspects({ tasks, now, sessionStatus: (n) => status.get(n), branchCommitAt: (x) => commitAt.get(x.id) })
+    const suspects = findZombieSuspects({ tasks, now, sessionStatus: (n) => status.get(n), branchCommitAt: (x) => commitAt.get(x.id) }).filter((s) => !unsure.has(s.task.id))
     const live = new Set(suspects.map((s) => `${p.slug}:${s.task.id}`))
     for (const k of [...this.zombieNotified.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.zombieNotified.delete(k)
     for (const s of suspects) {
@@ -836,7 +843,12 @@ export class Watchdog {
   private appMergeProblem(p: WatchdogProject, view: AppMergeView, now: number, t: WatchdogThresholds): Problem | undefined {
     this.mergingProjects.delete(p.slug)
     const c = view.current
-    if (!c) return undefined
+    if (!c) {
+      const v = view.verify?.current
+      const minutes = v ? Math.floor(this.awake(v.startedAt, now) / MIN) : 0
+      if (!v || minutes < VERIFY_STALE_MIN) return undefined
+      return { key: `verify-stale:${p.slug}`, session: p.anchor, label: '合并前验证长时间未完成', detail: `${v.taskId} 的合并前验证已进行 ${minutes} 分钟，当前步骤：${v.step}${v.command ? `（${v.command}）` : ''}。可以在左栏「合并」里取消` }
+    }
     this.mergingProjects.add(p.slug)
     const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
     if (minutes < t.mergeStaleMin) return undefined

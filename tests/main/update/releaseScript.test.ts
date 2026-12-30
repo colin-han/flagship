@@ -560,6 +560,8 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
       const r = env.release(['--dry-run'])
       expect(r.code).toBe(0)
       expect(marker(r.out, 'FLAGSHIP_DRY_RUN')).toBe('0.1.3')
+      // 回显要发布的提交：app 发布前据此核对（TK-692）
+      expect(marker(r.out, 'FLAGSHIP_DRY_RUN_COMMIT')).toBe(developBefore)
       expect(env.sha('main')).toBe(mainBefore)
       expect(env.sha('develop')).toBe(developBefore)
       expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
@@ -686,6 +688,124 @@ describe('release.sh：指定发布 develop 上的提交（TK-686）', () => {
       expect(r.code).not.toBe(0)
       expect(r.err).toContain('不在 develop 上')
       expect(env.sha('main')).toBe(main0)
+    },
+    T
+  )
+})
+
+describe('release.sh：自动发布时跳过连不上的远端、下次补推（TK-696）', () => {
+  const SKIP = '--skip-unreachable'
+  /** origin 换成 ssh 地址，由假 ssh 决定失败的样子；返回跑脚本用的环境与恢复函数 */
+  const breakOrigin = (e: ReleaseEnv, message = 'ssh: connect to host host.invalid port 22: Operation timed out'): { env: Record<string, string>; restore: () => void } => {
+    const ssh = join(e.root, 'fake-ssh.sh')
+    writeFileSync(ssh, `#!/bin/sh\necho '${message}' >&2\nexit 255\n`, { mode: 0o755 })
+    e.git(e.repo, 'remote', 'set-url', 'origin', 'ssh://git@host.invalid/repo.git')
+    return { env: { GIT_SSH_COMMAND: ssh }, restore: () => e.git(e.repo, 'remote', 'set-url', 'origin', e.remote) }
+  }
+  const setup = (): ReleaseEnv => {
+    const e = createReleaseEnv({ withRemote: true, secondRemote: true })
+    e.git(e.repo, 'push', '-q', 'origin', 'main:main')
+    e.git(e.repo, 'push', '-q', 'github', 'main:main')
+    return e
+  }
+
+  it(
+    '一个远端连不上：发到另一个；恢复后下一次补上漏掉的 main 和 tag，不推别的 tag',
+    () => {
+      env = setup()
+      const down = breakOrigin(env)
+      env.git(env.repo, 'tag', 'mine', 'main')
+      const r = env.release([SKIP], down.env)
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_RELEASED')).toBe('0.1.1')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('github:pushed,origin:skipped')
+      expect(marker(r.out, 'FLAGSHIP_PUSH_REASON')).toContain('origin')
+      expect(env.remote2Has('refs/tags/v0.1.1')).toBe(true)
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(false)
+      down.restore()
+      // 没有新内容，只补推
+      const c = env.release(['--catch-up', SKIP])
+      expect(c.code).toBe(0)
+      expect(marker(c.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('origin:pushed')
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(true)
+      expect(env.remoteHas('refs/tags/mine')).toBe(false)
+      expect(marker(env.release(['--catch-up', SKIP]).out, 'FLAGSHIP_PUSH_REMOTES')).toBe('')
+    },
+    T
+  )
+
+  it(
+    '下一次正常发布时，连同漏掉的 tag 一起推上',
+    () => {
+      env = setup()
+      const down = breakOrigin(env)
+      expect(env.release([SKIP], down.env).code).toBe(0)
+      down.restore()
+      env.commitFile('next.txt', 'next')
+      const r = env.release()
+      expect(r.code).toBe(0)
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(true)
+      expect(env.remoteHas('refs/tags/v0.1.2')).toBe(true)
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+    },
+    T
+  )
+
+  it(
+    '补推时远端 main 已分叉：不强推，报失败；敏感词命中也不推',
+    () => {
+      env = setup()
+      const down = breakOrigin(env)
+      expect(env.release([SKIP], down.env).code).toBe(0)
+      down.restore()
+      const patterns = join(env.root, 'patterns.txt')
+      writeFileSync(patterns, 'feat\n')
+      expect(env.release(['--catch-up', SKIP], { FLAGSHIP_SENSITIVE_PATTERNS: patterns }).code).not.toBe(0)
+      expect(env.remoteHas('refs/tags/v0.1.1')).toBe(false)
+      // 别处往 origin 推了一个提交
+      const theirs = env.git(env.remote, 'commit-tree', '-p', 'main', '-m', 'theirs', 'main^{tree}')
+      env.git(env.remote, 'update-ref', 'refs/heads/main', theirs)
+      const c = env.release(['--catch-up', SKIP])
+      expect(c.code).toBe(3)
+      expect(marker(c.out, 'FLAGSHIP_PUSH_REMOTES')).toBe('origin:failed')
+      expect(marker(c.out, 'FLAGSHIP_PUSH_REASON')).toContain('不会强推')
+      expect(env.remoteSha('refs/heads/main')).toBe(theirs)
+    },
+    T
+  )
+
+  it(
+    '全部连不上、认证失败、没带参数（手动发布）：照旧中止，main 不动',
+    () => {
+      env = setup()
+      const mainBefore = env.sha('main')
+      const auth = breakOrigin(env, 'git@host.invalid: Permission denied (publickey).')
+      const denied = env.release([SKIP], auth.env)
+      expect(denied.code).not.toBe(0)
+      expect(denied.err).toContain('fetch origin 失败')
+      const down = breakOrigin(env)
+      const manual = env.release([], down.env)
+      expect(manual.code).not.toBe(0)
+      expect(manual.err).toContain('不会跳过远端')
+      env.git(env.repo, 'remote', 'set-url', 'github', 'ssh://git@host.invalid/two.git')
+      const all = env.release([SKIP], down.env)
+      expect(all.code).not.toBe(0)
+      expect(all.err).toContain('所有远端都连不上')
+      expect(env.sha('main')).toBe(mainBefore)
+    },
+    T
+  )
+
+  it(
+    '连接超时按连不上处理',
+    () => {
+      env = setup()
+      const down = breakOrigin(env)
+      writeFileSync(down.env['GIT_SSH_COMMAND']!, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 })
+      const r = env.release([SKIP, '--dry-run'], { ...down.env, FLAGSHIP_RELEASE_NET_TIMEOUT: '1' })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain('跳过 origin')
     },
     T
   )
