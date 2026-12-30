@@ -42,7 +42,8 @@ export interface ArchiveRequestDeps {
   getProject: (slug: string) => Promise<ProjectConfig | undefined>
   /** 项目在运行（已打开或后台运行）时直接返回；validate=false 时不拉起，未运行返回 undefined */
   projectHandle: (slug: string, opts?: { start?: boolean }) => Promise<ArchiveProjectHandle | undefined>
-  preview: (slug: string) => Promise<ArchivePreview>
+  /** packed = 清单里要打包的路径：完整打包的子仓库内容不列为风险 */
+  preview: (slug: string, packed?: readonly string[]) => Promise<ArchivePreview>
   planScope: (slug: string) => Promise<PlanScope>
   validate?: (input: { include: readonly ArchivePlanItem[]; cleanup: readonly ArchivePlanItem[] }, scope: PlanScope) => Promise<ResolvedPlan>
   dirBytes: (path: string) => Promise<number>
@@ -216,7 +217,7 @@ export class ArchiveRequestService {
   async planView(id: string): Promise<ArchivePlanView> {
     const req = await this.need(id)
     if (!req.plan) throw new Error(`归档请求 ${id} 还没有提交清单`)
-    const preview = await this.d.preview(req.slug)
+    const preview = await this.d.preview(req.slug, req.plan.include.map((i) => i.path))
     const sized = (items: readonly ArchivePlanItem[]): Promise<ArchivePlanView['include']> => Promise.all(items.map(async (i) => ({ ...i, bytes: await this.d.dirBytes(i.path) })))
     const include = await sized(req.plan.include)
     const cleanup = await sized(req.plan.cleanup)

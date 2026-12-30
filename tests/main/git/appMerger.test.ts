@@ -13,6 +13,7 @@ import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, type AppMergerDeps } fro
 import { MergeDirectory } from '../../../src/main/review/mergeDir'
 import { processesIn } from '../../../src/main/review/leftoverProcess'
 import type { DecisionReviewer, DecisionReviewResult } from '../../../src/main/review/decisionReview'
+import { retryableError } from '../../../src/main/review/decisionVerdict'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
@@ -638,6 +639,20 @@ describe('审查', () => {
     expect(r?.note).toContain('src/b.ts:1')
     expect(seen).toBe('src/b.ts')
     await expectClean()
+  })
+
+  it('网络原因的 403：可重试，第二次成功后合并继续，不停下', async () => {
+    const t = await reviewTask('src/b.ts', 'b\n', { discussions: [await mkDiscussion()] })
+    const message = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed"
+    review = async () =>
+      reviewCalls === 1
+        ? { verdict: 'incomplete', reason: message, retryable: retryableError(message), opinions: [], usage: [] }
+        : { verdict: 'ok', opinions: [], usage: [] }
+    const { merger } = await boot()
+    await waitFor(() => expect([reviewCalls, merger.view().current?.step]).toEqual([1, '核对没能完成，等待重试']))
+    clock.advance(REVIEW_RETRY_MS[0])
+    await reaches(t.id, 'merged')
+    expect([reviewCalls, told]).toEqual([2, []])
   })
 
   it('没能完成：自动重试，次数用完就留在待合并并通知用户，不当作通过', async () => {

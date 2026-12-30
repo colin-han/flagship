@@ -9,7 +9,7 @@ import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
 import type { GitDeps } from './gitStatus'
 import { scanNestedRisks } from './nestedRisk'
-import { nestedRiskError, nestedRiskTitle, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import { lostRisks, nestedRiskError, nestedRiskTitle, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
 import { closeTimeline, sealTimeline, TIMELINE_FILE, TIMELINE_MARKER } from '../store/timeline/timelineStore'
 import {
   archiveFileName,
@@ -231,9 +231,9 @@ async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<Sc
 }
 
 /** 要删除的 worktree 里子仓库会丢的内容 */
-export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps): Promise<NestedRisk[]> {
+export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = []): Promise<NestedRisk[]> {
   const dirs = (await scanWorktrees(cfg, projectDir)).filter((w) => w.exists).map((w) => w.dir)
-  return scanNestedRisks(cfg.repoPath, dirs, gitDeps ? { deps: gitDeps } : {})
+  return scanNestedRisks(cfg.repoPath, dirs, { packed, ...(gitDeps ? { deps: gitDeps } : {}) })
 }
 
 /** 时间线数据库的附属文件：归档前内容已并入主文件 */
@@ -271,7 +271,7 @@ function tarFiles(entries: readonly string[]): { files: number; hasManifest: boo
 }
 
 /** 预检（只读）：worktree 列表、未提交改动、大小、压缩包路径与目标卷剩余空间；空间不足时抛错。 */
-export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps): Promise<ArchivePreview> {
+export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed: readonly string[] = []): Promise<ArchivePreview> {
   const dirBytes = ops.dirBytes ?? duBytes
   const scanned = await scanWorktrees(cfg, ops.projectDir)
   const worktrees: ArchiveWorktreeInfo[] = await Promise.all(
@@ -293,7 +293,7 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps): Promi
   const archivePath = path.join(ops.archiveDir, archiveFileName(cfg.slug, (ops.now ?? (() => new Date()))()))
   const freeBytes = await (ops.freeBytes ?? volumeFreeBytes)(ops.archiveDir)
   if (freeBytes < estimatedArchiveBytes) throw new Error(`压缩包目录 ${ops.archiveDir} 所在卷剩余空间不足：需要约 ${estimatedArchiveBytes} 字节，剩余 ${freeBytes} 字节`)
-  const risks = await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), ops.gitDeps ? { deps: ops.gitDeps } : {})
+  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
   return {
     ...(risks.length > 0 ? { risks } : {}),
     slug: cfg.slug,
@@ -387,10 +387,17 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
 
   // 子仓库里有没确认过的内容：什么都不动（TK-665）
   const doomed = scanned.map((w) => w.dir)
-  const scanOpts = { doomed, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
-  const risks = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
-  const unconfirmed = unconfirmedRisks(risks, ops.discard)
+  const scanOpts = { doomed, packed: (plan?.include ?? []).map((i) => i.path), ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
+  const found = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
+  const unconfirmed = unconfirmedRisks(found, ops.discard)
   if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+  const risks = lostRisks(found)
+  // 复查按「开始时见过的内容」比对：已打包的项在打包期间又改了，也算变了
+  const seen = new Set(found.map((r) => r.id))
+  const assertUnchanged = async (dirs: readonly string[]): Promise<void> => {
+    const changed = (await scanNestedRisks(cfg.repoPath, dirs, scanOpts)).filter((r) => !seen.has(r.id))
+    if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
+  }
   const discardedNested = risks.map(({ worktree, repo, kind, count, details }) => ({ worktree, repo, kind, count, details }))
 
   // detached HEAD 且提交不在任何分支上：建保护 ref，避免删除 worktree 后提交被 gc
@@ -449,6 +456,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     const listed = tarFiles(await tar.list(partial))
     if (!listed.hasManifest || listed.files !== files) throw new Error(`压缩包校验失败：应有 ${files} 个文件和清单，实际 ${listed.files} 个文件${listed.hasManifest ? '' : '、缺少清单'}`)
     if (await exists(finalPath)) throw new Error(`压缩包 ${finalPath} 已存在`)
+    // 删任何东西之前复查（清理项里可能含子仓库）：打包期间内容变了就整个停下
+    await assertUnchanged(doomed)
     await fs.rename(partial, finalPath)
   } catch (e) {
     await rollback()
@@ -456,26 +465,32 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   }
 
   // 从这里开始数据都已在压缩包里：删除失败只记录，不中断
-  // 先删清理项（§11，app 已按白名单校验过：被忽略的路径 / 已打包的会话记录），再删 worktree
+  // 清理项（§11，app 已按白名单校验过：被忽略的路径 / 已打包的会话记录）：worktree 外的先删，里面的跟着所在 worktree
   const failed: ArchiveInfo['failed'] = []
   const cleaned: string[] = []
-  for (const c of plan?.cleanup ?? []) {
-    progress('cleaning-extra', c.path)
-    try {
-      await fs.rm(c.path, { recursive: true, force: true })
-      cleaned.push(c.path)
-    } catch (e) {
-      failed.push({ path: c.path, reason: errText(e) })
+  const clean = async (items: ReadonlyArray<{ path: string }>): Promise<void> => {
+    for (const c of items) {
+      progress('cleaning-extra', c.path)
+      try {
+        await fs.rm(c.path, { recursive: true, force: true })
+        cleaned.push(c.path)
+      } catch (e) {
+        failed.push({ path: c.path, reason: errText(e) })
+      }
     }
   }
+  const roots = await Promise.all(worktrees.map((w) => fs.realpath(w.path).catch(() => w.path)))
+  const inside = (root: string, p: string): boolean => p.startsWith(`${root}${path.sep}`)
+  const cleanup = plan?.cleanup ?? []
+  await clean(cleanup.filter((c) => !roots.some((root) => inside(root, c.path))))
   const remove = ops.removeWorktree ?? ((repo: string, dir: string) => git(repo, ['worktree', 'remove', '--force', '--force', dir]).then(() => undefined))
   const removed: string[] = []
-  for (const w of worktrees) {
+  for (const [i, w] of worktrees.entries()) {
     progress('removing-worktrees', w.path)
     try {
-      // 打包期间内容可能又变了：删之前再看一遍
-      const changed = unconfirmedRisks(await scanNestedRisks(cfg.repoPath, [w.path], scanOpts), ops.discard)
-      if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
+      // 删别的目录期间内容可能又变了：动它之前再看一遍
+      await assertUnchanged([w.path])
+      await clean(cleanup.filter((c) => inside(roots[i] as string, c.path)))
       await remove(cfg.repoPath, w.path)
       removed.push(w.path)
     } catch (e) {
