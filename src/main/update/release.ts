@@ -212,10 +212,35 @@ export class Releaser {
       this.set(prev)
       return { status: 'nothing' }
     }
+    // 发布前核对（TK-692）：dry-run 回显的提交必须就是测过的那个，不一致就不发布
+    const mismatch = await this.verifyCommit(project, commit)
+    if (mismatch !== undefined) {
+      this.set(prev)
+      return { status: 'failed', error: mismatch }
+    }
     const r = await this.run(project, 'patch', ahead, ['patch', '--commit', commit])
     if (r.status === 'done') return { status: 'done', version: r.version, ...(r.push ? { push: r.push } : {}) }
     const version = r.status === 'failed' && r.logFile ? await readFile(r.logFile, 'utf8').then((t) => /→ 新版本 (\d+\.\d+\.\d+)/.exec(t)?.[1], () => undefined) : undefined
     return { status: 'failed', error: r.status === 'failed' ? r.error : '发布没有执行', ...(version ? { version } : {}) }
+  }
+
+  /** 用 --dry-run 问脚本它要发布哪个提交：必须就是 commit（测过的那个）。一致返回 undefined，否则返回原因。 */
+  private async verifyCommit(project: ProjectConfig, commit: string): Promise<string | undefined> {
+    const r = await runLogged({
+      repoPath: project.repoPath,
+      script: 'scripts/release.sh',
+      args: ['patch', '--commit', commit, '--dry-run'],
+      logDir: this.deps.logDir,
+      logPrefix: 'release-check',
+      label: '发布脚本（核对提交）',
+      env: withToolPath(this.deps.env ?? process.env, this.deps.home ?? homedir()),
+      spawn: this.deps.spawn
+    })
+    if (r.status === 'failed') return `核对要发布的提交没通过（${r.error}），未发布`
+    const echoed = /^FLAGSHIP_DRY_RUN_COMMIT=([0-9a-f]{7,40})$/m.exec(await readFile(r.logFile, 'utf8').catch(() => ''))?.[1]
+    if (echoed === undefined) return '发布脚本没有回显要发布的提交，未发布'
+    const same = commit.length === 40 ? echoed === commit : commit.startsWith(echoed) || echoed.startsWith(commit)
+    return same ? undefined : `发布脚本要发布的提交 ${echoed.slice(0, 7)} 与测过的 ${commit.slice(0, 7)} 不一致，未发布`
   }
 
   private async run(project: ProjectConfig, level: ReleaseLevel, ahead: number, args: string[]): Promise<ReleaseOutcome> {

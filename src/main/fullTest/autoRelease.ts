@@ -34,11 +34,14 @@ export interface AutoReleaseDeps {
   log: (m: string) => void
 }
 
-/** 项目的发布方式：仓库目录里支持 `--commit` 的 scripts/release.sh。没有时返回原因。 */
+/**
+ * 项目的发布方式：仓库目录里声明支持 `--commit` 的 scripts/release.sh。没有时返回原因。
+ * 只认独占一行的声明 `RELEASE_SUPPORTS_COMMIT=1`：注释里提到 --commit 不算（TK-692）。
+ */
 export async function releaseMethodProblem(repoPath: string): Promise<string | undefined> {
   const text = await readFile(join(repoPath, 'scripts', 'release.sh'), 'utf8').catch(() => undefined)
   if (text === undefined) return '项目没有发布方式：仓库目录里没有 scripts/release.sh'
-  return text.includes('--commit') ? undefined : '仓库目录里的 scripts/release.sh 不支持 --commit，没法只发布测过的提交'
+  return /^RELEASE_SUPPORTS_COMMIT=1[ \t]*$/m.test(text) ? undefined : '仓库目录里的 scripts/release.sh 没有声明支持 --commit（缺少 RELEASE_SUPPORTS_COMMIT=1），没法只发布测过的提交'
 }
 
 const pushText = (push: PushResult | undefined): string => {

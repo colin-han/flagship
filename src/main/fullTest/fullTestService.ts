@@ -115,8 +115,10 @@ interface Failure {
 interface Outcome {
   stable: Failure[]
   flaky: Failure[]
-  /** 没有命令超时：超时的命令后面还没跑到的测试没有结果，不能算「全部通过」 */
+  /** 没有命令超时，也没有依赖前面失败的命令：超时或依赖失败的，后面的测试没有可靠结果，不能算「全部通过」（TK-691、TK-692） */
   complete: boolean
+  /** 前面已经有非测试失败（如装依赖、构建）之后，又认不出测试名失败的命令：多半是依赖前面的，不另建修复任务（TK-692） */
+  dependent: string[]
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -513,7 +515,9 @@ export class FullTestService {
   private async runCommands(cur: Current, dir: string, commands: readonly FullTestCommand[]): Promise<Outcome> {
     const keys = commands.map((c) => stepKey('full', '', c.run))
     cur.run.setPlan(keys)
-    const out: Outcome = { stable: [], flaky: [], complete: true }
+    const out: Outcome = { stable: [], flaky: [], complete: true, dependent: [] }
+    // 前面有过认不出测试名的失败（如装依赖、构建）：之后同类的多半是依赖它的
+    let nonTestFailed = false
     for (const [i, c] of commands.entries()) {
       const label = `第 ${i + 1}/${commands.length} 条`
       this.step(cur, label, keys[i], c.run)
@@ -537,9 +541,18 @@ export class FullTestService {
         if (x.length > 0) list.push({ command: c.run, output, names: x })
       }
       if (second.ok) add(out.flaky, failed, first.output)
-      // 第二次认不出是哪个：第一次的都算；第一次认不出：以第二次的为准
+      // 认不出是哪个测试（如装依赖、构建）：不是测试失败，后面的命令照常跑（TK-692）
+      else if (!known) {
+        if (!nonTestFailed) add(out.stable, again.length === 0 ? failed : again, second.output)
+        else {
+          // 依赖前面失败的：记下，不另建修复任务；这次结果不算全部通过
+          out.dependent.push(c.run)
+          out.complete = false
+        }
+        nonTestFailed = true
+      }
+      // 第二次认不出是哪个：第一次的都算
       else if (again.length === 0) add(out.stable, failed, second.output)
-      else if (!known) add(out.stable, again, second.output)
       else {
         add(out.stable, failed.filter((x) => again.includes(x)), second.output)
         add(out.flaky, uniq([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))]), first.output)
@@ -590,7 +603,7 @@ export class FullTestService {
         this.forgetPassed(s, commit)
       }
     })
-    const made = fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : ''
+    const made = (fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : '') + (o.dependent.length > 0 ? `。依赖前面失败的命令 ${o.dependent.length} 条没有另建任务` : '')
     await this.event(`全量测试 #${n}（${reasonsText(reasons)}）${resultText(result)}，用时 ${result.minutes} 分钟，${this.short(commit)}${made}`, fixes[0])
     await this.syncMarker()
     if (passed && reasons.includes('nightly')) await this.d.release?.request(commit)
