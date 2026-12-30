@@ -62,5 +62,3 @@
 - **开工前就要**：建任务时声明 `resources=[{resource:"CD-n"}]`。不可用时任务自动挂起，恢复后自动继续。
 - **做到一半才发现**：提交进度，`task_update(id, status="blocked", note=…, waitFor={resources:["CD-n"]})`，然后结束本轮。
 - **新建或改脚本**（仅 architect）：`resource_condition_submit`，用户在界面批准后才运行；批准前继续用旧脚本。
-
-用户可能让协调者安排发放时机（设置「由协调者安排资源」）：申请方式不变，等待里会显示「等协调者决定」或它先不给的原因；不用给协调者发消息。

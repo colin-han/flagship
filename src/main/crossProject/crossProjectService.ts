@@ -116,7 +116,7 @@ export class CrossProjectService {
 
   /** 该项目当前是否在「处理收到的 X-n」：作为接收方、有进行中的 X-n，且最后一条是对方发来的（还没回复） */
   private handling(d: XFile, slug: string): XThread | undefined {
-    return d.threads.find((t) => t.status === 'active' && t.to === slug && t.messages[t.messages.length - 1].from !== slug)
+    return d.threads.find((t) => t.status === 'active' && t.to === slug && t.from !== COORDINATOR_PEER && t.messages[t.messages.length - 1].from !== slug)
   }
 
   /** 发起 X-n。失败（目标未运行、限流、防转问）抛 CrossProjectError，且不会在对方留下任何记录。 */
@@ -189,7 +189,7 @@ export class CrossProjectService {
       const now = this.host.now()
       return (await this.load()).threads.flatMap((t) => {
         if (t.from !== COORDINATOR_PEER) return []
-        const kind: XFollowUp | undefined = t.status === 'void' ? 'undelivered' : t.status === 'ended' ? (t.rejected ? 'rejected' : t.capped ? 'capped' : 'answered') : now - t.createdAt >= COORDINATOR_OVERDUE_MS ? 'overdue' : undefined
+        const kind: XFollowUp | undefined = t.status === 'void' ? 'undelivered' : t.status === 'ended' ? (t.rejected ? 'rejected' : 'answered') : now - t.createdAt >= COORDINATOR_OVERDUE_MS ? 'overdue' : undefined
         return kind === undefined || t.followed?.includes(kind) ? [] : [{ thread: structuredClone(t), kind }]
       })
     })
@@ -225,10 +225,7 @@ export class CrossProjectService {
       const finished = conclude || rejected
       const hitCap = m.n >= MAX_MESSAGES_PER_THREAD && !finished
       if (finished) this.end(t, now, `${this.host.nameOf(slug)} ${rejected ? '拒绝了请求' : '结束了话题'}`)
-      else if (hitCap) {
-        t.capped = true
-        this.end(t, now, `已达 ${MAX_MESSAGES_PER_THREAD} 条消息上限，自动结束`)
-      }
+      else if (hitCap) this.end(t, now, `已达 ${MAX_MESSAGES_PER_THREAD} 条消息上限，自动结束`)
       const ended = finished || hitCap
       await this.save()
       await this.deliverMessage(t, m)

@@ -90,8 +90,7 @@ export interface GrantEntry extends InquiryItem {
   seq?: number
 }
 
-/** rule = 持有独占的任务要互斥资源，按规则直接发放，没有询问 */
-export type GrantAction = 'give' | 'defer' | 'timeout' | 'user' | 'void' | 'off' | 'rule'
+export type GrantAction = 'give' | 'defer' | 'timeout' | 'user' | 'void' | 'off'
 
 export interface GrantLogEntry {
   at: string

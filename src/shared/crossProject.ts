@@ -5,7 +5,7 @@ export type XStatus = 'active' | 'ended' | 'void'
 /** 协调者作为发起方时的占位标识：项目标识不能以下划线开头，不会撞上真实项目 */
 export const COORDINATOR_PEER = '_coordinator'
 /** 协调者跟进一个请求的几种时机，每种只叫醒它一次 */
-export type XFollowUp = 'answered' | 'rejected' | 'overdue' | 'undelivered' | 'capped'
+export type XFollowUp = 'answered' | 'rejected' | 'overdue' | 'undelivered'
 
 export interface XMessage {
   /** 在该 X-n 内的序号，从 1 起 */
@@ -36,8 +36,6 @@ export interface XThread {
   relayed?: boolean
   /** 对方拒绝了 */
   rejected?: boolean
-  /** 达到消息条数上限自动结束，不代表有结论 */
-  capped?: boolean
   /** 已经为哪些时机叫醒过协调者 */
   followed?: XFollowUp[]
 }

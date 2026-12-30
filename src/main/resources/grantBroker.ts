@@ -196,12 +196,6 @@ export class GrantBroker {
     this.d.kick()
   }
 
-  /** 不经询问按规则发放的，记进最近的决定 */
-  recordRule(item: GrantItem, reason: string): void {
-    this.log(item, 'rule', reason)
-    void this.changed()
-  }
-
   // ---------- 调度方答复 ----------
 
   /** 逐条处理；没有接受的写明原因，可以改了再答。deferred 的申请可以随时改答复 */
@@ -405,7 +399,7 @@ export class GrantBroker {
     delete e.seq
   }
 
-  private log(e: GrantItem, action: GrantAction, reason?: string, wait?: GrantWait): void {
+  private log(e: GrantEntry, action: GrantAction, reason?: string, wait?: GrantWait): void {
     const text = reason?.trim()
     this.f.log.push({ at: iso(this.d.now()), key: e.key, project: e.project, task: e.task, resources: [...e.resources], action, ...(text ? { reason: text } : {}), ...(wait ? { wait } : {}) })
     this.f.log = this.f.log.slice(-GRANT_LOG_MAX)

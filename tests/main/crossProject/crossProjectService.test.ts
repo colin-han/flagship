@@ -351,8 +351,8 @@ describe('协调者提请求', () => {
     expect(f.delivered[0]).toMatchObject({ slug: 'beta' })
     expect(f.delivered[0].text).toContain('来自协调者的请求 X-1')
     expect(f.delivered[0].text).toContain('转达用户已同意的安排')
-    // 处理协调者的请求时同样不能转问第三个项目
-    await expectFail(f.svc.ask('beta', 'gamma', '乙问丙'), /不能再向其他项目/)
+    // 处理协调者的请求不算「转问第三个项目」
+    await f.svc.ask('beta', 'gamma', '乙问丙')
     expect(await kinds(f)).toEqual([])
     await f.svc.reply('beta', 'X-1', '建好了')
     expect((await f.svc.thread('beta', 'X-1')).status).toBe('ended')
@@ -385,12 +385,5 @@ describe('协调者提请求', () => {
     f.clock.advance(ACK_TIMEOUT_MS)
     await f.svc.sweep()
     expect(await kinds(f)).toEqual(['X-1:undelivered'])
-  })
-
-  it('达到消息条数上限自动结束的，不记成有答复', async () => {
-    const f = make()
-    await f.svc.askFromCoordinator('beta', 'x', false)
-    for (let i = 1; i < MAX_MESSAGES_PER_THREAD; i++) await f.svc.reply('beta', 'X-1', `进度 ${i}`, false)
-    expect(await kinds(f)).toEqual(['X-1:capped'])
   })
 })
