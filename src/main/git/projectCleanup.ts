@@ -1,6 +1,7 @@
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { ownedMergeDir } from '../review/mergeDir'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projectRemoval'
@@ -88,12 +89,13 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
 /**
  * 本项目会话的 worktree 候选目录：worktree 类会话为 `<worktreeRoot>/<role>`，另加 `<worktreeRoot>/integration`
  * （app 建的主工作目录：旧项目的 reviewer 是 integration 类；TK-514 起 reviewer 迁到自己的 worktree，主工作目录仍可能留着）。
- * 不存在的目录删除时会跳过。
+ * mergeDir：app 建的合并目录（review/mergeDir.ts 的 ownedMergeDir）。不存在的目录删除时会跳过。
  */
-export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] {
+export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>, mergeDir?: string): string[] {
   const dirs = new Set<string>()
   for (const s of cfg.sessions) if (s.cwd === 'worktree') dirs.add(path.join(cfg.worktreeRoot, s.role))
   dirs.add(path.join(cfg.worktreeRoot, 'integration'))
+  if (mergeDir !== undefined) dirs.add(mergeDir)
   return [...dirs]
 }
 
@@ -104,11 +106,11 @@ export interface NestedOpts {
 }
 
 /** 删除项目时会连子仓库内容一起丢的项（预检用）。主仓库的 worktree 列表读不到时没有可删的目录 */
-export async function cleanupRisks(cfg: ProjectConfig, deps?: GitDeps): Promise<NestedRisk[]> {
+export async function cleanupRisks(cfg: ProjectConfig, projectDir: string, deps?: GitDeps): Promise<NestedRisk[]> {
   const entries = await listWorktrees(cfg.repoPath).catch(() => [])
   const registered = new Set(entries.slice(1).map((e) => e.dir))
   const dirs: string[] = []
-  for (const d of projectWorktreeDirs(cfg)) if (registered.has(await realpathOr(d))) dirs.push(d)
+  for (const d of projectWorktreeDirs(cfg, ownedMergeDir(projectDir, cfg))) if (registered.has(await realpathOr(d))) dirs.push(d)
   return scanNestedRisks(cfg.repoPath, dirs, deps ? { deps } : {})
 }
 
@@ -245,7 +247,7 @@ export async function cleanupProject(
 ): Promise<ProjectDeleteReport> {
   const dir = await deletableDataDir(dataDir, cfg.slug, cfg)
   const items: ProjectDeleteItem[] = []
-  if (opts.worktrees) items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg), { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
+  if (opts.worktrees) items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg, ownedMergeDir(dir, cfg)), { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
   if (opts.branches) items.push(...(await removeMergedTaskBranches(cfg.repoPath, cfg.mainBranch, cfg.releaseBranch ? [cfg.releaseBranch] : [])))
   items.push(await removeDataDir(dir))
   return { slug: cfg.slug, name: cfg.name, items }

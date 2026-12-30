@@ -54,6 +54,20 @@ async function ours(m: Marker, members: readonly Proc[], dir: string): Promise<b
   return cwds.some((c) => c === root || c.startsWith(`${root}/`))
 }
 
+/** 有进程的工作目录在 dir 里时说明是哪些；查不了也算在用。 */
+export async function processesIn(dir: string): Promise<string | undefined> {
+  const root = await realpath(dir).catch(() => dir)
+  const lines = (await run('lsof', ['-w', '-d', 'cwd', '-Fpn'])).split('\n')
+  if (!lines.some((l) => l.startsWith('n'))) return '查不到有没有进程在用这个目录'
+  const pids = new Set<string>()
+  let pid = ''
+  for (const l of lines) {
+    if (l.startsWith('p')) pid = l.slice(1)
+    else if (l === `n${root}` || l.startsWith(`n${root}/`)) pids.add(pid)
+  }
+  return pids.size > 0 ? `有进程在用这个目录（pid ${[...pids].join('、')}）` : undefined
+}
+
 /** 结束上次 app 退出时留下的进程，等它们真的退出（最多约 3 秒）。返回是否结束过。 */
 export async function killLeftover(file: string, dir: string): Promise<boolean> {
   let m: Marker

@@ -4,7 +4,7 @@ import { ARTIFACT_LOCK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } 
 import { parseWorktreeList } from './integrationDir'
 
 /**
- * reviewer 的合并落地（TK-514）：reviewer 在自己的 worktree 里从主工作分支最新提交切出临时分支 `review/TK-n-<时间戳>`，
+ * reviewer 的合并落地（TK-514）：reviewer（或 app）在合并目录里从主工作分支最新提交切出临时分支 `review/TK-n-<时间戳>`，
  * `git merge --no-ff <任务分支>` 并跑完合并检查；验证通过后由 app 把主工作分支**快进**到临时分支的 HEAD。
  * 主工作目录（检出主工作分支的目录）全程只有这一步 `git merge --ff-only`，不会出现半合并、未验证的状态。
  *

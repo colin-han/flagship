@@ -692,6 +692,14 @@ function worktree(r: Repo, args: readonly string[]): GitResult | string {
     fs.writeFileSync(join(known.gitDir, 'gitdir'), `${to}/.git\n`)
     return ''
   }
+  if (sub === 'repair') {
+    // 只支持给出路径：目录里的 .git 指向的登记记着别的位置时改过来
+    const admin = /^gitdir: (.+)$/m.exec(fs.readFileSync(join(path, '.git'), 'utf8'))?.[1] ?? unsupported(args)
+    const file = join(admin as string, 'gitdir')
+    if (fs.readFileSync(file, 'utf8').trim() === `${path}/.git`) return ''
+    fs.writeFileSync(file, `${path}/.git\n`)
+    return { code: 0, stdout: '', stderr: `repair: gitdir incorrect: ${file}\n` }
+  }
   if (sub !== 'add') return unsupported(args)
   if (known && !fs.existsSync(path)) return fatal(`'${f.rest[0]}' is a missing but already registered worktree;\nuse 'add -f' to override, or 'prune' or 'remove' to clear`)
   if (fs.existsSync(path) && (!fs.statSync(path).isDirectory() || fs.readdirSync(path).length > 0)) return fatal(`'${f.rest[0]}' already exists`)

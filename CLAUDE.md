@@ -22,14 +22,14 @@
 
 ## 合并前必须通过的检查
 
-reviewer 在自己的 worktree 里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，主工作目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
+reviewer 在合并目录（没打开「app 自动合并」时就是它自己的 worktree）里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，主工作目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
 
 ```
 volta run yarn install --immutable
 volta run yarn check:merge
 ```
 
-项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
+项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer，合并目录是 `<worktreeRoot>/merge`：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
 
 项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。
 
@@ -52,6 +52,7 @@ volta run yarn check:merge
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `pageHost.cjs`）也必须带这组参数。
 - **原生对话框默认自动应答（TK-445）**：e2e 模式（`FLAGSHIP_E2E=1`）下主进程启动时给 `dialog.showMessageBox` 装默认桩：不弹窗，直接按第一个按钮（确认）作答并记日志；`dialog.showOpenDialog` 视为取消。窗口是隐藏的，没人点原生框会让主进程里等它的流程（停止 / 关闭项目的忙碌确认、退出确认、发布确认……）永远卡住，e2e 超时且 Electron 进程残留。需要断言 / 控制应答的用例照旧在测试里再次替换 `dialog.showMessageBox`（覆盖默认桩，见 `e2e/background-project.spec.ts`）。
+- **不遗留进程（TK-663）**：`closeApp` 在 app 退出后检查命令行里带本次临时目录的进程，3 秒内没退出就按 pid 结束并让用例报错。node-pty 的 `spawn-helper` 在主进程刚开终端就退出时会永远卡在打开终端设备上，由 `patches/` 里的补丁（10 秒 `alarm`）解决；升级 node-pty 时要带上补丁（`tests/main/session/spawnHelperOrphan.test.ts` 会核对）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
@@ -110,7 +111,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
 - `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
 - **develop 只会被快进，绝不产生新提交**，分两步：① 发布分支合并 `develop` 得到合并提交 M 后（升版本号与检查之前）立即把 `develop` 快进到 M，发布期间 reviewer 新合并的任务直接建立在 M 之上、不会分叉；② `main` 快进并打 tag 后再把 `develop` 快进到 `main`（带上版本号提交），使 `develop == main`。
-  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即主工作目录；reviewer 的 worktree 从不检出 develop）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
+  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即主工作目录；合并目录从不检出 develop）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
   - 前提不满足（发布期间 develop 有新提交 / 主工作目录脏或正在合并）就**不动 develop**，只输出提示，脚本仍以 0 退出（发布本身已完成）；界面一键发布的完成提示会显示同步结果与原因。`--no-sync-develop` 跳过这两步。
   - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），app 看到它会暂缓把 reviewer 验证过的合并快进到 develop（锁消失后自动快进）。
   - app 正在主工作目录写入文档（讨论定论入库 / 改路径，D-74；原 Artifact 写入）时有 `.git/flagship-artifact.lock`（TK-339）：同步前先等它消失（最多 `ARTIFACT_LOCK_WAIT` 秒，默认 60），仍在就不动 develop；app 看到发布锁也会让路。

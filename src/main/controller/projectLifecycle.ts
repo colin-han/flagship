@@ -1,3 +1,4 @@
+import { MERGE_DIR_NAME } from '../../shared/roles'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -892,6 +893,7 @@ export class ProjectLifecycleService {
       sessionName: (role) => names[role] ?? role,
       label: (role) => {
         const s = cfg.sessions.find((x) => x.role === role)
+        if (!s && role === MERGE_DIR_NAME) return '合并目录'
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
@@ -916,9 +918,10 @@ export class ProjectLifecycleService {
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     const worktreeDirs: string[] = []
-    for (const { dir } of sessionWorktreeDirs(cfg)) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
+    const sessionDirs = sessionWorktreeDirs(cfg, this.h.deps.paths.projectDir(slug))
+    for (const { dir } of sessionDirs) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
     // 会话记录按 cwd 编码：repo 类会话用主仓库，其余用各自的 worktree
-    const cwds = new Set([cfg.repoPath, ...sessionWorktreeDirs(cfg).map((d) => d.dir)])
+    const cwds = new Set([cfg.repoPath, ...sessionDirs.map((d) => d.dir)])
     const projectsDir = join(homedir(), '.claude', 'projects')
     return { repoPath: cfg.repoPath, worktreeDirs, claudeDirs: [...cwds].map((c) => join(projectsDir, encodeProjectDir(c))) }
   }
@@ -945,7 +948,7 @@ export class ProjectLifecycleService {
         if (!cfg) throw new Error(`项目 ${slug} 不存在`)
         if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
         // 子仓库里有没确认过的内容：连项目都不停（TK-665）
-        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.gitDeps), opts.discard)
+        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
         if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
@@ -1056,7 +1059,7 @@ export class ProjectLifecycleService {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
-    return cleanupRisks(cfg, this.h.deps.gitDeps)
+    return cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps)
   }
 
   /**
@@ -1070,7 +1073,7 @@ export class ProjectLifecycleService {
     if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
     if (opts.worktrees) {
-      const unconfirmed = unconfirmedRisks(await cleanupRisks(cfg, this.h.deps.gitDeps), opts.discard)
+      const unconfirmed = unconfirmedRisks(await cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
       if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
     }
     const { failed } = await this.closeNow(slug)

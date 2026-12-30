@@ -24,6 +24,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/resources/mutexCheck.test.ts',
   'tests/main/session/claudeCli.test.ts',
   'tests/main/session/loginEnv.test.ts',
+  // node-pty 补丁与 e2e 收尾检查：真实终端进程（TK-663）
+  'tests/main/session/spawnHelperOrphan.test.ts',
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
   'tests/scripts/signMac.test.ts',
