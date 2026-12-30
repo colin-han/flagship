@@ -5,7 +5,13 @@ import { EMPTY_TIER_FORM, type FullTestCommandForm, type MergeCheckTierForm, typ
  * 合并前检查编辑器（TK-421）：默认命令、分档（名称 / glob / 命令）、补充说明。
  * 项目设置页与新建项目表单共用；校验与提交由调用方处理（mergeChecksOfForm）。
  */
-export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeChecksForm; onChange: (v: MergeChecksForm) => void; disabled?: boolean }): React.JSX.Element {
+export function MergeChecksEditor({ value, onChange, disabled, autoRelease }: {
+  value: MergeChecksForm
+  onChange: (v: MergeChecksForm) => void
+  disabled?: boolean
+  /** 传了才显示「自动发布」开关（建项目时还谈不上发布）；unavailable = 项目没有发布方式的原因 */
+  autoRelease?: { unavailable?: string | undefined }
+}): React.JSX.Element {
   const setTier = (i: number, p: Partial<MergeCheckTierForm>): void => {
     onChange({ ...value, tiers: value.tiers.map((t, j) => (j === i ? { ...t, ...p } : t)) })
   }
@@ -118,6 +124,17 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
               <span>每晚自动运行</span>
               <input type="time" value={value.nightlyAt} onChange={(e) => onChange({ ...value, nightlyAt: e.target.value })} disabled={disabled || !value.nightly} aria-label="每晚运行的时间" data-testid="full-test-nightly-at" />
             </label>
+            {autoRelease ? (
+              <>
+                <label className="row">
+                  <input type="checkbox" checked={value.nightly && value.autoRelease} onChange={(e) => onChange({ ...value, autoRelease: e.target.checked })} disabled={disabled || !value.nightly || (autoRelease.unavailable !== undefined && !value.autoRelease)} data-testid="full-test-auto-release" />
+                  <span>每晚全量通过后自动发布</span>
+                </label>
+                <span className="hint" data-testid="full-test-auto-release-hint">
+                  {autoRelease.unavailable ?? '只发布测过的那个提交，版本号加最后一位，按项目的 scripts/release.sh 推送到全部远端，不弹确认框；成功、失败都会通知你。要先打开「每晚自动运行」。'}
+                </span>
+              </>
+            ) : null}
           </>
         ) : null}
       </div>

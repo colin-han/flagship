@@ -18,6 +18,10 @@ import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { FullTestDir } from '../fullTest/fullTestDir'
+import { Releaser } from '../update/release'
+import { DEFAULT_RELEASE_BRANCH } from '../settings'
+import { blockingFixesText } from '../../shared/fullTest'
+import { AutoRelease, releaseMethodProblem } from '../fullTest/autoRelease'
 import { FullTestService } from '../fullTest/fullTestService'
 import type { ExecCommand } from '../review/loggedCommands'
 import { AppMerger } from '../review/appMerger'
@@ -558,7 +562,37 @@ export class ContextFactory {
     })
     // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
     const execCheck: ExecCommand = ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } })
+    const notifyUser = async (text: string, ref?: string): Promise<void> => {
+      await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref !== undefined ? { ref } : {}), text })
+    }
+    // 自动发布（TK-686）：app 自身项目用界面那个发布器（和手动发布互斥、顶栏显示进度），其他项目各用一个
+    const releaser =
+      cfg.slug === this.h.selfProject
+        ? this.h.releaser
+        : new Releaser({
+            env: this.h.baseEnv,
+            releaseBranch: this.h.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+            resolveBranch: (p) => p.releaseBranch?.trim() || this.h.deps.settings.releaseBranch || DEFAULT_RELEASE_BRANCH,
+            getProject: async () => ctx.cfg,
+            logDir: join(dir, 'logs'),
+            git: this.h.deps.update?.git,
+            spawn: this.h.deps.release?.spawn,
+            onChange: () => undefined,
+            confirm: async () => false,
+            onReleased: (info) => void events.append({ actor: APP_EVENT_ACTOR, kind: 'release', text: `已发布 v${info.version}（合入 ${info.ahead} 个提交）` }).catch((e: unknown) => console.error('[发布] 写入事件失败：', errMsg(e)))
+          })
+    const autoRelease = new AutoRelease({
+      dir,
+      enabled: () => ctx.cfg.mergeChecks?.full?.autoRelease === true,
+      unavailable: () => releaseMethodProblem(ctx.cfg.repoPath),
+      blocked: async () => blockingFixesText(await board.listTasks()),
+      mainBranch: () => ctx.cfg.mainBranch,
+      release: (commit) => releaser.releaseCommit(commit),
+      notify: (text) => notifyUser(text),
+      log: (m) => console.log(m)
+    })
     ctx.fullTest = new FullTestService({
+      release: autoRelease,
       dir,
       board,
       appendEvent: (e) => events.append(e),
@@ -577,9 +611,7 @@ export class ContextFactory {
       }),
       exec: execCheck,
       busy: () => this.h.resources.service.busyText(),
-      notifyUser: async (text, ref) => {
-        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref !== undefined ? { ref } : {}), text })
-      },
+      notifyUser,
       onChange: () => {
         void ctx.fullTest.view().then((v) => this.h.pushProject(cfg.slug, IPC_PUSH.fullTest, v)).catch((e: unknown) => console.error('[全量测试] 推送状态失败：', errMsg(e)))
         this.h.overview.changed()

@@ -38,7 +38,7 @@ const FAIL = (...names: string[]): { output: string; ok: false } => ({ output: n
 const A = 'tests/a.test.ts > 甲'
 const B = 'tests/b.test.ts > 乙'
 
-function make(): FullTestService {
+function make(autoRelease?: FullTestDeps['release']): FullTestService {
   const git: FullTestDeps['git'] = async (_cwd, args) => {
     const ok = (stdout: string): { code: number; stdout: string; stderr: string } => ({ code: 0, stdout, stderr: '' })
     const idx = (ref: string): number => (ref.startsWith('refs/heads/') ? commits.length - 1 : commits.indexOf(ref))
@@ -53,6 +53,7 @@ function make(): FullTestService {
   }
   const svc = new FullTestService({
     dir, board, git, now: clock.now, appActor: 'app',
+    ...(autoRelease ? { release: autoRelease } : {}),
     appendEvent: (e) => events.append(e),
     repo: () => ({ path: '/repo', mainBranch: 'develop' }),
     config: () => config,
@@ -408,4 +409,53 @@ it('升级后：旧的拦截清单按现在的任务重写，说明一次', asyn
   s.stop()
   await boot()
   expect(told).toHaveLength(1)
+})
+
+describe('每晚通过后请求自动发布（TK-686）', () => {
+  let requested: string[]
+  const bootAuto = async (): Promise<FullTestService> => {
+    requested = []
+    const s = make({ request: async (c) => void requested.push(c), tick: async () => undefined, working: false, unavailable: async () => undefined })
+    await s.start()
+    return s
+  }
+  const night = async (s: FullTestService, day: number): Promise<void> => {
+    clock.advance(at(day, 20, 1) - clock.now())
+    await s.tick()
+    await s.stopped()
+  }
+  beforeEach(() => {
+    config = { commands: [{ run: 'yarn test' }], nightly: true }
+  })
+
+  it('每晚通过（含偶发失败）才请求；手动、阶段完成前的不请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    await runAll(s)
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await merged({ phase: 'P-1' })
+    await s.phaseBlock('P-1')
+    await s.stopped()
+    expect(requested).toEqual([])
+    await merged()
+    run = (_c, times) => (times === 1 ? FAIL(A) : {})
+    await night(s, 1)
+    expect(requested).toEqual([commits[commits.length - 1]])
+  })
+
+  it('稳定失败不请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    run = () => FAIL(B)
+    await night(s, 1)
+    expect(requested).toEqual([])
+  })
+
+  it('到点时这个提交白天已经通过：照样请求', async () => {
+    const s = await bootAuto()
+    await s.tick()
+    await runAll(s)
+    await night(s, 1)
+    expect(requested).toEqual([commits[commits.length - 1]])
+  })
 })

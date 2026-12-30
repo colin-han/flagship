@@ -24,6 +24,7 @@ export interface MergeChecksForm {
   full: FullTestCommandForm[]
   nightly: boolean
   nightlyAt: string
+  autoRelease: boolean
   notes: string
   /** 直改检查命令，每行一条（D-122） */
   quickCommands: string
@@ -32,7 +33,7 @@ export interface MergeChecksForm {
   quickTestFiles: string
 }
 
-export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], full: [], nightly: false, nightlyAt: DEFAULT_NIGHTLY_AT, notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
+export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], full: [], nightly: false, nightlyAt: DEFAULT_NIGHTLY_AT, autoRelease: false, notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
 
 export const EMPTY_TIER_FORM: MergeCheckTierForm = { name: '', when: '', commands: '' }
 
@@ -44,6 +45,7 @@ export function mergeChecksFormOf(mc: MergeChecks | undefined): MergeChecksForm 
     full: (mc.full?.commands ?? []).map((c) => ({ run: c.run, retry: c.retry ?? '' })),
     nightly: mc.full?.nightly === true,
     nightlyAt: mc.full?.nightlyAt ?? DEFAULT_NIGHTLY_AT,
+    autoRelease: mc.full?.autoRelease === true,
     notes: mc.notes ?? '',
     quickCommands: mc.quick?.commands?.join('\n') ?? '',
     quickTestCommand: mc.quick?.testCommand ?? '',
@@ -72,7 +74,7 @@ export function mergeChecksOfForm(f: MergeChecksForm): MergeChecksParse {
   const notes = f.notes.trim() === '' ? undefined : f.notes
   const fullCommands = f.full.map((c) => ({ run: c.run.trim(), retry: c.retry.trim() })).filter((c) => c.run !== '' || c.retry !== '')
   if (fullCommands.some((c) => c.run === '')) return { ok: false, error: '全量测试：填了重跑命令的，也要填运行的命令' }
-  const full = fullCommands.length > 0 ? { commands: fullCommands, nightly: f.nightly, nightlyAt: f.nightlyAt } : undefined
+  const full = fullCommands.length > 0 ? { commands: fullCommands, nightly: f.nightly, nightlyAt: f.nightlyAt, autoRelease: f.nightly && f.autoRelease } : undefined
   const quickRaw = { commands: splitLines(f.quickCommands), testCommand: f.quickTestCommand.trim(), testFiles: splitLines(f.quickTestFiles) }
   const quick = quickRaw.commands.length > 0 || quickRaw.testCommand !== '' || quickRaw.testFiles.length > 0 ? quickRaw : undefined
   const noMerge = commands.length === 0 && tiers.length === 0 && notes === undefined

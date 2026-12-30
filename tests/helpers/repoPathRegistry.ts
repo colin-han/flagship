@@ -38,7 +38,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/git/integrationDir.ts': { count: 2, category: 'integration', reason: '主工作目录的解析本身：读 worktree 列表找主工作分支的检出；没有 worktreeRoot 的调用方退回仓库目录' },
   'src/main/controller/integration.ts': { count: 0, category: 'integration', reason: '控制器里按主工作分支读写文件的统一入口' },
   'src/main/controller/sessionIo.ts': { count: 5, category: 'integration', reason: '文件树 / 预览 / 文件引用的根目录都是主工作目录；repoPath 只出现在 integrationDirInfo 的返回值里（给界面显示、判断是不是同一个目录）' },
-  'src/main/controller/workerConfig.ts': { count: 1, category: 'integration', reason: '项目设置文件的读写与提交都在主工作目录；这一处是主工作目录还没创建时读取退回仓库目录（readFromRepo 在那里只走 git show）' },
+  'src/main/controller/workerConfig.ts': { count: 2, category: 'integration', reason: '项目设置文件的读写与提交都在主工作目录；这一处是主工作目录还没创建时读取退回仓库目录（readFromRepo 在那里只走 git show）；另一处在打开「自动发布」时看仓库目录的 scripts/release.sh（例外：发布，只读）' },
   'src/main/controller/projectIcons.ts': { count: 20, category: 'integration', reason: '已有项目的图标在主工作目录里找；repoPath 是界面传来的仓库目录，只用来与项目配置比对、以及项目还不存在时（新建项目表单）作为查找目录' },
   'src/main/project/iconFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传主工作目录，项目还不存在时传用户指定的仓库目录' },
   'src/main/project/settingsFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传主工作目录，新建项目预填（例外）传用户指定的仓库目录' },
@@ -62,7 +62,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/git/projectCleanup.ts': { count: 17, category: 'git-objects', reason: '删除项目（子仓库检查只读 worktree 列表）：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
   'src/main/git/reviewLanding.ts': { count: 0, category: 'git-objects', reason: '快进主工作分支：自己找主工作分支所在的 worktree' },
   'src/main/controller/releaseGit.ts': { count: 11, category: 'git-objects', reason: '比较分支、fetch、列分支、Git 快照、任务改动摘要：只走 git 对象；fetch 只更新远端跟踪引用' },
-  'src/main/controller/contextFactory.ts': { count: 18, category: 'git-objects', reason: 'landReviewedCommit / cleanupReviewBranches 与 refs/heads；全量测试（docs/requirements/merge-checks.md §6）只读 refs、提交历史和公共 git 目录，测试在自己的目录里跑、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在合并目录里做，搬它时从仓库目录执行 git worktree move / repair / list，只改登记；父任务目录（docs/requirements/subtasks.md §6）从仓库目录执行 git worktree add / remove 和停靠分支的增删，删除前的子仓库检查只读 worktree 列表，不读写仓库目录的工作区；父任务（docs/requirements/subtasks.md）比较分支、列改动统计只走 refs / git 对象；调研助手（docs/requirements/readonly-agents.md）里一处是其他项目的目录字符串，只用来从共用日志里去掉提到它们的行；另有两处只是 setupEnv 的环境变量字符串；一处删 Monitor 原 worktree（TK-660，仓库级 worktree 登记操作）' },
+  'src/main/controller/contextFactory.ts': { count: 19, category: 'git-objects', reason: 'landReviewedCommit / cleanupReviewBranches 与 refs/heads；全量测试（docs/requirements/merge-checks.md §6）只读 refs、提交历史和公共 git 目录，测试在自己的目录里跑、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在合并目录里做，搬它时从仓库目录执行 git worktree move / repair / list，只改登记；父任务目录（docs/requirements/subtasks.md §6）从仓库目录执行 git worktree add / remove 和停靠分支的增删，删除前的子仓库检查只读 worktree 列表，不读写仓库目录的工作区；父任务（docs/requirements/subtasks.md）比较分支、列改动统计只走 refs / git 对象；调研助手（docs/requirements/readonly-agents.md）里一处是其他项目的目录字符串，只用来从共用日志里去掉提到它们的行；另有两处只是 setupEnv 的环境变量字符串；一处删 Monitor 原 worktree（TK-660，仓库级 worktree 登记操作）；一处是自动发布（TK-686）看项目的 scripts/release.sh 能不能用（例外：发布，只读这个脚本）' },
   'src/main/monitor/scriptRequest.ts': { count: 1, category: 'label', reason: '监视脚本的 FLAGSHIP_REPO 环境变量字符串' },
   'src/main/controller/restoreDiagnostics.ts': { count: 5, category: 'git-objects', reason: '恢复现场诊断：只读 <仓库目录>/.git 下的锁文件（git 目录元数据）' },
   'src/main/project/subRepoService.ts': { count: 1, category: 'git-objects', reason: '多仓库项目的合入核对（TK-666）：主工作目录里没有某个子仓库时，到仓库目录里找它，只读 git 引用（rev-parse / merge-base），不读工作区文件；扫描候选只看主工作目录和会话目录' },
@@ -70,7 +70,8 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是主工作目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
 
   // ---------- 例外：发布 ----------
-  'src/main/update/release.ts': { count: 14, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象' },
+  'src/main/fullTest/autoRelease.ts': { count: 2, category: 'exception-release', reason: '发布方式判定（TK-686）：读仓库目录的 scripts/release.sh（发布脚本就在仓库目录里执行），只读' },
+  'src/main/update/release.ts': { count: 16, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象；releaseCommit（TK-686，自动发布指定提交）同样在仓库目录跑脚本、只走 git 对象统计' },
 
   // ---------- 例外：项目创建 / 预检 / 建项目助手 ----------
   'src/main/project/preflight.ts': {
