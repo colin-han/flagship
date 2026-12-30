@@ -115,7 +115,7 @@ interface Failure {
 interface Outcome {
   stable: Failure[]
   flaky: Failure[]
-  /** 全部命令都执行过 */
+  /** 没有命令超时：超时的命令后面还没跑到的测试没有结果，不能算「全部通过」 */
   complete: boolean
 }
 
@@ -285,10 +285,13 @@ export class FullTestService {
     await this.load()
     const head = await this.head()
     if (head === undefined) return '读不到主工作分支的提交'
-    if (this.state.passed?.commit === head) return undefined
     const tasks = await this.d.board.listTasks()
-    const at = this.state.phases?.[phaseId]
-    if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    // 放行前先看有没有没修好的稳定失败：同一提交上通过过，也不能完成阶段（TK-691）
+    if (blockingFixes(tasks).length === 0) {
+      if (this.state.passed?.commit === head) return undefined
+      const at = this.state.phases?.[phaseId]
+      if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    }
     const reason: FullTestReason = `phase:${phaseId}`
     if (this.cur && this.cur.why === undefined) {
       // 正在测的提交缺这个阶段的改动时，跑完再来一次
@@ -541,11 +544,8 @@ export class FullTestService {
         add(out.stable, failed.filter((x) => again.includes(x)), second.output)
         add(out.flaky, uniq([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))]), first.output)
       }
-      // 不是某个测试失败（如装依赖、构建）：后面的命令多半也跑不了
-      if (namesOf(out.stable).includes(commandName(c)) && i < commands.length - 1) {
-        out.complete = false
-        break
-      }
+      // 超时：这条命令后面没跑到的测试没有结果，这次不足以判断它们通过了（TK-691）
+      if (first.timedOut || second.timedOut) out.complete = false
     }
     return out
   }
