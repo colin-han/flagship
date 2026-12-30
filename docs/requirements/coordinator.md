@@ -51,7 +51,7 @@
 | 工具 | 内容 |
 |---|---|
 | `project_list` | 各项目摘要 |
-| `waiting_list` | 等用户处理的事：待回答的问题、待批准的申请、挂起的任务、停摆的任务 |
+| `waiting_list` | 等用户处理的事：待回答的问题、待批准的申请、等待中的任务（在等什么）、停摆的任务 |
 | `task_list` / `task_get` | 任务列表 / 全文 |
 | `discussion_list` / `discussion_get` | 讨论列表 / 全文 |
 | `session_list` | 会话状态 |

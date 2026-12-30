@@ -1,3 +1,4 @@
+import type { DispatchWait } from '@shared/taskWait'
 import { create } from 'zustand'
 import { AGENT_NOTIFY_REF_PREFIX } from '@shared/agentControl'
 import { boundDiscussionOf } from '@shared/fileRefs'
@@ -46,7 +47,7 @@ interface UiState {
   /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
   backgroundProjects: string[]
   /** 派单引擎对 todo 任务的等待原因：项目 slug → 任务号 → 原因（D-32） */
-  dispatchWaits: Record<string, Record<string, string>>
+  dispatchWaits: Record<string, Record<string, DispatchWait>>
   currentSlug: string | null
   sessions: SessionRuntime[]
   /** 右栏、memory、Roadmap 面板要用的少数事件（@shared/timeline 的 wantsPanelEvent）；时间线的内容见 timelineFeed */

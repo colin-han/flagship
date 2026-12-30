@@ -1,18 +1,16 @@
 import {
+  activeRequest,
   availabilityOf,
   currentWindow,
   effectiveClaims,
-  expectedRelease,
   formatHM,
   isHM,
-  isYieldReason,
   LOCAL_COMPUTE,
   lockStatusText,
   nextWindow,
   queueOf,
   type Availability,
   type ExclusiveDecision,
-  type ExclusiveRequest,
   type ExclusiveRequestStatus,
   type ExclusiveWindow,
   type ResourceDef,
@@ -86,7 +84,7 @@ export const REQUEST_STATUS_LABEL: Record<ExclusiveRequestStatus, string> = {
   approved: '已批准，排队中',
   rejected: '已拒绝',
   running: '独占执行中',
-  suspended: '已挂起，回到队列',
+  suspended: '已中断，回到队列',
   done: '已完成',
   cancelled: '已撤销'
 }
@@ -95,85 +93,18 @@ export interface TaskResourceView {
   claim: string
   /** 独占申请的状态文字（没有申请时为空） */
   request?: string
-  /** 因资源让出 / 可独占期结束而挂起时的原因与预计恢复时间 */
-  suspended?: { reason: string; resumeAt: string | null }
-  /** 挂起在等独占申请时的等待原因（TK-509）：按申请的实时状态生成，不用挂起时写下的过期文本 */
-  waiting?: string
 }
 
-const XR_RE = /XR-\d+/g
-
-/** 挂起任务在等的独占申请号：结构化的 blockedOn.resources 优先；没有时从自由文本原因里找 XR-n（旧任务）。 */
-export function waitedRequestIds(task: Pick<Task, 'status' | 'blockedOn'>): string[] {
-  if (task.status !== 'blocked') return []
-  const ids = task.blockedOn?.resources?.length ? task.blockedOn.resources : (task.blockedOn?.reason?.match(XR_RE) ?? [])
-  return [...new Set(ids)].filter((id) => id.startsWith('XR-'))
-}
-
-/** 按申请的实时状态生成「等资源」文案，如「等本机独占 XR-2（已批准，等 20:00 起的可独占期）」 */
-export function waitingResourceText(req: ExclusiveRequest | undefined, id: string, snap: ResourceSnapshot | null, now: number): string {
-  if (!req) return `等本机独占 ${id}（申请已不存在，请重新申请或解除挂起）`
-  const def = snap?.resources.find((d) => d.id === req.resource)
-  switch (req.status) {
-    case 'pending':
-      return `等用户批准 ${id}`
-    case 'approved':
-    case 'suspended': {
-      const from = Math.max(now, req.notBefore ? Date.parse(req.notBefore) : 0)
-      return `等本机独占 ${id}（${req.status === 'approved' ? '已批准' : '已挂起回队列'}，${whenText(def, from, now)}）`
-    }
-    case 'running':
-      return `${id} 独占执行中（任务应已解除挂起，等待派单）`
-    case 'rejected':
-      return `${id} 已被拒绝，请重新申请或解除挂起`
-    case 'done':
-    case 'cancelled':
-      return `${id} 已${req.status === 'done' ? '完成' : '撤销'}，请重新申请或解除挂起`
-  }
-}
-
-/** 排队中的申请什么时候能开始（from = 现在与 notBefore 中较晚的） */
-function whenText(def: ResourceDef | undefined, from: number, now: number): string {
-  if (!def) return '等可独占期'
-  const mode = availabilityOf(def)
-  if (mode === 'never') return '已禁止独占，等解除'
-  if (mode === 'always') return from === now ? '即将开始' : `等 ${formatMD(from)} 起`
-  const win = currentWindow(def.exclusiveWindows, from)
-  const start = win ? from : nextWindow(def.exclusiveWindows, from)?.start
-  if (start === undefined) return '等可独占期'
-  return win && from === now ? '可独占期内，即将开始' : `等 ${formatMD(start)} 起的可独占期`
-}
-
-/**
- * 任务详情里的资源信息：没有独占声明、没有申请、也不是因资源挂起时返回 null（界面与以前一致）。
- * 预计恢复时间 = 当前可独占期结束（让出中 / 独占中）；资源已回到共享、等派单时为 null。
- */
-export function taskResourceView(task: Pick<Task, 'id' | 'status' | 'resources' | 'blockedOn'>, project: string | null, snap: ResourceSnapshot | null, now: number = Date.now()): TaskResourceView | null {
+/** 任务详情里的资源信息：没有独占声明也没有申请时返回 null（界面与以前一致）。在等什么由任务的等待状态说明。 */
+export function taskResourceView(task: Pick<Task, 'id' | 'resources'>, project: string | null, snap: ResourceSnapshot | null): TaskResourceView | null {
   const claims = effectiveClaims(task.resources).filter((c) => c.resource === LOCAL_COMPUTE) // 互斥资源（MX-n）另行显示，不混进本机独占
   const exclusive = claims.some((c) => c.mode === 'exclusive')
   const req = project ? activeRequest(snap?.requests ?? [], project, task.id) : undefined
-  const reason = task.status === 'blocked' ? task.blockedOn?.reason : undefined
-  const yielded = isYieldReason(reason) || reason === '可独占期结束'
-  const waited = waitedRequestIds(task)
-  if (!exclusive && !req && !yielded && waited.length === 0) return null
-  const resource = claims[0]?.resource ?? LOCAL_COMPUTE
-  const name = snap?.resources.find((d) => d.id === resource)?.name ?? '本机计算资源'
+  if (!exclusive && !req) return null
+  const name = snap?.resources.find((d) => d.id === LOCAL_COMPUTE)?.name ?? '本机计算资源'
   const out: TaskResourceView = { claim: `${name}：${exclusive ? '独占' : '共享'}` }
   if (req) out.request = `${req.id} · ${REQUEST_STATUS_LABEL[req.status]}${req.notBefore && req.status === 'approved' ? `（${formatMD(Date.parse(req.notBefore))} 起）` : ''}`
-  if (yielded && reason) {
-    const release = expectedRelease(snap?.states.find((s) => s.resource === resource))
-    out.suspended = { reason, resumeAt: release === null ? null : formatHM(release) }
-  }
-  if (waited.length > 0) out.waiting = waited.map((id) => waitingResourceText(snap?.requests.find((r) => r.id === id), id, snap, now)).join('；')
   return out
-}
-
-const ACTIVE_STATUS: ReadonlySet<ExclusiveRequestStatus> = new Set(['pending', 'approved', 'running', 'suspended'])
-
-/** 某项目某任务当前活跃的独占申请（没有活跃的取最近一条） */
-export function activeRequest(requests: readonly ExclusiveRequest[], project: string, task: string): ExclusiveRequest | undefined {
-  const mine = requests.filter((r) => r.project === project && r.task === task)
-  return mine.find((r) => ACTIVE_STATUS.has(r.status)) ?? mine[mine.length - 1]
 }
 
 // ---------- 确认卡 ----------

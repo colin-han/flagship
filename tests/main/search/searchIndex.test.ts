@@ -39,6 +39,7 @@ function source(): SearchSource {
     listMonitors: () => Promise.resolve([{ name: 'mon-ci', label: 'M-1（CI 监视）', sessionName: 'p-mon-ci', config: { monitorId: 1, displayName: 'CI 监视', updatedAt: T0 }, status: 'running', summary: '运行中' } as unknown as MonitorView]),
     monitorInstructions: () => Promise.resolve('构建失败时通知 architect'),
     sessions: () => [{ name: 'p-worker-1', role: 'worker-1', model: 'opus', cwd: '/x', status: 'busy' } as SessionRuntime],
+    waitInputs: () => ({ now: Date.parse(T0), project: 'p', resources: null }),
     onChange: (fn) => {
       fire = fn
     }

@@ -117,6 +117,7 @@ export const IPC = {
   updateTaskDispatch: 'flagship:updateTaskDispatch',
   getDispatchWaits: 'flagship:getDispatchWaits',
   setTaskBlocked: 'flagship:setTaskBlocked',
+  startTaskNow: 'flagship:startTaskNow',
   addTaskComment: 'flagship:addTaskComment',
   listPhases: 'flagship:listPhases',
   search: 'flagship:search',

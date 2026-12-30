@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { blockedLine, blockedWaitLabel, buildMutexInput, checkResultText, emptyMutexForm, formOfMutex, heldMutexNames, mutexDeleteBlockReason, mutexFormDirty, taskMutexView } from '../../src/renderer/mutexLogic'
-import { BLOCKED_NO_REASON, secondaryChips } from '../../src/renderer/taskRowLogic'
+import { buildMutexInput, checkResultText, emptyMutexForm, formOfMutex, heldMutexNames, mutexDeleteBlockReason, mutexFormDirty, taskConditionNames, taskMutexView } from '../../src/renderer/mutexLogic'
+import { secondaryChips } from '../../src/renderer/taskRowLogic'
 import type { MutexView, MutexWaiter } from '../../src/shared/mutexResources'
 import type { Task } from '../../src/shared/types'
 
@@ -38,9 +38,9 @@ describe('互斥资源设置页表单', () => {
 })
 
 describe('任务上的互斥资源', () => {
-  it('使用中、排队中、开工前要取得分别显示；无关任务返回 null', () => {
-    expect(taskMutexView(task('TK-1', 'in_progress'), 'demo', [held], NOW)).toEqual({ holding: ['本地栈（已用 5 分钟）'], waiting: [], declared: [] })
-    expect(taskMutexView(task('TK-3', 'blocked'), 'demo', [held], NOW)?.waiting).toEqual(['等本地栈：TK-1 正在使用，前面还有 1 个'])
+  it('使用中、开工前要取得分别显示（在等什么由等待状态说明）；无关任务返回 null', () => {
+    expect(taskMutexView(task('TK-1', 'in_progress'), 'demo', [held], NOW)).toEqual({ holding: ['本地栈（已用 5 分钟）'], declared: [] })
+    expect(taskMutexView(task('TK-3', 'blocked', { blockedOn: { resources: ['MX-1'] } }), 'demo', [held], NOW)).toEqual({ holding: [], declared: ['本地栈'] })
     const claim = { resources: [{ resource: 'MX-1', mode: 'exclusive' as const }] }
     expect(taskMutexView(task('TK-9', 'todo', claim), 'demo', [view()], NOW)?.declared).toEqual(['本地栈'])
     expect(taskMutexView(task('TK-9', 'done', claim), 'demo', [view()], NOW)).toBeNull()
@@ -49,27 +49,16 @@ describe('任务上的互斥资源', () => {
     expect(taskMutexView(task('TK-1', 'in_progress'), 'other', [held], NOW)).toBeNull()
   })
 
-  it('互斥资源的说明不重复加「等待」前缀', () => {
-    expect(blockedLine('等本地栈：TK-1 正在使用', '等待：')).toBe('等本地栈：TK-1 正在使用')
-    expect(blockedLine('⛓ TK-1', '等待：')).toBe('等待：⛓ TK-1')
-  })
-
   it('任务行只标出本项目正在使用的任务', () => {
     expect(heldMutexNames([held], 'demo', 'TK-1')).toEqual(['本地栈'])
     expect(heldMutexNames([held], 'demo', 'TK-2')).toEqual([])
     expect(secondaryChips({ unread: 0, holding: ['本地栈'] }).map((c) => [c.key, c.text])).toEqual([['mutex', '🔒 本地栈']])
   })
 
-  it('挂起原因行把资源编号换成实时说明，其余条件保留', () => {
-    const t = task('TK-2', 'blocked', { blockedOn: { resources: ['MX-1'], reason: '等确认' } })
-    expect(blockedWaitLabel(t, 60, undefined, 'demo', [held])).toBe('等本地栈：TK-1 正在使用；等确认')
-    expect(blockedWaitLabel(t, 60, undefined, 'demo', [view({ queue: [waiter('TK-2')], lastCheck: { status: 'busy', detail: '端口被占用', at: '' } })])).toBe('等本地栈：检查发现仍被占用（端口被占用）；等确认')
-    expect(blockedWaitLabel(t, 60, undefined, 'demo', undefined)).toBe('🔒 MX-1；等确认')
-  })
-
-  it('没有任何等待条件的挂起：等待说明为空，界面回退到「等待原因未填写」提示（TK-618）', () => {
-    const t = task('TK-7', 'blocked')
-    expect(blockedWaitLabel(t, 60, undefined, 'demo', undefined)).toBe('')
-    expect(BLOCKED_NO_REASON).toBe('等待原因未填写，可在任务详情的「挂起」里补充')
+  it('依赖的条件资源显示名字；收尾的任务不显示', () => {
+    const resources = [{ resource: 'CD-1', mode: 'shared' as const }]
+    expect(taskConditionNames(task('TK-2', 'todo', { resources }), [{ id: 'CD-1', host: 'local', kind: 'condition', name: 'VPN', intervalSec: 60, status: 'available', checking: true, waiting: [] }])).toEqual(['VPN'])
+    expect(taskConditionNames(task('TK-2', 'blocked', { blockedOn: { resources: ['CD-1'] } }), undefined)).toEqual(['CD-1'])
+    expect(taskConditionNames(task('TK-2', 'done', { resources }), undefined)).toEqual([])
   })
 })

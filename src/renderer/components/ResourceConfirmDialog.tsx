@@ -59,10 +59,10 @@ export function ResourceConfirmDialog(): React.JSX.Element | null {
           <dt>受影响</dt>
           <dd data-testid="resource-confirm-impact">
             {view.affected.length === 0 ? (
-              '目前没有正在执行的任务会被挂起'
+              '目前没有正在执行的任务会被中断'
             ) : (
               <>
-                批准后轮到它执行时，会挂起 <strong>{view.runningTotal}</strong> 个正在执行的任务：
+                批准后轮到它执行时，会中断 <strong>{view.runningTotal}</strong> 个正在执行的任务：
                 <ul className="resource-confirm-affected">
                   {view.affected.map((a) => (
                     <li key={a.project}>

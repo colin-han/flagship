@@ -1,6 +1,7 @@
 import type { TaskLevel } from '../dispatchRules'
 import type { PhaseStatus, ProjectConfig, TaskSchedule } from '../types'
 import type { PreflightFixId } from '../projectPreflight'
+import type { DispatchWait, WaitItem } from '../taskWait'
 import type { ProjectSettingsFile, SettingsDiffEntry } from '../projectSettingsFile'
 
 /** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
@@ -11,17 +12,18 @@ export interface TaskDispatchPatch {
   tentative?: boolean
 }
 
+/** 用户点「现在就做」的结果：已开始 / 先确认还没满足的事 / 有不能跳过的（任务没有改动） */
+export type StartNowResult = { status: 'started' } | { status: 'confirm' | 'blocked'; items: WaitItem[] }
+
 /** 派单引擎对 todo 任务的等待原因（任务号 → 原因），按项目 slug 推送 */
 export interface DispatchWaitsPush {
   slug: string
-  waits: Record<string, string>
+  waits: Record<string, DispatchWait>
 }
 
 /** 任务详情里对执行时段 / notBefore 的修改：不传不变；null 清除 */
 export interface TaskTimingPatch {
   schedule?: TaskSchedule | null
-  /** 执行时段保留，只跳过这一次等待（TK-613） */
-  skipSchedule?: true
   /** ISO 时间 */
   notBefore?: string | null
 }

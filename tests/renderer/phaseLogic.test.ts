@@ -99,6 +99,7 @@ describe('任务详情的阶段字段', () => {
   it('P0 不受阶段限制；未来阶段的非 P0 暂不派发；其余无提示', () => {
     expect(taskPhaseNote(task('a', 'todo', 'P-3', 'P0'), phases)?.text).toBe('P0 不受阶段限制')
     expect(taskPhaseNote(task('a', 'todo', 'P-3'), phases)?.text).toBe('未来期，暂不派发')
+    expect(taskPhaseNote({ ...task('a', 'todo', 'P-3'), phaseReleased: 'P-3' }, phases)?.text).toBe('未来期，这个任务已放行')
     expect(taskPhaseNote(task('a', 'todo', 'P-2'), phases)).toBeNull()
     expect(taskPhaseNote(task('a', 'todo'), phases)).toBeNull()
   })
@@ -124,7 +125,7 @@ describe('isRoadmapKey：⇧⌘M', () => {
   })
 })
 
-describe('phaseSections：待发布 / 已完成提到最外层，挂起排组末（TK-194）', () => {
+describe('phaseSections：待发布 / 已完成提到最外层，等待中排组末（TK-194）', () => {
   const NOW = Date.parse('2026-02-01T12:00:00Z')
   const tasks = [
     task('TK-1', 'blocked'),
@@ -136,7 +137,7 @@ describe('phaseSections：待发布 / 已完成提到最外层，挂起排组末
     task('TK-7', 'merged', 'P-1'),
     task('TK-8', 'merged')
   ]
-  it('顺序：随时 → 当前阶段 → 未来阶段；组内只有未收尾任务，挂起在最后', () => {
+  it('顺序：随时 → 当前阶段 → 未来阶段；组内只有未收尾任务，等待中在最后', () => {
     const v = phaseSections(tasks, phases, NOW, true)
     expect(v.sections.map((s) => s.kind)).toEqual(['anytime', 'current', 'future', 'future'])
     expect(v.sections[0]!.open.map((t) => t.id)).toEqual(['TK-2', 'TK-1'])
@@ -154,7 +155,7 @@ describe('phaseSections：待发布 / 已完成提到最外层，挂起排组末
     expect(noRelease.pending).toEqual([])
     expect(noRelease.done.map((t) => t.id).sort()).toEqual(['TK-5', 'TK-7', 'TK-8'])
   })
-  it('⌘数字编号与显示顺序一致：随时 → 当前阶段 → 未来阶段（挂起不编号）', () => {
+  it('⌘数字编号与显示顺序一致：随时 → 当前阶段 → 未来阶段（blocked 不编号）', () => {
     const t = primaryTargets([], [], tasks, NOW, true, phases)
     expect(t.map((x) => x.ref)).toEqual(['TK-2', 'TK-4', 'TK-6'])
   })

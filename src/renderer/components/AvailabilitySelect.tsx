@@ -55,7 +55,7 @@ export function AvailabilitySelect({ testId, className }: { testId: string; clas
               <div className="modal availability-confirm" role="alertdialog" aria-label="确认切到随时" data-testid="availability-confirm">
                 <h3>切到「随时」会马上让出本机</h3>
                 <p>
-                  队首任务：{nameOf(preview.head.project)} {preview.head.task}（{preview.head.id}）。将挂起 {preview.suspended} 个正在执行的任务。
+                  队首任务：{nameOf(preview.head.project)} {preview.head.task}（{preview.head.id}）。将中断 {preview.suspended} 个正在执行的任务。
                 </p>
                 <div className="modal-actions">
                   <button type="button" className="btn" onClick={() => setPreview(null)} data-testid="availability-cancel">

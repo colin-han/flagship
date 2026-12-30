@@ -255,12 +255,13 @@ describe('planDispatch：不可派任务的等待原因', () => {
     const p = planDispatch({ now: NOW, tasks, phases: [{ id: 'P-2', status: 'planned' }], workers: [w('b', 'M')] })
     expect(p.assignments).toEqual([])
     expect(p.waits['TK-2']).toContain('TK-1')
-    expect(p.waits['TK-3']).toContain('暂停')
+    expect(p.waits['TK-3']).toContain('到今天')
     expect(p.waits['TK-4']).toContain('P-2')
   })
   it('能做该级别的 worker 都在限额中：显示限额原因', () => {
     const p = plan([lv('TK-1', 5)], [w('l', 'L', { limited: '限额中，18:00 重置' }), w('m', 'M')])
     expect(p.waits['TK-1']).toBe('限额中，18:00 重置')
+    expect(p.kinds['TK-1']).toBe('quota')
   })
 })
 
@@ -299,7 +300,7 @@ describe('主任务与子任务', () => {
   const sub = (id: string, o: Partial<Task> = {}): Task => lv(id, 2, 'P1', { parentId: 'TK-1', ...o })
 
   it('主任务等子任务全部完成；主任务自己的依赖没满足时子任务也等', () => {
-    expect(plan([main()], [w('a', 'H')]).waits['TK-1']).toBe('还没有子任务')
+    expect(plan([main()], [w('a', 'H')]).waits['TK-1']).toBe('还没有子任务，等 Architect 拆分')
     const r = plan([main(), sub('TK-2', { status: 'merged' }), sub('TK-3')], [w('a', 'H'), w('b', 'H')])
     expect([r.waits['TK-1'], r.assignments.map((x) => x.taskId)]).toEqual(['等子任务完成（1/2）', ['TK-3']])
     const held = plan([main({ dependsOn: ['TK-9'] }), sub('TK-3'), lv('TK-9', 1, 'P1', { status: 'in_progress', assignee: 'x' })], [w('a', 'H')])
