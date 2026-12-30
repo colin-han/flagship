@@ -109,8 +109,10 @@ interface Current extends FullTestCurrent {
 interface Outcome {
   stable: TestFailure[]
   flaky: TestFailure[]
-  /** 没有命令超时：超时的命令后面还没跑到的测试没有结果，不能算「全部通过」 */
+  /** 没有命令超时，也没有依赖前面失败的命令：超时或依赖失败的，后面的测试没有可靠结果，不能算「全部通过」（TK-691、TK-692） */
   complete: boolean
+  /** 前面已经有非测试失败（如装依赖、构建）之后，又认不出测试名失败的命令：多半是依赖前面的，不另建修复任务（TK-692） */
+  dependent: string[]
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -504,7 +506,9 @@ export class FullTestService {
   private async runCommands(cur: Current, dir: string, commands: readonly FullTestCommand[]): Promise<Outcome> {
     const keys = commands.map((c) => stepKey('full', '', c.run))
     cur.run.setPlan(keys)
-    const out: Outcome = { stable: [], flaky: [], complete: true }
+    const out: Outcome = { stable: [], flaky: [], complete: true, dependent: [] }
+    // 前面有过认不出测试名的失败（如装依赖、构建）：之后同类的多半是依赖它的
+    let nonTestFailed = false
     for (const [i, c] of commands.entries()) {
       const label = `第 ${i + 1}/${commands.length} 条`
       this.step(cur, label, keys[i], c.run)
@@ -526,7 +530,12 @@ export class FullTestService {
           return exec(command)
         }
       })
-      out.stable.push(...r.stable)
+      if (r.notTest && nonTestFailed) {
+        // 不是测试失败，而且前面已经有过这种失败，多半是依赖它的：记下，不另建修复任务；这次结果不算全部通过（TK-692）
+        out.dependent.push(c.run)
+        out.complete = false
+      } else out.stable.push(...r.stable)
+      if (r.notTest) nonTestFailed = true
       out.flaky.push(...r.flaky)
       // 超时：这条命令后面没跑到的测试没有结果，这次不足以判断它们通过了（TK-691）
       if (r.timedOut) out.complete = false
@@ -574,7 +583,7 @@ export class FullTestService {
         this.forgetPassed(s, commit)
       }
     })
-    const made = fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : ''
+    const made = (fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : '') + (o.dependent.length > 0 ? `。依赖前面失败的命令 ${o.dependent.length} 条没有另建任务` : '')
     await this.event(`全量测试 #${n}（${reasonsText(reasons)}）${resultText(result)}，用时 ${result.minutes} 分钟，${this.short(commit)}${made}`, fixes[0])
     await this.syncMarker()
     if (passed && reasons.includes('nightly')) await this.d.release?.request(commit)

@@ -560,6 +560,8 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
       const r = env.release(['--dry-run'])
       expect(r.code).toBe(0)
       expect(marker(r.out, 'FLAGSHIP_DRY_RUN')).toBe('0.1.3')
+      // 回显要发布的提交：app 发布前据此核对（TK-692）
+      expect(marker(r.out, 'FLAGSHIP_DRY_RUN_COMMIT')).toBe(developBefore)
       expect(env.sha('main')).toBe(mainBefore)
       expect(env.sha('develop')).toBe(developBefore)
       expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')

@@ -53,6 +53,9 @@ set -euo pipefail
 
 # 整个脚本包在函数里再调用：bash 会先完整解析函数体再执行，
 # 之后 develop 快进（可能改写主工作目录里的本脚本文件）不会影响正在运行的脚本。
+# 声明：本脚本支持 --commit（app 的自动发布据此判断；注释里提到不算，TK-692）
+RELEASE_SUPPORTS_COMMIT=1
+
 main() {
 
 SYNC_DEVELOP=1
@@ -407,6 +410,8 @@ fi
 if [ "$DRY_RUN" = 1 ]; then
   info "dry-run：将发布 v${NEW}，包含远端 main：${REMOTE_MAINS[*]+${REMOTE_MAINS[*]}}；合并无冲突；未改动任何分支 / tag，未跑检查、未推送"
   echo "FLAGSHIP_DRY_RUN=$NEW"
+  # 回显将要发布的提交（TK-692：app 发布前核对它与测过的提交一致）
+  echo "FLAGSHIP_DRY_RUN_COMMIT=$DEVELOP_SHA"
   OK=1
   exit 0
 fi
