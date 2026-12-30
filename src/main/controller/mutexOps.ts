@@ -1,4 +1,4 @@
-import { mutexClaims, isYieldReason } from '../../shared/resources'
+import { mutexClaims, isYieldReason, type ExclusiveRequest } from '../../shared/resources'
 import {
   dequeueWaiter,
   enqueueWaiter,
@@ -23,7 +23,7 @@ import {
   type MutexState,
   type MutexWaiter
 } from '../../shared/mutexResources'
-import { grantText, type GrantItem } from '../../shared/resourceGrants'
+import { grantText, grantWaitText, type GrantDeferral, type GrantItem } from '../../shared/resourceGrants'
 import { isConditionId } from '../../shared/conditionResources'
 import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
@@ -53,6 +53,12 @@ const outputText = (detail: string | undefined): string => (detail ? `（检查�
 
 export const mutexGrantedMessage = (taskId: string, def: MutexResourceDef): string =>
   `[flagship-event] ${taskId} 派单时已取得「${def.name}」（${def.id}），现在归它使用。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；任务离开执行中时会自动释放。${usageText(def)}`
+/** 持有本机独占的任务等到了答复：没有挂起过，原地继续 */
+export const mutexHeldGrantedMessage = (taskId: string, def: MutexResourceDef): string =>
+  `[flagship-event] ${taskId} 已拿到「${def.name}」（${def.id}），本机独占也还在，请继续。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")。${usageText(def)}`
+export const jointSuspendedMessage = (taskId: string, names: string, why: string, graceMin: number): string =>
+  `[flagship-event] ${taskId} 申请的互斥资源现在不能给（${why}），任务已挂起，本机独占也要让出来。请立即：关掉正在使用的互斥资源，提交 WIP，停掉你自己启动的进程，用 task_update(id="${taskId}", note=…) 写明做到哪、恢复后下一步做什么以保存进度，然后结束本轮。` +
+  `最多等 ${graceMin} 分钟，之后仍在运行会中断当前一轮并释放独占。app 已登记一起申请本机独占和${names}，不用重新申请或批准；两个都能给时自动恢复派单。`
 export const mutexRemindMessage = (taskId: string, def: MutexResourceDef, usedMs: number): string =>
   `[flagship-event] ${taskId} 已占用「${def.name}」（${def.id}）${formatDuration(usedMs)}。用完了请先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；还在用就继续，不必回复。`
 export const mutexStillBusyMessage = (taskId: string, def: MutexResourceDef, detail: string | undefined): string =>
@@ -68,7 +74,10 @@ export interface AcquireResult {
 interface Candidate {
   ctx: ProjectContext
   task: Task
-  assignment: Assignment
+  /** 派给谁；持有独占、原地等着的任务不用派 */
+  assignment?: Assignment
+  /** 持有独占、原地等着的 worker（会话名） */
+  held?: string
   /** 这个任务要同时取得的全部互斥资源 */
   resources: string[]
 }
@@ -145,7 +154,8 @@ export class MutexOps {
       const task = await this.ownTask(ctx, session, taskId)
       const mine = mutexHolderOf(this.service.mutexLocks(), def.id)
       const already = mine?.project === project && mine.task === taskId
-      const ask = this.grants.active && !this.holdsExclusive(project, taskId)
+      const ask = this.grants.active
+      if (ask && !already && this.exclusiveOf(project, taskId)) return await this.acquireHeld(ctx, session, task, def)
       let pass = already || (mine === undefined && !ask && !(await this.outranked(def.id, task)))
       let check: MutexCheckResult | undefined
       if (pass && !already && def.checkCommand) {
@@ -200,6 +210,39 @@ export class MutexOps {
     }
   }
 
+  /** 持有本机独占的任务申请：先问协调者，期间保留独占、不挂起；此刻就用不了的不空占整机，直接改为联合申请 */
+  private async acquireHeld(ctx: ProjectContext, session: string, task: Task, def: MutexResourceDef): Promise<AcquireResult> {
+    const project = ctx.cfg.slug
+    const taken = mutexHolderOf(this.service.mutexLocks(), def.id) !== undefined
+    if (!taken && def.checkCommand) await this.check(def, project)
+    await this.ownTask(ctx, session, task.id)
+    const fresh = await this.service.mutateMutex((m, now, history) => {
+      if (!this.service.mutexDef(def.id)) throw new Error(`互斥资源 ${def.id} 已被删除`)
+      if (m.queue.some((w) => w.resource === def.id && w.project === project && w.task === task.id)) return false
+      enqueueWaiter(m, { resource: def.id, project, task: task.id, priority: task.priority, cls: 0, held: session }, now)
+      history(def.id, `${project} ${task.id} 持有本机独占，申请「${def.name}」`)
+      return true
+    })
+    if (fresh) await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { note: `申请「${def.name}」（${def.id}），等协调者决定；期间保留本机独占，不挂起` })
+    return {
+      granted: false,
+      text:
+        `「${def.name}」（${def.id}）要等协调者决定，一般很快，最多约 10 分钟。期间 ${task.id} 保留独占、不挂起：可以先做不需要它的部分，没有就结束本轮，结果会通知你；拿到之前不要启动它，也不要轮询。` +
+        `协调者先不给时，app 会通知你保存进度并释放独占，以后两个一起给。`
+    }
+  }
+
+  /** 不再等：撤掉持有独占时的申请 */
+  private dropHeld(project: string, task: string, resource: string): Promise<boolean> {
+    return this.service.mutateMutex((m, _now, history) => {
+      const w = m.queue.find((x) => x.resource === resource && x.project === project && x.task === task && x.held !== undefined)
+      if (!w) return false
+      dequeueWaiter(m, resource, project, task)
+      history(resource, `${project} ${task} 取消申请`)
+      return true
+    })
+  }
+
   async release(ctx: ProjectContext, session: string, taskId: string, ref: string): Promise<string> {
     const def = this.resolve(ref)
     await this.ownTask(ctx, session, taskId)
@@ -208,6 +251,7 @@ export class MutexOps {
       if (h) history(def.id, `${h.project} ${h.task} 释放「${def.name}」（用了 ${formatDuration(now - Date.parse(h.acquiredAt))}）`)
       return h
     })
+    if (!released && (await this.dropHeld(ctx.cfg.slug, taskId, def.id))) return `已取消 ${taskId} 对「${def.name}」（${def.id}）的申请`
     if (!released) return `${taskId} 没有占用「${def.name}」（${def.id}），不需要释放`
     this.afterRelease(def.id)
     void this.h.checkDispatch()
@@ -344,7 +388,7 @@ export class MutexOps {
   }
 
   private wantsQueue(ctx: ProjectContext, t: Task, tasks: readonly Task[], phases: readonly Phase[], now: number): string[] {
-    if (t.status === 'blocked') return mutexWaits(t).filter((id) => this.service.mutexDef(id))
+    if (t.status === 'blocked') return this.voided(ctx.cfg.slug, t) ? [] : mutexWaits(t).filter((id) => this.service.mutexDef(id))
     if (t.status !== 'todo') return []
     const claims = mutexClaims(t.resources).filter((id) => this.service.mutexDef(id))
     // 还不能开工的（等依赖、暂停、时段外……）先不排队，免得占着靠前的位置
@@ -352,8 +396,15 @@ export class MutexOps {
     return claims
   }
 
+  /** 挂起的任务在等的独占申请已经撤回：和它一起等的互斥资源也不再排 */
+  private voided(project: string, t: Task): boolean {
+    return t.blockedOn?.resources?.some((r) => r.startsWith('XR-')) === true && !this.service.activeRequestOf(project, t.id)
+  }
+
   /** 排队项是否还成立 */
   private stillWaiting(t: Task, w: MutexWaiter): boolean {
+    if (w.held !== undefined) return t.status === 'in_progress' && t.assignee === w.held
+    if (t.status === 'blocked' && this.voided(w.project, t)) return false
     if (t.status === 'blocked') return mutexWaits(t).includes(w.resource) || (w.resume === true && isYieldReason(t.blockedOn?.reason))
     return t.status === 'todo' && (w.resume === true || mutexClaims(t.resources).includes(w.resource))
   }
@@ -421,6 +472,11 @@ export class MutexOps {
     if (!task) return undefined
     const resources = this.needs(w.project, task)
     const locks = this.service.mutexLocks()
+    if (w.held !== undefined) {
+      const wanted = this.heldWants(w.project, w.task)
+      const ok = task.status === 'in_progress' && task.assignee === w.held && wanted.every((r) => this.service.mutexDef(r) && !mutexHolderOf(locks, r))
+      return ok ? { ctx, task, held: w.held, resources: wanted } : undefined
+    }
     if (resources.some((r) => !this.service.mutexDef(r) || mutexHolderOf(locks, r))) return undefined
     if (task.status === 'blocked') {
       const b = task.blockedOn
@@ -468,16 +524,132 @@ export class MutexOps {
     return first !== undefined && first.waiter.cls <= priorityClass(task.priority)
   }
 
-  /** 任务正持有整机独占：发放独占时已经问过，它要的互斥资源不再问，免得整机空等 */
-  private holdsExclusive(project: string, task: string): boolean {
+  /** 任务正持有本机独占时，返回它的申请 */
+  private exclusiveOf(project: string, task: string): ExclusiveRequest | undefined {
     const s = this.service.stateOf()
     const r = s.phase === 'exclusive' ? this.service.activeRequestOf(project, task) : undefined
-    return r !== undefined && r.id === s.request
+    return r?.status === 'running' && r.id === s.request ? r : undefined
+  }
+
+  /** 持有独占、原地等着的任务要的互斥资源 */
+  private heldWants(project: string, task: string): string[] {
+    return this.service.mutexLocks().queue.filter((w) => w.project === project && w.task === task && w.held !== undefined).map((w) => w.resource)
+  }
+
+  /** 协调者已经同意和独占一起给 */
+  private jointlyAllowed(c: Candidate): boolean {
+    const r = c.held === undefined ? this.exclusiveOf(c.ctx.cfg.slug, c.task.id) : undefined
+    return !!r?.joint && !r.handback && c.resources.every((x) => r.joint?.mutexes.includes(x))
+  }
+
+  // ---------- 联合申请（D-147）：持有独占的任务拿不到互斥资源时，交回独占，以后两个一起给 ----------
+
+  /**
+   * 核对持有独占、又在等互斥资源的任务：先不给或此刻用不了的改为联合申请；独占已经没了的按普通申请挂起排队。
+   * 全部依据落盘的状态判断，中途退出后重启会接着做。
+   */
+  private async settleHolders(): Promise<void> {
+    const failed = (what: string) => (e: unknown) => console.error(`[互斥资源] ${what}失败，下一轮再试：`, errMsg(e))
+    for (const r of this.service.snapshot().requests) if (r.joint) await this.reconcileJoint(r).catch(failed(`核对联合申请 ${r.id} `))
+    const seen = new Set<string>()
+    for (const w of [...this.service.mutexLocks().queue]) {
+      const key = keyOf(w.project, w.task)
+      const ctx = this.openProject(w.project)
+      if (seen.has(key) || this.inFlight.has(key) || !ctx) continue
+      seen.add(key)
+      const xr = this.exclusiveOf(w.project, w.task)
+      if ((!xr && w.held === undefined) || xr?.handback) continue
+      const t = await ctx.board.getTask(w.task).catch(() => undefined)
+      if (!t) continue
+      const locks = this.service.mutexLocks()
+      const wants = w.held === undefined ? this.needs(w.project, t) : this.heldWants(w.project, w.task)
+      const stuck = wants.some((id) => !this.service.mutexDef(id) || mutexHolderOf(locks, id) || this.nextCheckAt.has(id))
+      // 已有联合申请的：以它为准，留着的旧答复不算
+      const deferred = this.grants.active && !xr?.joint ? this.grants.entry(key)?.deferred : undefined
+      // 还没派出的由 handBackStalled 退回；同时写着等独占的正由授锁流程处理
+      const idle = t.status === 'todo' || t.blockedOn?.resources?.some((x) => x.startsWith('XR-'))
+      if (w.held !== undefined && (!xr || (!this.grants.active && stuck))) await this.suspendHeld(ctx, t, wants).catch(failed(`挂起 ${key} `))
+      else if (xr && this.grants.active && (deferred || (stuck && !idle))) await this.beginJoint(ctx, t, xr, deferred).catch(failed(`为 ${key} 登记联合申请`))
+    }
+  }
+
+  /** 已经没有独占（或不再由协调者安排）：和普通的中途申请一样挂起排队 */
+  private async suspendHeld(ctx: ProjectContext, t: Task, wants: string[]): Promise<void> {
+    const names = this.namesOf(wants)
+    await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { resources: wants }, note: `没有拿到${names}，已挂起并排队；空出来且有合适的空闲 worker 时自动恢复并派单` })
+    await this.service.mutateMutex((m) => {
+      for (const w of m.queue) if (w.project === ctx.cfg.slug && w.task === t.id) this.unhold(w)
+    })
+    if (t.assignee) this.notify(ctx, t.assignee, `mutex-suspended:${t.id}:${this.clock.now()}`, `[flagship-event] ${t.id} 申请的${names}没有拿到，任务已挂起并排队。请提交 WIP，用 task_update(id="${t.id}", note=…) 写明做到哪、拿到后下一步做什么，然后结束本轮；空出来后 app 会自动恢复并派单。`)
+  }
+
+  /** 改为普通排队：按任务优先级分级，不再排最前 */
+  private unhold(w: MutexWaiter): void {
+    delete w.held
+    w.cls = priorityClass(w.priority)
+  }
+
+  private namesOf(ids: readonly string[]): string {
+    return ids.map((id) => `「${this.service.mutexDef(id)?.name ?? id}」`).join('、')
+  }
+
+  /**
+   * 登记联合申请。一次写盘里完成：释放已占着的互斥资源、全部排队、申请记下要一起给的资源并开始交回独占；
+   * 独占要等任务挂起、worker 收尾后才真正释放（stepLock），所以不会出现释放了却没有登记的情况。
+   */
+  private async beginJoint(ctx: ProjectContext, t: Task, xr: ExclusiveRequest, deferred: GrantDeferral | undefined): Promise<void> {
+    const project = ctx.cfg.slug
+    const worker = t.status === 'in_progress' ? t.assignee : undefined
+    const graceMs = (this.service.def()?.preemptGraceMin ?? 0) * 60_000
+    const mine = this.service.mutexLocks().holders.filter((h) => h.project === project && h.task === t.id).map((h) => h.resource)
+    const mutexes = [...new Set([...mine, ...this.needs(project, t)])].filter((id) => this.service.mutexDef(id))
+    const joint = await this.service.mutateMutex((m, now, history, requests) => {
+      const r = requests.find((x) => x.id === xr.id)
+      if (r?.status !== 'running' || r.handback) return undefined
+      for (const id of mutexes) {
+        releaseHolder(m, id, project, t.id, now)
+        this.unhold(enqueueWaiter(m, { resource: id, project, task: t.id, priority: t.priority }, now))
+        history(id, `${project} ${t.id} 改为和本机独占一起申请`)
+      }
+      r.joint = { mutexes, ...(deferred ? { deferred: structuredClone(deferred) } : {}) }
+      r.handback = { at: new Date(now).toISOString(), until: new Date(now + graceMs).toISOString(), ...(worker === undefined ? {} : { worker }) }
+      return structuredClone(r)
+    })
+    for (const id of mine) this.afterRelease(id)
+    if (joint) await this.reconcileJoint(joint)
+    void this.service.tick().catch((e: unknown) => console.error('[互斥资源] 交回独占失败：', errMsg(e)))
+  }
+
+  /** 让任务状态和已登记的联合申请一致：还没挂起的挂起并通知 worker；申请撤回的说明作废 */
+  private async reconcileJoint(r: ExclusiveRequest): Promise<void> {
+    const ctx = this.openProject(r.project)
+    const joint = r.joint
+    if (!ctx || !joint) return
+    const t = await ctx.board.getTask(r.task).catch(() => undefined)
+    if (!t) return
+    if (r.status === 'cancelled' || r.status === 'done') {
+      await this.service.mutateMutex((_m, _now, _history, requests) => {
+        const x = requests.find((y) => y.id === r.id)
+        if (x) delete x.joint
+      })
+      if (!FINISHED.has(t.status)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note: `独占申请 ${r.id} 已撤回，和${this.namesOf(joint.mutexes)}的联合申请作废；任务保持${t.status === 'blocked' ? '挂起，由 Architect 决定怎么继续' : '现状'}` })
+      return
+    }
+    const leaving = r.status === 'running' && r.handback !== undefined
+    if (!(t.status === 'in_progress' && (leaving || r.status !== 'running')) && !(t.status === 'todo' && leaving) && !(leaving && t.status === 'blocked' && !t.blockedOn?.resources?.includes(r.id))) return
+    const names = this.namesOf(joint.mutexes)
+    const why = joint.deferred ? `协调者先不给：${joint.deferred.reason}（等 ${grantWaitText(joint.deferred.wait)}）` : `${names}此刻用不了`
+    await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, {
+      ...(t.status === 'blocked' ? {} : { status: 'blocked' as const }),
+      waitFor: { resources: [r.id, ...joint.mutexes] },
+      note: `${why}。已挂起并释放本机独占和占着的互斥资源，改为一起申请本机独占（${r.id}，沿用原来的批准）和${names}，两个都能给时自动恢复`
+    })
+    if (t.status === 'in_progress' && t.assignee) this.notify(ctx, t.assignee, `joint:${t.id}:${r.handback?.at ?? r.id}`, jointSuspendedMessage(t.id, names, why, this.service.def()?.preemptGraceMin ?? 0))
   }
 
   private itemOf(c: Candidate): GrantItem {
     const project = c.ctx.cfg.slug
-    return { key: keyOf(project, c.task.id), kind: 'mutex', project, task: c.task.id, resources: c.resources }
+    return { key: keyOf(project, c.task.id), kind: 'mutex', project, task: c.task.id, resources: c.resources, ...(this.exclusiveOf(project, c.task.id) ? { holding: true as const } : {}) }
   }
 
   /** 用户要「现在就给」时核对硬条件；不能给就抛出原因 */
@@ -515,14 +687,16 @@ export class MutexOps {
         const c = await this.candidateOf(w, now)
         if (!c || c.resources.some((r) => (this.nextCheckAt.get(r) ?? 0) > now)) continue
         found.set(key, c)
-        if (this.holdsExclusive(w.project, w.task)) direct.push(key)
+        if (this.jointlyAllowed(c)) direct.push(key)
         // 没问过的要先通过占用检查；问过的等答复来了再检查，不必一直跑
-        else if (!this.grants.needsAsk(key) || (this.checksPassed(w.project, c.resources) && !(await c.ctx.mainTasks.gate(c.task)))) ready.push(this.itemOf(c))
+        else if (!this.grants.needsAsk(key) || (this.checksPassed(w.project, c.resources) && !(await this.taskHeld(c)))) ready.push(this.itemOf(c))
       }
-      this.grants.sync('mutex', { alive: new Set(order), ready, hold })
+      // 有联合申请的由独占那条一起问，不单独留记录
+      const alone = order.filter((key) => !this.service.snapshot().requests.some((r) => r.joint && keyOf(r.project, r.task) === key && this.service.activeRequestOf(r.project, r.task)?.id === r.id))
+      this.grants.sync('mutex', { alive: new Set(alone), ready, hold })
       for (const key of [...direct, ...this.grants.allowed('mutex', order)]) {
         const c = found.get(key)
-        if (!c || !this.checksPassed(c.ctx.cfg.slug, c.resources) || (await c.ctx.mainTasks.gate(c.task))) continue
+        if (!c || !this.checksPassed(c.ctx.cfg.slug, c.resources) || (await this.taskHeld(c))) continue
         if (await this.grant(c)) this.grants.consume(key)
         else failed.add(key)
         again = true // 占用变了：重新看剩下的
@@ -539,10 +713,16 @@ export class MutexOps {
     for (const ctx of this.h.contexts.values()) {
       if (ctx.activated) await this.sync(ctx).catch((e: unknown) => console.error(`[互斥资源] ${ctx.cfg.slug} 对账失败：`, errMsg(e)))
     }
+    await this.settleHolders()
     if (this.grants.active) await this.arbitratedPass()
     else await this.fifoPass()
     await this.remind()
     this.schedule()
+  }
+
+  /** 主任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
+  private async taskHeld(c: Candidate): Promise<boolean> {
+    return c.held === undefined && (await c.ctx.mainTasks.gate(c.task)) !== undefined
   }
 
   private async fifoPass(): Promise<void> {
@@ -554,7 +734,7 @@ export class MutexOps {
         if (mutexHolderOf(locks, def.id) || mutexQueueOf(locks, def.id).length === 0) continue
         const found = await this.firstCandidate(def.id, this.clock.now(), failed)
         if (!found || !this.checksPassed(found.candidate.ctx.cfg.slug, found.candidate.resources)) continue
-        if (!(await found.candidate.ctx.mainTasks.gate(found.candidate.task)) && (await this.grant(found.candidate))) again = true
+        if (!(await this.taskHeld(found.candidate)) && (await this.grant(found.candidate))) again = true
         else {
           failed.add(keyOf(found.candidate.ctx.cfg.slug, found.candidate.task.id))
           again = true // 换队列里的下一个试
@@ -636,13 +816,16 @@ export class MutexOps {
   /** 授予 + 解除挂起 + 派单；任何一步失败都退回占用，任务回到原排队位置 */
   private async grant(c: Candidate): Promise<boolean> {
     const { ctx, task, assignment, resources } = c
+    if (c.held !== undefined) return this.grantHeld(c, c.held)
+    if (!assignment) return false
     const project = ctx.cfg.slug
     const key = keyOf(project, task.id)
     if (this.inFlight.has(key)) return false
     this.inFlight.add(key)
     try {
-      const names = resources.map((r) => `「${this.service.mutexDef(r)?.name ?? r}」`).join('、')
-      const ok = await this.service.mutateMutex((m, now, history) => {
+      const names = `${this.exclusiveOf(project, task.id) ? '本机独占和' : ''}${this.namesOf(resources)}`
+      let joint: ExclusiveRequest['joint']
+      const ok = await this.service.mutateMutex((m, now, history, requests) => {
         if (resources.some((r) => !this.service.mutexDef(r) || mutexHolderOf(m, r))) return false
         if (!m.queue.some((w) => w.project === project && w.task === task.id)) return false
         for (const resource of resources) {
@@ -650,6 +833,10 @@ export class MutexOps {
           m.holders.push({ resource, project, task: task.id, worker: assignment.worker, acquiredAt: new Date(now).toISOString(), ticket })
           history(resource, `授予 ${project} ${task.id} 并派单`)
         }
+        // 联合申请到此完成：之后再要互斥资源重新问
+        const r = requests.find((x) => x.project === project && x.task === task.id && x.status === 'running')
+        joint = r?.joint
+        delete r?.joint
         return true
       })
       if (!ok) return false
@@ -658,7 +845,9 @@ export class MutexOps {
         await ctx.board.dispatchTask(task.id, assignment.worker, `${assignment.text}，已取得${names}`)
       } catch (e) {
         console.error(`[互斥资源] 派发 ${project} ${task.id} → ${assignment.worker} 失败，退回占用：`, errMsg(e))
-        await this.service.mutateMutex((m, _now, history) => {
+        await this.service.mutateMutex((m, _now, history, requests) => {
+          const r = requests.find((x) => x.project === project && x.task === task.id && x.status === 'running')
+          if (r && joint) r.joint = joint
           for (const h of m.holders.filter((x) => x.project === project && x.task === task.id)) {
             returnTicket(m, h)
             history(h.resource, `${project} ${task.id} 派单失败，退回占用，任务回到原排队位置`)
@@ -676,6 +865,29 @@ export class MutexOps {
     } finally {
       this.inFlight.delete(key)
     }
+  }
+
+  /** 持有独占、原地等着的任务：直接记为占用并通知它继续 */
+  private async grantHeld(c: Candidate, worker: string): Promise<boolean> {
+    const { ctx, task, resources } = c
+    const project = ctx.cfg.slug
+    const ok = await this.service.mutateMutex((m, now, history) => {
+      if (resources.some((r) => !this.service.mutexDef(r) || mutexHolderOf(m, r) || !m.queue.some((w) => w.resource === r && w.project === project && w.task === task.id && w.held === worker))) return false
+      for (const resource of resources) {
+        dequeueWaiter(m, resource, project, task.id)
+        m.holders.push({ resource, project, task: task.id, worker, acquiredAt: new Date(now).toISOString() })
+        history(resource, `${project} ${task.id} 取得「${this.service.mutexDef(resource)?.name ?? resource}」（持有本机独占）`)
+      }
+      return true
+    })
+    if (!ok) return false
+    for (const r of resources) {
+      this.cleared.delete(r)
+      const def = this.service.mutexDef(r)
+      if (def) this.notify(ctx, worker, `mutex-held:${task.id}:${r}:${this.clock.now()}`, mutexHeldGrantedMessage(task.id, def))
+    }
+    await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { note: `已拿到${this.namesOf(resources)}，本机独占保留` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
+    return true
   }
 
   private newTicket(m: MutexLocks, resource: string, project: string, task: Task, now: number): MutexWaiter {

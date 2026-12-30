@@ -6,80 +6,15 @@ import { COORDINATOR_IDLE_MS, CoordinatorService, NETWORK_RETRY_MS } from '../..
 import type { CoordinatorQueries } from '../../../src/main/coordinator/queries'
 import { COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, COORDINATOR_TOOLS } from '../../../src/main/coordinator/tools'
 import { deliveryOf } from '../../../src/main/coordinator/transcript'
-import type { ChatProcess } from '../../../src/main/project/setupAssistant'
 import type { SetupRuntimeConfig } from '../../../src/main/project/setupRuntime'
 import type { CoordinatorPush } from '../../../src/shared/coordinator'
 import { manualClock, type ManualClock } from '../../helpers/clock'
+import { FakeProc } from '../../helpers/fakeCoordinatorProc'
 import { waitFor } from '../../helpers/waitFor'
 
 const Q1 = '00000000-0000-4000-8000-000000000001'
 const Q2 = '00000000-0000-4000-8000-000000000002'
 const Q3 = '00000000-0000-4000-8000-000000000003'
-
-interface Line {
-  uuid: string
-  message: { content: string }
-}
-
-class FakeProc implements ChatProcess {
-  lines: Line[] = []
-  kills: string[] = []
-  private out: ((c: string) => void)[] = []
-  private err: ((c: string) => void)[] = []
-  private exits: ((code: number | null) => void)[] = []
-  private done: { code: number | null } | undefined
-  constructor(
-    readonly args: string[],
-    private readonly transcript: (row: unknown) => void
-  ) {}
-  write(d: string): void {
-    const l = JSON.parse(d) as Line
-    this.lines.push(l)
-    this.transcript({ type: 'user', uuid: l.uuid, message: { role: 'user', content: l.message.content } })
-  }
-  onStdout(cb: (c: string) => void): void {
-    this.out.push(cb)
-  }
-  onStderr(cb: (c: string) => void): void {
-    this.err.push(cb)
-  }
-  onExit(cb: (code: number | null) => void): void {
-    if (this.done) cb(this.done.code)
-    else this.exits.push(cb)
-  }
-  kill(s: 'SIGTERM' | 'SIGKILL'): void {
-    this.kills.push(s)
-    this.exit(null)
-  }
-  emit(...rows: unknown[]): void {
-    for (const cb of this.out) cb(rows.map((r) => `${JSON.stringify(r)}\n`).join(''))
-  }
-  fail(text: string, code: number): void {
-    for (const cb of this.err) cb(text)
-    this.exit(code)
-  }
-  exit(code: number | null): void {
-    if (this.done) return
-    this.done = { code }
-    for (const cb of this.exits.splice(0)) cb(code)
-  }
-  /** 写会话记录：答完一轮 */
-  record(text: string): void {
-    this.transcript({ type: 'assistant', message: { id: `m-${text}`, content: [{ type: 'text', text }], stop_reason: 'end_turn' } })
-  }
-  answer(text: string): void {
-    this.record(text)
-    this.emit(
-      { type: 'stream_event', event: { type: 'message_start', message: { id: `m-${text}` } } },
-      { type: 'assistant', message: { id: `m-${text}`, content: [{ type: 'text', text }] } },
-      { type: 'result', subtype: 'success', is_error: false, result: text }
-    )
-  }
-  arg(name: string): string | undefined {
-    const i = this.args.indexOf(name)
-    return i < 0 ? undefined : this.args[i + 1]
-  }
-}
 
 let dir: string
 let clock: ManualClock
@@ -124,6 +59,7 @@ function make(): CoordinatorService {
     mcpPort: 1,
     sessionName: 'flagship-coordinator',
     queries: {} as CoordinatorQueries,
+    grants: { list: async () => '', answer: async () => [] },
     requests: { send: async () => ({ id: 'X-1', toName: 'demo' }), list: async () => [] },
     notifyUser: (t) => void notified.push(t),
     redact: (t) => t.replaceAll('hunter2', '***'),
@@ -486,6 +422,16 @@ describe('app 发起的事情', () => {
     await lineCount(2)
     const ctx = s.resolveMcp(COORDINATOR_MCP_SESSION, await token())
     expect(() => ctx?.askUser('x')).toThrow('直接在回答里问')
+  })
+
+  it('同组的事情只留最新的一件：还在排队的旧的丢掉', async () => {
+    const s = make()
+    await s.send(Q1, '在吗')
+    await lineCount(1)
+    await s.raise('g1', '申请甲', '甲', 'grant')
+    await s.raise('g2', '申请甲、乙', '甲乙', 'grant')
+    await s.raise('other', '别的', '丙')
+    expect((await s.view()).messages.map((m) => m.title ?? m.text)).toEqual(['在吗', '申请甲、乙', '别的'])
   })
 
   it('关着时不收', async () => {

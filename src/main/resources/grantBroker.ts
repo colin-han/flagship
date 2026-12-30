@@ -11,6 +11,7 @@ import {
   type GrantAnswerResult,
   type GrantArbiter,
   type GrantAskWhy,
+  type GrantDeferral,
   type GrantEntry,
   type GrantInquiry,
   type GrantItem,
@@ -20,6 +21,7 @@ import {
   type GrantsView,
   type GrantWait
 } from '../../shared/resourceGrants'
+import { LOCAL_COMPUTE } from '../../shared/resources'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 
 export const GRANTS_FILE = 'resource-grants.json'
@@ -144,8 +146,18 @@ export class GrantBroker {
     }
     for (const item of ready.values()) {
       const e = this.entry(item.key)
-      if (e) Object.assign(e, item)
-      if (e) delete e.away
+      if (e) {
+        // 要的资源变多了：之前的询问和答复不包括新的，重新问
+        const more = item.resources.some((r) => !e.resources.includes(r))
+        delete e.holding
+        delete e.joint
+        delete e.away
+        Object.assign(e, item)
+        if (more && e.phase !== 'idle' && e.phase !== 'new') {
+          e.why = 'changed'
+          this.queue(e, item)
+        }
+      }
       if (this.needsAsk(item.key)) this.queue(e, item)
     }
     const order = [...s.alive]
@@ -196,6 +208,14 @@ export class GrantBroker {
     this.d.kick()
   }
 
+  /** 对另一条申请的「先不给」转到这一条上（持有独占的任务改为联合申请）；已经有记录的以现有的为准 */
+  adopt(item: GrantItem, deferred: GrantDeferral): void {
+    if (this.entry(item.key)) return
+    this.f.entries.push({ ...item, version: this.f.nextVersion++, phase: 'deferred', askedAt: deferred.at, deferred: structuredClone(deferred) })
+    void this.changed()
+    this.schedule()
+  }
+
   // ---------- 调度方答复 ----------
 
   /** 逐条处理；没有接受的写明原因，可以改了再答。deferred 的申请可以随时改答复 */
@@ -238,6 +258,7 @@ export class GrantBroker {
     if (tasks.length === 0 && resources.length === 0 && until === undefined) return '先不给要写明等什么：某些任务结束、某个资源空出来，或到某个时间'
     if (until !== undefined && !Number.isFinite(Date.parse(until))) return `时间写法不对：${until}（要用 ISO 时间）`
     const own = this.entry(a.key)
+    if (own?.holding && resources.includes(LOCAL_COMPUTE)) return `${LOCAL_COMPUTE} 现在就是它自己占着，先不给它就会释放，不能等这个`
     for (const t of tasks) {
       if ((await this.d.taskState(t.project, t.task)) === undefined) return `任务 ${t.project} ${t.task} 不存在`
       if (own?.project === t.project && own.task === t.task) return `${t.project} ${t.task} 就是在等资源的任务，不能等它自己结束`
@@ -348,6 +369,8 @@ export class GrantBroker {
         resources: [...e.resources],
         version: e.version,
         ...(e.reason === undefined ? {} : { reason: e.reason }),
+        ...(e.holding ? { holding: e.holding } : {}),
+        ...(e.joint ? { joint: e.joint } : {}),
         ...(e.why === undefined ? {} : { why: e.why }),
         ...(e.last === undefined ? {} : { last: structuredClone(e.last) })
       }))

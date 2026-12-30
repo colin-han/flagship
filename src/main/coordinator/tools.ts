@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { XThread } from '../../shared/crossProject'
+import type { GrantAnswer, GrantAnswerResult } from '../../shared/resourceGrants'
 import { formatMinute, type MemoryStore } from '../store/memoryStore'
 import { LIST_DEFAULT, LIST_MAX, type CoordinatorQueries } from './queries'
 
@@ -10,8 +11,8 @@ export const COORDINATOR_MCP_SESSION = 'coordinator'
 /** memory 文件名 */
 export const COORDINATOR_MEMORY = 'coordinator'
 
-/** 协调者的全部工具：查询、它自己的 memory、向 Architect 提请求和给用户留言；没有任何能修改项目的 */
-export const COORDINATOR_TOOLS = ['project_list', 'waiting_list', 'task_list', 'task_get', 'discussion_list', 'discussion_get', 'session_list', 'scheduler_list', 'resource_list', 'quota_get', 'request_send', 'request_list', 'ask_user', 'memory_get', 'memory_append', 'memory_update'] as const
+/** 协调者的全部工具：查询、它自己的 memory、向 Architect 提请求、给用户留言和决定资源何时发放；没有任何能修改项目的 */
+export const COORDINATOR_TOOLS = ['project_list', 'waiting_list', 'task_list', 'task_get', 'discussion_list', 'discussion_get', 'session_list', 'scheduler_list', 'resource_list', 'quota_get', 'request_send', 'request_list', 'ask_user', 'grant_list', 'grant_answer', 'memory_get', 'memory_append', 'memory_update'] as const
 
 /** 向各项目 Architect 提请求 */
 export interface CoordinatorRequests {
@@ -19,8 +20,15 @@ export interface CoordinatorRequests {
   list: () => Promise<XThread[]>
 }
 
+/** 决定已批准的资源申请何时发放 */
+export interface CoordinatorGrants {
+  list: () => Promise<string>
+  answer: (answers: GrantAnswer[]) => Promise<GrantAnswerResult[]>
+}
+
 export interface CoordinatorToolContext {
   requests: CoordinatorRequests
+  grants: CoordinatorGrants
   /** 把当前这条回答标成「等用户答复」，答完后发系统通知 */
   askUser: (summary: string) => void
   queries: CoordinatorQueries
@@ -76,6 +84,39 @@ export function registerCoordinatorTools(server: McpServer, ctx: CoordinatorTool
   server.registerTool('scheduler_list', { description: '各项目的计划任务：什么时候运行、上次运行', inputSchema: { project: anyProject } }, (i) => run(() => q.schedulerList(i.project)))
   server.registerTool('resource_list', { description: '全局资源：本机独占、互斥资源、外部条件现在谁在用、谁在排队', inputSchema: {} }, () => run(() => q.resourceList()))
   server.registerTool('quota_get', { description: 'Claude 账号的 5 小时与每周额度用量', inputSchema: {} }, () => run(() => q.quota()))
+
+  server.registerTool('grant_list', { description: '待发放的资源申请（含 key、version 和现在的答复）、最近的决定和当前占用', inputSchema: {} }, () => run(async () => ctx.redact(await ctx.grants.list())))
+  server.registerTool(
+    'grant_answer',
+    {
+      description: '答复资源申请：give=true 给；give=false 先不给，必须写 reason 和 wait（等什么）。还在等的申请可以随时改答复。没被接受的按返回的原因改了再答。几个都给时，数组先后就是发放先后',
+      inputSchema: {
+        answers: z
+          .array(
+            z.object({
+              key: z.string(),
+              version: z.number().int(),
+              give: z.boolean(),
+              reason: z.string().max(500).optional(),
+              wait: z
+                .object({
+                  tasks: z.array(z.object({ project: z.string(), task: z.string().regex(/^TK-\d+$/) })).optional().describe('这些任务都结束'),
+                  resources: z.array(z.string()).optional().describe('这些资源都空出来：local:compute 或 MX-n'),
+                  until: z.string().optional().describe('到这个时间（ISO）')
+                })
+                .optional()
+            })
+          )
+          .min(1)
+          .max(50)
+      }
+    },
+    ({ answers }) =>
+      run(async () => {
+        const results = await ctx.grants.answer(answers.map((a): GrantAnswer => (a.give ? { key: a.key, version: a.version, give: true, ...(a.reason ? { reason: ctx.redact(a.reason) } : {}) } : { key: a.key, version: a.version, give: false, reason: ctx.redact(a.reason ?? ''), wait: a.wait ?? {} })))
+        return results.map((r) => `${r.key}：${r.ok ? '已接受' : `没有接受：${r.error}`}`).join('\n')
+      })
+  )
 
   server.registerTool(
     'request_send',
