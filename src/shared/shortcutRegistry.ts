@@ -25,6 +25,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'openPrimary', group: '全局导航', keys: '⌘1~9', desc: '打开右栏第 n 个讨论 / 任务的详情并聚焦输入框（先讨论、后任务）' },
   { id: 'openAux', group: '全局导航', keys: '⌥⌘1~9', desc: '打开左栏第 n 个 Monitor / scheduler 的详情（先 Monitor、后 scheduler）' },
   { id: 'roadmap', group: '全局导航', keys: '⇧⌘M', desc: '打开 / 关闭 Roadmap 面板（阶段列表与进度）' },
+  { id: 'questionCycle', group: '全局导航', keys: '⌘D', desc: '逐个打开等你回答的讨论：先没看过的，再按右栏顺序；走完回到第一个；没有时提示（输入框里也生效；有确认框或干预终端时不响应）' },
     { id: 'switchProject', group: '全局导航', keys: '⌃1~9', desc: '切换到第 n 个已启动的项目（按项目显示名字母序编号，未启动的不计）' },
   { id: 'showShortcuts', group: '全局导航', keys: '⌘/', desc: '显示 / 关闭快捷键列表', accelerator: 'CmdOrCtrl+/' },
   { id: 'hold', group: '全局导航', keys: '按住 ⌘ / ⌥', desc: '立即在对应入口旁显示快捷键提示（松开后消失）' },

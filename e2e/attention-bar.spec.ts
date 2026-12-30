@@ -8,8 +8,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 主入口输入框上方的「新消息」摘要条（TK-457 / TK-464）：只显示未读的讨论（有未读 agent 消息）与未读的任务回复；
- * 点击打开第一项，打开即已读，条目随之消失；已读但仍等你回答的讨论不在这里；Monitor 待批准与配置变更不在这里。
+ * 主入口输入框上方的「等你回答」提醒条（TK-457 / TK-464 / TK-648）：只显示等待回答（needs-user）且有未读 agent 消息的讨论；
+ * 点击打开第一项，打开即已读，条目随之消失；已读但仍等你回答的讨论不在这里；进行中的讨论、任务留言与 Monitor 待批准、配置变更都不在这里。
  */
 
 let app: AppInstance
@@ -77,7 +77,7 @@ test('Monitor 待批准与配置变更待确认不在摘要条里（它们有各
   await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
 })
 
-test('未读讨论：计数、点击打开即已读、条目消失；已读但仍等你回答的讨论不显示', async () => {
+test('未读的等待回答讨论：计数、点击打开即已读、条目消失；已读但仍等你回答的讨论不显示', async () => {
   const page = app.window
   seedDiscussion('D-31', '要不要加深色主题', 'needs-user')
   seedDiscussion('D-32', '默认端口用哪个', 'needs-user')
@@ -87,19 +87,16 @@ test('未读讨论：计数、点击打开即已读、条目消失；已读但�
   const bar = page.locator('[data-testid="attention-bar"]')
   await expect(bar).toBeVisible({ timeout: 30_000 })
   // 三个讨论都有未读 agent 消息（不论状态）
-  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('3 个讨论有新消息')
+  // 只有两个等待回答的讨论计入（D-33 进行中不提醒）
+  const chip = bar.locator('[data-testid="attention-discussion"]')
+  await expect(chip).toHaveText('2 个讨论')
   await page.screenshot({ path: screenshotPath('200-attention-bar') })
 
-  // 点击打开第一项：打开即已读，计数减一
-  const chip = bar.locator('[data-testid="attention-discussion"]')
+  // 点击打开第一项：打开即已读，剩一个时直接显示编号和标题
   await chip.click()
   await expect(page.locator('[data-testid="detail-drawer"], .detail-drawer').first()).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(chip).toHaveText('2 个讨论有新消息')
-
-  await chip.click()
-  await page.keyboard.press('Escape')
-  await expect(chip).toHaveText('1 个讨论有新消息')
+  await expect(chip).toHaveText(/^D-3[12] /)
 
   await chip.click()
   await page.keyboard.press('Escape')
@@ -109,4 +106,35 @@ test('未读讨论：计数、点击打开即已读、条目消失；已读但�
   await expect(page.locator('[data-testid="timeline"]')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
   await page.screenshot({ path: screenshotPath('201-attention-after-read') })
+})
+
+test('⌘D 逐个打开等你回答的讨论；提醒栏上一直显示 ⌘D 提示', async () => {
+  const page = app.window
+  seedDiscussion('D-34', '第三个问题：是否保留旧接口', 'needs-user')
+  seedDiscussion('D-35', '第四个问题：日志保留几天', 'needs-user')
+  await page.reload()
+
+  const bar = page.locator('[data-testid="attention-bar"]')
+  await expect(bar).toBeVisible({ timeout: 30_000 })
+  // 提示不随按键：没有按住 ⌘ 也显示
+  await expect(bar.locator('[data-testid="kbd-hint"]')).toHaveText('⌘D')
+  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('2 个讨论')
+  await page.screenshot({ path: screenshotPath('202-attention-question-cycle') })
+
+  const drawer = page.locator('[data-testid="detail-drawer"], .detail-drawer').first()
+  // 第一次按 ⌘D：两个都没看过，先打开其中一个（按顺序）
+  await page.keyboard.press('Meta+KeyD')
+  await expect(drawer).toBeVisible()
+  const firstTitle = /第三个问题/.test((await drawer.textContent()) ?? '') ? '第三个问题' : '第四个问题'
+  const secondTitle = firstTitle === '第三个问题' ? '第四个问题' : '第三个问题'
+  await expect(drawer).toContainText(firstTitle)
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+
+  // 关闭后再按一次：接着走到下一个（它未读，打开即已读）
+  await page.keyboard.press('Meta+KeyD')
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toContainText(secondTitle)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
 })

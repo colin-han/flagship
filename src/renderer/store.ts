@@ -85,6 +85,9 @@ interface UiState {
   closeSearch(): void
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
+  /** 快捷键的一句话提示（如 ⌘D 没有等待回答的讨论），约 2.5 秒后由提醒条清除；null 为不显示 */
+  questionHint: string | null
+  setQuestionHint(text: string | null): void
   /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
   detailImages: Record<string, DetailImages>
   /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
@@ -365,6 +368,10 @@ export const useStore = create<UiState>((set, get) => {
       set({ search: null })
     },
     heldMods: null,
+    questionHint: null,
+    setQuestionHint(questionHint) {
+      set({ questionHint })
+    },
     drafts: {},
     detailImages: {},
     formDrafts: {},
