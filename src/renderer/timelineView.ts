@@ -65,12 +65,14 @@ export interface TimelineFilter {
   categories: ReadonlySet<EventCategory>
   /** 只看属于这个对象的 */
   object?: string
+  /** 同时显示例行的会话状态变化；类型里选了「会话状态」时也显示 */
+  routine?: boolean
 }
 
 export const EMPTY_FILTER: TimelineFilter = { actors: new Set(), categories: new Set() }
 
 export function isFilterActive(f: TimelineFilter): boolean {
-  return f.actors.size > 0 || f.categories.size > 0 || f.object !== undefined
+  return f.actors.size > 0 || f.categories.size > 0 || f.object !== undefined || f.routine === true
 }
 
 /** 按会话、类型、所属对象过滤（同时选时取交集）；不修改入参，未过滤时原样返回。 */
@@ -87,7 +89,8 @@ export function criteriaOf(f: TimelineFilter): TimelineCriteria {
   return {
     ...(f.actors.size > 0 ? { actors: [...f.actors].sort() } : {}),
     ...(f.categories.size > 0 ? { kinds: kindsIn(f.categories), ...(f.categories.has('other') ? { exceptKinds: KINDS.map(([k]) => k) } : {}) } : {}),
-    ...(f.object !== undefined ? { object: f.object } : {})
+    ...(f.object !== undefined ? { object: f.object } : {}),
+    ...(f.routine || f.categories.has('session') ? { routine: true } : {})
   }
 }
 

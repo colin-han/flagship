@@ -215,11 +215,18 @@ export interface LongRunning {
   summary: string
   command: string
   minutes: number
+  /** 命令和它全部子进程的 CPU 占用合计（TK-635） */
   cpu: number
   /** 开始时间（毫秒时间戳，按快照时刻推算） */
   startedAt: number
   /** 合并进来的子孙进程数（同一条命令的进程链只报最上层，TK-163）；没有为 0 / 缺省 */
   merged?: number
+}
+
+/** 一个进程连同它全部子进程的 CPU 占用。不套用排除列表：命令自己启动的常驻辅助进程也是它在干活。 */
+function treeCpu(procs: readonly ProcInfo[], p: ProcInfo): number {
+  const total = descendantsOf(procs, p.pid, []).reduce((sum, c) => sum + c.cpu, p.cpu)
+  return Math.round(total * 10) / 10
 }
 
 /**
@@ -250,7 +257,7 @@ export function longRunning(procs: readonly ProcInfo[], rootPid: number, minMs: 
       summary: summarizeCommand(p.command),
       command: p.command.slice(0, 2000),
       minutes: Math.floor(p.elapsedMs / 60_000),
-      cpu: p.cpu,
+      cpu: treeCpu(procs, p),
       startedAt: now - p.elapsedMs,
       ...(merged.has(p.pid) ? { merged: merged.get(p.pid) } : {})
     }))

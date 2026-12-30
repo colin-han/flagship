@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { TIMELINE_HIDDEN_KINDS } from '../../shared/misroute'
+import { isRoutineSessionEvent } from '../../shared/routineEvent'
 import { compareEntries, type TimelineCriteria, type TimelineCursor, type TimelineEntry, type TimelinePage, type TimelinePageRequest, type TimelineQuery, type TimelineUpdate } from '../../shared/timeline'
 import type { FlagshipEvent } from '../../shared/types'
 import { previewTimeline } from '../store/timeline/timelineMigration'
@@ -75,7 +76,7 @@ export function readSearch(db: TimelineDb, where: TimelineCriteria, query: strin
 }
 
 /** 别人发来的才算新消息；时间线里不显示的不算。 */
-const countsAsNew = (e: FlagshipEvent): boolean => e.actor !== 'user' && e.kind !== 'routed' && !TIMELINE_HIDDEN_KINDS.has(e.kind)
+const countsAsNew = (e: FlagshipEvent): boolean => e.actor !== 'user' && e.kind !== 'routed' && !TIMELINE_HIDDEN_KINDS.has(e.kind) && !isRoutineSessionEvent(e)
 
 export function readUnread(events: readonly FlagshipEvent[], after: number): { count: number; firstSeq?: number } {
   const fresh = events.filter((e) => e.seq > after && countsAsNew(e))

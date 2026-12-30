@@ -3,6 +3,7 @@ import { decideFollowUp, type FollowUpAction } from '../../../shared/followUp'
 import type { TimelineCriteria, TimelineCursor, TimelineEntry, TimelineQuery } from '../../../shared/timeline'
 import type { Attachment, FlagshipEvent, TaskComment } from '../../../shared/types'
 import { decodeEvent, encodeEvent, encodeLog, answeredIndex, type Entry, type EntryData, type LogRecord, type ObjectRole, type SplitLog } from './records'
+import { ROUTINE_STATUS_GLOBS } from '../../../shared/routineEvent'
 
 /**
  * 每个项目一个的时间线数据库 `timeline.db`（docs/requirements/unified-timeline.md §5）。
@@ -147,6 +148,10 @@ class Interner {
 /** 条目对应的事件类型；合并进讨论记录、留言的，事件类型在 data 里。 */
 const EVENT_KIND = "COALESCE(json_extract(e.data, '$.event.kind'), e.kind)"
 
+/** 与 {@link isRoutineSessionEvent} 同一判断；参数依次是 {@link ROUTINE_STATUS_GLOBS}。 */
+const ROUTINE = `(${EVENT_KIND} = 'session_started' OR (${EVENT_KIND} = 'session_status' AND
+  COALESCE(json_extract(e.data, '$.event.routine'), ${ROUTINE_STATUS_GLOBS.map(() => 'e.body GLOB ?').join(' OR ')})))`
+
 /**
  * o 这一行就是消息「在哪里说的」（与 {@link homeOf} 同一规则）。
  * 提问新建讨论时，题目那条记录并进提问卡片（{@link IN_CARD}），不另算一条。
@@ -189,6 +194,11 @@ function timelineWhere(q: TimelineQuery): { sql: string; params: string[] } {
     if (w.exceptKinds) either.push(`${EVENT_KIND} NOT IN (${marks(w.exceptKinds)})`)
     if (either.length > 0) parts.push(`(${either.join(' OR ')})`)
     params.push(...(w.kinds ?? []), ...(w.exceptKinds ?? []))
+  }
+  // 主时间线在读取时就排除例行状态变化（TK-635），否则一页里可能只剩几条；详情面板不受影响
+  if (q.of === undefined && !w.routine) {
+    parts.push(`NOT ${ROUTINE}`)
+    params.push(...ROUTINE_STATUS_GLOBS)
   }
   return { sql: parts.join(' AND '), params }
 }
