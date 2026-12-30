@@ -30,7 +30,7 @@ volta run yarn check:merge
 |---|---|
 | **每次合并**（轻量段） | `yarn check:merge`：lint 与类型检查、全部普通测试、**与这次改动有关的**耗时测试 |
 | **压力段** | `yarn test:slow`（全部耗时测试）和 `yarn e2e` |
-| **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` / `hot-update.sh` 不能改成只跑一部分 |
+| **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` 不能改成只跑一部分 |
 
 - **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。
 - **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
@@ -107,21 +107,17 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - app 正在集成目录写入文档（讨论定论入库 / 改路径，D-74；原 Artifact 写入）时有 `.git/flagship-artifact.lock`（TK-339）：同步前先等它消失（最多 `ARTIFACT_LOCK_WAIT` 秒，默认 60），仍在就不动 develop；app 看到发布锁也会让路。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后，脚本**默认推送到 `git remote` 列出的全部远端**（按名字排序逐个推；本仓库有 `origin` 与 `github`）：每个远端先 `git push <remote> main:main`，再 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。某个远端的 main 不是本地 main 的祖先（被别人更新过）时，**该远端**拒绝、绝不强推，其余远端照常推完。只要有远端失败，整体 `FLAGSHIP_PUSH=failed`（`FLAGSHIP_PUSH_REASON` 逐个列出失败的远端与原因），不回滚本地发布，脚本以**退出码 3** 结束并逐个远端提示重试命令（如 `git push github main v<版本>`）；没有任何远端则跳过。输出行 `FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed` 列出每个远端的结果，界面完成提示按远端分别显示。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送；`--remote <名>` 可重复，只推这些远端，指定的远端不存在则在发布开始前报错退出（`--no-push` 时不检查）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
-- **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`），热更新同样设 `FLAGSHIP_HOT_SKIP_CHECKS=1` 跳过检查；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
+- **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`）；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
 - bash 脚本须兼容 macOS 自带 bash 3.2：`set -u` 下可能为空的数组一律用 `${ARR[@]+"${ARR[@]}"}` 展开。
 - agent 会话（经 volta 拉起）里裸 `node` 不可用：会话环境带着 volta 的递归保护变量 `_VOLTA_TOOL_RECURSION`，此时 `node` 解析不到项目 pin、本机又没有默认 runtime，报「Node is not available」。`scripts/` 下的 shell 脚本执行 node 一律用 `NODE_CMD`（有 volta 时 `volta run node`，否则 `node`），与 `YARN_CMD`（`volta run yarn`）同一写法，不要直接写裸 `node` 调用。
-- 界面左栏底部显示当前版本号，构建提交是旁边的图标，悬停显示 hash；界面从热更新加载时图标变色，悬停文字带「· 热更新」。
+- 界面左栏底部显示当前版本号，构建提交是旁边的图标，悬停显示 hash。
 
-### 热更新（只改前端的发布，D-24 / TK-181）
+### 发现新版本后的安装与重启
 
-app 检测到发布分支前进后，先判断能否热更新（设置页「只改前端时热更新」，默认开启，可关闭）：
+发布分支前进后一律完整安装：运行 `scripts/install-local.sh` 构建、安装，再重启 app。窗口始终加载 app 自带的界面。只改界面时热更新（D-24）已删除（D-151）；app 启动时会删掉旧版留在数据目录里的 `renderer-overlay/`（只删真实目录，不跟随符号链接）。
 
-- **判定**：`git diff --name-only <有效版本提交>..<发布分支新提交>` 的全部改动都在 `src/renderer/**` 内，外加 `package.json` 只有 `version` 字段变化；**否则一律走完整安装**（`src/shared/**`、`src/main/**`、依赖变化、其他任何文件都算）。判定失败、构建提交未知也走完整安装。完整安装时横幅与日志写明原因，如“含 src/main 改动”。
-- **流程**：`scripts/hot-update.sh <提交> <输出目录>` 在临时 worktree 检出新提交，依次 `install --immutable` / lint / typecheck / test，再 `yarn build`，只取 `out/renderer`；产物原子地放进 `<数据目录>/renderer-overlay/<提交>/`，并写 `renderer-overlay/current.json`（`base` = 当前 app 构建提交、`commit` = overlay 提交、`version`）。日志写 `logs/hot-update-*.log`。任一步失败都退回完整安装。
-- **生效**：沿用重启闸门（TK-52）——有未提交输入时等待，清空后倒计时 10 秒，然后**所有窗口重新加载界面**（按各自当前 hash），不重启 app、不影响 claude 会话；草稿已持久化（TK-68）。界面提示「界面已更新到 vX.Y.Z（热更新）」。
-  - **可取消（TK-444）**：等待与倒计时的提示框（完整安装的重启与热更新的刷新都一样）带「取消」；点击后本次自动重启 / 刷新取消、所有窗口提示框关闭，新版本保持「已就绪，待手动重启」，顶部横幅保留「立即重启 / 立即刷新」（手动重启仍先启动回滚守护）；之后检测到**更新的**提交时按正常流程重新提示。取消写日志与 app 自身项目时间线。
-- **加载与回退**：创建 / 刷新窗口时，overlay 有效（`base` 等于当前 app 构建提交、目录里有 `index.html`）就从它加载，主窗口与成本面板都一样；`did-fail-load` 或文件缺失时清除 overlay、回退到 app 包自带的界面并记录错误。
-- **有效版本**：overlay 有效时，有效提交 = overlay 提交，检查更新以它为基准（不重复提示）。完整安装成功后清除全部 overlay；app 启动时发现 overlay 基于别的构建也会清除。
+- **重启闸门（TK-52）**：有未提交输入时等待，清空后倒计时 10 秒再重启。
+- **可取消（TK-444）**：等待与倒计时的提示框带「取消」；点击后本次自动重启取消、所有窗口提示框关闭，新版本保持「已就绪，待手动重启」，顶部横幅保留「立即重启」（手动重启仍先启动回滚守护）；之后检测到**更新的**提交时按正常流程重新提示。取消写日志与 app 自身项目时间线。
 
 ## 定期同步远端（D-3）
 
