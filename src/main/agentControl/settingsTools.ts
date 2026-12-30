@@ -40,6 +40,7 @@ export const APP_SETTING_SCHEMAS = {
   backgroundStatusLine: z.boolean(),
   showActivity: z.boolean(),
   coordinator: z.boolean(),
+  coordinatorResources: z.boolean(),
   coordinatorSlot: z.enum(MODEL_SLOTS),
   disabledSessionPlugins: z.array(z.string()),
   preventIdleSleep: z.boolean(),

@@ -179,7 +179,7 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
     'resource_acquire',
     {
       description:
-        '（任务负责人）申请互斥资源（MX-n 或名称，resource_list 可查），如启动本地服务栈之前。任务须在执行中。拿到就返回使用说明，继续干活；拿不到时 app 已把任务挂起并排队、清空负责人：提交 WIP、用 task_update 的 note 写明做到哪和下一步，然后结束本轮，不要用后台命令排队，空出来后自动恢复并派单。用完先关掉再 resource_release；任务离开执行中会自动释放，恢复后要用需再申请',
+        '（任务负责人）申请互斥资源（MX-n 或名称，resource_list 可查），如启动本地服务栈之前。任务须在执行中。拿到就返回使用说明，继续干活；拿不到时 app 已把任务挂起并排队、清空负责人：提交 WIP、用 task_update 的 note 写明做到哪和下一步，然后结束本轮，不要用后台命令排队，空出来后自动恢复并派单。任务持有本机独占时可能返回「等协调者决定」：任务没有挂起，独占还在，结果会通知你，拿到前不要启动它。用完先关掉再 resource_release；任务离开执行中会自动释放，恢复后要用需再申请',
       inputSchema: z.object({ taskId: z.string().regex(/^TK-\d+$/), resource: z.string().min(1) }).strict()
     },
     ({ taskId, resource }) => run((api) => api.acquire(taskId, resource))

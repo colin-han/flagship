@@ -40,7 +40,7 @@ import { AppMergeRow } from './AppMergeRow'
 import { ResearchRows } from './ResearchRows'
 import { commandLabel } from '@shared/commandCatalog'
 import { COORDINATOR_NAME } from '@shared/coordinator'
-import { useCoordinator } from '../coordinatorStore'
+import { hasUnread, useCoordinator } from '../coordinatorStore'
 import { CoordinatorIcon, CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -818,6 +818,7 @@ export function Sidebar(): React.JSX.Element {
   const reportErrorNow = useStore((s) => s.reportError)
   const openSettings = useStore((s) => s.openSettings)
   const coordinatorOn = useCoordinator((s) => s.enabled)
+  const coordinatorUnread = useCoordinator((s) => hasUnread(s.view))
   const projects = useStore((s) => s.projects)
   const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -1024,7 +1025,7 @@ export function Sidebar(): React.JSX.Element {
           entries={[
             { id: 'help', label: '帮助', hint: '术语表、项目如何运转、常见问题', icon: <HelpIcon />, onClick: () => useStore.getState().openHelp(), testId: 'open-help' },
             { id: 'overview', label: '总览', shortcut: shortcutKeys('overview'), hint: '打开总览窗口', icon: <OverviewIcon />, onClick: () => void window.flagship.openOverviewWindow(), testId: 'open-overview' },
-            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().toggle(), testId: 'open-coordinator', coordinatorToggle: true }] : []),
+            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().toggle(), testId: 'open-coordinator', coordinatorToggle: true, unread: coordinatorUnread }] : []),
             { id: 'cost', label: '状态窗口', shortcut: shortcutKeys('cost'), icon: <CostIcon />, onClick: () => void window.flagship.openCostWindow().catch(() => undefined), testId: 'open-cost' },
             { id: 'settings', label: '设置', shortcut: shortcutKeys('settings'), hint: '全局设置：模型、运行模式、通知、更新等', icon: <SettingsIcon />, onClick: () => openSettings(), testId: 'open-settings' }
           ]}

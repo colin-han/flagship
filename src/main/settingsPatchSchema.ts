@@ -20,6 +20,7 @@ export const settingsPatch = z
     backgroundStatusLine: opt(z.boolean()),
     showActivity: opt(z.boolean()),
     coordinator: opt(z.boolean()),
+    coordinatorResources: opt(z.boolean()),
     coordinatorSlot: opt(z.enum(MODEL_SLOTS)),
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),

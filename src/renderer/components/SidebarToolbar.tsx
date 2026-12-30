@@ -16,6 +16,8 @@ export interface ToolbarEntry {
   testId?: string
   /** 协调者的开关：点它不算点在浮动窗口外面 */
   coordinatorToggle?: boolean
+  /** 有没看过的内容：图标上显示小圆点 */
+  unread?: boolean
 }
 
 export interface ToolbarPrimary {
@@ -77,6 +79,7 @@ export function SidebarToolbar({ entries, primary }: { entries: ToolbarEntry[]; 
       {shown.map((e) => (
         <button key={e.id} type="button" className="toolbar-icon-btn" title={tooltip(e)} aria-label={e.label} onClick={e.onClick} data-testid={e.testId} data-coordinator-toggle={e.coordinatorToggle || undefined}>
           {e.icon}
+          {e.unread ? <span className="unread-dot" data-testid="toolbar-unread" aria-label="未读" /> : null}
         </button>
       ))}
       {hidden.length > 0 ? (
