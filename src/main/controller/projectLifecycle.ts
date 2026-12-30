@@ -1,3 +1,4 @@
+import { MERGE_DIR_NAME } from '../../shared/roles'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -898,6 +899,7 @@ export class ProjectLifecycleService {
       sessionName: (role) => names[role] ?? role,
       label: (role) => {
         const s = cfg.sessions.find((x) => x.role === role)
+        if (!s && role === MERGE_DIR_NAME) return '合并目录'
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
@@ -921,9 +923,10 @@ export class ProjectLifecycleService {
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     const worktreeDirs: string[] = []
-    for (const { dir } of sessionWorktreeDirs(cfg)) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
+    const sessionDirs = sessionWorktreeDirs(cfg, this.h.deps.paths.projectDir(slug))
+    for (const { dir } of sessionDirs) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
     // 会话记录按 cwd 编码：repo 类会话用主仓库，其余用各自的 worktree
-    const cwds = new Set([cfg.repoPath, ...sessionWorktreeDirs(cfg).map((d) => d.dir)])
+    const cwds = new Set([cfg.repoPath, ...sessionDirs.map((d) => d.dir)])
     const projectsDir = join(homedir(), '.claude', 'projects')
     return { repoPath: cfg.repoPath, worktreeDirs, claudeDirs: [...cwds].map((c) => join(projectsDir, encodeProjectDir(c))) }
   }

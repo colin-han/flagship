@@ -238,7 +238,7 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
   }
 }
 
-/** app 合并用的目录就是合并目录（reviewer 的 worktree）；没有 reviewer 会话的项目用同样的位置。 */
+/** reviewer 会话的目录；没有 reviewer 会话的项目用同样的位置。app 自动合并时搬成合并目录（review/mergeDir.ts），搬不了就接着用它。 */
 export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */

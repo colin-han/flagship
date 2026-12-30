@@ -1,7 +1,8 @@
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { isMonitor } from '../../shared/roles'
+import { isMonitor, MERGE_DIR_NAME } from '../../shared/roles'
+import { ownedMergeDir } from '../review/mergeDir'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
@@ -161,8 +162,8 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
   return entries
 }
 
-/** 本项目会话的 worktree：worktree 类会话为 `<worktreeRoot>/<role>`，integration 类为 `<worktreeRoot>/integration`（同一目录合并）；repo 类会话用主仓库，不归档。 */
-export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): Array<{ role: string; dir: string }> {
+/** 本项目会话的 worktree：worktree 类会话为 `<worktreeRoot>/<role>`，integration 类为 `<worktreeRoot>/integration`（同一目录合并）；repo 类会话用主仓库，不归档。另加 app 建的合并目录。 */
+export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>, projectDir: string): Array<{ role: string; dir: string }> {
   const out: Array<{ role: string; dir: string }> = []
   const seen = new Set<string>()
   for (const s of cfg.sessions) {
@@ -171,6 +172,8 @@ export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 's
     seen.add(dir)
     out.push({ role: s.role, dir })
   }
+  const merge = ownedMergeDir(projectDir, cfg)
+  if (merge !== undefined) out.push({ role: MERGE_DIR_NAME, dir: merge })
   return out
 }
 
@@ -184,7 +187,7 @@ interface ScannedWorktree {
 }
 
 /** 逐个检查会话的 worktree：必须是该仓库登记的非主 worktree 才算存在（主仓库目录绝不纳入）。 */
-async function scanWorktrees(cfg: ProjectConfig): Promise<ScannedWorktree[]> {
+async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<ScannedWorktree[]> {
   // 主仓库已不可用（被移走 / 删除）时没有可删的 worktree：照常归档数据
   const entries = await listWorktrees(cfg.repoPath).catch((e: unknown) => {
     console.warn(`[归档] 读取 ${cfg.repoPath} 的 worktree 列表失败，跳过 worktree：${errText(e)}`)
@@ -199,7 +202,7 @@ async function scanWorktrees(cfg: ProjectConfig): Promise<ScannedWorktree[]> {
     const dir = path.join(cfg.worktreeRoot, s.role)
     if (await exists(dir)) leftover.push({ role: s.role, dir })
   }
-  for (const { role, dir } of [...sessionWorktreeDirs(cfg), ...leftover]) {
+  for (const { role, dir } of [...sessionWorktreeDirs(cfg, projectDir), ...leftover]) {
     const real = (await exists(dir)) ? await realpathOr(dir) : undefined
     const entry = real && real !== mainDir && real !== repoReal ? entries.find((e) => e.dir === real) : undefined
     if (!entry) {
@@ -255,7 +258,7 @@ function tarFiles(entries: readonly string[]): { files: number; hasManifest: boo
 /** 预检（只读）：worktree 列表、未提交改动、大小、压缩包路径与目标卷剩余空间；空间不足时抛错。 */
 export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps): Promise<ArchivePreview> {
   const dirBytes = ops.dirBytes ?? duBytes
-  const scanned = await scanWorktrees(cfg)
+  const scanned = await scanWorktrees(cfg, ops.projectDir)
   const worktrees: ArchiveWorktreeInfo[] = await Promise.all(
     scanned.map(async (w) => ({
       role: w.role,
@@ -360,7 +363,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   if (await exists(path.join(ops.projectDir, ARCHIVE_INFO_FILE))) throw new Error(`项目 ${cfg.slug} 已经归档`)
 
   progress('scanning')
-  const scanned = (await scanWorktrees(cfg)).filter((w) => w.exists && w.head)
+  const scanned = (await scanWorktrees(cfg, ops.projectDir)).filter((w) => w.exists && w.head)
   const sizes = new Map<string, number>()
   for (const w of scanned) sizes.set(w.dir, await dirBytes(w.dir))
   const dataBytes = await dirBytes(ops.projectDir)

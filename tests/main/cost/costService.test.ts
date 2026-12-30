@@ -47,6 +47,7 @@ describe('defaultSessionCwds', () => {
 
   it('repo / worktree / integration 推算各会话目录', () => {
     expect(defaultSessionCwds(cfg).sort()).toEqual(['/repo/p', '/repo/p-worktrees/integration', '/repo/p-worktrees/worker-1'].sort())
+    expect(defaultSessionCwds({ ...cfg, appMerge: true })).toContain('/repo/p-worktrees/merge')
   })
 })
 

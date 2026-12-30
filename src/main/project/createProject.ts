@@ -6,6 +6,7 @@ import {
   resolveSessionCwd as realResolveSessionCwd
 } from '../git/gitService'
 import type { SetupResult, WorktreeSetupService } from '../git/worktreeSetup'
+import { assertRoleAllowed } from '../../shared/roles'
 import type { AppPaths } from '../paths'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import type { BoardStore } from '../store/boardStore'
@@ -80,6 +81,7 @@ export async function createProject(
       `项目 ${input.slug} 已存在（仓库 ${prev.repoPath}，主工作分支 ${prev.mainBranch}），不能改为仓库 ${input.repoPath}、主工作分支 ${input.mainBranch}；请换一个项目标识`
     )
   }
+  if (!prev) for (const s of input.sessions) assertRoleAllowed(s.role)
   const sessionNames = sessionNamesOf(deps.paths, input)
   const promptVars = promptVarsFor(input, sessionNames)
   // 先渲染一遍提示词：未知角色/Model Provider 在写任何文件之前失败。

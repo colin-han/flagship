@@ -2867,6 +2867,15 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await readFile(join(paths.projectDir('alpha'), 'prompts', 'reviewer.md'), 'utf8')).not.toContain('## 本项目约定')
   })
 
+  it('新会话不能用合并目录的名字 merge，配置不变', async () => {
+    await controller.openProject(1, 'alpha')
+    const ctx = controller.contexts.get('alpha')
+    if (!ctx) throw new Error('no ctx')
+    const before = ctx.cfg.sessions.length
+    await expect(controller.createMonitorSession(ctx, 'merge')).rejects.toThrow('merge 是保留名')
+    expect(ctx.cfg.sessions).toHaveLength(before)
+  })
+
   it('addWorker 拒绝未知 Model Provider，且不改配置', async () => {
     await controller.openProject(1, 'alpha')
     await expect(controller.addWorker(1, { model: 'sonnet', modelProvider: 'nope' })).rejects.toThrow('未知的 Model Provider')
@@ -5025,6 +5034,23 @@ describe('app 自动合并的开关（TK-557）', () => {
     await settle(62_000)
     await settle(130_000)
     expect(stopped).toEqual(['bg-alpha-reviewer'])
+  })
+
+  it('合并目录：打开后在 merge 里合并，数据目录留下归属标记；没打开时不建（D-161）', async () => {
+    await controller.openProject(1, 'alpha')
+    const first = await reviewing()
+    await requested(first)
+    await waitFor(() => expect(reviewerKeys()).toContain(`merge-request:${first}`))
+    const mark = join(ctxOf().dir, 'merge-dir.json')
+    expect(existsSync(mark)).toBe(false)
+    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
+    await settle(0)
+    await settle(61_000)
+    expect(stopped).toEqual(['bg-alpha-reviewer'])
+    await requested(first)
+    // 只看自己数据目录里的标记：ensureCalls 会混进上一条用例晚到的调用
+    await waitFor(async () => expect(await readFile(mark, 'utf8')).toContain('ready'))
+    expect(ensureCalls.some((c) => c.dir === '/wt/merge')).toBe(true)
   })
 
   it('关闭：先等 app 做完手上的，再启动 reviewer，并把待合并的任务交给它', async () => {

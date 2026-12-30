@@ -18,7 +18,7 @@ const realRoot = realpathSync(mkdtempSync(join(tmpdir(), 'fake-git-')))
 installMemoryTmp()
 afterAll(() => fs.rmSync(realRoot, { recursive: true, force: true }))
 
-type Step = string[] | { put: string; text: string | Buffer; mode?: number } | { del: string } | { in: string; git: string[] } | { git: string[]; input: string }
+type Step = string[] | { put: string; text: string | Buffer; mode?: number } | { del: string } | { from: string; to: string } | { in: string; git: string[] } | { git: string[]; input: string }
 const put = (path: string, text: string | Buffer, mode?: number): Step => ({ put: path, text, ...(mode ? { mode } : {}) })
 const g = (cmd: string, ...more: string[]): string[] => [...cmd.split(' '), ...more]
 const at = (dir: string, cmd: string, ...more: string[]): Step => ({ in: dir, git: g(cmd, ...more) })
@@ -49,6 +49,10 @@ function play(root: string, steps: readonly Step[], git: (cwd: string, args: str
     if (!Array.isArray(s) && 'del' in s) {
       fs.rmSync(join(root, 'repo', s.del), { recursive: true })
       return `删 ${s.del}`
+    }
+    if (!Array.isArray(s) && 'from' in s) {
+      fs.renameSync(join(root, 'repo', s.from), join(root, 'repo', s.to))
+      return `改名 ${s.from}`
     }
     const input = !Array.isArray(s) && 'input' in s ? s.input : undefined
     const [dir, args] = Array.isArray(s) ? ['.', s] : ['in' in s ? s.in : '.', s.git]
@@ -167,7 +171,9 @@ describe('假 git 与真 git 结果一致', () => {
       at('../wt/one', 'rev-parse --path-format=absolute --git-common-dir'), at('../wt/one', 'rev-parse --git-dir'), at('../wt/one', 'rev-parse --path-format=absolute --git-path MERGE_HEAD'), at('../wt/one', 'branch --show-current'), at('../wt/two', 'status --porcelain=v2 --branch'), at('../wt/one', 'branch'),
       put('../wt/one/new.txt', 'x\n'), g('worktree remove ../wt/one'), at('../wt/one', 'add -A'), at('../wt/one', 'commit -q -m', 'w1'), g('switch w1'), g('branch -D w1'), g('worktree remove ../wt/one'), g('branch -D w1'),
       { del: '../wt/two' }, g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree prune'), g('worktree list --porcelain'), g('worktree add ../wt/two'), g('worktree remove --force --force ../wt/two'), g('worktree remove ../wt/none'), g('worktree remove .'),
-      g('worktree add -q ../wt/three'), g('worktree move ../wt/three ../wt/four'), g('worktree list --porcelain'), at('../wt/four', 'status --porcelain=v2 --branch'), g('hash-object -w a.txt docs/b.md')
+      g('worktree add -q ../wt/three'), g('worktree move ../wt/three ../wt/four'), g('worktree list --porcelain'), at('../wt/four', 'status --porcelain=v2 --branch'),
+      // 目录被直接改名：登记还是旧位置，repair 补上
+      { from: '../wt/four', to: '../wt/five' }, g('worktree list --porcelain'), g('worktree repair ../wt/five'), g('worktree repair ../wt/five'), g('worktree list --porcelain'), at('../wt/five', 'switch --quiet --detach'), g('hash-object -w a.txt docs/b.md')
     ])
   })
 

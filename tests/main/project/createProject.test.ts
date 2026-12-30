@@ -152,6 +152,15 @@ describe('createProject', () => {
     expect(reconcile).not.toHaveBeenCalled()
   })
 
+  it('会话不能用合并目录的名字；已有项目里叫这个名字的不受影响', async () => {
+    const cfg = project()
+    const named: ProjectConfig = { ...cfg, sessions: [...cfg.sessions, { role: 'merge', model: 'sonnet', cwd: 'worktree', modelProvider: 'claude-official' }] }
+    await expect(createProject(named, deps())).rejects.toThrow('merge 是保留名')
+    expect(await store.get('demo')).toBeUndefined()
+    await store.save(named)
+    expect((await store.get('demo'))?.sessions.some((s) => s.role === 'merge')).toBe(true)
+  })
+
   it('aborts before writing when the repo is not trusted', async () => {
     const d = deps()
     d.ensureTrusted = async () => {

@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ACTIVITY_ROLE, ACTIVITY_SESSION, COORDINATOR_COST_SLUG, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, RESEARCH_ROLE, RESEARCH_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
 import { COORDINATOR_NAME } from '../../shared/coordinator'
-import { isMonitor, roleGroup } from '../../shared/roles'
+import { isMonitor, MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
@@ -56,7 +56,7 @@ export interface SetupSessionRecord {
   repoPath: string
 }
 
-/** 按配置推算各会话的 cwd：repo → repoPath；worktree → worktreeRoot/<role>；integration → worktreeRoot/integration 与 repoPath。 */
+/** 按配置推算各会话的 cwd：repo → repoPath；worktree → worktreeRoot/<role>；integration → worktreeRoot/integration 与 repoPath；打开 app 自动合并的另加合并目录。 */
 export function defaultSessionCwds(cfg: ProjectConfig): string[] {
   const dirs = new Set<string>()
   for (const s of cfg.sessions) {
@@ -69,6 +69,7 @@ export function defaultSessionCwds(cfg: ProjectConfig): string[] {
       dirs.add(cfg.repoPath)
     }
   }
+  if (cfg.appMerge) dirs.add(join(cfg.worktreeRoot, MERGE_DIR_NAME))
   return [...dirs]
 }
 
