@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { COORDINATOR_NAME, DEFAULT_COORDINATOR_SLOT, type CoordinatorMessage } from '@shared/coordinator'
 import type { MemoryView } from '@shared/ipc'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
+import { COORDINATOR_ABOVE_SELECTOR, coordinatorEscape, isOutsideCoordinator } from '../coordinatorFloatLogic'
 import { loadMemoryDraft, saveMemoryDraft, useCoordinator } from '../coordinatorStore'
 import { MEMORY_MAX_BYTES, memoryBytes, memorySizeProblem } from '../memoryLogic'
 import { Markdown } from './Markdown'
@@ -30,8 +31,8 @@ const Message = memo(function Message({ m, slugs }: { m: CoordinatorMessage; slu
   )
 })
 
-/** 跨项目协调者的面板：对话，以及它的 memory 与模型。总览窗口与项目窗口共用。 */
-export function CoordinatorChat({ onClose }: { onClose(): void }): React.JSX.Element {
+/** 浮动窗口里的内容：对话，以及它的 memory 与模型。 */
+function CoordinatorChat({ onClose }: { onClose(): void }): React.JSX.Element {
   const view = useCoordinator((s) => s.view)
   const error = useCoordinator((s) => s.error)
   const draft = useCoordinator((s) => s.draft)
@@ -53,8 +54,12 @@ export function CoordinatorChat({ onClose }: { onClose(): void }): React.JSX.Ele
   }, [messages.length, last?.text, status, tab])
 
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (focusSeq > 0) inputRef.current?.focus()
+    if (focusSeq === 0) return
+    // memory 页没有输入框时把焦点放到浮动窗口上，Esc 与快捷键照常可用
+    const root = inputRef.current ?? sectionRef.current?.querySelector<HTMLElement>('.memory-editor') ?? sectionRef.current
+    root?.focus()
   }, [focusSeq])
 
   const submit = (): void => {
@@ -63,14 +68,14 @@ export function CoordinatorChat({ onClose }: { onClose(): void }): React.JSX.Ele
   }
 
   return (
-    <section className="coordinator" data-testid="coordinator" aria-label={COORDINATOR_NAME}>
+    <section ref={sectionRef} className="coordinator" data-testid="coordinator" aria-label={COORDINATOR_NAME} tabIndex={-1}>
       <header className="coordinator-head">
         <h3>{COORDINATOR_NAME}</h3>
         <span className="spacer" />
         <button type="button" className="btn small" aria-pressed={tab === 'config'} onClick={() => setTab(tab === 'chat' ? 'config' : 'chat')} data-testid="coordinator-config-toggle">
           {tab === 'chat' ? 'memory 与模型' : '返回对话'}
         </button>
-        <button type="button" className="btn small" aria-label="收起协调者" title="收起" onClick={onClose} data-testid="coordinator-close">
+        <button type="button" className="btn small" aria-label="关闭协调者" title="关闭（Esc）" onClick={onClose} data-testid="coordinator-close">
           ✕
         </button>
       </header>
@@ -151,11 +156,19 @@ function CoordinatorConfig(): React.JSX.Element {
   const slot = useCoordinator((s) => s.slot)
   const rev = useCoordinator((s) => s.memoryRev)
   const storeError = useCoordinator((s) => s.error)
+  const open = useCoordinator((s) => s.open)
   const [memory, setMemory] = useState<MemoryView | null>(null)
   const [draft, setDraft] = useState(loadMemoryDraft)
   const [conflict, setConflict] = useState<MemoryView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // 关着的这段时间里另一个窗口可能改过没保存的内容
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setDraft(loadMemoryDraft())
+  }
 
   useEffect(() => {
     let alive = true
@@ -253,13 +266,43 @@ function CoordinatorConfig(): React.JSX.Element {
   )
 }
 
-/** 项目窗口：盖在中栏上，不打开总览（总览会在项目窗口获得焦点时自动关闭）。 */
-export function CoordinatorPane(): React.JSX.Element | null {
-  const open = useCoordinator((s) => s.enabled && s.paneOpen)
-  if (!open) return null
+/**
+ * 窗口中间的浮动窗口，项目窗口与总览窗口共用。第一次打开后一直挂着，关闭只是隐藏：
+ * 滚动位置、「显示更早的」和没保存的 memory 修改都留着。
+ */
+export function CoordinatorFloat(): React.JSX.Element | null {
+  const enabled = useCoordinator((s) => s.enabled)
+  const open = useCoordinator((s) => s.open)
+  const [mounted, setMounted] = useState(false)
+  if (open && !mounted) setMounted(true)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      // 只关闭，不拦事件：那次点击照常生效
+      if (isOutsideCoordinator(e.target instanceof Element ? e.target : null)) useCoordinator.getState().hide()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      const what = coordinatorEscape(e, document.querySelector(COORDINATOR_ABOVE_SELECTOR) !== null)
+      if (what === 'pass') return
+      e.stopPropagation()
+      if (what === 'ime') return
+      e.preventDefault()
+      useCoordinator.getState().hide(true)
+    }
+    document.addEventListener('mousedown', onDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  if (!enabled || !mounted) return null
   return (
-    <div className="coordinator-pane" data-testid="coordinator-pane">
-      <CoordinatorChat onClose={() => useCoordinator.getState().setPane(false)} />
+    <div className={`coordinator-float${open ? '' : ' hidden'}`} role="dialog" aria-label={COORDINATOR_NAME} data-testid="coordinator-float">
+      <CoordinatorChat onClose={() => useCoordinator.getState().hide(true)} />
     </div>
   )
 }

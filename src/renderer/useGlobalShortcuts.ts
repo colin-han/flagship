@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
+import { useCoordinator } from './coordinatorStore'
 import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { layoutShortcut } from './layoutLogic'
@@ -70,6 +71,7 @@ export function useGlobalShortcuts(): void {
         if (st.currentSlug === null || !st.detailPinned || st.detailRef === null) return
         e.preventDefault()
         e.stopPropagation()
+        useCoordinator.getState().hide()
         st.focusPane(pane)
         return
       }
@@ -91,7 +93,10 @@ export function useGlobalShortcuts(): void {
         const st = useStore.getState()
         if (st.currentSlug === null) return
         if (isRoadmapRef(st.detailRef)) st.closeDetail()
-        else st.openDetail(ROADMAP_REF)
+        else {
+          useCoordinator.getState().hide()
+          st.openDetail(ROADMAP_REF)
+        }
         return
       }
       if (isPinToggleKey(e, mac) || isSplitToggleKey(e, mac)) {
@@ -145,6 +150,8 @@ export function useGlobalShortcuts(): void {
       const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases, (t) => mainExpanded(t, s.mainFolds[s.currentSlug ?? ''] ?? loadMainFoldsFor(localStorage, s.currentSlug ?? '')))
       const effect = resolveShortcut(action, primary, auxTargets(s.monitors, s.schedulers))
       if (effect === null) return
+      // 焦点要移到主入口或详情面板
+      useCoordinator.getState().hide()
       if (effect.kind === 'focusMain') {
         s.select('main')
         if (!s.detailPinned) s.closeDetail() // 主入口已有焦点时不会再触发 onFocus，这里显式收起详情面板（TK-196）；钉住（分屏）时面板保留
