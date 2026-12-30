@@ -860,4 +860,23 @@ describe('父任务目录（D-161 改进三）', () => {
     await waitFor(() => expect(existsSync(dir)).toBe(false))
     expect(show(branch, 'src/s1.ts')).toBe('src/s1.ts')
   })
+
+  it('里面的子仓库有没提交的改动：保留目录并告诉用户，处理掉以后再删（TK-665）', async () => {
+    const app = await boot()
+    const { id, dir } = await parent(app)
+    const sub = path.join(dir, 'vendor/lib')
+    await fs.mkdir(sub, { recursive: true })
+    await put(repo, '.git/info/exclude', 'vendor/\n') // 主仓库忽略它，git worktree remove 不会拒绝
+    git(sub, 'init', '-q', '-b', 'main')
+    await put(sub, 'work.ts', '没提交\n')
+    await board.updateTask(id, 'user', { status: 'cancelled' })
+    app.merger.kick()
+    await idle(app)
+    expect([existsSync(path.join(sub, 'work.ts')), notices.length]).toEqual([true, 1])
+    expect(notices[0]).toContain('vendor/lib：未提交的改动 1 个文件')
+    await fs.rm(path.join(sub, 'work.ts'))
+    app.merger.kick()
+    await idle(app)
+    expect(existsSync(dir)).toBe(false)
+  })
 })

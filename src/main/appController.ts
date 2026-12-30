@@ -270,7 +270,7 @@ export class AppController {
       preview: (slug) => this.lifecycle.archivePreview(slug),
       planScope: (slug) => this.lifecycle.archivePlanScope(slug),
       dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
-      archive: (windowId, slug, plan) => this.lifecycle.archiveProject(windowId, slug, { plan }),
+      archive: (windowId, slug, plan, discard) => this.lifecycle.archiveProject(windowId, slug, { plan, ...(discard ? { discard } : {}) }),
       windowExists: (id) => deps.host.exists(id),
       sendConfirm: (windowId, push) => {
         deps.host.send(windowId, IPC_PUSH.archiveConfirm, push)
@@ -1104,6 +1104,7 @@ export class AppController {
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
   createMonitorSession(...a: Parameters<WorkerConfigService['createMonitorSession']>): ReturnType<WorkerConfigService['createMonitorSession']> { return this.workers.createMonitorSession(...a) }
+  setMonitorCwd(...a: Parameters<WorkerConfigService['setMonitorCwd']>): ReturnType<WorkerConfigService['setMonitorCwd']> { return this.workers.setMonitorCwd(...a) }
   removeMonitorSession(...a: Parameters<WorkerConfigService['removeMonitorSession']>): ReturnType<WorkerConfigService['removeMonitorSession']> { return this.workers.removeMonitorSession(...a) }
   restartSessionsOf(...a: Parameters<WorkerConfigService['restartSessionsOf']>): ReturnType<WorkerConfigService['restartSessionsOf']> { return this.workers.restartSessionsOf(...a) }
   restartSessionsOfWindow(...a: Parameters<WorkerConfigService['restartSessionsOfWindow']>): ReturnType<WorkerConfigService['restartSessionsOfWindow']> { return this.workers.restartSessionsOfWindow(...a) }
@@ -1237,6 +1238,7 @@ export class AppController {
     this.pendingOverviewConfirm = undefined
     return p
   }
+  deletePreview(...a: Parameters<ProjectLifecycleService['deletePreview']>): ReturnType<ProjectLifecycleService['deletePreview']> { return this.lifecycle.deletePreview(...a) }
   archiveInfo(...a: Parameters<ProjectLifecycleService['archiveInfo']>): ReturnType<ProjectLifecycleService['archiveInfo']> { return this.lifecycle.archiveInfo(...a) }
   archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
   archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }

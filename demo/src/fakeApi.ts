@@ -150,6 +150,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     readSetupChat: async () => null,
     getTaskChanges: async () => null,
     archiveInfo: async () => null,
+    deletePreview: async () => [],
     discussionTopicInfo: async () => null,
     discussionTopicHtml: async () => null,
     discussionRepoVersion: async () => null,

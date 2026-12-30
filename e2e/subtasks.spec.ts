@@ -313,5 +313,7 @@ test('压力段和同步主线同时跑：各占一行，输出各看各的', as
   await expect(mergeLine()).toHaveText('空闲', { timeout: 60_000 })
 
   // 合回和放弃的父任务，目录都删了
-  for (const id of [landId, dropId]) await expect.poll(() => existsSync(join(app.env.root, 'worktrees', `parent-${id}`)), { timeout: 60_000 }).toBe(false)
+  const root = await page.evaluate((slug) => window.flagship.defaultWorktreeRoot(slug), SLUG)
+  expect(existsSync(join(root, `parent-${main}`))).toBe(true)
+  for (const id of [landId, dropId]) await expect.poll(() => existsSync(join(root, `parent-${id}`)), { timeout: 60_000 }).toBe(false)
 })

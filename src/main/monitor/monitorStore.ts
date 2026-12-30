@@ -181,6 +181,16 @@ export class MonitorStore {
     })
   }
 
+  /** 记下已告诉用户的迁移说明（不算配置改动，不影响批准）；和上次相同返回 false。 */
+  async setWorkdirNote(name: string, note: string): Promise<boolean> {
+    return withLock(this.lockFile, async () => {
+      const cur = await this.get(name)
+      if (cur.config.workdirNote === note) return false
+      await this.saveConfig(name, { ...cur.config, workdirNote: note })
+      return true
+    })
+  }
+
   /** 改脚本 / 处理要求 / 启停 / 节流参数；脚本与处理要求的旧版本写入 history。 */
   async update(name: string, patch: MonitorUpdate): Promise<MonitorUpdateResult> {
     return withLock(this.lockFile, async () => {
