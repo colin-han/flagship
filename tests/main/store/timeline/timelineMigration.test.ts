@@ -7,6 +7,7 @@ import { appendForm, assembleAnswer, formatMinute, type FormQuestion } from '@fl
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { seedTextTopic } from '../../../helpers/legacyTextTopic'
 import { registerTools, type ToolContext } from '../../../../src/main/mcp/tools'
 import { BoardStore } from '../../../../src/main/store/boardStore'
 import { EventLog } from '../../../../src/main/store/eventLog'
@@ -83,7 +84,7 @@ async function seed(): Promise<void> {
   await board.replyDiscussion('D-2', 'user', '> 按行意见 src/a.ts:12\n\n这里要改')
   await board.updateTopic('D-2', 'user', { format: 'html', files: [{ path: 'index.html', content: '<!doctype html><html><head><title>t</title></head><body><h1>主题</h1></body></html>' }] }, '改成 html')
   await board.createDiscussion({ title: 'Text', body: '主题', createdBy: 'user', needsUser: false })
-  await board.updateTopic('D-3', 'user', { format: 'text', content: '## 讨论记录\n\n### 2026-01-01 10:00 · x\n\n文件原文\n' }, '改成文本')
+  await seedTextTopic(board, 'D-3', '## 讨论记录\n\n### 2026-01-01 10:00 · x\n\n文件原文\n')
   await board.replyDiscussion('D-3', 'user', '文本主题的回复')
   // 旧格式的选择题
   await board.replyDiscussion('D-2', 'user', '请选择：\n\n1. 方案甲\n2. 方案乙')

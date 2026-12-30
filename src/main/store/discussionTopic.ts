@@ -1,7 +1,6 @@
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join } from 'node:path'
-import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_IMAGE_EXTS, TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE, TOPIC_MAIN_TEXT, TOPIC_MAX_FILES, TOPIC_TOTAL_MAX_BYTES, TOPIC_TEXT_MAX_BYTES, topicLayoutOf, topicMainOf, type TopicLayout } from '@flagship/board-core'
-import { invisibleCharsReason } from '../../shared/fileRefs'
+import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_IMAGE_EXTS, TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE, TOPIC_MAIN_TEXT, TOPIC_MAX_FILES, TOPIC_TOTAL_MAX_BYTES, topicLayoutOf, topicMainOf, type TopicLayout } from '@flagship/board-core'
 
 // 路径校验、大小上限、主文件判定与摘要在看板核心包（D-108 M0）；这里只留读写目录。保留从这里导出，现有调用方不必改
 export { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_IMAGE_EXTS, TOPIC_MAX_FILES, TOPIC_SUMMARY_CHARS, TOPIC_TOTAL_MAX_BYTES, topicMainOf, topicSummary } from '@flagship/board-core'
@@ -109,7 +108,7 @@ export async function removeTopicDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true })
 }
 
-// ---------- text 主题（本机看板 D-7 / TK-36）：topic 目录里只有一个 index.txt，内容是文本文件的原文 ----------
+// ---------- 旧的 text 主题（D-151 起只读）：topic 目录里只有一个 index.txt ----------
 
 /** 读 topic 目录（当前版本或 history 里的副本）的 text 主文件；没有返回 undefined。 */
 export async function readTextTopicFile(topicDir: string): Promise<string | undefined> {
@@ -119,17 +118,4 @@ export async function readTextTopicFile(topicDir: string): Promise<string | unde
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw err
   }
-}
-
-/**
- * 校验 text 主题的内容并转成要落盘的字节：不超过 1MB、不含不可见字符（与「文件能不能绑定讨论」同一套规则，
- * 否则入库后主题反而显示不了）、能按 UTF-8 原样保存（没有落单的代理项）。不合法抛出中文原因。
- */
-export function textTopicData(content: string): Buffer {
-  const data = Buffer.from(content, 'utf8')
-  if (data.length > TOPIC_TEXT_MAX_BYTES) throw new Error(`文本主题超过上限 ${TOPIC_TEXT_MAX_BYTES / 1024 / 1024} MB`)
-  if (data.toString('utf8') !== content) throw new Error('文本主题里有无法按 UTF-8 保存的字符（落单的代理项）')
-  const problem = invisibleCharsReason(data)
-  if (problem) throw new Error(`文本主题含不可见字符（${problem}），不能保存`)
-  return data
 }

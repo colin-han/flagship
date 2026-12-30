@@ -11,13 +11,6 @@
 .topic-mark-deleted::before { content: ''; position: absolute; left: 0; top: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid var(--red); }
 .topic-mark:focus-visible { outline: 1px solid var(--accent); }
 
-/* 文本主题：标记在每一行的最左侧 */
-.text-topic .file-code { padding-left: 9px; }
-.text-topic .file-code-line { position: relative; }
-.text-topic .file-code-line > .topic-mark { left: -9px; top: 0; bottom: 0; }
-.text-topic .file-code-line > .topic-mark-deleted { bottom: auto; }
-.text-topic .file-code-line > .topic-mark-after { top: 100%; }
-
 .topic-float { position: fixed; z-index: 9500; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .topic-pop { width: max-content; min-width: 200px; max-width: min(460px, calc(100vw - 16px)); max-height: 40vh; overflow: auto; padding: 6px 8px; font-size: 12px; }
 .topic-history-menu { width: 340px; max-width: calc(100vw - 16px); max-height: 60vh; overflow: auto; margin: 0; padding: 8px 10px; border-top: 1px solid var(--border); }
