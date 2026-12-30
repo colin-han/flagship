@@ -10,6 +10,7 @@ import type { AgentsFeed, AgentsResult } from '../../../src/main/session/agentsP
 import { SessionManager, type SessionManagerDeps } from '../../../src/main/session/sessionManager'
 import { EventLog } from '../../../src/main/store/eventLog'
 import { resolveAppPaths } from '../../../src/main/paths'
+import { isRoutineSessionEvent } from '../../../src/shared/routineEvent'
 import type { AgentListEntry, ProjectConfig } from '../../../src/shared/types'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -644,6 +645,21 @@ describe('SessionManager', () => {
       m.stopPolling()
     })
 
+    it('token 限额的强制休眠：不标为例行事件，主时间线照常显示（D-154）', async () => {
+      await seedRecords('flagship-triage')
+      fake()
+      alive = [entry('flagship-triage', { status: 'busy' })]
+      const m = make()
+      m.startPolling()
+      await tick(m)
+      expect(await m.hibernate('triage', 'token 限额（官方 Claude 账号），22:00 后自动恢复', { force: true })).toBe(true)
+      const e = (await events.list()).find((x) => x.text.includes('token 限额'))
+      expect(e).toBeDefined()
+      expect(e?.routine).toBe(false)
+      expect(e && isRoutineSessionEvent(e)).toBe(false)
+      m.stopPolling()
+    })
+
     it('空闲不足 50 分钟就消失（崩溃 / 外部停止）→ offline；忙碌中消失 → offline', async () => {
       const a = await idleThenGone(10)
       expect(statusOf(a)).toBe('offline')
@@ -768,6 +784,7 @@ describe('SessionManager', () => {
       expect(statusOf(m)).toBe('dormant')
       const texts = (await events.list()).filter((e) => e.kind === 'session_status').map((e) => e.text)
       expect(texts.some((t) => t.includes('休眠：项目空闲自动休眠'))).toBe(true)
+      expect((await events.list()).find((e) => e.text.includes('休眠：项目空闲自动休眠'))?.routine).toBe(true)
       await m.wake('triage')
       expect(statusOf(m)).toBe('starting')
       m.stopPolling()

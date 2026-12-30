@@ -530,7 +530,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string, routine?: boolean): Promise<unknown> {
-    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text, ...(routine ? { routine } : {}) })
+    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text, ...(routine === undefined ? {} : { routine }) })
     this.inflightWrites.add(p)
     const done = (): void => void this.inflightWrites.delete(p)
     p.then(done, done)
@@ -1014,7 +1014,8 @@ export class SessionManager extends EventEmitter {
         delete rt.pid
         delete rt.longRunning
         await this.setRestState(role, 'dormant')
-        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`, true).catch(() => undefined)
+        // 限额导致的强制休眠需要用户知道：不算例行事件，主时间线照常显示（TK-635）
+        await this.logEvent('session_status', rt.name, `会话 ${rt.name} 休眠：${reason}`, opts.force !== true).catch(() => undefined)
         this.emitChange()
         return true
       } finally {
