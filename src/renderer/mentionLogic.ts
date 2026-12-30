@@ -1,3 +1,5 @@
+import { WAITING_LABEL } from '@shared/taskWait'
+import { rowWait, type WaitOf } from './taskRowLogic'
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
 import { canComment, PHASE_STATUS_LABEL, sortPhases, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import type { RepoFileSearch } from '@shared/discussionRepo'
@@ -56,6 +58,8 @@ export interface MentionObjects {
   discussions?: readonly Discussion[]
   tasks?: readonly Task[]
   phases?: readonly Phase[]
+  /** 任务的等待状态 */
+  waitOf?: WaitOf
 }
 
 const STATUS_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
@@ -87,7 +91,7 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const ts = [...(o.tasks ?? [])].sort(byNum)
   for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
     const closed = !canComment(t.status)
-    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]
+    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : rowWait(t, o.waitOf?.(t)) ? WAITING_LABEL : TASK_STATUS_LABEL[t.status]
     const owner = t.parentId === undefined ? status : `${t.parentId} 的子任务 · ${status}`
     out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${owner}（留言已关闭）` : owner, ...(closed ? { disabled: true } : {}) })
   }

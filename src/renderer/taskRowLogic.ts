@@ -1,25 +1,32 @@
 import type { NameBook } from './workerNames'
-import type { Phase, Task, TaskStatus } from '@shared/types'
+import type { Task, TaskStatus } from '@shared/types'
+import { WAITING_LABEL, type TaskWait } from '@shared/taskWait'
 import { GLOSSARY, type GlossaryKey } from '@shared/glossary'
-import { LEVEL_HINT, levelOf, notReadyReason, tiersFor, type RunMode } from '@shared/dispatchRules'
+import { LEVEL_HINT, levelOf, tiersFor, type RunMode } from '@shared/dispatchRules'
 import { IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { isRejectionAlert, isStalled, isTaskDone } from './attention'
 
 /** 右栏任务条目的纯逻辑（TK-200）：主状态、执行者短名、组内排序、次要信息折叠。 */
 
+/** 查任务的等待状态（shared/taskWait 的 waitLookup）；没有在等的返回 undefined。 */
+export type WaitOf = (t: Task) => TaskWait | undefined
+export const noWait: WaitOf = () => undefined
+
+/** 主任务只差自己的子任务时按步骤显示（进行中 · 2/5），不算等待中。 */
+export const rowWait = (t: Pick<Task, 'main'>, wait: TaskWait | undefined): TaskWait | undefined => (t.main && wait?.items.every((i) => i.kind === 'subtasks') ? undefined : wait)
+
 /** 第 2 行唯一的主状态标签。 */
-export type MainStatusKind = 'blocked' | 'paused' | 'rejected' | 'stalled' | 'running' | 'review' | 'todo' | 'pending' | 'done' | 'cancelled' | 'inMain' | 'confirm'
+export type MainStatusKind = 'waiting' | 'rejected' | 'stalled' | 'running' | 'review' | 'todo' | 'pending' | 'done' | 'cancelled' | 'inMain' | 'confirm'
 export interface MainStatus {
   kind: MainStatusKind
   label: string
-  /** 语义色：alert = 红（需要用户处理 / 异常），warn = 橙（执行中），accent = 强调色，neutral = 中性，blocked = 挂起色 */
+  /** 语义色：alert = 红（需要用户处理 / 异常），warn = 橙（执行中），accent = 强调色，neutral = 中性，blocked = 等待中 */
   tone: 'alert' | 'warn' | 'accent' | 'neutral' | 'blocked'
 }
 
 /** 主状态 → 术语表条目（tooltip 取文案）。 */
 const STATUS_GLOSSARY: Record<MainStatusKind, GlossaryKey> = {
-  blocked: 'blocked',
-  paused: 'paused',
+  waiting: 'waiting',
   rejected: 'taskRejected',
   stalled: 'taskStalled',
   running: 'taskRunning',
@@ -39,13 +46,12 @@ export const statusGlossaryHint = (kind: MainStatusKind): string => {
 }
 
 /**
- * 每个任务只显示一个主状态，按优先级取：挂起 > 已暂停 > 打回 > 停滞 > 执行中 > 待合并 > 待派单 > 待发布 > 已完成。
+ * 每个任务只显示一个主状态，按优先级取：等待中（要用户处理的用红色）> 打回 > 停滞 > 执行中 > 待合并 > 待派单 > 待发布 > 已完成。
  * 打回连续多次 / 久未处理（isRejectionAlert）用红色，普通打回中性；`shown` 是 displayStatus 的结果。
  */
-export function mainStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[] = []): MainStatus {
+export function mainStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[] = [], wait?: TaskWait): MainStatus {
   if (unmergedToMain(t, all)) return { kind: 'inMain', label: IN_MAIN_LABEL, tone: 'neutral' }
-  if (t.status === 'blocked') return { kind: 'blocked', label: '挂起', tone: 'blocked' }
-  if (t.status === 'todo' && t.pausedReason) return { kind: 'paused', label: '已暂停', tone: 'neutral' }
+  if (wait || t.status === 'blocked') return { kind: 'waiting', label: WAITING_LABEL, tone: wait?.needsUser ? 'alert' : 'blocked' }
   if (t.status === 'rejected') return { kind: 'rejected', label: '打回', tone: isRejectionAlert(t, now) ? 'alert' : 'neutral' }
   if (isStalled(t, now)) return { kind: 'stalled', label: '停滞', tone: 'alert' }
   if (shown === 'in_progress') return { kind: 'running', label: '执行中', tone: 'warn' }
@@ -79,14 +85,14 @@ export function executorOf(t: Pick<Task, 'assignee'>, book?: NameBook): Executor
 
 const PRIORITY_RANK: Record<Task['priority'], number> = { P0: 0, P1: 1, P2: 2 }
 
-/** 未收尾任务的状态分档（小在前）：0 需要关注（打回、停滞）、1 执行中、2 待合并、3 待派单、4 已暂停、5 挂起。 */
-export function openRank(t: Task, now: number): number {
-  if (t.status === 'blocked') return 5
-  if (t.status === 'todo' && t.pausedReason) return 4
-  if (t.status === 'rejected' || isStalled(t, now)) return 0
-  if (t.status === 'in_progress') return 1
-  if (t.status === 'review') return 2
-  return 3
+/** 未收尾任务的状态分档（小在前）：0 等用户处理、1 需要关注（打回、停滞）、2 执行中、3 待合并、4 待派单、5 其他等待中。 */
+export function openRank(t: Task, now: number, wait?: TaskWait): number {
+  if (wait?.needsUser) return 0
+  if (wait || t.status === 'blocked') return 5
+  if (t.status === 'rejected' || isStalled(t, now)) return 1
+  if (t.status === 'in_progress') return 2
+  if (t.status === 'review') return 3
+  return 4
 }
 
 /** 任务号里的数字（TK-199 → 199）；取不到为 0。 */
@@ -96,8 +102,14 @@ export const taskNumber = (id: string): number => {
 }
 
 /** 未收尾组内排序：先按状态档，同档按优先级，再按任务号倒序；主任务按自己和未收尾子任务里最紧要的一个排。不修改入参。 */
-export function sortOpenTasks(tasks: readonly Task[], now: number, childrenOf: (id: string) => readonly Task[] = () => []): Task[] {
-  const rank = (t: Task): number => Math.min(openRank(t, now), ...childrenOf(t.id).filter((c) => !isTaskDone(c)).map((c) => openRank(c, now)))
+export function sortOpenTasks(tasks: readonly Task[], now: number, childrenOf: (id: string) => readonly Task[] = () => [], waitOf: WaitOf = noWait): Task[] {
+  const own = new Map<string, number>()
+  const ownRank = (t: Task): number => {
+    let v = own.get(t.id)
+    if (v === undefined) own.set(t.id, (v = openRank(t, now, rowWait(t, waitOf(t)))))
+    return v
+  }
+  const rank = (t: Task): number => Math.min(ownRank(t), ...childrenOf(t.id).filter((c) => !isTaskDone(c)).map(ownRank))
   return [...tasks].sort((a, b) => rank(a) - rank(b) || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || taskNumber(b.id) - taskNumber(a.id))
 }
 
@@ -111,18 +123,16 @@ export interface Chip {
 export interface ChipInput {
   /** 未读留言数 */
   unread: number
-  /** todo 任务的等待原因（短文案 + 完整原因，D-32） */
+  /** 待派单任务在排什么队（短文案 + 完整原因，D-32） */
   wait?: { text: string; title: string }
   /** 正在使用的互斥资源名（D-119） */
   holding?: string[]
   /** 难度级别小标识（如 `L1`，D-40） */
   req?: { text: string; title: string }
-  /** 依赖：已渲染好的短文案与完整说明 */
-  dep?: { text: string; title: string; waiting: boolean }
+  /** 有依赖（已满足）：完整说明 */
+  dep?: { title: string }
   /** 执行时段徽标（text 已带 ⏰） */
-  schedule?: { text: string; title: string; waiting: boolean } | null
-  /** 暂停任务的恢复时间（text 如 `今天 18:00 后`） */
-  notBefore?: { text: string; title: string }
+  schedule?: { text: string; title: string }
   /** 打回原因文案 */
   rejection?: string
   /** 所属阶段（只在待发布 / 已完成里显示） */
@@ -131,15 +141,14 @@ export interface ChipInput {
   merge?: { text: string; title: string }
 }
 
-/** 次要信息，按重要性排序：未读留言 > 等待原因 > 正在使用的互斥资源 > 依赖 > 执行时段 / 恢复时间 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
+/** 次要信息，按重要性排序：未读留言 > 排队原因 > 正在使用的互斥资源 > 依赖 > 执行时段 > 级别标识 > 打回原因 > 合并提交 > 阶段。 */
 export function secondaryChips(i: ChipInput): Chip[] {
   const out: Chip[] = []
   if (i.unread > 0) out.push({ key: 'unread', text: `💬${i.unread}`, title: '有未读的留言回复', tone: 'alert' })
-  if (i.wait) out.push({ key: 'wait', text: `⏳ ${i.wait.text}`, title: `等待原因：${i.wait.title}`, tone: 'waiting' })
+  if (i.wait) out.push({ key: 'wait', text: `⏳ ${i.wait.text}`, title: `在排队：${i.wait.title}`, tone: 'waiting' })
   if (i.holding?.length) out.push({ key: 'mutex', text: `🔒 ${i.holding.join('、')}`, title: `正在使用互斥资源：${i.holding.join('、')}` })
-  if (i.dep) out.push({ key: 'dep', text: i.dep.text ? `⛓ ${i.dep.text}` : '⛓', title: i.dep.title, tone: i.dep.waiting ? 'waiting' : undefined })
-  if (i.schedule) out.push({ key: 'schedule', text: i.schedule.text, title: i.schedule.title, tone: i.schedule.waiting ? 'waiting' : undefined })
-  if (i.notBefore) out.push({ key: 'notBefore', text: `⏱ ${i.notBefore.text}`, title: i.notBefore.title })
+  if (i.dep) out.push({ key: 'dep', text: '⛓', title: i.dep.title })
+  if (i.schedule) out.push({ key: 'schedule', text: i.schedule.text, title: i.schedule.title })
   if (i.req) out.push({ key: 'req', text: i.req.text, title: i.req.title })
   if (i.rejection) out.push({ key: 'rejection', text: i.rejection, title: `打回原因：${i.rejection}` })
   if (i.merge) out.push({ key: 'merge', text: i.merge.text, title: i.merge.title, tone: 'mono' })
@@ -170,18 +179,6 @@ export function requirementBadge(t: Pick<Task, 'level'>, mode?: RunMode): { text
   const l = levelOf(t)
   return { text: `L${l}`, title: `${GLOSSARY.level.term}：${GLOSSARY.level.brief}\n本任务 ${l} 级：${LEVEL_HINT[l]}；可接档位 ${tiersFor(l, mode).join(' / ')}` }
 }
-
-/**
- * 待派单任务的等待原因：优先取派单引擎推送的结果（与派单规则同一个纯函数）；还没收到时用同一个 notReadyReason 本地推算，
- * 都没有原因则说明在等派单。已暂停（有 pausedReason）的任务由“暂停到…”标识说明，这里不重复；非 todo 返回 undefined。
- */
-export function waitReasonOf(t: Task, waits: Readonly<Record<string, string>> | undefined, all: readonly Task[], now: number, phases: readonly Pick<Phase, 'id' | 'status'>[]): string | undefined {
-  if (t.status !== 'todo' || t.pausedReason) return undefined
-  return waits?.[t.id] ?? notReadyReason(t, all, now, phases) ?? '等待派单'
-}
-
-/** 挂起任务的等待原因行：没写原因时提示去哪里补（详情里的「挂起」编辑区）。 */
-export const BLOCKED_NO_REASON = '等待原因未填写，可在任务详情的「挂起」里补充'
 
 /** 第 2 行放不下完整原因：去掉括号补充说明并限长；完整原因放 tooltip。 */
 export function shortWait(reason: string, max = 14): string {

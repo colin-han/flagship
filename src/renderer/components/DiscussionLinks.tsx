@@ -1,10 +1,14 @@
 import { Fragment, useMemo } from 'react'
 import type { Discussion, Task } from '@shared/types'
-import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLinkedTo, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
+import { conclusionOfMarkdown, linkedDiscussionIds, splitDiscussionBody, tasksLinkedTo } from '@flagship/board-core'
 import { useStore } from '../store'
+import { useNow } from '../useNow'
+import { useWaitOf } from '../useWait'
 import { Who, useHumanize } from '../useNames'
 import { Markdown } from './Markdown'
-import { discussionStatusLabel, TASK_STATUS_LABEL } from './labels'
+import { discussionStatusLabel } from './labels'
+import { taskStatusText } from '../mainView'
+import { effectiveReleaseBranch } from '@shared/release'
 
 /**
  * 讨论 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
@@ -32,6 +36,8 @@ function RefLink({ id }: { id: string }): React.JSX.Element {
 /** 讨论详情里的关联任务列表；没有关联任务不显示。 */
 export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
+  const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
+  const waitOf = useWaitOf(useNow())
   const linked = useMemo(() => tasksLinkedTo(d.id, tasks), [d.id, tasks])
   if (linked.length === 0) return null
   return (
@@ -41,7 +47,7 @@ export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): Rea
         {linked.map((t: Task) => (
           <li key={t.id} data-testid={`linked-task-${t.id}`}>
             <RefLink id={t.id} /> <span className="linked-title">{t.title}</span>
-            <span className="tag tag-neutral">{unmergedToMain(t, tasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[t.status]}</span>
+            <span className="tag tag-neutral">{taskStatusText(t, tasks, hasRelease, waitOf(t))}</span>
             {t.assignee ? (
               <span className="linked-who">
                 <Who name={t.assignee} />
@@ -68,7 +74,7 @@ export function ConclusionCard({ d }: { d: Pick<Discussion, 'body' | 'topicForma
   )
 }
 
-/** 任务详情里的关联讨论（discussions 字段 + 挂起等待的讨论）；没有不显示。 */
+/** 任务详情里的关联讨论（discussions 字段 + 正在等的讨论）；没有不显示。 */
 export function TaskLinkedDiscussions({ t }: { t: Pick<Task, 'discussions' | 'blockedOn'> }): React.JSX.Element | null {
   const discussions = useStore((s) => s.discussions)
   const ids = linkedDiscussionIds(t)

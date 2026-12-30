@@ -3,6 +3,8 @@ import { MAIN_STEP_LABEL, mainStepOf, parseDiscussionBody, questionComments, sub
 import type { Task } from '@shared/types'
 import { effectiveReleaseBranch } from '@shared/release'
 import { useStore } from '../store'
+import { useNow } from '../useNow'
+import { useWaitOf } from '../useWait'
 import { childrenOf, taskStatusText } from '../mainView'
 import { errMsg } from '../newProjectLogic'
 import { useHumanize } from '../useNames'
@@ -80,6 +82,7 @@ export function MainTaskLine({ t }: { t: Task }): React.JSX.Element | null {
 export function SubtaskList({ t }: { t: Task }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
+  const waitOf = useWaitOf(useNow())
   const children = childrenOf(t.id, tasks)
   if (children.length === 0) return null
   return (
@@ -89,7 +92,7 @@ export function SubtaskList({ t }: { t: Task }): React.JSX.Element | null {
         {children.map((c) => (
           <li key={c.id} data-testid={`subtask-${c.id}`}>
             <RefLink id={c.id}> {c.title}</RefLink>
-            <span className="tag tag-neutral">{taskStatusText(c, tasks, hasRelease)}</span>
+            <span className="tag tag-neutral">{taskStatusText(c, tasks, hasRelease, waitOf(c))}</span>
           </li>
         ))}
       </ul>
