@@ -16,7 +16,7 @@ export function AppMergeBar({ current, withText }: { current: AppMergeCurrent; w
     <div
       className={`app-merge-bar${p ? '' : ' unknown'}`}
       role="progressbar"
-      aria-label={current.kind === 'stress' ? '压力段进度' : '合并进度'}
+      aria-label={{ stress: '压力段进度', sync: '同步进度', merge: '合并进度' }[current.kind]}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}

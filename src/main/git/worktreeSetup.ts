@@ -146,14 +146,14 @@ export class WorktreeSetupService {
   }
 
   /** 在 dir 中执行项目配置的钩子；未配置返回 undefined。 */
-  async run(cfg: ProjectConfig, session: Pick<SessionConfig, 'role'>, dir: string): Promise<SetupResult | undefined> {
+  async run(cfg: ProjectConfig, session: Pick<SessionConfig, 'role'>, dir: string, signal?: AbortSignal): Promise<SetupResult | undefined> {
     const setup: WorktreeSetup | undefined = cfg.worktreeSetup
     if (!setup) return undefined
     const key = `${cfg.slug}/${session.role}`
     if (this.running.has(key)) throw new Error(`${session.role} 的 worktree 初始化正在运行`)
     this.running.add(key)
     try {
-      return await this.exec(cfg, session.role, dir, false)
+      return await this.exec(cfg, session.role, dir, false, signal)
     } finally {
       this.running.delete(key)
     }

@@ -51,6 +51,7 @@ import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
 import { processesIn } from '../review/leftoverProcess'
 import { MergeDirectory, mergeNameFree } from '../review/mergeDir'
+import { ParentDirs, createDetached } from '../review/parentDirs'
 import { resolveProfile } from '../session/modelProvider'
 import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
@@ -519,6 +520,29 @@ export class ContextFactory {
       setup: async (cwd) => setupFailed(await this.h.setup.run(ctx.cfg, { role: MERGE_DIR_NAME }, cwd)),
       log: (m) => console.log(m)
     })
+    const parentCwd = (name: string): ReturnType<typeof mergeCwd> => this.h.gitOps().resolveSessionCwd(ctx.cfg, { role: name, cwd: 'worktree' } as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
+    const parents = new ParentDirs({
+      dir,
+      repo: () => ctx.cfg.repoPath,
+      taken: (name) => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === name.toLowerCase()), // 文件系统可能不分大小写
+      pathOf: async (name) => (await parentCwd(name)).dir,
+      git: docGit.git,
+      exists: pathExists,
+      inUse: processesIn,
+      create: async (name, branch) => {
+        const at = await parentCwd(name)
+        return createDetached({ git: docGit.git, ensure: (repo, d, o) => this.h.gitOps().ensureWorktree(repo, d, o), repo: ctx.cfg.repoPath, dir: at.dir, parking: at.branch ?? `${ctx.cfg.slug}/${name}`, branch })
+      },
+      setup: async (name, cwd, signal) => {
+        const r = await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal)
+        return r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined
+      },
+      notifyUser: async (ref, text) => {
+        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ref, text })
+      },
+      now: Date.now,
+      log: (m) => console.log(m)
+    })
     // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
     ctx.appMerge = new AppMerger({
       dir,
@@ -528,6 +552,7 @@ export class ContextFactory {
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       exists: pathExists,
       worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
+      parents,
       mergeChecks: () => ctx.cfg.mergeChecks,
       // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
       exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),

@@ -7,6 +7,7 @@ import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { sessionWorktreeDirs } from '../../../src/main/git/projectArchive'
 import { projectWorktreeDirs, removeWorktrees } from '../../../src/main/git/projectCleanup'
 import { MERGE_DIR_FILE, MergeDirectory, mergeNameFree, ownedMergeDir, type MergeDirDeps } from '../../../src/main/review/mergeDir'
+import { ownedParentDirs } from '../../../src/main/review/parentDirs'
 import type { SessionConfig } from '../../../src/shared/types'
 
 /** 合并目录（D-161 改进一）：reviewer → merge。 */
@@ -192,10 +193,17 @@ it('清理与归档包含 app 建的合并目录；有未提交改动的不删',
   await boot().prepare()
   const mine = ownedMergeDir(data, cfg())
   expect(mine).toBe(at('merge'))
-  expect(projectWorktreeDirs(cfg(), mine)).toContain(at('merge'))
+  expect(projectWorktreeDirs(cfg(), [mine as string])).toContain(at('merge'))
   expect(sessionWorktreeDirs(cfg(), data)).toContainEqual({ role: 'merge', dir: at('merge') })
   await fs.writeFile(path.join(at('merge'), 'wip.txt'), 'x')
   expect(await removeWorktrees(repo, [at('merge')])).toMatchObject([{ ok: false }])
   await fs.rm(path.join(at('merge'), 'wip.txt'))
   expect(await removeWorktrees(repo, [at('merge')])).toMatchObject([{ ok: true }])
+})
+
+it('清理与归档包含父任务目录；已经删掉的只留给费用统计', async () => {
+  await fs.writeFile(path.join(data, 'parent-dirs.json'), JSON.stringify({ 'TK-1': { setupAt: 'x' }, 'TK-2': { gone: true } }))
+  expect(ownedParentDirs(data, cfg())).toEqual([{ role: 'parent-TK-1', dir: at('parent-TK-1') }])
+  expect(ownedParentDirs(data, cfg(), true).map((x) => x.role)).toEqual(['parent-TK-1', 'parent-TK-2'])
+  expect(sessionWorktreeDirs(cfg(), data)).toContainEqual({ role: 'parent-TK-1', dir: at('parent-TK-1') })
 })

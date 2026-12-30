@@ -25,7 +25,7 @@ import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
-import { appMergeLine } from '../../shared/appMerge'
+import { currentLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
@@ -787,8 +787,7 @@ export class ProjectLifecycleService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
-    const merging = ctx.appMerge.active
-    if (merging) busy.push(`app 正在合并（${appMergeLine({ enabled: true, current: merging, queue: [], held: [] })}）`)
+    for (const c of ctx.appMerge.active) busy.push(`app：${currentLine(c)}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
     return this.h.deps.host.confirm(windowId, {
@@ -893,6 +892,7 @@ export class ProjectLifecycleService {
       label: (role) => {
         const s = cfg.sessions.find((x) => x.role === role)
         if (!s && role === MERGE_DIR_NAME) return '合并目录'
+        if (!s && role.startsWith('parent-')) return `父任务目录 ${role.slice('parent-'.length)}`
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),

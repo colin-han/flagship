@@ -36,7 +36,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - **路径写法**（TK-595）：新建项目的仓库路径和 worktree 根目录支持开头的 `~`、`$NAME` / `${NAME}`（取用户登录 shell 的环境变量）、终端里复制来的反斜杠转义和整段引号；只做文字替换，不执行命令、不支持默认值写法与通配符。输入框保留原文，下方显示解析结果或原因；项目配置里只存解析后的绝对路径。磁盘上存在与原文完全相同的绝对路径时按原文用。
 - 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
-- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在主仓库根目录（= reviewer 的主工作目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏主工作目录、卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
+- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在仓库目录的 `.claude/worktrees/` 下建游离 worktree，会弄脏仓库目录；仓库目录同时是主工作目录时（检出的就是主工作分支），还会卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
 
 ### 3.1.1 agent 生命周期（2026-11-13 用户定，TK-46；2026-11-25 D-57 修订，TK-303）
 
@@ -254,7 +254,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「集成目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration` 是它的实际标识，保持不变 |
 | 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager 等只读角色使用主工作目录，不建会话目录 |
 | 合并目录 | Merge Directory | 合并、跑检查和压力段的 worktree | 打开「app 自动合并」时是 app，没打开时是 reviewer（都由 app 快进主工作分支） | 每个项目 1 个 | 打开「app 自动合并」的项目是 `<worktreeRoot>/merge`（第一次合并前从 `reviewer` 搬过来，搬不了时先用原来的，见 [lead-slot.md §5](lead-slot.md)）；没打开的就是 reviewer 会话自己的目录 `<worktreeRoot>/reviewer` |
-| 父任务目录 | Parent Task Directory | 父任务自己的目录：派子任务前同步主线、子任务合入父任务分支（D-161） | app | 每个进行中的父任务 1 个，结束后删除 | **还没实现**，文档里不要写成已完成 |
+| 父任务目录 | Parent Task Directory | 派子任务前和验收前，把主线同步进父任务分支并跑检查（D-161）。子任务合入父任务分支仍在合并目录做，合入后它再跟上 | app | 每个进行中的父任务 1 个，结束后删除 | `<worktreeRoot>/parent-TK-n`，只检出提交、不占住父任务分支，见 [subtasks.md §6](subtasks.md) |
 | 数据目录 | Data Directory | app 存任务、讨论、设置、日志的地方，不进 git | app | 整个 app 1 个，里面每个项目一份 | 不是仓库里的目录 |
 | 临时目录 | Temporary Directory | 一次性中间文件，用完就删 | 任何需要的进程 | 不限 | 用完即删，不作为持久数据 |
 
