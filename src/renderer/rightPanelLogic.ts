@@ -1,6 +1,6 @@
 import type { Task } from '@shared/types'
 import { taskStage } from '@shared/release'
-import { sortOpenTasks } from './taskRowLogic'
+import { noWait, sortOpenTasks, type WaitOf } from './taskRowLogic'
 import { childrenOf, topTasks } from './mainView'
 
 export type SectionKey = 'discussions' | 'tasks' | 'doneTasks' | 'pending' | 'archivedDiscussions' | 'git'
@@ -164,16 +164,16 @@ export const mergedTimeOf = (t: Task): number => {
 }
 
 /**
- * 任务拆成三组（TK-67 / TK-159 / TK-194 / TK-200）：未收尾（按 sortOpenTasks 的状态档排序，挂起排在最后）、
+ * 任务拆成三组（TK-67 / TK-159 / TK-194 / TK-200）：未收尾（按 sortOpenTasks 的状态档排序，等待中排在最后，其中等用户处理的排最前）、
  * 待发布（设置了发布分支的 merged，按合并时间倒序）、已完成（released / done / cancelled，以及没设置发布分支时的 merged，按更新时间倒序）。
  * 只返回顶层任务：子任务跟着主任务显示（docs/requirements/subtasks.md §3）。不修改入参。
  */
-export function splitTasks(tasks: Task[], now: number, hasRelease = false): { open: Task[]; pending: Task[]; done: Task[] } {
+export function splitTasks(tasks: Task[], now: number, hasRelease = false, waitOf: WaitOf = noWait): { open: Task[]; pending: Task[]; done: Task[] } {
   const stage = (t: Task): ReturnType<typeof taskStage> => taskStage(t, hasRelease)
   const top = topTasks(tasks)
   return {
-    // 按状态档排序（需要关注 → 执行中 → 待合并 → 待派单 → 已暂停 → 挂起），同档按优先级、任务号倒序（TK-200）
-    open: sortOpenTasks(top.filter((t) => stage(t) === 'open'), now, (id) => childrenOf(id, tasks)),
+    // 按状态档排序（等用户处理 → 需要关注 → 执行中 → 待合并 → 待派单 → 其他等待中），同档按优先级、任务号倒序（TK-200）
+    open: sortOpenTasks(top.filter((t) => stage(t) === 'open'), now, (id) => childrenOf(id, tasks), waitOf),
     pending: top.filter((t) => stage(t) === 'pending').sort((a, b) => mergedTimeOf(b) - mergedTimeOf(a) || b.id.localeCompare(a.id)),
     done: top.filter((t) => stage(t) === 'done').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
   }

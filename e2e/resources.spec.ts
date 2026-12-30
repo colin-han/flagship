@@ -169,7 +169,7 @@ test('设置 → 资源：队列非空但不在可独占期、编辑可独占期
   await page.screenshot({ path: screenshotPath('493-settings-resources') })
 })
 
-test('让出中：状态条显示等待任务数与剩余宽限，点击打开设置 → 资源；任务详情显示因资源挂起的原因', async () => {
+test('让出中：状态条显示等待任务数与剩余宽限，点击打开设置 → 资源；任务详情显示在等独占结束', async () => {
   const page = app.window
   await closeSettings(page)
   await page.evaluate(() => window.flagship.resourceUpdateDef('local:compute', { preemptGraceMin: 15 }))
@@ -196,13 +196,9 @@ test('让出中：状态条显示等待任务数与剩余宽限，点击打开�
   await expect(panel).toContainText(/等待 [1-9]\d* 个任务停下/) // 至少有刚写入的共享任务（前面被让出挂起的任务释放后也可能被重新派单）
   await page.screenshot({ path: screenshotPath('493-bar-yielding') })
   await badge.click() // 收起浮层，免得挡住下面的任务详情
-  // 任务详情：因资源挂起的任务显示原因与预计恢复时间（当前可独占期结束）
+  // 任务详情：因资源让出而停下的任务显示谁在用与预计恢复时间（当前可独占期结束）
   await page.getByText('被让出挂起的任务').first().click()
-  const section = page.getByTestId('task-resource')
-  await expect(section).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('task-resource-claim')).toContainText('本机计算资源：共享')
-  await expect(page.getByTestId('task-resource-suspended')).toContainText('资源让出：本机计算资源将被独占（nu TK-7）')
-  await expect(page.getByTestId('task-resource-suspended')).toContainText('预计')
+  await expect(page.getByTestId('wait-item')).toContainText('等本机独占结束（TK-7 即将使用，预计')
   await page.screenshot({ path: screenshotPath('493-task-detail-suspended') })
   await badge.click()
   await panel.getByRole('button', { name: '查看' }).click()

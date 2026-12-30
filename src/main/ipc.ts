@@ -613,7 +613,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
       parse(
-        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), skipSchedule: z.literal(true).optional(), notBefore: z.string().max(40).nullable().optional() }),
+        z.object({ schedule: z.object({ window: z.string().max(20), tz: z.string().max(64).optional() }).nullable().optional(), notBefore: z.string().max(40).nullable().optional() }),
         patch,
         'patch'
       )
@@ -623,8 +623,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.setTaskBlocked(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }).nullable(), wf, 'waitFor')
+      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }), wf, 'waitFor')
     )
+  )
+  handle(IPC.startTaskNow, (e, id: unknown, seen: unknown) =>
+    c.startTaskNow(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId'), parse(z.array(z.string().max(5000)).max(50), seen, 'seen'))
   )
   const phaseId = z.string().regex(/^P-\d+$/)
   const phaseDate = z.string().max(10)

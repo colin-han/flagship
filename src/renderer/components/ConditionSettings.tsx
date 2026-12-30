@@ -22,7 +22,7 @@ export function ConditionSettings(): React.JSX.Element {
           </button>
         )}
       </div>
-      <div className="mutex-note">由检查脚本判断现在能不能用的外部条件（例如 VPN）。不可用时，依赖它且还没开工的任务自动挂起，恢复后自动继续。本机所有项目共用。</div>
+      <div className="mutex-note">由检查脚本判断现在能不能用的外部条件（例如 VPN）。不可用时，依赖它且还没开工的任务自动等待，恢复后自动继续。本机所有项目共用。</div>
       {creating ? <CreateCard onClose={() => setCreating(false)} /> : null}
       {conditions.length === 0 && !creating ? <div className="mutex-note" data-testid="condition-empty">还没有条件资源。</div> : null}
       {conditions.map((v) => (

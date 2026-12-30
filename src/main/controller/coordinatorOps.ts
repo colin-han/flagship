@@ -19,7 +19,7 @@ import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import type { AppController } from '../appController'
 
-export type CoordinatorOpsHost = Pick<AppController, 'deps' | 'store' | 'contexts' | 'overview' | 'resources' | 'external' | 'settingsOps' | 'smartNetwork' | 'claudeRuntime' | 'sessionEnv'>
+export type CoordinatorOpsHost = Pick<AppController, 'deps' | 'store' | 'contexts' | 'overview' | 'resources' | 'external' | 'settingsOps' | 'smartNetwork' | 'claudeRuntime' | 'sessionEnv' | 'taskCycle'>
 
 export const coordinatorDir = (dataDir: string): string => join(dataDir, 'coordinator')
 export const coordinatorSessionName = (isDev: boolean): string => (isDev ? 'flagship-dev-coordinator' : 'flagship-coordinator')
@@ -91,6 +91,7 @@ export class CoordinatorOps {
       for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) offline.add(ctx.sessionNames[s.role])
       return {
         board: ctx.board,
+        dispatches: this.h.taskCycle.waits.get(cfg.slug),
         schedulers: () => ctx.schedulers.list(),
         unapprovedMonitors: async () => (await ctx.monitors.list()).filter((m) => m.config.enabled && !m.config.approved).map((m) => m.config.displayName ?? m.name),
         sessionNames: ctx.sessionNames,

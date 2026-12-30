@@ -6,6 +6,7 @@ import { pushRecent, resolveRecent, searchDocs } from '../../shared/search'
 import type { Discussion, Phase, ProjectConfig, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
 import { labelOfSessionName } from '../../shared/workerIdentity'
+import { waitLookup, type BoardWaitContext } from '../../shared/taskWait'
 import { writeFileAtomic } from '../store/atomicFile'
 import { agentDoc, boundDiscussionDoc, discussionDoc, monitorDoc, phaseDoc, schedulerDoc, taskDoc } from './searchDocs'
 
@@ -27,6 +28,8 @@ export interface SearchSource {
   listMonitors(): Promise<MonitorView[]>
   monitorInstructions(name: string): Promise<string | undefined>
   sessions(): SessionRuntime[]
+  /** 判断任务在等什么：资源全貌与派单引擎的原因 */
+  waitInputs(): Pick<BoardWaitContext, 'now' | 'project' | 'resources' | 'dispatches'>
   /** 订阅项目事件（任何变化都会触发） */
   onChange(fn: () => void): void
 }
@@ -58,7 +61,8 @@ export class ProjectSearchIndex {
     const label = (name: string): string => labelOfSessionName(name, src.cfg.sessions, src.sessionNames)
     const [tasks, discussions, phases, schedulers, monitors] = await Promise.all([src.listTasks(), src.listDiscussions(), src.listPhases(), src.listSchedulers(), src.listMonitors()])
     const monitorDocs = await Promise.all(monitors.map(async (m) => monitorDoc(m, await src.monitorInstructions(m.name).catch(() => undefined))))
-    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks)), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
+    const waitOf = waitLookup({ ...src.waitInputs(), tasks, discussions, phases })
+    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks, waitOf(t))), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
     this.builtAt = this.now()
   }
 

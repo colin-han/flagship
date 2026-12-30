@@ -5,10 +5,10 @@ import type { AppController } from '../appController'
 import { ProjectSearchIndex, type SearchSource } from './searchIndex'
 
 /** SearchService 依赖的 AppController 成员。 */
-export type SearchServiceHost = Pick<AppController, 'requireBound'>
+export type SearchServiceHost = Pick<AppController, 'deps' | 'requireBound' | 'resources' | 'taskCycle'>
 
 /** 把项目上下文适配成索引的数据来源（cfg / sessionNames 每次现取，配置修改后不过期）。 */
-export function sourceOf(ctx: ProjectContext): SearchSource {
+export function sourceOf(ctx: ProjectContext, h: Pick<SearchServiceHost, 'deps' | 'resources' | 'taskCycle'>): SearchSource {
   return {
     get dir() {
       return ctx.dir
@@ -26,6 +26,7 @@ export function sourceOf(ctx: ProjectContext): SearchSource {
     listMonitors: () => ctx.monitors.list({ includeArchived: true }),
     monitorInstructions: async (name) => (await ctx.monitors.get(name)).instructions,
     sessions: () => ctx.sessions.list(),
+    waitInputs: () => ({ now: h.deps.now?.() ?? Date.now(), project: ctx.cfg.slug, resources: h.resources.snapshot(), dispatches: h.taskCycle.waits.get(ctx.cfg.slug) }),
     onChange: (fn) => {
       ctx.events.on('event', fn)
     }
@@ -42,7 +43,7 @@ export class SearchService {
     const ctx = this.h.requireBound(windowId)
     let idx = this.indexes.get(ctx)
     if (!idx) {
-      idx = new ProjectSearchIndex(sourceOf(ctx))
+      idx = new ProjectSearchIndex(sourceOf(ctx, this.h))
       this.indexes.set(ctx, idx)
     }
     return idx

@@ -1,6 +1,7 @@
+import { taskWaitOf } from '../../src/shared/taskWait'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_LOCAL_COMPUTE, defaultResources, LOCAL_COMPUTE, type Availability, type ExclusiveRequest, type ResourceLockState, type ResourcePendingCard, type ResourceSnapshot } from '../../src/shared/resources'
-import { waitingResourceText, confirmLead, buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, waitedRequestIds, windowText } from '../../src/renderer/resourceLogic'
+import { confirmLead, buildResourcePatch, confirmCardView, formOfDef, moveInQueue, queueHint, statusBarView, taskResourceView, windowText } from '../../src/renderer/resourceLogic'
 
 /** 本地时间 2030-06-15 hh:mm（不依赖真实时钟）。 */
 const at = (h: number, m = 0, day = 15): number => new Date(2030, 5, day, h, m, 0, 0).getTime()
@@ -84,9 +85,9 @@ describe('queueHint：队列非空但不在可独占期', () => {
 })
 
 describe('taskResourceView：任务详情', () => {
-  const base = { id: 'TK-3', status: 'in_progress' as const }
+  const base = { id: 'TK-3' }
 
-  it('没有独占声明、没有申请、不是因资源挂起：不显示', () => {
+  it('没有独占声明、没有申请：不显示', () => {
     expect(taskResourceView({ ...base }, 'demo', snap({ phase: 'shared' }, []))).toBeNull()
     expect(taskResourceView({ ...base, resources: [{ resource: LOCAL_COMPUTE, mode: 'shared' }] }, 'demo', null)).toBeNull()
   })
@@ -95,51 +96,10 @@ describe('taskResourceView：任务详情', () => {
     const v = taskResourceView({ ...base, resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }] }, 'demo', snap({ phase: 'shared' }, [req({ status: 'pending' })]))
     expect(v?.claim).toBe('本机计算资源：独占')
     expect(v?.request).toBe('XR-1 · 待批准')
-    expect(v?.suspended).toBeUndefined()
   })
 
-  it('因资源让出挂起：显示原因与预计恢复时间（当前可独占期结束）', () => {
-    const s = snap({ phase: 'exclusive', request: 'XR-1', windowEnd: iso(at(8, 0, 16)) }, [req({ project: 'other', task: 'TK-9', status: 'running' })])
-    const v = taskResourceView({ id: 'TK-3', status: 'blocked', blockedOn: { reason: '资源让出：本机计算资源将被独占（other TK-9）' } }, 'demo', s)
-    expect(v?.claim).toBe('本机计算资源：共享')
-    expect(v?.suspended).toEqual({ reason: '资源让出：本机计算资源将被独占（other TK-9）', resumeAt: '08:00' })
-  })
-
-  it('资源已回到共享：没有预计恢复时间，文字说明等派单', () => {
-    const v = taskResourceView({ id: 'TK-3', status: 'blocked', blockedOn: { reason: '可独占期结束' }, resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }] }, 'demo', snap({ phase: 'shared' }, [req({ status: 'suspended' })]))
-    expect(v?.suspended).toEqual({ reason: '可独占期结束', resumeAt: null })
-    expect(v?.request).toBe('XR-1 · 已挂起，回到队列')
-  })
-
-  it('其他原因的挂起不算资源挂起', () => {
-    expect(taskResourceView({ id: 'TK-3', status: 'blocked', blockedOn: { reason: '等 D-5' } }, 'demo', snap({ phase: 'shared' }, []))).toBeNull()
-  })
-})
-
-describe('等资源挂起的实时原因（TK-509）', () => {
-  const blocked = (blockedOn: { resources?: string[]; reason?: string }) => ({ id: 'TK-3', status: 'blocked' as const, blockedOn })
-  const resources = [{ resource: LOCAL_COMPUTE, mode: 'exclusive' as const }]
-
-  it('结构化 resources 优先；没有时从自由文本原因里找 XR 编号；非挂起不算', () => {
-    expect(waitedRequestIds(blocked({ resources: ['XR-2'], reason: '等 XR-9' }))).toEqual(['XR-2'])
-    expect(waitedRequestIds(blocked({ reason: '等用户批准 XR-1 / XR-1' }))).toEqual(['XR-1'])
-    expect(waitedRequestIds(blocked({ reason: '等 D-5' }))).toEqual([])
-    expect(waitedRequestIds({ status: 'todo', blockedOn: { resources: ['XR-2'] } })).toEqual([])
-  })
-
-  it('按申请状态生成文案：待批准 / 已批准等可独占期 / 已拒绝', () => {
-    const now = at(12)
-    expect(taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'pending' })]), now)?.waiting).toBe('等用户批准 XR-1')
-    const approved = taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'approved' })]), now)?.waiting
-    expect(approved).toContain('等本机独占 XR-1（已批准')
-    expect(approved).toContain('20:00')
-    expect(taskResourceView({ ...blocked({ resources: ['XR-1'] }), resources }, 'demo', snap({}, [req({ status: 'rejected' })]), now)?.waiting).toContain('已被拒绝')
-  })
-
-  it('旧任务的过期自由文本：申请已批准后，显示的是实时状态，不是「等用户批准」', () => {
-    const v = taskResourceView({ ...blocked({ reason: '等用户批准本机独占申请 XR-1' }), resources }, 'demo', snap({}, [req({ status: 'approved' })]), at(12))
-    expect(v?.waiting).toContain('已批准')
-    expect(v?.waiting).not.toContain('等用户批准')
+  it('被中断的申请写明回到队列；在等什么由等待状态说明', () => {
+    expect(taskResourceView({ ...base, resources: [{ resource: LOCAL_COMPUTE, mode: 'exclusive' }] }, 'demo', snap({ phase: 'shared' }, [req({ status: 'suspended' })]))?.request).toBe('XR-1 · 已中断，回到队列')
   })
 })
 
@@ -209,10 +169,10 @@ describe('独占时段模式下的文字（TK-583）', () => {
     expect(queueHint(snap('always'), at)).toBe('队列中有 1 条申请，即将开始让出')
     expect(queueHint(snap('always', { notBefore: tomorrow }), at)).toBe('队列中有 1 条申请，将于 12/11 20:00 开始')
     expect(queueHint(snap('window'), at)).toBe('队列中有 1 条申请，不在可独占期，将于 12/10 20:00 开始')
-    const wait = (s: ResourceSnapshot): string => waitingResourceText(s.requests[0], 'XR-1', s, at)
-    expect(wait(snap('never'))).toBe('等本机独占 XR-1（已批准，已禁止独占，等解除）')
-    expect(wait(snap('always'))).toBe('等本机独占 XR-1（已批准，即将开始）')
-    expect(wait(snap('always', { notBefore: tomorrow }))).toBe('等本机独占 XR-1（已批准，等 12/11 20:00 起）')
+    const wait = (s: ResourceSnapshot): string | undefined => taskWaitOf({ id: 'TK-3', title: 't', status: 'blocked', priority: 'P1', createdBy: 'a', createdAt: '', updatedAt: '', body: '', blockedOn: { resources: ['XR-1'] } }, { now: at, project: 'demo', tasks: [], discussions: [], phases: [], resources: s })?.text
+    expect(wait(snap('never'))).toBe('等本机独占（XR-1 已批准，已禁止独占，等解除）')
+    expect(wait(snap('always'))).toBe('等本机独占（XR-1 已批准，即将开始）')
+    expect(wait(snap('always', { notBefore: tomorrow }))).toBe('等本机独占（XR-1 已批准，等 12/11 20:00 起）')
   })
 
   it('确认卡说明按模式写', () => {

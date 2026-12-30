@@ -142,6 +142,8 @@ export interface BoardTask {
   pausedReason?: string
   /** 所属阶段（Roadmap，P-n）：属于 planned 阶段的任务不派单、不可认领（P0 例外）；不指定 = "随时"通道 */
   phase?: string
+  /** 用户点「现在就做」放行时任务所属的阶段：与 phase 相同就不再等这个阶段开始 */
+  phaseReleased?: string
   /** 任务进入 merged / done 时的 active 阶段（只用于阶段小结统计，不影响调度） */
   doneDuringPhase?: string
   /** 依赖的任务号（TK-127）：全部 merged / released / done 才算满足 */

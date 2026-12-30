@@ -36,7 +36,8 @@ import type { ConnectionResult, CoserProfileInfo } from './thirdParty'
 import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
-import type { DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
+import type { DispatchWait } from '../taskWait'
+import type { StartNowResult, DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 /** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
@@ -302,9 +303,11 @@ export interface FlagshipApi {
   /** 用户在任务详情修改难度级别（D-40）：不受角色限制；后端写进展与事件，并触发一轮派单 */
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
-  getDispatchWaits(): Promise<Record<string, Record<string, string>>>
-  /** 用户在任务详情挂起 / 解除挂起（TK-159）：waitFor 为 null 解除；否则挂起并记录等待的讨论 / 原因 */
-  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string } | null): Promise<void>
+  getDispatchWaits(): Promise<Record<string, Record<string, DispatchWait>>>
+  /** 用户让任务先等着（TK-159）：记录要等的讨论 / 原因 */
+  setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string }): Promise<void>
+  /** 「现在就做」（D-150）：跳过可以跳过的等待。seen = 用户确认过要跳过的事（WaitItem.key）；按提交时的最新状态核对 */
+  startTaskNow(taskId: string, seen: string[]): Promise<StartNowResult>
   /** 路线图阶段（TK-182）：列表 / 阶段统计（计划内完成 vs 计划外插入）/ 创建 / 修改 / 开始阶段（已有 active 阶段时拒绝）/ 设置任务所属阶段（null=回到"随时"通道） */
   listPhases(): Promise<Phase[]>
   /** ⌘P 全局搜索（TK-320）：查当前项目的内存索引；最近访问按项目存在主进程（跨窗口共享），ref 为详情 ref 或 `term:<会话名>` */

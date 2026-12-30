@@ -48,8 +48,8 @@ describe('splitTasks', () => {
   })
 })
 
-describe('splitTasks：挂起排在未收尾任务最后（TK-194）', () => {
-  it('blocked 不再单独成组，排在 open 末尾（先进行中 / todo，再挂起）', () => {
+describe('splitTasks：等待中排在未收尾任务最后（TK-194）', () => {
+  it('blocked 不再单独成组，排在 open 末尾（先进行中 / todo，再等待中）', () => {
     const { open } = splitTasks([task('TK-1', 'blocked'), task('TK-2', 'todo'), task('TK-3', 'in_progress'), task('TK-4', 'blocked')], NOW)
     expect(open.map((t) => t.id).slice(0, 2).sort()).toEqual(['TK-2', 'TK-3'])
     expect(open.slice(2).map((t) => t.id).sort()).toEqual(['TK-1', 'TK-4'])

@@ -18,7 +18,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   in_progress: '执行中',
   review: '待合并',
   rejected: '已打回',
-  blocked: '挂起',
+  blocked: '等待中',
   merged: '已合并',
   released: '已完成',
   done: '已完成',

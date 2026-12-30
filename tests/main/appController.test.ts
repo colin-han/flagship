@@ -3156,17 +3156,17 @@ describe('任务详情修改执行时段 / notBefore（TK-106）', () => {
     vi.useRealTimers()
   })
 
-  it('跳过本次执行时段（TK-613）：时段保留、记到下一个窗口开始、写进展；重新设置时段后失效', async () => {
+  it('现在就做（TK-613 / D-150）：执行时段保留、只跳过到下一个窗口开始、写进展；重新设置时段后失效', async () => {
     await controller.openProject(1, 'alpha')
     const b = await board()
     const t = await b?.createTask({ title: 'TK 压测', body: 'b', priority: 'P2', createdBy: 'alpha-architect', schedule: { window: '18:00-09:00' } })
     const id = t?.id ?? ''
     await controller.updateTaskTiming(1, id, { notBefore: new Date(2026, 10, 17, 15, 0).toISOString() })
-    await controller.updateTaskTiming(1, id, { notBefore: null, skipSchedule: true })
+    await controller.startTaskNow(1, id, [])
     let cur = await b?.getTask(id)
     expect(cur?.notBefore).toBeUndefined()
     expect(cur?.schedule).toEqual({ window: '18:00-09:00', skipUntil: new Date(2026, 10, 17, 18, 0).toISOString() })
-    expect(cur?.body).toContain('用户解除了定时限制')
+    expect(cur?.body).toContain('用户要求现在就做，跳过了：')
     expect(cur?.body).toContain('只跳过这一次：到 2026-11-17 18:00')
     await b?.updateTask(id, 'alpha-architect', { schedule: { window: '18:00-09:00' } })
     cur = await b?.getTask(id)
@@ -4069,7 +4069,7 @@ describe('临时禁用 worker（TK-215）', () => {
     const t = await r.board.createTask({ title: 'A', body: 'b', priority: 'P1', createdBy: 'alpha-architect', level: 3 })
     await controller.checkDispatch(Date.now() + 60_000)
     expect((await r.board.getTask(t.id)).status).toBe('todo')
-    expect(controller.taskCycle.allWaits().alpha?.[t.id]).toContain('够格的 worker 都已禁用')
+    expect(controller.taskCycle.allWaits().alpha?.[t.id]).toEqual({ text: '够格的 worker 都已禁用', kind: 'queue' })
   })
 
   it('有进行中任务：禁用后继续运行，任务进入 review 后自动下线', async () => {

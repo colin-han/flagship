@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 概念 tooltip 与术语表（TK-454）：左栏「团队」组与 INFRA 副标题、任务状态图例、挂起无原因提示、讨论状态只读 + 「⋯」菜单。 */
+/** 概念 tooltip 与术语表（TK-454）：左栏「团队」组与 INFRA 副标题、任务状态图例、等待原因、讨论状态只读 + 「⋯」菜单。 */
 
 // 用例之间有先后依赖（播种 → 左栏 → 任务 → 讨论）：串行执行，前面失败不再连带报出误导的错误
 test.describe.configure({ mode: 'serial' })
@@ -64,13 +64,12 @@ test('左栏：WORKER 组改名「团队」且 Architect 在组内；INFRA 组�
   await window.screenshot({ path: screenshotPath('183-sidebar-team-group') })
 })
 
-test('任务：状态 / 优先级 / 难度 tooltip；「？」图例；挂起没写原因时提示去哪里补', async () => {
+test('任务：状态 / 优先级 / 难度 tooltip；「？」图例；等待中写明在等什么', async () => {
   const { window } = app
   const row = window.locator('.task-item', { hasText: 'TK-7' })
-  await expect(row.locator('[data-testid="task-status"]')).toHaveAttribute('title', /挂起：在等某件事/)
+  await expect(row.locator('[data-testid="task-status"]')).toHaveAttribute('title', /等待中：还有条件没满足/)
   await expect(row.locator('.prio-mark')).toHaveAttribute('title', /优先级 P1/)
-  await expect(row.locator('[data-testid="blocked-reason"]')).toContainText('等 e2e 验收结论')
-  await expect(row.locator('[data-testid="blocked-reason"]')).not.toContainText('等待原因未填写')
+  await expect(row.locator('[data-testid="task-wait"]')).toContainText('等 e2e 验收结论')
   await expect(window.locator('[data-testid="task-legend"]')).toHaveCount(0)
   await window.locator('[data-testid="task-legend-btn"]').click()
   await expect(window.locator('[data-testid="task-legend-flow"]')).toContainText('待派单 → 执行中 → 待合并 → 待发布 → 已完成')
