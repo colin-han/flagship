@@ -18,7 +18,7 @@ export default function timingsReporter({ argv = process.argv, env = process.env
       if (kind) source = info(root)
     },
     onTestRunEnd(testModules, unhandledErrors, reason) {
-      if (!kind) return
+      if (!kind || testModules.length === 0) return
       try {
         const files = []
         const cases = []

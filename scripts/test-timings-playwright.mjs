@@ -34,7 +34,8 @@ export default class TimingsReporter {
   }
 
   onEnd(result) {
-    if (!this.kind) return
+    // 一个用例都没跑（没找到用例、配置加载失败）的不记，免得拉低整体用时
+    if (!this.kind || this.results.size === 0) return
     const cases = [...this.results.values()]
     const files = [...new Set(cases.map((c) => c.file))].map((file) => {
       const own = cases.filter((c) => c.file === file)
