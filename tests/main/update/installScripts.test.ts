@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 
 /**
- * install-local.sh / hot-update.sh 的检查开关（TK-228）：用假 volta（记录 yarn 子命令）在临时仓库里真实运行。
+ * install-local.sh 的检查开关（TK-228）：用假 volta（记录 yarn 子命令）在临时仓库里真实运行。
  * 自动更新对已验证提交不设 FLAGSHIP_INSTALL_RUN_CHECKS，脚本就只做 install 与 dist:release。
  */
 let root: string
@@ -19,7 +19,7 @@ function setup(): { repo: string; bin: string; log: string } {
   const log = join(root, 'yarn.log')
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   mkdirSync(bin)
-  for (const f of ['install-local.sh', 'hot-update.sh']) copyFileSync(resolve(__dirname, '../../../scripts', f), join(repo, 'scripts', f))
+  copyFileSync(resolve(__dirname, '../../../scripts/install-local.sh'), join(repo, 'scripts', 'install-local.sh'))
   const git = (...a: string[]): void => void execFileSync('git', a, { cwd: repo })
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 't@t')
@@ -113,25 +113,5 @@ describe('install-local.sh 刷新图标缓存（TK-270）', () => {
       }
     },
     REAL_PROCESS_TIMEOUT_MS
-  )
-})
-
-describe('hot-update.sh 检查开关', () => {
-  const hot = (env: Record<string, string>): { code: number | null; out: string; calls: string[] } => {
-    const { repo, bin, log } = setup()
-    const r = spawnSync('bash', ['scripts/hot-update.sh', 'main', join(root, 'out-dir')], { cwd: repo, encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ...env } })
-    return { code: r.status, out: r.stdout + r.stderr, calls: yarnCalls(log) }
-  }
-  it(
-    '默认跑检查；FLAGSHIP_HOT_SKIP_CHECKS 跳过',
-    () => {
-      const a = hot({})
-      expect(a.calls).toEqual(['install --immutable', 'lint', 'typecheck', 'test', 'build'])
-      rmSync(root, { recursive: true, force: true })
-      const b = hot({ FLAGSHIP_HOT_SKIP_CHECKS: '1' })
-      expect(b.calls).toEqual(['install --immutable', 'build'])
-      expect(b.out).toContain('已由发布脚本验证')
-    },
-    REAL_PROCESS_TIMEOUT_MS * 2
   )
 })

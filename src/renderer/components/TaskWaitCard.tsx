@@ -63,6 +63,11 @@ export function TaskWaitCard({ t }: { t: Task }): React.JSX.Element | null {
           </li>
         ))}
       </ul>
+      {wait.note ? (
+        <div className="hint" data-testid="wait-note">
+          说明：{wait.note}
+        </div>
+      ) : null}
       {ask ? (
         <div className="task-wait-confirm" data-testid="start-now-confirm">
           <div>还没满足：{texts(ask)}。仍要现在开始吗？</div>

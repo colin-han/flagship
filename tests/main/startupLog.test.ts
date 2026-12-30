@@ -36,12 +36,12 @@ describe('StartupLog（TK-227）', () => {
     const { mkdir } = await import('node:fs/promises')
     await mkdir(logs, { recursive: true })
     for (let i = 1; i <= 12; i++) await writeFile(join(logs, `startup-202611${String(i).padStart(2, '0')}-000000.log`), 'x')
-    await writeFile(join(logs, 'hot-update-1.log'), 'x')
+    await writeFile(join(logs, 'install-1.log'), 'x')
     const removed = pruneStartupLogs(logs, 10)
     expect(removed).toEqual(['startup-20261101-000000.log', 'startup-20261102-000000.log'])
     const left = await readdir(logs)
     expect(left.filter((f) => f.startsWith('startup-'))).toHaveLength(10)
-    expect(left).toContain('hot-update-1.log')
+    expect(left).toContain('install-1.log')
   })
 
   it('目录不可写时静默降级，不抛出', async () => {

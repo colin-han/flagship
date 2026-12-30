@@ -5,7 +5,7 @@ import { AvailabilitySelect } from './AvailabilitySelect'
 import { isWorker } from '@shared/roles'
 import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
-import { BUILD_COMMIT, isHotRenderer, versionLabel } from '@shared/version'
+import { BUILD_COMMIT, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { SidebarArchiveBanner } from './ArchiveRequestBadge'
 import { useActiveArchiveRequest } from '../archiveRequests'
@@ -1037,7 +1037,7 @@ export function Sidebar(): React.JSX.Element {
         />
         <div className="app-version">
           <span title="版本号">{versionLabel(undefined, 'unknown')}</span>
-          <CommitIcon hot={isHotRenderer(window.location.pathname)} />
+          <CommitIcon />
           {sleepView ? (
             <span className="sleep-guard" title={sleepView.title} data-testid="sleep-guard">
               {sleepView.icon}
@@ -1068,12 +1068,12 @@ export function Sidebar(): React.JSX.Element {
   )
 }
 
-/** 构建提交：只显示图标，悬停看 hash；界面从热更新加载时图标变色并注明（D-134） */
-function CommitIcon({ hot }: { hot: boolean }): React.JSX.Element | null {
+/** 构建提交：只显示图标，悬停看 hash（D-134） */
+function CommitIcon(): React.JSX.Element | null {
   if (BUILD_COMMIT === 'unknown') return null
-  const title = `构建提交 ${BUILD_COMMIT.slice(0, 7)}${hot ? ' · 热更新' : ''}`
+  const title = `构建提交 ${BUILD_COMMIT.slice(0, 7)}`
   return (
-    <span className={`commit-icon${hot ? ' hot' : ''}`} role="img" aria-label={title} title={title} data-testid="build-commit">
+    <span className="commit-icon" role="img" aria-label={title} title={title} data-testid="build-commit">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
         <circle cx="8" cy="8" r="3" />
         <path d="M1 8h4M11 8h4" />

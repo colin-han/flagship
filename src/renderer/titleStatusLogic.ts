@@ -68,11 +68,8 @@ function updateBadgeText(state: UpdateState): string {
     case 'available':
       return '有新版本'
     case 'building':
-      return state.hot ? `界面构建中 ${shortSha(state.head)}` : `${shortSha(state.head)} 构建中`
-    case 'hotUpdated':
-      return `界面已更新 v${state.version}`
+      return `${shortSha(state.head)} 构建中`
     case 'installed':
-      if (state.hot) return state.autoRestart ? '界面即将刷新' : '待刷新'
       return state.autoRestart ? '即将重启' : '待重启'
     case 'retrying':
       return '构建重试中'

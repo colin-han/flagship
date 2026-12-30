@@ -19,7 +19,9 @@
 
 /* 会话 context 占用：第二行右侧小字 + 行底细进度条（绝对定位，不影响行高）；超 70% 橙、超 90% 红 */
 .row-subline { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
-.row-subline > .task-chip, .row-subline > /* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
+/* 放不下时依次让出：模型名、任务标签（留住任务号，悬停看全文）；占用数字和末尾的徽标不缩（D-158） */
+.row-subline > .task-chip { flex: 0 1 auto; min-width: 58px; }
+/* 真实模型（TK-89）：还没有数据时用淡色显示配置值；与配置不符时橙色 ⚠ */
 .row-model.dim { opacity: 0.55; }
 .tier-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim); font-size: 10px; line-height: 14px; cursor: help; vertical-align: 1px; }
 .tier-levels { font-variant-numeric: tabular-nums; opacity: 0.8; }
@@ -34,8 +36,8 @@
 /* 会话行第二行（TK-64）：flex 布局——空间不足时先截断模型文本，末尾的徽标（档位 / 网络 / 限额）不缩、不被裁掉。
    此前整行 nowrap + overflow: hidden 会把排在最后的限额徽标整体裁没：徽标现在是手动解除限额的入口（点了弹菜单），必须可见可点。
    monitor / scheduler 行的 .row-subtext 是纯文本，保持原布局。 */
-.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext { display: flex; align-items: baseline; }
-.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .row-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext { display: flex; align-items: baseline; min-width: min-content; }
+.session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .row-model { flex: 1 1 0; width: 0; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .tier-tag,
 .session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .network-hold-badge,
 .session-row:not(.monitor-row):not(.scheduler-row) .row-subtext > .quota-badge,

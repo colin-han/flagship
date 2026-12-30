@@ -3,8 +3,6 @@ import { IDLE_GATE, sameGate, stepGate, type GateState, type GateView } from '..
 export interface RestartGateDeps {
   /** 新版本已安装并等待自动重启（返回提交，没有则 undefined） */
   pendingHead: () => string | undefined
-  /** 待生效的更新是热更新（刷新界面，不重启 app） */
-  pendingHot?: () => boolean
   /** 任一窗口有输入阻塞 */
   blocked: () => boolean
   /** 状态变化（推给所有窗口） */
@@ -27,7 +25,7 @@ export class RestartGate {
 
   get view(): GateView {
     const head = this.deps.pendingHead()
-    return { gate: this.state, ...(head ? { head } : {}), ...(head && this.deps.pendingHot?.() ? { hot: true } : {}) }
+    return { gate: this.state, ...(head ? { head } : {}) }
   }
 
   /** 重新判定一次；返回当前是否可以重启。状态变化时通知窗口，倒计时期间安排到点复查。 */

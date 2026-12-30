@@ -1,6 +1,6 @@
 /* 「审查」讨论（D-122）：diff、版本、检查结果与按行意见 */
 .tag-kind-review { color: var(--green); border-color: currentColor; }
-.review { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+div.review { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .review-layout { margin-left: auto; display: inline-flex; }
 .review-layout .btn { border-radius: 0; }

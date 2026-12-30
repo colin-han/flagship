@@ -73,7 +73,6 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
   { id: 'hangGuard', section: 'general', label: '没有响应时自动重启', hint: 'Flagship 连续 3 分钟没有响应时，先保存当时的调用栈和内存情况，再自动重启；agent 不受影响。1 小时内最多自动重启 2 次，之后只发通知', fields: ['hangGuard'], keys: ['hangGuard'], words: ['卡死', '守护', '无响应'] },
-  { id: 'theme', section: 'general', label: '主题', hint: '暂不提供手动切换', fields: [], keys: ['theme'], words: ['暗色', '亮色', 'dark', 'light'] },
 
   { id: 'defaultModel', section: 'sessions', label: '默认模型', hint: '新增 worker、或会话不绑 Profile 槽位（写死模型）时预选的模型；与 Model Profile 无关', fields: ['defaultModel'], keys: ['defaultModel'], words: ['model', 'sonnet', 'opus'] },
   { id: 'modelProfiles', section: 'models', tab: 'profile', label: '模型 Profile', hint: '全局多组模型配置，项目引用后一键切换多会话模型；每个槽位可设 context 上限（触达时自动压缩，缺省 400k）；会话可绑定槽位或写死模型', fields: [], keys: ['modelProfiles', 'defaultModelProfile'], words: ['模型 Profile', '上下文', '槽位', '切换模型', 'worker-high', '跟随', '默认 Profile', '默认', 'context 上限'] },
@@ -95,10 +94,8 @@ export const ITEMS: readonly SettingItem[] = [
   ...THRESHOLD_ITEMS,
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },
-  { id: 'hotUpdate', section: 'release', label: '只改前端时热更新', hint: '只构建界面、各窗口刷新，不重启 app；含 src/main 等改动仍完整安装', fields: ['hotUpdate'], keys: ['hotUpdate'], words: ['热更新'] },
   { id: 'signing', section: 'advanced', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
   { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
-  { id: 'releaseBranch', section: 'advanced', label: '发布分支（只读）', hint: '已迁移到项目设置，这里只是未设置时的回退', fields: ['releaseBranch'], keys: ['releaseBranch'], words: ['项目设置'] },
 
   { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：同一个讨论、任务、计划任务、Monitor 或阶段的消息合成一组；其余的，你的一条输入和 agent 对它的回应排成一组。有新消息时整组移到底部。时间线：消息按时间顺序排列。不属于任何对象、也没有关联到输入的消息两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },

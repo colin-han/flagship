@@ -14,7 +14,6 @@ export { WATCHDOG_FIELDS }
 export interface SettingsForm {
   notifications: boolean
   autoUpdate: boolean
-  hotUpdate: boolean
   autoRestartStaleSessions: boolean
   backgroundStatusLine: boolean
   showActivity: boolean
@@ -31,7 +30,6 @@ export interface SettingsForm {
   jevConfidence: string
   sleepGuardNotBeforeHours: string
   selfProject: string
-  releaseBranch: string
   claudePath: string
   /** 项目归档压缩包目录（D-69）；空 = 默认 <数据目录>/archives/ */
   archiveDir: string
@@ -50,7 +48,6 @@ export function formOf(view: SettingsView): SettingsForm {
   return {
     notifications: s.notifications ?? true,
     autoUpdate: s.autoUpdate ?? true,
-    hotUpdate: s.hotUpdate ?? true,
     autoRestartStaleSessions: s.autoRestartStaleSessions ?? true,
     backgroundStatusLine: s.backgroundStatusLine ?? false,
     showActivity: s.showActivity ?? true,
@@ -65,7 +62,6 @@ export function formOf(view: SettingsView): SettingsForm {
     jevConfidence: s.jevConfidence === undefined ? '' : String(s.jevConfidence),
     sleepGuardNotBeforeHours: s.sleepGuardNotBeforeHours === undefined ? '' : String(s.sleepGuardNotBeforeHours),
     selfProject: s.selfProject ?? '',
-    releaseBranch: s.releaseBranch ?? '',
     claudePath: s.claudePath ?? '',
     archiveDir: s.archiveDir ?? '',
     mcpPort: s.mcpPort === undefined ? '' : String(s.mcpPort),
@@ -125,7 +121,6 @@ export function buildPatch(view: SettingsView, f: SettingsForm): { patch: Settin
   }
   if (f.notifications !== (cur.notifications ?? true)) patch.notifications = f.notifications === true ? null : false
   if (f.autoUpdate !== (cur.autoUpdate ?? true)) patch.autoUpdate = f.autoUpdate === true ? null : false
-  if (f.hotUpdate !== (cur.hotUpdate ?? true)) patch.hotUpdate = f.hotUpdate === true ? null : false
   if (f.autoRestartStaleSessions !== (cur.autoRestartStaleSessions ?? true)) patch.autoRestartStaleSessions = f.autoRestartStaleSessions === true ? null : false
   if (f.hangGuard !== (cur.hangGuard ?? true)) patch.hangGuard = f.hangGuard === true ? null : false
   if (f.preventIdleSleep !== (cur.preventIdleSleep ?? true)) patch.preventIdleSleep = f.preventIdleSleep === true ? null : false

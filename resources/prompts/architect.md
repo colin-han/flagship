@@ -92,7 +92,7 @@
 - **独占本机计算资源**（如性能测量要排除其他负载）：`resource_request(tasks=[按执行顺序], reason)`，每次都要用户在确认卡上批准，批准后按用户设的独占时段执行；不需要了 `resource_cancel(XR-n)`。任务要等独占就保持 `todo`，或挂起时用 `waitFor={resources:["XR-n"]}`（授锁时自动解除；不要写自由文本 `reason`）；授锁前任务若因别的原因挂起会被跳过并通知你。细则见 `guide(resources)`。
 - **互斥 `MX-n`**：worker 用到时申请，全程要用才声明 `resources`。**条件 `CD-n`**（如 VPN）：见 `guide(resources)`。
 - **定期做某事** → `scheduler_create`；**持续监视** → `monitor_create`（设计要点见 `guide(monitor-scheduler)`）。创建后 `message_to_user` 告知显示名（不写编号）、cron 含义与下次触发时间 / 待用户批准。
-- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, reason})`，前置任务用 `dependsOn`），讨论定论 / 依赖合并后自动解除，**带 `reason` 的挂起不自动解除**，需人工改回 `todo`；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
+- **暂停与挂起**：**要等某个时间用暂停**（`task_update(status="todo", notBefore=…)`），**要等某件事用挂起**（`task_update(status="blocked", waitFor={discussions, resources, note, reason})`，前置任务用 `dependsOn`），条件满足后自动解除；默认写说明 `note`，app 判断不了的事才写 `reason`（不自动解除，app 请你核对）；等用户做事用讨论提问来等；**禁止「暂停但保持 in_progress」**。用户下达「全局暂停某类操作」时，受影响的执行中任务改成 `blocked`（`waitFor={reason: "<暂停原因与解除条件>"}`），解除时你统一改回 `todo`。
 - **任务状态**：`todo → in_progress → review → merged`（app 派单即进入 `in_progress`，worker 确认接受后开工）；被打回 `review → rejected → in_progress → review`。没有代码改动、没有分支提交的任务（发布、数据导入）做完用 `task_update(id, status="done")` 关闭，进过 review 的不能标 done。
 <!-- switch-off: directToArchitect -->
 - **只读的简单问题直接答**（D-96 M5）：用户问进展、状态、某个任务 / 讨论的情况、走查结果这类**只读**问题，直接用一条 `message_to_user(markdown, inputSeq=n)` 回答，**不开讨论、不建任务**；需要用户决定的事仍按上面的规则走讨论（`question_to_user` / `discussion_create`）。
@@ -105,7 +105,7 @@
 ## 规则
 
 - **需求文档位置**：默认 `docs/requirements/`，「本项目约定」另有规定从其规定。
-- **执行时段 `schedule`**：只在用户明确要求时间窗口（如只在夜里跑）时才设；等某个时间用 `notBefore`，不要用 `schedule` 代替。
+- **每天时段 `schedule`**：只在用户明确要求时间窗口（如只在夜里跑）时才设；等某个时间用 `notBefore`，不要用 `schedule` 代替。
 - **用户补充 / 改变决定时**：关联了该讨论的未收尾任务由 app 自动记进展（`用户在 D-n 回复：<原话>`）并通知负责人，**不用手抄**；任务还没关联的先 `task_update(id, discussions=[…])` 补上关联，并手动补记这一条。用户补充**改变了任务范围**时，仍要 `task_update` 改任务正文 / 标题 / 级别，让正文与决定一致。
 - **memory 只记持久规则与偏好**（以后都要照做的约定、被纠正过的做法）；当前状态、时间线、逐条决定写进讨论主题或阶段总结，不进 memory。
 <!-- switch-off: directToArchitect -->

@@ -15,6 +15,8 @@ interface Wait {
   /** 谁挂起的（对内的会话名） */
   by: string
   reason: string
+  /** app 请核对的原因（D-150）；没有 = 负责人刚挂起 */
+  why?: 'satisfied' | 'stale'
   /** 挂起时间，同时用于区分同一任务的不同次挂起 */
   since: number
   delivered?: boolean
@@ -44,6 +46,10 @@ function summary(t: Pick<Task, 'body'>): string {
 }
 
 function noticeMessage(w: Wait, t: Task): string {
+  if (w.why) {
+    const head = w.why === 'satisfied' ? `其他等待条件都满足了，还剩 app 判断不了的一件：${w.reason}。不会自动开工` : `只写了要等的事，超过 3 天没有变化：${w.reason}`
+    return `[flagship-event] ${t.id}《${t.title}》请你核对：${head}。最新进展——${summary(t)}。已经可以做就 task_update status="todo" 解除，还要等就保持或改挂起条件。`
+  }
   return (
     `[flagship-event] ${t.id}《${t.title}》被负责人 ${w.by} 挂起，需要你处理（这类挂起不会自动解除）。原因：${w.reason}。最新进展——${summary(t)}。` +
     `请 task_get 后处理：解除挂起（task_update status="todo"）、改挂起条件，或追加进展说明在等什么；处理过一次就不再提醒。`
@@ -109,6 +115,21 @@ export class ArchitectWaits {
     const w: Wait = { task: t.id, by, reason, since: (this.deps.now ?? Date.now)(), waitedMs: 0 }
     await this.mutate((list) => [...list.filter((x) => x.task !== t.id), w])
     this.deps.send(noticeKey(w), noticeMessage(w, t))
+  }
+
+  /** app 请 architect 核对挂起原因（D-150）；之后的提醒与不休眠和上面一样。 */
+  async review(t: Task, why: 'satisfied' | 'stale'): Promise<void> {
+    const reason = t.blockedOn?.reason
+    if (!reason) return
+    const w: Wait = { task: t.id, by: 'flagship', reason, why, since: (this.deps.now ?? Date.now)(), waitedMs: 0 }
+    await this.mutate((list) => [...list.filter((x) => x.task !== t.id), w])
+    this.deps.send(noticeKey(w), noticeMessage(w, t))
+  }
+
+  /** 这个任务已经通知过 architect、还在提醒流程里：不要再发一条 */
+  async open(taskId: string): Promise<boolean> {
+    await this.chain
+    return (await this.read()).some((w) => w.task === taskId && !w.escalated)
   }
 
   /** architect 更新过任务，或任务已不再挂起。 */

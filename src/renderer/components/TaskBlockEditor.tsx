@@ -9,11 +9,12 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [editing, setEditing] = useState(false)
   const [reason, setReason] = useState('')
+  const [note, setNote] = useState('')
   const [discussions, setDiscussions] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const run = (waitFor: { discussions?: string[]; reason?: string }): void => {
+  const run = (waitFor: { discussions?: string[]; reason?: string; note?: string }): void => {
     setError(null)
     setBusy(true)
     window.flagship
@@ -21,6 +22,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
       .then(() => {
         setEditing(false)
         setReason('')
+        setNote('')
         setDiscussions('')
         return refreshBoard()
       })
@@ -34,8 +36,12 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
       {editing ? (
         <>
           <label className="timing-row">
-            <span>原因</span>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="等什么（如：等用户拍板登录方案）" data-testid="block-reason" />
+            <span>说明</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="为什么等（只作说明，条件满足后自动继续）" data-testid="block-note" />
+          </label>
+          <label className="timing-row">
+            <span>还要等的事</span>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="app 判断不了的事（如：等对方接口上线），由 Architect 核对后继续" data-testid="block-reason" />
           </label>
           <label className="timing-row">
             <span>关联讨论</span>
@@ -45,8 +51,8 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
             <button
               type="button"
               className="btn small"
-              disabled={busy || (reason.trim() === '' && parseDiscussionIds(discussions).length === 0)}
-              onClick={() => run({ ...(parseDiscussionIds(discussions).length > 0 ? { discussions: parseDiscussionIds(discussions) } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}) })}
+              disabled={busy || (reason.trim() === '' && parseDiscussionIds(discussions).length === 0 && !(note.trim() !== '' && t.dependsOn?.length))}
+              onClick={() => run({ ...(parseDiscussionIds(discussions).length > 0 ? { discussions: parseDiscussionIds(discussions) } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}), ...(note.trim() ? { note: note.trim() } : {}) })}
               data-testid="block-submit"
             >
               开始等待
