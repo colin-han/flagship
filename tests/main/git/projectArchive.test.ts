@@ -326,6 +326,67 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
     expect(await fs.readFile(path.join(wt1(), 'yarn.lock'), 'utf8')).toBe('cargo\n')
   })
 
+  it('打包项里既有 worktree 又有先被删掉的清理项：复查不把自己的删除当作变化，worktree 照常删除（TK-676）', async () => {
+    // 打包项 nest/ 里有会话 worktree nest/w 和清理项 nest/cache（不在任何 worktree 里）
+    const nest = path.join(tmp, 'nest')
+    await fs.mkdir(path.join(nest, 'cache'), { recursive: true })
+    await fs.writeFile(path.join(nest, 'cache', 'blob'), 'cache')
+    await git(repo, 'worktree', 'add', '-b', 'task/nest', path.join(nest, 'w'), 'develop')
+    const cfg = { ...project(), worktreeRoot: nest, sessions: [{ role: 'w', model: 'sonnet', cwd: 'worktree' as const, modelProvider: 'claude-official' }] }
+    const nestPlan: ResolvedPlan = {
+      include: [{ path: nest, reason: '整个目录', kind: 'dir' }],
+      cleanup: [{ path: path.join(nest, 'cache'), reason: '缓存', kind: 'dir' }]
+    }
+    const r = await archiveProjectData(cfg, ops(), nestPlan)
+    expect(r.info.failed ?? []).toEqual([])
+    expect(existsSync(path.join(nest, 'w'))).toBe(false)
+    expect(existsSync(path.join(nest, 'cache'))).toBe(false)
+  })
+
+  describe('符号链接与套接字、管道（TK-676）', () => {
+    let extra: string
+    // 大小与剩余空间不是这里要测的：不跑 du（省进程）
+    const quick = (over: Partial<ArchiveOps> = {}): ArchiveOps => ops({ dirBytes: async () => 0, freeBytes: async () => Number.MAX_SAFE_INTEGER, ...over })
+    const planWithExtra = (): ResolvedPlan => ({ include: [{ path: extra, reason: '测试', kind: 'dir' }], cleanup: [] })
+    beforeEach(async () => {
+      extra = path.join(tmp, 'extra')
+      await fs.mkdir(extra)
+      await fs.writeFile(path.join(extra, 'keep.txt'), 'k\n')
+    })
+
+    it('打包项里的链接指向会删的 worktree 内容：确认前列出；确认后只保存链接本身，不跟随', async () => {
+      const target = path.join(wtRoot, 'worker-1', 'a.txt')
+      await fs.symlink(target, path.join(extra, 'link-to-wt'))
+      const risk = (await previewArchive(project(), quick(), [extra])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(target)
+      await expect(archiveProjectData(project(), quick(), planWithExtra())).rejects.toThrow('未删除')
+      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), planWithExtra())
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('extra/0-extra/link-to-wt')
+      expect(entries.some((e) => e.startsWith('extra/0-extra/link-to-wt/'))).toBe(false)
+    })
+
+    it('链接指向别处（不会删）：不提示', async () => {
+      const outside = path.join(tmp, 'outside.txt')
+      await fs.writeFile(outside, 'o\n')
+      await fs.symlink(outside, path.join(extra, 'link-out'))
+      const risks = (await previewArchive(project(), quick(), [extra])).risks ?? []
+      expect(risks.filter((r) => r.kind === 'link')).toEqual([])
+    })
+
+    realOnly('打包项里的管道：确认前列出；确认「不要了」后跳过，其余照常打包', async () => {
+      await run('mkfifo', [path.join(extra, 'pipe')])
+      const risk = (await previewArchive(project(), quick(), [extra])).risks?.find((r) => r.kind === 'special')
+      expect(risk?.details).toEqual([path.join(extra, 'pipe')])
+      await expect(archiveProjectData(project(), quick(), planWithExtra())).rejects.toThrow('套接字或管道')
+      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), planWithExtra())
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('extra/0-extra/keep.txt')
+      expect(entries.some((e) => e.includes('pipe'))).toBe(false)
+      expect(r.manifest.discardedNested?.map((d) => d.kind)).toEqual(['special'])
+    })
+  })
+
   it('要删的打包项在复制之后又变了：停下，什么都不删（TK-675）', async () => {
     const late = path.join(repo, 'logs', 'late.log')
     const tar = {

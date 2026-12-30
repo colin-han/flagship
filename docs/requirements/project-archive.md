@@ -58,7 +58,7 @@ flowchart TD
 ### 4.2 压缩包内容
 
 - `worktrees/<会话名>/`（TK-521，只有存在未提交改动的 worktree 才有）：`changes.patch`（`git diff --binary HEAD`，含暂存与未暂存的已跟踪文件改动；没有则无此文件）与 `files/`（未跟踪、未被忽略的文件，按它们在 worktree 里的相对路径存放）；这个目录只在归档期间存在于数据目录里，打包后随其余数据一起被清理，恢复时也不当作项目数据放回；
-- 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），只排除 Flagship 自己的锁（`*.lock`）和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；`extra/`、`worktrees/`、`restored-changes/`、`attachments/`、`monitors/` 里是用户内容，一律原样打包，同名文件也不跳过（TK-675）。打包按文件清单进行，打包与校验用同一份规则；macOS 上 `._*` 按普通文件打包和解包（`archive.json` 记 `literal: true`，旧压缩包按原方式解包）；套接字、管道打不进压缩包，归档按打包失败停下；
+- 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），只排除 Flagship 自己的锁（`*.lock`）和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；`extra/`、`worktrees/`、`restored-changes/`、`attachments/`、`monitors/` 里是用户内容，一律原样打包，同名文件也不跳过（TK-675）。打包按文件清单进行，打包与校验用同一份规则；macOS 上 `._*` 按普通文件打包和解包（`archive.json` 记 `literal: true`，旧压缩包按原方式解包）；打包项里的符号链接只保存链接本身、不跟随（指向要删内容的见 §12）；套接字、管道打不进压缩包，预检时列出，用户确认「不要了」后跳过、其余照常打包（TK-676）；
 - `manifest.json`：
 
 ```json
@@ -231,6 +231,10 @@ flowchart TD
 | 只在这一份里的 stash | 同上，每条都算 |
 | 不在任何分支上的提交 | 共用仓库的 worktree：HEAD 不在任何分支、标签、远端跟踪分支上 |
 | 没能检查 | git 报错、超时、目录读不了、`.git` 损坏 |
+| 指向会删内容的符号链接（TK-676） | 归档的打包项里，符号链接指向要删的 worktree 或清理项里的内容，且目标没有随打包保存；指向别处的不提示 |
+| 套接字或管道（TK-676） | 归档的打包项里、或要删的 worktree 的未跟踪文件里有套接字或管道：tar 打不了，复制也会失败。git 不跟踪它们，worktree 里的不影响保存改动，不查 |
+
+后两种只在归档时检查。链接只保存链接本身，不跟随打包；确认「不要了」的套接字、管道在复制时跳过，清单 `discardedNested` 里记下。
 
 **处理**
 

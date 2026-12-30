@@ -286,20 +286,31 @@ async function archiveEntries(root: string): Promise<{ entries: string[]; files:
 
 const countFiles = async (dir: string): Promise<number> => (await archiveEntries(dir)).files
 
-/** 目录树（或单个文件）的指纹：路径、权限、大小、修改时间、链接目标 */
-async function treeSignature(root: string): Promise<string> {
-  const lines: string[] = []
+/** 目录树（或单个文件）里的一项：绝对路径与指纹行（路径、权限、大小、修改时间、链接目标） */
+interface TreeEntry {
+  abs: string
+  line: string
+}
+
+async function treeEntries(root: string): Promise<TreeEntry[]> {
+  const entries: TreeEntry[] = []
   const walk = async (p: string): Promise<void> => {
     const st = await fs.lstat(p).catch(() => undefined)
     if (!st) return
     const rel = path.relative(root, p)
     if (st.isDirectory()) {
-      lines.push(`${rel}/ ${st.mode}`)
+      entries.push({ abs: p, line: `${rel}/ ${st.mode}` })
       for (const name of (await fs.readdir(p)).sort()) await walk(path.join(p, name))
-    } else lines.push(`${rel} ${st.mode} ${st.size} ${st.mtimeMs} ${st.isSymbolicLink() ? await fs.readlink(p) : ''}`)
+    } else entries.push({ abs: p, line: `${rel} ${st.mode} ${st.size} ${st.mtimeMs} ${st.isSymbolicLink() ? await fs.readlink(p) : ''}` })
   }
   await walk(root)
-  return createHash('sha256').update(lines.join('\n')).digest('hex')
+  return entries
+}
+
+/** 指纹：去掉 gone 里（本次归档已经删掉）的项；它们的删除是归档自己做的，不算「又变了」（TK-676） */
+function signatureOf(entries: readonly TreeEntry[], gone: readonly string[]): string {
+  const kept = entries.filter((e) => !gone.some((g) => e.abs === g || e.abs.startsWith(`${g}${path.sep}`)))
+  return createHash('sha256').update(kept.map((e) => e.line).join('\n')).digest('hex')
 }
 
 /** 压缩包条目里的文件数（目录条目以 / 结尾，`./` 前缀去掉）；清单单独返回。 */
@@ -357,7 +368,7 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed
  * 把一个 worktree 的未提交改动存进 `<projectDir>/worktrees/<会话名>/`（TK-521）：
  * 已跟踪文件的改动（含暂存的）存成 `git diff --binary HEAD`；未跟踪且未被 .gitignore 忽略的文件按原相对路径原样复制；被忽略的文件不保存。
  */
-async function saveWorktreeChanges(wtDir: string, session: string, projectDir: string): Promise<ArchiveSavedChanges | undefined> {
+async function saveWorktreeChanges(wtDir: string, session: string, projectDir: string, skip: ReadonlySet<string>): Promise<ArchiveSavedChanges | undefined> {
   const rel = savedChangesDir(session)
   const out = path.join(projectDir, rel)
   const saved: ArchiveSavedChanges = { files: [] }
@@ -370,7 +381,7 @@ async function saveWorktreeChanges(wtDir: string, session: string, projectDir: s
   const untracked = (await git(wtDir, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => f !== '')
   for (const f of untracked) {
     const src = path.join(wtDir, f)
-    if (!(await exists(src))) continue
+    if (skip.has(src) || !(await exists(src))) continue
     const dest = path.join(out, CHANGES_FILES, f)
     await fs.mkdir(path.dirname(dest), { recursive: true })
     await fs.cp(src, dest, { recursive: true, verbatimSymlinks: true })
@@ -393,7 +404,7 @@ export function buildManifest(
 }
 
 /** 把额外打包项复制进数据目录的 extra/ 下（随数据一起打包）。 */
-async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string, progress: (phase: ArchivePhase, item?: string) => void, signatures: Map<string, string>): Promise<ArchiveExtra[]> {
+async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string, progress: (phase: ArchivePhase, item?: string) => void, signatures: Map<string, TreeEntry[]>, skip: ReadonlySet<string>): Promise<ArchiveExtra[]> {
   const extras: ArchiveExtra[] = []
   if (!plan || plan.include.length === 0) return extras
   progress('collecting-extras')
@@ -402,8 +413,9 @@ async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string,
     const archived = extraArchivedPath(i, it.path)
     const dest = path.join(projectDir, archived)
     await fs.mkdir(path.dirname(dest), { recursive: true })
-    signatures.set(it.path, await treeSignature(it.path))
-    await fs.cp(it.path, dest, { recursive: true, verbatimSymlinks: true })
+    signatures.set(it.path, await treeEntries(it.path))
+    // 用户确认「不要了」的套接字、管道跳过（TK-676）；cp 遇到它们会失败
+    await fs.cp(it.path, dest, { recursive: true, verbatimSymlinks: true, filter: (src) => !skip.has(src) })
     extras.push({ path: it.path, archived, kind: it.kind, reason: it.reason })
   }
   return extras
@@ -443,14 +455,19 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   const risks = lostRisks(found)
   // 复查按「开始时见过的内容」比对：已打包的项在打包期间又改了，也算变了
   const seen = new Set(found.map((r) => r.id))
-  const signatures = new Map<string, string>()
+  // 打包清单里各额外项复制时的内容（复查用）
+  const signatures = new Map<string, TreeEntry[]>()
+  // 用户确认「不要了」的套接字、管道：复制时跳过（TK-676）
+  const skipped = new Set(found.filter((r) => r.kind === 'special' && (ops.discard ?? []).includes(r.id)).map((r) => r.details[0] ?? ''))
+  // 本次归档已经删掉的路径（清理项、worktree）：之后的复查不把它们的消失当作「又变了」
+  const gone: string[] = []
   const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`)
   const assertUnchanged = async (dirs: readonly string[], cleanups: readonly string[]): Promise<void> => {
     const changed = (await scanNestedRisks(cfg.repoPath, dirs, { ...scanOpts, removals: cleanups })).filter((r) => !seen.has(r.id))
     if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
     // 打包清单里、接下来要删的内容：复制之后改过的不在压缩包里
-    for (const [src, signature] of signatures) {
-      if ([...dirs, ...cleanups].some((d) => overlaps(src, d)) && (await treeSignature(src)) !== signature) throw new Error(`打包清单里的内容在复制之后又变了，未删除：${src}`)
+    for (const [src, copied] of signatures) {
+      if ([...dirs, ...cleanups].some((d) => overlaps(src, d)) && signatureOf(await treeEntries(src), gone) !== signatureOf(copied, gone)) throw new Error(`打包清单里的内容在复制之后又变了，未删除：${src}`)
     }
   }
   const discardedNested = risks.map(({ worktree, repo, kind, count, details }) => ({ worktree, repo, kind, count, details }))
@@ -493,11 +510,11 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     for (const w of worktrees) {
       if (w.dirtyFiles === 0) continue
       progress('saving-changes', w.label)
-      const sc = await saveWorktreeChanges(w.path, w.session, ops.projectDir)
+      const sc = await saveWorktreeChanges(w.path, w.session, ops.projectDir, skipped)
       if (sc) w.savedChanges = sc
     }
     // 归档前沟通的额外打包项（§11）：复制失败同样按打包失败处理
-    const extras = await collectExtras(plan, ops.projectDir, progress, signatures)
+    const extras = await collectExtras(plan, ops.projectDir, progress, signatures, skipped)
     files = await countFiles(ops.projectDir)
     manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion, { extras, cleanup: (plan?.cleanup ?? []).map((c) => ({ path: c.path, reason: c.reason })) })
     if (discardedNested.length > 0) manifest.discardedNested = discardedNested
@@ -530,6 +547,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
       try {
         await fs.rm(c.path, { recursive: true, force: true })
         cleaned.push(c.path)
+        gone.push(c.path)
       } catch (e) {
         failed.push({ path: c.path, reason: errText(e) })
       }
@@ -550,6 +568,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
       await clean(own)
       await remove(cfg.repoPath, w.path)
       removed.push(w.path)
+      gone.push(roots[i] as string)
     } catch (e) {
       failed.push({ path: w.path, reason: errText(e) })
     }
