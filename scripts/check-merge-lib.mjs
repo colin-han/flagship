@@ -49,6 +49,13 @@ export const PATH_TESTS = {
   'scripts/pre-commit-plan.d.mts': [],
   'scripts/setup-hooks.mjs': [],
   'scripts/setup-signing.sh': [],
+  // 测试用时记录（TK-631）：普通测试直接 import
+  'scripts/test-timings-lib.mjs': [],
+  'scripts/test-timings-lib.d.mts': [],
+  'scripts/test-timings-vitest.mjs': [],
+  'scripts/test-timings-vitest.d.mts': [],
+  'scripts/test-timings-playwright.mjs': [],
+  'scripts/test-timings.mjs': [],
   'scripts/spikes/attach-spike.ts': []
 }
 

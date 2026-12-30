@@ -47,6 +47,15 @@ volta run yarn check:merge
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
 
+### 测试用时记录（本机看板 TK-631）
+
+成套运行结束时自动写一份精简记录，供每周精简测试分析，**不要为了测量重新跑测试**。这是本仓库自己的工具（`scripts/test-timings*`），不属于 Flagship 的功能。
+
+- **记哪些**：`yarn check:merge`（含 `--related`）、不带过滤参数的 `yarn test` / `yarn test:slow` / `yarn e2e`。单独跑某个测试文件不记；被强行杀掉的运行不记，中断的运行标 `complete: false`。
+- **位置**：`<git common dir>/flagship-test-timings/`（所有 worktree 共用、不进 git），每次一个 JSON 文件；保留 60 天，总大小上限 200MB。写不了只警告，不影响测试结果。环境变量 `FLAGSHIP_TIMINGS_DIR` 可改位置。
+- **格式**：`{ v, at, kind, part?, commit, dirty, durationMs, complete, ok, failedStep?, files: [{ file, ms, tests, passed, failed, ok }], cases: [{ file, name, ms, state }] }`。`cases` 只列超过 300 毫秒的和失败的；耗时测试组的文件名带 ` [real-process]` 后缀；e2e 的文件用时是其中用例用时之和。`check:merge` 有一份整体记录（`part: total`），里面每次 vitest 运行各一份（`part: vitest`）。
+- **查询**：`volta run node scripts/test-timings.mjs [--days 7] [--top 20]`，列出整体用时、最慢的文件与用例（中位用时）、失败次数，以及偶发失败（同一提交、工作区干净时先失败后通过）。
+
 ## 主任务与子任务（D-128）
 
 几个任务要一起上线、或不确定要不要的尝试，用主任务加子任务，规格见 `docs/requirements/subtasks.md`：

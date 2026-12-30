@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { changedFiles, type Selection } from '../../scripts/check-merge-lib.mjs'
+import { readRecords } from '../../scripts/test-timings-lib.mjs'
 import { REAL_PROCESS_TIMEOUT_MS as T } from '../helpers/timeouts'
 
 /** 合并检查（TK-572）：真实 git 取改动列表、真实 vitest 依赖图选测试、假 yarn 验证执行顺序与失败时的输出。 */
@@ -134,7 +135,7 @@ describe('yarn check:merge', () => {
     writeFileSync(join(bin, 'yarn'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in ${failOn}) echo "具体原因：$1"; exit 3;; esac\n`)
     chmodSync(join(bin, 'yarn'), 0o755)
     // 主工作分支指到不存在的名字：取不到改动，耗时测试全跑，结果不随当前分支变化
-    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch' } })
+    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch', FLAGSHIP_TIMINGS_DIR: join(tmp, 'timings') } })
     return { code: p.status, out: p.stdout, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
   }
 
@@ -147,6 +148,8 @@ describe('yarn check:merge', () => {
     expect(r.calls).toHaveLength(5)
     expect(r.out).toContain('全部运行，因为取不到改动列表')
     expect(r.out).toContain('全部通过')
+    const [record] = readRecords(join(tmp, 'timings'))
+    expect(record).toMatchObject({ kind: 'check:merge', part: 'total', ok: true, complete: true })
   }, T)
 
   it('类型检查失败：退出码 1，指出是哪一项并附输出，不再跑测试', () => {
