@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@shared/types'
-import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, toLocalInput } from '../../src/renderer/taskTimingLogic'
+import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, notBeforeReadOnly, timingModeOptions, toLocalInput } from '../../src/renderer/taskTimingLogic'
 
 const task = (o: Partial<Task>): Pick<Task, 'schedule' | 'notBefore' | 'status'> => ({ status: 'todo', ...o })
 const empty = { mode: 'none' as const, window: '', tz: '', notBefore: '' }
@@ -59,5 +59,22 @@ describe('taskTimingLogic', () => {
     expect(buildTimingPatch(both, { ...formOfTask(both), mode: 'none' })).toEqual({ ok: true, patch: { schedule: null, notBefore: null } })
     expect(buildTimingPatch(task({}), daily)).toMatchObject({ ok: false })
     expect(buildTimingPatch(task({}), after)).toMatchObject({ ok: false })
+  })
+
+  it('同时有两种设置的非 todo 任务：下拉框仍列出「两个都要」，notBefore 只读展示（TK-654）', () => {
+    const iso = new Date(2026, 10, 17, 18, 0).toISOString()
+    const running = task({ status: 'in_progress', schedule: { window: '18:00-09:00' }, notBefore: iso })
+    expect(timingModeOptions(running)).toEqual(['none', 'after', 'daily', 'both'])
+    expect(notBeforeReadOnly(running)).toBe(true)
+    expect(timingModeOptions(task({ status: 'in_progress', schedule: { window: '18:00-09:00' } }))).toEqual(['none', 'daily'])
+    expect(timingModeOptions(task({}))).toEqual(['none', 'after', 'daily'])
+    expect(notBeforeReadOnly(task({ notBefore: iso }))).toBe(false)
+  })
+
+  it('只改时段时另一个时间不丢（非 todo 任务的 notBefore 不提交）（TK-654）', () => {
+    const iso = new Date(2026, 10, 17, 18, 0).toISOString()
+    const running = task({ status: 'in_progress', schedule: { window: '18:00-09:00' }, notBefore: iso })
+    expect(buildTimingPatch(running, { ...formOfTask(running), window: '20:00-08:00' })).toEqual({ ok: true, patch: { schedule: { window: '20:00-08:00' } } })
+    expect(buildTimingPatch(running, formOfTask(running))).toEqual({ ok: true, patch: {} })
   })
 })
