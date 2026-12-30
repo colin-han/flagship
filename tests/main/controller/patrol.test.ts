@@ -8,7 +8,8 @@ const SUB = '/repo/backend/elm-backend'
 type RepoState = { branches: Record<string, 'merged' | 'unmerged'>; commitAt?: Record<string, number>; commits?: Record<string, 'merged' | 'unmerged'> }
 
 /** 内存里的假 git：按 cwd 区分仓库；merge-base 对未合入分支以退出码 1 失败。 */
-function setup(repos: Record<string, RepoState>) {
+/** registered：登记的子仓库（dir 缺省 = 找不到共用仓库）；'throw' = 查询出错 */
+function setup(repos: Record<string, RepoState>, registered?: Array<{ path: string; dir?: string }> | 'throw') {
   const git = async (cwd: string, args: string[]): Promise<string> => {
     const repo = repos[cwd]
     if (!repo) throw new Error(`not a repo: ${cwd}`)
@@ -50,7 +51,8 @@ function setup(repos: Record<string, RepoState>) {
   }
   const host = {
     // 主工作目录（嵌套子仓库到这里的工作区里找，本机看板 TK-48）：这里的假项目两个目录是同一个
-    contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main' }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
+    contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', ...(registered ? { subRepos: registered === 'throw' ? [{ path: 'libs/core' }] : registered.map((r) => ({ path: r.path })) } : {}) },
+      subRepos: { repoDirs: () => (registered === 'throw' || !registered ? Promise.reject(new Error('boom')) : Promise.resolve(registered.map((r) => ({ ...r, branch: 'main' })))) }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
     deps: { update: { git }, gitDeps },
     watchdog: {}
   } as unknown as PatrolServiceHost
@@ -142,5 +144,43 @@ describe('登记了子仓库的项目（TK-667）', () => {
   it('按各子仓库自己的工作分支核对', async () => {
     expect(await patrol('unmerged').branchMerged('p', 'task/TK-1')).toBe(false)
     expect(await patrol('merged').branchMerged('p', 'task/TK-1')).toBe(true)
+  })
+})
+
+describe('PatrolService：登记的子仓库查不了时（TK-689）', () => {
+  const root: RepoState = { branches: { 'task/TK-1': 'merged', 'task/TK-2': 'unmerged' }, commits: { c1: 'merged', c2: 'unmerged' }, commitAt: { 'task/TK-2': 1_000_000 } }
+  const unqueryable = { '查询出错': 'throw' as const, '找不到共用仓库': [{ path: 'libs/core' }] }
+
+  for (const [name, registered] of Object.entries(unqueryable)) {
+    it(`${name}：branchMerged 不确定；明确没合入的仍是 false`, async () => {
+      const p = setup({ [ROOT]: root }, registered)
+      expect(await p.branchMerged('p', 'task/TK-1')).toBeUndefined()
+      expect(await p.branchMerged('p', 'task/TK-2')).toBe(false)
+    })
+
+    it(`${name}：commitMerged 已确认的仍是 true，否则不确定`, async () => {
+      const p = setup({ [ROOT]: root }, registered)
+      expect(await p.commitMerged('p', 'c1')).toBe(true)
+      expect(await p.commitMerged('p', 'c2')).toBeUndefined()
+    })
+
+    it(`${name}：branchCommitAt 抛错（漏查时不能说没有新提交）`, async () => {
+      await expect(setup({ [ROOT]: root }, registered).branchCommitAt('p', 'task/TK-2')).rejects.toThrow('子仓库')
+    })
+  }
+
+  it('子仓库里判断不了（工作分支不存在）也是不确定', async () => {
+    const dir = '/elsewhere/core'
+    const p = setup({ [ROOT]: root, [dir]: { branches: {} } }, [{ path: 'libs/core', dir }])
+    expect(await p.branchMerged('p', 'task/TK-1')).toBe(true)
+    const broken = setup({ [ROOT]: root }, [{ path: 'libs/core', dir }])
+    expect(await broken.branchMerged('p', 'task/TK-1')).toBeUndefined()
+  })
+
+  it('没登记子仓库的项目不变', async () => {
+    const p = setup({ [ROOT]: root })
+    expect(await p.branchMerged('p', 'task/TK-1')).toBe(true)
+    expect(await p.commitMerged('p', 'c2')).toBe(false)
+    expect(await p.branchCommitAt('p', 'task/TK-2')).toBe(1_000_000)
   })
 })
