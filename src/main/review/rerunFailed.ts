@@ -21,7 +21,7 @@ export async function rerunFailed(o: {
   /** 只重跑这些测试文件的命令；没有 = 重跑整条命令 */
   retry: ((files: readonly string[]) => string) | undefined
   exec: (command: string) => Promise<CommandResult>
-}): Promise<{ stable: TestFailure[]; flaky: TestFailure[]; /** 有一次超时：后面没跑到的测试没有结果 */ timedOut: boolean; /** 仍然失败，且第一次认不出是哪个测试（如装依赖、构建） */ notTest: boolean }> {
+}): Promise<{ stable: TestFailure[]; flaky: TestFailure[]; /** 有一次超时：后面没跑到的测试没有结果 */ timedOut: boolean }> {
   const { command, first } = o
   const out: { stable: TestFailure[]; flaky: TestFailure[] } = { stable: [], flaky: [] }
   const names = failedTestNames(first.output)
@@ -41,5 +41,5 @@ export async function rerunFailed(o: {
     add(out.stable, failed.filter((x) => again.includes(x)), second.output)
     add(out.flaky, [...new Set([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))])], first.output)
   }
-  return { ...out, timedOut: first.timedOut === true || second.timedOut === true, notTest: !known && !second.ok }
+  return { ...out, timedOut: first.timedOut === true || second.timedOut === true }
 }

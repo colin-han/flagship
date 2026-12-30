@@ -354,14 +354,16 @@ describe('失败处理', () => {
     expect(await fixes()).toHaveLength(1)
   })
 
-  it('认不出测试名的命令失败：后面的命令照跑；依赖它的后续失败不另建修复任务（TK-692）', async () => {
-    config = { commands: [{ run: 'lint' }, { run: 'build' }, { run: 'make test' }] }
+  it('两条认不出测试名的命令都失败：同一个修复任务列出两者和各自的输出（TK-694）', async () => {
+    config = { commands: [{ run: 'lint' }, { run: 'typecheck' }, { run: 'make test' }] }
     const s = await boot()
-    run = (c) => (c === 'lint' ? { ok: false, output: 'lint boom' } : c === 'build' ? { ok: false, output: 'build boom' } : {})
+    run = (c) => (c === 'lint' ? { ok: false, output: 'lint boom' } : c === 'typecheck' ? { ok: false, output: 'typecheck boom' } : {})
     await runAll(s)
-    expect(ran).toEqual(['lint', 'lint', 'build', 'build', 'make test'])
-    expect((await fixes()).map((t) => t.testFix?.tests)).toEqual([['命令失败：lint']])
-    expect((await texts()).some((t) => t.includes('依赖前面失败的命令 1 条'))).toBe(true)
+    expect(ran).toEqual(['lint', 'lint', 'typecheck', 'typecheck', 'make test'])
+    const [fix, ...rest] = await fixes()
+    expect([rest, fix.testFix?.tests]).toEqual([[], ['命令失败：lint', '命令失败：typecheck']])
+    expect(fix.body).toContain('lint boom')
+    expect(fix.body).toContain('typecheck boom')
   })
 
   it('一条命令稳定失败：后面的命令照跑，各自的失败都建任务', async () => {
