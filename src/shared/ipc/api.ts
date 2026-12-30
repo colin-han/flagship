@@ -453,6 +453,8 @@ export interface FlagshipApi {
   resourceReorder(resource: string, ids: string[]): Promise<void>
   /** 立即结束独占（二次确认由界面负责）：持锁申请挂起，队列顺延到下一个可独占期；「随时」下改为切到「禁止」 */
   resourceEndNow(resource: string): Promise<void>
+  /** 「现在就给」：不等协调者决定（key 见 resourceSnapshot().grants）；硬条件不满足时抛出原因 */
+  resourceGrantNow(key: string): Promise<void>
   /** 互斥资源（TK-544）：新建；占用与队列在 resourceSnapshot().mutexes，变化经 onResourceChanged 推送 */
   mutexCreate(input: import('../mutexResources').MutexDefInput): Promise<import('../mutexResources').MutexResourceDef>
   /** 修改；checkCommand 传空字符串清除 */

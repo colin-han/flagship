@@ -38,11 +38,11 @@ function Field({ id, effect, error, extra, children }: { id: string; effect?: Se
 }
 
 /** 开关项：复选框 + 标签 + 生效标注，说明在下一行。 */
-function Check({ id, effect, checked, onChange }: { id: string; effect?: SettingEffect; checked: boolean; onChange(v: boolean): void }): React.JSX.Element {
+function Check({ id, effect, checked, disabled, onChange }: { id: string; effect?: SettingEffect; checked: boolean; disabled?: boolean; onChange(v: boolean): void }): React.JSX.Element {
   const m = metaOf(id)
   return (
     <label className="settings-check" data-setting-id={id}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="settings-check-text">
         <span className="settings-check-label">
           {m.label} <Effect kind={effect} />
@@ -340,6 +340,7 @@ export function SettingsPanel(): React.JSX.Element {
             {show('notifications') ? <Check id="notifications" effect={eff('notifications')} checked={form.notifications} onChange={(v) => patchForm({ notifications: v })} /> : null}
             {show('showActivity') ? <Check id="showActivity" effect={eff('showActivity')} checked={form.showActivity} onChange={(v) => patchForm({ showActivity: v })} /> : null}
             {show('coordinator') ? <Check id="coordinator" effect={eff('coordinator')} checked={form.coordinator} onChange={(v) => patchForm({ coordinator: v })} /> : null}
+            {show('coordinatorResources') ? <Check id="coordinatorResources" effect={eff('coordinatorResources')} checked={form.coordinatorResources} disabled={!form.coordinator} onChange={(v) => patchForm({ coordinatorResources: v })} /> : null}
             {show('preventIdleSleep') ? <Check id="preventIdleSleep" effect={eff('preventIdleSleep')} checked={form.preventIdleSleep} onChange={(v) => patchForm({ preventIdleSleep: v })} /> : null}
             {show('sleepGuardNotBeforeHours') ? (
               <Field id="sleepGuardNotBeforeHours" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} extra={blank(2)}>

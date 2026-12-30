@@ -74,7 +74,12 @@ test('默认关闭：两处都没有入口', async () => {
 test('打开开关 → 在总览里提问 → 收到回答 → 点编号跳到项目', async () => {
   const main = app.window
   await main.getByTestId('open-settings').click()
+  const byCoordinator = main.locator('[data-setting-id="coordinatorResources"] input')
+  await expect(byCoordinator).toBeDisabled() // 要先打开协调者
   await main.locator('[data-setting-id="coordinator"] input').check()
+  await expect(byCoordinator).toBeEnabled()
+  await expect(byCoordinator).not.toBeChecked()
+  await main.screenshot({ path: screenshotPath('642-coordinator-resources-setting') })
   await main.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
   await expect.poll(() => main.evaluate(async () => (await (globalThis as unknown as { flagship: { getSettings(): Promise<{ settings: { coordinator?: boolean } }> } }).flagship.getSettings()).settings.coordinator)).toBe(true)
 

@@ -10,6 +10,7 @@
 
 import { isMutexId, type MutexLocks, type MutexView } from './mutexResources'
 import { isConditionId, type ConditionLocks, type ConditionView } from './conditionResources'
+import type { GrantsView } from './resourceGrants'
 
 export const LOCAL_HOST = 'local'
 export const LOCAL_COMPUTE = 'local:compute'
@@ -132,6 +133,8 @@ export interface ResourceSnapshot {
   mutexes?: MutexView[]
   /** 条件资源（D-136） */
   conditions?: ConditionView[]
+  /** 发放前询问协调者（D-147）：没用过时没有 */
+  grants?: GrantsView
 }
 
 /** 待确认的独占申请（确认卡）：同一批申请 + 会受影响的项目与各自正在执行的任务数 */
@@ -317,7 +320,7 @@ export function queueHead(requests: readonly ExclusiveRequest[], resource: strin
  * - ended：任务已结束（done / cancelled / merged / released）——申请收尾，不让出；
  * 没有给出的申请（项目没打开、任务读不到）按 ok 处理，保持原有行为。
  */
-export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string } | { state: 'ended'; taskStatus: string }
+export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string; /** 只差互斥资源的占用检查还没出结果 */ checking?: true } | { state: 'ended'; taskStatus: string }
 
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
@@ -349,6 +352,33 @@ export function pickHead(requests: readonly ExclusiveRequest[], resource: string
     else if (!head) head = r
   }
   return { ...(head ? { head } : {}), ended, skipped }
+}
+
+/** 此刻能否新授权独占（只看独占时段模式）；end = null 表示没有结束时间 */
+export function openAt(def: ResourceDef, now: number): { end: number | null } | null {
+  const mode = availabilityOf(def)
+  if (mode === 'always') return { end: null }
+  const win = mode === 'window' ? currentWindow(def.exclusiveWindows, now) : null
+  return win && { end: win.end }
+}
+
+/** 没有让出中的，也没有正在独占的任务（含前一个独占任务刚结束） */
+export function exclusiveFree(state: ResourceLockState, requests: readonly ExclusiveRequest[]): boolean {
+  return state.phase === 'shared' || (state.phase === 'exclusive' && requests.find((r) => r.id === state.request)?.status !== 'running')
+}
+
+/** 满足全部硬条件、此刻可以授锁的申请（按队列先后）；checking = 只差占用检查结果 */
+export function grantable(i: Pick<StepInput, 'def' | 'state' | 'requests' | 'now' | 'taskStates'>): { ready: ExclusiveRequest[]; checking: ExclusiveRequest[] } {
+  if (!openAt(i.def, i.now) || !exclusiveFree(i.state, i.requests)) return { ready: [], checking: [] }
+  const q = queueOf(i.requests, i.def.id).filter((r) => !r.notBefore || Date.parse(r.notBefore) <= i.now)
+  const st = (r: ExclusiveRequest): RequestTaskState => i.taskStates?.[r.id] ?? { state: 'ok' }
+  return {
+    ready: q.filter((r) => st(r).state === 'ok'),
+    checking: q.filter((r) => {
+      const s = st(r)
+      return s.state === 'blocked' && s.checking === true
+    })
+  }
 }
 
 // ---------- 锁获取 ----------
@@ -397,6 +427,8 @@ export interface StepInput {
   sharedHolders: number
   /** 各申请对应任务此刻能否执行（TK-509）；缺省 = 都能执行 */
   taskStates?: RequestTaskStates
+  /** 发放前要先询问（D-147）：只授给 allowed 里的申请，按其中的先后；waiting = 前一个独占刚结束、下一个正在等答复，先不恢复共享 */
+  approval?: { allowed: readonly string[]; waiting: boolean }
 }
 
 export interface StepOutput {
@@ -422,9 +454,7 @@ export function stepLock(input: StepInput): StepOutput {
   let requests = input.requests
   const effects: LockEffect[] = []
   const resource = def.id
-  const win = currentWindow(def.exclusiveWindows, now)
-  /** 此刻能否新授权独占；end = null 表示没有结束时间 */
-  const open: { end: number | null } | null = mode === 'always' ? { end: null } : mode === 'window' && win ? { end: win.end } : null
+  const open = openAt(def, now)
 
   const setEnd = (end: number | null): void => {
     if (end === null) delete state.windowEnd
@@ -480,7 +510,9 @@ export function stepLock(input: StepInput): StepOutput {
         effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd: open.end })
       }
     }
-    return p.head
+    if (!input.approval) return p.head
+    const ready = grantable({ ...input, state, requests }).ready
+    return input.approval.allowed.map((id) => ready.find((r) => r.id === id)).find((r) => r !== undefined)
   }
 
   const grant = (req: ExclusiveRequest, end: number | null): void => {
@@ -533,7 +565,7 @@ export function stepLock(input: StepInput): StepOutput {
     // 持锁任务已结束（done / cancelled）：交给下一个，队列空了（或此刻不能授权）就释放
     const next = pick()
     if (next && open) grant(next, open.end)
-    else toShared()
+    else if (!open || !input.approval?.waiting) toShared()
     return { state, requests, effects }
   }
   if (windowEnd !== null && !state.warned && now >= windowEnd - def.expiryWarnMin * 60_000) {
