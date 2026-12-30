@@ -95,10 +95,27 @@ async function survivorTips(deps: GitDeps, repoPath: string, doomed: readonly st
   return tips
 }
 
-async function uncommitted(deps: GitDeps, worktree: string, rel: string, dir: string): Promise<NestedRisk[]> {
+/** 这个子仓库里哪些内容会随打包清单保存 */
+interface Packed {
+  /** 文件（绝对路径）在打包清单里 */
+  has: (file: string) => boolean
+  /** git 数据（提交、stash、暂存区）完整在打包清单里 */
+  repo: boolean
+}
+
+async function packedIn(s: Scan, dir: string, common: string): Promise<Packed> {
+  const has = (p: string): boolean => s.packed.some((root) => within(p, root))
+  // 借用别处对象库的仓库，只打包自己恢复不出来
+  return { has, repo: has(common) && !(await s.deps.fs.exists(path.join(common, 'objects', 'info', 'alternates'))) }
+}
+
+async function uncommitted(deps: GitDeps, worktree: string, rel: string, dir: string, packed: Packed): Promise<NestedRisk[]> {
   const parts = (await deps.run(dir, ['status', '--porcelain', '-z', '--untracked-files=all'])).split('\0')
   const files: string[] = []
   const marks: string[] = []
+  const unpacked: string[] = []
+  const real = await realpathOr(dir)
+  const whole = packed.repo && packed.has(real)
   for (let i = 0; i < parts.length; i++) {
     const entry = parts[i] as string
     if (entry === '') continue
@@ -108,14 +125,24 @@ async function uncommitted(deps: GitDeps, worktree: string, rel: string, dir: st
     const st = await fs.lstat(path.join(dir, file)).catch(() => undefined)
     files.push(file)
     marks.push(`${xy} ${file} ${st ? `${st.size} ${st.mtimeMs}` : '-'}`)
+    // 删掉的文件、暂存区里另一份内容，只有整个仓库打包了才保得住
+    const indexOnly = xy !== '??' && xy[0] !== ' ' && xy[1] !== ' '
+    if (!whole && !(st && !indexOnly && packed.has(path.join(real, file)))) unpacked.push(file)
   }
-  return files.length === 0 ? [] : [risk(worktree, rel, 'uncommitted', files.length, files, marks.sort().join('\n'))]
+  if (files.length === 0) return []
+  const shown = unpacked.length > 0 ? unpacked : files
+  // 标识按全部内容算，和打包清单无关：打包期间已打包的文件再改也能发现
+  const r = risk(worktree, rel, 'uncommitted', shown.length, shown, marks.sort().join('\n'))
+  if (unpacked.length === 0) return [{ ...r, covered: true }]
+  return [unpacked.length < files.length ? { ...r, packed: files.length - unpacked.length } : r]
 }
 
 interface Scan {
   deps: GitDeps
   repoPath: string
   doomed: readonly string[]
+  /** 打包清单里的路径（真实路径） */
+  packed: readonly string[]
   survivors?: Promise<string[]>
 }
 
@@ -125,8 +152,9 @@ async function checkRepo(s: Scan, worktree: string, worktreeGitDir: string, rel:
   // .git 损坏时 git 会一直向上找到外层仓库，看起来是干净的
   const top = (await deps.run(dir, ['rev-parse', '--show-toplevel'])).trim()
   if ((await realpathOr(top)) !== (await realpathOr(dir))) throw new Error('.git 无法识别')
-  const out = await uncommitted(deps, worktree, rel, dir)
   const common = await realpathOr((await deps.run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim())
+  const packed = await packedIn(s, dir, common)
+  const out = await uncommitted(deps, worktree, rel, dir, packed)
   // 仓库数据随这次删除一起没了（独立克隆、子模块），还是留在别处（共用仓库的 worktree）
   const lost = [...s.doomed, worktreeGitDir].some((d) => within(common, d))
   const refs = await refsOf(deps, dir)
@@ -145,21 +173,23 @@ async function checkRepo(s: Scan, worktree: string, worktreeGitDir: string, rel:
     s.survivors ??= survivorTips(deps, s.repoPath, s.doomed)
     only = await onlyIn(deps, dir, tips, [...remotes, ...(await s.survivors)])
   }
-  if (only.length > 0) out.push(risk(worktree, rel, 'commits', only.length, await subjects(deps, dir, only), [...only].sort().join('\n')))
+  const kept = (r: NestedRisk): NestedRisk => (packed.repo ? { ...r, covered: true } : r)
+  if (only.length > 0) out.push(kept(risk(worktree, rel, 'commits', only.length, await subjects(deps, dir, only), [...only].sort().join('\n'))))
   if (refs.some((r) => r.name === 'refs/stash')) {
     const stashes = lines(await deps.run(dir, ['stash', 'list', '--format=%H %gs']))
-    if (stashes.length > 0) out.push(risk(worktree, rel, 'stash', stashes.length, stashes.map((l) => l.slice(l.indexOf(' ') + 1)), stashes.join('\n')))
+    if (stashes.length > 0) out.push(kept(risk(worktree, rel, 'stash', stashes.length, stashes.map((l) => l.slice(l.indexOf(' ') + 1)), stashes.join('\n'))))
   }
   return out
 }
 
 /**
  * 扫描 targets 里的子仓库。doomed 是这次操作要删除的全部 worktree（缺省 = targets），里面的内容不能算「别处还有」。
+ * packed 是归档打包清单里的路径：完整包含在里面的项标 covered。
  * 不存在的目录跳过；没有子仓库时不执行任何 git 命令。
  */
-export async function scanNestedRisks(repoPath: string, targets: readonly string[], opts: { doomed?: readonly string[]; deps?: GitDeps } = {}): Promise<NestedRisk[]> {
+export async function scanNestedRisks(repoPath: string, targets: readonly string[], opts: { doomed?: readonly string[]; packed?: readonly string[]; deps?: GitDeps } = {}): Promise<NestedRisk[]> {
   const deps = opts.deps ?? realDeps
-  const s: Scan = { deps, repoPath, doomed: await Promise.all((opts.doomed ?? targets).map(realpathOr)) }
+  const s: Scan = { deps, repoPath, doomed: await Promise.all((opts.doomed ?? targets).map(realpathOr)), packed: await Promise.all((opts.packed ?? []).map(realpathOr)) }
   const out: NestedRisk[] = []
   for (const worktree of targets) {
     if (!(await deps.fs.exists(worktree))) continue
