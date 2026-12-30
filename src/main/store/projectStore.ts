@@ -11,6 +11,7 @@ import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { withLock, writeFileAtomic } from './atomicFile'
 import { backupBeforeMigration, migrateProjectRaw } from '../migrations/modelProviderRename'
+import { markStressMigrated, migrateProjectStress } from '../fullTest/stressMigration'
 import { migrateWorkerIdentity } from '../../shared/workerIdentity'
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,30}$/
@@ -100,17 +101,21 @@ export class ProjectStore {
       const renamed = migrateProjectRaw(kindFixed.raw)
       // worker 编号 W-n + 显示名（D-56，TK-290）：有 nextWorkerId 即已迁移，之后只给缺编号的会话补号
       const identity = migrateWorkerIdentity(renamed.raw, { profileExists: (name) => this.profileExists(name) })
-      if (kindFixed.changed || renamed.changed || identity.changed) {
+      // 压力段 → 全量测试（D-163）：命令原样带过来，每晚运行保持关闭
+      const checks = migrateProjectStress(identity.raw)
+      if (kindFixed.changed || renamed.changed || identity.changed || checks.changed) {
+        if (checks.changed) await markStressMigrated(file)
         const backup = backupBeforeMigration(file)
-        await writeFileAtomic(file, `${JSON.stringify(identity.raw, null, 2)}\n`)
+        await writeFileAtomic(file, `${JSON.stringify(checks.raw, null, 2)}\n`)
         if (kindFixed.changed) console.log(`[迁移] ${file}：sessions[].kind 旧值 → 'monitor'（备份 ${backup}）`)
         if (renamed.changed) console.log(`[迁移] ${file}：sessions[].envProfile 已迁移为 modelProvider（备份 ${backup}）`)
+        if (checks.changed) console.log(`[迁移] ${file}：压力段命令已改为全量测试命令（备份 ${backup}）`)
         if (identity.changed) {
           console.log(`[迁移] ${file}：worker 编号 / 显示名（D-56，备份 ${backup}）`)
           for (const n of identity.notes) console.log(`[迁移]   ${n}`)
         }
       }
-      return this.sanitize(identity.raw as unknown as ProjectConfig, file)
+      return this.sanitize(checks.raw as unknown as ProjectConfig, file)
     } catch (err) {
       throw new Error(`解析项目配置文件失败 ${file}：${(err as Error).message}`, { cause: err })
     }

@@ -12,11 +12,11 @@ const OPEN_TASK: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'revi
 export interface BackgroundActivity {
   /** 未结束的任务数 */
   openTasks: number
-  /** 启用中的 scheduler 数（停用、归档的不算） */
+  /** 启用中的 scheduler 数（停用、归档的不算）；打开了每晚全量测试加一 */
   schedulers: number
   /** 启用中的 Monitor 数（停用、归档的不算） */
   monitors: number
-  /** 正在忙（busy / starting）的会话数；app 自己在合并时加一（TK-557） */
+  /** 正在忙（busy / starting）的会话数；app 自己在合并、跑全量测试时各加一 */
   busySessions: number
 }
 
@@ -30,9 +30,9 @@ export async function inspectBackground(ctx: ProjectContext): Promise<Background
   const [tasks, schedulers, monitors] = await Promise.all([ctx.board.listTasks(), ctx.schedulers.list(), ctx.monitors.list()])
   return {
     openTasks: tasks.filter((t) => OPEN_TASK.has(t.status)).length,
-    schedulers: schedulers.filter((x) => x.enabled && !x.archived).length,
+    schedulers: schedulers.filter((x) => x.enabled && !x.archived).length + (ctx.cfg.mergeChecks?.full?.nightly ? 1 : 0),
     monitors: monitors.filter((m) => m.config.enabled && !m.config.archived).length,
-    busySessions: ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').length + (ctx.appMerge.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
+    busySessions: ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
   }
 }
 

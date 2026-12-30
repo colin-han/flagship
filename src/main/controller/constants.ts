@@ -31,8 +31,8 @@ export const USER = 'user'
 export const MAX_APP_ERRORS = 50
 export const APP_EVENT_ACTOR = 'flagship'
 export const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
-/** 影响"未完成任务数"的事件：任务创建 / 状态变化 / 合并流转。 */
-export const SLEEP_GUARD_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result'])
+/** 影响要不要阻止系统休眠的事件：任务创建 / 状态变化 / 合并流转、全量测试开始和结束。 */
+export const SLEEP_GUARD_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result', 'full_test'])
 export const SLEEP_GUARD_CHECK_MS = 60_000
 export const BOARD_KINDS: ReadonlySet<EventKind> = new Set([
   'discussion_created',

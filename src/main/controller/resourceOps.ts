@@ -87,7 +87,7 @@ export const interruptedNote = (session: string, why: string): string => `${why}
 /**
  * 资源与独占锁的控制器接线（TK-492）：
  * - 持有本机唯一的 ResourceService；
- * - 把锁状态机的副作用落到各项目（挂起 / 恢复任务、通知负责人、中断会话、恢复暂缓的合并与压力段补跑）；
+ * - 把锁状态机的副作用落到各项目（挂起 / 恢复任务、通知负责人、中断会话、恢复暂缓的合并与全量测试）；
  * - 统计共享持有者（仍在执行的共享任务、被让出但会话仍在运行的 worker、正在合并的 reviewer）。
  */
 export class ResourceOps {
@@ -380,7 +380,7 @@ export class ResourceOps {
         if (this.sessionRunning(ctx, name)) n += 1
         else this.yielders.get(slug)?.delete(name)
       }
-      n += ctx.appMerge.active.length
+      n += (ctx.appMerge.active ? 1 : 0) + (ctx.fullTest.working ? 1 : 0)
       const reviewer = ctx.sessionNames.reviewer
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }
@@ -428,7 +428,7 @@ export class ResourceOps {
             this.yielders.set(slug, set)
             this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin))
           }
-          ctx.appMerge.yieldResource(false)
+          ctx.fullTest.yieldResource()
           if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
           // 已交给 reviewer 的合并请求：记为合并暂缓（资源回到共享后由暂缓机制通知继续），并让 reviewer 做完手上这个就停
           const reviewIds = (await ctx.board.listTasks('review')).map((t) => t.id)
@@ -443,7 +443,7 @@ export class ResourceOps {
       case 'interruptShared':
         for (const ctx of this.h.contexts.values()) {
           if (!ctx.activated) continue
-          ctx.appMerge.yieldResource(true)
+          ctx.appMerge.yieldResource()
           for (const name of this.yielders.get(ctx.cfg.slug) ?? []) {
             if (!this.sessionRunning(ctx, name)) continue
             this.interruptSession(ctx, name, `让出宽限（${def.preemptGraceMin} 分钟）已到，${def.name}将被独占`)
@@ -516,7 +516,7 @@ export class ResourceOps {
             await this.resumeFromLock(ctx, t, `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）`).catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
           }
           void ctx.mergeDefer.tick().catch((err: unknown) => console.error('[资源] 恢复暂缓的合并失败：', errMsg(err)))
-          void ctx.stress.maybeNotify().catch((err: unknown) => console.error('[资源] 恢复压力段补跑失败：', errMsg(err)))
+          void ctx.fullTest.tick().catch((err: unknown) => console.error('[资源] 恢复全量测试失败：', errMsg(err)))
         }
         await this.h.checkDispatch()
         return

@@ -517,7 +517,11 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.researchView, (e) => c.researchView(e.sender.id))
   handle(IPC.researchCancel, (e, id: unknown) => c.researchCancel(e.sender.id, parse(z.string().regex(/^R-\d+$/), id, 'id')))
   handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
-  handle(IPC.appMergeLog, (e, stress) => c.appMergeLog(e.sender.id, z.boolean().optional().parse(stress)))
+  handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))
+  handle(IPC.fullTestView, (e) => c.fullTestView(e.sender.id))
+  handle(IPC.fullTestLog, (e) => c.fullTestLog(e.sender.id))
+  handle(IPC.fullTestStart, (e) => c.fullTestStart(e.sender.id))
+  handle(IPC.fullTestCancel, (e) => c.fullTestCancel(e.sender.id))
   handle(IPC.appMergeCancel, (e, t: unknown) => c.appMergeCancel(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.appMergeRetry, (e, t: unknown) => c.appMergeRetry(e.sender.id, parse(z.string().regex(/^TK-\d+$/), t, 'taskId')))
   handle(IPC.resourceSnapshot, () => c.resources.snapshot())
@@ -618,7 +622,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.updateTaskDispatch(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(), stressCheck: z.boolean().optional(), tentative: z.boolean().optional() }).strict(), patch, 'patch')
+      parse(z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(), tentative: z.boolean().optional() }).strict(), patch, 'patch')
     )
   )
   handle(IPC.getDispatchWaits, () => c.getDispatchWaits())

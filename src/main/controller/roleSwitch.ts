@@ -245,14 +245,14 @@ export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<Sessi
 export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
 
 export const APP_MERGE_ON_NOTICE =
-  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个（合并或压力段）按原来的方式做完并记录结果，然后停下；其余待合并的任务和压力段不用处理，由 app 接手。'
+  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。'
 
 /** 「app 自动合并」的专属步骤（TK-557）。 */
 export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
-  /** 还没开始的合并请求与压力段不再交给它，由 app 接手 */
+  /** 还没开始的合并请求不再交给它，由 app 接手 */
   const cancelQueued = (ctx: ProjectContext): void => {
     const inj = ctx.injectors.get(ctx.sessionNames['reviewer'])
-    for (const key of inj?.keys() ?? []) if (/^(merge-request|merge-resume|stress|review-wake):/.test(key)) inj?.cancel(key)
+    for (const key of inj?.keys() ?? []) if (/^(merge-request|merge-resume|review-wake):/.test(key)) inj?.cancel(key)
   }
   return {
     // 一次合并含全部检查，可能要一两个小时；它等后台命令时也会显示空闲
@@ -272,7 +272,6 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     drained: async (ctx) => {
       cancelQueued(ctx)
-      if (await ctx.stress.running()) return false
       const branch = await ctx.mergeWorktreeBranch()
       const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
       if (taskId === undefined || ctx.mergeDefer.landings.includes(taskId)) return true
@@ -284,7 +283,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
       void h().checkDispatch()
     },
     beforeRestore: async (ctx) => {
-      await ctx.appMerge.drain()
+      await ctx.appMerge.stopped()
       const reviewer = ctx.sessionNames['reviewer']
       if (reviewer === undefined || ctx.cfg.appMerge) return
       for (const t of await ctx.board.listTasks('review')) h().injectorFor(ctx, reviewer).enqueueOnce(`merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'))

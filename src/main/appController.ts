@@ -103,7 +103,7 @@ import { duBytes } from './git/projectArchive'
 import type { ArchiveConfirmPush } from '../shared/archiveRequest'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
-import { stressGate, stressGateText } from '../shared/stress'
+import { blockingFixesText, type FullTestView } from '../shared/fullTest'
 import { displayNameOfSessionName, labelOfSessionName } from '../shared/workerIdentity'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -421,7 +421,7 @@ export class AppController {
       confirm: (info) => this.updates.confirmRelease(info),
       blocker: async () => {
         const ctx = this.contexts.get(this.selfProject)
-        return ctx ? stressGateText(stressGate(await ctx.board.listTasks())) : undefined
+        return ctx ? blockingFixesText(await ctx.board.listTasks()) : undefined
       }
     })
     this.sleepGuard = new SleepGuard({
@@ -528,7 +528,6 @@ export class AppController {
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
-      activeStress: async (slug) => this.contexts.get(slug)?.stress.running(),
       mergeStartedAt: async (cwd) => {
         try {
           const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
@@ -817,7 +816,7 @@ export class AppController {
         cancel: (id) => ctx.research.cancel(id, 'lead'),
         get: async (id) => fullText(await ctx.research.store.get(id))
       },
-      stress: ctx.stress,
+      phaseBlock: (id) => ctx.fullTest.phaseBlock(id),
       architectWaits: ctx.architectWaits,
       // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
       discussionGate: (taskId, action) => {
@@ -876,6 +875,7 @@ export class AppController {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
       ctx.appMerge.stop()
+      ctx.fullTest.stop()
       ctx.research.stop()
       ctx.quick.stop()
     }
@@ -1110,7 +1110,11 @@ export class AppController {
   subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
-  async appMergeLog(windowId: WindowId, stress?: boolean): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log(stress)) ?? null }
+  async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
+  async fullTestView(windowId: WindowId): Promise<FullTestView | null> { return (await this.contextOf(windowId)?.fullTest.view()) ?? null }
+  async fullTestLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).fullTest.log()) ?? null }
+  fullTestStart(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.runNow() }
+  fullTestCancel(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.cancel() }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
   appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MERGE_CHECK_LIMITS, mergeChecksSection, normalizeMergeChecks, type MergeChecks } from '../../src/shared/mergeChecks'
+import { MERGE_CHECK_LIMITS, mergeChecksSection, migrateStressChecks, normalizeMergeChecks, type MergeChecks } from '../../src/shared/mergeChecks'
 
 const full: MergeChecks = {
   commands: ['yarn install --immutable', 'yarn lint', 'yarn test'],
@@ -39,32 +39,38 @@ describe('normalizeMergeChecks', () => {
     [{ commands: ['a'], tiers: [{ name: 't', when: ['x'], commands: [], other: 1 }] }, '未知字段 other'],
     [{ commands: ['a'], tiers: [{ name: 'Docs', when: ['x'] }, { name: 'docs', when: ['y'] }] }, '名称重复'],
     [{ commands: ['a'], notes: 1 }, '补充说明必须是字符串'],
-    [{ commands: ['a'], stress: [] }, '压力段必须是对象'],
-    [{ commands: ['a'], stress: { commands: [] } }, '压力段的命令至少要有一条'],
-    [{ commands: ['a'], stress: { commands: ['e2e'], when: ['x'] } }, '未知字段 when'],
+    [{ commands: ['a'], full: [] }, '全量测试必须是对象'],
+    [{ commands: ['a'], full: { commands: [] } }, '全量测试的命令至少要有一条'],
+    [{ commands: ['a'], full: { commands: [{ run: 'e2e' }], when: ['x'] } }, '未知字段 when'],
+    [{ commands: ['a'], full: { commands: ['e2e'] } }, '第 1 条命令必须是对象'],
+    [{ commands: ['a'], full: { commands: [{ run: 'e2e', retry: 'e2e' }] } }, '重跑命令里要有 {files}'],
+    [{ commands: ['a'], full: { commands: [{ run: 'e2e', retry: 'e2e "{files}"' }] } }, '不能写在引号里'],
+    [{ commands: ['a'], full: { commands: [{ run: 'e2e' }], nightlyAt: '8:00' } }, 'HH:mm'],
+    [{ commands: ['a'], full: { commands: [{ run: 'e2e' }], nightly: 'yes' } }, '必须是 true 或 false'],
     [{ commands: ['a'], notes: 'x'.repeat(MERGE_CHECK_LIMITS.notes + 1) }, '补充说明超过']
   ])('不合法：%j → %s', (raw, msg) => {
     expect(() => normalizeMergeChecks(raw)).toThrow(msg)
   })
 })
 
-describe('压力段（TK-438）', () => {
-  it('规整：命令逐项 trim；null 视为未设置', () => {
-    expect(normalizeMergeChecks({ commands: ['a'], stress: { commands: [' yarn e2e '] } })?.stress).toEqual({ commands: ['yarn e2e'] })
-    expect(normalizeMergeChecks({ commands: ['a'], stress: null })).toEqual({ commands: ['a'] })
+describe('全量测试', () => {
+  it('规整：逐项 trim；默认时间和关闭的开关省略；null 视为未设置；可以只设全量测试', () => {
+    expect(normalizeMergeChecks({ commands: ['a'], full: { commands: [{ run: ' yarn e2e ', retry: '' }], nightly: false, nightlyAt: '20:00' } })?.full).toEqual({ commands: [{ run: 'yarn e2e' }] })
+    expect(normalizeMergeChecks({ commands: ['a'], full: { commands: [{ run: 'a', retry: ' a {files} ' }], nightly: true, nightlyAt: '21:30' } })?.full).toEqual({ commands: [{ run: 'a', retry: 'a {files}' }], nightly: true, nightlyAt: '21:30' })
+    expect(normalizeMergeChecks({ commands: ['a'], full: null })).toEqual({ commands: ['a'] })
+    expect(normalizeMergeChecks({ full: { commands: [{ run: 'a' }] } })).toEqual({ commands: [], full: { commands: [{ run: 'a' }] } })
   })
 
-  it('提示词：reviewer 写明只看任务标记、合并时不跑、空闲补跑；worker 只在任务标记时先跑；不含项目特有的触发规则', () => {
-    const mc: MergeChecks = { commands: ['yarn lint'], stress: { commands: ['yarn e2e'] } }
-    const r = mergeChecksSection(mc, 'reviewer')
-    expect(r).toContain('**压力段**')
-    expect(r).toContain('stressCheck')
-    expect(r).toContain('**合并时不跑**')
-    expect(r).toContain('yarn e2e')
-    const w = mergeChecksSection(mc, 'worker')
-    expect(w).toContain('yarn e2e')
-    expect(w).toContain('你的任务标记了需要压力段时')
-    for (const x of [r, w]) expect(x).not.toContain('src/renderer')
+  it('旧配置的压力段：命令原样带过来，每晚运行关闭；已有全量测试时只去掉旧字段', () => {
+    expect(normalizeMergeChecks({ commands: ['a'], stress: { commands: ['yarn slow', 'yarn e2e'] } })).toEqual({ commands: ['a'], full: { commands: [{ run: 'yarn slow' }, { run: 'yarn e2e' }] } })
+    expect(migrateStressChecks({ commands: ['a'], stress: { commands: ['old'] }, full: { commands: [{ run: 'new' }] } })).toEqual({ commands: ['a'], full: { commands: [{ run: 'new' }] } })
+    expect(migrateStressChecks({ commands: ['a'], stress: null })).toEqual({ commands: ['a'] })
+    expect(migrateStressChecks({ commands: ['a'] })).toBeUndefined()
+  })
+
+  it('由 app 执行，不进提示词', () => {
+    const mc: MergeChecks = { commands: ['yarn lint'], full: { commands: [{ run: 'yarn e2e' }] } }
+    for (const who of ['reviewer', 'worker'] as const) expect(mergeChecksSection(mc, who)).not.toContain('yarn e2e')
   })
 })
 

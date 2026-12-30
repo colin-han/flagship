@@ -17,7 +17,9 @@ import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
-import { StressService } from '../project/stressRuns'
+import { FullTestDir } from '../fullTest/fullTestDir'
+import { FullTestService } from '../fullTest/fullTestService'
+import type { ExecCommand } from '../review/loggedCommands'
 import { AppMerger } from '../review/appMerger'
 import { SubRepoService } from '../project/subRepoService'
 import { createDecisionReviewer, decisionReviewRuntime } from '../review/decisionReview'
@@ -46,7 +48,7 @@ import { sessionNamesOf } from '../project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
 import { monitorLabel } from '../../shared/monitorIdentity'
 import { BatchSessionGate } from '../monitor/batchSessionGate'
-import { MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
@@ -317,7 +319,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -493,26 +495,6 @@ export class ContextFactory {
         if (a) ctx.injectors.get(a)?.cancel(key)
       }
     })
-    ctx.stress = new StressService({
-      dir,
-      board,
-      appendEvent: (e) => events.append(e),
-      appActor: APP_EVENT_ACTOR,
-      now: Date.now,
-      gitCommonDir: async () => {
-        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
-      },
-      mainHead: async () => {
-        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${ctx.cfg.mainBranch}`])
-        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
-      },
-      stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
-      resourceBusy: () => this.h.resources.service.busyText(),
-      app: { active: appMergeOn, onPending: () => ctx.appMerge.kick() },
-      notifyReviewer,
-      log: (m) => console.log(m)
-    })
     /** 合并目录或 reviewer 会话目录的配置 */
     const mergeSession = (name: string): SessionConfig => {
       const s = name === MERGE_DIR_NAME ? { role: name, cwd: 'worktree' as const } : mergeSessionConfig(ctx)
@@ -545,6 +527,15 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     const parentCwd = (name: string): ReturnType<typeof mergeCwd> => this.h.gitOps().resolveSessionCwd(ctx.cfg, { role: name, cwd: 'worktree' } as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
+    /** 建出只检出提交的目录（父任务目录、全量测试目录） */
+    const createDetachedDir = async (name: string, branch: string): Promise<boolean> => {
+      const at = await parentCwd(name)
+      return createDetached({ git: docGit.git, ensure: (repo, d, o) => this.h.gitOps().ensureWorktree(repo, d, o), repo: ctx.cfg.repoPath, dir: at.dir, parking: at.branch ?? `${ctx.cfg.slug}/${name}`, branch })
+    }
+    const setupOwnDir = async (name: string, cwd: string, signal: AbortSignal): Promise<string | undefined> => {
+      const r = await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal)
+      return r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined
+    }
     const parents = new ParentDirs({
       dir,
       repo: () => ctx.cfg.repoPath,
@@ -557,18 +548,44 @@ export class ContextFactory {
         return risks.length > 0 ? `里的子仓库有删掉就会丢的内容（${risks.map(nestedRiskTitle).join('；')}）` : undefined
       },
       inUse: processesIn,
-      create: async (name, branch) => {
-        const at = await parentCwd(name)
-        return createDetached({ git: docGit.git, ensure: (repo, d, o) => this.h.gitOps().ensureWorktree(repo, d, o), repo: ctx.cfg.repoPath, dir: at.dir, parking: at.branch ?? `${ctx.cfg.slug}/${name}`, branch })
-      },
-      setup: async (name, cwd, signal) => {
-        const r = await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal)
-        return r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined
-      },
+      create: createDetachedDir,
+      setup: setupOwnDir,
       notifyUser: async (ref, text) => {
         await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ref, text })
       },
       now: Date.now,
+      log: (m) => console.log(m)
+    })
+    // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
+    const execCheck: ExecCommand = ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } })
+    ctx.fullTest = new FullTestService({
+      dir,
+      board,
+      appendEvent: (e) => events.append(e),
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      config: () => ctx.cfg.mergeChecks?.full,
+      workdir: new FullTestDir({
+        dir,
+        mainBranch: () => ctx.cfg.mainBranch,
+        taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === FULL_TEST_DIR_NAME),
+        path: async () => (await parentCwd(FULL_TEST_DIR_NAME)).dir,
+        git: docGit.git,
+        exists: pathExists,
+        create: () => createDetachedDir(FULL_TEST_DIR_NAME, ctx.cfg.mainBranch),
+        setup: (cwd, signal) => setupOwnDir(FULL_TEST_DIR_NAME, cwd, signal)
+      }),
+      exec: execCheck,
+      busy: () => this.h.resources.service.busyText(),
+      notifyUser: async (text, ref) => {
+        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref !== undefined ? { ref } : {}), text })
+      },
+      onChange: () => {
+        void ctx.fullTest.view().then((v) => this.h.pushProject(cfg.slug, IPC_PUSH.fullTest, v)).catch((e: unknown) => console.error('[全量测试] 推送状态失败：', errMsg(e)))
+        this.h.overview.changed()
+      },
+      appActor: APP_EVENT_ACTOR,
+      now: () => this.h.deps.now?.() ?? Date.now(),
       log: (m) => console.log(m)
     })
     // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
@@ -582,8 +599,7 @@ export class ContextFactory {
       worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
       parents,
       mergeChecks: () => ctx.cfg.mergeChecks,
-      // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
-      exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
+      exec: execCheck,
       review: createDecisionReviewer({
         board,
         binary: () => this.h.claudeRuntime.claudeBinary(),
@@ -596,7 +612,6 @@ export class ContextFactory {
       land: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       dropLanding: (taskId) => ctx.mergeDefer.drop(taskId),
       landings: () => ctx.mergeDefer.landings,
-      stress: ctx.stress,
       enabled: appMergeOn,
       hold: () => (reviewerAlive(ctx) ? '等 reviewer 做完手上的' : undefined),
       busy: () => this.h.resources.service.busyText(),
@@ -683,13 +698,10 @@ export class ContextFactory {
     })
     board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '父任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
     board.onTaskWithdrawn = (id, owner, why) => tellOwner(owner, `task-withdrawn:${id}:${Date.now()}`, `[flagship-event] ${id} 不再归你：${why}。请提交现有改动到它的分支，然后等下一个派单`)
-    // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
+    // 全量测试：修复任务变化后同步发布拦截标记；合入新任务后更新「又合入几个」
     events.on('event', (e) => {
-      if (e.kind === 'merge_result' && e.ref) {
-        const run = e.text.startsWith('已合并') ? ctx.stress.onMerged(e.ref) : ctx.stress.maybeNotify()
-        void run.catch((err: unknown) => console.error('[压力段] 处理合并结果失败：', errMsg(err)))
-      }
-      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.stress.affects(e.ref)) void ctx.stress.syncMarker()
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.fullTest.affects(e.ref)) void ctx.fullTest.syncMarker()
+      if (e.kind === 'merge_result' && ctx.cfg.mergeChecks?.full) ctx.fullTest.refresh()
       // 资源锁（TK-492）：任务结束 / 资源声明变化 → 结束或撤回它的独占申请
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref?.startsWith('TK-')) void this.h.resources.onTaskEvent(ctx, e.ref)
     })

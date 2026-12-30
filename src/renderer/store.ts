@@ -15,7 +15,7 @@ import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, 
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import type { HeldMods } from './shortcuts'
 import { EMPTY_DETAIL_IMAGES, type DetailImages } from './detailAttachments'
-import { MERGE_PAGE, escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
+import { isAppPage, escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
@@ -721,7 +721,7 @@ export const useStore = create<UiState>((set, get) => {
 
     select(selected) {
       set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
-      if (selected !== 'main' && selected !== MERGE_PAGE) recordRecent(terminalRef(selected))
+      if (selected !== 'main' && !isAppPage(selected)) recordRecent(terminalRef(selected))
     },
     mainJump: null,
     clearMainJump() {
@@ -797,7 +797,7 @@ export const useStore = create<UiState>((set, get) => {
       const st = get()
       if (side === 'left') {
         if (st.selected === 'main') st.requestFocus('main')
-        else if (st.selected !== MERGE_PAGE) st.requestFocus(terminalFocusRef(st.selected))
+        else if (!isAppPage(st.selected)) st.requestFocus(terminalFocusRef(st.selected))
       } else if (st.detailRef !== null) st.requestFocus(st.detailRef)
     },
     requestFocus(ref) {

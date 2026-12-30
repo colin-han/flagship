@@ -1,5 +1,5 @@
 import { DEFAULT_TEST_PATTERNS } from '@shared/review/reviewDiff'
-import { EMPTY_TIER_FORM, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
+import { EMPTY_TIER_FORM, type FullTestCommandForm, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
 
 /**
  * 合并前检查编辑器（TK-421）：默认命令、分档（名称 / glob / 命令）、补充说明。
@@ -18,6 +18,7 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
     if (t) tiers.splice(j, 0, t)
     onChange({ ...value, tiers })
   }
+  const setFull = (i: number, p: Partial<FullTestCommandForm>): void => onChange({ ...value, full: value.full.map((c, j) => (j === i ? { ...c, ...p } : c)) })
   return (
     <div className="merge-checks" data-testid="merge-checks-editor">
       <label>
@@ -66,10 +67,6 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
           </div>
         ))}
       </div>
-      <label className="merge-stress" data-testid="merge-checks-stress">
-        <span>压力段（选填，每行一条：慢的护栏。上面的命令是轻量段，合并时逐个跑、失败打回；标记了「需要压力段」的任务合并后进入待跑清单，没有合并排队时在主工作分支顶端补跑，失败不打回、app 自动建 P0 修复任务；清单没清零或修复任务没完成时不许发布，阶段也不能完成）</span>
-        <textarea rows={2} className="mono" value={value.stressCommands} onChange={(e) => onChange({ ...value, stressCommands: e.target.value })} disabled={disabled} data-testid="merge-checks-stress-commands" />
-      </label>
       <label>
         <span>补充说明（选填，markdown，如 e2e 的触发条件）</span>
         <textarea rows={3} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })} disabled={disabled} data-testid="merge-checks-notes" />
@@ -91,6 +88,38 @@ export function MergeChecksEditor({ value, onChange, disabled }: { value: MergeC
         <span className="hint">
           命令里的 <code>{'{files}'}</code> 会换成相关文件：直改检查是全部改动的文件，单元测试命令是改动的测试文件。文件名已转义，不要再加引号。
         </span>
+      </div>
+      <div className="field" data-testid="full-test-editor" data-setting-id="fullTest">
+        <span className="field-head">
+          全量测试（选填：app 在单独的目录里测主工作分支，合并照常进行）
+          <button type="button" className="btn small" disabled={disabled} onClick={() => onChange({ ...value, full: [...value.full, { run: '', retry: '' }] })} data-testid="full-test-add">
+            添加命令
+          </button>
+        </span>
+        <span className="hint">设了命令后，阶段完成前会自动跑一次，通过后阶段才能完成；也可以在左栏「全量测试」里手动开始。失败的测试会重跑一次：仍失败就建 P0 修复任务，修好前不能发布；重跑通过的算偶发，另建 P2 任务。</span>
+        {value.full.map((c, i) => (
+          <div key={i} className="merge-tier" data-testid={`full-test-command-${i}`}>
+            <div className="merge-tier-head">
+              <input className="mono" value={c.run} onChange={(e) => setFull(i, { run: e.target.value })} disabled={disabled} placeholder="命令，例如：yarn test" aria-label={`全量测试第 ${i + 1} 条命令`} />
+              <button type="button" className="btn small" disabled={disabled} onClick={() => onChange({ ...value, full: value.full.filter((_, j) => j !== i) })} aria-label={`删除全量测试第 ${i + 1} 条命令`}>
+                删除
+              </button>
+            </div>
+            <input className="mono" value={c.retry} onChange={(e) => setFull(i, { retry: e.target.value })} disabled={disabled} placeholder="只重跑失败的（选填），例如：yarn vitest run {files}" aria-label={`全量测试第 ${i + 1} 条的重跑命令`} />
+          </div>
+        ))}
+        {value.full.length > 0 ? (
+          <>
+            <span className="hint">
+              重跑命令里的 <code>{'{files}'}</code> 会换成失败的测试文件，不要加引号；不填就重跑整条命令。
+            </span>
+            <label className="row">
+              <input type="checkbox" checked={value.nightly} onChange={(e) => onChange({ ...value, nightly: e.target.checked })} disabled={disabled} data-testid="full-test-nightly" />
+              <span>每晚自动运行</span>
+              <input type="time" value={value.nightlyAt} onChange={(e) => onChange({ ...value, nightlyAt: e.target.value })} disabled={disabled || !value.nightly} aria-label="每晚运行的时间" data-testid="full-test-nightly-at" />
+            </label>
+          </>
+        ) : null}
       </div>
     </div>
   )

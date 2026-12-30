@@ -8,7 +8,6 @@ import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
 import { MergeDeferTracker } from '../../../src/main/project/mergeNotice'
 import { recordMerged } from '../../../src/main/project/mergeRecord'
-import { STRESS_MARKER, StressService } from '../../../src/main/project/stressRuns'
 import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, type AppMergerDeps } from '../../../src/main/review/appMerger'
 import { MergeDirectory } from '../../../src/main/review/mergeDir'
 import { processesIn } from '../../../src/main/review/leftoverProcess'
@@ -72,7 +71,7 @@ const advance = async (rel: string, content: string): Promise<void> => {
   git(repo, 'commit', '-qm', `主线 ${rel}`)
 }
 /** 建一个待合并的任务，分支上改一个文件。 */
-const reviewTask = async (rel: string, content: string, over: { discussions?: string[]; stressCheck?: true } = {}): Promise<Task> => {
+const reviewTask = async (rel: string, content: string, over: { discussions?: string[] } = {}): Promise<Task> => {
   const t = await board.createTask({ title: `改 ${rel}`, body: '## 背景\n\n说明', priority: 'P1', createdBy: 'user', level: 3, ...over })
   const branch = `task/${t.id}`
   commitTo(branch, rel, content)
@@ -124,7 +123,6 @@ const release = (): Promise<void> => fs.writeFile(path.join(tmp, 'go'), '')
 interface App {
   merger: AppMerger
   tracker: MergeDeferTracker
-  stress: StressService
   /** app 被强制结束：之后什么都不再执行（已启动的进程照样在跑） */
   crash: () => void
   /** 等这次「启动」里还在跑的快进（含收尾清理）结束：重启前旧进程的 git 命令必须已经停下 */
@@ -164,17 +162,8 @@ async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: n
     onLanded: async (taskId, l, commit) => void (await recordMerged({ board: b, events }, l.actor, { taskId, mergeCommit: commit, ...(l.note ? { note: l.note } : {}) }))
   })
   tracker.start()
-  const stress = new StressService({
-    dir: data, board: b, appendEvent: (e) => events.append(e), appActor: APP, now: clock.now,
-    gitCommonDir: async () => path.join(repo, '.git'),
-    mainHead: async () => main(),
-    stressCommands: () => checks?.stress?.commands ?? [],
-    resourceBusy: () => busy,
-    notifyReviewer: (_k, t) => void notices.push(`reviewer：${t}`),
-    app: { active: () => enabled, onPending: () => ref.merger?.kick() }
-  })
   const deps: AppMergerDeps = {
-    dir: data, board: b, events, git: g, exists, stress,
+    dir: data, board: b, events, git: g, exists,
     repo: () => ({ path: repo, mainBranch: MAIN }),
     worktree: over.worktree ?? (async () => wt),
     parents: makeParentDirs({ data, repo, root: path.join(tmp, 'wts'), git: g }),
@@ -198,7 +187,7 @@ async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: n
   }
   const merger = new AppMerger(deps)
   ref.merger = merger
-  const app: App = { merger, tracker, stress, crash: () => { crash(); tracker.stop() }, settle: async () => { await Promise.allSettled([...inflight]) } }
+  const app: App = { merger, tracker, crash: () => { crash(); tracker.stop() }, settle: async () => { await Promise.allSettled([...inflight]) } }
   apps.push(app)
   await merger.recover()
   merger.start()
@@ -445,7 +434,7 @@ describe('作废', () => {
     expect(merger.view().current).toMatchObject({ kind: 'merge', taskId: t.id, step: '检查 1/1' })
     merger.cancel(t.id)
     await waitFor(() => expect(merger.view()).toMatchObject({ held: [{ taskId: t.id }], queue: [] }))
-    await waitFor(() => expect(merger.active).toEqual([]))
+    await waitFor(() => expect(merger.active).toBeUndefined())
     expect(await status(t.id)).toBe('review')
     merger.kick()
     await expectClean()
@@ -525,9 +514,7 @@ describe('锁与主工作目录', () => {
     merger.kick()
     const pid = await pidOf()
     busy = '资源被独占'
-    merger.yieldResource(false)
-    expect(alive(pid)).toBe(true)
-    merger.yieldResource(true)
+    merger.yieldResource()
     await waitFor(() => expect(alive(pid)).toBe(false))
     await waitFor(() => expect(merger.working).toBe(false))
     busy = undefined
@@ -706,7 +693,7 @@ describe('进度历史', () => {
     const { merger } = await boot()
     await pidOf()
     merger.cancel(t.id)
-    await waitFor(() => expect(merger.active).toEqual([]))
+    await waitFor(() => expect(merger.active).toBeUndefined())
     expect(await history()).toEqual([])
 
     checks = { commands: ['exit 1'] }
@@ -720,7 +707,7 @@ describe('进度历史', () => {
       const x = await reviewTask(f, `${i}\n`)
       await merger.requested(x.id)
       await reaches(x.id, 'merged')
-      await waitFor(() => expect(merger.active).toEqual([]))
+      await waitFor(() => expect(merger.active).toBeUndefined())
     }
     expect(await history()).toEqual(['merge  试合并', 'merge  试合并', `merge  ${LOG('full')}`, `merge  ${LOG('full')}`, 'merge  提交', 'merge  提交'].sort())
 
@@ -732,7 +719,7 @@ describe('进度历史', () => {
     // 第二条命令没有历史：不给数字
     expect(merger.view().current?.progress).toBeUndefined()
     merger.cancel(y.id)
-    await waitFor(() => expect(merger.active).toEqual([]))
+    await waitFor(() => expect(merger.active).toBeUndefined())
   })
 
   it('历史文件损坏不影响合并；历史够了推送里带预估', async () => {
@@ -743,99 +730,10 @@ describe('进度历史', () => {
       const t = await reviewTask(f, `${i}\n`)
       await merger.requested(t.id)
       await reaches(t.id, 'merged')
-      await waitFor(() => expect(merger.active).toEqual([]))
+      await waitFor(() => expect(merger.active).toBeUndefined())
       // 前两次历史不够，不给数字
       expect(pushed.some((p) => p !== undefined)).toBe(i === 2)
     }
-  })
-})
-
-describe('压力段', () => {
-  const marker = (): string => path.join(repo, '.git', STRESS_MARKER)
-  /** 一个已合并、等着跑压力段的任务。 */
-  const pending = async (app?: App): Promise<Task> => {
-    const t = await reviewTask(`src/s${Date.now()}.ts`, 's\n', { stressCheck: true })
-    const a = app ?? (await boot())
-    await a.merger.requested(t.id)
-    await reaches(t.id, 'merged')
-    await a.stress.onMerged(t.id)
-    return t
-  }
-  const last = (): App => apps[apps.length - 1]
-
-  it('没有合并排队时补跑；跑的期间发布被拦，通过后放开', async () => {
-    checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
-    const t = await pending()
-    await pidOf()
-    expect(last().merger.view().current).toMatchObject({ kind: 'stress', taskIds: [t.id] })
-    expect(await fs.readFile(marker(), 'utf8')).toContain(t.id)
-    await release()
-    await waitFor(async () => expect((await board.getTask(t.id)).stressPending).toBeUndefined())
-    await waitFor(() => expect(existsSync(marker())).toBe(false))
-    // 压力段用自己的历史
-    await waitFor(async () => expect(await fs.readFile(path.join(data, 'app-merge-history.json'), 'utf8')).toContain('[\\"stress\\"'))
-    expect(notices).toEqual([])
-    await expectClean()
-  })
-
-  it('重跑一次仍失败：建修复任务，写明失败的用例，发布继续被拦', async () => {
-    checks = { commands: [LOG('light')], stress: { commands: [`${LOG('stress')}; printf '  1 failed\\n    [ui] › e2e/a.spec.ts:3:1 › 打开设置 ────\\n'; exit 1`] } }
-    const t = await pending()
-    const fix = await waitFor(async () => {
-      const f = (await board.listTasks()).find((x) => x.stressFix)
-      expect(f).toBeDefined()
-      return f as Task
-    })
-    expect(fix.stressFix?.failedTests).toEqual(['e2e/a.spec.ts › 打开设置'])
-    expect((await ran()).filter((x) => x === 'stress')).toHaveLength(2)
-    await waitFor(async () => expect(await fs.readFile(marker(), 'utf8')).toContain(fix.id))
-    expect(await status(t.id)).toBe('merged')
-  })
-
-  it('来了合并请求就停下让路，不限次数；全部合并完才重跑（D-159）', async () => {
-    checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
-    const s = await pending()
-    const app = last()
-    for (let i = 0; i < 4; i++) {
-      await waitFor(async () => expect((await ran()).filter((x) => x === 'hang')).toHaveLength(i + 1))
-      const first = await reviewTask(`src/y${i}.ts`, 'y\n')
-      const second = await reviewTask(`src/z${i}.ts`, 'z\n')
-      await app.merger.requested(first.id)
-      await app.merger.requested(second.id)
-      await reaches(first.id, 'merged')
-      await reaches(second.id, 'merged')
-    }
-    // 每轮的两个任务都合并完才重跑一次；待跑的任务一直保留
-    await waitFor(async () => expect((await ran()).filter((x) => x === 'hang')).toHaveLength(5))
-    expect((await board.getTask(s.id)).stressPending).toBeDefined()
-    await release()
-    await waitFor(async () => expect((await board.getTask(s.id)).stressPending).toBeUndefined())
-    expect((await ran()).filter((x) => x === 'hang')).toHaveLength(5)
-  })
-
-  realOnly('本机被独占时不跑，要让出时立即停下', async () => {
-    checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
-    const t = await pending()
-    const { merger } = last()
-    const pid = await pidOf()
-    busy = '资源被独占'
-    merger.yieldResource(false)
-    await waitFor(() => expect(alive(pid)).toBe(false))
-    await waitFor(() => expect(merger.view()).toMatchObject({ waiting: '资源被独占' }))
-    expect((await board.getTask(t.id)).stressPending).toBeDefined()
-    expect((await ran()).filter((x) => x === 'hang')).toHaveLength(1)
-  })
-
-  realOnly('跑到一半 app 被强制结束：重启后重新跑，不留残余进程', async () => {
-    checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
-    const t = await pending()
-    const pid = await pidOf()
-    last().crash()
-    await release()
-    await boot()
-    await waitFor(async () => expect((await board.getTask(t.id)).stressPending).toBeUndefined())
-    expect(alive(pid)).toBe(false)
-    await expectClean()
   })
 })
 
@@ -846,9 +744,9 @@ it('关掉开关：手上的合并做完，后面的不再处理', async () => {
   const { merger } = await boot()
   await pidOf()
   enabled = false
-  const drained = merger.drain()
-  expect(merger.active).toHaveLength(1)
+  const drained = merger.stopped()
+  expect(merger.active).toMatchObject({ taskId: a.id })
   await release()
   await drained
-  expect([await status(a.id), await status(b.id), merger.active]).toEqual(['merged', 'review', []])
+  expect([await status(a.id), await status(b.id), merger.active]).toEqual(['merged', 'review', undefined])
 })

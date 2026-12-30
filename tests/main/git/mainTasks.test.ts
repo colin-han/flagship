@@ -9,7 +9,6 @@ import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
 import { MergeDeferTracker } from '../../../src/main/project/mergeNotice'
 import { recordMerged } from '../../../src/main/project/mergeRecord'
-import { STRESS_MARKER, StressService } from '../../../src/main/project/stressRuns'
 import { AppMerger } from '../../../src/main/review/appMerger'
 import { MainTasks } from '../../../src/main/review/mainTasks'
 import { BoardStore } from '../../../src/main/store/boardStore'
@@ -100,7 +99,6 @@ interface App {
   merger: AppMerger
   mains: MainTasks
   tracker: MergeDeferTracker
-  stress: StressService
   crash: () => void
   /** 等这次「启动」里还在跑的快进（含收尾清理）全部结束：真实重启时旧进程已经退出，它的 git 命令不会再跑 */
   settle: () => Promise<void>
@@ -147,14 +145,8 @@ async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
     onLanded: async (taskId, l, commit) => void (await recordMerged({ board: b, events }, l.actor, { taskId, mergeCommit: commit }))
   })
   tracker.start()
-  const stress = new StressService({
-    dir: data, board: b, appendEvent: (e) => events.append(e), appActor: APP, now: clock.now,
-    gitCommonDir: async () => path.join(repo, '.git'), mainHead: async () => tip(MAIN),
-    stressCommands: () => checks.stress?.commands ?? [], resourceBusy: () => undefined, notifyReviewer: () => undefined,
-    app: { active: () => true, onPending: () => ref.app?.merger.kick() }
-  })
   const merger = new AppMerger({
-    dir: data, board: b, events, git: g, exists, stress,
+    dir: data, board: b, events, git: g, exists,
     repo: () => ({ path: repo, mainBranch: MAIN }), worktree: async () => wt, mergeChecks: () => checks,
     parents: makeParentDirs({
       data, repo, root: path.join(tmp, 'wts'), git: g, now: clock.now, inUse: async () => inUse,
@@ -178,7 +170,7 @@ async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
     architect: () => ARCHITECT, notifyArchitect: (_k, t) => void notices.push(t), appActor: APP, now: clock.now, log: (m) => void notices.push(m)
   })
   const app: App = {
-    merger, mains, tracker, stress,
+    merger, mains, tracker,
     crash: () => { dead = true; tracker.stop() },
     settle: async () => { await Promise.allSettled([...inflight]) }
   }
@@ -212,7 +204,7 @@ beforeEach(async () => {
   await copyRepoTemplate(template, tmp, 'repo', ['wts/reviewer'])
   events = new EventLog(data)
   board = new BoardStore(data, events)
-  checks = { commands: [LOG('full:$CHECK_BASE')], stress: { commands: [LOG('stress')] }, quick: { commands: [LOG('sync:$CHECK_BASE')] } }
+  checks = { commands: [LOG('full:$CHECK_BASE')], quick: { commands: [LOG('sync:$CHECK_BASE')] } }
   clock = manualClock()
   notices = []
   continued = []
@@ -308,7 +300,6 @@ describe('全程', () => {
     expect([show(MAIN, 'src/s1.ts'), show(MAIN, 'src/s2.ts')]).toEqual(['s1', 's2'])
     await idle(app)
     expect((await ran()).at(-1)).toBe(`full:${MAIN}`)
-    expect(existsSync(path.join(repo, '.git', STRESS_MARKER))).toBe(false)
     expect(git(repo, 'for-each-ref', 'refs/heads/review/')).toBe('')
   })
 })
@@ -576,8 +567,8 @@ describe('父任务目录（D-161 改进三）', () => {
     return { id, branch, dir: parentDir(id) }
   }
   /** 直接合入主工作分支的普通任务。 */
-  const plain = async (app: App, rel: string, over: { stressCheck?: true } = {}): Promise<Task> => {
-    const t = await create('普通任务', over)
+  const plain = async (app: App, rel: string): Promise<Task> => {
+    const t = await create('普通任务')
     await board.dispatchTask(t.id, 'demo-worker-9')
     await board.claimTask(t.id, 'demo-worker-9', `task/${t.id}`)
     git(repo, 'branch', `task/${t.id}`, MAIN)
@@ -586,18 +577,6 @@ describe('父任务目录（D-161 改进三）', () => {
     await reaches(t.id, 'merged')
     return t
   }
-  /** 压力段正在跑（停在命令里）。 */
-  const stressing = async (app: App): Promise<Task> => {
-    checks = { ...checks, stress: { commands: [HANG('stress')] } }
-    const n = await times('stress')
-    const t = await plain(app, `src/stress${n}.ts`, { stressCheck: true })
-    await app.stress.onMerged(t.id)
-    await waitFor(async () => expect(await times('stress')).toBe(n + 1))
-    return t
-  }
-  const pendingStress = async (t: Task): Promise<boolean> => (await board.getTask(t.id)).stressPending !== undefined
-  const saved = async (): Promise<{ run?: { kind: string; dir: string; own?: true }; stress?: { kind: string } }> => JSON.parse(await fs.readFile(path.join(data, 'app-merge.json'), 'utf8')) as never
-
   both('真实 git：建目录、在里面同步、worker 另外检出父任务分支、结束后删除', async () => {
     const app = await boot()
     const { id, branch, dir } = await parent(app)
@@ -643,49 +622,17 @@ describe('父任务目录（D-161 改进三）', () => {
     expect([show(MAIN, 'src/fix.ts'), notices]).toEqual(['fix', []])
   })
 
-  it('压力段运行中：同步主线不停它，日志和状态各看各的；子任务合入和普通合并让它让路', async () => {
-    const app = await boot()
-    const { id, branch } = await parent(app)
-    checks = { ...checks, quick: { commands: [HANG('sync')] } }
-    const s = await stressing(app)
-    const b = await create('二', { parentId: id })
-    void app.mains.gate(b)
-    await waitFor(async () => expect(await times('sync')).toBe(1))
-    expect(app.merger.view()).toMatchObject({ current: { kind: 'sync', taskId: id, step: '检查 1/1' }, stress: { kind: 'stress', taskIds: [s.id] } })
-    expect([(await app.merger.log())?.title, (await app.merger.log(true))?.title]).toEqual([id, '压力段'])
-    expect((await app.merger.log())?.text).not.toContain('echo stress')
-    expect(await saved()).toMatchObject({ run: { kind: 'sync', own: true }, stress: { kind: 'stress' } })
-    await release('sync')
-    const bb = await dispatch(app, b.id)
-    await waitFor(() => expect(app.merger.view().current?.kind).toBe('stress'))
-    expect([show(branch, 'src/stress0.ts'), await times('stress')]).toEqual(['src/stress0.ts', 1])
-
-    checks = { ...checks, commands: [HANG('sub')] }
-    commitTo(bb, 'src/s2.ts', 's2\n')
-    await request(app, b.id)
-    await waitFor(async () => expect(await times('sub')).toBe(1))
-    expect(app.merger.view()).toMatchObject({ current: { kind: 'merge', taskId: b.id, parentId: id } })
-    expect(app.merger.view().stress).toBeUndefined()
-    await release('sub')
-    await reaches(b.id, 'merged')
-    await waitFor(async () => expect(await times('stress')).toBe(2))
-    await plain(app, 'src/p.ts')
-    await waitFor(async () => expect(await times('stress')).toBe(3))
-    await release('stress')
-    await waitFor(async () => expect(await pendingStress(s)).toBe(false))
-  })
-
-  it('同步没通过（检查失败、超时、冲突）：父任务分支和目录都不变，压力段不受影响', async () => {
+  it('同步没通过（检查失败、超时、冲突）：父任务分支和目录都不变', async () => {
     const app = await boot()
     const { id, branch, dir } = await parent(app)
-    await stressing(app)
+    await plain(app, 'src/p.ts')
     const before = tip(branch)
     const problem = async (): Promise<unknown> => (await board.getTask(id)).main?.sync
     const fails = async (want: unknown): Promise<void> => {
       app.merger.requestSync(id)
       await waitFor(async () => expect(await problem()).toMatchObject(want as object))
-      await waitFor(() => expect(app.merger.view().current?.kind).toBe('stress'))
-      expect([at(dir), tip(branch), await times('stress')]).toEqual([before, before, 1])
+      await idle(app)
+      expect([at(dir), tip(branch)]).toEqual([before, before])
     }
     checks = { ...checks, quick: { commands: ['echo 类型不对; echo x > src/s1.ts; echo x > extra; exit 1'] } }
     await fails({ output: expect.stringContaining('类型不对') as string })
@@ -696,26 +643,17 @@ describe('父任务目录（D-161 改进三）', () => {
     await fails({ files: ['src/s1.ts'] })
   })
 
-  it('同步途中父任务被取消：停下同步，压力段接着跑；反过来压力段让出资源，同步照常做完', async () => {
+  it('同步途中父任务被取消：停下同步，删掉目录', async () => {
     const app = await boot()
-    const one = await parent(app)
-    const two = await parent(app)
+    const { id, dir } = await parent(app)
     checks = { ...checks, quick: { commands: [HANG('sync')] } }
-    const s = await stressing(app)
-    app.merger.requestSync(one.id)
+    await plain(app, 'src/p.ts')
+    app.merger.requestSync(id)
     await waitFor(async () => expect(await times('sync')).toBe(1))
-    await board.updateTask(one.id, 'user', { status: 'cancelled' })
-    await app.merger.taskChanged(one.id)
-    await waitFor(() => expect(existsSync(one.dir)).toBe(false))
-    expect([await times('stress'), await pendingStress(s), app.merger.view().current?.kind]).toEqual([1, true, 'stress'])
-
-    app.merger.requestSync(two.id)
-    await waitFor(async () => expect(await times('sync')).toBe(2))
-    app.merger.yieldResource(false)
-    await waitFor(() => expect(app.merger.active.map((c) => c.kind)).toEqual(['sync']))
-    await release('sync')
-    await waitFor(() => expect(show(two.branch, 'src/stress0.ts')).toBe('src/stress0.ts'))
-    expect(await pendingStress(s)).toBe(true)
+    await board.updateTask(id, 'user', { status: 'cancelled' })
+    await app.merger.taskChanged(id)
+    await waitFor(() => expect(existsSync(dir)).toBe(false))
+    await idle(app)
   })
 
   it('子任务检查失败：父任务分支和目录都不变', async () => {
@@ -787,11 +725,11 @@ describe('父任务目录（D-161 改进三）', () => {
     })
   })
 
-  it('两边都在跑时重启：各自清理后重新做', async () => {
+  it('同步途中重启：清理后重新做', async () => {
     let app = await boot()
     const { id, branch, dir } = await parent(app)
     checks = { ...checks, quick: { commands: [HANG('sync')] } }
-    const s = await stressing(app)
+    await plain(app, 'src/p.ts')
     app.merger.requestSync(id)
     await waitFor(async () => expect(await times('sync')).toBe(1))
     expect(git(dir, 'branch', '--show-current')).toContain('review/')
@@ -799,36 +737,34 @@ describe('父任务目录（D-161 改进三）', () => {
     app = await boot()
     expect(at(dir)).toBe(tip(branch))
     expect(git(repo, 'for-each-ref', 'refs/heads/review/')).toBe('')
-    await waitFor(async () => expect(await times('stress')).toBe(2))
     app.merger.requestSync(id)
     await waitFor(async () => expect(await times('sync')).toBe(2))
     await release('sync')
-    await release('stress')
-    await waitFor(() => expect(show(branch, 'src/stress0.ts')).toBe('src/stress0.ts'))
-    await waitFor(async () => expect(await pendingStress(s)).toBe(false))
+    await waitFor(() => expect(show(branch, 'src/p.ts')).toBe('src/p.ts'))
     expect(setups).toHaveLength(1)
   })
 
-  it('升级前留下的状态：压力段记在 run 里，同步停在合并目录里', async () => {
+  it('升级前留下的状态：没跑完的压力段清掉，不再继续；同步停在合并目录里照样清理', async () => {
     let app = await boot()
     const { id, branch } = await parent(app)
-    const s = await stressing(app)
-    app.crash()
-    await fs.writeFile(path.join(data, 'app-merge.json'), JSON.stringify({ run: { kind: 'stress' }, held: {} }))
-    app = await boot()
-    await waitFor(async () => expect(await times('stress')).toBe(2))
-    expect(await saved()).toMatchObject({ stress: { kind: 'stress' }, held: {} })
-    expect((await saved()).run).toBeUndefined()
+    const file = path.join(data, 'app-merge.json')
+    const saved = async (): Promise<Record<string, unknown>> => JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>
+    for (const old of [{ run: { kind: 'stress' }, held: {} }, { stress: { kind: 'stress', dir: wt }, held: {} }]) {
+      await app.settle()
+      app.crash()
+      await put(wt, 'src/a.ts', '压力段留下的\n')
+      await fs.writeFile(file, JSON.stringify(old))
+      app = await boot()
+      expect([Object.keys(await saved()), git(wt, 'status', '--porcelain')]).toEqual([['held'], ''])
+    }
     app.crash()
 
     const old = `review/${id}-20261230000000`
     git(wt, 'switch', '-q', '-c', old, branch)
     await put(wt, 'src/s1.ts', '没做完\n')
-    await fs.writeFile(path.join(data, 'app-merge.json'), JSON.stringify({ run: { kind: 'sync', taskId: id, reviewBranch: old, target: branch }, held: {} }))
-    await release('stress')
+    await fs.writeFile(file, JSON.stringify({ run: { kind: 'sync', taskId: id, reviewBranch: old, target: branch }, held: {} }))
     await boot()
     expect(git(repo, 'for-each-ref', 'refs/heads/review/')).toBe('')
-    await waitFor(async () => expect(await pendingStress(s)).toBe(false))
   })
 
   it('目录丢了：重建并重新初始化', async () => {
@@ -842,20 +778,20 @@ describe('父任务目录（D-161 改进三）', () => {
     expect([at(dir), setups.length, ranIn.at(-1)]).toEqual([tip(branch), 2, `parent-${id}`])
   })
 
-  it('初始化失败：退回合并目录同步，压力段让路；之后好了再用父任务目录', async () => {
+  it('初始化失败：退回合并目录同步；之后好了再用父任务目录', async () => {
     setup = async () => '装不上依赖'
     const app = await boot()
     const { id } = await create('大改动', { tentative: false })
     await finishSub(app, (await create('一', { parentId: id })).id, 'src/s1.ts')
     const branch = (await board.getTask(id)).branch as string
     await idle(app)
-    await stressing(app)
+    await plain(app, 'src/p.ts')
     app.merger.requestSync(id)
-    await waitFor(() => expect(show(branch, 'src/stress0.ts')).toBe('src/stress0.ts'))
-    await waitFor(async () => expect(await times('stress')).toBe(2)) // 停过一次
+    await waitFor(() => expect(show(branch, 'src/p.ts')).toBe('src/p.ts'))
     expect(ranIn.filter((x) => x !== 'reviewer')).toEqual([])
     expect(logs.join('\n')).toContain('装不上依赖')
     expect(notices).toEqual([expect.stringContaining('装不上依赖')])
+    await idle(app)
     setup = async () => undefined
     await advance('src/new.ts', 'new\n')
     app.merger.requestSync(id)

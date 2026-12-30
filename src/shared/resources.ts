@@ -428,7 +428,7 @@ export type LockEffect =
   | { kind: 'handedBack'; resource: string; request: ExclusiveRequest; worker?: string; forced: boolean }
   /** 可独占期结束：未完成的独占任务挂起、申请回队列；仍在运行的会话中断当前一轮 */
   | { kind: 'windowEnd'; resource: string; request: ExclusiveRequest }
-  /** 回到共享状态：因让出而挂起的任务恢复、暂缓的合并 / 跳过的压力段补跑恢复 */
+  /** 回到共享状态：因让出而挂起的任务恢复、暂缓的合并 / 停下的全量测试重新跑 */
   | { kind: 'release'; resource: string }
   /** 可独占期结束时仍未批准的申请：顺延，通知申请方 architect */
   | { kind: 'pendingMissed'; resource: string; requests: ExclusiveRequest[] }

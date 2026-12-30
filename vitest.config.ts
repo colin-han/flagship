@@ -63,6 +63,7 @@ const REAL_PROCESS_FILES = [
  * 在耗时测试里用真 git、真磁盘跑（tests/helpers/realGit.ts）。
  */
 const BOTH_GROUPS_FILES = [
+  'tests/main/fullTest/fullTestDir.test.ts',
   'tests/main/git/appMerger.test.ts',
   'tests/main/git/nestedRisk.test.ts',
   'tests/main/git/subRepoMerge.test.ts',

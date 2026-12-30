@@ -33,12 +33,15 @@ export class BoardIpcService {
     return this.h.requireBound(windowId).board.createPhase({ title: input.title, goal: input.goal ?? '', order: input.order, targetDate: input.targetDate, actor: USER })
   }
 
-  updatePhase(
+  async updatePhase(
     windowId: WindowId,
     id: string,
     patch: { title?: string; goal?: string; order?: number; status?: PhaseStatus; targetDate?: string; summary?: string; autoAdvance?: boolean }
   ): Promise<Phase> {
-    return this.h.requireBound(windowId).board.updatePhase(id, USER, patch)
+    const ctx = this.h.requireBound(windowId)
+    const blocked = patch.status === 'done' ? await ctx.fullTest.phaseBlock(id) : undefined
+    if (blocked !== undefined) throw new Error(blocked)
+    return ctx.board.updatePhase(id, USER, patch)
   }
 
   /** 开始阶段：planned → active；已有 active 阶段时由 BoardStore 拒绝并提示先完成它。开始后立即触发一次派单检查。 */

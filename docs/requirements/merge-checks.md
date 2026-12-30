@@ -20,14 +20,18 @@ interface MergeChecks {
     when: string[]      // glob（相对仓库根目录），至少一条
     commands: string[]  // 这一档的命令；空 = 这一档不跑检查，直接合并
   }[]
-  /** 压力段（D-89 / TK-438）：只在任务标记了 stressCheck 时需要，且合并时不跑，见 §6 */
-  stress?: { commands: string[] }
+  /** 全量测试：合并时不跑，由 app 每晚、阶段完成前或手动运行，见 §6 */
+  full?: {
+    commands: { run: string; retry?: string }[]  // retry：只重跑失败的测试文件，{files} 换成文件列表
+    nightly?: boolean     // 每晚运行，默认关闭
+    nightlyAt?: string    // HH:mm，本机时区，默认 20:00
+  }
   /** 补充说明（markdown） */
   notes?: string
 }
 ```
 
-上面的 `commands` / `tiers` 是**轻量段**：每次合并都跑。
+上面的 `commands` / `tiers` 每次合并都跑。
 
 flagship 仓库自己的检查分三层，见 §7。
 
@@ -37,14 +41,14 @@ flagship 仓库自己的检查分三层，见 §7。
   - `testCommand`：运行单元测试的命令，改了或新增了单元测试时一定执行；不填时由 Architect 每次给出。
   - `testFiles`：哪些文件是单元测试（glob）；不填按常见写法（`DEFAULT_TEST_PATTERNS`）。
   - 命令里的 `{files}` 换成相关文件（`commands` 是全部改动的文件，`testCommand` 是改动的测试文件，删除的不算），文件名已按 shell 规则转义，**不能写在引号里**（会使转义失效，保存时拒绝）。
-  - 只填了 `quick` 时 `commands` 可以为空，合并前检查仍按「没设置」处理。
+  - 只填了 `quick` 或 `full` 时 `commands` 可以为空，合并前检查仍按「没设置」处理。
 - **校验**（`src/shared/mergeChecks.ts` 的 `normalizeMergeChecks`，界面、IPC、存储、agent 工具共用同一套）：
   - 命令和 glob 都必须是单行、非空字符串，逐项 trim；
   - 上限：默认档与每个分档各最多 20 条命令，每条命令 ≤500 字符；最多 10 个分档，每个分档最多 20 条 glob，每条 ≤200 字符；档名 ≤40 字符；`notes` ≤4000 字符；
-  - 压力段的命令同样最多 20 条、每条 ≤500 字符；空的压力段会被省略；
+  - 全量测试的命令最多 20 条、每条 ≤500 字符；`retry` 里必须有 `{files}`，且不能写在引号里；
   - 不允许出现未知字段；空的 `tiers` 和空白的 `notes` 会被省略。
 - **没设置**（字段缺省）：提示词里给回退说明（见 §3）。
-- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；压力段为 `yarn test:slow`、`yarn e2e`，只对标了 stressCheck 的任务在合并后补跑。分层的理由见 §7。
+- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；全量测试应设为 lint、typecheck、`yarn test`、`yarn e2e`（推荐值见 `.flagship/settings-develop.json`）。分层的理由见 §7。
 
 ## 3. 注入提示词
 
@@ -70,33 +74,53 @@ flagship 仓库自己的检查分三层，见 §7。
 - `flagship_project_create(mergeChecks=…)`：新项目的初始配置，确认弹窗里多一行标红的「合并前检查（会执行命令）」。
 - 详见 [agent-control.md](agent-control.md)。
 
-## 6. 压力段（D-89 / TK-438）
+## 6. 全量测试（D-163）
 
-耗时长、和单个任务关系不大的检查（如端到端测试）不放进轻量段逐个跑，而是作为**压力段**在合并后集中补跑。
+耗时长、和单个任务关系不大的检查（如端到端测试）不在合并时跑，由 app 定期在主工作分支的一个提交上完整跑一遍。通用功能，不限测试框架；没设 `full` 的项目什么都不变。它取代了以前的「压力段」（任务标记 `stressCheck`、待跑清单、合并时让路），设计理由见 [verification-agent.md](verification-agent.md)。
 
-- **是否需要**：只看任务上的 `stressCheck` 标记（`task_create` / `task_update` 的参数，仅 architect / task-manager 可设；用户可在任务详情「派单要求」里勾选）。源码与默认配置里**没有**按改动路径自动判断的规则：哪些任务需要压力段属于项目约定，由 architect 记在项目 memory 里，据此建任务时打标记。压力段的分段变了，architect 通知 reviewer 记进它的 memory。
-- **合并时不跑**：reviewer 只跑轻量段。任务合并（`merge_result merged=true`）后，标记了 `stressCheck` 且项目声明了压力段命令时，app 在任务上记 `stressPending`（含合并提交），即进入**待跑清单**。没声明压力段的项目不记。
-- **父任务与子任务**（[subtasks.md](subtasks.md)）：都不进待跑清单、不拦截发布；压力段由验收的 worker 在父任务分支上跑，跑过才合回主工作分支。
-- **空闲补跑**：没有 `review` 任务、没有正在跑的压力段、清单不为空时，app 向 reviewer 注入「压力段待跑」（休眠先唤醒；同一批只通知一次，30 分钟后仍没开始再提醒）。reviewer 在合并目录里切到主工作分支最新提交（`git switch --detach`，不占用主工作目录，TK-514）用 `stress_run(action="start")` 开始（覆盖当前全部待跑项）→ 按顺序跑压力段命令 → `stress_run(action="finish", passed, failedTests?, output?, screenshots?, note?)`。跑的过程中又来了合并请求，reviewer 先合并。
-- **app 自动合并打开时**：不通知 reviewer，由 app 在没有合并排队时补跑，失败重跑一次；来了合并请求（含子任务合入父任务分支）就停下让路，不限次数，全部合并完再重跑（D-159）；派子任务前同步主线在父任务目录里做，不用让路，两者可以同时跑（D-161）。失败用例从 Playwright / Vitest 的输出里识别，认不出时以命令本身作为失败项。`stress_run` 工具不再使用。
-- **中止与收尾（本机看板 TK-575）**：让路、取消、超时、关开关、app 退出时，结束检查命令的全部后代（含单独成组的，如 Playwright 启动的 Electron）；命令正常结束后和 app 重启后，靠启动时给它的环境变量标记 `FLAGSHIP_CHECK_TOKEN` 找到残留。worktree 初始化钩子只在中止 / 超时时这样清理，成功后保留它启动的后台进程。e2e 模式（`FLAGSHIP_E2E=1`）的 app 发现输出管道断开就直接退出。
-- **结果**：通过 → 清掉覆盖的待跑项。失败 → **不打回、不回滚**，同样清掉覆盖项；新出现的失败用例由 app 建一个 P0、2 级的修复任务（正文含失败用例、截图、输出末尾、覆盖的任务；本身也标记 `stressCheck`，合并后再补跑一次验证）；已在未完成修复任务里的用例算已知失败，只在那个任务上追加进展。每次开始 / 结束都写一条 `stress_check` 时间线事件（覆盖的任务、结果、耗时）。
-- **重启恢复**：正在跑的那一次存在项目数据目录 `stress-run.json`；reviewer 重启后 `stress_run(action="status")` 可查，重新 `start` 沿用编号。
-- **门槛**：待跑清单不为空，或有未收尾的修复任务时，压力段「未清零」：
-  - **发布**：app 在 git common dir 写 `flagship-stress-pending`（每行一项），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-stress-pending`）；界面一键发布在弹确认框前就拦下并说明原因。清零后 app 删除该文件。
-  - **阶段**：阶段完成检测与 autoAdvance 不触发，`phase_update(status="done")` 被拒绝；路线图上进行中的阶段显示「压力段未清零」。
-- **界面**：左栏 reviewer 行显示「压力段：覆盖 TK-a +N（已 n 分钟）」（app 自动合并时在「合并」一行显示）；巡检超过合并超时阈值提示「压力段长时间未完成」。
-- **代码**：`src/shared/stress.ts`（门槛判定，主进程与界面共用）、`src/main/project/stressRuns.ts`（`StressService`）、`src/main/mcp/tools.ts`（`stress_run`、`stressCheck`）、`scripts/release.sh`。
+**什么时候跑**（与「app 自动合并」是否打开无关）
+
+- **每晚**：默认关闭，在项目设置里打开并选时间。上次通过后主工作分支没变就跳过；到点时 app 没开，下次打开后补跑一次。打开了每晚运行的后台项目不会因为无事可做被自动关闭。
+- **阶段完成前**：阶段的任务全部结束后。没通过之前，`phase_update(status="done")`、界面上标完成、完成通知和自动进入下一阶段都不生效。当前提交已经通过、或某次通过的测试已包含这个阶段的全部改动，就直接用那次结果。
+- **手动**：左栏「全量测试」，或发布横幅上的「先跑一次全量」。
+
+**怎么跑**
+
+- 同时只跑一次，期间的重复触发并进来。固定测开始时的那个提交，合并照常进行，互不让路。
+- 在 `<worktreeRoot>/full-test` 里跑（`src/main/fullTest/fullTestDir.ts`）：app 第一次用时建，按 worktree 初始化脚本准备依赖，只在依赖变了时重装。只检出提交，不占分支；测试留下的改动跑完后清掉。目录里开始前就有未提交的改动、或路径已被别人占用时不碰它，告诉用户。会话不能叫 `full-test`。
+- 每条命令最长 2 小时。本机计算资源被独占时等它结束；运行中要让出就立即停下，之后从头再跑。
+- 跑的期间项目不休眠、不自动关闭，也阻止电脑休眠。
+- 取消、超时、app 退出时结束命令的全部后代（含单独成组的，如 Playwright 启动的 Electron；靠启动时给的环境变量 `FLAGSHIP_CHECK_TOKEN` 找，合并检查也一样）。app 重启后先结束残余进程，再重新跑没跑完的那次。worktree 初始化钩子只在中止 / 超时时这样清理，成功后保留它启动的后台进程。e2e 模式（`FLAGSHIP_E2E=1`）的 app 发现输出管道断开就直接退出。
+- 环境问题（目录建不出来、初始化失败）不算测试失败：告诉用户一次，每 30 分钟再试。
+
+**失败处理**
+
+- 在同一提交上重跑一次失败的：从输出里认出失败的测试（Playwright、Vitest / Jest），用该命令的 `retry` 只跑这些文件；没设 `retry`、认不出、或命令超时，就重跑整条命令。
+- 第二次仍失败 = **稳定失败**，建 P0、2 级修复任务；第二次通过 = **偶发**，建 P2 任务。认不出是哪个测试时，以命令本身作为失败项。
+- 已有没做完的任务在修同一个测试时，只在那个任务上追加进展，不重复建。
+- 是哪个任务引起的，由接手的 worker 查；修复任务里列出上次通过以来合入的任务。
+- 每次开始、结束都写一条 `full_test` 时间线事件。没通过时告诉用户；通过时只有手动开始的才告诉。
+
+**对阶段和发布的影响**
+
+- 只有**稳定失败**挡住阶段和发布，偶发不挡。
+- 为阶段跑出的稳定失败，修复任务直接加进该阶段，阶段保持进行中，修好后再跑一次。用户取消了阶段完成前的测试时，不在同一提交上自动重跑，要手动开始。
+- 有稳定失败没修好时，app 在 git common dir 写 `flagship-stress-pending`（文件名沿用旧称；每行「fix、任务号、说明」），`scripts/release.sh` 看到就拒绝发布（确需发布用 `--allow-stress-pending`），界面一键发布在确认前拦下。修复任务结束，或之后某次全量里这些测试都通过，就放开。
+- 没有这类问题时可以随时手动发布：横幅和确认框显示上次全量通过后又合入了几个任务，由用户决定要不要先跑一次。测试通过不会自动发布。
+
+**从压力段升级**：项目设置里的压力段命令原样改成全量测试命令（每晚运行关闭），在主入口说明一次；任务上的 `stressCheck` 和待跑标记读取时忽略，没做完的压力段修复任务按稳定失败处理；历史时间线照常显示。
+
+**代码**：`src/shared/fullTest.ts`（判定与文字，主进程与界面共用）、`src/main/fullTest/`（`FullTestService`、`FullTestDir`、旧数据迁移）、`src/main/review/loggedCommands.ts`（执行命令与登记进程，和自动合并共用）、`src/main/review/testFailures.ts`（认出失败的测试）。状态存项目数据目录 `full-test.json`。
 
 ## 7. flagship 仓库的三层检查（D-127 / TK-572）
 
-一次合并检查曾要约 8 分钟，其中 6 分钟是要启动真实 git 和脚本的耗时测试（vitest 的 `real-process` 组）。用户在 D-127 决定：这些测试合并时只跑与改动有关的，其余放进压力段；发布前仍跑全部。
+一次合并检查曾要约 8 分钟，其中 6 分钟是要启动真实 git 和脚本的耗时测试（vitest 的 `real-process` 组）。用户在 D-127 决定：这些测试合并时只跑与改动有关的，其余放进全量测试；发布前仍跑全部。
 
 | 层 | 命令 | 内容 |
 |---|---|---|
 | worker 提交前 | `yarn check:merge --related` | lint、类型检查、与改动有关的普通测试和耗时测试 |
 | 每次合并 | `yarn check:merge` | lint、类型检查、**全部**普通测试、与改动有关的耗时测试 |
-| 压力段 | `yarn test:slow`、`yarn e2e` | 全部耗时测试、端到端测试 |
+| 全量测试 | `yarn lint`、`yarn typecheck`、`yarn test`、`yarn e2e` | 全部检查、单元测试和端到端测试 |
 | 发布前 | `yarn test` | 全部测试；发布脚本与安装脚本固定用它 |
 
 **两组测试的分工（TK-576）**：机器忙时变慢的是启动进程和读写文件，不是计算，所以两类都要少。

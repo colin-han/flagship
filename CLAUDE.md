@@ -38,16 +38,16 @@ volta run yarn check:merge
 | 什么时候 | 跑什么 |
 |---|---|
 | **每次合并**（轻量段） | `yarn check:merge`：lint 与类型检查、全部普通测试、**与这次改动有关的**耗时测试 |
-| **压力段** | `yarn test:slow`（全部耗时测试）和 `yarn e2e` |
+| **全量测试**（每晚、阶段完成前、手动） | `yarn lint`、`yarn typecheck`、`yarn test`（全部单元测试）和 `yarn e2e` |
 | **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` 不能改成只跑一部分 |
 
 - **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。
 - **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
-- **压力段**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
+- **全量测试**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑，由 app 在 `<worktreeRoot>/full-test` 里固定测 develop 的一个提交，合并照常进行：每晚（项目设置里打开后）、阶段的任务全部结束后，或在左栏「全量测试」手动开始。失败的测试重跑一次：仍失败建 P0 修复任务，修好前不能发布、阶段不能完成；重跑通过的算偶发，建 P2 任务。规格见 `docs/requirements/merge-checks.md` §6。
 
-**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的；但读取 `src/`、`scripts/` 等目录的守护测试与改动没有导入关系，`--related` 时总是运行，名单见 `scripts/check-merge-lib.mjs` 的 `SCAN_GUARD_TESTS`，TK-615），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的；但读取 `src/`、`scripts/` 等目录的守护测试与改动没有导入关系，`--related` 时总是运行，名单见 `scripts/check-merge-lib.mjs` 的 `SCAN_GUARD_TESTS`，TK-615），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量测试。
 
-以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
+以下 e2e 运行细节对全量与单个 spec 同样适用：
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `pageHost.cjs`）也必须带这组参数。
@@ -71,8 +71,8 @@ volta run yarn check:merge
 几个任务要一起上线、或不确定要不要的尝试，用父任务加子任务，规格见 `docs/requirements/subtasks.md`：
 
 - 父任务有自己的分支（只在本机，不推送）。子任务从它切出、由 app 合回到它；**子任务不直接合 develop**。
-- 派子任务和验收之前，app 先把 develop 合进父任务分支；有冲突或检查没过，由接手的 worker 先解决。这一步在父任务目录（`<worktreeRoot>/parent-TK-n`，app 建、app 删，会话不要进去改）里做，不占合并目录、不停压力段；子任务合入仍在合并目录做。
-- 子任务全部合入后派 worker 验收：跑完整检查和压力段，再请求合并，一次合回 develop，只多一个合并提交。
+- 派子任务和验收之前，app 先把 develop 合进父任务分支；有冲突或检查没过，由接手的 worker 先解决。这一步在父任务目录（`<worktreeRoot>/parent-TK-n`，app 建、app 删，会话不要进去改）里做，不占合并目录；子任务合入仍在合并目录做。
+- 子任务全部合入后派 worker 验收：跑完整检查（以及父任务验收条件里写明的 e2e），再请求合并，一次合回 develop，只多一个合并提交。
 - 尝试性的父任务合回前必须由用户在确认讨论里选「合回」，任何自动流程和 agent 都不能代替。
 - 没合回的父任务和子任务不算已发布，不进发布说明，也不拦截发布。
 - 新增判断「任务已合并」的代码时要区分：子任务的 `merged` 只表示合入了父任务分支。
@@ -105,7 +105,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
   - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
 - **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
-- **压力段未清零时拒绝发布（D-89 / TK-438）**：git common dir 下有 `flagship-stress-pending`（app 写入：有待跑的压力段或未收尾的压力段修复任务）时，脚本在前置校验阶段报错退出并列出任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下。详见 `docs/requirements/merge-checks.md` §6。
+- **全量测试发现的问题没修好时拒绝发布**：git common dir 下有 `flagship-stress-pending`（app 写入：全量测试的稳定失败还没修好；文件名和参数名沿用旧称）时，脚本在前置校验阶段报错退出并列出修复任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下；没有这类问题时，显示上次全量通过后又合入了几个任务，由用户决定要不要先跑一次。详见 `docs/requirements/merge-checks.md` §6。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支。发布与否只认 tag：「分支是 `main` 的祖先」不说明版本发布过（遗留分支可能恰好指向当时 `main` 的位置）；tag `v<版本>` 已存在（该版本发布过）或遗留分支被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。

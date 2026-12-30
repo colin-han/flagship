@@ -5046,7 +5046,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(stopped).toEqual([]) // 手上的合并还没做完
     await waitFor(() => expect(ctxOf().appMerge.view()).toMatchObject({ enabled: true, queue: [id], waiting: '等 reviewer 做完手上的' }))
     await requested(id)
-    expect(ctxOf().appMerge.active).toEqual([])
+    expect(ctxOf().appMerge.active).toBeUndefined()
     expect(reviewerKeys().filter((k) => k.startsWith('merge-request'))).toEqual([])
     branch = undefined
     await settle(62_000)
@@ -5078,7 +5078,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     await settle(61_000)
     expect(stopped).toEqual(['bg-alpha-reviewer'])
     let finish = (): void => undefined
-    ctxOf().appMerge.drain = () => new Promise((resolve) => (finish = resolve))
+    ctxOf().appMerge.stopped = () => new Promise<void>((resolve) => (finish = resolve))
     const id = await reviewing()
     await controller.updateProjectSettings(1, { appMerge: null }) // 不等合并做完就保存好
     expect(started.map((s) => s.name)).toEqual([])
@@ -5087,10 +5087,10 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(reviewerKeys()).toContain(`merge-request:${id}`)
   })
 
-  it('app 合并或跑压力段期间，项目不算空闲（休眠与后台自动关闭）', async () => {
+  it.each(['appMerge', 'fullTest'] as const)('%s 正在运行时，项目不算空闲（休眠与后台自动关闭）', async (what) => {
     await controller.openProject(1, 'alpha')
     const idle = await inspectBackground(ctxOf())
-    const working = vi.spyOn(ctxOf().appMerge, 'working', 'get').mockReturnValue(true)
+    const working = vi.spyOn(ctxOf()[what] as { working: boolean }, 'working', 'get').mockReturnValue(true)
     expect((await inspectBackground(ctxOf())).busySessions).toBe(idle.busySessions + 1)
     const now = Date.now()
     await controller.checkHibernate(now + 60 * 60_000)

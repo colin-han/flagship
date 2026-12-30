@@ -1,6 +1,6 @@
 # 合并流程的 app 通知（D-81 q5，TK-422）
 
-> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查、提交和压力段都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
+> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查和提交都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
 
 ## 背景
 以前 `merge_request` 之后要 worker 自己 SendMessage reviewer，`merge_result` 之后要 reviewer 自己 SendMessage 负责人：app 只唤醒 reviewer、不投递消息，巡检多次报「reviewer 可能没收到合并请求」。reviewer 遇到发布锁 / 文档锁 / 主工作目录不干净会暂缓合并，锁释放后没人唤醒它，项目因此停过很久。现在三件事都由 app 做。
@@ -71,11 +71,11 @@ sequenceDiagram
 - **merge_defer**（TK-422，旧流程）：reviewer 直接在主工作目录合并时调用 `merge_defer(taskId, reason, detail?)`（仅 reviewer，任务必须处于 `review`），任务保持 `review`，进展里追加「合并暂缓：…」；条件解除后 app 向 reviewer 注入 `[flagship-event] 合并暂缓的原因已解除，可以继续合并：TK-a、TK-b …`（同一轮解除的合成一条，休眠则先唤醒）。新流程不需要它；已在等快进的任务再被 `merge_defer` 不会覆盖待快进的提交。
 - 本机计算资源被独占（TK-492）时 app 直接把合并请求记为暂缓（`resource`），资源回到共享后通知 reviewer。
 - 暂缓记录只在内存里：app 重启后 reviewer 被唤醒时会从 `task_list` 重新处理 `review` 任务（停在临时分支上、进展里有「快进暂缓」的，重新 `merge_result` 带同一个 commit 即可）；任务已离开 `review` 的记录自动丢弃。
-- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并 / 压力段状态照旧显示在左栏。
+- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并状态照旧显示在左栏。
 
-### 压力段
+### 全量测试
 
-合并只跑轻量段；标记了 `stressCheck` 的任务合并后进入待跑清单，没有待合并请求时 app 通知 reviewer 在合并目录里切到主工作分支最新提交（detached）补跑（`stress_run`，不占用主工作目录），失败自动建修复任务、不打回。详见 [merge-checks.md §6](merge-checks.md)。
+合并时只跑合并前检查。耗时的完整测试由 app 每晚、阶段完成前或手动在单独的目录里跑，不占用合并目录，也不影响合并，见 [merge-checks.md §6](merge-checks.md)。
 
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`（含快进暂缓与重试）；

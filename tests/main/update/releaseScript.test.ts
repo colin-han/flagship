@@ -616,16 +616,16 @@ describe('release.sh：敏感信息检查（公开仓库防护）', () => {
   )
 })
 
-describe('release.sh：压力段未清零时拒绝发布（TK-438）', () => {
+describe('release.sh：全量测试发现的问题没修好时拒绝发布', () => {
   it(
     '存在 flagship-stress-pending：发布与 --dry-run 都在动任何东西之前报错并列出任务号；--allow-stress-pending 只警告、照常进行',
     () => {
       env = createReleaseEnv({ withRemote: false })
-      writeFileSync(join(env.repo, '.git', 'flagship-stress-pending'), 'pending\tTK-7\t合并提交 abc1234：界面改版\nfix\tTK-9\t修复压力段 #1 的失败（smoke › 主窗口）\n')
+      writeFileSync(join(env.repo, '.git', 'flagship-stress-pending'), 'fix\tTK-7\t修复全量测试失败（a › 甲）\nfix\tTK-9\t修复全量测试失败（smoke › 主窗口）\n')
       const [main0, dev0] = [env.sha('main'), env.sha('develop')]
       const r = env.release(['--no-push'])
       expect(r.code).not.toBe(0)
-      expect(r.err).toContain('压力段未清零（TK-7 TK-9）')
+      expect(r.err).toContain('全量测试发现的问题还没修好（TK-7 TK-9）')
       expect(r.err).toContain('smoke › 主窗口')
       expect([env.sha('main'), env.sha('develop')]).toEqual([main0, dev0])
       expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')

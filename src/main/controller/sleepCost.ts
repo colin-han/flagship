@@ -18,12 +18,12 @@ export class SleepCostService {
     this.h = h
   }
 
-  /** 所有已加载项目的未完成任务数（排除 notBefore 太久之后的暂停任务）。 */
+  /** 所有已加载项目的未完成任务数，正在跑的全量测试也算一个（排除 notBefore 太久之后的暂停任务）。 */
   async countUnfinishedTasks(): Promise<number> {
     const maxMs = (this.h.deps.settings.sleepGuardNotBeforeHours ?? 2) * 3_600_000
     const now = Date.now()
     let total = 0
-    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs)
+    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs) + (ctx.fullTest.working ? 1 : 0)
     return total
   }
 

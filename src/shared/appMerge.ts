@@ -3,13 +3,11 @@ import type { AppMergeProgress } from './appMergeProgress'
 /** app 自动合并（docs/requirements/lead-slot.md §5）推给界面的状态。 */
 export interface AppMergeCurrent {
   /** sync：把主工作分支同步进父任务分支 */
-  kind: 'merge' | 'stress' | 'sync'
+  kind: 'merge' | 'sync'
   /** merge：正在合并的任务；sync：父任务 */
   taskId?: string
   /** merge：正在合并子任务时，它的父任务 */
   parentId?: string
-  /** stress：覆盖的任务 */
-  taskIds?: string[]
   /** 当前步骤，如「检查 2/4」 */
   step: string
   /** 正在执行的命令 */
@@ -30,8 +28,6 @@ export interface AppMergeView {
   /** 开关已打开（关闭后把手上的做完时为 false，但 current 还在） */
   enabled: boolean
   current?: AppMergeCurrent
-  /** 同步主线时同时在跑的压力段；只有压力段在跑时它就是 current */
-  stress?: AppMergeCurrent
   /** 后面排队的任务（不含当前与停下的） */
   queue: string[]
   held: AppMergeHeld[]
@@ -39,7 +35,7 @@ export interface AppMergeView {
   waiting?: string
 }
 
-/** 最近一次合并 / 压力段的命令输出。 */
+/** 最近一次合并或全量测试的命令输出。 */
 export interface AppMergeLog {
   title: string
   text: string
@@ -49,8 +45,6 @@ export interface AppMergeLog {
 
 /** 正在做什么。同步和合入子任务要说清楚，免得看成父任务在合并。 */
 export function currentWhat(c: AppMergeCurrent): string {
-  const ids = c.taskIds ?? []
-  if (c.kind === 'stress') return `压力段（${ids[0] ?? ''}${ids.length > 1 ? ` +${ids.length - 1}` : ''}）`
   if (c.kind === 'sync') return `正在把主线同步到父任务 ${c.taskId ?? ''}`
   return c.parentId !== undefined ? `正在把 ${c.taskId ?? ''} 合入父任务 ${c.parentId}` : (c.taskId ?? '')
 }

@@ -22,7 +22,7 @@ import type { ConditionCheckResult } from '../../shared/conditionResources'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
-import type { StressService } from '../project/stressRuns'
+import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
 import type { SubRepoService } from '../project/subRepoService'
 import type { ResearchService } from '../research/researchService'
@@ -313,8 +313,8 @@ export interface ProjectContext {
   reviewHousekeeping?: () => Promise<void>
   /** 登记的子仓库：扫描、记录改动、合入核对 */
   subRepos: SubRepoService
-  /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
-  stress: StressService
+  /** 全量测试：每晚、阶段完成前和手动运行，修复任务与发布拦截标记 */
+  fullTest: FullTestService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
   /** 调研助手：开关关闭时不接新的 */
