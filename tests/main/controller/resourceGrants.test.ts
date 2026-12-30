@@ -930,6 +930,17 @@ describe('持有独占的任务再要互斥资源', () => {
     expect(last('XR-1')).toMatchObject({ joint: true })
   })
 
+  it('要的资源正被别的任务占用：不问协调者，直接改为联合申请', async () => {
+    // 没有打开的项目占着：app 不会替它释放
+    await ops.service.mutateMutex((m) => void m.holders.push({ resource: 'MX-2', project: 'closed', task: 'TK-9', worker: 'closed-w1', acquiredAt: new Date(clock.now()).toISOString() }))
+    await acquire('MX-2')
+    expect(asked).toEqual([])
+    expect(await get(a, 'TK-1')).toMatchObject({ status: 'blocked', blockedOn: { resources: ['XR-1', 'MX-2'] } })
+    await wrapUp()
+    expect(suspended()).toEqual(['XR-1'])
+    expect(phase()).toBe('shared')
+  })
+
   it('答复后、登记前退出：重启后仍按「先不给」处理', async () => {
     await acquire()
     ops.mutex.dispose() // 答复写了盘，还没来得及处理就退出
