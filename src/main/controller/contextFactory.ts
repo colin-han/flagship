@@ -14,7 +14,7 @@ import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '..
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
-import { realArtifactGitDeps } from '../artifacts/artifactGit'
+import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { FullTestDir } from '../fullTest/fullTestDir'
@@ -403,6 +403,12 @@ export class ContextFactory {
       mainDir: async () => (await integrationLocation()).dir,
       sessionDir: async (s) => (await this.h.gitOps().resolveSessionCwd(ctx.cfg, s, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir,
       sessionOf: (name) => ctx.cfg.sessions.find((s) => ctx.sessionNames[s.role] === name),
+      lock: async (fn) => {
+        const r = await withArtifactLock((await integrationLocation()).dir, ctx.cfg.mainBranch, fn, docGit)
+        // 持锁期间挡住的快进不用等下一轮定时重试
+        void ctx.mergeDefer.tick().catch((e: unknown) => console.error('[子仓库] 检查暂缓合并失败：', errMsg(e)))
+        return r
+      },
       appendEvent: (e) => events.append(e),
       appActor: APP_EVENT_ACTOR
     })

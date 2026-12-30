@@ -67,6 +67,7 @@ const BOTH_GROUPS_FILES = [
   'tests/main/git/appMerger.test.ts',
   'tests/main/git/nestedRisk.test.ts',
   'tests/main/git/subRepoMerge.test.ts',
+  'tests/main/git/subRepoMounts.test.ts',
   'tests/main/git/mainTasks.test.ts',
   'tests/main/git/quickChange.test.ts',
   'tests/main/git/repoDocService.test.ts',

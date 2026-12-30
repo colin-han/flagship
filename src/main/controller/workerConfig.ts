@@ -350,6 +350,7 @@ export class WorkerConfigService {
     })
     ctx.sessions.setProjectSettings(saved)
     await this.applyConfig(ctx, saved)
+    if (patch.subRepos !== undefined) void ctx.subRepos.syncMounts()
     for (const k of toggled) await this.h.roleSwitch.changed(ctx, k, USER)
     // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
     if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
