@@ -267,7 +267,7 @@ export class AppController {
           }
         }
       },
-      preview: (slug) => this.lifecycle.archivePreview(slug),
+      preview: (slug, packed) => this.lifecycle.archivePreview(slug, packed),
       planScope: (slug) => this.lifecycle.archivePlanScope(slug),
       dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
       archive: (windowId, slug, plan, discard) => this.lifecycle.archiveProject(windowId, slug, { plan, ...(discard ? { discard } : {}) }),

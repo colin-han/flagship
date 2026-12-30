@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { promises as fs } from 'node:fs'
+import { promises as fs, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -10,6 +10,8 @@ import type { ProjectConfig } from '../../../src/shared/types'
 import { archiveProjectData, previewArchive, systemTar, type ArchiveOps, type TarOps } from '../../../src/main/git/projectArchive'
 import { removeWorktrees } from '../../../src/main/git/projectCleanup'
 import { scanNestedRisks } from '../../../src/main/git/nestedRisk'
+import type { ResolvedPlan, ResolvedPlanItem } from '../../../src/main/git/archivePlan'
+import { nestedRiskTitle, type NestedRisk } from '../../../src/shared/nestedRisk'
 
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
 
@@ -169,7 +171,7 @@ describe('删除 worktree 前停下（TK-665）', () => {
     expect(await exists(sub)).toBe(true)
   })
 
-  it('归档：打包期间内容变了，那个 worktree 不删', async () => {
+  it('归档：打包期间内容变了，整个归档停下', async () => {
     await dirtySub()
     const discard = (await scan()).map((r) => r.id)
     const tar: TarOps = {
@@ -179,9 +181,7 @@ describe('删除 worktree 前停下（TK-665）', () => {
         await fs.writeFile(path.join(sub, 'late.txt'), 'late\n')
       }
     }
-    const r = await archiveProjectData(project(), ops({ discard, tar }))
-    expect(r.removed).toEqual([])
-    expect(r.info.failed).toMatchObject([{ path: wt }])
+    await expect(archiveProjectData(project(), ops({ discard, tar }))).rejects.toThrow('归档期间变了')
     expect(await exists(path.join(sub, 'late.txt'))).toBe(true)
   })
 
@@ -192,5 +192,82 @@ describe('删除 worktree 前停下（TK-665）', () => {
     expect(skipped[0]?.reason).toContain('子仓库')
     expect(await exists(sub)).toBe(true)
     expect(await removeWorktrees(repo, [wt], { discard: (await scan()).map((r) => r.id) })).toMatchObject([{ ok: true }])
+  })
+})
+
+describe('清理项与打包清单（TK-673）', () => {
+  const item = (p: string, kind: 'file' | 'dir' = 'dir'): ResolvedPlanItem => ({ path: p, reason: '测试', kind })
+  const plan = (include: ResolvedPlanItem[], cleanup: ResolvedPlanItem[] = []): ResolvedPlan => ({ include, cleanup })
+  const tarThen = (after: () => Promise<void>): TarOps => ({
+    ...systemTar,
+    create: async (src, out) => {
+      await systemTar.create(src, out)
+      await after()
+    }
+  })
+  const newFiles = async (...names: string[]): Promise<void> => {
+    await pushedSub(sub)
+    for (const n of names) await fs.writeFile(path.join(sub, n), 'new\n')
+  }
+
+  it('打包期间新增改动：清理项和 worktree 一个都不删，压缩包不留下', async () => {
+    await newFiles('new.txt')
+    const cache = path.join(wt, 'libs', 'cache')
+    await fs.mkdir(cache)
+    const discard = (await scan()).map((r) => r.id)
+    const tar = tarThen(() => fs.writeFile(path.join(sub, 'late.txt'), 'late\n'))
+    await expect(archiveProjectData(project(), ops({ discard, tar }), plan([], [item(cache), item(sub)]))).rejects.toThrow('归档期间变了')
+    expect(await exists(path.join(sub, 'late.txt'))).toBe(true)
+    expect(await exists(cache)).toBe(true)
+    expect(await fs.readdir(path.join(tmp, 'data', 'archives'))).toEqual([])
+  })
+
+  it('复查通过后、删 worktree 前才改的：那个 worktree 和里面的清理项都不删', async () => {
+    await newFiles('new.txt')
+    const discard = (await scan()).map((r) => r.id)
+    const onProgress: ArchiveOps['onProgress'] = (phase) => {
+      if (phase === 'removing-worktrees') writeFileSync(path.join(sub, 'late.txt'), 'late\n')
+    }
+    const r = await archiveProjectData(project(), ops({ discard, onProgress }), plan([], [item(sub)]))
+    expect(r.removed).toEqual([])
+    expect(r.info.failed).toMatchObject([{ path: wt }])
+    expect(await exists(path.join(sub, 'late.txt'))).toBe(true)
+  })
+
+  it('清理项里含子仓库：确认过就照常清理并删除', async () => {
+    await newFiles('new.txt')
+    const discard = (await scan()).map((r) => r.id)
+    const r = await archiveProjectData(project(), ops({ discard }), plan([], [item(sub)]))
+    expect(r.info.cleaned).toEqual([sub])
+    expect(r.removed).toEqual([wt])
+  })
+
+  it('子仓库整个在打包清单里：不列风险、不用确认、不记「不要了」', async () => {
+    await newFiles('new.txt')
+    await commit(sub, 'b.txt', '本地提交')
+    expect((await previewArchive(project(), ops(), [sub])).risks).toBeUndefined()
+    const r = await archiveProjectData(project(), ops(), plan([item(path.dirname(sub))]))
+    expect(r.removed).toEqual([wt])
+    expect(r.manifest.discardedNested).toBeUndefined()
+  })
+
+  it('只打包了一部分：仍要确认，写明哪些没有打包', async () => {
+    await newFiles('in.txt', 'out.txt')
+    await commit(sub, 'b.txt', '本地提交')
+    const include = [item(path.join(sub, 'in.txt'), 'file')]
+    const risks = (await previewArchive(project(), ops(), include.map((i) => i.path))).risks ?? []
+    expect(risks).toMatchObject([
+      { kind: 'uncommitted', count: 1, packed: 1, details: ['out.txt'] },
+      { kind: 'commits', count: 1 }
+    ])
+    expect(nestedRiskTitle(risks[0] as NestedRisk)).toContain('另有 1 个已打包')
+    await expect(archiveProjectData(project(), ops(), plan(include))).rejects.toThrow('out.txt')
+  })
+
+  it('已打包的内容在打包期间又改了：同样停下', async () => {
+    await newFiles('new.txt')
+    const tar = tarThen(() => fs.writeFile(path.join(sub, 'new.txt'), 'changed again\n'))
+    await expect(archiveProjectData(project(), ops({ tar }), plan([item(sub)]))).rejects.toThrow('归档期间变了')
+    expect(await exists(sub)).toBe(true)
   })
 })
