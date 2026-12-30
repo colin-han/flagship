@@ -1,32 +1,18 @@
 import { expect } from '@playwright/test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppInstance } from './app'
+import { waitForMcpConfig } from './mcpConfig'
 
 /**
  * 归档前沟通（docs/requirements/project-archive.md §11）的 e2e 辅助：claude 是 stub，不会自己干活，
  * 这里用项目 architect 会话的 MCP 配置（token 与地址）直接调工具，模拟 architect 提交清单并定论——走的是同一条服务端路径。
  */
 
-interface McpConfig {
-  url: string
-  headers: Record<string, string>
-}
-
-function sessionMcp(app: AppInstance, slug: string, file: RegExp): McpConfig | undefined {
-  const dir = join(app.env.dataDir, 'projects', slug, 'mcp')
-  if (!existsSync(dir)) return undefined
-  const found = readdirSync(dir).find((f) => file.test(f))
-  if (!found) return undefined
-  return (JSON.parse(readFileSync(join(dir, found), 'utf8')) as { mcpServers: { flagship: McpConfig } }).mcpServers.flagship
-}
-
 let rpcSeq = 0
 
 /** 以某个会话的身份调一个 flagship MCP 工具（按它的 MCP 配置文件名找），返回文本结果；工具报错时抛出。 */
 export async function sessionCall(app: AppInstance, slug: string, file: RegExp, name: string, args: Record<string, unknown>): Promise<string> {
-  await expect.poll(() => sessionMcp(app, slug, file) !== undefined, { message: '会话的 MCP 配置应已写出', timeout: 60_000 }).toBe(true)
-  const mcp = sessionMcp(app, slug, file) as McpConfig
+  const mcp = await waitForMcpConfig(join(app.env.dataDir, 'projects', slug, 'mcp'), (f) => file.test(f))
   const res = await fetch(mcp.url, {
     method: 'POST',
     headers: { ...mcp.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
