@@ -731,6 +731,62 @@ describe('父任务目录（D-161 改进三）', () => {
     expect([tip(branch), at(dir)]).toEqual([before, before])
   })
 
+  describe('退回合并目录时告诉用户（TK-678）', () => {
+    const told = (): string[] => notices.filter((n) => n.includes('目录用不了'))
+    let round = 0
+    /** 主线前进一次并同步进父任务分支。 */
+    const sync = async (app: App, p: { id: string; branch: string }): Promise<void> => {
+      const rel = `src/main${++round}.ts`
+      await advance(rel, `${rel}\n`)
+      app.merger.requestSync(p.id)
+      await waitFor(() => expect(show(p.branch, rel)).toBe(rel))
+      await idle(app)
+    }
+    const breakDir = (dir: string): Promise<void> => fs.writeFile(path.join(dir, 'src/s1.ts'), '别人改的\n')
+    const fixDir = (dir: string): void => void git(dir, 'checkout', '-q', '--', 'src/s1.ts')
+
+    it('连续退回只告知一次，重启后也不重复；在父任务目录里同步成功过，再失败重新告知', async () => {
+      let app = await boot()
+      const p = await parent(app)
+      await breakDir(p.dir)
+      await sync(app, p)
+      expect(told()).toHaveLength(1)
+      expect(told()[0]).toContain(p.id)
+      expect(told()[0]).toContain('未提交的改动')
+      expect(told()[0]).toContain('合并目录')
+      await sync(app, p)
+      await app.settle()
+      app.crash()
+      app = await boot()
+      await sync(app, p)
+      expect(told()).toHaveLength(1)
+
+      fixDir(p.dir)
+      await sync(app, p)
+      expect(told()).toHaveLength(1)
+      await breakDir(p.dir)
+      await sync(app, p)
+      expect(told()).toHaveLength(2)
+    })
+
+    it('同步被取消时不告知', async () => {
+      const app = await boot()
+      const p = await parent(app)
+      let installing = false
+      setup = (_name, _dir, signal) => new Promise((resolve) => {
+        installing = true
+        signal.addEventListener('abort', () => resolve('被中断'), { once: true })
+      })
+      await advance('package.json', '{}\n')
+      app.merger.requestSync(p.id)
+      await waitFor(() => expect(installing).toBe(true))
+      await board.updateTask(p.id, 'user', { status: 'cancelled' })
+      await app.merger.taskChanged(p.id)
+      await idle(app)
+      expect(told()).toEqual([])
+    })
+  })
+
   it('两边都在跑时重启：各自清理后重新做', async () => {
     let app = await boot()
     const { id, branch, dir } = await parent(app)
@@ -799,7 +855,7 @@ describe('父任务目录（D-161 改进三）', () => {
     await waitFor(async () => expect(await times('stress')).toBe(2)) // 停过一次
     expect(ranIn.filter((x) => x !== 'reviewer')).toEqual([])
     expect(logs.join('\n')).toContain('装不上依赖')
-    expect(notices).toEqual([])
+    expect(notices).toEqual([expect.stringContaining('装不上依赖')])
     setup = async () => undefined
     await advance('src/new.ts', 'new\n')
     app.merger.requestSync(id)

@@ -79,6 +79,8 @@ interface State {
   /** 正在跑的压力段；旧版本记在 run 里 */
   stress?: RunState
   held: Record<string, string>
+  /** 父任务目录用不了、退回合并目录同步，已经告诉过用户的父任务 */
+  fallbackTold?: string[]
 }
 
 export interface AppMergerDeps {
@@ -431,7 +433,7 @@ export class AppMerger {
     try {
       const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<State>
       const stress = s.stress ?? (s.run?.kind === 'stress' ? s.run : undefined)
-      return { ...(s.run && s.run.kind !== 'stress' ? { run: s.run } : {}), ...(stress ? { stress } : {}), held: s.held ?? {} }
+      return { ...(s.run && s.run.kind !== 'stress' ? { run: s.run } : {}), ...(stress ? { stress } : {}), held: s.held ?? {}, ...(s.fallbackTold ? { fallbackTold: s.fallbackTold } : {}) }
     } catch {
       return { held: {} }
     }
@@ -865,7 +867,10 @@ export class AppMerger {
     if (!c.ok) return this.syncProblem(taskId, { main, output: `提交被钩子拦下\n${c.output}` })
     const commit = await this.out(dir, ['rev-parse', 'HEAD'])
     await this.landCommit(cur, commit, '', () => this.syncProblem(taskId, undefined))
-    if (cur.ok && own) await this.d.parents.synced(taskId, commit)
+    if (cur.ok && own) {
+      await this.d.parents.synced(taskId, commit)
+      if (this.state.fallbackTold?.includes(taskId)) await this.save((s) => void (s.fallbackTold = s.fallbackTold?.filter((id) => id !== taskId)))
+    }
   }
 
   /** 试着把主工作分支合进来（还没提交）。在父任务目录里做；它用不了就退回合并目录，压力段照常让路。 */
@@ -877,6 +882,7 @@ export class AppMerger {
       const files = await this.tryMerge(dir, o.head, reviewBranch, o.main, `Merge branch '${this.d.repo().mainBranch}' into ${o.branch}`)
       return { dir, own, files }
     }
+    let unusable: string
     try {
       this.step(cur, '准备父任务目录', undefined)
       const dir = await this.d.parents.prepare(taskId, o.branch, cur.ctl.signal)
@@ -891,11 +897,25 @@ export class AppMerger {
       return r
     } catch (e) {
       this.alive(cur)
-      this.d.log(`[父任务目录] ${taskId} 这次改在合并目录里同步：${errText(e)}`)
+      unusable = errText(e)
+      this.d.log(`[父任务目录] ${taskId} 这次改在合并目录里同步：${unusable}`)
       if (cur.dir !== undefined && this.state.run) await this.cleanWorktree(cur.dir, this.state.run)
       delete cur.dir
     }
-    return attempt(await this.mergeDir(cur), false)
+    const fallback = await this.mergeDir(cur)
+    await this.tellFallback(taskId, unusable)
+    return attempt(fallback, false)
+  }
+
+  /** 合并目录被占用要让用户知道；同一个父任务连续失败只说一次。 */
+  private async tellFallback(taskId: string, why: string): Promise<void> {
+    if (this.state.fallbackTold?.includes(taskId)) return
+    try {
+      await this.d.notifyUser(taskId, `父任务 ${taskId} 的目录用不了（${why.slice(0, 300)}），这次改在合并目录里同步主工作分支，期间压力段会让路；不影响任务进行。同样的情况不再重复提醒。`)
+      await this.save((s) => void (s.fallbackTold = [...(s.fallbackTold ?? []), taskId]))
+    } catch (e) {
+      this.d.log(`[app 合并] 告知 ${taskId} 退回合并目录失败：${errText(e)}`)
+    }
   }
 
   /** 记下 / 清除父任务上的同步问题。 */
