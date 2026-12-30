@@ -32,11 +32,17 @@ test('首次启动显示欢迎页：含主工作分支提示、不提通知；�
   const { window: page } = app
   const dialog = page.locator('[data-testid="welcome-dialog"]')
   await expect(dialog).toBeVisible({ timeout: 20_000 })
+  await expect(dialog.getByTestId('mascot')).toHaveAttribute('data-pose', 'wave')
   await page.screenshot({ path: screenshotPath('onboarding-welcome-step1') })
   await page.locator('[data-testid="welcome-next"]').click()
   await expect(dialog).toContainText('确认主工作分支')
+  await expect(dialog.getByTestId('mascot')).toHaveAttribute('data-pose', 'point')
   await page.screenshot({ path: screenshotPath('onboarding-welcome-step2') })
   await expect(dialog).not.toContainText('通知')
+  await page.locator('[data-testid="welcome-next"]').click()
+  await page.locator('[data-testid="welcome-next"]').click()
+  await expect(dialog.getByTestId('mascot')).toHaveAttribute('data-pose', 'celebrate')
+  await page.screenshot({ path: screenshotPath('onboarding-welcome-last') })
   await page.locator('[data-testid="welcome-skip"]').click()
   await expect(dialog).toBeHidden()
   await page.reload()
@@ -51,6 +57,7 @@ test('首次启动显示欢迎页：含主工作分支提示、不提通知；�
 test('无项目空态有「三步开始」卡片；创建项目后主入口有「开始吧」卡片，示例只填充不发送，关闭后记住', async () => {
   const { window: page } = app
   await expect(page.locator('[data-testid="onboarding-empty"]')).toBeVisible()
+  await expect(page.locator('.empty-state [data-testid="mascot"]')).toHaveAttribute('data-pose', 'point')
   await page.screenshot({ path: screenshotPath('onboarding-empty-project') })
   await createProjectViaUi(page, { name: 'Onboard', repoPath: app.env.repoPath })
 
