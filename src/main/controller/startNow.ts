@@ -30,7 +30,7 @@ function skippedSchedule(schedule: TaskSchedule, now: number): { schedule: TaskS
   const tz = schedule.tz ? ` ${schedule.tz}` : '（本机时区）'
   return {
     schedule: { ...schedule, skipUntil: new Date(next).toISOString() },
-    note: `执行时段 ${formatWindow(schedule)} 保留，只跳过这一次：到 ${formatInTz(new Date(next), schedule.tz)}${tz} 下一个时段开始前都视为在时段内`
+    note: `每天时段 ${formatWindow(schedule)} 保留，只跳过这一次：到 ${formatInTz(new Date(next), schedule.tz)}${tz} 下一个时段开始前都视为在时段内`
   }
 }
 

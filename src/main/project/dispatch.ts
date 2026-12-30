@@ -36,7 +36,7 @@ export function idleWorkers(
     .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
 }
 
-/** 可派任务（todo，依赖满足、过了 notBefore、在执行时段内、阶段允许——P0 例外），按优先级 → 创建时间排序（实际由谁挑哪个见 planDispatch 的档位偏好，D-40）。 */
+/** 可派任务（todo，依赖满足、过了 notBefore、在每天时段内、阶段允许——P0 例外），按优先级 → 创建时间排序（实际由谁挑哪个见 planDispatch 的档位偏好，D-40）。 */
 export function pendingTasks(tasks: readonly Task[], now: number = Date.now(), phases?: readonly Pick<Phase, 'id' | 'status'>[]): Task[] {
   return tasks.filter((t) => t.status === 'todo' && !t.selfAssigned && notReadyReason(t, tasks, now, phases) === undefined).sort(compareForDispatch)
 }
@@ -84,7 +84,7 @@ export function assignedMessage(taskId: string): string {
   return `[flagship-event] ${taskId} 已派给你，请 task_claim 确认接受并开工（2 分钟内没有确认会被收回、改派给别人）`
 }
 
-/** 执行时段结束时注入给负责人的事件（TK-103）。 */
+/** 每天时段结束时注入给负责人的事件（TK-103）。 */
 export function scheduleEndMessage(taskId: string, window: string): string {
-  return `[flagship-event] ${taskId} 的执行时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
+  return `[flagship-event] ${taskId} 的每天时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
 }

@@ -229,6 +229,12 @@ export class ResourceOps {
     return r ? { project: r.project, task: r.task } : undefined
   }
 
+  /** 挂起任务等的资源此刻是否都拿得到（D-150：据此决定要不要请 Architect 核对剩下的原因） */
+  resourcesReady(ctx: ProjectContext, t: Task): boolean {
+    const granted = new Set(this.service.snapshot().requests.filter((r) => r.status === 'approved' || r.status === 'suspended' || r.status === 'running').map((r) => r.id))
+    return this.condition.satisfied(ctx, t) && this.mutex.obtainable(ctx, t) && (t.blockedOn?.resources ?? []).every((id) => !id.startsWith('XR-') || granted.has(id))
+  }
+
   /**
    * 授锁前检查申请对应的任务能否执行（TK-509）。项目没打开 / 任务读不到时不判断（按能执行处理）。
    * 挂起且只在等这个申请（waitFor.resources 含它，或没有讨论、依赖已满足、自由文本原因里引用了它）= 能执行（授锁时自动解除挂起）。

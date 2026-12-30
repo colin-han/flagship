@@ -5,7 +5,7 @@ const noon = new Date(2026, 10, 17, 12, 0, 0).getTime()
 const night = { window: '18:00-09:00' }
 
 describe('scheduleBadge', () => {
-  it('没有执行时段：不显示', () => {
+  it('没有每天时段：不显示', () => {
     expect(scheduleBadge({}, noon)).toBeUndefined()
   })
   it('只写时段，要不要等由等待状态说明；时区写进悬停提示', () => {

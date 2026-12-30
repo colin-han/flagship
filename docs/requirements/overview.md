@@ -115,9 +115,9 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | merged | 设置了 release branch 时显示"**待发布**"，否则显示"已完成" | 已合并到主工作分支 |
 | released | 已完成 | 合并提交已进入 release branch，由 app 按 git 自动判定，agent 不能手动设置（TK-67） |
 | done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
-| todo / blocked，还有条件没满足 | 等待中 | 依赖、讨论、写明的原因、时间、执行时段、阶段、资源、额度任一没满足（D-150，见 [dispatch.md](dispatch.md) §4.8）；后面写明在等什么，要用户处理的排最前、颜色醒目 |
+| todo / blocked，还有条件没满足 | 等待中 | 依赖、讨论、写明的原因、时间（某个时间之后 / 每天某时段）、阶段、资源、额度任一没满足（D-150，见 [dispatch.md](dispatch.md) §4.8）；后面写明在等什么，要用户处理的排最前、颜色醒目 |
 | todo（释放后带 `notBefore`） | 等待中，到点变待派单 | **释放**：in_progress / rejected → todo，必须附原因；保留分支，记原负责人（派单时优先派回，最多等 15 分钟），可设 `notBefore`（此前调度不派；用户点「现在就做」即直接清除，并在进展写明）；再次派单确认沿用原分支；不计入"同时多个进行中"（TK-88） |
-| 执行时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次调度）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。用户点「现在就做」时只跳过这一次等待（TK-613）：时段设置保留，记 `schedule.skipUntil` = 下一个窗口开始时间（按任务时区），在那之前派单与窗口结束通知都视为在时段内；过期自然失效，重新设置时段即去掉。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 显示「等待中 · 到今天 18:00（执行时段 …）」 |
+| 等到某时间 · 每天某时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次调度）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。用户点「现在就做」时只跳过这一次等待（TK-613）：时段设置保留，记 `schedule.skipUntil` = 下一个窗口开始时间（按任务时区），在那之前派单与窗口结束通知都视为在时段内；过期自然失效，重新设置时段即去掉。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 显示「等待中 · 到今天 18:00（每天时段 …）」 |
 | cancelled | 已取消 | |
 
 **任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 architect 会话时退回「待认领后送达」，认领时在 `task_claim` 返回里提示。已送达 architect 的留言不再在认领时提示，认领的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
@@ -165,7 +165,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.2.4 计划任务 scheduler（TK-110、TK-111、TK-119）
 
-- 用户或 agent 要"定期做某事"时建计划任务，编号 `S-n`，用 5 段 cron 加可选时区（IANA）描述触发规则。存于 `<dataDir>/projects/<slug>/schedulers/`。为与任务的执行时段字段 `schedule` 区分，统一称 scheduler。
+- 用户或 agent 要"定期做某事"时建计划任务，编号 `S-n`，用 5 段 cron 加可选时区（IANA）描述触发规则。存于 `<dataDir>/projects/<slug>/schedulers/`。为与任务的每天时段字段 `schedule` 区分，统一称 scheduler。
 - 到点按模板新建一个普通任务（标题附时间，`createdBy = scheduler:S-n`），由 app 按规则派单（D-32）。
 - `skipIfOpen`（默认开）：上次生成的任务还没结束就跳过本次。app 关闭期间错过的触发，启动时最多补跑一次。
 - MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。

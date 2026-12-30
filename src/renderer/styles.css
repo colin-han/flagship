@@ -15,7 +15,7 @@
 @import './styles/10-cost.css'; /* 状态窗口、过载提示 */
 @import './styles/11-terminal-status.css'; /* 终端只读 / 干预、休眠 */
 @import './styles/12-project-icon.css'; /* 项目图标、讨论 Pin */
-@import './styles/13-task-scheduler.css'; /* 任务执行时段、运行记录、讨论修改记录 */
+@import './styles/13-task-scheduler.css'; /* 任务每天时段、运行记录、讨论修改记录 */
 @import './styles/14-theme-shortcuts.css'; /* 项目主题色、发送按钮、回复、快捷键提示与列表 */
 @import './styles/15-roadmap-board.css'; /* Roadmap、右栏任务条目、选择题、正文图片 / mermaid、时间线工具条 */
 @import './styles/16-settings-pages.css'; /* 设置页分页与 W-n 弱标签、概览创建的任务 */

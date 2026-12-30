@@ -222,7 +222,7 @@ export interface AppControllerDeps {
   conditionCheck?: (script: string) => Promise<ConditionCheckResult>
   resourceClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void }
   backgroundIdleClock?: { setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void; graceMs?: number }
-  /** 测试注入：派单 / 执行时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
+  /** 测试注入：派单 / 每天时段 / 任务走查使用的当前时间（毫秒），缺省为 Date.now；让依赖时段（schedule.window / notBefore）的用例不受真实时钟影响（TK-234） */
   now?: () => number
   /** 测试注入：巡检使用的当前时间（毫秒），缺省为 Date.now */
   watchdogNow?: () => number
