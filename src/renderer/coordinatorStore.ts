@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { answerIdOf, DEFAULT_COORDINATOR_SLOT, type CoordinatorView } from '@shared/coordinator'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { isCoordinatorKey } from './shortcuts'
+import { focusLeaves, setFocusLeaveHandler } from './focusLeave'
 import { useStore } from './store'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -207,6 +208,8 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
       run(window.flagship.coordinatorStop(), '停止失败')
     },
     openRef(slug, ref) {
+      // 点回答里的编号跳到详情：焦点移走，浮动窗口关闭（TK-650）
+      focusLeaves()
       run(window.flagship.coordinatorOpenRef(slug, ref), '打不开')
     },
     setSlot(slot) {
@@ -214,6 +217,9 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
     }
   }
 })
+
+// 焦点被快捷键 / 命令移走时关闭浮动窗口（TK-650）：统一登记在这里，不关它的地方各自处理
+setFocusLeaveHandler(() => useCoordinator.getState().hide())
 
 /** ⇧⌘E：打开协调者并聚焦输入框，再按一次关闭；开关关着时不处理，按键照常往下传。 */
 export function useCoordinatorShortcut(): void {

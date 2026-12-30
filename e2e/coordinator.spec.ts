@@ -12,6 +12,13 @@ test.beforeAll(async () => {
   app = await launchApp()
   const dir = join(app.env.dataDir, 'projects', 'kappa', 'tasks')
   mkdirSync(dir, { recursive: true })
+  const discussions = join(app.env.dataDir, 'projects', 'kappa', 'discussions')
+  mkdirSync(discussions, { recursive: true })
+  // 等你回答的讨论：⌘D 打开它（TK-650）
+  writeFileSync(
+    join(discussions, 'D-1-seed.md'),
+    ['---', 'id: "D-1"', 'title: "要不要加深色主题"', 'status: "needs-user"', 'createdBy: "kappa-architect"', 'subscribers: ["kappa-architect"]', 'linkedDocs: []', 'createdAt: "2026-12-01T01:00:00.000Z"', 'updatedAt: "2026-12-01T02:00:00.000Z"', '---', '', '问题：要不要加深色主题', '', '## 讨论记录', '', '### 2026-12-01 10:00 · kappa-architect', '', '请回答'].join('\n')
+  )
   writeFileSync(
     join(dir, 'TK-1-seed.md'),
     ['---', 'id: "TK-1"', 'title: "导出报表"', 'status: "review"', 'priority: "P2"', 'createdBy: "e2e"', 'createdAt: "2026-01-01T00:00:00.000Z"', 'updatedAt: "2026-01-01T00:00:00.000Z"', '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')
@@ -237,3 +244,50 @@ test('关掉开关：入口和面板都消失，重新打开后对话还在', as
   await main.getByTestId('open-coordinator').click()
   await expect(main.getByTestId('coordinator-msg-user').first()).toContainText('/tool task_get')
 })
+
+test('焦点移走自动关闭：⌘D、⌘P 选中结果关闭；⌘P 只打开再取消不关', async () => {
+  const main = app.window
+  const float = main.getByTestId('coordinator-float')
+  const input = main.getByTestId('coordinator-input')
+  // 前一个用例可能已经打开着：先收起，再开并聚焦
+  if (await float.isVisible()) await main.keyboard.press('Meta+Shift+KeyE')
+  await main.keyboard.press('Meta+Shift+KeyE')
+  await expect(input).toBeFocused()
+
+  // 只打开再取消 ⌘P：浮动窗口不关
+  await pressCmdP()
+  await expect(main.getByTestId('search-palette')).toBeVisible()
+  await main.keyboard.press('Escape')
+  await expect(main.getByTestId('search-palette')).toHaveCount(0)
+  await expect(float).toBeVisible()
+
+  // ⌘D：打开等你回答的讨论，浮动窗口关闭
+  await input.focus()
+  await main.keyboard.press('Meta+KeyD')
+  await expect(float).toBeHidden()
+  await expect(main.getByTestId('detail-drawer')).toBeVisible()
+  await expect(main.getByTestId('detail-drawer')).toContainText('要不要加深色主题')
+  await main.keyboard.press('Escape')
+  await expect(main.getByTestId('detail-drawer')).toBeHidden()
+
+  // ⌘P 选中结果（任务）打开详情，浮动窗口关闭
+  await main.keyboard.press('Meta+Shift+KeyE')
+  await expect(input).toBeFocused()
+  await pressCmdP()
+  await main.keyboard.type('TK-1')
+  await main.keyboard.press('Enter')
+  await expect(float).toBeHidden()
+  await expect(main.getByTestId('detail-drawer')).toBeVisible()
+  await page_screenshot(main, '210-coordinator-focus-leaves')
+})
+
+/** ⌘P 由主进程 before-input-event 拦截（Playwright 合成按键触发不了），这里直接推送 openSearch，同 global-search.spec */
+async function pressCmdP(): Promise<void> {
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('flagship:push:openSearch')
+  })
+}
+
+async function page_screenshot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: screenshotPath(name) })
+}

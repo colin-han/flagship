@@ -26,6 +26,7 @@ import { EMPTY_MAIN_DRAFT, loadDraft, PERSIST_DEBOUNCE_MS, persistDraft, withMai
 import { terminalRef, type SearchTab } from '@shared/search'
 import { DRAWER_PINNED_KEY, EMPTY_DETAIL_NAV, detailPinTarget, isFocusInDrawer, loadDrawerPinned, pushDetailNav, stepDetailNav, type DetailNav } from './drawerLogic'
 import { loadPanelTabFor, resolvePanelTabShortcut, loadMainFoldsFor, saveMainFoldsFor, savePanelTabFor, type PanelTab } from './rightPanelLogic'
+import { focusLeaves } from './focusLeave'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
 /** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
@@ -169,7 +170,10 @@ interface UiState {
   init(): () => void
   switchProject(slug: string): Promise<void>
   select(selected: Selected): void
+  /** 打开详情并把焦点移到详情面板：协调者浮动窗口随之关闭（TK-650）。程序自动打开用 openDetailSilently */
   openDetail(ref: string): void
+  /** 打开详情但不动协调者浮动窗口（程序自动打开或刷新详情，不是用户操作） */
+  openDetailSilently(ref: string): void
   /** 打开某个对象（D-n / TK-n / S-n / M-n / P-n）的详情；给了 seq 则定位到那条消息 */
   openObject(object: string, seq?: number): void
   /** 详情要定位到的消息；详情处理后清空 */
@@ -522,7 +526,7 @@ export const useStore = create<UiState>((set, get) => {
           // 通知点击新建的窗口：项目就绪后取走暂存的详情引用。
           void api
             .getPendingDetail()
-            .then((ref) => ref && get().openDetail(ref))
+            .then((ref) => ref && get().openDetailSilently(ref))
             .catch(() => undefined)
         }
       }
@@ -545,7 +549,7 @@ export const useStore = create<UiState>((set, get) => {
         api.onLoadingStage(applyLoading),
         api.onOpenDetail((ref) => {
           // agent 操控的系统通知（TK-356）：只需打开项目窗口，确认弹窗自己会出现
-          if (ref && !ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetail(ref)
+          if (ref && !ref.startsWith(AGENT_NOTIFY_REF_PREFIX)) get().openDetailSilently(ref)
         }),
         api.onUpdateStatus((updateState) => set({ updateState })),
         api.onSettingsChanged((settings) => set({ settings })),
@@ -738,6 +742,10 @@ export const useStore = create<UiState>((set, get) => {
       })
     },
     openDetail(ref) {
+      focusLeaves()
+      get().openDetailSilently(ref)
+    },
+    openDetailSilently(ref) {
       // `#seq`：主入口里的某条消息，不开详情面板
       if (/^#\d+$/.test(ref)) {
         set({ selected: 'main', mainJump: Number(ref.slice(1)) })
@@ -758,6 +766,7 @@ export const useStore = create<UiState>((set, get) => {
       const next = stepDetailNav(s.detailNav, dir)
       if (next === null) return
       set({ detailNav: next, detailRef: next.stack[next.index] })
+      focusLeaves()
     },
     toggleDetailPin() {
       const s = get()
