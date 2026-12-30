@@ -233,5 +233,10 @@ export class MonitorService {
     this.d.runner.stopAll()
   }
 
+  /** app 退出：立即结束全部脚本（进程组），不等宽限（TK-671）。 */
+  stopForExit(): void {
+    this.d.runner.stopAllForExit()
+  }
+
   static readonly DEFAULTS = MONITOR_DEFAULTS
 }

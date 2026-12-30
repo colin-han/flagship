@@ -281,7 +281,8 @@ export class MonitorRunner {
 
   // ---- 停止 / 重启 ----
 
-  private halt(run: Run): void {
+  /** 取消计时器、作废过期回调，并取下当前进程（不发信号）。 */
+  private detach(run: Run): ScriptProc | undefined {
     run.gen++
     this.clearTimer(run.restartTimer)
     this.clearTimer(run.fireTimer)
@@ -289,6 +290,11 @@ export class MonitorRunner {
     run.fireTimer = undefined
     const proc = run.proc
     run.proc = undefined
+    return proc
+  }
+
+  private halt(run: Run): void {
+    const proc = this.detach(run)
     if (proc) {
       proc.kill('SIGTERM')
       // 脚本可能忽略 SIGTERM：宽限后补 SIGKILL（进程组）
@@ -314,8 +320,24 @@ export class MonitorRunner {
     await this.start(name)
   }
 
-  /** 停止全部（项目关闭 / app 退出）。 */
+  /** 停止全部（项目关闭）：先 SIGTERM，宽限后补 SIGKILL。 */
   stopAll(): void {
     for (const name of this.runs.keys()) this.stop(name)
+  }
+
+  /**
+   * app 退出时停止全部：不等宽限，直接 SIGTERM 后 SIGKILL 整个进程组。
+   * 退出后宽限计时器不会再执行，忽略 SIGTERM 的脚本会留下来（TK-671）。
+   */
+  stopAllForExit(): void {
+    for (const run of this.runs.values()) {
+      const proc = this.detach(run)
+      run.state = 'stopped'
+      run.buf = []
+      run.omitted = 0
+      run.firstLineAt = undefined
+      proc?.kill('SIGTERM')
+      proc?.kill('SIGKILL')
+    }
   }
 }

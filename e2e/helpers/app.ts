@@ -76,8 +76,8 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
     const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
     await app.electronApp
       .evaluate(async ({ app: electronApp }) => {
-        // 先结束终端再退出，否则 node-pty 的退出回调会让进程在退出时崩溃（TK-564）
-        await (globalThis as { flagshipDrainPtys?: () => Promise<void> }).flagshipDrainPtys?.()
+        // 先结束终端与监视脚本再退出：终端的退出回调会让进程在退出时崩溃（TK-564）；app.exit 不经过 will-quit，脚本要在这里结束（TK-671）
+        await (globalThis as { flagshipE2eShutdown?: () => Promise<void> }).flagshipE2eShutdown?.()
         electronApp.exit(0)
       })
       .catch(() => undefined)

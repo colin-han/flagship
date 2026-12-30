@@ -853,7 +853,13 @@ export class AppController {
       .catch((e: unknown) => console.error('[守护] 写入事件失败：', errMsg(e)))
   }
 
+  /** app 退出：立即结束全部项目的 watch 脚本（进程组）。正常退出与 e2e 收尾都走这里（TK-671）。 */
+  stopMonitorsForExit(): void {
+    for (const ctx of this.contexts.values()) ctx.monitors.stopForExit()
+  }
+
   dispose(): void {
+    this.stopMonitorsForExit()
     this.resources.dispose()
     this.external.service.dispose()
     this.smartNetwork.dispose()

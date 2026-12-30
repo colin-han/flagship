@@ -160,9 +160,18 @@ const e2eHeadless = isE2eHeadless(process.env)
 // e2e 模式：原生对话框装默认桩（自动确认），避免隐藏窗口里的确认框卡住测试（TK-445）
 installE2eDialogStubs(dialog)
 // e2e 模式：跑测试的进程被中止后直接退出，不弹 write EPIPE 报错框
-installE2ePipeGuard([process.stdout, process.stderr], () => app.exit(0))
-// e2e 用 app.exit(0) 直接退出，不经过 before-quit：让测试辅助先收尾终端，避免退出时崩溃
-if (isE2eMode(process.env)) Object.assign(globalThis, { flagshipDrainPtys: () => ptys.drain() })
+installE2ePipeGuard([process.stdout, process.stderr], () => {
+  controller?.stopMonitorsForExit()
+  app.exit(0)
+})
+// e2e 用 app.exit(0) 直接退出，不经过 before-quit / will-quit：让测试辅助先收尾终端并结束监视脚本，避免退出时崩溃或留下遗留进程（TK-671）
+if (isE2eMode(process.env))
+  Object.assign(globalThis, {
+    flagshipE2eShutdown: async () => {
+      await ptys.drain()
+      controller?.stopMonitorsForExit()
+    }
+  })
 
 /** 新建一个窗口（显示项目选择/新建界面），返回窗口编号；传入保存的几何信息时恢复位置与大小（屏幕外则回落主屏居中）。 */
 function createWindow(geometry?: WindowGeometry, opts: { intent?: 'new-project' } = {}): number {
