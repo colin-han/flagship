@@ -148,6 +148,13 @@ interface CommandResult {
   output: string
 }
 
+/** 直接或间接依赖 id、还没结束的任务数。 */
+export function dependentCount(id: string, tasks: readonly Pick<Task, 'id' | 'status' | 'dependsOn'>[]): number {
+  const found = new Set([id])
+  for (const x of found) for (const t of tasks) if (t.dependsOn?.includes(x) && !isTaskClosed(t)) found.add(t.id)
+  return found.size - 1
+}
+
 export class AppMerger {
   private started = false
   private cur: Current | undefined
@@ -381,15 +388,16 @@ export class AppMerger {
     await withLock(`${this.file}.lock`, () => writeFileAtomic(this.file, JSON.stringify(this.state, null, 2)))
   }
 
-  /** 待合并的任务，按最近一次请求合并的先后。 */
+  /** 待合并的任务：等着它的任务多的在前，一样多按最近一次请求合并的先后（D-160）。 */
   private async refreshQueue(): Promise<void> {
-    const review = (await this.d.board.listTasks()).filter((t) => t.status === 'review' && !needsConfirm(t)).map((t) => t.id)
+    const tasks = await this.d.board.listTasks()
+    const review = tasks.filter((t) => t.status === 'review' && !needsConfirm(t)).map((t) => t.id)
     const gone = Object.keys(this.state.held).filter((id) => !review.includes(id))
     if (gone.length > 0) await this.save((s) => gone.forEach((id) => delete s.held[id]))
     const landing = new Set(this.d.landings())
     const at = new Map<string, number>()
     for (const e of await this.d.events.list()) if (e.kind === 'merge_requested' && e.ref) at.set(e.ref, e.seq)
-    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
+    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => dependentCount(b, tasks) - dependentCount(a, tasks) || (at.get(a) ?? 0) - (at.get(b) ?? 0))
   }
 
   // ---------- 队列 ----------

@@ -279,6 +279,21 @@ describe('合并与检查', () => {
     await expectClean()
   })
 
+  it('有其他任务在等的先合并：算上间接依赖，结束的不算；一样多按请求先后（D-160）', async () => {
+    const a = await reviewTask('src/a.ts', 'a\n')
+    const b = await reviewTask('src/b.ts', 'b\n')
+    const c = await reviewTask('src/c.ts', 'c\n')
+    const d = await reviewTask('src/d.ts', 'd\n')
+    const waits = (on: Task): Promise<Task> => board.createTask({ title: `等 ${on.id}`, body: '## 背景\n\n说明', priority: 'P1', createdBy: 'user', level: 3, dependsOn: [on.id] })
+    await waits(await waits(d)) // d：直接一个、间接一个
+    await waits(c)
+    await board.updateTask((await waits(b)).id, 'user', { status: 'cancelled' })
+    await boot()
+    for (const t of [a, b, c, d]) await reaches(t.id, 'merged')
+    const order = (await events.list()).filter((e) => e.kind === 'merge_result').map((e) => e.ref)
+    expect(order).toEqual([d.id, c.id, a.id, b.id])
+  })
+
   both('冲突：打回并列出文件，集成分支不动', async () => {
     const t = await reviewTask('src/a.ts', 'export const a = 2\n')
     await advance('src/a.ts', 'export const a = 3\n')
