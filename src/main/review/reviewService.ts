@@ -64,6 +64,9 @@ function omit<T extends object, K extends keyof T>(o: T, k: K): Omit<T, K> {
 export class ReviewService {
   private actions: Partial<Record<ReviewAction, ReviewActionHandler>> = {}
 
+  /** 合入意向被撤回时调用：等正在进行的自动合入停下、恢复分支 */
+  onWithdraw: (id: string) => Promise<void> = async () => undefined
+
   constructor(private readonly d: ReviewServiceDeps) {}
 
   /** 接上「合入 / 转为任务 / 放弃」；没接上的动作界面不会显示成可点。 */
@@ -210,6 +213,24 @@ export class ReviewService {
       await this.write(id, { ...rest, ...(approval ? { approval } : {}) })
     })
     this.d.onChange()
+  }
+
+  /** 更新合入意向的进度；用户已经撤回（或又同意了另一次）就不写，返回 false。 */
+  async updateApproval(id: string, approval: ReviewApproval): Promise<boolean> {
+    const ok = await this.locked(id, async () => {
+      const data = await this.read(id)
+      if (data.approval?.at !== approval.at) return false
+      await this.write(id, { ...data, approval })
+      return true
+    })
+    if (ok) this.d.onChange()
+    return ok
+  }
+
+  /** 用户又有话说、放弃或转为任务：之前点的「合入」作废。 */
+  async withdraw(id: string): Promise<void> {
+    if ((await this.read(id)).approval) await this.setApproval(id, undefined)
+    await this.onWithdraw(id)
   }
 
   /** 记下用户要求撤销（discussion 为反向改动的审查讨论）；undefined = 清除。 */
@@ -383,6 +404,7 @@ export class ReviewService {
         throw e
       }
     })
+    await this.onWithdraw(id)
     this.d.onChange()
     return r
   }
