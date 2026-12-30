@@ -1,15 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { shortTime } from '@flagship/board-core'
 import { TOPIC_HEIGHT_TIMEOUT_MS, type DiscussionTopicInfo } from '@shared/discussionTopic'
 import type { Discussion } from '@shared/types'
 import { dragRatio, fixedFrameSize, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../topicLayoutLogic'
 import { codeLanguageOf } from '../codeLanguage'
-import { csvKindOf } from '../csvLogic'
 import { CodeView } from './CodeView'
-import { CsvView, useCsvViewState, type CsvMode } from './CsvView'
-import { MarkButton } from './MarkButton'
 import { OldVersionBanner, TopicBaselineSelect, TopicVersionBody, TopicVersionCopy } from './TopicVersionViews'
-import { changeRows, lineMarks, topicChanges } from '../topicDiff'
 import type { TopicVersions } from '../useTopicVersions'
 import { htmlToText } from '@shared/htmlText'
 
@@ -33,7 +29,7 @@ export function useTopicInfo(d: Discussion, of?: number, enabled?: boolean): Dis
   return isHtml && loaded?.key === key ? loaded.info : null
 }
 
-/** text 主题（TK-37）的全文：当前（缺省）或指定历史版本。undefined = 加载中；null = 取不到（文件当前不能作为主题显示等）。 */
+/** 旧的 text 主题（D-151 起只读）的全文：当前（缺省）或指定历史版本。undefined = 加载中；null = 取不到。 */
 export function useTextTopic(d: Discussion, version?: number, enabled?: boolean): string | null | undefined {
   const isText = enabled ?? d.topicFormat === 'text'
   const key = `${d.id}:${version ?? `cur${d.questionVersion ?? 1}`}`
@@ -192,39 +188,16 @@ export function HtmlTopicBlock({
 }
 
 /**
- * 当前主题的文本文件渲染块（TK-37，本机看板 D-7）：标题行（文本文件主题 · 绑定路径 · N 行 · v<n> · 更新时间，
- * 对比基准选择框）+ 只读代码视图（超过 5000 行先渲染前 5000 行）；与基准也是文本时按行标出改动（TK-570）。
+ * 旧的 text 主题（绑定过代码 / 配置文件的讨论，D-151 起只读）：标题行 + 只读代码视图，可查看历史版本和复制。
  * 与 html 主题一样放讨论正文的主题槽位；不参与固定布局。
  */
-export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; updatedAt: string; topic: TopicVersions; jump: number }): React.JSX.Element {
+export function TextTopicBlock({ d, updatedAt, topic }: { d: Discussion; updatedAt: string; topic: TopicVersions }): React.JSX.Element {
   const content = useTextTopic(d)
   const version = d.questionVersion ?? 1
-  const lines = typeof content === 'string' ? content.split('\n').length : 0
-  const comparable = topic.baseline !== null && !topic.loading && topic.formatOf(topic.baseline) === 'text'
-  const before = useTextTopic(d, comparable ? (topic.baseline as number) : undefined, comparable)
-  const changes = useMemo(() => (comparable && typeof before === 'string' && typeof content === 'string' ? topicChanges(before, content) : undefined), [comparable, before, content])
-  const marks = useMemo(() => (changes ? lineMarks(changes) : undefined), [changes])
-  const boxRef = useRef<HTMLElement>(null)
-  const jumped = useRef(0)
-  // CSV / TSV 默认显示表格（TK-605）；改动标记只在源文本视图里，所以「查看改动」先切过去
-  const csv = csvKindOf(d.repoPath ?? '')
-  const [csvMode, setCsvMode] = useState<CsvMode>('table')
-  const [csvView, setCsvView] = useCsvViewState(d.repoPath ?? '')
-  const [seenJump, setSeenJump] = useState(0)
-  if (seenJump !== jump) {
-    setSeenJump(jump)
-    setCsvMode('source')
-  }
-  useEffect(() => {
-    if (jump === jumped.current || !marks) return
-    jumped.current = jump
-    boxRef.current?.querySelector('.topic-mark')?.scrollIntoView({ block: 'center' })
-  }, [jump, marks, csvMode])
-  const withTable = (code: React.JSX.Element): React.JSX.Element => (csv && typeof content === 'string' ? <CsvView text={content} kind={csv} mode={csvMode} onMode={setCsvMode} view={csvView} onView={setCsvView} source={code} /> : code)
   return (
-    <section ref={boxRef} className="topic-box topic-flow text-topic" data-testid="text-topic-box">
+    <section className="topic-box topic-flow text-topic" data-testid="text-topic-box">
       <header className="topic-head">
-        <span className="topic-title">文本文件主题 · {d.repoPath ?? ''} · {content === undefined ? '…' : `${lines} 行`}</span>
+        <span className="topic-title">文本主题（只读） · {d.repoPath ?? ''}</span>
         <button type="button" className="topic-version" data-testid="text-topic-version" aria-expanded={topic.menuOpen} title={version > 1 ? '查看历史版本' : '还没有历史版本'} disabled={version <= 1} onClick={() => topic.setMenuOpen(true)}>
           v{version}
         </button>
@@ -242,20 +215,9 @@ export function TextTopicBlock({ d, updatedAt, topic, jump }: { d: Discussion; u
         ) : content === undefined ? (
           <div className="hint" data-testid="text-topic-loading">主题加载中…</div>
         ) : content === null ? (
-          <div className="empty-hint" data-testid="text-topic-missing">文件当前不能作为主题显示（见绑定条的状态标记）。</div>
+          <div className="empty-hint" data-testid="text-topic-missing">主题内容读不到。</div>
         ) : (
-          withTable(
-            <CodeView
-                text={content}
-                testid="text-topic-code"
-                language={codeLanguageOf(d.repoPath ?? '', content)}
-                gutter={
-                  changes && marks
-                    ? (line) => marks.get(line)?.map((m, k) => <MarkButton key={k} kind={m.kind} focusable={m.first} className={m.after ? 'topic-mark-after' : undefined} rows={() => changeRows(changes, m.lines, m.dels)} />)
-                    : undefined
-                }
-              />
-          )
+          <CodeView text={content} testid="text-topic-code" language={codeLanguageOf(d.repoPath ?? '', content)} />
         )}
       </div>
     </section>

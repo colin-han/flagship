@@ -151,87 +151,19 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
     REAL_PROCESS_TIMEOUT_MS
   )
 
-  it(
-    '文本文件（本机看板 D-7）：创建时绑定、discussion_get 给原文全文、format="text" 改主题成草稿、定论不要求结论段并提交 chore(discussion)；不能绑定的文件报错',
-    async () => {
-      const t = await setup()
-      await t.commit({ 'src/a.ts': 'export const a = 1\n', 'src/other.ts': 'x\n', 'src/bin.ts': 'export const a = 1\n\0', 'img/logo.png': 'x' })
-      const arch = await t.connect('p-architect')
-      const triage = await t.connect('p-triage')
-      // schema：format 含 text；描述里写明了新规则
-      const tools = await triage.client.listTools()
-      const update = tools.tools.find((x) => x.name === 'discussion_update_topic') as unknown as { inputSchema: { properties: { format: { enum: string[] } } }; description?: string }
-      expect(update.inputSchema.properties.format.enum).toEqual(['md', 'html', 'text'])
-      for (const name of ['discussion_create', 'discussion_bind', 'discussion_update_topic']) expect((tools.tools.find((x) => x.name === name)?.description ?? '')).toContain('不经过任务分支和合并检查')
-      // 创建时绑定已有的文本文件：body 留空，主题直接显示文件内容
-      const created = await arch('discussion_create', { title: 'a', body: '', needsUser: false, repoPath: 'src/a.ts' })
-      expect(created.text).toContain('主题显示文件内容')
-      // 讨论已有 md 主题：不能绑文本文件，并说明怎么做
-      const m3 = await arch('discussion_create', { title: 'y', body: '已有主题', needsUser: false, repoPath: 'src/other.ts' })
-      expect(m3.text).toContain('主题是 md 格式，不能绑定 text 文件 src/other.ts')
-      expect(m3.text).toContain('format="text"')
-      // 含不可见字符的文本文件、图片：不能绑定，创建时直接拒绝，不留下半成品讨论
-      const bin = await arch('discussion_create', { title: 'bin', body: '', needsUser: false, repoPath: 'src/bin.ts' })
-      expect(bin).toMatchObject({ isError: true })
-      expect(bin.text).toContain('src/bin.ts 文件含不可见字符（含 NUL 字符（二进制文件）），不能转为讨论')
-      const img = await arch('discussion_create', { title: 'img', body: '', needsUser: false, repoPath: 'img/logo.png' })
-      expect(img).toMatchObject({ isError: true })
-      expect(img.text).toContain('图片不能绑定讨论')
-      expect((await t.board.listDiscussions()).map((d) => d.repoPath)).toEqual(['src/a.ts', undefined]) // D-1 与「主题不符」那条（讨论已建、绑定失败）
-
-      // discussion_get：text 主题给原文全文（两条标记线之间）
-      let got = await arch('discussion_get', { id: 'D-1' })
-      expect(got.text).toContain('主题格式：text（v2）：主题是文件原文（绑定 src/a.ts）') // v1 是空的 md 主题，绑定时镜像成 text v2
-      expect(got.text).toContain('不要往里加 `## 结论` 段')
-      expect(got.text).toContain('===== 文件原文开始 =====\nexport const a = 1\n\n===== 文件原文结束 =====\n\n## 讨论记录')
-      // 绑定了文本文件：主题必须用 text 格式
-      const wrong = await arch('discussion_update_topic', { id: 'D-1', reason: '格式不对', content: '# x' })
-      expect(wrong).toMatchObject({ isError: true })
-      expect(wrong.text).toContain('必须用 text 格式')
-      expect((await arch('discussion_update_topic', { id: 'D-1', reason: '缺内容', format: 'text' })).text).toContain('format=text 必须提供 content')
-      const upd = await arch('discussion_update_topic', { id: 'D-1', reason: '加一个导出', format: 'text', content: 'export const a = 1\nexport const b = 2' })
-      expect(upd.text).toContain('（text，v3）')
-      expect(upd.text).toContain('草稿，未入库')
-      got = await arch('discussion_get', { id: 'D-1' })
-      expect(got.text).toContain('===== 文件原文开始 =====\nexport const a = 1\nexport const b = 2\n===== 文件原文结束 =====')
-      expect(got.text).toContain('（草稿，未入库）')
-      // 原文里像讨论记录条目的行不会被当成提问 / 留言
-      expect(got.text).toContain('## 讨论记录')
-      // 定论：没有 `## 结论` 段也行，结论写在回复里；写回文件并提交 chore(discussion)
-      const settled = await arch('discussion_reply', { id: 'D-1', body: '结论：保留 b 的导出', status: 'settled' })
-      expect(settled.isError).toBe(false)
-      expect(settled.text).toContain('主题已写入 src/a.ts')
-      expect(t.subjects()[0]).toBe('chore(discussion): D-1 a')
-      expect(await readFile(join(t.repo, 'src/a.ts'), 'utf8')).toBe('export const a = 1\nexport const b = 2')
-      const list = await arch('discussion_list', { bound: true })
-      expect(list.text.split('\n')[0]).toBe('- D-1 [settled] [文档] a — 绑定文件：src/a.ts（主题跟随仓库文件）')
-      // 文件被任务合并改坏了：discussion_get 说明文件当前不能作为主题显示
-      await t.commit({ 'src/a.ts': 'export const a = 1\n\u0001' })
-      got = await triage('discussion_get', { id: 'D-1' })
-      expect(got.text).toContain('src/a.ts 当前不能作为主题显示：文件当前不能作为主题显示（含控制字符（U+0001））')
-      expect(got.text).toContain('改它请走任务')
-    },
-    REAL_PROCESS_TIMEOUT_MS
-  )
-
-  it(
-    'artifact_* 工具已取消：一律返回错误并指向对应的讨论工具',
-    async () => {
-      const t = await setup()
-      const arch = await t.connect('p-architect')
-      for (const [tool, hint] of [
-        ['artifact_list', 'discussion_list(bound=true)'],
-        ['artifact_get', 'discussion_get'],
-        ['artifact_reply', 'discussion_reply'],
-        ['artifact_write', 'discussion_update_topic'],
-        ['artifact_rename', 'discussion_bind']
-      ] as const) {
-        const r = await arch(tool, { doc: 'plan.md', body: 'x', files: [{ path: 'plan.md', content: 'x' }], summary: 's', newPath: 'b.md' })
-        expect(r.isError).toBe(true)
-        expect(r.text).toContain('已取消（D-74）')
-        expect(r.text).toContain(hint)
-      }
-    },
-    REAL_PROCESS_TIMEOUT_MS
-  )
+  it('只能绑定 md / html（D-151）：discussion_create / discussion_bind 拒绝代码文件；工具列表里没有 artifact_*', async () => {
+    const t = await setup()
+    await t.commit({ 'src/a.ts': 'export const a = 1\n' })
+    const arch = await t.connect('p-architect')
+    const tools = await arch.client.listTools()
+    expect(tools.tools.filter((x) => x.name.startsWith('artifact_'))).toEqual([])
+    const update = tools.tools.find((x) => x.name === 'discussion_update_topic') as unknown as { inputSchema: { properties: { format: { enum: string[] } } } }
+    expect(update.inputSchema.properties.format.enum).toEqual(['md', 'html'])
+    const created = await arch('discussion_create', { title: 'a', body: '', needsUser: false, repoPath: 'src/a.ts' })
+    expect(created).toMatchObject({ isError: true })
+    expect(created.text).toContain('只能绑定 md / html 文档')
+    expect(await t.board.listDiscussions()).toEqual([])
+    await arch('discussion_create', { title: 'b', body: '正文', needsUser: false })
+    expect((await arch('discussion_bind', { id: 'D-1', repoPath: 'src/a.ts' })).text).toContain('直改或任务')
+  })
 })
