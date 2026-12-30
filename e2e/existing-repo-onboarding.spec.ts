@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { waitForMcpConfig } from './helpers/mcpConfig'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, launchApp, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
 import { screenshotPath } from './helpers/env'
@@ -209,11 +210,7 @@ function stubSessions(): string {
 async function createTaskViaMcp(slug: string, title: string): Promise<string> {
   // 会话名未打包运行时带 -dev 后缀：两种都认
   const dir = join(cur().env.dataDir, 'projects', slug, 'mcp')
-  const candidates = [`${slug}-architect.json`, `${slug}-dev-architect.json`].map((f) => join(dir, f))
-  await expect.poll(() => candidates.some((f) => existsSync(f)), { timeout: 30_000 }).toBe(true)
-  const file = candidates.find((f) => existsSync(f)) as string
-  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { flagship: { url: string; headers?: Record<string, string> } } }
-  const { url, headers } = cfg.mcpServers.flagship
+  const { url, headers } = await waitForMcpConfig(dir, (n) => n === `${slug}-architect.json` || n === `${slug}-dev-architect.json`, 30_000)
   const client = new Client({ name: 'e2e', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: headers ?? {} } }))
   try {
