@@ -73,6 +73,7 @@ import {
 } from '../drawerLogic'
 import type { DetailNav } from '../drawerLogic'
 import { CommitCopy, TaskChangesSection } from './TaskChangesSection'
+import { TaskSubRepos } from './TaskSubRepos'
 import { WorkerConfigForm, type WorkerConfigValue } from './WorkerConfigForm'
 import { modelView } from '../modelView'
 import { scheduleBadge } from '../scheduleLogic'
@@ -533,6 +534,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {markError ? <div className="composer-error">{markError}</div> : null}
           </div>
         ) : null}
+        <TaskSubRepos key={`sub-repos:${t.id}`} t={t} />
         <MainConfirmCard t={t} />
         <SubtaskList t={t} />
         <MenuZone build={() => taskBodyItems(t.body)}>

@@ -1,0 +1,41 @@
+/* 项目设置「子仓库」与任务详情里的子仓库改动 */
+.sub-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sub-repo-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sub-repo-row input.sub-repo-branch {
+  width: 180px;
+}
+.task-sub-repos ul {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+.task-sub-repos li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0;
+}
+.project-settings .sub-repo-row label.row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.task-sub-repos .field-label {
+  width: auto;
+  white-space: nowrap;
+}
+.task-sub-repos li[data-state='missing'] .sub-repo-state,
+.task-sub-repos li[data-state='unknown'] .sub-repo-state {
+  color: var(--red);
+}

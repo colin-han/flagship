@@ -210,6 +210,8 @@ export const IPC = {
   /** app 自动合并（TK-557）：状态 / 命令输出 / 取消当前合并 / 重试停下的任务 */
   researchView: 'flagship:researchView',
   researchCancel: 'flagship:researchCancel',
+  subReposScan: 'flagship:subReposScan',
+  taskSubRepos: 'flagship:taskSubRepos',
   appMergeView: 'flagship:appMergeView',
   appMergeLog: 'flagship:appMergeLog',
   appMergeCancel: 'flagship:appMergeCancel',
