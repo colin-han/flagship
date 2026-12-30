@@ -3,10 +3,12 @@ import type { Task } from '@shared/types'
 import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, toLocalInput } from '../../src/renderer/taskTimingLogic'
 
 const task = (o: Partial<Task>): Pick<Task, 'schedule' | 'notBefore' | 'status'> => ({ status: 'todo', ...o })
-const empty = { window: '', tz: '', notBefore: '' }
+const empty = { mode: 'none' as const, window: '', tz: '', notBefore: '' }
+const daily = { ...empty, mode: 'daily' as const }
+const after = { ...empty, mode: 'after' as const }
 
 describe('taskTimingLogic', () => {
-  it('哪些状态能改：执行时段在未完成任务上可改；notBefore 只有 todo', () => {
+  it('哪些状态能改：每天时段在未完成任务上可改；notBefore 只有 todo', () => {
     for (const s of ['todo', 'in_progress', 'rejected'] as const) expect(canEditSchedule({ status: s })).toBe(true)
     for (const s of ['review', 'merged', 'released', 'done', 'cancelled'] as const) expect(canEditSchedule({ status: s })).toBe(false)
     expect(canEditNotBefore({ status: 'todo' })).toBe(true)
@@ -18,32 +20,44 @@ describe('taskTimingLogic', () => {
     expect(toLocalInput(iso)).toBe('2026-11-17T18:30')
     expect(toLocalInput(undefined)).toBe('')
     expect(toLocalInput('garbage')).toBe('')
-    expect(formOfTask({ schedule: { window: '18:00-09:00', tz: 'Asia/Shanghai' }, notBefore: iso })).toEqual({ window: '18:00-09:00', tz: 'Asia/Shanghai', notBefore: '2026-11-17T18:30' })
+    expect(formOfTask({ schedule: { window: '18:00-09:00', tz: 'Asia/Shanghai' }, notBefore: iso })).toEqual({ mode: 'both', window: '18:00-09:00', tz: 'Asia/Shanghai', notBefore: '2026-11-17T18:30' })
   })
 
-  it('设置执行时段（窗口补零规范化）；没有变化不产生修改', () => {
-    expect(buildTimingPatch(task({}), { ...empty, window: '18:00-9:00' })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' } } })
+  it('设置每天时段（窗口补零规范化）；没有变化不产生修改', () => {
+    expect(buildTimingPatch(task({}), { ...daily, window: '18:00-9:00' })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' } } })
     const cur = task({ schedule: { window: '18:00-09:00' } })
-    expect(buildTimingPatch(cur, { ...empty, window: '18:00-09:00' })).toEqual({ ok: true, patch: {} })
+    expect(buildTimingPatch(cur, { ...daily, window: '18:00-09:00' })).toEqual({ ok: true, patch: {} })
   })
 
   it('清空窗口 = 清除（null）；窗口 / 时区不合法给出错误', () => {
     expect(buildTimingPatch(task({ schedule: { window: '18:00-09:00' } }), empty)).toEqual({ ok: true, patch: { schedule: null } })
-    const bad = buildTimingPatch(task({}), { ...empty, window: '18:00-18:00' })
+    const bad = buildTimingPatch(task({}), { ...daily, window: '18:00-18:00' })
     expect(bad.ok).toBe(false)
-    const badTz = buildTimingPatch(task({}), { ...empty, window: '18:00-09:00', tz: 'Mars/Base' })
+    const badTz = buildTimingPatch(task({}), { ...daily, window: '18:00-09:00', tz: 'Mars/Base' })
     expect(badTz).toMatchObject({ ok: false })
   })
 
   it('notBefore：设置转成 ISO；清空 = null；非 todo 的任务不提交 notBefore', () => {
-    const r = buildTimingPatch(task({}), { ...empty, notBefore: '2026-11-17T18:00' })
+    const r = buildTimingPatch(task({}), { ...after, notBefore: '2026-11-17T18:00' })
     expect(r).toEqual({ ok: true, patch: { notBefore: new Date('2026-11-17T18:00').toISOString() } })
     expect(buildTimingPatch(task({ notBefore: '2026-11-17T10:00:00.000Z' }), empty)).toEqual({ ok: true, patch: { notBefore: null } })
-    expect(buildTimingPatch(task({ status: 'in_progress' }), { ...empty, window: '18:00-09:00', notBefore: '2026-11-17T18:00' })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' } } })
+    expect(buildTimingPatch(task({ status: 'in_progress' }), { ...empty, mode: 'both', window: '18:00-09:00', notBefore: '2026-11-17T18:00' })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' } } })
   })
 
   it('保存没改过的时段不会清掉跳过标记（TK-613）', () => {
     const t = task({ schedule: { window: '18:00-09:00', skipUntil: new Date(2026, 10, 17, 18, 0).toISOString() } })
     expect(buildTimingPatch(t, formOfTask(t))).toEqual({ ok: true, patch: {} })
+  })
+
+  it('两种设置互相切换与清除；两样都有的旧任务改一样不丢另一样（D-150）', () => {
+    const iso = new Date(2026, 10, 17, 18, 0).toISOString()
+    expect(buildTimingPatch(task({ notBefore: iso }), { ...daily, window: '18:00-09:00', notBefore: toLocalInput(iso) })).toEqual({ ok: true, patch: { schedule: { window: '18:00-09:00' }, notBefore: null } })
+    expect(buildTimingPatch(task({ schedule: { window: '18:00-09:00' } }), { ...after, window: '18:00-09:00', notBefore: '2026-11-17T18:00' })).toEqual({ ok: true, patch: { schedule: null, notBefore: iso } })
+    const both = task({ schedule: { window: '18:00-09:00' }, notBefore: iso })
+    expect(buildTimingPatch(both, formOfTask(both))).toEqual({ ok: true, patch: {} })
+    expect(buildTimingPatch(both, { ...formOfTask(both), window: '20:00-08:00' })).toEqual({ ok: true, patch: { schedule: { window: '20:00-08:00' } } })
+    expect(buildTimingPatch(both, { ...formOfTask(both), mode: 'none' })).toEqual({ ok: true, patch: { schedule: null, notBefore: null } })
+    expect(buildTimingPatch(task({}), daily)).toMatchObject({ ok: false })
+    expect(buildTimingPatch(task({}), after)).toMatchObject({ ok: false })
   })
 })

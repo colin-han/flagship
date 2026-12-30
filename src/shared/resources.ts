@@ -340,8 +340,10 @@ export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly st
   // 同时在等条件资源（D-136）：条件此刻不满足就还不能执行
   if ((b.discussions?.length ?? 0) > 0 || (!conditionsSatisfied && b.resources?.some(isConditionId))) return false
   if (!mutexesObtainable && b.resources?.some(isMutexId)) return false
-  if (b.resources?.some((r) => r === requestId || r.startsWith('XR-'))) return true
-  return !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
+  const named = !!b.reason && new RegExp(`\\b${requestId}\\b`).test(b.reason)
+  // 还写着别的要等的事（原因里没提这个申请）：不能自动开工，等 Architect 核对（D-150）
+  if (b.resources?.some((r) => r === requestId || r.startsWith('XR-'))) return !b.reason || named
+  return named
 }
 
 /** 队首中此刻可以开始、任务也能执行的申请；同时返回要收尾的（任务已结束）与被跳过的（任务因别的原因挂起） */

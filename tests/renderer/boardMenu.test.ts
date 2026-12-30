@@ -52,7 +52,9 @@ describe('右栏行菜单（TK-302）', () => {
     const blocked = taskRowItems({ id: 'TK-1', title: '标题' }, { startNow: 'confirm' })
     expect(keys(blocked)).toEqual(['open', 'start-now', 'copy-id', 'copy-id-title'])
     expect(blocked[1]).toMatchObject({ label: '现在就做', action: { type: 'start-now', id: 'TK-1' } })
-    for (const startNow of ['blocked', 'none'] as const) expect(keys(taskRowItems({ id: 'TK-1', title: '标题' }, { startNow }))).not.toContain('start-now')
+    expect(keys(taskRowItems({ id: 'TK-1', title: '标题' }, { startNow: 'none' }))).not.toContain('start-now')
+    // 有不能跳过的事：照常显示，点了打开详情看原因
+    expect(taskRowItems({ id: 'TK-1', title: '标题' }, { startNow: 'blocked' })[1]).toMatchObject({ label: '现在就做', action: { type: 'open', ref: 'TK-1' } })
     expect(blocked[3].action).toEqual({ type: 'copy', text: 'TK-1 标题' })
   })
 

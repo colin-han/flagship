@@ -113,4 +113,15 @@ describe('挂起等 architect 的跟踪（TK-563）', () => {
     await second.advance([task()], 5 * MIN)
     expect(sent).toHaveLength(2)
   })
+
+  it('app 请核对原因（D-150）：按满足 / 超时写明；已在提醒流程里的算 open', async () => {
+    const w = make()
+    await w.review(task(), 'satisfied')
+    await w.review(task({ id: 'TK-2' }), 'stale')
+    expect(sent[0].text).toContain('其他等待条件都满足了')
+    expect(sent[1].text).toContain('超过 3 天没有变化')
+    expect(await w.open('TK-1')).toBe(true)
+    await w.handled('TK-1')
+    expect(await w.open('TK-1')).toBe(false)
+  })
 })

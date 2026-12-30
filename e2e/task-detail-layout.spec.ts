@@ -41,7 +41,7 @@ test('创建项目并播种：元信息齐全的任务与被打回的任务', as
   const tasksDir = join(app.env.dataDir, 'projects', 'zeta', 'tasks')
   mkdirSync(tasksDir, { recursive: true })
   // 前置任务种成 done（依赖已满足）：todo + 未完成依赖会被启动对账自动挂起（TK-159），
-  // TK-2 就不再是可编辑执行时段的待派单任务，与用例断言冲突（本机看板 TK-51）
+  // TK-2 就不再是可编辑每天时段的待派单任务，与用例断言冲突（本机看板 TK-51）
   writeFileSync(join(tasksDir, 'TK-1-dep-seed.md'), doc({ id: 'TK-1', title: '前置任务', status: 'done', priority: 'P2', createdBy: 'e2e', createdAt: NOW, updatedAt: NOW }, '## 背景\n\ne2e。\n\n## 进展记录\n'))
   writeFileSync(
     join(tasksDir, 'TK-2-full-meta.md'),
@@ -89,7 +89,7 @@ test('展开「更多信息」「调整」：字段与编辑器可用', async ()
   const grid = drawer.locator('.task-meta-grid')
   await expect(grid).toContainText('task/TK-2-full-meta')
   await expect(grid).toContainText('发起')
-  await expect(grid).toContainText('执行时段')
+  await expect(grid).toContainText('每天时段')
   await expect(grid).toContainText('合并提交')
   await drawer.locator('[data-testid="task-adjust-toggle"]').click()
   await expect(drawer.locator('[data-testid="dispatch-level"]')).toHaveValue('3')

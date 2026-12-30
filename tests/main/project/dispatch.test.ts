@@ -41,7 +41,7 @@ describe('pendingTasks：可派任务与排序（D-40）', () => {
     const tasks = [task('TK-1', { priority: 'P2' }), task('TK-2'), task('TK-3', { level: 5 }), task('TK-4', { priority: 'P0' }), task('TK-5')]
     expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-4', 'TK-2', 'TK-3', 'TK-5', 'TK-1'])
   })
-  it('不可派：依赖未满足、blocked、notBefore 未到、执行时段外', () => {
+  it('不可派：依赖未满足、blocked、notBefore 未到、每天时段外', () => {
     const tasks = [
       task('TK-1', { status: 'in_progress', assignee: 'w1' }),
       task('TK-2', { dependsOn: ['TK-1'] }),
@@ -105,7 +105,7 @@ describe('通知文案', () => {
   })
   it('窗口结束的注入文案', () => {
     const m = scheduleEndMessage('TK-79', '18:00–09:00')
-    expect(m).toContain('[flagship-event] TK-79 的执行时段已结束（18:00–09:00）')
+    expect(m).toContain('[flagship-event] TK-79 的每天时段已结束（18:00–09:00）')
     expect(m).toContain('5 分钟内')
     expect(m).toContain('task_update(status="todo")')
     expect(m).toContain('yes')

@@ -457,7 +457,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | 讨论 | 结论 | 落地 |
 |---|---|---|
 | D-145 多仓库项目：要不要由 Flagship 自己合并子仓库 | 讨论中。建议在项目设置登记子仓库，把一个任务在多个仓库的改动当成一个整体合并，分四步做；待用户定先做到哪一步、合并后是否推送 | — |
-| D-146 任务详情一键解除定时限制（审查） | 直改未合入：用户要求每天的执行时段只跳过一次，超出直改范围，转为任务 | TK-613 |
+| D-146 任务详情一键解除定时限制（审查） | 直改未合入：用户要求每天的每天时段只跳过一次，超出直改范围，转为任务 | TK-613 |
 | D-147 资源调度 agent | 讨论中，**没有开工**，须用户明确同意才开始。已定：独占和互斥资源的发放时机由 agent 决定；独占申请仍由用户批准；独占时段保留为硬限制 | TK-622 ~ 626（挂起） |
 
 [resource-scheduler.md](resource-scheduler.md) 里写的「已确认」已过时：入库后用户要求继续讨论，最新方案以 D-147 的草稿为准，定论时更新该文件。
@@ -568,8 +568,8 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-87 agent 终端默认只读，"我要干预"后可输入 | D | P1 | — |
 | TK-88 任务释放 / 暂停（notBefore） | C | P1 | — |
 | TK-107 落后的 worker 在任务边界重启（不中途重启、待重启期间不派单）；reviewer 合并中不重启 | C | P1 | TK-65、TK-106 |
-| TK-106 MCP 工具定义版本并入会话版本（app 升级后空闲会话自动重启拿新 schema）；任务详情可编辑执行时段 / notBefore | C | P1 | TK-65、TK-103 |
-| TK-103 任务执行时段（schedule）：窗口外不派、窗口结束通知暂停 | C | P1 | TK-88 |
+| TK-106 MCP 工具定义版本并入会话版本（app 升级后空闲会话自动重启拿新 schema）；任务详情可编辑每天时段 / notBefore | C | P1 | TK-65、TK-103 |
+| TK-103 任务每天时段（schedule）：窗口外不派、窗口结束通知暂停 | C | P1 | TK-88 |
 | TK-89 左栏显示真实模型 | D | P1 | — |
 | TK-90 D-1 也归档 | D | P2 | TK-78 |
 | TK-91 讨论 Pin | D | P2 | TK-90 |
@@ -585,7 +585,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-101 修复 TK-83：statusLine 改为 `true` 命令 | 性能 | P0 | TK-83 |
 | TK-102 加固 sleepGuard 用例 | F | P1 | TK-98 |
 | TK-104 task_update 单独改 / 清 notBefore | C | P1 | TK-88 |
-| TK-105 发布并为 TK-79 启用执行时段 | 发布 | P1 | TK-103、TK-104 |
+| TK-105 发布并为 TK-79 启用每天时段 | 发布 | P1 | TK-103、TK-104 |
 | TK-108 会话菜单"配置"（含 infra） | D | P1 | — |
 | TK-109 Memory 页显示 Claude Code 自动 memory | D | P2 | TK-34 |
 | TK-110 计划任务后端 | C | P1 | — |
@@ -728,8 +728,8 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-231 阶段建好但任务没归属时没有任何提示：phase_create / phase_update 支持批量归属任务，提示词与界面补上"空阶段"提醒 | P2 | — | — | released |
 | TK-232 e2e：新建项目预检面板用例（逐项 ✓/⚠/✗、一键补全、✗ 阻止创建） | P2 | — | — | released |
 | TK-233 Roadmap 面板：阶段"完成后自动进入下一阶段"开关 + 输入框（用户在面板里驱动 architect 修改阶段） | P1 | — | TK-231、TK-230 | released |
-| TK-234 修复：appController.test.ts 两个执行时段用例在 18:00–09:00 稳定失败（派单引擎用真实时钟抢先派单） | P0 | — | — | released |
-| TK-235 修复测试依赖真实时钟：appController.test.ts 的执行时段 / notBefore 两个用例在本机 18:00–09:00 之间必然失败 | P1 | — | — | released |
+| TK-234 修复：appController.test.ts 两个每天时段用例在 18:00–09:00 稳定失败（派单引擎用真实时钟抢先派单） | P0 | — | — | released |
+| TK-235 修复测试依赖真实时钟：appController.test.ts 的每天时段 / notBefore 两个用例在本机 18:00–09:00 之间必然失败 | P1 | — | — | released |
 | TK-236 发布：TK-233 合并后立即用 release.sh 发布 | P1 | — | — | done |
 | TK-237 architect.md：自动进入下一阶段时目标未达成，能建任务补上的直接在本阶段加任务，只有必须用户确认的才发讨论 | P1 | — | TK-233 | released |
 | TK-238 e2e 偶发失败：main-entry.spec.ts「@ 讨论后发送」15s 内等不到时间线用户气泡，级联导致后续 3 个用例失败 | P2 | — | — | cancelled |
@@ -741,7 +741,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | TK-244 界面：任务 level 1–5 与 worker H/M/L 展示和编辑（D-40） | P1 | — | TK-243 | released |
 | TK-245 worker 按需拉起 + 新项目默认 1H/2M/1L（D-40） | P1 | — | — | released |
 | TK-246 文档：dispatch.md 中 M 档挑选顺序改为只看优先级与创建时间（D-40 更正） | P1 | — | — | released |
-| TK-247 修复 appController.test.ts「执行时段 / notBefore（TK-106）」用例的派单竞态 flake | P1 | — | — | released |
+| TK-247 修复 appController.test.ts「每天时段 / notBefore（TK-106）」用例的派单竞态 flake | P1 | — | — | released |
 | TK-248 P-3 退出验证：用全新的已有仓库从零建项目，全程无需手工修复（e2e） | P1 | P-3 | TK-240 | released |
 | TK-249 讨论表单的建议选项不再显示为默认选中（多张表单的单选 name 冲突） | P1 | — | — | released |
 | TK-250 发布：P-3 上线（TK-209 / TK-211 等），用户在 D-41 要求立即发布 | P1 | — | — | done |
@@ -776,7 +776,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-271 快照接入 Claude 额度 | P1 | P-6 | released |
 | TK-272 docs: mobile.md 改为 FC 大陆 + 10 秒短轮询 | P1 | P-6 | released |
 | TK-273 watchdog 合并中仍报“久未合并” | P2 | — | released |
-| TK-274 执行时段用例派单竞态 flake | P1 | — | released |
+| TK-274 每天时段用例派单竞态 flake | P1 | — | released |
 | TK-275 额度重置后补唤醒被跳过的合并请求 | P1 | — | released |
 | TK-276 切换 profile 后旧限额徽标不清除 | P2 | — | released |
 | TK-277 docs: model-profiles.md（D-51） | P1 | — | released |
@@ -1133,7 +1133,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-610 文件浏览按磁盘实际内容显示，并显示 git 状态 | P0 | released |
 | TK-611 大目录的 git 忽略查询提速 | P2 | released |
 | TK-612 修复偶发失败的测试：mainTasks「快进完时重启」 | P2 | released |
-| TK-613 任务详情一键「立即开始」：每天的执行时段只跳过一次（D-146） | P0 | released |
+| TK-613 任务详情一键「立即开始」：每天的每天时段只跳过一次（D-146） | P0 | released |
 | TK-614 CSV / TSV 表格预览增加过滤和排序 | P0 | released |
 | TK-615 提交前的相关测试包含扫描源码的守护测试 | P2 | released |
 | TK-616 经 Jev 路由和回复直达的用户消息，会话忙碌时也立即送达 | P0 | released |
