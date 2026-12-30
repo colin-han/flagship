@@ -13,7 +13,7 @@ import { isProjectHibernated } from './hibernate'
  */
 export type OverviewProjectState = 'running' | 'background' | 'hibernated' | 'closed'
 
-/** 后台运行的项目里还在跑的东西（D-57）：总览据此提示，并提供「打开」与「彻底关闭」。 */
+/** 后台运行的项目里还在跑的东西（D-57）：总览据此提示，并提供「打开」与「停止项目」。 */
 export interface OverviewBackgroundRun {
   /** 运行中的会话（不含休眠 / 离线）：worker 带 W-n 标签，其余为角色名 */
   sessions: Array<{ name: string; label: string; status: SessionRuntime['status'] }>

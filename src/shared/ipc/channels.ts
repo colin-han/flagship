@@ -17,7 +17,6 @@ export const IPC = {
   setupAssistantCheckTrust: 'flagship:setupAssistantCheckTrust',
   openProject: 'flagship:openProject',
   switchProject: 'flagship:switchProject',
-  closeProject: 'flagship:closeProject',
   getOverview: 'flagship:getOverview',
   overviewJump: 'flagship:overviewJump',
   openOverviewWindow: 'flagship:openOverviewWindow',

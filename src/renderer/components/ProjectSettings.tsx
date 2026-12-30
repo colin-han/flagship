@@ -40,7 +40,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const sessionAction = useStore((s) => s.sessionAction)
   const openQuarantineDialog = useStore((s) => s.openQuarantineDialog)
   const allProjects = useStore((s) => s.projects)
-  const closeProject = useStore((s) => s.closeProject)
+  const stopProjectAndClose = useStore((s) => s.stopProjectAndClose)
   const openSettings = useStore((s) => s.openSettings)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
@@ -345,10 +345,10 @@ export function ProjectSettings(): React.JSX.Element | null {
 
           {section === 'danger' ? (
             <DangerZone testId="project-danger-zone">
-              <Hint short="关闭：停止全部 agent，数据保留可重新打开。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存，恢复时放回），可随时恢复。" more="删除：关闭后删除看板、事件、memory、附件，需输入项目名确认。" />
+              <Hint short="停止项目：停止全部 agent，窗口一起关闭，下次打开可接着做。归档：打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存，恢复时放回），可随时恢复。" more="删除：停止项目后删除看板、事件、memory、附件，需输入项目名确认。" />
               <div className="row actions">
-                <button type="button" className="btn" disabled={saving} onClick={() => void closeProject(project.slug)}>
-                  关闭项目
+                <button type="button" className="btn" disabled={saving} title="停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做" onClick={() => void stopProjectAndClose(project.slug)}>
+                  停止项目
                 </button>
                 <button type="button" className="btn" disabled={saving} onClick={() => openArchiveDialog(project.slug, 'archive')}>
                   归档项目…

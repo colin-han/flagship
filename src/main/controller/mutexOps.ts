@@ -625,7 +625,7 @@ export class MutexOps {
       this.afterRelease(h.resource)
       const name = this.service.mutexDef(h.resource)?.name ?? h.resource
       const t = await ctx.board.getTask(h.task).catch(() => undefined)
-      if (t && !FINISHED.has(t.status)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目关闭，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
+      if (t && !FINISHED.has(t.status)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目停止，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
     }
   }
 

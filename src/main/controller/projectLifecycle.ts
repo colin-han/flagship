@@ -565,7 +565,7 @@ export class ProjectLifecycleService {
 
   /**
    * 窗口关闭：只解除绑定与窗口相关的资源（干预、正在看的终端、成本订阅等）；
-   * 项目本身不停用，没有其他窗口时在后台继续运行（D-57）。停止项目走「停止项目并关闭窗口」/ 关闭项目。
+   * 项目本身不停用，没有其他窗口时在后台继续运行（D-57）。要停止项目用 stopProjectAndClose。
    */
   windowClosed(windowId: WindowId): void {
     this.h.cost.subscribe(windowId, false)
@@ -793,12 +793,12 @@ export class ProjectLifecycleService {
     return this.h.deps.host.confirm(windowId, {
       message: `${action}项目 ${ctx.cfg.name} 前，还有 agent 正在工作`,
       detail: `${busy.map((s) => `• ${s}`).join('\n')}\n\n继续会停止该项目的全部 agent（worktree 与分支保留）。`,
-      confirmLabel: `停止并${action}`
+      confirmLabel: action === '停止' ? '停止项目' : `停止并${action}`
     })
   }
 
   /**
-   * 关闭项目：停止全部会话、停掉 Monitor 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
+   * 停用项目（停止、归档、删除共用）：停止全部会话、停掉 Monitor 与计划任务、解除所有窗口的绑定并移出已打开项目；数据保留，可随时重新打开。
    * 项目没有上下文（本次运行未打开过）时临时建一个，确保残留的后台会话也被停止。
    */
   private closeNow(slug: string): Promise<{ failed: string[] }> {
@@ -817,7 +817,7 @@ export class ProjectLifecycleService {
       try {
         await ctx.sessions.loadRecords()
       } catch (e) {
-        console.error(`[项目] 关闭 ${slug}：读取会话记录失败：`, errMsg(e))
+        console.error(`[项目] 停止 ${slug}：读取会话记录失败：`, errMsg(e))
       }
       const { failed } = await this.h.windowState.stopContext(ctx)
       for (const windowId of this.h.windowsOf(slug)) {
@@ -832,7 +832,7 @@ export class ProjectLifecycleService {
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
       await ctx.research.stopped()
-      await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 关闭项目时释放失败：', errMsg(e)))
+      await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
       // 不等结果的后台写入（看板对账、待送达消息、运行记录等）还在写时，删除项目会失败，或把目录又建出来（TK-576）
@@ -843,7 +843,7 @@ export class ProjectLifecycleService {
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
       this.h.windowState.saveState()
       if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)
-      console.log(`[项目] 已关闭项目 ${slug}${failed.length > 0 ? `（未能停止：${failed.join('、')}）` : ''}`)
+      console.log(`[项目] 已停止项目 ${slug}${failed.length > 0 ? `（未能停止：${failed.join('、')}）` : ''}`)
       return { failed }
     }
   }
@@ -866,18 +866,8 @@ export class ProjectLifecycleService {
     }
   }
 
-  /** 关闭项目（有忙碌会话时先确认）。 */
-  async closeProject(windowId: WindowId, slug: string): Promise<ProjectCloseResult> {
-    validateSlug(slug)
-    if (!(await this.confirmBusy(windowId, slug, '关闭'))) return { ok: false, cancelled: true }
-    const { failed } = await this.closeNow(slug)
-    this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
-    this.h.overview.changed()
-    return { ok: true, failed }
-  }
-
   /**
-   * 停止项目并关闭窗口（D-57；总览里后台项目的「彻底关闭」同此）：有忙碌 agent 时确认，
+   * 停止项目（D-57；总览与后台项目菜单同此）：有忙碌 agent 时确认，
    * 确认后停止全部 agent、kill Monitor 脚本、停用项目，并关闭该项目的全部窗口。windowId 是发起请求的窗口（确认框挂在它上面）。
    */
   async stopProjectAndClose(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean } = {}): Promise<ProjectCloseResult> {
@@ -941,7 +931,7 @@ export class ProjectLifecycleService {
   }
 
   /**
-   * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 关闭项目 → 打包数据目录 → 删除 worktree → 标记 archived。
+   * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 停止项目 → 打包数据目录 → 删除 worktree → 标记 archived。
    * 整个过程在 windowState.serial 内串行（与打开 / 关闭 / 删除项目互斥）。打包失败时项目保持「已关闭、未归档」并抛错。
    */
   async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan } = {}): Promise<ArchiveResult | { cancelled: true }> {

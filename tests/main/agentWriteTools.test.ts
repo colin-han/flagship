@@ -573,6 +573,6 @@ describe('flagship_project_archive：归档前沟通（§11）', () => {
     expect(via[0].after).toContain('发起归档请求（不会立即归档）')
     expect(via[0].after).toContain('用户确认才归档')
     const direct = await planProjectArchive({ ...base, archiveViaRequest: () => false } as unknown as MiscDeps, true)
-    expect(direct[0].after).toContain('已归档（先关闭项目')
+    expect(direct[0].after).toContain('已归档（先停止项目')
   })
 })

@@ -51,8 +51,6 @@ export interface FlagshipApi {
   openProject(slug: string): Promise<void>
   /** 左上角 / ⌃数字 / 提示跳转切换项目（TK-253）：就是当前项目 → 不做事；已在别的窗口打开 → 聚焦；本窗口还没有项目 → 本窗口打开；否则新开窗口打开，本窗口保持原项目 */
   switchProject(slug: string): Promise<void>
-  /** 关闭项目（TK-209）：停止全部会话、移出已打开项目，数据保留；有忙碌会话时主进程弹窗确认 */
-  closeProject(slug: string): Promise<ProjectCloseResult>
   /** 跨项目总览快照（TK-211，只读） */
   getOverview(): Promise<OverviewSnapshot>
   /** 从总览窗口跳到项目详情：项目已在某个主窗口打开 → 聚焦它（'focused'）；否则新开该项目的主窗口（'opened'） */
@@ -79,7 +77,7 @@ export interface FlagshipApi {
   archivePreview(slug: string): Promise<ArchivePreview>
   /** 已归档项目的归档记录（archive.json：归档时间、释放空间、压缩包路径…）；旧式归档（没有压缩包）为 null */
   archiveInfo(slug: string): Promise<ArchiveInfo | null>
-  /** 归档（D-69）：关闭项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
+  /** 归档（D-69）：停止项目、打包数据目录、删除 worktree；cancelled = 有忙碌会话时用户取消 */
   archiveProject(slug: string): Promise<ArchiveResult | { cancelled: true }>
   /** 恢复已归档的项目（D-69）：解包数据、重建 worktree；不打开项目 */
   unarchiveProject(slug: string): Promise<UnarchiveResult>
@@ -365,7 +363,7 @@ export interface FlagshipApi {
   listStartedProjects(): Promise<string[]>
   /** 后台运行中（已启动、没有窗口，D-57）的项目 slug */
   listBackgroundProjects(): Promise<string[]>
-  /** 停止项目并关闭窗口（D-57；总览的「彻底关闭」同此）：有忙碌会话时主进程弹窗确认；停止全部 agent、kill Monitor、关闭该项目的窗口 */
+  /** 停止项目（D-57；总览与后台项目菜单同此）：有忙碌会话时主进程弹窗确认；停止全部 agent、kill Monitor、关闭该项目的窗口 */
   stopProjectAndClose(slug: string): Promise<ProjectCloseResult>
   /** 打开后台运行中的项目：已有窗口则聚焦，否则新开窗口直接挂回（会话不重启） */
   reopenProject(slug: string): Promise<void>

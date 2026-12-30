@@ -236,9 +236,7 @@ interface UiState {
   closeQuarantineDialog(): void
   openDeleteDialog(slug: string): void
   closeDeleteDialog(): void
-  /** 关闭项目（TK-209）：停止会话、移出已打开项目；有忙碌会话时主进程弹窗确认 */
-  closeProject(slug: string): Promise<void>
-  /** 停止项目并关闭窗口（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
+  /** 停止项目（D-57）：有忙碌会话时主进程弹窗确认；本窗口随后被主进程关闭 */
   stopProjectAndClose(slug: string): Promise<void>
   closeSettings(): void
   closeProjectSettings(): void
@@ -927,15 +925,6 @@ export const useStore = create<UiState>((set, get) => {
     },
     closeDeleteDialog() {
       set({ deleteDialog: null })
-    },
-    async closeProject(slug) {
-      try {
-        const r = await window.flagship.closeProject(slug)
-        if (r.ok && r.failed.length > 0) get().reportError(`项目已关闭，但以下会话未能停止，请用 claude agents 检查：${r.failed.join('、')}`)
-      } catch (e) {
-        get().reportError(`关闭项目失败：${errMsg(e)}`)
-      }
-      await get().refreshProjects()
     },
     async stopProjectAndClose(slug) {
       try {

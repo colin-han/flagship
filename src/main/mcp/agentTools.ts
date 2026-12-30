@@ -241,7 +241,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     PROJECT_CLOSE_TOOL,
     {
-      description: `关闭本项目（R2，始终逐次确认）：停止全部会话与窗口，数据保留，可重新打开。你自己的会话也会停止，不会收到结果通知。${COMMON}`,
+      description: `停止本项目（R2，始终逐次确认）：停止全部会话，窗口一起关闭，数据保留，下次打开可接着做。你自己的会话也会停止，不会收到结果通知。${COMMON}`,
       inputSchema: { reason: reasonParam, project: projectParam }
     },
     ({ reason, project }) =>
@@ -254,7 +254,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   server.registerTool(
     PROJECT_ARCHIVE_TOOL,
     {
-      description: `归档 / 取消归档本项目（R2，始终逐次确认）：归档会先关闭项目（你自己的会话也会停止），再打包项目数据、删除全部 worktree（未提交改动先打包保存，恢复时放回）以释放磁盘空间，可恢复（D-69）；确认弹窗会展示预检结果。${COMMON}archived 缺省 true。`,
+      description: `归档 / 取消归档本项目（R2，始终逐次确认）：归档会先停止项目（你自己的会话也会停止），再打包项目数据、删除全部 worktree（未提交改动先打包保存，恢复时放回）以释放磁盘空间，可恢复（D-69）；确认弹窗会展示预检结果。${COMMON}archived 缺省 true。`,
       inputSchema: { archived: z.boolean().optional(), reason: reasonParam, project: projectParam }
     },
     ({ archived, reason, project }) =>

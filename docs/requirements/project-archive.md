@@ -34,7 +34,7 @@ flowchart TD
     A[用户点「归档」/ agent 调 flagship_project_archive 并获允许] --> B[预检 archivePreview]
     B --> C{确认弹窗：worktree 列表、有未提交改动的会打包保存、预计释放空间、压缩包位置}
     C -->|取消| Z[不做任何事]
-    C -->|确认| D[关闭项目：停全部会话 / Monitor 脚本 / scheduler 触发]
+    C -->|确认| D[停止项目：停全部会话 / Monitor 脚本 / scheduler 触发]
     D --> D2[有未提交改动的 worktree：patch + 未跟踪文件存进数据目录 worktrees/会话名/]
     D2 --> E[写清单 manifest.json：每个 worktree 的会话、路径、分支、HEAD、savedChanges]
     E --> F[打包项目数据目录 → archives/slug-时间戳.tar.gz]
@@ -131,7 +131,7 @@ flowchart TD
 ## 8. 实现（TK-371）
 
 - 核心：`src/main/git/projectArchive.ts`（`previewArchive` / `archiveProjectData` / `restoreProjectData`，打包用系统 `tar`，目录大小用 `du -sk`，剩余空间用 `statfs`；三者可注入以测试）；共享类型与文案：`src/shared/projectArchive.ts`。
-- 生命周期：`ProjectLifecycleService.archivePreview / archiveProject / unarchiveProject`，整个归档（含关闭项目）与恢复在 `windowState.serial` 内执行；`setProjectArchived` 改走新流程；打开已归档项目时先自动恢复。旧式归档（没有 `archive.json`）恢复时只清标记。
+- 生命周期：`ProjectLifecycleService.archivePreview / archiveProject / unarchiveProject`，整个归档（含停止项目）与恢复在 `windowState.serial` 内执行；`setProjectArchived` 改走新流程；打开已归档项目时先自动恢复。旧式归档（没有 `archive.json`）恢复时只清标记。
 - 归档前往事件日志写一条「项目归档」（随数据打包），恢复后再写一条「项目已从归档恢复」（重建 / 跳过的 worktree、压缩包新路径）；详细结果同时写 app 日志。
 - 主仓库不可用（`git worktree list` 失败）时跳过 worktree，只归档数据。
 - IPC：`archivePreview` / `archiveProject` / `unarchiveProject`，进度推送 `archiveProgress`（`{ slug, op, phase, item? }`）。
@@ -167,7 +167,7 @@ flowchart TD
   E --> F[用户在讨论里确认 / 调整]
   F --> G[architect 用 archive_plan_set 提交最终清单，然后定论 settled]
   G --> H[app 在发起归档的窗口弹确认框：打包项、清理项、各项大小、预计压缩包与释放空间]
-  H -->|确认| I[关闭项目并按清单归档]
+  H -->|确认| I[停止项目并按清单归档]
   H -->|稍后再说| J[请求保留；总览 / 侧栏显示「继续归档」，可以再次弹出]
   H -->|放弃归档| K[请求取消，讨论 closed]
 ```

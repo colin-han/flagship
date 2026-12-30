@@ -27,7 +27,6 @@ const api: FlagshipApi = {
   readRepoProjectSettings: (repoPath, mainBranch) => ipcRenderer.invoke(IPC.readRepoProjectSettings, repoPath, mainBranch),
   openProject: (slug) => ipcRenderer.invoke(IPC.openProject, slug),
   switchProject: (slug) => ipcRenderer.invoke(IPC.switchProject, slug),
-  closeProject: (slug) => ipcRenderer.invoke(IPC.closeProject, slug),
   getOverview: () => ipcRenderer.invoke(IPC.getOverview),
   overviewJump: (slug, ref) => ipcRenderer.invoke(IPC.overviewJump, slug, ref),
   openOverviewWindow: () => ipcRenderer.invoke(IPC.openOverviewWindow),

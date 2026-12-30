@@ -830,7 +830,6 @@ export function Sidebar(): React.JSX.Element {
   const openNewProject = useStore((s) => s.openNewProject)
   const openProjectSettings = useStore((s) => s.openProjectSettings)
   const openRestartDialog = useStore((s) => s.openRestartDialog)
-  const closeProject = useStore((s) => s.closeProject)
   const openArchiveDialog = useStore((s) => s.openArchiveDialog)
   const archiveRequest = useActiveArchiveRequest(currentSlug ?? undefined)
   const openDeleteDialog = useStore((s) => s.openDeleteDialog)
@@ -984,8 +983,7 @@ export function Sidebar(): React.JSX.Element {
             { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) },
             ...(currentSlug !== null
               ? [
-                  { label: '停止项目并关闭窗口', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
-                  { label: '关闭项目（保留窗口）', testId: 'project-close', onClick: () => void closeProject(currentSlug) },
+                  { label: '停止项目', title: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
                   { label: archiveRequest ? '继续归档…' : '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]

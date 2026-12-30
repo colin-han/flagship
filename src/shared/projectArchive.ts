@@ -133,7 +133,7 @@ export interface ArchiveResult {
   freedBytes: number
   removed: string[]
   failed: Array<{ path: string; reason: string }>
-  /** 关闭项目时未能停止的会话 */
+  /** 停止项目时未能停止的会话 */
   unstopped: string[]
   /** 额外打包的路径数（§11） */
   extras?: number
@@ -188,7 +188,7 @@ export interface ArchiveProgress {
 }
 
 export const ARCHIVE_PHASE_LABEL: Record<ArchivePhase, string> = {
-  closing: '关闭项目',
+  closing: '停止项目',
   scanning: '检查 worktree',
   'saving-changes': '保存未提交改动',
   'collecting-extras': '收集额外打包项',

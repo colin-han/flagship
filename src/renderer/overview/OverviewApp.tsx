@@ -135,7 +135,7 @@ export function OverviewApp(): React.JSX.Element {
       .then(() => setJumpError(null))
       .catch((e: unknown) => setJumpError(e instanceof Error ? e.message : String(e)))
   }, [])
-  /** 彻底关闭后台项目（D-57）：有忙碌 agent 时主进程弹窗确认；停止全部 agent、kill Monitor 脚本、停用项目 */
+  /** 停止后台项目（D-57）：有忙碌 agent 时主进程弹窗确认；停止全部 agent、kill Monitor 脚本、停用项目 */
   const stop = useCallback((slug: string): void => {
     setBusySlug(slug)
     window.flagship
@@ -295,7 +295,7 @@ function ClosedGroup({ projects, configs, expanded, onToggle, onOpen, onArchive 
 
 /**
  * 后台运行中的项目（D-57，TK-395 压缩为一行）：窗口已关闭、仍在运行的项目排成一行，每项显示「项目名: 计数」，
- * 悬停显示全称；点项目名「打开」（新窗口直接挂回，会话不重启），悬停时出现的 × 「彻底关闭」（停止全部 agent、kill Monitor 脚本、停用项目）。
+ * 悬停显示全称；点项目名「打开」（新窗口直接挂回，会话不重启），悬停时出现的 × 「停止项目」（停止全部 agent、kill Monitor 脚本、停用项目）。
  */
 function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: readonly OverviewProject[]; busySlug: string | null; onOpen(slug: string): void; onStop(slug: string): void }): React.JSX.Element {
   return (
@@ -329,8 +329,8 @@ function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: re
                 disabled={busySlug === p.slug}
                 onClick={() => onStop(p.slug)}
                 data-testid={`overview-stop-${p.slug}`}
-                aria-label={`彻底关闭 ${p.name}`}
-                title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）"
+                aria-label={`停止项目 ${p.name}`}
+                title="停止项目：停止全部 agent 和 Monitor 脚本，下次打开可接着做（有忙碌 agent 时先确认）"
               >
                 {busySlug === p.slug ? '…' : '×'}
               </button>
@@ -457,10 +457,10 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
       <div className="overview-project-head">
         <ProjectTitleButton name={p.name} icon={config ? <ProjectIconView project={config} size={24} /> : undefined} onOpen={onOpenProject} />
         <span className={`overview-state overview-state-${p.state}`}>{STATE_LABEL[p.state]}</span>
-        {/* 只有后台运行的项目显示「彻底关闭」（TK-397）：运行中 / 休眠 / 已关闭不显示 */}
+        {/* 只有后台运行的项目显示「停止项目」（TK-397）：运行中 / 休眠 / 已关闭不显示 */}
         {p.state === 'background' ? (
-          <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="彻底关闭：停止全部 agent、kill Monitor 脚本并停用项目（有忙碌 agent 时先确认）">
-            {busy ? '正在关闭…' : '彻底关闭'}
+          <button type="button" className="btn small danger overview-card-stop" disabled={busy} onClick={onStop} data-testid={`overview-card-stop-${p.slug}`} title="停止项目：停止全部 agent 和 Monitor 脚本，下次打开可接着做（有忙碌 agent 时先确认）">
+            {busy ? '正在停止…' : '停止项目'}
           </button>
         ) : null}
         <ArchiveButton
@@ -469,7 +469,7 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
           disabled={busy}
           onClick={onArchive}
           testId={`overview-card-archive-${p.slug}`}
-          title="归档：关闭项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
+          title="归档：停止项目、打包数据并删除各 worktree 以释放磁盘空间（未提交的改动会打包保存），可随时恢复"
         />
       </div>
       {p.roadmap.length > 0 ? <RoadmapBar roadmap={p.roadmap} onJump={onJump} /> : null}
