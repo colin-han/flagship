@@ -752,6 +752,55 @@ describe('持有独占的任务再要互斥资源', () => {
     expect([holder('MX-1'), holder('MX-2')]).toEqual(['a TK-1', 'a TK-1'])
   })
 
+  /** 一分钟一分钟地走：定时器到点时的时刻和真实情况一致 */
+  const elapse = async (minutes: number): Promise<void> => {
+    for (let i = 0; i < minutes; i++) await pass(MIN)
+  }
+
+  it('等答复时陆续多要资源：总时限从第一次询问算起，到点发放最新清单，只通知一次', async () => {
+    await ops.mutex.createDef({ name: '模拟器' })
+    await acquire()
+    await elapse(3)
+    await acquire('MX-2')
+    await elapse(3)
+    await acquire('MX-3')
+    expect(last('a:TK-1').resources).toEqual(['MX-1', 'MX-2', 'MX-3'])
+    await elapse(3) // 离第一次询问约 9 分钟
+    expect(holder()).toBeUndefined()
+    await pass(MIN)
+    expect([holder('MX-1'), holder('MX-2'), holder('MX-3')]).toEqual(['a TK-1', 'a TK-1', 'a TK-1'])
+    await elapse(5)
+    expect(alerts.filter((x) => x.detail.includes('先到先得'))).toHaveLength(1)
+  })
+
+  it('答复过之后再要的资源重新计时', async () => {
+    await acquire()
+    await elapse(8)
+    await give('a:TK-1')
+    await acquire('MX-2')
+    await elapse(8)
+    expect(holder('MX-2')).toBeUndefined()
+    await elapse(2)
+    expect(holder('MX-2')).toBe('a TK-1')
+  })
+
+  it('重启后沿用第一次询问的时间', async () => {
+    await acquire()
+    await elapse(8)
+    await reboot()
+    expect(holder()).toBeUndefined()
+    await elapse(2)
+    expect(holder()).toBe('a TK-1')
+  })
+
+  it('到点时硬条件不满足的不发放', async () => {
+    await acquire()
+    await elapse(8)
+    check = () => ({ status: 'busy' })
+    await elapse(2)
+    expect(holder()).toBeUndefined()
+  })
+
   it('先不给：挂起任务，等 worker 收尾后释放全部资源，其他任务恢复；条件满足后两个一起问、一起给', async () => {
     await acquire('MX-2')
     await give('a:TK-1')
