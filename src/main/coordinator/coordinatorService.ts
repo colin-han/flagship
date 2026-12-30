@@ -18,7 +18,7 @@ import { formatMinute, MemoryConflictError, MemoryStore } from '../store/memoryS
 import { ChatStore, emptyChatFile, type CoordinatorChat } from './chatStore'
 import { COORDINATOR_PROMPT, coordinatorArgs } from './prompt'
 import type { CoordinatorQueries } from './queries'
-import { COORDINATOR_MCP_PROJECT, COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, type CoordinatorRequests, type CoordinatorToolContext } from './tools'
+import { COORDINATOR_MCP_PROJECT, COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, type CoordinatorGrants, type CoordinatorRequests, type CoordinatorToolContext } from './tools'
 import { deliveryOf } from './transcript'
 
 /** 答完后空闲这么久就结束进程 */
@@ -51,6 +51,7 @@ export interface CoordinatorDeps {
   sessionName: string
   queries: CoordinatorQueries
   requests: CoordinatorRequests
+  grants: CoordinatorGrants
   /** 有需要用户答复的留言 */
   notifyUser: (text: string) => void
   redact: (text: string) => string
@@ -126,17 +127,18 @@ export class CoordinatorService {
    * app 发起的事情：和用户的提问排同一个队列，用户的优先。key 相同只收一次。
    * 没打开时不收，返回 false，由调用方以后再试。
    */
-  async raise(key: string, title: string, text: string): Promise<boolean> {
+  async raise(key: string, title: string, text: string, group?: string): Promise<boolean> {
     if (this.disposed || !this.d.enabled()) return false
     await this.load()
     const id = uuidOf(key)
     if (this.chat.messages.some((m) => m.id === id)) return true
-    const message: CoordinatorMessage = { id, role: 'notice', title, text: this.d.redact(text), at: this.iso(), state: 'queued' }
-    this.chat.messages.push(message)
+    const message: CoordinatorMessage = { id, role: 'notice', title, text: this.d.redact(text), at: this.iso(), state: 'queued', ...(group ? { group } : {}) }
+    const before = this.chat.messages
+    this.chat.messages = [...before.filter((m) => !(group && m.group === group && m.state === 'queued')), message]
     try {
       await this.store.save(this.chat)
     } catch (e) {
-      this.chat.messages = this.chat.messages.filter((m) => m !== message)
+      this.chat.messages = before
       throw e
     }
     this.changed()
@@ -224,6 +226,7 @@ export class CoordinatorService {
     if (session !== COORDINATOR_MCP_SESSION || !this.proc || !this.d.enabled() || !tokenMatches(this.token, token)) return undefined
     return {
       requests: this.d.requests,
+      grants: this.d.grants,
       askUser: (summary) => {
         if (this.turn?.message.role !== 'notice') throw new Error('用户正在和你对话，直接在回答里问就行')
         this.turn.ask = this.d.redact(summary)

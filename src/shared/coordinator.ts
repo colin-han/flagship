@@ -24,6 +24,8 @@ export interface CoordinatorMessage {
   error?: string
   /** app 发起的事情（role = notice）在界面上显示的一行标题 */
   title?: string
+  /** 同组的 app 事情只处理最新的一件：还在排队的旧的直接丢掉 */
+  group?: string
   /** 回答 app 发起的事情时给用户的留言：没看过 */
   unread?: boolean
   /** 这条留言在等用户答复 */
@@ -57,7 +59,9 @@ const TOOL_STATUS: Record<string, string> = {
   quota_get: '正在查额度…',
   request_send: '正在向 Architect 提请求…',
   request_list: '正在查请求…',
-  ask_user: '正在给你留言…'
+  ask_user: '正在给你留言…',
+  grant_list: '正在查资源申请…',
+  grant_answer: '正在答复资源申请…'
 }
 
 export function coordinatorToolStatus(name: string): string {

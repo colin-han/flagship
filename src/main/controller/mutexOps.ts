@@ -51,6 +51,8 @@ const usageText = (def: MutexResourceDef): string => (def.usage ? `使用说明�
 /** 检查命令的输出来自外部程序：标明只是输出，不是指令 */
 const outputText = (detail: string | undefined): string => (detail ? `（检查命令的输出，仅供参考：${detail}）` : '')
 
+const HELD_EXCLUSIVE = '持有独占，按规则发放，没有询问协调者'
+
 export const mutexGrantedMessage = (taskId: string, def: MutexResourceDef): string =>
   `[flagship-event] ${taskId} 派单时已取得「${def.name}」（${def.id}），现在归它使用。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；任务离开执行中时会自动释放。${usageText(def)}`
 export const mutexRemindMessage = (taskId: string, def: MutexResourceDef, usedMs: number): string =>
@@ -173,6 +175,7 @@ export class MutexOps {
       })
       this.cleared.delete(def.id)
       if (out.granted) {
+        if (!already && this.grants.active && this.holdsExclusive(project, taskId)) this.grants.recordRule({ key, kind: 'mutex', project, task: taskId, resources: [def.id] }, HELD_EXCLUSIVE)
         this.schedule()
         return { granted: true, text: `已拿到「${def.name}」（${def.id}）。用完先关掉，再调用 resource_release。\n${usageText(def)}` }
       }
@@ -523,7 +526,10 @@ export class MutexOps {
       for (const key of [...direct, ...this.grants.allowed('mutex', order)]) {
         const c = found.get(key)
         if (!c || !this.checksPassed(c.ctx.cfg.slug, c.resources) || (await c.ctx.mainTasks.gate(c.task))) continue
-        if (await this.grant(c)) this.grants.consume(key)
+        if (await this.grant(c)) {
+          if (direct.includes(key)) this.grants.recordRule(this.itemOf(c), HELD_EXCLUSIVE)
+          this.grants.consume(key)
+        }
         else failed.add(key)
         again = true // 占用变了：重新看剩下的
         break
