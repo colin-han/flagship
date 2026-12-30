@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { waitForMcpConfig } from './helpers/mcpConfig'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
@@ -33,11 +33,7 @@ const rowOf = (role: string) => app.window.locator('.session-row').filter({ has:
 /** 以 architect 会话的身份（app 写在项目数据目录 mcp/ 下的配置）直连 MCP 调用工具，返回文本结果 */
 async function callAsArchitect(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = join(app.env.dataDir, 'projects', SLUG, 'mcp')
-  const candidates = [`${SLUG}-architect.json`, `${SLUG}-dev-architect.json`].map((f) => join(dir, f))
-  await expect.poll(() => candidates.some((f) => existsSync(f)), { timeout: 30_000 }).toBe(true)
-  const file = candidates.find((f) => existsSync(f)) as string
-  const cfg = JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { flagship: { url: string; headers?: Record<string, string> } } }
-  const { url, headers } = cfg.mcpServers.flagship
+  const { url, headers } = await waitForMcpConfig(dir, (n) => n === `${SLUG}-architect.json` || n === `${SLUG}-dev-architect.json`, 30_000)
   const client = new Client({ name: 'e2e', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: headers ?? {} } }))
   try {

@@ -1,9 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
+import { waitForMcpConfig } from './helpers/mcpConfig'
 
 /** 调研助手：打开开关 → Architect 派出 → 左栏看到进行中的，可取消 → 结果带「调研助手」标记发给用户 → 运行状态页有统计。 */
 
@@ -45,10 +45,8 @@ test('打开开关后派出调研：左栏显示进行中并能取消，结果�
   await expect(page.locator('.event.ev-user', { hasText: '导出是怎么分文件的' })).toBeVisible()
 
   // 以 Architect 的身份调用工具
-  const dir = join(app.env.dataDir, 'projects', 'rho', 'mcp')
-  const cfg = JSON.parse(readFileSync(join(dir, readdirSync(dir).find((n) => n.includes('architect')) as string), 'utf8')) as { mcpServers: { flagship: { url: string; headers: Record<string, string> } } }
+  const { url, headers } = await waitForMcpConfig(join(app.env.dataDir, 'projects', 'rho', 'mcp'), (n) => n.includes('architect'))
   const call = async (name: string, args: Record<string, unknown>): Promise<string> => {
-    const { url, headers } = cfg.mcpServers.flagship
     const res = await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
     const body = (await res.json()) as { result?: { content?: { text: string }[] }; error?: { message: string } }
     return body.result?.content?.[0]?.text ?? body.error?.message ?? ''

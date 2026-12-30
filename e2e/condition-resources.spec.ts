@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
+import { waitForMcpConfig } from './helpers/mcpConfig'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -18,12 +19,8 @@ const downFlag = (): string => join(app.env.root, 'vpn-down')
 const script = (): string => `if [ -f "${downFlag()}" ]; then echo "连不上 192.0.2.1"; exit 1; fi`
 
 async function architectCall(tool: string, args: Record<string, unknown>): Promise<string> {
-  const dir = join(projectDir(), 'mcp')
-  const find = (): string | undefined => (existsSync(dir) ? readdirSync(dir).find((f) => f.endsWith('architect.json')) : undefined)
   // 会话的 MCP 配置在项目创建后才写出
-  await expect.poll(find, { timeout: 60_000 }).toBeTruthy()
-  const config = JSON.parse(readFileSync(join(dir, find() ?? ''), 'utf8')) as { mcpServers: { flagship: { url: string; headers: Record<string, string> } } }
-  const { url, headers } = config.mcpServers.flagship
+  const { url, headers } = await waitForMcpConfig(join(projectDir(), 'mcp'), (f) => f.endsWith('architect.json'))
   const client = new Client({ name: 'e2e', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
   try {

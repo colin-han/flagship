@@ -96,6 +96,8 @@ export function buildMenuTemplate(opts: MenuHandlers, isMac: boolean, background
         { label: '项目设置…', accelerator: accel('projectSettings'), click: () => opts.onToggleProjectSettings() },
         { type: 'separator' },
         { label: '停止项目并关闭窗口', accelerator: accel('stopProjectAndClose'), click: () => opts.onStopProjectAndClose() },
+        // 一个菜单项只能有一个快捷键：原来的 ⌥⌘W 放在隐藏项上，继续可用（D-149）
+        { label: '停止项目并关闭窗口（⌥⌘W）', accelerator: accel('stopProjectAndCloseAlt'), visible: false, acceleratorWorksWhenHidden: true, click: () => opts.onStopProjectAndClose() },
         { type: 'separator' },
         ...(bg.length > 0 ? [{ label: '后台运行中的项目', enabled: false }, ...bg] : [{ label: '没有后台运行中的项目', enabled: false }])
       ]
