@@ -58,7 +58,8 @@ describe('守护：新增设置项和菜单操作要进入搜索', () => {
     const listed: string[] = PROJECT_SETTING_ITEMS.flatMap((i) => [...i.fields])
     expect(fields.filter((f) => !listed.includes(f))).toEqual([])
     const page = source('renderer/components/ProjectSettings.tsx')
-    const marked = [...page.matchAll(/data-setting-id="(\w+)"/g)].map((m) => m[1])
+    // 全量测试的控件和定位点在合并检查的编辑器里
+    const marked = [...`${page}${source('renderer/components/MergeChecksEditor.tsx')}`.matchAll(/data-setting-id="(\w+)"/g)].map((m) => m[1])
     expect([...marked].sort()).toEqual(PROJECT_SETTING_ITEMS.map((i) => i.id).sort())
     // 带 name / 勾选框的控件都要落在某个定位点上：控件引用的表单字段必须是清单里的
     const edited = [...page.matchAll(/patch\(\{ (\w+):/g)].map((m) => m[1])
