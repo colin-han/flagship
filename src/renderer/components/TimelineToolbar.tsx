@@ -143,13 +143,17 @@ export const TimelineToolbar = forwardRef<HTMLInputElement, Props>(function Time
             </button>
           </>
         ) : null}
-        <FilterDropdown label="类型" testId="timeline-filter-category" count={filter.categories.size}>
+        <FilterDropdown label="类型" testId="timeline-filter-category" count={filter.categories.size + (filter.routine ? 1 : 0)}>
           {EVENT_CATEGORIES.map((c: EventCategory) => (
             <label key={c} className={`chip${filter.categories.has(c) ? ' on' : ''}`}>
               <input type="checkbox" checked={filter.categories.has(c)} onChange={() => onFilter({ ...filter, categories: toggle(filter.categories, c) })} />
               {CATEGORY_LABEL[c]}
             </label>
           ))}
+          <label className={`chip${filter.routine ? ' on' : ''}`} title="启动、忙碌、空闲、休眠、唤醒、自动压缩；默认不显示">
+            <input type="checkbox" data-testid="timeline-filter-routine" checked={filter.routine === true} onChange={() => onFilter({ ...filter, routine: !filter.routine })} />
+            忙闲与休眠
+          </label>
         </FilterDropdown>
         <FilterDropdown label="会话" testId="timeline-filter-actor" count={filter.actors.size} onOpen={onOpenActors}>
           {actors.length === 0 ? <span className="hint">暂无会话</span> : null}

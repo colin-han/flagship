@@ -36,6 +36,10 @@ export const DEFAULT_WATCHDOG: WatchdogThresholds = {
   overloadMin: 10
 }
 
+/** 长时间运行的命令要「持续占用 CPU」才提醒（TK-635）：整棵进程树连续这么多次巡检都不低于该占用。 */
+export const LONGRUN_BUSY_CPU = 5
+export const LONGRUN_BUSY_SAMPLES = 3
+
 /** 忙碌且无输出超过这么久：通知 task-manager 一次；超过下一级再通知用户一次（TK-537 / D-116）。时长扣除系统休眠。 */
 export const STUCK_NOTIFY_MS = 60 * 60_000
 export const STUCK_USER_MS = 3 * 60 * 60_000
@@ -207,6 +211,8 @@ export class Watchdog {
   /** 本轮 integrationProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
   private readonly mergingProjects = new Set<string>()
   private readonly lastReported = new Map<string, number>()
+  /** 长时间运行的命令连续几次巡检在占用 CPU（`slug:longcmd:会话名:pid`） */
+  private readonly busyCmdSamples = new Map<string, number>()
   /** 当前已显示异常原因的会话（slug:会话名），问题消失时清除 */
   private readonly alerted = new Set<string>()
   private readonly ownerDownSince = new Map<string, number>()
@@ -758,12 +764,16 @@ export class Watchdog {
       for (const c of cmds) {
         // 同一个 pid 只报一次（TK-195）：此前按 dedupeMin（30 分钟）去重，常驻进程会每 30 分钟重复报一次。
         // 取舍：不再有"仍在运行"的提醒——左栏仍显示这条长时间运行的命令，用户随时可见；进程结束后记录清除，新 pid 重新报。
-        this.maybeReport(p.slug, { key: `longcmd:${s.name}:${c.pid}`, session: s.name, label: '命令长时间运行', detail: `${s.name} 下的命令 ${c.summary} 已运行 ${c.minutes} 分钟（CPU ${c.cpu}%），可在左栏确认后终止；不会自动终止`, once: true }, now, t)
-        active.add(`${p.slug}:longcmd:${s.name}:${c.pid}`)
+        const key = `${p.slug}:longcmd:${s.name}:${c.pid}`
+        // 一直接近 0% 的多半在等待（等网络、等后台结果），不提醒；单次采样不可靠，看连续几次（TK-635）
+        const busy = c.cpu >= LONGRUN_BUSY_CPU ? (this.busyCmdSamples.get(key) ?? 0) + 1 : 0
+        this.busyCmdSamples.set(key, busy)
+        if (busy >= LONGRUN_BUSY_SAMPLES) this.maybeReport(p.slug, { key: `longcmd:${s.name}:${c.pid}`, session: s.name, label: '命令长时间运行', detail: `${s.name} 下的命令 ${c.summary} 已运行 ${c.minutes} 分钟且持续占用 CPU（含子进程 ${c.cpu}%），可在左栏确认后终止；不会自动终止`, once: true }, now, t)
+        active.add(key)
       }
     }
     // 已结束的命令：清除"已报告"记录，免得 map 随进程无限增长（pid 复用时也能重新报）
-    for (const k of [...this.lastReported.keys()]) if (k.startsWith(`${p.slug}:longcmd:`) && !active.has(k)) this.lastReported.delete(k)
+    for (const map of [this.lastReported, this.busyCmdSamples]) for (const k of [...map.keys()]) if (k.startsWith(`${p.slug}:longcmd:`) && !active.has(k)) map.delete(k)
   }
 
   /** 1 分钟 load average 持续超过 核数 × 倍数 达到 overloadMin 分钟才提示（附 CPU 占用最高的 5 个进程）；恢复后清除。 */

@@ -924,6 +924,14 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     return { h, merging, longs, overload, mergeAt, procs, load }
   }
 
+  /** 按巡检周期连续巡检 n 次 */
+  async function ticks(x: ReturnType<typeof mh>, n: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      x.h.clock.t += MIN
+      await x.h.wd.tick()
+    }
+  }
+
   it('有 MERGE_HEAD 且有 review 任务：显示合并进行中，不报"集成目录不干净"', async () => {
     const x = mh()
     x.mergeAt.v = T0
@@ -1096,22 +1104,22 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
 
   it('长时间运行命令：超过 15 分钟才报，排除常驻进程，同一命令去重，不自动终止', async () => {
     const x = mh()
-    x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN), proc(3, 1, 'node mcp-server', 99 * MIN), proc(4, 1, 'sleep 1', MIN)]
-    await x.h.wd.tick()
+    x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN, 50), proc(3, 1, 'node mcp-server', 99 * MIN, 50), proc(4, 1, 'sleep 1', MIN, 50)]
+    await ticks(x, 3)
     const reps = x.h.reports.filter((r) => r.label === '命令长时间运行')
     expect(reps).toHaveLength(1)
     expect(reps[0].key).toBe('longcmd:p-reviewer:2')
     expect(x.longs.at(-1)?.map((c) => c.pid)).toEqual([2])
-    x.h.clock.t = T0 + MIN
+    x.h.clock.t = T0 + 4 * MIN
     await x.h.wd.tick()
     expect(x.h.reports.filter((r) => r.label === '命令长时间运行')).toHaveLength(1)
   })
 
   it('同一 pid 持续运行超过 1 小时只报 1 次；进程结束后清除记录，新 pid 重新报（TK-195）', async () => {
     const x = mh()
-    const long = (pid: number, cmd: string): ProcInfo => proc(pid, 1, cmd, 20 * MIN)
+    const long = (pid: number, cmd: string): ProcInfo => proc(pid, 1, cmd, 20 * MIN, 50)
     x.procs.v = [proc(1, 0, 'claude'), long(2, 'yarn test')]
-    await x.h.wd.tick()
+    await ticks(x, 3)
     for (let i = 1; i <= 8; i++) {
       x.h.clock.t = T0 + i * 10 * MIN // 80 分钟，远超 30 分钟的 dedupeMin
       await x.h.wd.tick()
@@ -1124,8 +1132,57 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     await x.h.wd.tick()
     x.procs.v = [proc(1, 0, 'claude'), long(7, 'yarn lint')]
     x.h.clock.t = T0 + 100 * MIN
-    await x.h.wd.tick()
+    await ticks(x, 3)
     expect(reps().map((r) => r.key)).toEqual(['longcmd:p-reviewer:2', 'longcmd:p-reviewer:7'])
+  })
+
+  describe('按整棵进程树的 CPU 判断（TK-635）', () => {
+    const reps = (x: ReturnType<typeof mh>): Array<{ detail: string }> => x.h.reports.filter((r) => r.label === '命令长时间运行') as Array<{ detail: string }>
+    const tree = (parent: number, child: number): ProcInfo[] => [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN, parent), proc(3, 2, 'node worker.js', 20 * MIN, child)]
+
+    it('父进程 0%、子进程持续占用 CPU：连续三次巡检后提醒，左栏显示合计值', async () => {
+      const x = mh()
+      x.procs.v = tree(0, 60)
+      await ticks(x, 2)
+      expect(reps(x)).toEqual([])
+      await ticks(x, 1)
+      expect(reps(x)).toHaveLength(1)
+      expect(reps(x)[0].detail).toContain('含子进程 60%')
+      expect(x.longs.at(-1)?.map((c) => [c.pid, c.cpu])).toEqual([[2, 60]])
+    })
+
+    it('整棵树一直接近 0%：不提醒，左栏照旧显示', async () => {
+      const x = mh()
+      x.procs.v = tree(0.5, 1)
+      await ticks(x, 10)
+      expect(reps(x)).toEqual([])
+      expect(x.longs.at(-1)?.map((c) => c.pid)).toEqual([2])
+    })
+
+    it('偶尔冒一下不算持续占用', async () => {
+      const x = mh()
+      for (let i = 0; i < 4; i++) {
+        x.procs.v = tree(0, 60)
+        await ticks(x, 2)
+        x.procs.v = tree(0, 0)
+        await ticks(x, 1)
+      }
+      expect(reps(x)).toEqual([])
+    })
+
+    it('先安静、后来持续占用仍会提醒，同一进程只提醒一次', async () => {
+      const x = mh()
+      x.procs.v = tree(0, 0)
+      await ticks(x, 10)
+      x.procs.v = tree(0, 90)
+      await ticks(x, 3)
+      expect(reps(x)).toHaveLength(1)
+      x.procs.v = tree(0, 0)
+      await ticks(x, 3)
+      x.procs.v = tree(0, 90)
+      await ticks(x, 5)
+      expect(reps(x)).toHaveLength(1)
+    })
   })
 
   it('语言服务器类常驻进程（demo lsp / jdtls）不算长时间运行；普通长命令照报（TK-195）', async () => {
@@ -1211,9 +1268,13 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
       // 醒来后新开始的合并与命令：清醒时长够了就报
       x.mergeAt.v = T0 + 90 * MIN
       awakeFor(x, 35 * MIN) // 醒来后这 35 分钟都是清醒的
-      x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN)]
+      x.procs.v = [proc(1, 0, 'claude'), proc(2, 1, 'yarn test', 20 * MIN, 50)]
       await x.h.wd.tick()
       expect(staleReps(x)).toHaveLength(1)
+      awakeFor(x, MIN)
+      await x.h.wd.tick()
+      awakeFor(x, MIN)
+      await x.h.wd.tick()
       expect(longReps(x).map((r) => r.key)).toEqual(['longcmd:p-reviewer:2'])
     })
 

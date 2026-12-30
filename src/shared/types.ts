@@ -345,6 +345,8 @@ export interface FlagshipEvent {
   followUpBlocked?: true
   /** user_input 事件：随消息发送的图片附件 */
   attachments?: Attachment[]
+  /** session_status 事件：例行的状态变化（忙闲、休眠、唤醒、压缩），主时间线默认不显示（TK-635） */
+  routine?: boolean
   /** notice 事件的级别（必填于 notice；error 事件没有）：warn = 建议关注，info = 仅记录 */
   level?: 'warn' | 'info'
   /** 稳定的问题标识（本机看板 TK-27）：同一问题重复出现时用它合并累计 */
@@ -393,6 +395,7 @@ export interface LongRunningCmd {
   summary: string
   command: string
   minutes: number
+  /** 命令和它全部子进程合计 */
   cpu: number
   startedAt: number
 }
