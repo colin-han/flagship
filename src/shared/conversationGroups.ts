@@ -19,7 +19,7 @@ export const isMainEntryView = (v: unknown): v is MainEntryView => v === 'timeli
  * 被引用消息不在 events 里（已归档 / 被过滤 / 已移走）时，这条输入照旧自成一组。
  * 带 `followUpOf`（TK-609，architect 标记的「接着上一条说」）的同样处理。
  *
- * 返回新数组（不修改入参），并给出被排到组内的消息 seq 集合 grouped（界面据此缩进、不折叠）、其中的追问输入 followUps（界面加连接标记），
+ * 返回新数组（不修改入参），并给出被排到组内的消息 seq 集合 grouped（界面据此缩进、不折叠）、其中的追问输入 followUps（界面不再重复显示引用摘要），
  * 以及每条所在的位置 at（它或它的组排在入参的第几个）。入参需按时间升序。
  * settled 给出时，组的位置只看其中满足它的成员：用户正在看旧消息时，新来的回应不会把整组挪走。
  */
