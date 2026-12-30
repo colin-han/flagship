@@ -4,11 +4,10 @@ import type { PreflightFixId } from '../projectPreflight'
 import type { DispatchWait, WaitItem } from '../taskWait'
 import type { ProjectSettingsFile, SettingsDiffEntry } from '../projectSettingsFile'
 
-/** 任务详情里对难度级别（D-40）与「需要压力段」（D-89 / TK-438）的修改：不传不变 */
+/** 任务详情里对难度级别（D-40）的修改：不传不变 */
 export interface TaskDispatchPatch {
   level?: TaskLevel
-  stressCheck?: boolean
-  /** 主任务的尝试性标记；改回普通只有用户可以 */
+  /** 父任务的尝试性标记；改回普通只有用户可以 */
   tentative?: boolean
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { failedTestNames } from '../../src/main/review/stressFailures'
+import { failedTestNames, filesOfTests } from '../../src/main/review/testFailures'
 import { groupSubtitle } from '../../src/renderer/sessionGroups'
 import { stallHint } from '../../src/renderer/attention'
 import { appMergeLine, type AppMergeView } from '../../src/shared/appMerge'
@@ -10,7 +10,8 @@ const view = (over: Partial<AppMergeView>): AppMergeView => ({ enabled: true, qu
 describe('app 自动合并的界面文字（TK-557）', () => {
   it('左栏一行：当前任务、步骤、后面还有几个', () => {
     expect(appMergeLine(view({ current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', startedAt: 0 }, queue: ['TK-2', 'TK-3'] }))).toBe('TK-1 · 检查 2/4，后面还有 2 个')
-    expect(appMergeLine(view({ current: { kind: 'stress', taskIds: ['TK-1', 'TK-2'], step: '第 1/1 条', startedAt: 0 } }))).toBe('压力段（TK-1 +1） · 第 1/1 条')
+    expect(appMergeLine(view({ current: { kind: 'sync', taskId: 'TK-1', step: '检查 1/1', startedAt: 0 } }))).toBe('正在把主线同步到父任务 TK-1 · 检查 1/1')
+    expect(appMergeLine(view({ current: { kind: 'merge', taskId: 'TK-2', parentId: 'TK-1', step: '提交', startedAt: 0 } }))).toBe('正在把 TK-2 合入父任务 TK-1 · 提交')
     expect(appMergeLine(view({ queue: ['TK-2'], waiting: '资源被独占' }))).toBe('1 个待合并：资源被独占')
     expect(appMergeLine(view({ held: [{ taskId: 'TK-4', reason: 'x' }] }))).toContain('TK-4 已停下')
     expect(appMergeLine(view({}))).toBe('空闲')
@@ -32,6 +33,12 @@ describe('从输出里认出失败的用例', () => {
   })
   it('Vitest：FAIL 行，同一用例只算一次；认不出返回空', () => {
     expect(failedTestNames(' FAIL  tests/a.test.ts > 甲 > 乙\n FAIL  |unit| tests/b.test.ts > 丙\n FAIL  tests/a.test.ts > 甲 > 乙')).toEqual(['tests/a.test.ts > 甲 > 乙', 'tests/b.test.ts > 丙'])
-    expect(failedTestNames('make: *** [stress] Error 1')).toEqual([])
+    expect(failedTestNames('make: *** [check] Error 1')).toEqual([])
+  })
+  it('整个文件没能加载：用文件名；同文件已认出用例的不重复算', () => {
+    expect(failedTestNames(' FAIL  |unit| tests/a.test.ts [ tests/a.test.ts ]\nFAIL tests/b.test.ts (1.2 s)\n FAIL  tests/b.test.ts > 丙')).toEqual(['tests/b.test.ts > 丙', 'tests/a.test.ts'])
+  })
+  it('失败的测试所在的文件，去重', () => {
+    expect(filesOfTests(['tests/a.test.ts > 甲', 'tests/a.test.ts > 乙', 'e2e/a.spec.ts › 打开', 'tests/c.test.ts'])).toEqual(['tests/a.test.ts', 'e2e/a.spec.ts', 'tests/c.test.ts'])
   })
 })

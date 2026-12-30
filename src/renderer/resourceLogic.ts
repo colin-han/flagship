@@ -134,7 +134,7 @@ export const DECISION_LABEL: Record<ExclusiveDecision, string> = { approve: '允
 /** 确认卡开头的说明：独占期间影响什么、什么时候开始 */
 export function confirmLead(mode: Availability, windows: string): string {
   const when = mode === 'always' ? '当前独占时段为「随时」，批准后立即按队列顺序执行。' : mode === 'never' ? '当前已禁止独占，批准后要等解除才会执行。' : `可独占期为 ${windows}。`
-  return `独占期间，本机所有项目的派单、合并、e2e / 压力段都会暂停（Monitor 与计划任务的触发不受影响）。${when}`
+  return `独占期间，本机所有项目的派单、合并、全量测试都会暂停（Monitor 与计划任务的触发不受影响）。${when}`
 }
 
 // ---------- 设置页表单 ----------

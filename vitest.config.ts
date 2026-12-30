@@ -24,6 +24,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/resources/mutexCheck.test.ts',
   'tests/main/session/claudeCli.test.ts',
   'tests/main/session/loginEnv.test.ts',
+  // node-pty 补丁与 e2e 收尾检查：真实终端进程（TK-663）
+  'tests/main/session/spawnHelperOrphan.test.ts',
   'tests/main/update/releaseScript.test.ts',
   'tests/main/update/installScripts.test.ts',
   'tests/scripts/signMac.test.ts',
@@ -61,7 +63,11 @@ const REAL_PROCESS_FILES = [
  * 在耗时测试里用真 git、真磁盘跑（tests/helpers/realGit.ts）。
  */
 const BOTH_GROUPS_FILES = [
+  'tests/main/fullTest/fullTestDir.test.ts',
   'tests/main/git/appMerger.test.ts',
+  'tests/main/git/nestedRisk.test.ts',
+  'tests/main/git/subRepoMerge.test.ts',
+  'tests/main/git/subRepoMounts.test.ts',
   'tests/main/git/mainTasks.test.ts',
   'tests/main/git/quickChange.test.ts',
   'tests/main/git/repoDocService.test.ts',

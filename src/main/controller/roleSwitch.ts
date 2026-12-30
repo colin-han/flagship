@@ -238,21 +238,21 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
   }
 }
 
-/** app 合并用的目录就是 reviewer 的 worktree；没有 reviewer 会话的项目用同样的位置。 */
+/** reviewer 会话的目录；没有 reviewer 会话的项目用同样的位置。app 自动合并时搬成合并目录（review/mergeDir.ts），搬不了就接着用它。 */
 export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
 export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
 
 export const APP_MERGE_ON_NOTICE =
-  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个（合并或压力段）按原来的方式做完并记录结果，然后停下；其余待合并的任务和压力段不用处理，由 app 接手。'
+  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。'
 
 /** 「app 自动合并」的专属步骤（TK-557）。 */
 export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
-  /** 还没开始的合并请求与压力段不再交给它，由 app 接手 */
+  /** 还没开始的合并请求不再交给它，由 app 接手 */
   const cancelQueued = (ctx: ProjectContext): void => {
     const inj = ctx.injectors.get(ctx.sessionNames['reviewer'])
-    for (const key of inj?.keys() ?? []) if (/^(merge-request|merge-resume|stress|review-wake):/.test(key)) inj?.cancel(key)
+    for (const key of inj?.keys() ?? []) if (/^(merge-request|merge-resume|review-wake):/.test(key)) inj?.cancel(key)
   }
   return {
     // 一次合并含全部检查，可能要一两个小时；它等后台命令时也会显示空闲
@@ -263,7 +263,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     checkOff: async (ctx) => {
       const open = (await ctx.board.listTasks()).filter((t) => t.main && !isTaskClosed(t))
-      if (open.length > 0) throw new Error(`还有没做完的主任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
+      if (open.length > 0) throw new Error(`还有没做完的父任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)
@@ -272,7 +272,6 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     drained: async (ctx) => {
       cancelQueued(ctx)
-      if (await ctx.stress.running()) return false
       const branch = await ctx.mergeWorktreeBranch()
       const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
       if (taskId === undefined || ctx.mergeDefer.landings.includes(taskId)) return true
@@ -284,7 +283,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
       void h().checkDispatch()
     },
     beforeRestore: async (ctx) => {
-      await ctx.appMerge.drain()
+      await ctx.appMerge.stopped()
       const reviewer = ctx.sessionNames['reviewer']
       if (reviewer === undefined || ctx.cfg.appMerge) return
       for (const t of await ctx.board.listTasks('review')) h().injectorFor(ctx, reviewer).enqueueOnce(`merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'))

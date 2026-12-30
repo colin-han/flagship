@@ -11,7 +11,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'tk487-'))
 const git = (...a: string[]): string => execFileSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-describe('集成目录隔离区（真实 git）', () => {
+describe('主工作目录隔离区（真实 git）', () => {
   it('移动后只剩已修改文件，恢复后回到原状', { timeout: REAL_PROCESS_TIMEOUT_MS }, async () => {
     git('init', '-q', '-b', 'develop')
     writeFileSync(path.join(dir, 'tracked.txt'), 'v1\n')

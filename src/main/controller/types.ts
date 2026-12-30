@@ -22,8 +22,9 @@ import type { ConditionCheckResult } from '../../shared/conditionResources'
 import type { AppPaths } from '../paths'
 import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
-import type { StressService } from '../project/stressRuns'
+import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
+import type { SubRepoService } from '../project/subRepoService'
 import type { ResearchService } from '../research/researchService'
 import type { MainTasks } from '../review/mainTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
@@ -135,7 +136,7 @@ export interface UpdateDeps {
   git?: GitRunner
   spawn?: SpawnFn
   spawnWatchdog?: SpawnWatchdog
-  /** 更新脚本所在的目录（缺省：app 自身项目的集成目录；测试注入） */
+  /** 更新脚本所在的目录（缺省：app 自身项目的主工作目录；测试注入） */
   scriptDir?: (project: ProjectConfig) => Promise<string>
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
@@ -299,26 +300,28 @@ export interface ProjectContext {
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
-  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
+  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 architect */
   mergeDefer: MergeDeferTracker
-  /** 集成目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「集成目录不干净」 */
+  /** 主工作目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「主工作目录不干净」 */
   integrationDir?: string
   /**
-   * 集成目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
+   * 主工作目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
    * 每次调用重新解析（不缓存）：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。
    */
   integrationLocation?: () => Promise<IntegrationLocation>
   /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
-  /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
-  stress: StressService
+  /** 登记的子仓库：扫描、记录改动、合入核对 */
+  subRepos: SubRepoService
+  /** 全量测试：每晚、阶段完成前和手动运行，修复任务与发布拦截标记 */
+  fullTest: FullTestService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
   /** 调研助手：开关关闭时不接新的 */
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
   reportsPending?: boolean
-  /** 主任务与子任务：派单前同步主线、合回前的用户确认 */
+  /** 父任务与子任务：派单前同步主线、合回前的用户确认 */
   mainTasks: MainTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
   mergeWorktreeBranch: () => Promise<string | undefined>

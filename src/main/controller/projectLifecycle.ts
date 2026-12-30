@@ -1,6 +1,9 @@
+import { MERGE_DIR_NAME } from '../../shared/roles'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isMonitor } from '../../shared/roles'
+import { dirExists } from '../git/integrationDir'
 import { encodeProjectDir } from '../session/contextUsage'
 import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
@@ -24,13 +27,15 @@ import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
-import { appMergeLine } from '../../shared/appMerge'
+import { currentLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
+import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
-import { cleanupProject } from '../git/projectCleanup'
-import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
+import { cleanupProject, cleanupRisks } from '../git/projectCleanup'
+import { nestedRiskError, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import { archiveProjectData, archiveRisks, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
@@ -367,9 +372,14 @@ export class ProjectLifecycleService {
     if (reviewerMoved.migrated) {
       await ctx.sessions.relocate('reviewer', 'worktree').catch((e: unknown) => console.error('[迁移] 标记 reviewer 重启失败：', errMsg(e)))
     }
-    // triage / task-manager 的工作目录从仓库目录改为集成目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
+    // triage / task-manager 的工作目录从仓库目录改为主工作目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
     for (const role of cwdMoved.roles) {
       await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
+    }
+    // Monitor 改到主工作目录后、原会话还没重启就退出过（TK-660）：原目录还在的照样按「工作目录迁移」处理
+    for (const s of cfg.sessions.filter((x) => isMonitor(x) && x.cwd === 'integration')) {
+      if (!(await dirExists(join(cfg.worktreeRoot, s.role)))) continue
+      await ctx.sessions.relocate(s.role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${s.role} 重启失败：`, errMsg(e)))
     }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
@@ -630,14 +640,17 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
-    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[集成目录初始化] 补跑失败：', errMsg(e)))
+    // 初始化脚本结束后再补齐登记过的子仓库（TK-667）
+    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
-    // 刷新集成目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
+    // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
-    // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
-    void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
+    // 有没登记的子仓库时在主入口说明一次
+    void ctx.subRepos.announce().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
+    // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
+    void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
@@ -651,7 +664,9 @@ export class ProjectLifecycleService {
       // 合并请求 / 合并结果由 app 自动通知（D-81 q5，TK-422）：请求 → reviewer，结果 → 任务负责人；休眠的先唤醒
       if ((e.kind === 'merge_requested' || e.kind === 'merge_result') && e.ref) void this.notifyMerge(ctx, e.kind, e.ref, e.seq)
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
-      // 尝试性主任务的确认：请求合并、任务变化、讨论里有回复或状态变化
+      // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
+      if (e.kind === 'merge_result') void ctx.subRepos.syncMounts()
+      // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
@@ -773,6 +788,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
+    ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
     ctx.quick.stop()
@@ -786,8 +802,8 @@ export class ProjectLifecycleService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
-    const merging = ctx.appMerge.active
-    if (merging) busy.push(`app 正在合并（${appMergeLine({ enabled: true, current: merging, queue: [], held: [] })}）`)
+    if (ctx.appMerge.active) busy.push(`app：${currentLine(ctx.appMerge.active)}`)
+    if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
     return this.h.deps.host.confirm(windowId, {
@@ -831,6 +847,7 @@ export class ProjectLifecycleService {
       }
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
+      await ctx.fullTest.stopped()
       await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
       ctx.login.dispose()
@@ -891,9 +908,12 @@ export class ProjectLifecycleService {
       sessionName: (role) => names[role] ?? role,
       label: (role) => {
         const s = cfg.sessions.find((x) => x.role === role)
+        if (!s && role === MERGE_DIR_NAME) return '合并目录'
+        if (!s && role.startsWith('parent-')) return `父任务目录 ${role.slice('parent-'.length)}`
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
+      ...(this.h.deps.gitDeps ? { gitDeps: this.h.deps.gitDeps } : {}),
       ...this.h.deps.archiveIo
     }
   }
@@ -914,27 +934,28 @@ export class ProjectLifecycleService {
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     const worktreeDirs: string[] = []
-    for (const { dir } of sessionWorktreeDirs(cfg)) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
+    const sessionDirs = sessionWorktreeDirs(cfg, this.h.deps.paths.projectDir(slug))
+    for (const { dir } of sessionDirs) if (await fs.stat(dir).then(() => true, () => false)) worktreeDirs.push(dir)
     // 会话记录按 cwd 编码：repo 类会话用主仓库，其余用各自的 worktree
-    const cwds = new Set([cfg.repoPath, ...sessionWorktreeDirs(cfg).map((d) => d.dir)])
+    const cwds = new Set([cfg.repoPath, ...sessionDirs.map((d) => d.dir)])
     const projectsDir = join(homedir(), '.claude', 'projects')
     return { repoPath: cfg.repoPath, worktreeDirs, claudeDirs: [...cwds].map((c) => join(projectsDir, encodeProjectDir(c))) }
   }
 
   /** 归档预检（只读）：worktree、未提交改动、大小、压缩包位置与剩余空间（空间不足抛错）。 */
-  async archivePreview(slug: string): Promise<ArchivePreview> {
+  async archivePreview(slug: string, packed?: readonly string[], removals?: readonly string[]): Promise<ArchivePreview> {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
-    return previewArchive(cfg, { ...this.archiveOps(cfg, 'archive'), onProgress: undefined })
+    return previewArchive(cfg, { ...this.archiveOps(cfg, 'archive'), onProgress: undefined }, packed, removals)
   }
 
   /**
    * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 停止项目 → 打包数据目录 → 删除 worktree → 标记 archived。
    * 整个过程在 windowState.serial 内串行（与打开 / 关闭 / 删除项目互斥）。打包失败时项目保持「已关闭、未归档」并抛错。
    */
-  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan } = {}): Promise<ArchiveResult | { cancelled: true }> {
+  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan; discard?: readonly string[] } = {}): Promise<ArchiveResult | { cancelled: true }> {
     validateSlug(slug)
     if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { cancelled: true }
     try {
@@ -942,9 +963,12 @@ export class ProjectLifecycleService {
         const cfg = await this.h.store.get(slug)
         if (!cfg) throw new Error(`项目 ${slug} 不存在`)
         if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
+        // 子仓库里有没确认过的内容：连项目都不停（TK-665）
+        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps, opts.plan?.include.map((i) => i.path), opts.plan?.cleanup.map((i) => i.path)), opts.discard)
+        if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
-        const ops = this.archiveOps(cfg, 'archive')
+        const ops = { ...this.archiveOps(cfg, 'archive'), ...(opts.discard ? { discard: opts.discard } : {}) }
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
           .append({
@@ -1046,6 +1070,14 @@ export class ProjectLifecycleService {
     return { ok: true, failed: r.unstopped }
   }
 
+  /** 删除项目时勾选删除 worktree 会丢的子仓库内容（TK-665，界面逐项确认用） */
+  async deletePreview(slug: string): Promise<NestedRisk[]> {
+    validateSlug(slug)
+    const cfg = await this.h.store.get(slug)
+    if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+    return cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps)
+  }
+
   /**
    * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
    * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
@@ -1056,9 +1088,13 @@ export class ProjectLifecycleService {
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
+    if (opts.worktrees) {
+      const unconfirmed = unconfirmedRisks(await cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
+      if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+    }
     const { failed } = await this.closeNow(slug)
     closeTimeline(this.h.deps.paths.projectDir(slug))
-    const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts))
+    const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts, this.h.deps.gitDeps))
     const skipped = report.items.filter((i) => !i.ok)
     console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)

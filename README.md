@@ -1,5 +1,7 @@
 # Flagship
 
+<p align="center"><img src="resources/mascot/lookout.png" alt="海獭船长在瞭望" width="160"></p>
+
 [中文](README.md) | [English](README.en.md)
 
 Flagship 是一个 macOS 桌面应用：把多个 [Claude Code](https://docs.claude.com/en/docs/claude-code) 会话组织成一支软件团队，为一个项目提供多 agent 协作的开发驾驶舱。
@@ -17,7 +19,7 @@ Flagship 是一个 macOS 桌面应用：把多个 [Claude Code](https://docs.cla
 | **triage** | 分诊用户输入和 app 事件，转给合适的会话；自己不做实质工作 |
 | **architect** | 需求讨论、维护需求文档、架构决策、拆解任务 |
 | **worker** | 在自己的 git worktree 中、在任务分支上实现任务；按档位分 H / M / L，按任务难度派单 |
-| **reviewer** | 在集成目录把任务分支合并进主工作分支，合并前跑完整检查，不通过就打回 |
+| **reviewer** | 在主工作目录把任务分支合并进主工作分支，合并前跑完整检查，不通过就打回 |
 | **task-manager** | 处理看板上的简单管理指令（调优先级、改标题、取消等），可直接建指令明确的小任务 |
 
 ```mermaid

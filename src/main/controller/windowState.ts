@@ -1,5 +1,6 @@
 
-import { appMergeLine } from '../../shared/appMerge'
+import { currentLine } from '../../shared/appMerge'
+import { fullTestLine } from '../../shared/fullTest'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
 import { loadAppState, serializeAppState, type AppState } from '../store/appState'
@@ -172,7 +173,8 @@ export class WindowStateService {
           return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
         }),
         ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),
-        ...(merging ? [{ session: 'app 合并', task: appMergeLine({ enabled: true, current: merging, queue: [], held: [] }) }] : [])
+        ...(merging ? [{ session: 'app 合并', task: currentLine(merging) }] : []),
+        ...(ctx.fullTest.working ? [{ session: '全量测试', task: fullTestLine(await ctx.fullTest.view()) }] : [])
       ]
     }
   }

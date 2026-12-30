@@ -314,7 +314,7 @@ describe('直改：不会合入用户没看过的内容', () => {
     expect((await board.getDiscussion(id)).status).toBe('settled')
   })
 
-  it('集成目录有挡住快进的改动：不合入并写明原因，清理后自动合入', async () => {
+  it('主工作目录有挡住快进的改动：不合入并写明原因，清理后自动合入', async () => {
     const integration = path.join(tmp, 'integration')
     await git(repo, 'worktree', 'add', '-q', integration, 'trunk')
     const app = boot()
@@ -322,7 +322,7 @@ describe('直改：不会合入用户没看过的内容', () => {
     await submit(app, id)
     await put(integration, 'src/a.ts', 'local\n')
     const before = await trunk()
-    expect(await act(app, id, 'merge')).toContain('集成目录不干净')
+    expect(await act(app, id, 'merge')).toContain('主工作目录不干净')
     expect(await trunk()).toBe(before)
     expect(await fs.readFile(path.join(integration, 'src/a.ts'), 'utf8')).toBe('local\n')
     await git(integration, 'checkout', '--', 'src/a.ts')

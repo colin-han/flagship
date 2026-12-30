@@ -6,7 +6,7 @@ export const WATCHDOG_FIELDS: Array<{ key: Exclude<keyof WatchdogThresholds, 'en
   { key: 'stuckBusyMin', label: '忙碌多久才可能算卡住', unit: '分钟' },
   { key: 'stuckSilentMin', label: '无输出多久才算卡住', unit: '分钟' },
   { key: 'offlineMin', label: '离线 / 失败多久后告警', unit: '分钟' },
-  { key: 'dirtyMin', label: '集成目录不干净多久后告警', unit: '分钟' },
+  { key: 'dirtyMin', label: '主工作目录不干净多久后告警', unit: '分钟' },
   { key: 'dedupeMin', label: '同一问题多久内不重复告警', unit: '分钟' },
   { key: 'mcpFailures', label: 'MCP 自检连续失败几次后告警', unit: '次' },
   { key: 'taskOwnerOfflineMin', label: '任务负责人离线多久后告警', unit: '分钟' },

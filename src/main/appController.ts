@@ -84,6 +84,7 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { SubRepoCandidate, SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -102,7 +103,7 @@ import { duBytes } from './git/projectArchive'
 import type { ArchiveConfirmPush } from '../shared/archiveRequest'
 import { StartedProjects } from '../shared/projectOrder'
 import { DEFAULT_RUN_MODE } from '../shared/dispatchRules'
-import { stressGate, stressGateText } from '../shared/stress'
+import { blockingFixesText, type FullTestView } from '../shared/fullTest'
 import { displayNameOfSessionName, labelOfSessionName } from '../shared/workerIdentity'
 
 // 设置读写集中在 settings.ts；这里转出供 index.ts / 测试沿用旧的导入路径。
@@ -161,7 +162,7 @@ export class AppController {
   /** 后台项目无事可做时自动关闭（TK-331） */
   readonly backgroundIdle: BackgroundIdleCloser
   readonly contexts_: ContextFactory
-  /** 集成目录不干净的明细与隔离区（TK-487） */
+  /** 主工作目录不干净的明细与隔离区（TK-487） */
   readonly integrationDirty: IntegrationDirtyOps
   readonly integrationSetup: IntegrationSetupOps
   readonly ptyHub: PtyHub
@@ -267,10 +268,10 @@ export class AppController {
           }
         }
       },
-      preview: (slug) => this.lifecycle.archivePreview(slug),
+      preview: (slug, packed, removals) => this.lifecycle.archivePreview(slug, packed, removals),
       planScope: (slug) => this.lifecycle.archivePlanScope(slug),
       dirBytes: (p) => (deps.archiveIo?.dirBytes ?? duBytes)(p),
-      archive: (windowId, slug, plan) => this.lifecycle.archiveProject(windowId, slug, { plan }),
+      archive: (windowId, slug, plan, discard) => this.lifecycle.archiveProject(windowId, slug, { plan, ...(discard ? { discard } : {}) }),
       windowExists: (id) => deps.host.exists(id),
       sendConfirm: (windowId, push) => {
         deps.host.send(windowId, IPC_PUSH.archiveConfirm, push)
@@ -339,7 +340,8 @@ export class AppController {
       timeline: async (slug, ref, text) => {
         await this.contexts.get(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'cross_project', ref, text })
       },
-      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug
+      nameOf: (slug) => this.contexts.get(slug)?.cfg.name ?? slug,
+      coordinatorChanged: () => void this.coordinator.checkFollowUps()
     })
     this.injection.onDelivered = (slug, key, session) => {
       const delivered = this.contexts.get(slug)
@@ -419,7 +421,7 @@ export class AppController {
       confirm: (info) => this.updates.confirmRelease(info),
       blocker: async () => {
         const ctx = this.contexts.get(this.selfProject)
-        return ctx ? stressGateText(stressGate(await ctx.board.listTasks())) : undefined
+        return ctx ? blockingFixesText(await ctx.board.listTasks()) : undefined
       }
     })
     this.sleepGuard = new SleepGuard({
@@ -526,7 +528,6 @@ export class AppController {
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
-      activeStress: async (slug) => this.contexts.get(slug)?.stress.running(),
       mergeStartedAt: async (cwd) => {
         try {
           const rel = (await (deps.update?.git ?? defaultGit)(cwd, ['rev-parse', '--git-path', 'MERGE_HEAD'])).trim()
@@ -780,7 +781,7 @@ export class AppController {
       crossProject: {
         peers: () => this.crossProject.peers(ctx.cfg.slug),
         ask: (project, body, kind) => this.crossProject.ask(ctx.cfg.slug, project, body, kind),
-        reply: (id, body, done) => this.crossProject.reply(ctx.cfg.slug, id, body, done),
+        reply: (id, body, done, rejected) => this.crossProject.reply(ctx.cfg.slug, id, body, done, rejected),
         thread: (id) => this.crossProject.thread(ctx.cfg.slug, id)
       },
       resources: {
@@ -797,24 +798,25 @@ export class AppController {
         cancel: (id) => this.resources.service.cancel(id, { project: ctx.cfg.slug })
       },
       deferMerge: (taskId, reason, detail) => {
-        // 新流程（TK-514 / TK-46，本机看板）：reviewer 在自己的 worktree 合并，集成目录的状态与它无关。
-        // 旧流程的「暂缓」在这里只会造成空转（tracker 检查的集成目录本来就干净 → 立即通知解除 → reviewer 再暂缓）。
+        // 新流程（TK-514 / TK-46，本机看板）：reviewer 在自己的 worktree 合并，主工作目录的状态与它无关。
+        // 旧流程的「暂缓」在这里只会造成空转（tracker 检查的主工作目录本来就干净 → 立即通知解除 → reviewer 再暂缓）。
         // 不记录暂缓、直接返回引导文字，让 reviewer 按新流程重做。
         const reviewerCwd = ctx.cfg.sessions.find((s) => s.role === 'reviewer')?.cwd
         if (reviewerCwd === 'worktree') {
-          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要集成目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并前检查、提交，主工作分支由 app 快进。`
+          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要主工作目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并前检查、提交，主工作分支由 app 快进。`
         }
         ctx.mergeDefer.defer(taskId, reason, detail)
         return undefined
       },
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
+      subRepos: ctx.subRepos,
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       research: {
         start: (i) => ctx.research.start(i),
         cancel: (id) => ctx.research.cancel(id, 'lead'),
         get: async (id) => fullText(await ctx.research.store.get(id))
       },
-      stress: ctx.stress,
+      phaseBlock: (id) => ctx.fullTest.phaseBlock(id),
       architectWaits: ctx.architectWaits,
       // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
       discussionGate: (taskId, action) => {
@@ -853,7 +855,13 @@ export class AppController {
       .catch((e: unknown) => console.error('[守护] 写入事件失败：', errMsg(e)))
   }
 
+  /** app 退出：立即结束全部项目的 watch 脚本（进程组）。正常退出与 e2e 收尾都走这里（TK-671）。 */
+  stopMonitorsForExit(): void {
+    for (const ctx of this.contexts.values()) ctx.monitors.stopForExit()
+  }
+
   dispose(): void {
+    this.stopMonitorsForExit()
     this.resources.dispose()
     this.external.service.dispose()
     this.smartNetwork.dispose()
@@ -861,12 +869,13 @@ export class AppController {
     this.backgroundIdle.dispose()
     this.updater.stop()
     this.restartGate.dispose()
-    // 正在跑的集成目录初始化是独立进程组，app 退出要结束它
+    // 正在跑的主工作目录初始化是独立进程组，app 退出要结束它
     this.setup.integration.abortAll()
     for (const ctx of this.contexts.values()) {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
       ctx.appMerge.stop()
+      ctx.fullTest.stop()
       ctx.research.stop()
       ctx.quick.stop()
     }
@@ -1038,7 +1047,10 @@ export class AppController {
   checkSchedules(...a: Parameters<TaskCycleService['checkSchedules']>): ReturnType<TaskCycleService['checkSchedules']> { return this.taskCycle.checkSchedules(...a) }
   /** 定期作废超过 10 分钟没被接收的跨项目话题（TK-361） */
   startCrossProject(): void {
-    this.crossProjectTimer ??= setInterval(() => void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e))), SWEEP_INTERVAL_MS)
+    this.crossProjectTimer ??= setInterval(() => {
+      void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e)))
+      void this.coordinator.checkFollowUps()
+    }, SWEEP_INTERVAL_MS)
   }
   startSchedulers(...a: Parameters<TaskCycleService['startSchedulers']>): ReturnType<TaskCycleService['startSchedulers']> { return this.taskCycle.startSchedulers(...a) }
   checkSchedulers(...a: Parameters<TaskCycleService['checkSchedulers']>): ReturnType<TaskCycleService['checkSchedulers']> { return this.taskCycle.checkSchedulers(...a) }
@@ -1095,8 +1107,14 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
+  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
+  async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
+  async fullTestView(windowId: WindowId): Promise<FullTestView | null> { return (await this.contextOf(windowId)?.fullTest.view()) ?? null }
+  async fullTestLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).fullTest.log()) ?? null }
+  fullTestStart(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.runNow() }
+  fullTestCancel(windowId: WindowId): Promise<void> { return this.requireBound(windowId).fullTest.cancel() }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }
   appMergeRetry(windowId: WindowId, taskId: string): Promise<void> { return this.requireBound(windowId).appMerge.retry(taskId) }
   acknowledgeIssue(windowId: WindowId, issueKey: string): Promise<void> { return this.requireBound(windowId).issues.acknowledge(issueKey) }
@@ -1104,6 +1122,7 @@ export class AppController {
   setWorkerDisabled(...a: Parameters<WorkerConfigService['setWorkerDisabled']>): ReturnType<WorkerConfigService['setWorkerDisabled']> { return this.workers.setWorkerDisabled(...a) }
   removeWorker(...a: Parameters<WorkerConfigService['removeWorker']>): ReturnType<WorkerConfigService['removeWorker']> { return this.workers.removeWorker(...a) }
   createMonitorSession(...a: Parameters<WorkerConfigService['createMonitorSession']>): ReturnType<WorkerConfigService['createMonitorSession']> { return this.workers.createMonitorSession(...a) }
+  setMonitorCwd(...a: Parameters<WorkerConfigService['setMonitorCwd']>): ReturnType<WorkerConfigService['setMonitorCwd']> { return this.workers.setMonitorCwd(...a) }
   removeMonitorSession(...a: Parameters<WorkerConfigService['removeMonitorSession']>): ReturnType<WorkerConfigService['removeMonitorSession']> { return this.workers.removeMonitorSession(...a) }
   restartSessionsOf(...a: Parameters<WorkerConfigService['restartSessionsOf']>): ReturnType<WorkerConfigService['restartSessionsOf']> { return this.workers.restartSessionsOf(...a) }
   restartSessionsOfWindow(...a: Parameters<WorkerConfigService['restartSessionsOfWindow']>): ReturnType<WorkerConfigService['restartSessionsOfWindow']> { return this.workers.restartSessionsOfWindow(...a) }
@@ -1237,6 +1256,7 @@ export class AppController {
     this.pendingOverviewConfirm = undefined
     return p
   }
+  deletePreview(...a: Parameters<ProjectLifecycleService['deletePreview']>): ReturnType<ProjectLifecycleService['deletePreview']> { return this.lifecycle.deletePreview(...a) }
   archiveInfo(...a: Parameters<ProjectLifecycleService['archiveInfo']>): ReturnType<ProjectLifecycleService['archiveInfo']> { return this.lifecycle.archiveInfo(...a) }
   archivePreview(...a: Parameters<ProjectLifecycleService['archivePreview']>): ReturnType<ProjectLifecycleService['archivePreview']> { return this.lifecycle.archivePreview(...a) }
   archiveProject(...a: Parameters<ProjectLifecycleService['archiveProject']>): ReturnType<ProjectLifecycleService['archiveProject']> { return this.lifecycle.archiveProject(...a) }

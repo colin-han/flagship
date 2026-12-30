@@ -11,11 +11,15 @@ let events: EventLog
 let board: BoardStore
 let svc: TaskCycleService
 let injected: Array<{ to: string; key: string; text: string }>
+let blocked: string | undefined
+let asked: string[]
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'phasecomplete-'))
   events = new EventLog(dir)
   board = new BoardStore(dir, events)
-  const ctx = { activated: true, cfg: { slug: 'p' }, board, events, sessionNames: { architect: 'p-architect' } }
+  const ctx = { activated: true, cfg: { slug: 'p' }, board, events, sessionNames: { architect: 'p-architect' }, fullTest: { phaseBlock: async (id: string) => (asked.push(id), blocked) } }
+  blocked = undefined
+  asked = []
   injected = []
   const injectorFor = (_c: unknown, to: string): { enqueueOnce: (key: string, text: string) => void } => ({ enqueueOnce: (key, text) => void injected.push({ to, key, text }) })
   svc = new TaskCycleService({ contexts: new Map([['p', ctx]]), injectorFor } as unknown as TaskCycleServiceHost)
@@ -66,19 +70,17 @@ describe('阶段完成检测（TK-182）', () => {
   })
 })
 
-describe('压力段门槛（D-89 / TK-438）', () => {
-  it('阶段任务都收尾但压力段未清零（待跑 / 修复中）：不判定完成；清零后照常通知', async () => {
+describe('全量测试门槛', () => {
+  it('阶段任务都收尾、全量测试还没通过：不判定完成；通过后的下一轮照常通知', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
     await mkT('A', 'P-1')
+    blocked = '阶段完成前要先通过一次全量测试'
+    await svc.checkPhases()
+    expect(asked).toEqual([]) // 任务没做完时不问，不会提前跑
     await finish('TK-1')
-    await board.updateTask('TK-1', 'app', { stressPending: { at: '2026-12-01T00:00:00Z' } })
     await svc.checkPhases()
-    expect(injected).toEqual([])
-    await board.updateTask('TK-1', 'app', { stressPending: null })
-    const fix = await board.createTask({ title: '修复压力段', body: 'b', priority: 'P0', createdBy: 'app', stressCheck: true, stressFix: { run: 1, failedTests: ['x'] } })
-    await svc.checkPhases()
-    expect(injected).toEqual([])
-    await finish(fix.id)
+    expect([asked, injected]).toEqual([['P-1'], []])
+    blocked = undefined
     await svc.checkPhases()
     expect(injected.map((x) => x.key)).toEqual(['phase-auto:P-1'])
   })

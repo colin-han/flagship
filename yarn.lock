@@ -3857,7 +3857,7 @@ __metadata:
     lucide-react: "npm:^1.73.0"
     memfs: "npm:4.80.1"
     mermaid: "npm:^11.17.2"
-    node-pty: "npm:^1.1.0"
+    node-pty: "patch:node-pty@npm%3A1.1.0#~/patches/node-pty-npm-1.1.0-5cca56bd14.patch"
     pinyin-pro: "npm:^3.29.5"
     proper-lockfile: "npm:^4.1.2"
     react: "npm:^19.3.1"
@@ -5888,13 +5888,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-pty@npm:^1.1.0":
+"node-pty@npm:1.1.0":
   version: 1.1.0
   resolution: "node-pty@npm:1.1.0"
   dependencies:
     node-addon-api: "npm:^7.1.0"
     node-gyp: "npm:latest"
   checksum: 10c0/e527305263da36d554b7d2116aee6430b898675fc50e7bd82fbd762f14cb6b948fb8d997736af1f70d76bf9ffd4f5179bc1ed1d8002567dfcf3b29f039291798
+  languageName: node
+  linkType: hard
+
+"node-pty@patch:node-pty@npm%3A1.1.0#~/patches/node-pty-npm-1.1.0-5cca56bd14.patch":
+  version: 1.1.0
+  resolution: "node-pty@patch:node-pty@npm%3A1.1.0#~/patches/node-pty-npm-1.1.0-5cca56bd14.patch::version=1.1.0&hash=33b524"
+  dependencies:
+    node-addon-api: "npm:^7.1.0"
+    node-gyp: "npm:latest"
+  checksum: 10c0/83401cc1ddc88fd3bca5fdd781398232525043ec954af52cc60206edf90a3c8b8a277aeffbd6c622000994ae05a129e997f2ca74f23de989eafbca31e71be1ff
   languageName: node
   linkType: hard
 

@@ -6,7 +6,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, fillNewProjectI
 import { screenshotPath } from './helpers/env'
 
 /**
- * 右栏「文件」页（TK-32）：集成目录文件树（已跟踪 + 未跟踪未忽略）、点击文件在详情面板预览、
+ * 右栏「文件」页（TK-32）：主工作目录文件树（已跟踪 + 未跟踪未忽略）、点击文件在详情面板预览、
  * 已绑定讨论的 md 点击直接打开该讨论、当前文件在树里高亮并自动定位。
  */
 
@@ -36,7 +36,7 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await createProjectViaUi(window, { name: 'Files', repoPath: app.env.repoPath })
   await expect(window.getByTestId('project-switch')).toContainText('Files', { timeout: 30_000 })
 
-  // 集成目录里造文件：未跟踪的普通文本 + 将要绑定讨论的 md（docs 一级默认展开）；再种两条绑定讨论
+  // 主工作目录里造文件：未跟踪的普通文本 + 将要绑定讨论的 md（docs 一级默认展开）；再种两条绑定讨论
   // src/main/controller 是连续单目录链（TK-39 合并行）；notes.md 用来验证自动定位展开链
   writeFileSync(join(app.env.repoPath, 'notes.txt'), '普通文本内容\n')
   mkdirSync(join(app.env.repoPath, 'docs', 'guide'), { recursive: true })

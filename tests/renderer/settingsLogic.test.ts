@@ -191,6 +191,8 @@ describe('coordinator', () => {
     expect(buildPatch(v, { ...formOf(v), coordinator: true }).patch).toEqual({ coordinator: true })
     const on = view({ coordinator: true, coordinatorSlot: 'plan' })
     expect(buildPatch(on, { ...formOf(on), coordinator: false }).patch).toEqual({ coordinator: null })
+    expect(formOf(v).coordinatorResources).toBe(false)
+    expect(buildPatch(on, { ...formOf(on), coordinatorResources: true }).patch).toEqual({ coordinatorResources: true })
   })
 })
 

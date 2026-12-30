@@ -31,10 +31,10 @@ describe('classifyEvent', () => {
     expect(classify(ev('session_status', '会话 p-worker-1 状态：idle → busy', 'p-worker-1'))).toBeUndefined()
   })
 
-  it('集成目录初始化失败（不挂在会话上）通知，点击只打开项目', () => {
-    const c = classify(ev('error', 'worktree 初始化失败（集成目录）：退出码 1，日志：/l', undefined, 'flagship'))
-    expect(c).toMatchObject({ key: 'integration-setup', title: 'Proj：集成目录初始化失败', ref: '' })
-    expect(classify(ev('worktree_setup', 'worktree 初始化完成（集成目录），日志：/l', undefined, 'flagship'))).toBeUndefined()
+  it('主工作目录初始化失败（不挂在会话上）通知，点击只打开项目', () => {
+    const c = classify(ev('error', 'worktree 初始化失败（主工作目录）：退出码 1，日志：/l', undefined, 'flagship'))
+    expect(c).toMatchObject({ key: 'integration-setup', title: 'Proj：主工作目录初始化失败', ref: '' })
+    expect(classify(ev('worktree_setup', 'worktree 初始化完成（主工作目录），日志：/l', undefined, 'flagship'))).toBeUndefined()
   })
 
   it('其他 error（如向 triage 注入失败、非会话 ref）与普通事件不通知', () => {

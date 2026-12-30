@@ -105,7 +105,7 @@ export function DiscussionForm({ discussionId, formKey, questions, answered }: {
   const [busy, setBusy] = useState(false)
   const readOnly = answered !== undefined
   const complete = isFormComplete(questions, answers)
-  // 尝试性主任务的确认：选了「放弃」要再确认一次，写明会取消什么
+  // 尝试性父任务的确认：选了「放弃」要再确认一次，写明会取消什么
   const main = useStore((s) => (readOnly ? undefined : s.tasks.find((t) => t.main?.confirm === discussionId)))
   const abandoning = main !== undefined && answers[CONFIRM_QUESTION_ID]?.picked[0] === CONFIRM_ABANDON_PICK
   const [armed, setArmed] = useState(false)

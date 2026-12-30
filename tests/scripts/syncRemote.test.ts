@@ -7,7 +7,7 @@ import { REAL_PROCESS_TIMEOUT_MS } from '../helpers/timeouts'
 
 /**
  * sync-remote.sh 的脚本测试（D-3 定期同步远端）：在临时仓库里真实运行脚本。
- * 环境：bare 远端（origin）+ 一个 clone 模拟集成目录（develop 检出、main 未检出）。
+ * 环境：bare 远端（origin）+ 一个 clone 模拟主工作目录（develop 检出、main 未检出）。
  * 远端上的新提交用 commit-tree + push 产生，不碰本地分支。
  * 每个用例的初始环境完全一致（TK-83）：只建一次模板，各用例整目录拷贝再改远端路径，
  * 省去每个用例 14 次初始化 git（进程数守护见 tests/helpers/processLimit.ts）。

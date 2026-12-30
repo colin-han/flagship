@@ -2,7 +2,6 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
 import { isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '@flagship/board-core'
 import { autoAdvanceMessage } from '../../shared/phases'
-import { stressCleared, stressGate } from '../../shared/stress'
 import { isProjectHibernated } from '../../shared/hibernate'
 import { countTaskChanges, countUnfinished, DEFAULT_TASK_REVIEW_INTERVAL_MIN, reviewMessage, shouldReview } from '../project/taskReview'
 import { DependencyNotices, dependencyMessage, findDependencyIssues } from '../project/dependencyCheck'
@@ -72,8 +71,8 @@ export class TaskCycleService {
       void this.checkReasons()
       void this.checkDispatch()
       void this.checkPhases()
-      // 压力段兜底（TK-438）：待合并队列被取消 / 清空等不经过 merge_result 的情况，也能在空闲时通知 reviewer 补跑（同一批待跑项只通知一次）
-      for (const ctx of this.h.contexts.values()) if (ctx.activated) void ctx.stress.maybeNotify().catch((e: unknown) => console.error(`[压力段] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e)))
+      // 全量测试：每晚到点、等待的原因解除
+      for (const ctx of this.h.contexts.values()) if (ctx.activated) void ctx.fullTest.tick().catch((e: unknown) => console.error(`[全量测试] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e)))
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()
       void this.h.workers.enforceAllDisabled()
@@ -243,8 +242,8 @@ export class TaskCycleService {
       return
     }
     if (!isPhaseComplete(active.id, tasks)) return
-    // 压力段未清零（D-89 / TK-438：有待跑项或未完成的修复任务）：不判定完成、不自动进入下一阶段；清零后的下一轮检测再通知
-    if (!stressCleared(stressGate(tasks))) return
+    // 先通过一次全量测试（没有就排上），通过后的下一轮检测再通知
+    if ((await ctx.fullTest.phaseBlock(active.id)) !== undefined) return
     const next = sortPhases(phases).find((p) => p.status === 'planned')
     const { finished: done, total } = phaseProgress(active.id, tasks)
     if (active.autoAdvance) {
@@ -307,7 +306,7 @@ export class TaskCycleService {
   }
 
   /**
-   * 子任务与主任务验收：派出前主任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
+   * 子任务与父任务验收：派出前父任务分支要先同步主工作分支（docs/requirements/subtasks.md）。
    * 正在同步时给它留着 worker，同步完马上派；短时间内同步不了的，worker 先去做别的。
    */
   private async planWithMains(ctx: ProjectContext, input: DispatchInput): Promise<DispatchPlan> {

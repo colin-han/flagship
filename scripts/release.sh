@@ -5,11 +5,12 @@
 #   - 安装包签名见 scripts/sign-mac.sh：没有签名证书时自动回退 ad-hoc 并提示，不会失败；
 #   - 没装 Volta 时检查命令改用 PATH 里的 yarn。
 # 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
-# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-stress-pending] [--remote <名>]...     （默认 patch）
+# 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-test-failures] [--commit <提交>] [--remote <名>]...     （默认 patch）
+# --commit：发布 develop 上的这个提交（必须是 develop 当前或更早的提交），合并、敏感信息扫描、版本号都以它为准；
+#   develop 已有更新的提交时不动 develop，版本号提交留在 main，下一次发布合并时带上。
 #
-# 压力段未清零时拒绝发布（D-89 / TK-438）：reviewer 合并时只跑轻量段，需要压力段的任务合并后进入待跑清单、空闲时补跑，失败由 app 建修复任务。
-#   有待跑项或未完成的压力段修复任务时，app 在 <git 公共目录>/flagship-stress-pending 写入清单（每行：pending|fix<TAB>任务号<TAB>说明），清零后删除。
-#   文件存在时本脚本在动任何东西之前报错退出（含 --dry-run）；--allow-stress-pending 显式跳过（只输出警告）。
+# 全量测试发现的稳定失败还没修好时拒绝发布：app 在 <git 公共目录>/flagship-release-blocked 写入修复任务（每行：fix<TAB>任务号<TAB>说明），修好后删除。
+#   文件存在时本脚本在动任何东西之前报错退出（含 --dry-run）；--allow-test-failures 显式跳过（只输出警告）。旧名 flagship-stress-pending / --allow-stress-pending 仍认。
 #
 # 远端同步与版本号（TK-346）：推送前远端可能已有别处发布的 main / tag（D-58），所以发布前先
 #   1. `git fetch --no-tags <远端>` 拉取全部目标远端的分支，并用 `git ls-remote --tags` 读远端 tag 名（不写入本地：本地与远端同名但指向不同的旧 tag 会让 fetch --tags 被拒）（即会推送的远端：--remote 指定的或 git remote 列出的全部；--no-push 时不涉及远端，跳过本步）；
@@ -51,7 +52,7 @@
 set -euo pipefail
 
 # 整个脚本包在函数里再调用：bash 会先完整解析函数体再执行，
-# 之后 develop 快进（可能改写集成目录里的本脚本文件）不会影响正在运行的脚本。
+# 之后 develop 快进（可能改写主工作目录里的本脚本文件）不会影响正在运行的脚本。
 main() {
 
 SYNC_DEVELOP=1
@@ -60,14 +61,19 @@ PUSH=1
 REMOTE_ARGS=()
 BUMP=""
 DRY_RUN=0
-ALLOW_STRESS_PENDING=0
+ALLOW_TEST_FAILURES=0
+COMMIT=""
 while [ $# -gt 0 ]; do
   arg="$1"; shift
   case "$arg" in
     --no-sync-develop) SYNC_DEVELOP=0 ;;
     --no-push) PUSH=0 ;;
     --dry-run) DRY_RUN=1 ;;
-    --allow-stress-pending) ALLOW_STRESS_PENDING=1 ;;
+    # --allow-stress-pending 是旧名，旧版 app 与习惯用法仍可用
+    --allow-test-failures|--allow-stress-pending) ALLOW_TEST_FAILURES=1 ;;
+    --commit)
+      [ $# -gt 0 ] || { echo "[release] 错误：--commit 需要提交号" >&2; exit 1; }
+      COMMIT="$1"; shift ;;
     --remote)
       [ $# -gt 0 ] || { echo "[release] 错误：--remote 需要远端名" >&2; exit 1; }
       REMOTE_ARGS+=("$1"); shift ;;
@@ -108,22 +114,33 @@ $YARN_CMD build"
 CHECKS="${RELEASE_CHECK_COMMANDS:-$DEFAULT_CHECKS}"
 
 # --- 1. 前置校验（全部在动任何东西之前，快速失败） ---
-# 压力段未清零（app 写的标记，TK-438）时拒绝发布：有已合并但还没跑压力段的任务，或压力段失败还没修好
-STRESS_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-stress-pending"
-if [ -f "$STRESS_FILE" ]; then
-  if [ "$ALLOW_STRESS_PENDING" = 1 ]; then
-    echo "[release] 警告：压力段未清零（--allow-stress-pending 已跳过拦截）：" >&2
-    sed 's/^/[release]   /' "$STRESS_FILE" >&2
+# 全量测试发现的问题还没修好（app 写的标记）时拒绝发布
+GIT_COMMON="$(g rev-parse --path-format=absolute --git-common-dir)"
+# flagship-stress-pending 是旧文件名：旧版 app 只写它
+BLOCK_FILE="$GIT_COMMON/flagship-release-blocked"
+[ -f "$BLOCK_FILE" ] || BLOCK_FILE="$GIT_COMMON/flagship-stress-pending"
+if [ -f "$BLOCK_FILE" ]; then
+  if [ "$ALLOW_TEST_FAILURES" = 1 ]; then
+    echo "[release] 警告：全量测试发现的问题还没修好（--allow-test-failures 已跳过拦截）：" >&2
+    sed 's/^/[release]   /' "$BLOCK_FILE" >&2
   else
-    echo "[release] 压力段未清零：" >&2
-    sed 's/^/[release]   /' "$STRESS_FILE" >&2
-    die "压力段未清零（$(cut -f2 "$STRESS_FILE" | tr '\n' ' ' | sed 's/ *$//')）：待跑的压力段跑完、修复任务合并后再发布；确需发布用 --allow-stress-pending"
+    echo "[release] 全量测试发现的问题还没修好：" >&2
+    sed 's/^/[release]   /' "$BLOCK_FILE" >&2
+    die "全量测试发现的问题还没修好（$(cut -f2 "$BLOCK_FILE" | tr '\n' ' ' | sed 's/ *$//')）：修复任务合并后再发布；确需发布用 --allow-test-failures"
   fi
 fi
 g rev-parse --verify --quiet "refs/heads/main" >/dev/null || die "仓库中不存在 main 分支"
 g rev-parse --verify --quiet "refs/heads/develop" >/dev/null || die "仓库中不存在 develop 分支"
 OLD_MAIN="$(g rev-parse refs/heads/main)"
 DEVELOP_SHA="$(g rev-parse refs/heads/develop)"
+# --commit：只发布 develop 上的这个提交（测过的那个），之后合入的留到下一次
+OLDER_COMMIT=0
+if [ -n "$COMMIT" ]; then
+  target="$(g rev-parse --verify --quiet "$COMMIT^{commit}")" || die "找不到提交 $COMMIT"
+  g merge-base --is-ancestor "$target" "$DEVELOP_SHA" || die "提交 $COMMIT 不在 develop 上"
+  [ "$target" = "$DEVELOP_SHA" ] || OLDER_COMMIT=1
+  DEVELOP_SHA="$target"
+fi
 
 if g merge-base --is-ancestor "$DEVELOP_SHA" "$OLD_MAIN"; then
   die "develop 没有 main 之外的新提交，没有可发布的内容"
@@ -295,14 +312,20 @@ sync_develop() {
   if [ "$SYNC_DEVELOP" != 1 ]; then SYNC_STATE="skipped"; SYNC_REASON="已指定 --no-sync-develop"; return 0; fi
   cur="$(g rev-parse refs/heads/develop)"
   if [ "$cur" = "$target" ]; then SYNC_STATE="synced"; SYNC_REASON=""; return 0; fi
+  if [ "$OLDER_COMMIT" = 1 ] && ! g merge-base --is-ancestor "$cur" "$target"; then
+    # 指定了较早的提交：版本号提交留在 main，下一次发布把 develop 合进来时自然带上
+    SYNC_STATE="skipped"; SYNC_REASON="develop 在指定的提交之后还有新提交，不动 develop，下次发布时合并"
+    info "提示：$SYNC_REASON"
+    return 0
+  fi
   if ! g merge-base --is-ancestor "$cur" "$target"; then
     SYNC_STATE="unsynced"; SYNC_REASON="develop 在发布期间有新提交，无法快进到${label}"
-    info "提示：${SYNC_REASON}；请在下次发布时自然合并，或执行 git -C <集成目录> merge --no-ff main"
+    info "提示：${SYNC_REASON}；请在下次发布时自然合并，或执行 git -C <主工作目录> merge --no-ff main"
     return 0
   fi
   LOCK_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"
   echo "$$" > "$LOCK_FILE"
-  # app 正在集成目录写入 Artifact（TK-339，flagship-artifact.lock）：先写发布锁、再等它结束（app 看到发布锁会让路），最多等 ARTIFACT_LOCK_WAIT 秒
+  # app 正在主工作目录写入 Artifact（TK-339，flagship-artifact.lock）：先写发布锁、再等它结束（app 看到发布锁会让路），最多等 ARTIFACT_LOCK_WAIT 秒
   local artifact_lock waited=0
   artifact_lock="$(dirname "$LOCK_FILE")/flagship-artifact.lock"
   while [ -e "$artifact_lock" ] && [ "$waited" -lt "${ARTIFACT_LOCK_WAIT:-60}" ]; do
@@ -310,14 +333,14 @@ sync_develop() {
   done
   if [ -e "$artifact_lock" ]; then
     SYNC_STATE="unsynced"; SYNC_REASON="app 正在写入 Artifact（flagship-artifact.lock 超过 ${ARTIFACT_LOCK_WAIT:-60} 秒仍在），未快进到${label}"
-    info "提示：${SYNC_REASON}；稍后可执行 git -C <集成目录> merge --ff-only ${target}"
+    info "提示：${SYNC_REASON}；稍后可执行 git -C <主工作目录> merge --ff-only ${target}"
     rm -f "$LOCK_FILE"; LOCK_FILE=""
     return 0
   fi
   wt="$(g worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch refs\/heads\/develop$/{print p; exit}')"
   if [ -n "$wt" ]; then
     if [ -n "$(git -C "$wt" status --porcelain)" ] || git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
-      SYNC_STATE="unsynced"; SYNC_REASON="develop 所在的集成目录 $wt 不干净或正在合并，未快进到${label}"
+      SYNC_STATE="unsynced"; SYNC_REASON="develop 所在的主工作目录 $wt 不干净或正在合并，未快进到${label}"
       info "提示：${SYNC_REASON}；清理后可执行 git -C $wt merge --ff-only ${target}"
     elif git -C "$wt" merge --ff-only "$target" >/dev/null 2>&1; then
       SYNC_STATE="synced"; SYNC_REASON=""
@@ -369,7 +392,11 @@ if [ "${#REMOTE_MAINS[@]}" -gt 0 ]; then
   done
 fi
 info "合并 develop 到 $RELEASE_BRANCH"
-merge_or_die "develop" --no-ff develop
+if [ "$OLDER_COMMIT" = 1 ]; then
+  merge_or_die "develop" --no-ff -m "Merge branch 'develop' at $(echo "$DEVELOP_SHA" | cut -c1-7) into $RELEASE_BRANCH" "$DEVELOP_SHA"
+else
+  merge_or_die "develop" --no-ff develop
+fi
 
 # 合入远端后发布分支上的版本号不能超过将要发布的版本（远端与 develop 的 package.json 版本不一致时的兜底）
 MERGED_VERSION="$(git -C "$WORKTREE" show HEAD:package.json | $NODE_CMD -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')" || die "无法读取合入后 package.json 的版本号"

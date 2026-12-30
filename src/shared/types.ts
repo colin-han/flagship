@@ -63,6 +63,8 @@ export interface ProjectSettingsPatch {
   directToArchitect?: boolean | null
   /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
   appMerge?: boolean | null
+  /** 登记的子仓库：整体替换；空数组 / null = 取消登记。打开「app 自动合并」时不能登记 */
+  subRepos?: import('./subRepos').SubRepoConfig[] | null
   /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
   research?: boolean | null
   /** 调研助手用哪个模型槽位；null = 缺省（M 档 worker） */
@@ -93,12 +95,14 @@ export interface ProjectConfig {
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
-  /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以集成目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
+  /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以主工作目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
   artifactDir?: string
   /** 消息直达 Architect（TK-555，lead-slot.md §4）：打开后停用 triage 与 task-manager；缺省关闭。见 shared/roleSwitches.ts */
   directToArchitect?: boolean
   /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
   appMerge?: boolean
+  /** 登记的子仓库（docs/requirements/multi-repo.md）；缺省 = 没有登记，合并时只看主仓库 */
+  subRepos?: import('./subRepos').SubRepoConfig[]
   /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */
   research?: boolean
   /** 调研助手用的模型槽位；缺省 M 档 worker */
@@ -132,11 +136,9 @@ export interface Rejection {
   /** 失败命令的输出尾部（reason=checks_failed） */
   checkOutput?: string
 }
-/** reviewer 正在合并（TK-434）或跑压力段（TK-438，kind=stress，taskIds = 覆盖的任务） */
+/** reviewer 正在合并（TK-434） */
 export interface MergingInfo {
-  kind?: 'merge' | 'stress'
   taskId?: string
-  taskIds?: string[]
   minutes: number
 }
 
@@ -160,32 +162,18 @@ export interface Task extends BoardTask {
   mergedAt?: string
   /** 无法判定合并提交（存量任务回填不到）：留在待发布组，可手动标为已完成 */
   mergeUnknown?: boolean
+  /** 最近一次请求合并时记下的子仓库改动；空数组 = 查过、没有改动，缺省 = 当时没有登记子仓库 */
+  subRepoChanges?: import('./subRepos').SubRepoChange[]
+  /** reviewer 没按提交号核对、写明理由放行 */
+  subRepoWaiver?: string
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string
   /** 每天时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
-  /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
-  stressCheck?: boolean
-  /** 待跑压力段（TK-438）：标记了 stressCheck 的任务合并后由 app 写入，压力段补跑（通过或失败）后清除 */
-  stressPending?: StressPendingInfo
-  /** 压力段修复任务（TK-438）：压力段失败时 app 自动建；未完成期间这些用例算「已知失败」，且禁止发布 / 阶段完成 */
-  stressFix?: StressFixInfo
+  /** 全量测试建的修复任务（稳定失败未修好时不能发布，阶段也不能完成） */
+  testFix?: import('./fullTest').TestFixInfo
   /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
   resources?: import('./resources').TaskResourceClaim[]
-}
-/** 待跑压力段（TK-438）：合并提交与进入清单的时间 */
-export interface StressPendingInfo {
-  /** 合并进主工作分支的提交（可能缺省） */
-  commit?: string
-  /** ISO */
-  at: string
-}
-/** 压力段修复任务的标记（TK-438）：失败用例与出问题的那次压力段 */
-export interface StressFixInfo {
-  /** 第几次压力段（时间线里的「压力段 #n」） */
-  run: number
-  /** 这个任务负责修的失败用例（已知失败） */
-  failedTests: string[]
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
 /** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
@@ -272,7 +260,9 @@ export type EventKind =
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
-  /** 压力段（D-89 / TK-438）：开始 / 结束（覆盖的任务、结果、耗时） */
+  /** 全量测试：开始、结束、跳过、停下 */
+  | 'full_test'
+  /** 已删除的压力段留下的历史记录，只用于显示 */
   | 'stress_check'
   | 'session_started'
   | 'session_status'
@@ -437,7 +427,7 @@ export interface SessionRuntime {
   strays?: StrayInfo[]
   /** 会话进程（claude 后台会话）的 pid；巡检据此扫描它的子孙进程 */
   pid?: number
-  /** reviewer 的集成目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
+  /** reviewer 的主工作目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
   merging?: MergingInfo
   /** 会话下运行时间超过阈值的命令（巡检）：左栏显示 ⏱，可终止 */
   longRunning?: LongRunningCmd[]
@@ -455,7 +445,7 @@ export interface SessionRuntime {
   profileFallback?: string
   /** 使用的智能 Profile 正等待网络确认（TK-333）：值为智能 Profile 名；期间会话不启动（状态保持 dormant），不派单、不催办；左栏显示「等待网络确认」 */
   networkHold?: string
-  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
+  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 主工作目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
   /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */
   taskAlert?: string
@@ -503,7 +493,7 @@ export interface WatchdogThresholds {
   stuckSilentMin: number
   /** 会话离线 / 失败（且不是用户手动停止）持续多少分钟才告警（避开启动 / 重启的瞬时状态） */
   offlineMin: number
-  /** reviewer 的集成目录持续多少分钟不干净才告警 */
+  /** reviewer 的主工作目录持续多少分钟不干净才告警 */
   dirtyMin: number
   /** 同一问题多少分钟内不重复告警 */
   dedupeMin: number
@@ -588,6 +578,8 @@ export interface AppSettings {
   showActivity?: boolean
   /** 跨项目协调者（docs/requirements/coordinator.md），默认 false */
   coordinator?: boolean
+  /** 由协调者安排资源：发放独占和互斥资源前先问它（resources.md §6.6）；coordinator 打开才有效，默认 false */
+  coordinatorResources?: boolean
   /** 协调者用哪个模型槽位；缺省 worker-middle */
   coordinatorSlot?: ModelSlot
   /** Flagship 启动的会话中禁用的插件（`name@marketplace`）；缺省 = 默认列表（cc-plugin-you-should-know@builtin），空数组 = 不禁用；只写进会话 --settings，不改用户级配置（TK-143） */

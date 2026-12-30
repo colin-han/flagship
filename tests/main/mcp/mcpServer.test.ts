@@ -66,10 +66,12 @@ let archivePlans: Array<[string, unknown, unknown]> = []
 /** 本用例的项目设置覆盖 */
 let projectOver: Partial<ProjectConfig> = {}
 let researchCalls: unknown[][] = []
-let stressCalls: unknown[][]
+let blockedPhase: string | undefined
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
 let landCalls: Array<[string, PendingLanding]>
+/** 子仓库核对的替身；undefined = 不接 */
+let subRepos: ToolContext['subRepos']
 let wakes: string[][]
 let renames: Array<[string, string]>
 let disables: string[]
@@ -139,7 +141,7 @@ beforeEach(async () => {
   archivePlans = []
   projectOver = {}
   researchCalls = []
-  stressCalls = []
+  blockedPhase = undefined
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
   port = await freePort()
@@ -186,17 +188,7 @@ beforeEach(async () => {
           landCalls.push([taskId, landing])
           return landNext
         },
-        stress: {
-          start: async (actor) => {
-            stressCalls.push(['start', actor])
-            return '已开始压力段 #1'
-          },
-          finish: async (input, actor) => {
-            stressCalls.push(['finish', input, actor])
-            return '已记录'
-          },
-          status: async () => '没有正在跑的压力段'
-        },
+        phaseBlock: async (id) => (id === blockedPhase ? '阶段完成前要先通过一次全量测试' : undefined),
         // 与 appController 相同的接线：把关用真实的 TaskDiscussionSync（本机看板 D-10 / TK-62）
         discussionGate: async (taskId, action) => {
           const gate = new TaskDiscussionSync({
@@ -227,6 +219,7 @@ beforeEach(async () => {
             throw new Error('未用到')
           }
         },
+        ...(subRepos ? { subRepos } : {}),
         branchExists: (b) => Promise.resolve(existingBranches.has(b)),
         currentSlug: 'p',
         attachmentsDir: join(dir, 'attachments'),
@@ -436,6 +429,97 @@ describe('mcp server', () => {
     // 已不在 review：不再快进
     expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee' })).isError).toBe(true)
     expect(landCalls).toHaveLength(3)
+  })
+
+  describe('子仓库（docs/requirements/multi-repo.md）', () => {
+    const change = { path: 'libs/web', branch: 'develop', commit: 'abcdef1234567' }
+    let missing: string | undefined
+    const gates: unknown[] = []
+    const inReview = async (): Promise<{ w: Client; r: Client }> => {
+      const w = await connect('p-worker')
+      const r = await connect('p-reviewer')
+      await call(w, 'task_create', { title: 'x', body: 'b', priority: 'P1' })
+      await call(w, 'task_claim', { id: 'TK-1' })
+      return { w, r }
+    }
+    beforeEach(() => {
+      projectOver = { subRepos: [{ path: 'libs/web' }] }
+      missing = undefined
+      gates.length = 0
+      subRepos = {
+        collect: async () => [change],
+        gate: async (t, o) => {
+          gates.push([t.id, o])
+          return o?.waiver !== undefined ? undefined : missing
+        },
+        view: async (t) => (t.subRepoChanges ?? []).map((c) => ({ ...c, state: 'missing' as const, detail: '还没合入' }))
+      }
+    })
+    afterEach(() => {
+      projectOver = {}
+      subRepos = undefined
+    })
+
+    it('请求合并：记下改动并在 task_get 里列出；重新请求整体替换；有问题时拒绝，任务不进 review', async () => {
+      const { w, r } = await inReview()
+      subRepos = { ...subRepos!, collect: async () => { throw new Error('`libs/web`：有 1 个文件的改动没提交') } }
+      const refused = await call(w, 'merge_request', { taskId: 'TK-1' })
+      expect(refused.isError).toBe(true)
+      expect(refused.content[0].text).toContain('没提交')
+      expect((await board.getTask('TK-1')).status).toBe('in_progress')
+
+      subRepos = { ...subRepos, collect: async () => [change] }
+      expect((await call(w, 'merge_request', { taskId: 'TK-1' })).content[0].text).toContain('libs/web（abcdef1）')
+      expect((await board.getTask('TK-1')).subRepoChanges).toEqual([change])
+      expect((await call(r, 'task_get', { id: 'TK-1' })).content[0].text).toContain('`libs/web`：提交 abcdef1 → 工作分支 `develop`（未合入：还没合入）')
+
+      await call(r, 'merge_result', { taskId: 'TK-1', merged: false, reason: 'other', note: '改一下' })
+      subRepos = { ...subRepos, collect: async () => [] }
+      await call(w, 'task_update', { id: 'TK-1', status: 'in_progress' })
+      await call(w, 'merge_request', { taskId: 'TK-1' })
+      expect((await board.getTask('TK-1')).subRepoChanges).toEqual([])
+    })
+
+    it('不带 commit 登记和手动改成「已合并」都要核对：漏合被拒，任务留在 review；补上后通过', async () => {
+      const { w, r } = await inReview()
+      await call(w, 'merge_request', { taskId: 'TK-1' })
+      missing = 'libs/web 还没合入'
+      for (const res of [await call(r, 'merge_result', { taskId: 'TK-1', merged: true }), await call(w, 'task_update', { id: 'TK-1', status: 'merged' })]) {
+        expect(res.isError).toBe(true)
+        expect(res.content[0].text).toContain('libs/web 还没合入')
+      }
+      expect((await board.getTask('TK-1')).status).toBe('review')
+      missing = undefined
+      // 只改了子仓库：不带 commit 也能登记
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true })).isError).toBeFalsy()
+      expect((await board.getTask('TK-1')).status).toBe('merged')
+    })
+
+    it('放行：只有 reviewer 能用，理由必填；理由记进进展；带 commit 时交给快进前的核对', async () => {
+      const { w, r } = await inReview()
+      await call(w, 'merge_request', { taskId: 'TK-1' })
+      missing = 'libs/web 还没合入'
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: ' ' })).content[0].text).toContain('必须写明放行的理由')
+      expect((await call(w, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: '压缩' })).content[0].text).toContain('只有 reviewer')
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: false, subRepoWaiver: '压缩' })).isError).toBe(true)
+      expect((await board.getTask('TK-1')).status).toBe('review')
+      landNext = { kind: 'landed', commit: 'f00dfeed', removed: [] }
+      await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee', note: '意见', subRepoWaiver: '压缩提交合入' })
+      expect(landCalls.at(-1)?.[1]).toMatchObject({ subRepoWaiver: '压缩提交合入' })
+      const t = await board.getTask('TK-1')
+      expect(t).toMatchObject({ status: 'merged', subRepoWaiver: '压缩提交合入', reviewNote: '意见' })
+      expect(t.body).toContain('由 reviewer 放行：压缩提交合入')
+    })
+
+    it('没登记的项目：不接受放行，任务上不出现子仓库字段', async () => {
+      projectOver = {}
+      subRepos = { ...subRepos!, collect: async () => undefined }
+      const { w, r } = await inReview()
+      expect((await call(w, 'merge_request', { taskId: 'TK-1' })).content[0].text).toBe('已请求合并 TK-1')
+      expect((await board.getTask('TK-1')).subRepoChanges).toBeUndefined()
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: 'x' })).content[0].text).toContain('没有登记子仓库')
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true })).isError).toBeFalsy()
+    })
   })
 
   it('单独修改 / 清除 notBefore：task-manager 可以，无关会话不行，非 todo 报错（TK-104）', async () => {
@@ -875,7 +959,7 @@ describe('mcp server', () => {
     const ok = await call(r, 'merge_defer', { taskId: id, reason: 'dirty', detail: '有未提交改动' })
     expect(ok.isError).toBeFalsy()
     expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
-    expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+    expect((await board.getTask(id)).body).toContain('合并暂缓：主工作目录不干净（有未提交改动）')
   })
 
   it('merge_defer 新流程引导（TK-46）：reviewer 的 cwd 是 worktree 时返回引导文字，不记录暂缓、不改任务', async () => {
@@ -905,37 +989,17 @@ describe('mcp server', () => {
     expect(archivePlans).toEqual([['AR-1', [{ path: '/repo/logs', reason: '运行日志' }], [{ path: '/repo/.cache', reason: '缓存' }]]])
   })
 
-  it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {
-    const w = await connect('p-worker')
-    const denied = await call(w, 'stress_run', { action: 'status' })
-    expect(denied.isError).toBe(true)
-    expect(denied.content[0].text).toContain('只有 reviewer')
-    const r = await connect('p-reviewer')
-    expect((await call(r, 'stress_run', { action: 'status' })).content[0].text).toBe('没有正在跑的压力段')
-    expect((await call(r, 'stress_run', { action: 'start' })).content[0].text).toContain('#1')
-    const noPassed = await call(r, 'stress_run', { action: 'finish' })
-    expect(noPassed.isError).toBe(true)
-    expect(noPassed.content[0].text).toContain('必须给 passed')
-    await call(r, 'stress_run', { action: 'finish', passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] })
-    expect(stressCalls).toEqual([
-      ['start', 'p-reviewer'],
-      ['finish', { passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] }, 'p-reviewer']
-    ])
-  })
-
-  it('stressCheck（TK-438）：只有 architect / task-manager 能设置；task_get 显示', async () => {
-    const w = await connect('p-worker')
-    const denied = await call(w, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
-    expect(denied.isError).toBe(true)
+  it('phase_update(done)：全量测试还没通过时拒绝，状态不变；通过后放行', async () => {
     const a = await connect('p-architect')
-    const r = await call(a, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
-    expect(r.isError).toBeFalsy()
-    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
-    expect((await board.getTask(id)).stressCheck).toBe(true)
-    const wu = await call(w, 'task_update', { id, stressCheck: false })
-    expect(wu.isError).toBe(true)
-    expect((await call(a, 'task_update', { id, stressCheck: false })).isError).toBeFalsy()
-    expect((await board.getTask(id)).stressCheck).toBeFalsy()
+    const p = await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    blockedPhase = p.id
+    const denied = await call(a, 'phase_update', { id: p.id, status: 'done' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('全量测试')
+    expect((await board.getPhase(p.id)).status).toBe('active')
+    blockedPhase = undefined
+    expect((await call(a, 'phase_update', { id: p.id, status: 'done' })).isError).toBeFalsy()
+    expect((await board.getPhase(p.id)).status).toBe('done')
   })
 
   it('把关（本机看板 D-10 / TK-62）：关联着开着的讨论且负责人没回复时，merge_request 与 task_update(done) 被拒绝且状态不变；回复后通过；只关联已定论的讨论不设关', async () => {
@@ -1926,17 +1990,17 @@ describe('条件资源的提醒（TK-597）', () => {
   })
 })
 
-describe('主任务与子任务', () => {
+describe('父任务与子任务', () => {
   const textOf = async (c: Client, name: string, args: Record<string, unknown> = {}): Promise<string> => (await call(c, name, args)).content[0].text
 
-  it('architect 建主任务和子任务；列表和详情看得出层级；worker 认领时得到主任务分支', async () => {
+  it('architect 建父任务和子任务；列表和详情看得出层级；worker 认领时得到父任务分支', async () => {
     const arch = await connect('p-architect')
     await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
     await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
     await call(arch, 'task_create', { title: '第二步', body: 'b', priority: 'P1' })
     await call(arch, 'task_update', { id: 'TK-3', parent: 'TK-1' })
     const list = await textOf(arch, 'task_list')
-    for (const s of ['尝试性主任务，子任务 0/2', 'TK-1 的子任务']) expect(list, s).toContain(s)
+    for (const s of ['尝试性父任务，子任务 0/2', 'TK-1 的子任务']) expect(list, s).toContain(s)
     expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('- 子任务 TK-3 [todo] 第二步')
     await board.editTask('TK-1', 'flagship', '建分支', (t) => void (t.branch = 'main/TK-1'))
     const claimed = await textOf(await connect('p-worker'), 'task_claim', { id: 'TK-2' })
@@ -1944,13 +2008,13 @@ describe('主任务与子任务', () => {
     expect(claimed).toContain('不要直接合主工作分支')
   })
 
-  it('worker 不能建主任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
+  it('worker 不能建父任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
     const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
     expect((await call(worker, 'task_create', { title: 'x', body: 'b', priority: 'P1', tentative: true })).isError).toBe(true)
     await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
     await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
     expect(await textOf(arch, 'task_update', { id: 'TK-1', tentative: false })).toContain('只有用户')
-    expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖主任务 TK-1')
+    expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖父任务 TK-1')
     expect((await board.getTask('TK-1')).main?.tentative).toBe(true)
   })
 })

@@ -84,7 +84,7 @@ describe('timelineView 过滤（TK-212）', () => {
 
   it('读取条件：没归类的类型都算「其他」，要用排除法', () => {
     expect(criteriaOf(EMPTY_FILTER)).toEqual({})
-    expect(criteriaOf({ actors: new Set(['b', 'a']), categories: new Set(['merge']), object: 'TK-1' })).toEqual({ actors: ['a', 'b'], kinds: ['merge_requested', 'merge_result', 'stress_check'], object: 'TK-1' })
+    expect(criteriaOf({ actors: new Set(['b', 'a']), categories: new Set(['merge']), object: 'TK-1' })).toEqual({ actors: ['a', 'b'], kinds: ['merge_requested', 'merge_result', 'full_test', 'stress_check'], object: 'TK-1' })
     const other = criteriaOf({ actors: new Set(), categories: new Set(['other']) })
     expect(other.kinds).toEqual([])
     expect(other.exceptKinds).toContain('user_input')

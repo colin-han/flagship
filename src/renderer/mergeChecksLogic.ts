@@ -1,3 +1,4 @@
+import { DEFAULT_NIGHTLY_AT } from '@shared/fullTest'
 import { normalizeMergeChecks, type MergeChecks } from '@shared/mergeChecks'
 
 /** 合并检查表单（TK-421）：命令与 glob 都是「每行一条」的多行文本。 */
@@ -9,12 +10,21 @@ export interface MergeCheckTierForm {
   commands: string
 }
 
+export interface FullTestCommandForm {
+  run: string
+  /** 只重跑失败的测试；空 = 重跑整条命令 */
+  retry: string
+}
+
 export interface MergeChecksForm {
   /** 默认档命令，每行一条 */
   commands: string
   tiers: MergeCheckTierForm[]
-  /** 压力段（TK-438）命令，每行一条；空 = 没有压力段 */
-  stressCommands: string
+  /** 全量测试命令；没有 = 不跑全量测试 */
+  full: FullTestCommandForm[]
+  nightly: boolean
+  nightlyAt: string
+  autoRelease: boolean
   notes: string
   /** 直改检查命令，每行一条（D-122） */
   quickCommands: string
@@ -23,16 +33,19 @@ export interface MergeChecksForm {
   quickTestFiles: string
 }
 
-export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], stressCommands: '', notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
+export const EMPTY_MERGE_CHECKS_FORM: MergeChecksForm = { commands: '', tiers: [], full: [], nightly: false, nightlyAt: DEFAULT_NIGHTLY_AT, autoRelease: false, notes: '', quickCommands: '', quickTestCommand: '', quickTestFiles: '' }
 
 export const EMPTY_TIER_FORM: MergeCheckTierForm = { name: '', when: '', commands: '' }
 
 export function mergeChecksFormOf(mc: MergeChecks | undefined): MergeChecksForm {
-  if (!mc) return { ...EMPTY_MERGE_CHECKS_FORM, tiers: [] }
+  if (!mc) return { ...EMPTY_MERGE_CHECKS_FORM, tiers: [], full: [] }
   return {
     commands: mc.commands.join('\n'),
     tiers: (mc.tiers ?? []).map((t) => ({ name: t.name, when: t.when.join('\n'), commands: t.commands.join('\n') })),
-    stressCommands: mc.stress?.commands.join('\n') ?? '',
+    full: (mc.full?.commands ?? []).map((c) => ({ run: c.run, retry: c.retry ?? '' })),
+    nightly: mc.full?.nightly === true,
+    nightlyAt: mc.full?.nightlyAt ?? DEFAULT_NIGHTLY_AT,
+    autoRelease: mc.full?.autoRelease === true,
     notes: mc.notes ?? '',
     quickCommands: mc.quick?.commands?.join('\n') ?? '',
     quickTestCommand: mc.quick?.testCommand ?? '',
@@ -59,15 +72,16 @@ export function mergeChecksOfForm(f: MergeChecksForm): MergeChecksParse {
     .map((t) => ({ name: t.name.trim(), when: splitLines(t.when), commands: splitLines(t.commands) }))
     .filter((t) => t.name !== '' || t.when.length > 0 || t.commands.length > 0)
   const notes = f.notes.trim() === '' ? undefined : f.notes
-  const stressCommands = splitLines(f.stressCommands)
+  const fullCommands = f.full.map((c) => ({ run: c.run.trim(), retry: c.retry.trim() })).filter((c) => c.run !== '' || c.retry !== '')
+  if (fullCommands.some((c) => c.run === '')) return { ok: false, error: '全量测试：填了重跑命令的，也要填运行的命令' }
+  const full = fullCommands.length > 0 ? { commands: fullCommands, nightly: f.nightly, nightlyAt: f.nightlyAt, autoRelease: f.nightly && f.autoRelease } : undefined
   const quickRaw = { commands: splitLines(f.quickCommands), testCommand: f.quickTestCommand.trim(), testFiles: splitLines(f.quickTestFiles) }
   const quick = quickRaw.commands.length > 0 || quickRaw.testCommand !== '' || quickRaw.testFiles.length > 0 ? quickRaw : undefined
-  const noMerge = commands.length === 0 && tiers.length === 0 && stressCommands.length === 0 && notes === undefined
-  if (noMerge && !quick) return { ok: true, value: undefined }
-  if (commands.length === 0 && !noMerge) return { ok: false, error: '合并检查：默认命令至少要有一条（不需要检查请把默认命令、分档、压力段和补充说明都清空）' }
-  const stress = stressCommands.length > 0 ? { commands: stressCommands } : undefined
+  const noMerge = commands.length === 0 && tiers.length === 0 && notes === undefined
+  if (noMerge && !quick && !full) return { ok: true, value: undefined }
+  if (commands.length === 0 && !noMerge) return { ok: false, error: '合并检查：默认命令至少要有一条（不需要检查请把默认命令、分档和补充说明都清空）' }
   try {
-    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(stress ? { stress } : {}), ...(notes !== undefined ? { notes } : {}), ...(quick ? { quick } : {}) }) }
+    return { ok: true, value: normalizeMergeChecks({ commands, ...(tiers.length > 0 ? { tiers } : {}), ...(full ? { full } : {}), ...(notes !== undefined ? { notes } : {}), ...(quick ? { quick } : {}) }) }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

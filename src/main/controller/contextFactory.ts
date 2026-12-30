@@ -14,11 +14,18 @@ import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '..
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
-import { realArtifactGitDeps } from '../artifacts/artifactGit'
+import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
-import { StressService } from '../project/stressRuns'
+import { FullTestDir } from '../fullTest/fullTestDir'
+import { Releaser } from '../update/release'
+import { DEFAULT_RELEASE_BRANCH } from '../settings'
+import { blockingFixesText } from '../../shared/fullTest'
+import { AutoRelease, releaseMethodProblem } from '../fullTest/autoRelease'
+import { FullTestService } from '../fullTest/fullTestService'
+import type { ExecCommand } from '../review/loggedCommands'
 import { AppMerger } from '../review/appMerger'
+import { SubRepoService } from '../project/subRepoService'
 import { createDecisionReviewer, decisionReviewRuntime } from '../review/decisionReview'
 import { researchUsageFile, reviewUsageFile } from '../cost/activityUsage'
 import { AppData } from '../research/appData'
@@ -35,7 +42,7 @@ import { stat } from 'node:fs/promises'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import { createAgentControl } from './agentControlOps'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { IPC_PUSH } from '../../shared/ipc'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
@@ -45,10 +52,15 @@ import { sessionNamesOf } from '../project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
 import { monitorLabel } from '../../shared/monitorIdentity'
 import { BatchSessionGate } from '../monitor/batchSessionGate'
-import { roleGroup } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
-import { runSetupCommand, setupEnv } from '../git/worktreeSetup'
+import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
+import { processesIn } from '../review/leftoverProcess'
+import { MergeDirectory, mergeNameFree } from '../review/mergeDir'
+import { scanNestedRisks } from '../git/nestedRisk'
+import { nestedRiskTitle } from '../../shared/nestedRisk'
+import { ParentDirs, createDetached } from '../review/parentDirs'
 import { resolveProfile } from '../session/modelProvider'
 import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
@@ -64,6 +76,10 @@ import { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
 import { ensureMonitorCwd } from '../monitor/ensureCwd'
+import { monitorScriptRequest } from '../monitor/scriptRequest'
+import { MonitorWorkdirMigrator } from '../monitor/workdirMigration'
+import { dirEntries } from '../monitor/dirEntries'
+import { removeWorktrees } from '../git/projectCleanup'
 import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorRunner } from '../monitor/monitorRunner'
 import { MonitorService } from '../monitor/monitorService'
@@ -83,7 +99,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'setMonitorCwd' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -307,20 +323,20 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
-    // 集成目录（检出主工作分支的目录，本机看板 TK-47）：文件树 / 预览 / 文件引用的根目录。每次调用重新解析，不缓存
+    // 主工作目录（检出主工作分支的目录，本机看板 TK-47）：文件树 / 预览 / 文件引用的根目录。每次调用重新解析，不缓存
     const integrationLocation = (): Promise<IntegrationLocation> => integrationLocationOf(ctx.cfg, gitFnRunner(docGit.git))
     ctx.integrationLocation = integrationLocation
-    /** 刷新巡检用的集成目录：主工作分支已经检出才更新（没有检出时没有可巡检的目录，清掉） */
+    /** 刷新巡检用的主工作目录：主工作分支已经检出才更新（没有检出时没有可巡检的目录，清掉） */
     const refreshIntegrationDir = async (): Promise<void> => {
       const loc = await integrationLocation()
       ctx.integrationDir = loc.checkedOut ? loc.dir : undefined
     }
     // 构建上下文时就解析一次（解析要起 git 进程，构建本身是同步的，所以不阻塞在这里）
-    void refreshIntegrationDir().catch((e: unknown) => console.error(`[集成目录] 解析项目 ${cfg.slug} 的集成目录失败：`, errMsg(e)))
+    void refreshIntegrationDir().catch((e: unknown) => console.error(`[主工作目录] 解析项目 ${cfg.slug} 的主工作目录失败：`, errMsg(e)))
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
     ctx.repoDocs = new RepoDocService({
       cfg: () => ctx.cfg,
@@ -331,7 +347,7 @@ export class ContextFactory {
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged),
       log: (m) => console.log(m),
-      // 主工作分支没有在任何 worktree 检出时，写操作按需建出集成目录（TK-531；复用会话 worktree 的 ensureWorktree）
+      // 主工作分支没有在任何 worktree 检出时，写操作按需建出主工作目录（TK-531；复用会话 worktree 的 ensureWorktree）
       ensureIntegration: async (loc) => {
         // 随后就要写这个目录：等初始化结束
         await this.h.integrationSetup.ensureCreated(ctx, loc, true)
@@ -364,7 +380,7 @@ export class ContextFactory {
       this.h.wakeSession(ctx, a)
       this.h.injectorFor(ctx, a).enqueueOnce(key, text)
     }
-    /** 把主工作分支（或 target：主任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的集成目录 */
+    /** 把主工作分支（或 target：父任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的主工作目录 */
     const landMain = async (commit: string, target = ctx.cfg.mainBranch): Promise<LandingResult> => {
       const r = await landReviewedCommit(ctx.cfg.repoPath, target, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
       if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
@@ -384,6 +400,22 @@ export class ContextFactory {
       this.h.wakeSession(ctx, r)
       this.h.injectorFor(ctx, r).enqueueOnce(key, text)
     }
+    ctx.subRepos = new SubRepoService({
+      cfg: () => ctx.cfg,
+      dir,
+      git: docGit.git,
+      mainDir: async () => (await integrationLocation()).dir,
+      sessionDir: async (s) => (await this.h.gitOps().resolveSessionCwd(ctx.cfg, s, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir,
+      sessionOf: (name) => ctx.cfg.sessions.find((s) => ctx.sessionNames[s.role] === name),
+      lock: async (fn) => {
+        const r = await withArtifactLock((await integrationLocation()).dir, ctx.cfg.mainBranch, fn, docGit)
+        // 持锁期间挡住的快进不用等下一轮定时重试
+        void ctx.mergeDefer.tick().catch((e: unknown) => console.error('[子仓库] 检查暂缓合并失败：', errMsg(e)))
+        return r
+      },
+      appendEvent: (e) => events.append(e),
+      appActor: APP_EVENT_ACTOR
+    })
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,
       now: Date.now,
@@ -397,12 +429,13 @@ export class ContextFactory {
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
       land: landMain,
+      gate: async (taskId, landing) => ctx.subRepos.gate(await board.getTask(taskId), { ...(landing.subRepoWaiver !== undefined ? { waiver: landing.subRepoWaiver } : {}), byApp: landing.onSettled !== undefined }),
       onLanded: async (taskId, landing, commit) => {
-        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
+        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}), ...(landing.subRepoWaiver !== undefined ? { subRepoWaiver: landing.subRepoWaiver } : {}) })
       },
       log: (m) => console.log(m)
     })
-    // 小改动直改（D-122）：合入复用 reviewer 合并的快进（发布锁、文档锁、集成目录检查都一样）
+    // 小改动直改（D-122）：合入复用 reviewer 合并的快进（发布锁、文档锁、主工作目录检查都一样）
     ctx.quick = new QuickChangeService({
       dir,
       board,
@@ -466,36 +499,127 @@ export class ContextFactory {
         if (a) ctx.injectors.get(a)?.cancel(key)
       }
     })
-    ctx.stress = new StressService({
+    /** 合并目录或 reviewer 会话目录的配置 */
+    const mergeSession = (name: string): SessionConfig => {
+      const s = name === MERGE_DIR_NAME ? { role: name, cwd: 'worktree' as const } : mergeSessionConfig(ctx)
+      if (s.cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree')
+      return s as SessionConfig
+    }
+    const mergeCwd = (name: string): ReturnType<ReturnType<ContextFactoryHost['gitOps']>['resolveSessionCwd']> => this.h.gitOps().resolveSessionCwd(ctx.cfg, mergeSession(name), this.h.worktreeBranchOpts(ctx.cfg.slug))
+    const pathExists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
+    ctx.mergeWorktreeBranch = async () => {
+      const { dir: cwd } = await mergeCwd('reviewer')
+      return (await pathExists(cwd)) ? (await docGit.git(cwd, ['branch', '--show-current'])).stdout.trim() || undefined : undefined
+    }
+    const setupFailed = (r: SetupResult | undefined): void => {
+      if (r && !r.ok) console.warn(`[app 合并] 合并目录初始化失败：${r.error}（日志：${r.logFile}）`)
+    }
+    const mergeDir = new MergeDirectory({
+      dir,
+      wanted: () => appMergeOn() && mergeNameFree(ctx.cfg),
+      repo: () => ctx.cfg.repoPath,
+      pathOf: async (name) => (await mergeCwd(name)).dir,
+      git: docGit.git,
+      exists: pathExists,
+      inUse: processesIn,
+      ensure: async (name) => {
+        const r = await this.h.setup.ensure(this.h.gitOps(), ctx.cfg, mergeSession(name), await mergeCwd(name))
+        setupFailed(r.setup)
+        return r.created
+      },
+      setup: async (cwd) => setupFailed(await this.h.setup.run(ctx.cfg, { role: MERGE_DIR_NAME }, cwd)),
+      log: (m) => console.log(m)
+    })
+    const parentCwd = (name: string): ReturnType<typeof mergeCwd> => this.h.gitOps().resolveSessionCwd(ctx.cfg, { role: name, cwd: 'worktree' } as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
+    /** 建出只检出提交的目录（父任务目录、全量测试目录） */
+    const createDetachedDir = async (name: string, branch: string): Promise<boolean> => {
+      const at = await parentCwd(name)
+      return createDetached({ git: docGit.git, ensure: (repo, d, o) => this.h.gitOps().ensureWorktree(repo, d, o), repo: ctx.cfg.repoPath, dir: at.dir, parking: at.branch ?? `${ctx.cfg.slug}/${name}`, branch })
+    }
+    const setupOwnDir = async (name: string, cwd: string, signal: AbortSignal): Promise<string | undefined> => {
+      const r = await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal)
+      return r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined
+    }
+    const parents = new ParentDirs({
+      dir,
+      repo: () => ctx.cfg.repoPath,
+      taken: (name) => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === name.toLowerCase()), // 文件系统可能不分大小写
+      pathOf: async (name) => (await parentCwd(name)).dir,
+      git: docGit.git,
+      exists: pathExists,
+      nestedRisk: async (d) => {
+        const risks = await scanNestedRisks(ctx.cfg.repoPath, [d])
+        return risks.length > 0 ? `里的子仓库有删掉就会丢的内容（${risks.map(nestedRiskTitle).join('；')}）` : undefined
+      },
+      inUse: processesIn,
+      create: createDetachedDir,
+      setup: setupOwnDir,
+      notifyUser: async (ref, text) => {
+        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ref, text })
+      },
+      now: Date.now,
+      log: (m) => console.log(m)
+    })
+    // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
+    const execCheck: ExecCommand = ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } })
+    const notifyUser = async (text: string, ref?: string): Promise<void> => {
+      await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref !== undefined ? { ref } : {}), text })
+    }
+    // 自动发布（TK-686）：app 自身项目用界面那个发布器（和手动发布互斥、顶栏显示进度），其他项目各用一个
+    const releaser =
+      cfg.slug === this.h.selfProject
+        ? this.h.releaser
+        : new Releaser({
+            env: this.h.baseEnv,
+            releaseBranch: this.h.deps.settings.releaseBranch ?? DEFAULT_RELEASE_BRANCH,
+            resolveBranch: (p) => p.releaseBranch?.trim() || this.h.deps.settings.releaseBranch || DEFAULT_RELEASE_BRANCH,
+            getProject: async () => ctx.cfg,
+            logDir: join(dir, 'logs'),
+            git: this.h.deps.update?.git,
+            spawn: this.h.deps.release?.spawn,
+            onChange: () => undefined,
+            confirm: async () => false,
+            onReleased: (info) => void events.append({ actor: APP_EVENT_ACTOR, kind: 'release', text: `已发布 v${info.version}（合入 ${info.ahead} 个提交）` }).catch((e: unknown) => console.error('[发布] 写入事件失败：', errMsg(e)))
+          })
+    const autoRelease = new AutoRelease({
+      dir,
+      enabled: () => ctx.cfg.mergeChecks?.full?.autoRelease === true,
+      unavailable: () => releaseMethodProblem(ctx.cfg.repoPath),
+      blocked: async () => blockingFixesText(await board.listTasks()),
+      mainBranch: () => ctx.cfg.mainBranch,
+      release: (commit) => releaser.releaseCommit(commit),
+      notify: (text) => notifyUser(text),
+      log: (m) => console.log(m)
+    })
+    ctx.fullTest = new FullTestService({
+      release: autoRelease,
       dir,
       board,
       appendEvent: (e) => events.append(e),
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      config: () => ctx.cfg.mergeChecks?.full,
+      workdir: new FullTestDir({
+        dir,
+        mainBranch: () => ctx.cfg.mainBranch,
+        taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === FULL_TEST_DIR_NAME),
+        path: async () => (await parentCwd(FULL_TEST_DIR_NAME)).dir,
+        git: docGit.git,
+        exists: pathExists,
+        create: () => createDetachedDir(FULL_TEST_DIR_NAME, ctx.cfg.mainBranch),
+        setup: (cwd, signal) => setupOwnDir(FULL_TEST_DIR_NAME, cwd, signal)
+      }),
+      exec: execCheck,
+      busy: () => this.h.resources.service.busyText(),
+      notifyUser,
+      onChange: () => {
+        void ctx.fullTest.view().then((v) => this.h.pushProject(cfg.slug, IPC_PUSH.fullTest, v)).catch((e: unknown) => console.error('[全量测试] 推送状态失败：', errMsg(e)))
+        this.h.overview.changed()
+      },
       appActor: APP_EVENT_ACTOR,
-      now: Date.now,
-      gitCommonDir: async () => {
-        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
-      },
-      mainHead: async () => {
-        const r = await docGit.git(ctx.cfg.repoPath, ['rev-parse', '--verify', '-q', `refs/heads/${ctx.cfg.mainBranch}`])
-        return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : undefined
-      },
-      stressCommands: () => ctx.cfg.mergeChecks?.stress?.commands ?? [],
-      resourceBusy: () => this.h.resources.service.busyText(),
-      app: { active: appMergeOn, onPending: () => ctx.appMerge.kick() },
-      notifyReviewer,
+      now: () => this.h.deps.now?.() ?? Date.now(),
       log: (m) => console.log(m)
     })
-    const mergeCwd = async (): Promise<Awaited<ReturnType<ReturnType<ContextFactoryHost['gitOps']>['resolveSessionCwd']>>> => {
-      const s = mergeSessionConfig(ctx)
-      if (s.cwd !== 'worktree') throw new Error('reviewer 没有使用独立的 worktree')
-      return this.h.gitOps().resolveSessionCwd(ctx.cfg, s as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
-    }
-    const pathExists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
-    ctx.mergeWorktreeBranch = async () => {
-      const { dir: cwd } = await mergeCwd()
-      return (await pathExists(cwd)) ? (await docGit.git(cwd, ['branch', '--show-current'])).stdout.trim() || undefined : undefined
-    }
     // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
     ctx.appMerge = new AppMerger({
       dir,
@@ -504,14 +628,10 @@ export class ContextFactory {
       git: docGit.git,
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       exists: pathExists,
-      worktree: async (create) => {
-        const resolved = await mergeCwd()
-        if (create) await ensureMonitorCwd({ cfg: ctx.cfg, session: mergeSessionConfig(ctx), resolved, git: this.h.gitOps(), setup: this.h.setup, log: (m) => console.warn(m) })
-        return resolved.dir
-      },
+      worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
+      parents,
       mergeChecks: () => ctx.cfg.mergeChecks,
-      // 合入主任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
-      exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
+      exec: execCheck,
       review: createDecisionReviewer({
         board,
         binary: () => this.h.claudeRuntime.claudeBinary(),
@@ -524,7 +644,6 @@ export class ContextFactory {
       land: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       dropLanding: (taskId) => ctx.mergeDefer.drop(taskId),
       landings: () => ctx.mergeDefer.landings,
-      stress: ctx.stress,
       enabled: appMergeOn,
       hold: () => (reviewerAlive(ctx) ? '等 reviewer 做完手上的' : undefined),
       busy: () => this.h.resources.service.busyText(),
@@ -538,14 +657,14 @@ export class ContextFactory {
       },
       mainBranchName: (t) => freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.cfg.slug, (branch) => this.h.patrol.branchExists(ctx.cfg.slug, branch)),
       onSynced: () => void this.h.checkDispatch(),
-      onFixLanded: (t) => tellOwner(t.assignee, `main-synced:${t.id}:${Date.now()}`, `[flagship-event] 你解决的主工作分支冲突已合入主任务 ${t.parentId ?? ''} 的分支，${t.id} 回到执行中：接着在原分支上做这个子任务的内容，做完再 merge_request`),
+      onFixLanded: (t) => tellOwner(t.assignee, `main-synced:${t.id}:${Date.now()}`, `[flagship-event] 你解决的主工作分支冲突已合入父任务 ${t.parentId ?? ''} 的分支，${t.id} 回到执行中：接着在原分支上做这个子任务的内容，做完再 merge_request`),
       appActor: APP_EVENT_ACTOR,
       now: Date.now,
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       log: (m) => console.log(m)
     })
-    // 调研助手（docs/requirements/readonly-agents.md）：在集成目录里只读地查
+    // 调研助手（docs/requirements/readonly-agents.md）：在主工作目录里只读地查
     const integrationDirOf = async (): Promise<string> => {
       const loc = await integrationLocation()
       // 调研不等初始化：直接开始，结果里注明还没初始化完
@@ -609,15 +728,12 @@ export class ContextFactory {
       now: Date.now,
       log: (m) => console.log(m)
     })
-    board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '主任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
+    board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '父任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
     board.onTaskWithdrawn = (id, owner, why) => tellOwner(owner, `task-withdrawn:${id}:${Date.now()}`, `[flagship-event] ${id} 不再归你：${why}。请提交现有改动到它的分支，然后等下一个派单`)
-    // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
+    // 全量测试：修复任务变化后同步发布拦截标记；合入新任务后更新「又合入几个」
     events.on('event', (e) => {
-      if (e.kind === 'merge_result' && e.ref) {
-        const run = e.text.startsWith('已合并') ? ctx.stress.onMerged(e.ref) : ctx.stress.maybeNotify()
-        void run.catch((err: unknown) => console.error('[压力段] 处理合并结果失败：', errMsg(err)))
-      }
-      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.stress.affects(e.ref)) void ctx.stress.syncMarker()
+      if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref && ctx.fullTest.affects(e.ref)) void ctx.fullTest.syncMarker()
+      if (e.kind === 'merge_result' && ctx.cfg.mergeChecks?.full) ctx.fullTest.refresh()
       // 资源锁（TK-492）：任务结束 / 资源声明变化 → 结束或撤回它的独占申请
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref?.startsWith('TK-')) void this.h.resources.onTaskEvent(ctx, e.ref)
     })
@@ -631,7 +747,7 @@ export class ContextFactory {
     return ctx
   }
 
-  /** Monitor 服务：脚本在 Monitor 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 Monitor 会话。 */
+  /** Monitor 服务：脚本在 Monitor 数据目录里以 bash 运行（未迁移的旧 Monitor 仍在自己的 worktree，TK-660），输出分批经注入队列交给 Monitor 会话。 */
   private buildMonitors(ctx: ProjectContext): MonitorService {
     const store = new MonitorStore(ctx.dir)
     const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
@@ -651,12 +767,8 @@ export class ContextFactory {
         const resolved = await git.resolveSessionCwd(ctx.cfg, cfg, this.h.worktreeBranchOpts(ctx.cfg.slug))
         // 工作目录被外部删除时先按原分支重建（TK-525）；重建失败抛出，由 MonitorRunner 记为「启动脚本失败」并退避
         await ensureMonitorCwd({ cfg: ctx.cfg, session: cfg, resolved, git, setup: this.h.setup, log: (m) => console.warn(m) })
-        const cwd = resolved.dir
-        const req: ScriptSpawnRequest = {
-          scriptPath: store.scriptPath(name),
-          cwd,
-          env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
-        }
+        const mainDir = (await git.resolveSessionCwd(ctx.cfg, { ...cfg, cwd: 'integration' }, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const req: ScriptSpawnRequest = monitorScriptRequest({ cfg: ctx.cfg, session: cfg, sessionDir: resolved.dir, mainDir, monitorDir: store.dir(name), scriptPath: store.scriptPath(name), baseEnv: this.h.baseEnv, home: homedir() })
         recordExec(`monitor:${name}`)
         return (this.h.deps.spawnScript ?? spawnScript)(req)
       },
@@ -674,7 +786,9 @@ export class ContextFactory {
         void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'monitor_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e))),
       alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
     })
+    const migration = this.buildMonitorMigration(ctx, store, runner)
     return new MonitorService({
+      migration,
       slug: ctx.cfg.slug,
       store,
       runner,
@@ -692,6 +806,48 @@ export class ContextFactory {
           console.error(`[monitor] 重写 ${role} 的提示词失败：`, errMsg(e))
         }
       }
+    })
+  }
+
+  /** 已有 Monitor 从自己的 worktree 改到主工作目录（TK-660）。 */
+  private buildMonitorMigration(ctx: ProjectContext, store: MonitorStore, runner: MonitorRunner): MonitorWorkdirMigrator {
+    const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    const configOf = (name: string): SessionConfig | undefined => ctx.cfg.sessions.find((s) => s.role === name)
+    const oldDir = (name: string): string => join(ctx.cfg.worktreeRoot, name)
+    return new MonitorWorkdirMigrator({
+      list: async () => (await store.list()).filter((w) => configOf(w.name)).map((w) => ({ name: w.name, label: monitorLabel(w.name, w.config) })),
+      cwdOf: (name) => configOf(name)?.cwd,
+      oldDir,
+      oldDirEntries: (name) => dirEntries(oldDir(name)),
+      script: async (name) => (await store.get(name)).script,
+      ensureMainDir: async (name) => {
+        const session = { ...(configOf(name) as SessionConfig), cwd: 'integration' as const }
+        const git = this.h.gitOps()
+        const resolved = await git.resolveSessionCwd(ctx.cfg, session, this.h.worktreeBranchOpts(ctx.cfg.slug))
+        await ensureMonitorCwd({ cfg: ctx.cfg, session, resolved, git, setup: this.h.setup, log: (m) => console.warn(m) })
+      },
+      session: (name) => {
+        const rt = ctx.sessions.list().find((r) => r.name === sessionOf(name))
+        return { status: rt?.status, cwd: rt?.cwd, pending: ctx.injectors.get(sessionOf(name))?.pending ?? 0 }
+      },
+      setCwd: (name, cwd) => this.h.setMonitorCwd(ctx, name, cwd),
+      restartSession: async (name) => {
+        await ctx.sessions.restart(name, { fresh: true })
+        const rt = ctx.sessions.list().find((r) => r.name === sessionOf(name))
+        if (rt?.status === 'failed') throw new Error(`会话启动失败：${rt.error ?? '原因未知'}`)
+      },
+      pauseScript: (name) => runner.pause(name),
+      resumeScript: (name) => runner.resume(name),
+      removeOldDir: async (name) => {
+        const [r] = await removeWorktrees(ctx.cfg.repoPath, [oldDir(name)])
+        return r?.ok ? undefined : (r?.reason ?? '删除失败')
+      },
+      tell: async (name, text) => {
+        if (!(await store.setWorkdirNote(name, text))) return
+        await ctx.issues.report({ text, ref: sessionOf(name), issueKey: `monitor-workdir:${name}`, level: 'warn' })
+      },
+      log: (name, text) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e)))
     })
   }
 

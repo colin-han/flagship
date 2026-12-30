@@ -40,9 +40,11 @@ export const PROJECT_SETTING_ITEMS = [
   { id: 'extraPrompts', section: 'prompts', label: '附加提示词（项目约定）', hint: '追加到会话提示词，可按通用、worker、角色分别写', fields: ['extra'], words: ['提示词', '约定', 'prompt', 'memory', '记忆', '规则'] },
   { id: 'worktreeSetup', section: 'worktree', label: 'worktree 初始化命令', hint: '新建 worktree 后运行', fields: ['worktreeSetup'], words: ['初始化', '脚本', '命令行'] },
   { id: 'worktreeTimeout', section: 'worktree', label: '初始化超时', hint: 'worktree 初始化命令的超时秒数', fields: ['timeoutSec'], words: ['超时', 'timeout'] },
-  { id: 'mergeChecks', section: 'merge', label: '合并前检查', hint: '合并前运行的检查命令，可按改动文件分档', fields: ['mergeChecks'], words: ['检查命令', '测试', '压力段', 'lint'] },
+  { id: 'mergeChecks', section: 'merge', label: '合并前检查', hint: '合并前运行的检查命令，可按改动文件分档', fields: ['mergeChecks'], words: ['检查命令', '测试', 'lint'] },
+  { id: 'fullTest', section: 'merge', label: '全量测试', hint: '每晚和阶段完成前由 app 运行，稳定失败时拦住发布；可选通过后自动发布', fields: ['mergeChecks'], words: ['每晚', '定时', 'nightly', '重跑', '测试', '自动发布', 'release'] },
   { id: 'appMerge', section: 'merge', label: 'app 自动合并', hint: '停用 reviewer，由 app 合并和执行检查', fields: ['appMerge'], words: ['reviewer', '合并'] },
-  { id: 'quarantine', section: 'merge', label: '集成目录隔离区', hint: '查看并恢复从集成目录移走的未跟踪文件', fields: [], words: ['隔离', '恢复文件'] },
+  { id: 'subRepos', section: 'merge', label: '子仓库', hint: '登记后，任务要全部仓库都合入才标为已合并', fields: ['subRepos'], words: ['多仓库', '嵌套仓库', 'submodule', '工作分支'] },
+  { id: 'quarantine', section: 'merge', label: '主工作目录隔离区', hint: '查看并恢复从主工作目录移走的未跟踪文件', fields: [], words: ['隔离', '恢复文件'] },
   { id: 'repoSettings', section: 'repo', label: '仓库中的设置', hint: '把可移植设置写进仓库，或从仓库应用到本机', fields: [], words: ['同步', '导出', '导入'] }
 ] as const satisfies ReadonlyArray<ProjectSettingItem>
 

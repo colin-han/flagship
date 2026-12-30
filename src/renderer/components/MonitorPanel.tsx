@@ -316,7 +316,7 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
           {!cfg.approved && !cfg.archived ? (
             <section className="drawer-section monitor-approve" data-testid="monitor-approve">
               <h4>待批准：请通读完整脚本</h4>
-              <p className="hint">脚本会在 Monitor 的 worktree 里以 bash 常驻运行，批准前不会执行。批准即表示你看过下面的全部内容；批准后任何改动都会留在历史版本里。</p>
+              <p className="hint">脚本会以 bash 常驻运行，批准前不会执行。批准即表示你看过下面的全部内容；批准后任何改动都会留在历史版本里。</p>
               <pre className="monitor-script-full">{detail.script}</pre>
               <div className="hint">创建者：{cfg.createdBy}，创建于 {new Date(cfg.createdAt).toLocaleString()}</div>
               <button type="button" className="btn primary" disabled={busy} onClick={() => void act(() => window.flagship.approveMonitor(name), '批准失败', '已批准，脚本开始运行')}>

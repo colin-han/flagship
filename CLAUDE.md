@@ -13,23 +13,23 @@
 
 ## worktree 的依赖（TK-652 / D-157）
 
-`scripts/worktree-setup.sh` 给 worktree 准备 `node_modules`：从检出主工作分支的集成目录用 APFS `clonefile(2)` 整个克隆（写时复制，几乎不占磁盘），再 `yarn install --immutable`。这是本仓库自己的脚本，不是 Flagship 的功能。
+`scripts/worktree-setup.sh` 给 worktree 准备 `node_modules`：从检出主工作分支的主工作目录用 APFS `clonefile(2)` 整个克隆（写时复制，几乎不占磁盘），再 `yarn install --immutable`。这是本仓库自己的脚本，不是 Flagship 的功能。
 
-- **手动运行**：在要准备的 worktree 里 `bash scripts/worktree-setup.sh`。已有 `node_modules` 时只安装；加 `--replace` 才换成克隆的——旧的先移到 worktree 外，克隆、安装、`yarn typecheck` 都通过才删，失败或中断就移回来；有进程正在使用时拒绝并列出 pid。`--replace` 在集成目录里无效（只安装）。
-- **会动集成目录**：克隆前先在集成目录运行 `yarn install --immutable`（只改被忽略的文件）。
-- **不能克隆时**（不是 macOS、不在同一个 APFS 卷、集成目录安装或克隆失败、等锁超时）照常安装，输出里写明原因。同一台电脑同时只运行一个（锁在 git common dir）。
+- **手动运行**：在要准备的 worktree 里 `bash scripts/worktree-setup.sh`。已有 `node_modules` 时只安装；加 `--replace` 才换成克隆的——旧的先移到 worktree 外，克隆、安装、`yarn typecheck` 都通过才删，失败或中断就移回来；有进程正在使用时拒绝并列出 pid。`--replace` 在主工作目录里无效（只安装）。
+- **会动主工作目录**：克隆前先在主工作目录运行 `yarn install --immutable`（只改被忽略的文件）。
+- **不能克隆时**（不是 macOS、不在同一个 APFS 卷、主工作目录安装或克隆失败、等锁超时）照常安装，输出里写明原因。同一台电脑同时只运行一个（锁在 git common dir）。
 - **清理磁盘时保留 yarn 缓存**：安装靠它才能在几十秒内完成、不重新下载。`du` 会把克隆共享的数据重复计算，不代表实际占用。
 
 ## 合并前必须通过的检查
 
-reviewer 在自己的 worktree 里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，集成目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
+reviewer 在合并目录（没打开「app 自动合并」时就是它自己的 worktree）里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，主工作目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
 
 ```
 volta run yarn install --immutable
 volta run yarn check:merge
 ```
 
-项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
+项目打开「app 自动合并」（TK-557，默认关闭）后，上面由 reviewer 做的事改由 app 执行，不再有常驻 reviewer，合并目录是 `<worktreeRoot>/merge`：每条命令最长 20 分钟，失败重跑一次，仍失败才打回；重跑后通过的照常合并并通知 Architect；关联了讨论的任务另做一次性审查。规格见 `docs/requirements/lead-slot.md` §5。
 
 项目设置（「合并检查」）是检查命令的准则，reviewer 与 worker 都以它为准；与本节冲突时以项目设置为准，本节只在没有设置时生效。
 
@@ -38,20 +38,21 @@ volta run yarn check:merge
 | 什么时候 | 跑什么 |
 |---|---|
 | **每次合并**（轻量段） | `yarn check:merge`：lint 与类型检查、全部普通测试、**与这次改动有关的**耗时测试 |
-| **压力段** | `yarn test:slow`（全部耗时测试）和 `yarn e2e` |
+| **全量测试**（每晚、阶段完成前、手动） | `yarn lint`、`yarn typecheck`、`yarn test`（全部单元测试）和 `yarn e2e` |
 | **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` 不能改成只跑一部分 |
 
 - **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。
 - **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
-- **压力段**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑；只对标了 stressCheck 的任务，在合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回、不回滚。
+- **全量测试**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑，由 app 在 `<worktreeRoot>/full-test` 里固定测 develop 的一个提交，合并照常进行：每晚（项目设置里打开后）、阶段的任务全部结束后，或在左栏「全量测试」手动开始。失败的测试重跑一次：仍失败建 P0 修复任务，修好前不能发布、阶段不能完成；重跑通过的算偶发，建 P2 任务。规格见 `docs/requirements/merge-checks.md` §6。
 
-**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的；但读取 `src/`、`scripts/` 等目录的守护测试与改动没有导入关系，`--related` 时总是运行，名单见 `scripts/check-merge-lib.mjs` 的 `SCAN_GUARD_TESTS`，TK-615），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量压力段。
+**worker 提交前**只跑 lint、类型检查和与改动有关的测试：`volta run yarn check:merge --related`（普通测试也只跑有关的；但读取 `src/`、`scripts/` 等目录的守护测试与改动没有导入关系，`--related` 时总是运行，名单见 `scripts/check-merge-lib.mjs` 的 `SCAN_GUARD_TESTS`，TK-615），不用跑完整的 `yarn test`，完整测试由合并时统一跑；只改文档 / 提示词时跑 lint 和 typecheck 即可。改了界面（`src/renderer/`、`src/preload/`）的任务，worker 自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录附截图路径；提交前不要求跑全量测试。
 
-以下 e2e 运行细节对压力段的全量与单个 spec 同样适用：
+以下 e2e 运行细节对全量与单个 spec 同样适用：
 
 - **默认无打扰**：`FLAGSHIP_E2E=1`（脚本已设置）时 app 的窗口不显示、不抢焦点、Dock 隐藏、不发系统通知，跑测试时不影响电脑上的其他操作；需要看窗口调试用 `volta run yarn e2e:headed`（`E2E_HEADED=1`）。
 - **不弹 macOS 系统对话框（TK-307）**：e2e 启动 Electron 时一律带 `NO_WINDOW_RESTORE_ARGS`（`-ApplePersistenceIgnoreState YES -NSQuitAlwaysKeepsWindows NO`，只进该进程的 NSUserDefaults 参数域，不改用户全局 defaults），避免进程被强杀后下次启动 `Electron.app` 弹出“The last time you opened Electron, it unexpectedly quit while reopening windows…”；`closeApp` / 启动失败清理先 `app.exit(0)`，再 SIGTERM，仍不退出才 SIGKILL（`e2e/helpers/app.ts` 的 `terminateProcess`）。新增直接启动 Electron 的 e2e 辅助（如 `pageHost.cjs`）也必须带这组参数。
 - **原生对话框默认自动应答（TK-445）**：e2e 模式（`FLAGSHIP_E2E=1`）下主进程启动时给 `dialog.showMessageBox` 装默认桩：不弹窗，直接按第一个按钮（确认）作答并记日志；`dialog.showOpenDialog` 视为取消。窗口是隐藏的，没人点原生框会让主进程里等它的流程（停止 / 关闭项目的忙碌确认、退出确认、发布确认……）永远卡住，e2e 超时且 Electron 进程残留。需要断言 / 控制应答的用例照旧在测试里再次替换 `dialog.showMessageBox`（覆盖默认桩，见 `e2e/background-project.spec.ts`）。
+- **不遗留进程（TK-663）**：`closeApp` 在 app 退出后检查命令行里带本次临时目录的进程，3 秒内没退出就按 pid 结束并让用例报错。node-pty 的 `spawn-helper` 在主进程刚开终端就退出时会永远卡在打开终端设备上，由 `patches/` 里的补丁（10 秒 `alarm`）解决；升级 node-pty 时要带上补丁（`tests/main/session/spawnHelperOrphan.test.ts` 会核对）。
 - 隔离：临时数据目录（`FLAGSHIP_APP_DATA_DIR`）与临时 HOME，claude CLI 用 stub，不拉起真实会话；见 `e2e/helpers/env.ts`。
 - 输入一律用 Playwright 合成事件，不依赖系统焦点、不读写系统剪贴板；断言用 `expect` / `expect.poll` 自动等待，不 `sleep`。
 - 产物在 `test-results/`（已在 .gitignore）：关键界面截图在 `screenshots/`，失败用例保留各窗口截图与 trace。
@@ -65,16 +66,16 @@ volta run yarn check:merge
 - **格式**：`{ v, at, kind, part?, commit, dirty, durationMs, complete, ok, failedStep?, files: [{ file, ms, tests, passed, failed, ok }], cases: [{ file, name, ms, state }] }`。`cases` 只列超过 300 毫秒的和失败的；耗时测试组的文件名带 ` [real-process]` 后缀；e2e 的文件用时是其中用例用时之和。`check:merge` 有一份整体记录（`part: total`），里面每次 vitest 运行各一份（`part: vitest`）。
 - **查询**：`volta run node scripts/test-timings.mjs [--days 7] [--top 20]`，列出整体用时、最慢的文件与用例（中位用时）、失败次数，以及偶发失败（同一提交、工作区干净时先失败后通过）。
 
-## 主任务与子任务（D-128）
+## 父任务与子任务（D-128）
 
-几个任务要一起上线、或不确定要不要的尝试，用主任务加子任务，规格见 `docs/requirements/subtasks.md`：
+几个任务要一起上线、或不确定要不要的尝试，用父任务加子任务，规格见 `docs/requirements/subtasks.md`：
 
-- 主任务有自己的分支（只在本机，不推送）。子任务从它切出、由 app 合回到它；**子任务不直接合 develop**。
-- 派子任务和验收之前，app 先把 develop 合进主任务分支；有冲突或检查没过，由接手的 worker 先解决。
-- 子任务全部合入后派 worker 验收：跑完整检查和压力段，再请求合并，一次合回 develop，只多一个合并提交。
-- 尝试性的主任务合回前必须由用户在确认讨论里选「合回」，任何自动流程和 agent 都不能代替。
-- 没合回的主任务和子任务不算已发布，不进发布说明，也不拦截发布。
-- 新增判断「任务已合并」的代码时要区分：子任务的 `merged` 只表示合入了主任务分支。
+- 父任务有自己的分支（只在本机，不推送）。子任务从它切出、由 app 合回到它；**子任务不直接合 develop**。
+- 派子任务和验收之前，app 先把 develop 合进父任务分支；有冲突或检查没过，由接手的 worker 先解决。这一步在父任务目录（`<worktreeRoot>/parent-TK-n`，app 建、app 删，会话不要进去改）里做，不占合并目录；子任务合入仍在合并目录做。
+- 子任务全部合入后派 worker 验收：跑完整检查（以及父任务验收条件里写明的 e2e），再请求合并，一次合回 develop，只多一个合并提交。
+- 尝试性的父任务合回前必须由用户在确认讨论里选「合回」，任何自动流程和 agent 都不能代替。
+- 没合回的父任务和子任务不算已发布，不进发布说明，也不拦截发布。
+- 新增判断「任务已合并」的代码时要区分：子任务的 `merged` 只表示合入了父任务分支。
 
 ## 小改动直改（D-122）
 
@@ -93,7 +94,7 @@ volta run yarn check:merge
 只用发布脚本发布，不要手动合并或快进 main：
 
 ```
-bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]... [--allow-stress-pending]   # 默认 patch
+bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--remote <名>]... [--commit <提交>] [--allow-test-failures]   # 默认 patch
 ```
 
 脚本会：先 fetch 各目标远端并按「本地与远端已有的最大版本」算新版本号 → 从 `main` 建 `release/v<版本>` 分支 → 合入各远端 `main` → 合并 `develop` →（develop 快进到合并提交）→ 升 `package.json` 版本号并提交 → 运行全部检查（install / lint / typecheck / test / build）→ 通过后让 `main` 快进到发布分支 → 打本地 tag `v<版本>` →（develop 快进到 main）→ 推送 `main` 与 tag 到全部远端。
@@ -104,16 +105,17 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
   - **冲突**（远端 main 与 develop）失败退出、`main` 不动，提示先在 develop 上解决（scheduler 的「同步各 remote 到 develop」任务就是做这个的）。**fetch 或读 tag 失败直接报错退出，不跳过远端。** `--no-push`（或 `FLAGSHIP_RELEASE_PUSH=0`）时不涉及远端，不 fetch，版本只按本地 `main` 与本地 tag 算。
   - `--dry-run`：只 fetch、算版本、在临时 worktree 试合并，输出 `FLAGSHIP_DRY_RUN=<版本>` 后退出；不改 `main` / `develop` / tag / 发布分支，不跑检查、不推送。
 - **敏感信息检查（公开仓库防护）**：fetch 之后、动任何东西之前，脚本用 `scripts/sensitive-scan.mjs --commits` 扫描**这次会发布出去的提交**（推送时 = develop 与本地 main 中各远端 main 还没有的提交；`--no-push` 时 = develop 中本地 main 没有的提交）的提交信息、新增内容与新文件路径。命中本机敏感词清单就报出提交 / 文件 / 行号并中止，`main`、`develop`、远端、tag 都不动；`--dry-run` 同样扫描。清单不存在只警告；扫描脚本缺失则中止。已在远端 main 上的历史不重复扫描。
-- **压力段未清零时拒绝发布（D-89 / TK-438）**：git common dir 下有 `flagship-stress-pending`（app 写入：有待跑的压力段或未收尾的压力段修复任务）时，脚本在前置校验阶段报错退出并列出任务；确需发布用 `--allow-stress-pending`。界面一键发布在确认前同样拦下。详见 `docs/requirements/merge-checks.md` §6。
+- **全量测试发现的问题没修好时拒绝发布**：git common dir 下有 `flagship-release-blocked`（app 写入：全量测试的稳定失败还没修好；旧名 `flagship-stress-pending` 仍认）时，脚本在前置校验阶段报错退出并列出修复任务；确需发布用 `--allow-test-failures`（旧名 `--allow-stress-pending`）。界面一键发布在确认前同样拦下；没有这类问题时，显示上次全量通过后又合入了几个任务，由用户决定要不要先跑一次。详见 `docs/requirements/merge-checks.md` §6。
+- **指定发布哪个提交（`--commit`，TK-686）**：必须是 `develop` 当前或更早的提交，合并、敏感信息扫描、版本号计算都以它为准。`develop` 已有更新的提交时不动 `develop`（`FLAGSHIP_DEVELOP_SYNC=skipped`），版本号提交留在 `main`，下一次发布把 `develop` 合进发布分支时带上。app 的「每晚全量通过后自动发布」用的就是它。
 - 任一步失败（冲突、检查失败等）都不会动 `main`；发布分支保留以便排查，脚本会提示删除命令。
   - 同名发布分支 `release/v<版本>` 是上次失败的遗留时，下次发布会自动改名为 `release/v<版本>-failed-<时间戳>` 留档并重新发布，只保留最近 3 个 `-failed-` 分支。发布与否只认 tag：「分支是 `main` 的祖先」不说明版本发布过（遗留分支可能恰好指向当时 `main` 的位置）；tag `v<版本>` 已存在（该版本发布过）或遗留分支被 worktree 检出则报错退出。
   - 发布前先预检本机 C 工具链（`cc` 能否链接空程序，`install` 要重编原生模块）；失败立即退出并提示（`FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1` 跳过）。
 - `main` 已在某个 worktree 检出时，该工作区必须干净，否则拒绝发布。
 - **develop 只会被快进，绝不产生新提交**，分两步：① 发布分支合并 `develop` 得到合并提交 M 后（升版本号与检查之前）立即把 `develop` 快进到 M，发布期间 reviewer 新合并的任务直接建立在 M 之上、不会分叉；② `main` 快进并打 tag 后再把 `develop` 快进到 `main`（带上版本号提交），使 `develop == main`。
-  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即集成目录；reviewer 的 worktree 从不检出 develop）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
-  - 前提不满足（发布期间 develop 有新提交 / 集成目录脏或正在合并）就**不动 develop**，只输出提示，脚本仍以 0 退出（发布本身已完成）；界面一键发布的完成提示会显示同步结果与原因。`--no-sync-develop` 跳过这两步。
+  - 快进的前提：`develop` 是目标提交的祖先；`develop` 在某个 worktree 检出（flagship 为仓库根目录，即主工作目录；合并目录从不检出 develop）时，该目录必须干净且没有 `MERGE_HEAD`，在那里执行 `git merge --ff-only`；未检出时用 `git update-ref`（带旧值保护）。
+  - 前提不满足（发布期间 develop 有新提交 / 主工作目录脏或正在合并）就**不动 develop**，只输出提示，脚本仍以 0 退出（发布本身已完成）；界面一键发布的完成提示会显示同步结果与原因。`--no-sync-develop` 跳过这两步。
   - 同步期间脚本创建 `.git/flagship-release.lock`（退出时删除），app 看到它会暂缓把 reviewer 验证过的合并快进到 develop（锁消失后自动快进）。
-  - app 正在集成目录写入文档（讨论定论入库 / 改路径，D-74；原 Artifact 写入）时有 `.git/flagship-artifact.lock`（TK-339）：同步前先等它消失（最多 `ARTIFACT_LOCK_WAIT` 秒，默认 60），仍在就不动 develop；app 看到发布锁也会让路。
+  - app 正在主工作目录写入文档（讨论定论入库 / 改路径，D-74；原 Artifact 写入）时有 `.git/flagship-artifact.lock`（TK-339）：同步前先等它消失（最多 `ARTIFACT_LOCK_WAIT` 秒，默认 60），仍在就不动 develop；app 看到发布锁也会让路。
   - **推送（唯一被授权的 push）**：发布成功（main 快进、打 tag、同步 develop）之后，脚本**默认推送到 `git remote` 列出的全部远端**（按名字排序逐个推；本仓库有 `origin` 与 `github`）：每个远端先 `git push <remote> main:main`，再 `git push <remote> refs/tags/v<版本>`，不加 `--force` / `-u`，不改 git 配置，**不推 develop**。某个远端的 main 不是本地 main 的祖先（被别人更新过）时，**该远端**拒绝、绝不强推，其余远端照常推完。只要有远端失败，整体 `FLAGSHIP_PUSH=failed`（`FLAGSHIP_PUSH_REASON` 逐个列出失败的远端与原因），不回滚本地发布，脚本以**退出码 3** 结束并逐个远端提示重试命令（如 `git push github main v<版本>`）；没有任何远端则跳过。输出行 `FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed` 列出每个远端的结果，界面完成提示按远端分别显示。`--no-push` 或环境变量 `FLAGSHIP_RELEASE_PUSH=0` 跳过推送；`--remote <名>` 可重复，只推这些远端，指定的远端不存在则在发布开始前报错退出（`--no-push` 时不检查）。除此之外，agent 在任何场景都**永不 push**。界面一键发布的完成提示会显示推送状态（成功 / 跳过 / 失败及原因）；推送失败不影响本地发布与 app 自动更新。
   - 版本号遵循 semver，默认 patch。
 - **验证标记（TK-228）**：全部检查通过后（main 快进前）脚本写 `<git common dir>/flagship-verified/<发布提交 sha>`（内容为时间与脚本版本，保留最近 20 个）。app 自动更新安装该提交时检测到标记，就**不设** `FLAGSHIP_INSTALL_RUN_CHECKS`（`install-local.sh` 只做 `install --immutable` 与 `dist:release`）；横幅与日志写明“已由发布脚本验证，跳过重复检查”。没有标记（如有人手动推进了 main）照旧跑 lint / typecheck / test。`install-local.sh` 在日志里打印各阶段耗时（install / 检查 / 构建与签名 / 安装），app 日志记录构建安装总耗时与“安装完成到重启生效”的闸门等待。
@@ -133,14 +135,14 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
 - 计划任务 S-1 每天 19:00 派发「同步远端」任务，唯一允许的动作是运行 `scripts/sync-remote.sh`：把 `origin` 上的新提交快进合并到本地 `main` / `develop`（在任意 worktree 里都能运行）。**只拉取、只快进、永不 push**。
 - 这是「develop 只由 app 快进 reviewer 验证过的合并」纪律的**唯一例外，且只允许通过这个脚本**：脚本只做快进（检出的分支在该目录干净且无进行中合并时 `git merge --ff-only`，未检出时带旧值保护的 `git update-ref`），任何无法安全快进的情形（分叉、工作区脏、发布锁存在、app 正在写仓库文档即 artifact 锁存在、fetch 失败）都以非 0 退出码结束且不改任何引用，不做任何修复。遇到这种任务时不要自己手动 merge / pull / push，脚本输出 `SYNC_ISSUE=` 时按 app 生成的排查任务处理。
 - 脚本输出约定：成功 `SYNC_OK updated=<分支列表或 none> skipped=<分支列表>`（退出码 0）；失败 `SYNC_ISSUE=<代码> <说明>`（退出码 2）。
-- **develop 对齐 main（D-13，本机看板 TK-81）**：前面的快进全部成功后，若本地 `develop` 落后本地 `main` 且是它的祖先（两台机器轮流发布后远端 develop 不跟随发布，本机 develop 会落后），脚本把 `develop` 纯快进到 `main`（同样的安全前提），输出加进 `updated` 并另输出 `DEVELOP_SYNCED_TO_MAIN=1`。这一步尽力而为：集成目录工作区不干净 / 快进失败时只输出 `DEVELOP_SYNC=skipped-dirty|skipped-failed <原因>`，不影响退出码；`develop` 有本机的新提交（不是 `main` 的祖先）时不动也不报错——那些提交会在下次发布时合进 `main`。
+- **develop 对齐 main（D-13，本机看板 TK-81）**：前面的快进全部成功后，若本地 `develop` 落后本地 `main` 且是它的祖先（两台机器轮流发布后远端 develop 不跟随发布，本机 develop 会落后），脚本把 `develop` 纯快进到 `main`（同样的安全前提），输出加进 `updated` 并另输出 `DEVELOP_SYNCED_TO_MAIN=1`。这一步尽力而为：主工作目录工作区不干净 / 快进失败时只输出 `DEVELOP_SYNC=skipped-dirty|skipped-failed <原因>`，不影响退出码；`develop` 有本机的新提交（不是 `main` 的祖先）时不动也不报错——那些提交会在下次发布时合进 `main`。
 
 ## 约定
 
 - Node 包管理统一用 `volta run yarn`。
 - 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
-- **仓库目录与集成目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**集成目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用集成目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
+- **仓库目录与主工作目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**主工作目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用主工作目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
 - **主进程里启动一次性子进程一律用 `src/main/proc/boundedExec.ts` 的 `execBounded`**（TK-564），不直接用 `execFile`：后者没设超时会一直等，设了 `timeout` 也只发 SIGTERM，子进程不退出就永远不回调。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。

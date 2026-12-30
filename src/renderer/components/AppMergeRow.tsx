@@ -22,7 +22,7 @@ export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | nul
         <div className="row-sub" data-testid="app-merge-line">
           {line}
         </div>
-        {view.current ? <AppMergeBar current={view.current} /> : null}
+        {view.current ? <AppMergeBar current={view.current} label={view.current.kind === 'sync' ? '同步进度' : '合并进度'} /> : null}
       </div>
     </div>
   )

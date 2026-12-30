@@ -17,7 +17,7 @@ import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** SettingsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'coordinator' | 'deps' | 'sleepGuard' | 'smartNetwork' | 'store' | 'taskCycle' | 'workers'>
+export type SettingsServiceHost = Pick<AppController, 'applyModelProfilesChange' | 'contexts' | 'coordinator' | 'deps' | 'resources' | 'sleepGuard' | 'smartNetwork' | 'store' | 'taskCycle' | 'workers'>
 
 /** 设置页（D5）与密钥库读取 */
 export class SettingsService {
@@ -126,6 +126,7 @@ export class SettingsService {
       void this.h.sleepGuard.refresh() // 开关 / 阈值可能变了
       this.h.deps.onSettingsChanged?.()
       this.h.coordinator.settingsChanged()
+      this.h.resources.settingsChanged()
       const mode = saved.runMode ?? DEFAULT_RUN_MODE
       if (mode !== prevMode) await this.onRunModeChanged(prevMode, mode)
       return view

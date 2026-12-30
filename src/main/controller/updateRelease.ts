@@ -1,3 +1,4 @@
+import { releaseHint } from '../../shared/fullTest'
 import { IDLE_UPDATE, IPC_PUSH, type InstallOutcome, type ReleaseLevel, type ReleaseOutcome, type ReleaseState, type UpdateState } from '../../shared/ipc'
 import type { AppLocationInfo, ProjectConfig } from '../../shared/types'
 import { DEFAULT_RELEASE_BRANCH } from '../settings'
@@ -102,9 +103,10 @@ export class UpdateReleaseService {
   async confirmRelease(info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }): Promise<boolean> {
     const windowId = this.h.windowsOf(this.h.selfProject)[0]
     if (windowId === undefined) return false
+    const hint = releaseHint(await this.h.contexts.get(this.h.selfProject)?.fullTest.view())
     return this.h.deps.host.confirm(windowId, {
       message: `确认发布（${info.level}）？${info.branch} 有 ${info.ahead} 个提交不在 ${info.releaseBranch} 中。`,
-      detail: `将运行 scripts/release.sh ${info.level}：从 ${info.releaseBranch} 建发布分支、合并 ${info.branch}、升版本号、运行全部检查，通过后 ${info.releaseBranch} 快进到发布分支并打本地 tag（不 push）。成功后 app 会自动更新；失败时 ${info.releaseBranch} 不会改动。`,
+      detail: `${hint !== undefined ? `${hint}。\n\n` : ''}将运行 scripts/release.sh ${info.level}：从 ${info.releaseBranch} 建发布分支、合并 ${info.branch}、升版本号、运行全部检查，通过后 ${info.releaseBranch} 快进到发布分支并打本地 tag（不 push）。成功后 app 会自动更新；失败时 ${info.releaseBranch} 不会改动。`,
       confirmLabel: '发布'
     })
   }

@@ -56,7 +56,7 @@ function makeProject(slug: string, workers: string[]): Proj {
     mainTasks: { check: async () => undefined, gate: async () => undefined },
     appMerge: { active: undefined, yieldResource: () => undefined, kick: () => undefined },
     mergeDefer: { tick: async () => undefined, defer: () => undefined },
-    stress: { maybeNotify: async () => undefined }
+    fullTest: { working: false, yieldResource: () => undefined, tick: async () => undefined }
   } as unknown as ProjectContext
   const p = { slug, ctx, board, status }
   projects.set(slug, p)

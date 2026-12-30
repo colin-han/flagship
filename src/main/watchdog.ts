@@ -59,7 +59,7 @@ export interface WatchdogProject {
   anchor: string
   /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 architect（TK-555） */
   stuckRole?: string
-  /** 集成目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「集成目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
+  /** 主工作目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「主工作目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
   integrationDir?: string
   /** 打开「app 自动合并」（TK-557）时 app 的合并状态：没有 reviewer 会话，合并进度以它为准 */
   appMerge?: AppMergeView
@@ -98,9 +98,9 @@ export interface WatchdogDeps {
   lastOutputAt: (sessionName: string) => number | undefined
   /** 本地 MCP 服务自检：服务在响应返回 true */
   probeMcp: () => Promise<boolean>
-  /** reviewer 的集成目录是否有未提交改动（git status --porcelain 非空） */
+  /** reviewer 的主工作目录是否有未提交改动（git status --porcelain 非空） */
   gitDirty: (cwd: string) => Promise<boolean>
-  /** 集成目录不干净的明细文字（TK-487：最多 20 项）；缺省只说「有未提交的改动」 */
+  /** 主工作目录不干净的明细文字（TK-487：最多 20 项）；缺省只说「有未提交的改动」 */
   dirtyDetail?: (slug: string, cwd: string) => Promise<string | undefined>
   /** 项目的全部任务（任务状态一致性巡检；缺省则不巡检任务） */
   tasks?: (slug: string) => Promise<Task[]>
@@ -141,9 +141,7 @@ export interface WatchdogDeps {
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
   /** 讨论停在 needs-user 超时：提醒 architect（天数，TK-469） */
   remindNeedsUser?: (slug: string, d: Discussion, days: number) => void
-  /** 正在跑的压力段（D-89 / TK-438）：覆盖的任务与开始时间（毫秒）；没有返回 undefined */
-  activeStress?: (slug: string) => Promise<{ taskIds: string[]; startedAt: number } | undefined>
-  /** 集成目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
+  /** 主工作目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
   mergeHeadBranch?: (cwd: string, branches: string[]) => Promise<string | undefined>
@@ -194,7 +192,7 @@ const MIN = 60_000
 
 /**
  * 会话异常巡检：
- * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 集成目录长时间不干净 —— 只告警。
+ * 卡住（busy 很久且 PTY 长时间无输出）、意外离线 / 失败、MCP 服务无响应、reviewer 主工作目录长时间不干净 —— 只告警。
  * 任务状态一致性（TK-49）：只告警、不改状态（D-32 起 claimed 已废弃，原自动修正已移除）。
  */
 
@@ -281,7 +279,7 @@ export class Watchdog {
         const dirty = await this.integrationProblem(p, now, t)
         if (dirty) problems.push(dirty)
       } catch (e) {
-        this.deps.onError?.(`检查集成目录失败：${e instanceof Error ? e.message : String(e)}`)
+        this.deps.onError?.(`检查主工作目录失败：${e instanceof Error ? e.message : String(e)}`)
       }
       try {
         problems.push(...(await this.taskProblems(p, now, t)))
@@ -451,7 +449,7 @@ export class Watchdog {
     for (const x of tasks) {
       if (x.status !== 'review') continue
       if (needsConfirm(x)) continue // 等用户确认，没答复就一直等
-      // 子任务合入的是主任务分支，不能拿主工作分支判断
+      // 子任务合入的是父任务分支，不能拿主工作分支判断
       const merged = x.branch && x.parentId === undefined ? await this.deps.branchMerged?.(p.slug, x.branch) : undefined
       const mk = `${p.slug}:${x.id}`
       if (merged === true) {
@@ -468,7 +466,7 @@ export class Watchdog {
         })
         continue
       }
-      // reviewer 正在合并（集成目录有 MERGE_HEAD）：请求显然已收到，不报“久未合并”。当前合并的是哪个任务无法确定
+      // reviewer 正在合并（主工作目录有 MERGE_HEAD）：请求显然已收到，不报“久未合并”。当前合并的是哪个任务无法确定
       // （只知道有 review 任务），所以压掉该项目全部 review 任务；合并时长超限由 merge-stale 报告。合并结束后照常判定。
       if (this.mergingProjects.has(p.slug)) continue
       // reviewer 休眠（TK-275）：worker 发给休眠会话的消息会丢，合并请求的唤醒又可能因额度被跳过。
@@ -502,7 +500,7 @@ export class Watchdog {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
       const parent = x.parentId === undefined ? undefined : tasks.find((p) => p.id === x.parentId)?.status
-      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在主任务分支上
+      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在父任务分支上
       // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
@@ -805,8 +803,8 @@ export class Watchdog {
   }
 
   /**
-   * reviewer 在自己的 worktree 里合并（TK-514）时：合并 / 压力段进行中的状态看 reviewer 的工作目录，
-   * 「集成目录不干净」看真正的集成目录（只有 app 的快进会动它）；两者是同一目录（旧项目）时按原逻辑一起判定。
+   * reviewer 在自己的 worktree 里合并（TK-514）时：合并进行中的状态看 reviewer 的工作目录，
+   * 「主工作目录不干净」看真正的主工作目录（只有 app 的快进会动它）；两者是同一目录（旧项目）时按原逻辑一起判定。
    */
   private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
@@ -842,19 +840,18 @@ export class Watchdog {
     this.mergingProjects.add(p.slug)
     const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
     if (minutes < t.mergeStaleMin) return undefined
-    const what = c.kind === 'stress' ? `压力段（覆盖 ${(c.taskIds ?? []).join('、')}）` : `${c.taskId} 的合并`
     return {
       key: `merge-stale:${p.slug}`,
       session: p.anchor,
-      label: c.kind === 'stress' ? '压力段长时间未完成' : '合并长时间未完成',
-      detail: `${what}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
+      label: c.kind === 'sync' ? '同步主线长时间未完成' : '合并长时间未完成',
+      detail: `${c.kind === 'sync' ? `把主线同步到父任务 ${c.taskId}` : `${c.taskId} 的合并`}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
     }
   }
 
-  /** reviewer 工作目录的合并 / 压力段状态；dirtyAlert 时它不干净且不在合并中也报「集成目录不干净」（reviewer 就在集成目录合并的旧项目）。 */
+  /** reviewer 工作目录的合并状态；dirtyAlert 时它不干净且不在合并中也报「主工作目录不干净」（reviewer 就在主工作目录合并的旧项目）。 */
   private async reviewerProblem(p: WatchdogProject, now: number, t: WatchdogThresholds, dirtyAlert: boolean): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
-    // 分开判定时用另一个键，免得 reviewer 目录的状态清掉集成目录的计时
+    // 分开判定时用另一个键，免得 reviewer 目录的状态清掉主工作目录的计时
     const key = dirtyAlert ? `dirty:${p.slug}` : `reviewer-dirty:${p.slug}`
     this.mergingProjects.delete(p.slug)
     if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
@@ -871,27 +868,8 @@ export class Watchdog {
       this.deps.setMerging?.(p.slug, reviewer.name, { taskId: reviewing.taskId, minutes })
       return this.mergeStaleProblem(p, reviewer.name, `${reviewing.taskId} 的合并`, minutes, t)
     }
-    // 压力段进行中（TK-438）：reviewer 在主工作分支顶端补跑压力段（集成目录干净），左栏显示「压力段：覆盖 TK-a +N」；
-    // 中途有 MERGE_HEAD（先处理合并）时按合并显示
-    const stress = await this.deps.activeStress?.(p.slug)
-    const stressShown = stress !== undefined && (await this.deps.mergeStartedAt?.(reviewer.cwd)) === undefined
     const dirty = await this.deps.gitDirty(reviewer.cwd)
-    if (stress && stressShown) {
-      this.mergingProjects.add(p.slug)
-      const minutes = Math.floor(this.awake(stress.startedAt, now) / MIN)
-      this.deps.setMerging?.(p.slug, reviewer.name, { kind: 'stress', taskId: stress.taskIds[0], taskIds: stress.taskIds, minutes })
-      if (!dirty) {
-        this.dirtySince.delete(key)
-        if (minutes < t.mergeStaleMin) return undefined
-        const cmds = this.longByName.get(reviewer.name) ?? []
-        return {
-          key: `merge-stale:${p.slug}`,
-          session: reviewer.name,
-          label: '压力段长时间未完成',
-          detail: `压力段（覆盖 ${stress.taskIds.join('、')}）已进行 ${minutes} 分钟${cmds.length > 0 ? `；它下面还在运行：${cmds.map((c) => `${c.summary}（${c.minutes} 分钟）`).join('、')}` : ''}`
-        }
-      }
-    } else if (!dirty) {
+    if (!dirty) {
       this.dirtySince.delete(key)
       this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
@@ -907,10 +885,10 @@ export class Watchdog {
         const minutes = Math.floor(this.awake(mergeAt, now) / MIN)
         const taskId = await this.mergingTaskId(reviewer.cwd, reviewTasks)
         this.deps.setMerging?.(p.slug, reviewer.name, taskId ? { taskId, minutes } : { minutes })
-        return this.mergeStaleProblem(p, reviewer.name, taskId ? `${taskId} 的合并` : '集成目录的合并', minutes, t)
+        return this.mergeStaleProblem(p, reviewer.name, taskId ? `${taskId} 的合并` : '主工作目录的合并', minutes, t)
       }
     }
-    if (!stressShown) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
+    this.deps.setMerging?.(p.slug, reviewer.name, undefined)
     if (!dirtyAlert) return undefined
     const since = this.dirtySince.get(key) ?? now
     this.dirtySince.set(key, since)

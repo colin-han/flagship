@@ -4,8 +4,8 @@ import { DIRTY_DETAIL_LIMIT, DIRTY_KIND_LABEL, QUARANTINE_KEEP, type DirtyItem, 
 import type { GitResult } from '../artifacts/artifactGit'
 
 /**
- * 集成目录不干净的明细与隔离区（TK-487 / D-102）。
- * 外部常驻进程可能以集成目录为 cwd 写出相对路径的文件，Flagship 无法预防，这里给出明细并允许用户把**未跟踪**文件移到隔离区：
+ * 主工作目录不干净的明细与隔离区（TK-487 / D-102）。
+ * 外部常驻进程可能以主工作目录为 cwd 写出相对路径的文件，Flagship 无法预防，这里给出明细并允许用户把**未跟踪**文件移到隔离区：
  * `<git common dir>/flagship-quarantine/<时间戳>/` 下按原相对路径存放，旁边写 manifest.json，可恢复；已跟踪文件的改动永不自动处理。
  */
 
@@ -77,7 +77,7 @@ const mustGit = async (git: GitFn, cwd: string, args: readonly string[]): Promis
 
 const KIND_ORDER: Record<DirtyKind, number> = { untracked: 0, conflict: 1, modified: 2, added: 3, renamed: 4, deleted: 5, other: 6 }
 
-/** 集成目录当前的不干净明细：未跟踪文件逐个列出（`-uall`），明细最多 20 项。 */
+/** 主工作目录当前的不干净明细：未跟踪文件逐个列出（`-uall`），明细最多 20 项。 */
 export async function collectDirtyDetail(git: GitFn, dir: string, mainBranch: string, exists: (p: string) => Promise<boolean> = (p) => lstat(p).then(() => true, () => false)): Promise<IntegrationDirtyDetail> {
   const all = parsePorcelainZ(await mustGit(git, dir, ['status', '--porcelain', '-z', '--untracked-files=all'])).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.path.localeCompare(b.path))
   const branch = (await git(dir, ['branch', '--show-current'])).stdout.trim()
@@ -89,7 +89,7 @@ export async function collectDirtyDetail(git: GitFn, dir: string, mainBranch: st
   let advice: string | undefined
   if (merging) advice = '正在合并（MERGE_HEAD）：由 reviewer 完成或中止合并，不提供自动处理'
   else if (branch !== mainBranch) advice = `当前不在主工作分支 ${mainBranch}（是 ${branch || '游离 HEAD'}）：请先切回主工作分支，不提供自动处理`
-  else if (trackedCount > 0) advice = `有 ${trackedCount} 项已跟踪文件的改动：请在集成目录里检查后自行提交或还原，不提供自动处理`
+  else if (trackedCount > 0) advice = `有 ${trackedCount} 项已跟踪文件的改动：请在主工作目录里检查后自行提交或还原，不提供自动处理`
   const canQuarantine = untracked.length > 0 && !merging && branch === mainBranch
   return { dir, branch, mainBranch, merging, items, extra: Math.max(0, all.length - items.length), total: all.length, untrackedCount: untracked.length, trackedCount, canQuarantine, ...(advice ? { advice } : {}), untracked }
 }
@@ -136,7 +136,7 @@ async function prune(commonDir: string): Promise<void> {
 }
 
 /**
- * 把集成目录里的**未跟踪**文件移到隔离区。paths 缺省 = 当前全部未跟踪文件；只会移动此刻仍是未跟踪的文件
+ * 把主工作目录里的**未跟踪**文件移到隔离区。paths 缺省 = 当前全部未跟踪文件；只会移动此刻仍是未跟踪的文件
  * （已跟踪 / 已被忽略 / 已不存在的一律跳过），绝不动已跟踪文件。移动后写 manifest.json，并只保留最近 20 批。
  */
 export async function quarantineUntracked(opts: { git: GitFn; dir: string; commonDir: string; actor: string; now: number; paths?: readonly string[] }): Promise<QuarantineBatch> {

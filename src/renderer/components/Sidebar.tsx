@@ -37,10 +37,11 @@ import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
 import { AppMergeRow } from './AppMergeRow'
+import { FullTestRow } from './FullTestRow'
 import { ResearchRows } from './ResearchRows'
 import { commandLabel } from '@shared/commandCatalog'
 import { COORDINATOR_NAME } from '@shared/coordinator'
-import { useCoordinator } from '../coordinatorStore'
+import { hasUnread, useCoordinator } from '../coordinatorStore'
 import { CoordinatorIcon, CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
 import { sessionDetailSections } from '../workerForm'
 import { loadSidebarWidth, saveSidebarWidth, SIDEBAR_DEFAULT_WIDTH, widthFromSidebarPointer } from '../sidebarLogic'
@@ -225,9 +226,9 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               环境异常
             </span>
           ) : null}
-          {/* 任务标签已经写了任务号时不再重复一行合并文字（压力段照旧）；任务已离开 review 时两者都不显示 */}
-          {session.merging && (session.merging.kind === 'stress' || session.merging.taskId === undefined) ? (
-            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的集成目录正在合并（不是外来改动）'} data-testid="merging-info">
+          {/* 任务标签已经写了任务号时不再重复一行合并文字；任务已离开 review 时两者都不显示 */}
+          {session.merging && session.merging.taskId === undefined ? (
+            <span className="merging-info" title="reviewer 的主工作目录正在合并（不是外来改动）" data-testid="merging-info">
               {mergingText(session.merging)}
             </span>
           ) : null}
@@ -318,7 +319,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
             </span>
           ) : null}
           {session.alert?.includes(INTEGRATION_DIRTY_LABEL) ? (
-            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看集成目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
+            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看主工作目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
               处理
             </button>
           ) : null}
@@ -818,6 +819,7 @@ export function Sidebar(): React.JSX.Element {
   const reportErrorNow = useStore((s) => s.reportError)
   const openSettings = useStore((s) => s.openSettings)
   const coordinatorOn = useCoordinator((s) => s.enabled)
+  const coordinatorUnread = useCoordinator((s) => hasUnread(s.view))
   const projects = useStore((s) => s.projects)
   const collapsed = useStore((s) => s.panelsCollapsed.left)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -1012,6 +1014,7 @@ export function Sidebar(): React.JSX.Element {
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
             <AppMergeRow slug={currentSlug} />
+            <FullTestRow slug={currentSlug} />
             <ResearchRows slug={currentSlug} />
             <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />
@@ -1024,7 +1027,7 @@ export function Sidebar(): React.JSX.Element {
           entries={[
             { id: 'help', label: '帮助', hint: '术语表、项目如何运转、常见问题', icon: <HelpIcon />, onClick: () => useStore.getState().openHelp(), testId: 'open-help' },
             { id: 'overview', label: '总览', shortcut: shortcutKeys('overview'), hint: '打开总览窗口', icon: <OverviewIcon />, onClick: () => void window.flagship.openOverviewWindow(), testId: 'open-overview' },
-            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().toggle(), testId: 'open-coordinator', coordinatorToggle: true }] : []),
+            ...(coordinatorOn ? [{ id: 'coordinator', label: COORDINATOR_NAME, shortcut: shortcutKeys('coordinator'), hint: '能查所有项目的情况，回答你的问题', icon: <CoordinatorIcon />, onClick: () => useCoordinator.getState().toggle(), testId: 'open-coordinator', coordinatorToggle: true, unread: coordinatorUnread }] : []),
             { id: 'cost', label: '状态窗口', shortcut: shortcutKeys('cost'), icon: <CostIcon />, onClick: () => void window.flagship.openCostWindow().catch(() => undefined), testId: 'open-cost' },
             { id: 'settings', label: '设置', shortcut: shortcutKeys('settings'), hint: '全局设置：模型、运行模式、通知、更新等', icon: <SettingsIcon />, onClick: () => openSettings(), testId: 'open-settings' }
           ]}

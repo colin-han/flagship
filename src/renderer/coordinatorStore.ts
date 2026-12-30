@@ -44,6 +44,8 @@ export const loadMemoryDraft = (): MemoryDraft | null => {
 }
 export const saveMemoryDraft = (d: MemoryDraft | null): void => write(MEMORY_DRAFT_KEY, d ? JSON.stringify(d) : '')
 
+export const hasUnread = (view: CoordinatorView | null): boolean => view?.messages.some((m) => m.unread) === true
+
 /** 流式文字：替换已有的回答，或插到它的问题后面。 */
 export function withAnswerText(view: CoordinatorView, id: string, text: string): CoordinatorView {
   if (view.messages.some((m) => m.id === id)) return { ...view, messages: view.messages.map((m) => (m.id === id ? { ...m, text } : m)) }

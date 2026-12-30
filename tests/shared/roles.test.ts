@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isWorker, roleGroup, validateWorkerName } from '../../src/shared/roles'
+import { assertRoleAllowed, isWorker, roleGroup, validateWorkerName } from '../../src/shared/roles'
 
 describe('isWorker', () => {
   it('显式 kind=worker，或旧配置里的 worker-N（无 kind）', () => {
@@ -33,7 +33,9 @@ describe('validateWorkerName', () => {
   })
 
   it('保留名与重名被拒绝', () => {
-    for (const n of ['triage', 'architect', 'reviewer', 'task-manager', 'worker-manager']) expect(validateWorkerName(n, [])).toContain('保留名')
+    for (const n of ['triage', 'architect', 'reviewer', 'task-manager', 'worker-manager', 'merge']) expect(validateWorkerName(n, [])).toContain('保留名')
     expect(validateWorkerName('worker-1', existing)).toContain('已存在')
+    for (const n of ['merge', 'parent-tk-12', 'parent-TK-12']) expect(() => assertRoleAllowed(n)).toThrow('保留名')
+    expect(() => assertRoleAllowed('parent-ui')).not.toThrow()
   })
 })

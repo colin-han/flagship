@@ -1,6 +1,7 @@
 import { _electron, expect, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { join } from 'node:path'
 import { disposeE2eEnv, makeE2eEnv, type E2eEnv } from './env'
+import { reapLeftovers } from './processes'
 
 /** 仓库根目录（e2e/ 的上一级）。 */
 const REPO_ROOT = join(__dirname, '..', '..')
@@ -66,7 +67,7 @@ export async function launchApp(opts: { beforeLaunch?: (env: E2eEnv) => Promise<
 /**
  * 关闭 app 并清理：app 有退出确认 / 多窗口收尾逻辑，`electronApp.close()` 可能一直等不到进程退出，
  * 所以直接在主进程 `app.exit(0)`（跳过 before-quit 拦截），再等进程结束；10 秒内没退出就 SIGTERM，再 3 秒不退才 SIGKILL。
- * 进程退出后删除这次运行的临时目录（TK-240），不留给下一次运行。
+ * 进程退出后删除这次运行的临时目录（TK-240），不留给下一次运行；还有遗留进程的结束掉并报错（TK-663）。
  */
 export async function closeApp(app: AppInstance | undefined): Promise<void> {
   if (!app) return
@@ -75,8 +76,8 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
     const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
     await app.electronApp
       .evaluate(async ({ app: electronApp }) => {
-        // 先结束终端再退出，否则 node-pty 的退出回调会让进程在退出时崩溃（TK-564）
-        await (globalThis as { flagshipDrainPtys?: () => Promise<void> }).flagshipDrainPtys?.()
+        // 先结束终端与监视脚本再退出：终端的退出回调会让进程在退出时崩溃（TK-564）；app.exit 不经过 will-quit，脚本要在这里结束（TK-671）
+        await (globalThis as { flagshipE2eShutdown?: () => Promise<void> }).flagshipE2eShutdown?.()
         electronApp.exit(0)
       })
       .catch(() => undefined)
@@ -90,7 +91,11 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
     clearTimeout(timer)
     if (timedOut) await terminateProcess(proc) // 先 SIGTERM 给 3 秒正常退出，仍不退才 SIGKILL
   }
-  await disposeE2eEnv(app.env)
+  try {
+    await reapLeftovers(app.env.root)
+  } finally {
+    await disposeE2eEnv(app.env)
+  }
 }
 
 /**

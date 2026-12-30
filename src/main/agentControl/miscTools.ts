@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { archivePreviewSummary, type ArchivePreview } from '../../shared/projectArchive'
+import { nestedRiskError } from '../../shared/nestedRisk'
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import type { WorkerTier } from '../../shared/dispatchRules'
+import { assertRoleAllowed } from '../../shared/roles'
 import { defaultSlotOfRole } from '../../shared/workerIdentity'
 import type { ModelSlot } from '../../shared/modelProfiles'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
@@ -170,6 +172,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   const profile = input.modelProfile?.trim()
   const base = (input.sessions ?? deps.defaultSessions()).map((s) => ({ ...s }))
   if (!base.some((s) => s.role === 'architect')) throw new Error('sessions 里必须有 architect')
+  for (const s of base) assertRoleAllowed(s.role)
   const sessions = base.map((s) => {
     const slot = profile && s.profileSlot === undefined ? defaultSlotOfRole(s.role) : undefined
     return slot ? { ...s, profileSlot: slot } : s
@@ -222,8 +225,11 @@ export async function planProjectArchive(deps: MiscDeps, archived: boolean): Pro
   if (st.archived === archived) throw new Error(archived ? '项目已经归档' : '项目没有归档')
   const p = deps.project()
   // D-69：归档会删除全部 worktree（未提交改动打包保存）、打包数据目录；预检失败（如空间不足）直接拒绝提交
-  const preview = archived && deps.archivePreview ? archivePreviewSummary(await deps.archivePreview()) : undefined
+  const checked = archived && deps.archivePreview ? await deps.archivePreview() : undefined
   const viaRequest = archived && deps.archiveViaRequest?.() === true
+  // 子仓库里会丢的内容只能由用户在界面上逐项确认（TK-665）；走归档请求的项目到确认框里确认
+  if (!viaRequest && checked?.risks?.length) throw new Error(nestedRiskError(checked.risks))
+  const preview = checked ? archivePreviewSummary(checked) : undefined
   const after = viaRequest
     ? `发起归档请求（不会立即归档）：app 在本项目建「归档准备」讨论，由 architect 与用户确认打包 / 清理清单，讨论定论后弹确认框，用户确认才归档${preview ? `；预检：${preview}` : ''}`
     : archived

@@ -3,7 +3,7 @@ import { COORDINATOR_NAME, DEFAULT_COORDINATOR_SLOT, type CoordinatorMessage } f
 import type { MemoryView } from '@shared/ipc'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
 import { COORDINATOR_ABOVE_SELECTOR, coordinatorEscape, isOutsideCoordinator } from '../coordinatorFloatLogic'
-import { loadMemoryDraft, saveMemoryDraft, useCoordinator } from '../coordinatorStore'
+import { hasUnread, loadMemoryDraft, saveMemoryDraft, useCoordinator } from '../coordinatorStore'
 import { MEMORY_MAX_BYTES, memoryBytes, memorySizeProblem } from '../memoryLogic'
 import { Markdown } from './Markdown'
 
@@ -12,21 +12,36 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 const PAGE = 50
 const EXAMPLES = ['有什么在等我处理？', '各个项目现在进展如何？', '额度还剩多少，谁在占用资源？']
 
+function Failed({ m }: { m: CoordinatorMessage }): React.JSX.Element {
+  return (
+    <p className="coordinator-note field-error" data-testid="coordinator-failed">
+      没有答成：{m.error}
+      <button type="button" className="btn small" onClick={() => useCoordinator.getState().retry(m.id)}>
+        重试
+      </button>
+    </p>
+  )
+}
+
 const Message = memo(function Message({ m, slugs }: { m: CoordinatorMessage; slugs: ReadonlySet<string> }): React.JSX.Element {
+  if (m.role === 'notice')
+    return (
+      <>
+        <details className="coordinator-notice" data-testid="coordinator-msg-notice">
+          <summary>app：{m.title}</summary>
+          <Markdown coordinatorSlugs={slugs}>{m.text}</Markdown>
+        </details>
+        {m.state === 'failed' ? <Failed m={m} /> : null}
+      </>
+    )
   return (
     <>
       <div className={`setup-msg ${m.role}`} data-testid={`coordinator-msg-${m.role}`} title={new Date(m.at).toLocaleString()}>
         {m.role === 'assistant' ? <Markdown coordinatorSlugs={slugs}>{m.text}</Markdown> : <p>{m.text}</p>}
       </div>
       {m.state === 'queued' ? <p className="coordinator-note">排队中</p> : null}
-      {m.state === 'failed' ? (
-        <p className="coordinator-note field-error" data-testid="coordinator-failed">
-          没有答成：{m.error}
-          <button type="button" className="btn small" onClick={() => useCoordinator.getState().retry(m.id)}>
-            重试
-          </button>
-        </p>
-      ) : null}
+      {m.needsReply ? <p className="coordinator-note">等你答复</p> : null}
+      {m.state === 'failed' ? <Failed m={m} /> : null}
     </>
   )
 })
@@ -275,6 +290,11 @@ export function CoordinatorFloat(): React.JSX.Element | null {
   const open = useCoordinator((s) => s.open)
   const [mounted, setMounted] = useState(false)
   if (open && !mounted) setMounted(true)
+  const unread = useCoordinator((s) => hasUnread(s.view))
+  const tab = useCoordinator((s) => s.tab)
+  useEffect(() => {
+    if (open && tab === 'chat' && unread) void window.flagship.coordinatorMarkRead().catch((e: unknown) => console.warn('[协调者] 标记已读失败：', errMsg(e)))
+  }, [open, tab, unread])
 
   useEffect(() => {
     if (!open) return

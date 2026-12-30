@@ -15,7 +15,7 @@ import { IDLE_UPDATE, type ReleaseLevel, type ReleaseState, type SessionAction, 
 import type { BranchCompare, GitSnapshot } from '@shared/git'
 import type { HeldMods } from './shortcuts'
 import { EMPTY_DETAIL_IMAGES, type DetailImages } from './detailAttachments'
-import { MERGE_PAGE, escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
+import { isAppPage, escFocusTarget, reduceIntervention, terminalFocusRef, type InterventionState } from './interventionLogic'
 import { minShowRemaining, type LoadingState } from '@shared/loading'
 import { loadSeen, saveSeen, seenKey } from './commentLogic'
 import { applyStartupIntent } from './newProjectLogic'
@@ -119,7 +119,7 @@ interface UiState {
   disableDialog: string | null
   /** 删除项目对话框（TK-209）：要删除的项目 slug；null 为关闭 */
   deleteDialog: string | null
-  /** 集成目录隔离区对话框（TK-487）：是否打开 */
+  /** 主工作目录隔离区对话框（TK-487）：是否打开 */
   quarantineDialog: boolean
   /** 归档 / 恢复弹窗（D-69，TK-372）：archive = 预检确认并归档，restore = 已归档项目的恢复 */
   archiveDialog: { slug: string; mode: 'archive' | 'restore' } | null
@@ -207,7 +207,7 @@ interface UiState {
   /** 右栏当前页签（TK-512）：按项目记忆，没有取过的项目读 localStorage；切换时写回 */
   rightTabs: Record<string, PanelTab>
   setRightTab(slug: string, tab: PanelTab): void
-  /** 主任务分组的折叠记录，按项目（任务号 → 是否收起）；没取过的项目读 localStorage */
+  /** 父任务分组的折叠记录，按项目（任务号 → 是否收起）；没取过的项目读 localStorage */
   mainFolds: Record<string, Record<string, boolean>>
   setMainFold(slug: string, taskId: string, collapsed: boolean): void
   /** 页签快捷键（⇧⌘B / G / F）：当前页签且右栏展开 → 收起右栏；否则展开右栏并切到该页签 */
@@ -721,7 +721,7 @@ export const useStore = create<UiState>((set, get) => {
 
     select(selected) {
       set({ selected, newProjectOpen: false, projectSettingsOpen: false, settingsOpen: false })
-      if (selected !== 'main' && selected !== MERGE_PAGE) recordRecent(terminalRef(selected))
+      if (selected !== 'main' && !isAppPage(selected)) recordRecent(terminalRef(selected))
     },
     mainJump: null,
     clearMainJump() {
@@ -797,7 +797,7 @@ export const useStore = create<UiState>((set, get) => {
       const st = get()
       if (side === 'left') {
         if (st.selected === 'main') st.requestFocus('main')
-        else if (st.selected !== MERGE_PAGE) st.requestFocus(terminalFocusRef(st.selected))
+        else if (!isAppPage(st.selected)) st.requestFocus(terminalFocusRef(st.selected))
       } else if (st.detailRef !== null) st.requestFocus(st.detailRef)
     },
     requestFocus(ref) {

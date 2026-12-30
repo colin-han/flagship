@@ -52,7 +52,7 @@ export interface ResearchDeps {
   events: Pick<EventLog, 'append' | 'list'>
   /** 能不能接新的（开关打开） */
   enabled: () => boolean
-  /** 集成目录；没有检出时先建出来 */
+  /** 主工作目录；没有检出时先建出来 */
   codeDir: () => Promise<string>
   /** 这个目录现在有没有需要在结果里说明的状况 */
   codeDirNote?: (dir: string) => Promise<string | undefined>

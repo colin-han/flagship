@@ -34,11 +34,11 @@
 @import './styles/28-input-status.css'; /* 主入口输入处理状态行 */
 @import './styles/29-setup-assistant.css'; /* 建项目助手 */
 @import './styles/30-file-preview.css'; /* 文件预览详情 */
-@import './styles/30-quarantine.css'; /* 集成目录隔离区 */
+@import './styles/30-quarantine.css'; /* 主工作目录隔离区 */
 @import './styles/31-titlebar.css'; /* 自绘窗口标题栏 */
 @import './styles/32-resources.css'; /* 资源与独占锁界面 */
 @import './styles/33-right-panel-tabs.css'; /* 右栏页签：看板 / Git / 文件 */
-@import './styles/34-file-tree.css'; /* 右栏「文件」页：集成目录文件树 */
+@import './styles/34-file-tree.css'; /* 右栏「文件」页：主工作目录文件树 */
 @import './styles/35-setup-chat-card.css'; /* 主入口顶部的项目创建对话卡片 */
 @import './styles/36-archive-request.css'; /* 归档前沟通：状态徽标、侧栏提示、清单确认框 */
 @import './styles/37-external-messages.css'; /* 外部程序的消息：确认卡、设置页、时间线条目 */
@@ -47,6 +47,8 @@
 @import './styles/40-copy.css'; /* 一键复制按钮 */
 @import './styles/41-topic-diff.css'; /* 讨论主题改动标记与对比基准 */
 @import './styles/42-timeline.css'; /* 时间线：对象分组、所属标签、长内容折叠（主入口与各详情共用） */
-@import './styles/43-subtasks.css'; /* 主任务与子任务：层级、详情、合回确认（TK-574） */
+@import './styles/43-subtasks.css'; /* 父任务与子任务：层级、详情、合回确认（TK-574） */
 @import './styles/44-research.css'; /* 调研助手：左栏进行中的调研 */
 @import './styles/45-coordinator.css'; /* 跨项目协调者面板 */
+@import './styles/46-sub-repos.css'; /* 子仓库：登记与任务详情里的合入情况 */
+@import './styles/47-full-test.css'; /* 子仓库：登记与任务详情里的合入情况 */

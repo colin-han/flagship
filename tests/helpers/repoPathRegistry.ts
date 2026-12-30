@@ -1,13 +1,13 @@
 /**
  * 仓库目录使用登记表（本机看板 TK-48）。
  *
- * 规则（用户指令，2026-12-17）：**Flagship 除了发布功能，其他功能不应该动仓库目录，都应该在主工作分支所在的 worktree（集成目录）中。**
- * 集成目录 = 检出主工作分支的目录（`src/main/git/integrationDir.ts`），不一定等于项目的仓库目录 `repoPath`。
+ * 规则（用户指令，2026-12-17）：**Flagship 除了发布功能，其他功能不应该动仓库目录，都应该在主工作分支所在的 worktree（主工作目录）中。**
+ * 主工作目录 = 检出主工作分支的目录（`src/main/git/integrationDir.ts`），不一定等于项目的仓库目录 `repoPath`。
  *
  * 项目的仓库目录在代码里只以 `repoPath` 这个名字出现，所以守护测试（tests/main/repoPathGuard.test.ts）用 TypeScript 的语法解析数出
  * `src/main`、`src/preload`、`src/renderer` 每个文件里名为 `repoPath` 的标识符个数（注释与字符串不算），与下表逐一比对：
  * 文件没登记、或多一处少一处都失败。新增一处 `repoPath` 时先问自己：它在读写工作区文件、列目录、提交吗？
- * - 是 → 改用集成目录（已有项目：`integrationLocationOfCtx(ctx)` / `integrationLocationOf(cfg, runner)`，见 src/main/controller/integration.ts 与 src/main/git/integrationDir.ts）；
+ * - 是 → 改用主工作目录（已有项目：`integrationLocationOfCtx(ctx)` / `integrationLocationOf(cfg, runner)`，见 src/main/controller/integration.ts 与 src/main/git/integrationDir.ts）；
  * - 不是（只是 git 对象、路径字符串、讨论的绑定路径、发布或项目创建的例外）→ 在这里登记或更新个数，并在理由里写清楚它做什么。
  * 改动讨论绑定字段等同名代码时个数也会变：核对后更新数字即可。
  */
@@ -22,10 +22,10 @@ export interface RepoPathEntry {
 }
 
 export const REPO_PATH_CATEGORIES: Record<RepoPathCategory, string> = {
-  integration: '解析 / 使用集成目录的实现：仓库目录只作为「去哪里找主工作分支的检出」的起点，或由调用方传入目录（已有项目传集成目录）',
+  integration: '解析 / 使用主工作目录的实现：仓库目录只作为「去哪里找主工作分支的检出」的起点，或由调用方传入目录（已有项目传主工作目录）',
   'git-objects': '只走 git 对象或仓库级管理（rev-parse / log / refs / worktree 登记），不读不写仓库目录的工作区',
   'exception-release': '例外：发布',
-  'exception-create': '例外：项目创建 / 预检 / 建项目助手（项目还不存在、集成目录还没建，只能在用户指定的仓库目录操作）',
+  'exception-create': '例外：项目创建 / 预检 / 建项目助手（项目还不存在、主工作目录还没建，只能在用户指定的仓库目录操作）',
   'exception-archive': '例外：归档前沟通的清单（docs/requirements/project-archive.md §11）——只对 architect 提交、用户在确认框里按真实路径逐项确认的路径打包 / 清理 / 放回；仓库目录只是白名单区域之一',
   binding: '讨论的绑定路径字段（相对路径字符串），与目录无关',
   label: '只作路径字符串、缓存键或提示文字，不读仓库目录的文件',
@@ -34,48 +34,52 @@ export const REPO_PATH_CATEGORIES: Record<RepoPathCategory, string> = {
 }
 
 export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
-  // ---------- 集成目录的实现 ----------
-  'src/main/git/integrationDir.ts': { count: 2, category: 'integration', reason: '集成目录的解析本身：读 worktree 列表找主工作分支的检出；没有 worktreeRoot 的调用方退回仓库目录' },
+  // ---------- 主工作目录的实现 ----------
+  'src/main/git/integrationDir.ts': { count: 2, category: 'integration', reason: '主工作目录的解析本身：读 worktree 列表找主工作分支的检出；没有 worktreeRoot 的调用方退回仓库目录' },
   'src/main/controller/integration.ts': { count: 0, category: 'integration', reason: '控制器里按主工作分支读写文件的统一入口' },
-  'src/main/controller/sessionIo.ts': { count: 5, category: 'integration', reason: '文件树 / 预览 / 文件引用的根目录都是集成目录；repoPath 只出现在 integrationDirInfo 的返回值里（给界面显示、判断是不是同一个目录）' },
-  'src/main/controller/workerConfig.ts': { count: 1, category: 'integration', reason: '项目设置文件的读写与提交都在集成目录；这一处是集成目录还没创建时读取退回仓库目录（readFromRepo 在那里只走 git show）' },
-  'src/main/controller/projectIcons.ts': { count: 20, category: 'integration', reason: '已有项目的图标在集成目录里找；repoPath 是界面传来的仓库目录，只用来与项目配置比对、以及项目还不存在时（新建项目表单）作为查找目录' },
-  'src/main/project/iconFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传集成目录，项目还不存在时传用户指定的仓库目录' },
-  'src/main/project/settingsFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传集成目录，新建项目预填（例外）传用户指定的仓库目录' },
-  'src/main/skills/scanSkills.ts': { count: 10, category: 'integration', reason: '项目级 skill 在集成目录里扫（projectDir）；repoPath 只用来匹配 Claude Code 登记的项目级插件安装，不读它的工作区' },
-  'src/renderer/integrationDir.ts': { count: 2, category: 'integration', reason: '界面侧集成目录缓存；fileRootOf 的 repoPath 参数只在主进程没有 integrationDirInfo 接口的环境（测试的假 window）里作退回值' },
-  'src/renderer/fileRefLinks.ts': { count: 1, category: 'integration', reason: '文件链接的根目录取主进程给的集成目录；这里的仓库目录只作没有该接口时的退回值' },
-  'src/renderer/components/ProjectIconView.tsx': { count: 7, category: 'integration', reason: '把 slug 与仓库目录一起交给主进程：已有项目由主进程去集成目录里找图标，界面不读文件' },
-  'src/renderer/components/IconPicker.tsx': { count: 12, category: 'integration', reason: '仓库目录只是表单字段：连同 slug 交给主进程（previewIconFile / listIconCandidates / pickIconFile），已有项目由主进程去集成目录里找' },
+  'src/main/controller/sessionIo.ts': { count: 5, category: 'integration', reason: '文件树 / 预览 / 文件引用的根目录都是主工作目录；repoPath 只出现在 integrationDirInfo 的返回值里（给界面显示、判断是不是同一个目录）' },
+  'src/main/controller/workerConfig.ts': { count: 2, category: 'integration', reason: '项目设置文件的读写与提交都在主工作目录；这一处是主工作目录还没创建时读取退回仓库目录（readFromRepo 在那里只走 git show）；另一处在打开「自动发布」时看仓库目录的 scripts/release.sh（例外：发布，只读）' },
+  'src/main/controller/projectIcons.ts': { count: 20, category: 'integration', reason: '已有项目的图标在主工作目录里找；repoPath 是界面传来的仓库目录，只用来与项目配置比对、以及项目还不存在时（新建项目表单）作为查找目录' },
+  'src/main/project/iconFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传主工作目录，项目还不存在时传用户指定的仓库目录' },
+  'src/main/project/settingsFile.ts': { count: 10, category: 'integration', reason: '纯函数，目录由调用方给：已有项目传主工作目录，新建项目预填（例外）传用户指定的仓库目录' },
+  'src/main/skills/scanSkills.ts': { count: 10, category: 'integration', reason: '项目级 skill 在主工作目录里扫（projectDir）；repoPath 只用来匹配 Claude Code 登记的项目级插件安装，不读它的工作区' },
+  'src/renderer/integrationDir.ts': { count: 2, category: 'integration', reason: '界面侧主工作目录缓存；fileRootOf 的 repoPath 参数只在主进程没有 integrationDirInfo 接口的环境（测试的假 window）里作退回值' },
+  'src/renderer/fileRefLinks.ts': { count: 1, category: 'integration', reason: '文件链接的根目录取主进程给的主工作目录；这里的仓库目录只作没有该接口时的退回值' },
+  'src/renderer/components/ProjectIconView.tsx': { count: 7, category: 'integration', reason: '把 slug 与仓库目录一起交给主进程：已有项目由主进程去主工作目录里找图标，界面不读文件' },
+  'src/renderer/components/IconPicker.tsx': { count: 12, category: 'integration', reason: '仓库目录只是表单字段：连同 slug 交给主进程（previewIconFile / listIconCandidates / pickIconFile），已有项目由主进程去主工作目录里找' },
 
   // ---------- 只走 git 对象 / 仓库级管理 ----------
   'src/main/git/gitService.ts': { count: 46, category: 'git-objects', reason: 'assertRepoAndBranch / baseBranchOptions / createBranch / ensureWorktree（含 TK-65 竞态重验与并发重试；含本机看板 TK-66 清理没建完的 worktree、TK-72 清理已登记但目录缺失的残留：rev-parse --git-common-dir 定位登记目录、worktree list / ls-tree 等仓库级操作）/ resolveSessionCwd：分支与 worktree 的仓库级操作，不读不写仓库目录的工作区文件' },
-  'src/main/monitor/ensureCwd.ts': { count: 1, category: 'git-objects', reason: 'Monitor 脚本的工作目录被删后重建 worktree（TK-525）：仓库目录只作 ensureWorktree 的仓库参数；目录本身由 resolveSessionCwd 给出（集成类会话 = 集成目录）' },
+  'src/main/monitor/ensureCwd.ts': { count: 1, category: 'git-objects', reason: 'Monitor 脚本的工作目录被删后重建 worktree（TK-525）：仓库目录只作 ensureWorktree 的仓库参数；目录本身由 resolveSessionCwd 给出（集成类会话 = 主工作目录）' },
   'src/main/git/gitStatus.ts': { count: 7, category: 'git-objects', reason: 'branchVsRemote / diffOf / 快照：rev-parse、rev-list、log（含主工作分支与发布分支的提交号解析、按提交号复用的缓存键）；另读公共 git 目录下 FETCH_HEAD 的修改时间' },
   'src/main/git/taskChanges.ts': { count: 6, category: 'git-objects', reason: '任务改动摘要：diff --numstat、rev-list、rev-parse' },
   'src/main/git/worktreeSetup.ts': { count: 3, category: 'git-objects', reason: 'ensureWorktree 的仓库参数与传给会话的环境变量字符串；钩子在各自 worktree 里执行' },
-  'src/main/git/integrationSetup.ts': { count: 1, category: 'git-objects', reason: '只比较集成目录与仓库目录的路径（是同一个就不自动初始化），不读写仓库目录' },
-  'src/main/controller/integrationSetupOps.ts': { count: 1, category: 'git-objects', reason: 'ensureWorktree 的起点（按需 git worktree add 建集成目录，只登记 worktree，不读写仓库目录工作区）' },
-  'src/main/git/projectArchive.ts': { count: 26, category: 'git-objects', reason: '归档 / 恢复：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录；未提交改动的保存与放回只在各 worktree（含集成目录）里进行' },
+  'src/main/git/integrationSetup.ts': { count: 1, category: 'git-objects', reason: '只比较主工作目录与仓库目录的路径（是同一个就不自动初始化），不读写仓库目录' },
+  'src/main/controller/integrationSetupOps.ts': { count: 1, category: 'git-objects', reason: 'ensureWorktree 的起点（按需 git worktree add 建主工作目录，只登记 worktree，不读写仓库目录工作区）' },
+  'src/main/git/projectArchive.ts': { count: 30, category: 'git-objects', reason: '归档 / 恢复（子仓库检查只读主仓库的 worktree 列表）：worktree list / remove / add / prune 与保护 ref；删 worktree 时明确排除主仓库目录；未提交改动的保存与放回只在各 worktree（含主工作目录）里进行' },
+  'src/main/git/nestedRisk.ts': { count: 8, category: 'mixed', reason: '删除 worktree 前的子仓库检查（TK-665）：worktree list；只读扫描各检出目录（含仓库目录）里的子仓库提交，用来判断「删掉后别处还有」；归档清理项在仓库目录里时只读检查它涉及的子仓库（TK-675）；不写任何文件' },
   'src/main/git/archivePlan.ts': { count: 2, category: 'exception-archive', reason: '归档清单的白名单校验（§11）：仓库目录是白名单区域之一与相对路径的基准；只对清单里的路径做存在性检查（lstat / realpath）与 check-ignore / ls-files，打包、清理、放回都只针对用户在确认框里确认过的真实路径' },
-  'src/main/git/projectCleanup.ts': { count: 14, category: 'git-objects', reason: '删除项目：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
+  'src/main/git/projectCleanup.ts': { count: 17, category: 'git-objects', reason: '删除项目（子仓库检查只读 worktree 列表）：worktree list / remove 与删除已合入的任务分支；主仓库目录绝不触碰' },
   'src/main/git/reviewLanding.ts': { count: 0, category: 'git-objects', reason: '快进主工作分支：自己找主工作分支所在的 worktree' },
   'src/main/controller/releaseGit.ts': { count: 11, category: 'git-objects', reason: '比较分支、fetch、列分支、Git 快照、任务改动摘要：只走 git 对象；fetch 只更新远端跟踪引用' },
-  'src/main/controller/contextFactory.ts': { count: 15, category: 'git-objects', reason: 'landReviewedCommit / cleanupReviewBranches / StressService 的 --git-common-dir 与 refs/heads、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在 reviewer 的 worktree 里做；主任务（docs/requirements/subtasks.md）比较分支、列改动统计只走 refs / git 对象；调研助手（docs/requirements/readonly-agents.md）里一处是其他项目的目录字符串，只用来从共用日志里去掉提到它们的行；另有三处只是 setupEnv 的环境变量字符串' },
+  'src/main/controller/contextFactory.ts': { count: 19, category: 'git-objects', reason: 'landReviewedCommit / cleanupReviewBranches 与 refs/heads；全量测试（docs/requirements/merge-checks.md §6）只读 refs、提交历史和公共 git 目录，测试在自己的目录里跑、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在合并目录里做，搬它时从仓库目录执行 git worktree move / repair / list，只改登记；父任务目录（docs/requirements/subtasks.md §6）从仓库目录执行 git worktree add / remove 和停靠分支的增删，删除前的子仓库检查只读 worktree 列表，不读写仓库目录的工作区；父任务（docs/requirements/subtasks.md）比较分支、列改动统计只走 refs / git 对象；调研助手（docs/requirements/readonly-agents.md）里一处是其他项目的目录字符串，只用来从共用日志里去掉提到它们的行；另有两处只是 setupEnv 的环境变量字符串；一处删 Monitor 原 worktree（TK-660，仓库级 worktree 登记操作）；一处是自动发布（TK-686）看项目的 scripts/release.sh 能不能用（例外：发布，只读这个脚本）' },
+  'src/main/monitor/scriptRequest.ts': { count: 1, category: 'label', reason: '监视脚本的 FLAGSHIP_REPO 环境变量字符串' },
   'src/main/controller/restoreDiagnostics.ts': { count: 5, category: 'git-objects', reason: '恢复现场诊断：只读 <仓库目录>/.git 下的锁文件（git 目录元数据）' },
-  'src/main/controller/patrol.ts': { count: 1, category: 'git-objects', reason: '集成目录还没创建时只剩根仓库的 git 对象检查（log / rev-parse / merge-base / cat-file）；嵌套子仓库到集成目录里找' },
-  'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是集成目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
+  'src/main/project/subRepoService.ts': { count: 1, category: 'git-objects', reason: '多仓库项目的合入核对（TK-666）：主工作目录里没有某个子仓库时，到仓库目录里找它，只读 git 引用（rev-parse / merge-base），不读工作区文件；扫描候选只看主工作目录和会话目录' },
+  'src/main/controller/patrol.ts': { count: 1, category: 'git-objects', reason: '主工作目录还没创建时只剩根仓库的 git 对象检查（log / rev-parse / merge-base / cat-file）；嵌套子仓库到主工作目录里找' },
+  'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是主工作目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
 
   // ---------- 例外：发布 ----------
-  'src/main/update/release.ts': { count: 14, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象' },
+  'src/main/fullTest/autoRelease.ts': { count: 2, category: 'exception-release', reason: '发布方式判定（TK-686）：读仓库目录的 scripts/release.sh（发布脚本就在仓库目录里执行），只读' },
+  'src/main/update/release.ts': { count: 16, category: 'exception-release', reason: '发布：在仓库目录跑 scripts/release.sh（发布脚本自己管理 main / develop 的快进）；待发布统计与版本读取只走 git 对象；releaseCommit（TK-686，自动发布指定提交）同样在仓库目录跑脚本、只走 git 对象统计' },
 
   // ---------- 例外：项目创建 / 预检 / 建项目助手 ----------
   'src/main/project/preflight.ts': {
     count: 24,
     category: 'mixed',
     reason:
-      '预检与补全（本机看板 TK-50）。exception-create：全新仓库的 git init -b <主工作分支>、空的初始提交、仓库还没有任何提交时的初始提交，在仓库目录（集成目录还没建）；仓库目录检出主工作分支时补全也在仓库目录。' +
-      'integration：仓库目录检出的是别的分支时，补全 .gitignore / CLAUDE.md 在集成目录（主工作分支的 worktree，没有就从主工作分支建）里写文件、提交，仓库目录只用来解析集成目录。' +
+      '预检与补全（本机看板 TK-50）。exception-create：全新仓库的 git init -b <主工作分支>、空的初始提交、仓库还没有任何提交时的初始提交，在仓库目录（主工作目录还没建）；仓库目录检出主工作分支时补全也在仓库目录。' +
+      'integration：仓库目录检出的是别的分支时，补全 .gitignore / CLAUDE.md 在主工作目录（主工作分支的 worktree，没有就从主工作分支建）里写文件、提交，仓库目录只用来解析主工作目录。' +
       'git-objects：各项检查（有没有提交、分支列表、当前分支）与建分支只走 git 对象'
   },
   'src/main/project/createProject.ts': { count: 8, category: 'exception-create', reason: '建项目：校验仓库与分支、信任检查、建主工作分支、建 worktree' },
@@ -98,7 +102,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
 
   // ---------- 讨论的绑定路径字段（相对路径，与目录无关） ----------
   'src/main/discussionRepo/repoDocService.ts': { count: 28, category: 'mixed', reason: '讨论的绑定路径字段（d.repoPath / doc.repoPath，约 26 处）；另有 refSignature 用 cfg().repoPath 取公共 git 目录（只走 git 对象）' },
-  'src/main/discussionRepo/artifactMigration.ts': { count: 0, category: 'binding', reason: 'Artifact 迁移在集成目录进行' },
+  'src/main/discussionRepo/artifactMigration.ts': { count: 0, category: 'binding', reason: 'Artifact 迁移在主工作目录进行' },
   'src/main/controller/userInput.ts': { count: 3, category: 'binding', reason: '@ 文件消息首行里的绑定路径；直接送达时补回该标记' },
   'src/main/mcp/tools.ts': { count: 19, category: 'binding', reason: 'discussion_create / discussion_bind 的 repoPath 参数（绑定路径）与相关文案' },
   'src/main/review/decisionEvidence.ts': { count: 2, category: 'binding', reason: '审查依据：讨论的绑定路径（d.repoPath，需求文档的相对路径），内容按改动前的提交用 git show 读' },
@@ -116,13 +120,13 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   // ---------- 只作路径字符串 / 提示 ----------
   'src/main/cost/costService.ts': { count: 9, category: 'label', reason: '推算会话 cwd 找 transcript、登记建项目助手会话：路径字符串，不读仓库目录的文件' },
   'src/main/controller/memoryOps.ts': { count: 2, category: 'label', reason: '仓库目录只用来推算 ~/.claude/projects/<键>/memory 的键，以及会话没有 cwd 时作为 rev-parse 的执行目录' },
-  'src/renderer/components/FileTreeTab.tsx': { count: 6, category: 'mixed', reason: '文件页目录提示里显示的仓库目录（info.repoPath，用来判断与集成目录是否相同，2 处）；其余 4 处是绑定讨论的标记（绑定路径字段）' },
+  'src/renderer/components/FileTreeTab.tsx': { count: 6, category: 'mixed', reason: '文件页目录提示里显示的仓库目录（info.repoPath，用来判断与主工作目录是否相同，2 处）；其余 4 处是绑定讨论的标记（绑定路径字段）' },
 
-  // ---------- 自动更新：脚本从集成目录读，其余只走 git 对象 ----------
-  'src/main/update/selfUpdate.ts': { count: 17, category: 'mixed', reason: '更新脚本（install-local.sh / update-watchdog.sh）从集成目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、监听 <仓库目录>/.git/refs' },
+  // ---------- 自动更新：脚本从主工作目录读，其余只走 git 对象 ----------
+  'src/main/update/selfUpdate.ts': { count: 17, category: 'mixed', reason: '更新脚本（install-local.sh / update-watchdog.sh）从主工作目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、监听 <仓库目录>/.git/refs' },
 
   // ---------- IPC 与 preload：只转发参数 ----------
-  'src/main/ipc.ts': { count: 15, category: 'mixed', reason: '参数校验与转发：新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用集成目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },
+  'src/main/ipc.ts': { count: 15, category: 'mixed', reason: '参数校验与转发：新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用主工作目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },
   'src/preload/index.ts': { count: 14, category: 'mixed', reason: '只转发参数：新建项目 / 建项目助手 / 信任终端 / 读仓库设置 / 列分支（例外或 git 对象）与图标接口的仓库目录' },
-  'src/renderer/components/ProjectSettings.tsx': { count: 4, category: 'mixed', reason: 'IconPicker 与 ReleaseBranchSelect 的 repoPath 属性：项目设置页里把项目的仓库目录连同 slug 交给主进程（已有项目用集成目录）；ReleaseBranchSelect 列分支只走 git 对象' }
+  'src/renderer/components/ProjectSettings.tsx': { count: 4, category: 'mixed', reason: 'IconPicker 与 ReleaseBranchSelect 的 repoPath 属性：项目设置页里把项目的仓库目录连同 slug 交给主进程（已有项目用主工作目录）；ReleaseBranchSelect 列分支只走 git 对象' }
 }

@@ -15,7 +15,7 @@ export const parseMonitorRef = (ref: string): number | undefined => {
   const m = M_RE.exec(ref.trim())
   return m ? Number(m[1]) : undefined
 }
-/** 新 Monitor 的内部名：`m-<编号>`（同时是会话角色名后缀与 worktree 目录名）。 */
+/** 新 Monitor 的内部名：`m-<编号>`（同时是会话角色名与 Monitor 数据目录名）。 */
 export const internalMonitorName = (id: number): string => `m-${id}`
 
 /** `S-n` → 序号；scheduler 的 id 本身就是 `S-n`。 */

@@ -9,20 +9,20 @@ import type { ProjectContext } from './types'
 export type IntegrationSetupOpsHost = Pick<AppController, 'setup' | 'requireBound' | 'deps'>
 
 /**
- * 集成目录的 worktree 初始化在项目上的接线（TK-607）：新建后执行、打开项目时补跑、设置里手动重跑，
+ * 主工作目录的 worktree 初始化在项目上的接线（TK-607）：新建后执行、打开项目时补跑、设置里手动重跑，
  * 结果写事件（失败为 error，会通知用户）。会话启动流程新建的由 SessionManager 记事件。
  */
 export class IntegrationSetupOps {
   constructor(private readonly h: IntegrationSetupOpsHost) {}
 
-  /** 建出集成目录；是这次新建的就执行初始化。wait = 等它结束（随后要写这个目录时用）。 */
+  /** 建出主工作目录；是这次新建的就执行初始化。wait = 等它结束（随后要写这个目录时用）。 */
   async ensureCreated(ctx: ProjectContext, loc: IntegrationLocation, wait: boolean): Promise<void> {
     if ((await ensureWorktree(ctx.cfg.repoPath, loc.dir, { branch: loc.branch })) !== 'created') return
-    const done = this.start(ctx, loc.dir, 'run').catch((e: unknown) => console.error('[集成目录初始化]', errMsg(e)))
+    const done = this.start(ctx, loc.dir, 'run').catch((e: unknown) => console.error('[主工作目录初始化]', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     if (wait) await done
   }
 
-  /** 打开项目时：集成目录已经在、还没执行过的，后台补跑一次。 */
+  /** 打开项目时：主工作目录已经在、还没执行过的，后台补跑一次。 */
   async catchUp(ctx: ProjectContext): Promise<void> {
     if (!ctx.cfg.worktreeSetup || !ctx.integrationLocation) return
     const loc = await ctx.integrationLocation()
@@ -39,8 +39,9 @@ export class IntegrationSetupOps {
     const ctx = this.h.requireBound(windowId)
     const loc = await this.location(ctx)
     if (!ctx.cfg.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
-    if (!loc.exists) throw new Error('集成目录尚未创建')
+    if (!loc.exists) throw new Error('主工作目录尚未创建')
     const r = await this.start(ctx, loc.dir, 'run')
+    await ctx.subRepos.syncMounts()
     return !r || r.ok ? { ok: true } : { ok: false, error: r.error }
   }
 
@@ -51,7 +52,7 @@ export class IntegrationSetupOps {
   }
 
   private location(ctx: ProjectContext): Promise<IntegrationLocation> {
-    if (!ctx.integrationLocation) throw new Error('无法解析集成目录')
+    if (!ctx.integrationLocation) throw new Error('无法解析主工作目录')
     return ctx.integrationLocation()
   }
 
@@ -61,9 +62,9 @@ export class IntegrationSetupOps {
     const joined = integration.isRunning(dir)
     const r = await (mode === 'run' ? integration.run(ctx.cfg, dir) : integration.catchUp(ctx.cfg, dir))
     if (!r || joined) return r
-    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: r.ok ? 'worktree_setup' : 'error', text: setupEventText('集成目录', r) })
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: r.ok ? 'worktree_setup' : 'error', text: setupEventText('主工作目录', r) })
     // 初始化期间挡住的快进不用等下一轮定时重试
-    void ctx.mergeDefer.tick().catch((e: unknown) => console.error('[集成目录初始化] 检查暂缓合并失败：', errMsg(e)))
+    void ctx.mergeDefer.tick().catch((e: unknown) => console.error('[主工作目录初始化] 检查暂缓合并失败：', errMsg(e)))
     return r
   }
 }

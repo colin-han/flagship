@@ -7,7 +7,7 @@ import type { LandingResult } from '../git/reviewLanding'
 /**
  * 合并流程的 app 通知（D-81 q5，TK-422）：
  * - 合并请求 → 注入 reviewer；合并结果 → 注入任务负责人（worker 与 reviewer 不再互相 SendMessage 通知）；
- * - reviewer 暂缓合并（发布锁 / 文档锁 / 集成目录不干净）→ app 记下原因，条件解除后唤醒并通知 reviewer；
+ * - reviewer 暂缓合并（发布锁 / 文档锁 / 主工作目录不干净）→ app 记下原因，条件解除后唤醒并通知 reviewer；
  * - 主工作分支的快进被挡住（TK-514，reviewer 已在自己的 worktree 验证完）→ app 记下待快进的提交，原因解除后自动快进并记录合并结果。
  */
 
@@ -25,7 +25,7 @@ const tail = (s: string, n: number): string => (s.length > n ? `…${s.slice(s.l
 /** 合并结果：注入任务负责人（已合并 / 被打回）。 */
 export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'> & Partial<Pick<Task, 'parentId'>>, opinionFrom = 'reviewer 意见'): string {
   if (t.status === 'merged') {
-    return `[flagship-event] ${t.id}${quoteTitle(t)} ${t.parentId ? `已合入主任务 ${t.parentId} 的分支` : '已合并'}${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
+    return `[flagship-event] ${t.id}${quoteTitle(t)} ${t.parentId ? `已合入父任务 ${t.parentId} 的分支` : '已合并'}${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
   }
   const r = t.lastRejection
   const parts = [`原因 ${r?.reason ?? 'other'}`]
@@ -39,7 +39,7 @@ export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'me
 export const resumeMergeMessage = (ids: readonly string[]): string => `[flagship-event] 合并暂缓的原因已解除，可以继续合并：${ids.join('、')}（task_list 确认仍是 review 状态再处理）`
 
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
-  `[flagship-event] 集成目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理集成目录（或通知用户）后才能继续`
+  `[flagship-event] 主工作目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理主工作目录（或通知用户）后才能继续`
 
 /** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在临时分支上合入最新主工作分支后重新验证。 */
 export const STALE_LANDING_HINT = '主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证'
@@ -57,11 +57,11 @@ export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource
 export const DEFER_REASON_LABEL: Record<DeferReason, string> = {
   release_lock: '发布同步中（flagship-release.lock）',
   artifact_lock: '文档写入中（flagship-artifact.lock）',
-  dirty: '集成目录不干净',
+  dirty: '主工作目录不干净',
   resource: '本机计算资源被独占'
 }
 
-/** 集成目录不干净超过这个时长，通知 architect。 */
+/** 主工作目录不干净超过这个时长，通知 architect。 */
 export const DIRTY_ALERT_MS = 30 * 60_000
 /** 暂缓条件的检查间隔。 */
 export const DEFER_CHECK_MS = 15_000
@@ -74,11 +74,13 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
-  /** 快进哪个分支；不填 = 主工作分支（子任务合入主任务的分支） */
+  /** 放行子仓库核对的理由 */
+  subRepoWaiver?: string
+  /** 快进哪个分支；不填 = 主工作分支（子任务合入父任务的分支） */
   target?: string
   /** 快进后怎么记录；不填 = 任务转为已合并 */
   record?: () => Promise<void>
-  /** 把主线同步进主任务分支：和任务状态无关，只看 valid */
+  /** 把主线同步进父任务分支：和任务状态无关，只看 valid */
   sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
   valid?: () => Promise<boolean>
@@ -98,7 +100,7 @@ export interface MergeDeferDeps {
   now: () => number
   setTimer: (fn: () => void, ms: number) => unknown
   clearTimer: (t: unknown) => void
-  /** 集成目录（根仓库）与主工作分支 */
+  /** 主工作目录（根仓库）与主工作分支 */
   repo: () => { path: string; mainBranch: string }
   /** 文件是否存在（测试注入模拟锁文件） */
   exists: (path: string) => Promise<boolean>
@@ -110,6 +112,8 @@ export interface MergeDeferDeps {
   resourceBusy?: () => string | undefined
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
   land?: (commit: string, target?: string) => Promise<LandingResult>
+  /** 快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
+  gate?: (taskId: string, landing: PendingLanding) => Promise<string | undefined>
   /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
   onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
@@ -117,7 +121,7 @@ export interface MergeDeferDeps {
 
 /**
  * 记录 reviewer 暂缓的合并，条件解除后通知它继续（TK-422）。只在内存里：app 重启后 reviewer 被唤醒时会从 task_list 重新处理 review 任务。
- * 条件：发布锁 / 文档锁文件消失；集成目录恢复干净（无未提交改动、在主工作分支、没有 MERGE_HEAD）。
+ * 条件：发布锁 / 文档锁文件消失；主工作目录恢复干净（无未提交改动、在主工作分支、没有 MERGE_HEAD）。
  */
 export class MergeDeferTracker {
   private readonly entries = new Map<string, Deferral>()
@@ -129,20 +133,25 @@ export class MergeDeferTracker {
 
   constructor(private readonly deps: MergeDeferDeps) {}
 
-  private landSerial({ commit, target }: PendingLanding): Promise<LandingResult> {
+  private landSerial(taskId: string, landing: PendingLanding): Promise<LandingResult> {
+    const { commit, target } = landing
     const land = this.deps.land
     if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
-    const next = this.landing.then(() => land(commit, target))
+    const next = this.landing.then(async (): Promise<LandingResult> => {
+      // 合入父任务分支、同步主线不算「已合并」，不核对
+      const missing = target === undefined ? await this.deps.gate?.(taskId, landing) : undefined
+      return missing === undefined ? land(commit, target) : { kind: 'invalid', message: missing }
+    })
     this.landing = next.catch(() => undefined)
     return next
   }
 
   /**
-   * merge_result 带 commit（TK-514）：立即尝试快进；被锁 / 集成目录挡住时记为暂缓，原因解除后自动重试并记录合并结果。
+   * merge_result 带 commit（TK-514）：立即尝试快进；被锁 / 主工作目录挡住时记为暂缓，原因解除后自动重试并记录合并结果。
    * 返回本次尝试的结果（landed / stale / invalid 由调用方处理；blocked 已记下暂缓）。
    */
   async landOrDefer(taskId: string, landing: PendingLanding): Promise<LandingResult> {
-    const r = await this.landSerial(landing)
+    const r = await this.landSerial(taskId, landing)
     if (r.kind === 'blocked') {
       const prev = this.entries.get(taskId)
       this.entries.set(taskId, { reason: r.block, detail: r.detail, since: prev?.reason === r.block ? prev.since : this.deps.now(), land: landing })
@@ -154,7 +163,7 @@ export class MergeDeferTracker {
   /** reviewer 暂缓任务（merge_defer）；同一任务重复暂缓只更新原因，保留最初时间。 */
   defer(taskId: string, reason: DeferReason, detail?: string): void {
     const prev = this.entries.get(taskId)
-    // 已在等快进的（TK-514）保留待快进的提交：快进只动集成目录的引用，到时照样自动完成
+    // 已在等快进的（TK-514）保留待快进的提交：快进只动主工作目录的引用，到时照样自动完成
     if (prev?.land) return
     this.entries.set(taskId, { reason, ...(detail ? { detail } : {}), since: prev?.reason === reason ? prev.since : this.deps.now() })
     this.arm()
@@ -259,7 +268,7 @@ export class MergeDeferTracker {
       return false
     }
     if (!this.entries.has(id)) return false // 等待期间被放弃
-    const r = await this.landSerial(landing)
+    const r = await this.landSerial(id, landing)
     if (r.kind === 'blocked') {
       if (!this.entries.has(id)) return false
       if (r.block !== d.reason) this.entries.set(id, { ...d, reason: r.block, detail: r.detail, since: this.deps.now() })
@@ -286,7 +295,7 @@ export class MergeDeferTracker {
     return false
   }
 
-  /** 集成目录不干净的原因；干净返回 undefined。 */
+  /** 主工作目录不干净的原因；干净返回 undefined。 */
   private async dirtyReason(repo: string, mainBranch: string): Promise<string | undefined> {
     const mergeHead = (await this.deps.git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])).stdout.trim()
     if (mergeHead && (await this.deps.exists(mergeHead))) return '正在合并（MERGE_HEAD）'

@@ -15,11 +15,13 @@ const LIMITS: Record<string, number> = {
   'tests/main/git/fakeGit.test.ts': 320,
   // 合并、超时、崩溃恢复等关键用例：每条是一次完整的真实合并
   'tests/main/git/appMerger.test.ts': 750,
-  // 主任务全程（建分支、两次合入、验收、合回）、冲突解决、合入后重启：每条含多次真实合并
-  'tests/main/git/mainTasks.test.ts': 480,
+  // 父任务全程（建分支、两次合入、验收、合回）、冲突解决、合入后重启、父任务目录：每条含多次真实合并，合入后还要建父任务目录
+  'tests/main/git/mainTasks.test.ts': 700,
   'tests/main/git/quickChange.test.ts': 350,
   // 发布与同步脚本：每条都要建带远端的真实仓库再执行脚本
-  'tests/main/update/releaseScript.test.ts': 350
+  'tests/main/update/releaseScript.test.ts': 350,
+  // 归档全流程（真实 git worktree 与 tar）：每条都要建仓库、打包、删除，复查时每次扫描还要对每个 worktree 跑 ls-files 找未跟踪链接（TK-676）；实际约 245 次
+  'tests/main/git/projectArchive.test.ts': 260
 }
 
 let started = 0

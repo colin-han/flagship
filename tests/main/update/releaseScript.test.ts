@@ -18,7 +18,7 @@ const lock = (): string => join(env.repo, '.git', 'flagship-release.lock')
 
 describe('release.sh：同步 develop 与推送', () => {
   it(
-    'develop 在集成目录检出：检查时 develop 已是合并提交 M（不含版本号）；发布后 develop == main，锁已删；首次推送新建远端 main 与 tag，不推 develop',
+    'develop 在主工作目录检出：检查时 develop 已是合并提交 M（不含版本号）；发布后 develop == main，锁已删；首次推送新建远端 main 与 tag，不推 develop',
     () => {
       env = createReleaseEnv({ withRemote: true })
       const probe = join(env.root, 'probe.txt')
@@ -82,7 +82,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '集成目录不干净 + fetch 之后远端 main 又被别人更新（竞态）：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
+    '主工作目录不干净 + fetch 之后远端 main 又被别人更新（竞态）：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
     () => {
       env = createReleaseEnv({ withRemote: true })
       env.git(env.repo, 'push', '-q', 'origin', 'main:main')
@@ -616,24 +616,76 @@ describe('release.sh：敏感信息检查（公开仓库防护）', () => {
   )
 })
 
-describe('release.sh：压力段未清零时拒绝发布（TK-438）', () => {
+describe('release.sh：全量测试发现的问题没修好时拒绝发布', () => {
   it(
-    '存在 flagship-stress-pending：发布与 --dry-run 都在动任何东西之前报错并列出任务号；--allow-stress-pending 只警告、照常进行',
+    '存在 flagship-release-blocked：发布与 --dry-run 都在动任何东西之前报错并列出任务号；--allow-test-failures 只警告、照常进行',
     () => {
       env = createReleaseEnv({ withRemote: false })
-      writeFileSync(join(env.repo, '.git', 'flagship-stress-pending'), 'pending\tTK-7\t合并提交 abc1234：界面改版\nfix\tTK-9\t修复压力段 #1 的失败（smoke › 主窗口）\n')
+      writeFileSync(join(env.repo, '.git', 'flagship-release-blocked'), 'fix\tTK-7\t修复全量测试失败（a › 甲）\nfix\tTK-9\t修复全量测试失败（smoke › 主窗口）\n')
       const [main0, dev0] = [env.sha('main'), env.sha('develop')]
       const r = env.release(['--no-push'])
       expect(r.code).not.toBe(0)
-      expect(r.err).toContain('压力段未清零（TK-7 TK-9）')
+      expect(r.err).toContain('全量测试发现的问题还没修好（TK-7 TK-9）')
       expect(r.err).toContain('smoke › 主窗口')
       expect([env.sha('main'), env.sha('develop')]).toEqual([main0, dev0])
       expect(env.git(env.repo, 'branch', '--list', 'release/*')).toBe('')
       expect(env.release(['--no-push', '--dry-run']).code).not.toBe(0)
-      const dry = env.release(['--no-push', '--dry-run', '--allow-stress-pending'])
+      const dry = env.release(['--no-push', '--dry-run', '--allow-test-failures'])
       expect(dry.code).toBe(0)
-      expect(dry.err).toContain('--allow-stress-pending 已跳过拦截')
+      expect(dry.err).toContain('--allow-test-failures 已跳过拦截')
       expect(marker(dry.out, 'FLAGSHIP_DRY_RUN')).toBe('0.1.1')
+    },
+    T
+  )
+
+  it(
+    '旧版 app 写的 flagship-stress-pending 与旧参数名仍然有效',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      writeFileSync(join(env.repo, '.git', 'flagship-stress-pending'), 'fix\tTK-7\t修复\n')
+      expect(env.release(['--no-push', '--dry-run']).code).not.toBe(0)
+      expect(env.release(['--no-push', '--dry-run', '--allow-stress-pending']).code).toBe(0)
+    },
+    T
+  )
+})
+
+describe('release.sh：指定发布 develop 上的提交（TK-686）', () => {
+  it(
+    '后合入的提交不进 main、develop 不动；下一次发布成功并带上它和版本号提交',
+    () => {
+      env = createReleaseEnv({ withRemote: true })
+      const tested = env.sha('develop')
+      env.commitFile('later.txt', 'later')
+      const later = env.sha('develop')
+      const r = env.release(['--commit', tested])
+      expect(r.code).toBe(0)
+      expect(marker(r.out, 'FLAGSHIP_DEVELOP_SYNC')).toBe('skipped')
+      expect(env.sha('develop')).toBe(later)
+      expect(env.git(env.repo, 'ls-tree', '--name-only', 'main')).not.toContain('later.txt')
+      expect(env.remoteSha('refs/heads/main')).toBe(env.sha('main'))
+      // 没有新内容
+      expect(env.release(['--commit', tested]).err).toContain('没有可发布的内容')
+
+      const next = env.release()
+      expect(next.code).toBe(0)
+      expect(env.git(env.repo, 'ls-tree', '--name-only', 'main')).toContain('later.txt')
+      expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.2"')
+      expect(env.sha('develop')).toBe(env.sha('main'))
+    },
+    T
+  )
+
+  it(
+    '不在 develop 上的提交：动任何东西之前报错',
+    () => {
+      env = createReleaseEnv({ withRemote: false })
+      const stray = env.git(env.repo, 'commit-tree', '-p', 'develop', '-m', 'stray', 'develop^{tree}')
+      const main0 = env.sha('main')
+      const r = env.release(['--no-push', '--commit', stray])
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('不在 develop 上')
+      expect(env.sha('main')).toBe(main0)
     },
     T
   )

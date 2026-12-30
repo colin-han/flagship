@@ -13,6 +13,7 @@ import { monitorLabel } from '../../shared/monitorIdentity'
 import { ROLE_SWITCH_KEYS, switchOn, type RoleSwitchKey } from '../../shared/roleSwitches'
 import { sessionLabel } from '../../shared/workerIdentity'
 import { mergeChecksSection, type MergeChecks } from '../../shared/mergeChecks'
+import { subReposSection, type SubRepoConfig } from '../../shared/subRepos'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -35,12 +36,16 @@ export interface PromptVars {
   extraPrompts?: ExtraPrompts
   /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
   mergeChecks?: MergeChecks
+  /** 登记的子仓库：只渲染进 reviewer / worker 提示词 */
+  subRepos?: SubRepoConfig[]
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
   memories?: Record<string, string>
   /** Monitor 角色 → 当前处理要求（D-82：并入系统提示词，批次头只附版本号 v<n>；writePromptFiles 从 Monitor 存储读入） */
   monitorInstructions?: Record<string, MonitorInstructions>
+  /** Monitor 角色 → 自己的数据目录（脚本与临时文件放这里，TK-660；writePromptFiles 填） */
+  monitorDirs?: Record<string, string>
   /** 已打开的停用角色开关（TK-555）：决定模板里 switch-on / switch-off 段落的取舍 */
   switches?: readonly RoleSwitchKey[]
 }
@@ -65,6 +70,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
     ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {}),
+    ...(cfg.subRepos ? { subRepos: cfg.subRepos } : {}),
     switches: ROLE_SWITCH_KEYS.filter((k) => switchOn(cfg, k))
   }
 }
@@ -210,10 +216,15 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const tplName = templateOf(role, vars)
   const tpl = applyRoleSections(applySwitchSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, vars.switches), tplName)
   const out = fillPlaceholders(tpl, role, vars)
-  const instr = tplName === 'monitor' ? monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
+  const instr = tplName === 'monitor' ? monitorDirSection(vars.monitorDirs?.[role]) + monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
-  return `${out}${instr}${checks}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+  const subRepos = tplName === 'reviewer' || tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, tplName, vars.mainBranch)) : ''
+  return `${out}${instr}${checks}${subRepos}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+}
+
+function monitorDirSection(dir: string | undefined): string {
+  return dir === undefined ? '' : `\n## 你的 Monitor 数据目录\n\n\`${neutralize(dir)}\`（\`watch.sh\`、\`instructions.md\` 在这里；需要写临时文件也只写这里）。\n`
 }
 
 /** Monitor 提示词里的"处理要求"一节（D-82 q4）：全文并入系统提示词，批次头只写「处理要求 v<n>」。 */
@@ -297,8 +308,10 @@ export async function writePromptFiles(projectDir: string, roles: string[], vars
   // 每个角色的 memory 随提示词一起写入：会话启动 / 重启时它们读到最新的 memory。
   const memory = new MemoryStore(projectDir)
   const memories = Object.fromEntries(await Promise.all(roles.map(async (role) => [role, (await memory.read(role)).content] as const)))
+  const monitorStore = new MonitorStore(projectDir)
+  const monitorDirs = Object.fromEntries((vars.monitorRoles ?? []).map((r) => [r, monitorStore.dir(r)]))
   const { monitorInstructions, identities } = await loadMonitorPromptVars(projectDir, vars.monitorRoles ?? [], roles)
-  const rendered = roles.map((role) => [role, renderPrompt(role, { ...vars, memories, monitorInstructions: { ...vars.monitorInstructions, ...monitorInstructions }, identities: { ...vars.identities, ...identities } })] as const)
+  const rendered = roles.map((role) => [role, renderPrompt(role, { ...vars, monitorDirs, memories, monitorInstructions: { ...vars.monitorInstructions, ...monitorInstructions }, identities: { ...vars.identities, ...identities } })] as const)
   await mkdir(join(projectDir, 'prompts'), { recursive: true })
   for (const [role, text] of rendered) await writeFileAtomic(promptFilePath(projectDir, role), text)
 }

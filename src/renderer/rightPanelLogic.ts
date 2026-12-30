@@ -79,7 +79,7 @@ export function savePhaseGroupsFor(storage: Pick<KvStorage, 'setItem'>, slug: st
   }
 }
 
-/** 主任务分组的折叠记录（任务号 → 是否收起），按项目存。 */
+/** 父任务分组的折叠记录（任务号 → 是否收起），按项目存。 */
 export const mainFoldsKey = (slug: string): string => `flagship.rightPanel.mainFolds:${slug}`
 
 export function loadMainFoldsFor(storage: Pick<KvStorage, 'getItem'>, slug: string): Record<string, boolean> {
@@ -166,7 +166,7 @@ export const mergedTimeOf = (t: Task): number => {
 /**
  * 任务拆成三组（TK-67 / TK-159 / TK-194 / TK-200）：未收尾（按 sortOpenTasks 的状态档排序，等待中排在最后，其中等用户处理的排最前）、
  * 待发布（设置了发布分支的 merged，按合并时间倒序）、已完成（released / done / cancelled，以及没设置发布分支时的 merged，按更新时间倒序）。
- * 只返回顶层任务：子任务跟着主任务显示（docs/requirements/subtasks.md §3）。不修改入参。
+ * 只返回顶层任务：子任务跟着父任务显示（docs/requirements/subtasks.md §3）。不修改入参。
  */
 export function splitTasks(tasks: Task[], now: number, hasRelease = false, waitOf: WaitOf = noWait): { open: Task[]; pending: Task[]; done: Task[] } {
   const stage = (t: Task): ReturnType<typeof taskStage> => taskStage(t, hasRelease)

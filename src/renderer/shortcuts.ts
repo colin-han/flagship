@@ -36,7 +36,7 @@ const NUMBERED_TASK_STATUS: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['in_p
 export function primaryTargets(discussions: readonly Discussion[], events: readonly FlagshipEvent[], tasks: readonly Task[], now: number, hasRelease: boolean, phases: readonly Phase[] = [], expanded: (main: Task) => boolean = () => true, waitOf: WaitOf = noWait): ShortcutTarget[] {
   const { active } = splitDiscussions(discussions, events, now)
   const top = hasPhases(phases) ? phaseSections(tasks, phases, now, hasRelease, waitOf).sections.flatMap((s) => s.open) : splitTasks([...tasks], now, hasRelease, waitOf).open
-  // 按显示顺序：展开的主任务后面接它的子任务
+  // 按显示顺序：展开的父任务后面接它的子任务
   const open = top.flatMap((t) => [t, ...(expanded(t) ? childrenOf(t.id, tasks) : [])])
   const out: ShortcutTarget[] = [
     ...active.map((d) => ({ ref: d.id, focus: true })),

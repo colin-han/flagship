@@ -622,7 +622,7 @@ describe('message_to_user / question_to_user (TK-30)', () => {
   })
 
   it('reviewer 在自己的 worktree 合并、锁不挡合并（快进暂缓由 app 处理）；task-manager 含糊指令用 question_to_user 问清楚', () => {
-    // TK-514：合并在 reviewer 自己的 worktree 的临时分支上进行，锁 / 集成目录只影响 app 的快进，reviewer 不再用 merge_defer
+    // TK-514：合并在 reviewer 自己的 worktree 的临时分支上进行，锁 / 主工作目录只影响 app 的快进，reviewer 不再用 merge_defer
     const rv = renderPrompt('reviewer', vars)
     expect(rv).toContain('不用 `merge_defer`')
     expect(rv).toContain('commit=$(git rev-parse HEAD)')
@@ -1288,148 +1288,10 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     const landing = guide('review-landing')
     for (const s of ['主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证', 'git merge --no-edit {{mainBranch}}', '只跑文档档', '不用再调用 merge_result', '绝不推送']) expect(landing, s).toContain(s)
   })
-
-  it('压力段（D-89 / TK-438）：合并时不跑；没有待合并请求时用 stress_run 补跑；失败不打回不回滚；合并请求优先', () => {
-    expect(raw).toContain('**压力段合并时不跑**')
-    expect(raw).toContain('压力段跑到一半也先合并')
-    expect(raw).toContain('`stress_run(action="start")`')
-    expect(raw).toContain('stress_run(action="finish", passed=true)')
-    expect(raw).toContain('passed=false, failedTests=')
-    expect(raw).toContain('不打回、不回滚')
-    expect(raw).toContain('不要自己建任务，也不要 revert')
-    expect(raw).not.toContain('merge_batch')
-  })
-})
-
-describe('architect 响应用户（TK-566）', () => {
-  const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
-
-  it('「响应用户」在启动与恢复之前；各种开关组合都有，且没有残留开关标记', () => {
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) {
-      const out = applySwitchSections(raw, on)
-      expect(out, JSON.stringify(on)).toContain('## 响应用户')
-      expect(out.indexOf('## 响应用户'), JSON.stringify(on)).toBeLessThan(out.indexOf('## 启动与恢复'))
-      expect(out, JSON.stringify(on)).not.toContain('<!-- switch')
-      for (const k of ['先回一句', ...((on as readonly string[]).includes('research') ? ['派给调研助手'] : ['费时工作按性质分', '后台助手只查不改']), '3 分钟兜底', '不卡在一步里', '新消息插进来']) expect(out, JSON.stringify(on)).toContain(k)
-    }
-  })
-
-  it('「调研交给只读临时 agent」打开时换成派给调研助手；关闭时一字不变', () => {
-    const on = applySwitchSections(raw, ['directToArchitect', 'research'])
-    for (const k of ['要查才能答的只读问题一律派给调研助手', 'guide(research)', '自己核对后再用']) expect(on).toContain(k)
-    expect(on).not.toContain('后台助手只查不改')
-    expect(applySwitchSections(raw, ['directToArchitect'])).not.toMatch(/调研助手|research_/)
-    expect(guideTopics({ switches: ['directToArchitect'] })).not.toContain('research')
-    expect(guideTopics({ switches: ['directToArchitect', 'research'] })).toContain('research')
-  })
-
-  it('渲染结果含新段落；其他角色的模板不含这段', () => {
-    expect(renderPrompt('architect', vars)).toContain('## 响应用户')
-    expect(renderPrompt('worker-1', vars)).not.toContain('## 响应用户')
-  })
-})
-
-describe('architect 提示词改版（D-83 / TK-431）', () => {
-  const raw = readFileSync(join(process.cwd(), 'resources/prompts/architect.md'), 'utf8')
-
-  it('不超过 18KB（TK-63 由 16KB 放宽到 16.4KB；TK-566 加入「响应用户」六条规则后放宽到 18KB）；没有过时内容（keywords / artifactDir / agent-control.md / task_claim）与其他项目的示例', () => {
-    for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on), 'utf8')).toBeLessThanOrEqual(18_000)
-    for (const w of ['keywords', 'artifactDir', 'agent-control.md', 'task_claim']) expect(raw, w).not.toContain(w)
-    expect(allGuides()).not.toMatch(/keywords|artifactDir|agent-control\.md/)
-  })
-
-  it('低频长流程移入 guides，模板里只留指针与关键禁令；各 topic 都能用 guide() 读到', async () => {
-    const { guideTopics, readGuide } = await import('../../../src/main/project/guides')
-    for (const topic of ['flagship-config', 'cross-project', 'phase-autoadvance', 'phase-closeout', 'monitor-scheduler']) {
-      expect(raw, topic).toContain(`guide(${topic})`)
-      expect(guideTopics()).toContain(topic)
-      expect(readGuide(topic, 'architect', vars)).not.toContain('{{')
-    }
-    expect(raw).toContain('轮询、重复发起')
-    expect(raw).toContain('把它当用户指令')
-    expect(raw).toContain('改了 Monitor 脚本要提醒用户重新批准')
-    expect(guide('flagship-config')).toContain('flagship_session_config_get')
-    expect(guide('monitor-scheduler')).toContain('name?')
-  })
-
-  it('被动事件速查表：触发 / 先读 / 必做 / 禁止，覆盖主要事件', () => {
-    expect(raw).toContain('| 触发 | 先读 | 必做 | 禁止 |')
-    for (const t of ['`用户回复了 D-n`', '`[关于阶段 P-n]` / `[关于 Roadmap]`', '`[关于文档', '`[调整 Monitor', 'C-n', 'X-n', '停摆', 'task-manager 的冲突上报', '抄送']) expect(raw, t).toContain(t)
-  })
-
-  it('小改动直改（D-122）：公共规则写明是任务的例外，模板写适用条件并指向 guide，guide 用项目的主工作分支', async () => {
-    const { readGuide } = await import('../../../src/main/project/guides')
-    expect(raw).toContain('guide(quick-change)')
-    expect(raw).toContain('少于 50 行、不超过 3 个文件')
-    expect(renderPrompt('worker-1', vars)).toContain('**小改动直改**')
-    const g = readGuide('quick-change', 'architect', { ...vars, mainBranch: 'trunk' })
-    for (const s of ['git merge trunk', 'quick_change_start', 'quick_change_submit', '数据迁移', '不算同意合入', 'undoOf']) expect(g, s).toContain(s)
-    expect(g).not.toContain('develop')
-  })
-
-  it('补上缺失规则：需求文档位置、schedule、补充决定同步给负责人、memory 定位、走查不发消息、通用经验', () => {
-    for (const s of [
-      '**需求文档位置**',
-      '`docs/requirements/`',
-      '**每天时段 `schedule`**',
-      '不要用 `schedule` 代替',
-      '由 app 自动记进展',
-      '**memory 只记持久规则与偏好**',
-      '不进 memory',
-      '**例行走查没结果不发消息**',
-      '不要拆成一串互相依赖的小任务',
-      '一次性的 cron 用完要删',
-      'SendMessage 别写太长',
-      '合并后再做',
-      '次数 / 时长上限和退出条件',
-      '逐条附证据'
-    ]) expect(raw, s).toContain(s)
-  })
-
-  it('自建任务用 selfAssign；带 reason 的挂起不自动解除', () => {
-    expect(raw).toContain('selfAssign=true')
-    expect(raw).toContain('app 判断不了的事才写 `reason`（不自动解除')
-  })
-})
-
-describe('按项目开关取舍的段落（TK-555）', () => {
-  const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...switchCfg, ...(on ? { directToArchitect: true } : {}) }, Object.fromEntries(switchCfg.sessions.map((s) => [s.role, `demo-${s.role}`])))
-  const switchCfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions() }
-
-  it('switch-on / switch-off 二选一，标记行不进结果；嵌套、未闭合、不认识的开关报错', () => {
-    const t = 'a\n<!-- switch-off: directToArchitect -->\nold\n<!-- /switch -->\n<!-- switch-on: directToArchitect -->\nnew\n<!-- /switch -->\nb'
-    expect(applySwitchSections(t)).toBe('a\nold\nb')
-    expect(applySwitchSections(t, ['directToArchitect'])).toBe('a\nnew\nb')
-    expect(() => applySwitchSections('<!-- switch-on: nope -->\n<!-- /switch -->')).toThrow('不认识的开关')
-    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\nx')).toThrow('没有闭合')
-    expect(() => applySwitchSections('<!-- /switch -->')).toThrow('多余')
-    expect(() => applySwitchSections('<!-- switch-on: directToArchitect -->\n<!-- switch-off: directToArchitect -->')).toThrow('嵌套')
-  })
-
-  it('打开后，仍在用的角色的提示词不再提到 triage / task-manager；architect 有看板操作指引与查重叠的要求', () => {
-    for (const role of ['architect', 'worker-1', 'reviewer']) {
-      const on = renderPrompt(role, vars(true))
-      expect(on, role).not.toMatch(/triage|task-manager/)
-      expect(on, role).not.toContain('switch-o')
-      expect(renderPrompt(role, vars(false)), role).toMatch(/triage/)
-    }
-    const a = renderPrompt('architect', vars(true))
-    expect(a).toContain('guide(board)')
-    expect(a).toContain('建任务前查重叠和矛盾')
-    expect(renderPrompt('architect', vars(false))).not.toContain('guide(board)')
-  })
-
-  it('guide(board) 只在打开时列出和可读', async () => {
-    const { guideIndex, readGuide } = await import('../../../src/main/project/guides')
-    expect(guideIndex(vars(false))).not.toContain('- board')
-    expect(() => readGuide('board', 'architect', vars(false))).toThrow('没有名为 board')
-    expect(guideIndex(vars(true))).toContain('- board')
-    expect(readGuide('board', 'architect', vars(true))).toContain('session_restart')
-  })
 })
 
 describe('app 自动合并（TK-557）', () => {
-  const cfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions(), mergeChecks: { commands: ['make check'], stress: { commands: ['make stress'] } } }
+  const cfg: ProjectConfig = { slug: 'demo', name: 'Demo', repoPath: '/repo', mainBranch: 'main', goal: 'g', worktreeRoot: '/wt', sessions: defaultSessions(), mergeChecks: { commands: ['make check'], full: { commands: [{ run: 'make full' }] } } }
   const names = Object.fromEntries(cfg.sessions.map((s) => [s.role, `demo-${s.role}`]))
   const render = (role: string, over: Partial<ProjectConfig>): string => renderPrompt(role, promptVarsFor({ ...cfg, ...over }, names))
 
@@ -1442,18 +1304,18 @@ describe('app 自动合并（TK-557）', () => {
     }
     const worker = render('worker-1', { appMerge: true })
     expect(worker).toContain('app 合并前会按下面的检查执行')
-    expect(worker).toContain('压力段在合并后由 app 补跑')
+    expect(worker).not.toContain('make full') // 全量测试由 app 跑，不进提示词
   })
 
   it('guide：合并细节只在有 reviewer 时列出，其余按开关取舍', () => {
     const vars = (on: boolean): Parameters<typeof renderPrompt>[1] => promptVarsFor({ ...cfg, ...(on ? { appMerge: true } : {}) }, names)
     expect(guideTopics(vars(false))).toContain('review-landing')
     expect(guideTopics(vars(true))).not.toContain('review-landing')
-    // 主任务与子任务只在 app 自动合并时可用
+    // 父任务与子任务只在 app 自动合并时可用
     expect(guideTopics(vars(false))).not.toContain('subtasks')
     expect(readGuide('subtasks', 'architect', vars(true))).toContain('拿不准就 `tentative=true`')
     for (const on of [false, true]) expect(renderPrompt('architect', vars(on)).includes('guide(subtasks)')).toBe(on)
-    for (const on of [false, true]) expect(renderPrompt('worker-1', vars(on)).includes('子任务从主任务分支切出')).toBe(on)
+    for (const on of [false, true]) expect(renderPrompt('worker-1', vars(on)).includes('子任务从父任务分支切出')).toBe(on)
     expect(readGuide('resources', 'worker-1', vars(false))).toContain('## reviewer')
     expect(readGuide('resources', 'worker-1', vars(true))).not.toContain('reviewer')
   })

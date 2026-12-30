@@ -4,8 +4,24 @@ export type RoleGroup = 'infra' | 'worker'
 /** infra 组角色（含后续的 task-manager、worker-manager）。 */
 export const INFRA_ROLES: readonly string[] = ['triage', 'reviewer', 'task-manager', 'worker-manager']
 
+/** 合并目录的名字（`<worktreeRoot>/merge`）：会话的 worktree 按内部名建在同一处，所以会话不能用它。 */
+export const MERGE_DIR_NAME = 'merge'
+
+/** 全量测试目录的名字（`<worktreeRoot>/full-test`）。 */
+export const FULL_TEST_DIR_NAME = 'full-test'
+
+/** 父任务目录的名字（`<worktreeRoot>/parent-TK-n`）。 */
+export const parentDirName = (taskId: string): string => `parent-${taskId}`
+
 /** 不能用作自定义 worker 名的保留角色名。 */
-export const RESERVED_ROLES: readonly string[] = [...INFRA_ROLES, 'architect']
+export const RESERVED_ROLES: readonly string[] = [...INFRA_ROLES, 'architect', MERGE_DIR_NAME, FULL_TEST_DIR_NAME]
+
+/** 新建会话前调用；已有会话不检查。 */
+export function assertRoleAllowed(role: string): void {
+  if (role === MERGE_DIR_NAME) throw new Error(`${MERGE_DIR_NAME} 是保留名（合并目录用），会话不能使用`)
+  if (role === FULL_TEST_DIR_NAME) throw new Error(`${FULL_TEST_DIR_NAME} 是保留名（全量测试目录用），会话不能使用`)
+  if (/^parent-tk-\d+$/i.test(role)) throw new Error(`${role} 是保留名（父任务目录用），会话不能使用`)
+}
 
 /** architect 是第一个 worker，与其他 worker 一样归 worker 组；未知角色默认归 worker 组（含自定义名的 worker）。 */
 export function roleGroup(role: string): RoleGroup {

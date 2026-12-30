@@ -12,4 +12,10 @@
 .onboarding-example { text-align: left; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
 .onboarding-example:hover { background: color-mix(in srgb, var(--project-color, #60a5fa) 12%, transparent); }
 .onboarding-card-actions { display: flex; gap: 6px; }
-
+/* 海獭船长（D-162，TK-668）：只是装饰，背景透明；窗口矮的时候不显示，免得挤压文字和按钮 */
+.mascot { display: inline-block; flex-shrink: 0; background-repeat: no-repeat; pointer-events: none; max-width: 100%; }
+.welcome-mascot { display: block; margin: 0 auto 8px; }
+.empty-mascot { margin-bottom: 4px; }
+@media (max-height: 640px) {
+  .welcome-mascot, .empty-mascot { display: none; }
+}

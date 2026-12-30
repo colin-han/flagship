@@ -40,6 +40,11 @@ const line = (id: string, min: number): string =>
   })
 
 describe('defaultSessionCwds', () => {
+  it('Monitor 改到主工作目录后，原 worktree 里的历史会话仍在统计范围（TK-660）', () => {
+    const c: ProjectConfig = { ...cfg, sessions: [{ role: 'm-1', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official', kind: 'monitor' }] }
+    expect(defaultSessionCwds(c)).toContain('/repo/p-worktrees/m-1')
+  })
+
   it('repo / worktree / integration 推算各会话目录', () => {
     expect(defaultSessionCwds(cfg).sort()).toEqual(['/repo/p', '/repo/p-worktrees/integration', '/repo/p-worktrees/worker-1'].sort())
   })
@@ -71,6 +76,25 @@ describe('CostService', () => {
     expect(s.projects[0].agents).toHaveLength(1)
     expect(s.projects[0].agents[0]).toMatchObject({ role: 'worker-1', session: 'p-worker-1', group: 'worker' })
     expect(s.totals.costUsd).toBeCloseTo(20, 6)
+  })
+
+  it('app 建的目录（合并目录、父任务目录）：关掉「app 自动合并」、目录删掉之后，全量重算仍计入以前的费用', async () => {
+    const { svc } = make()
+    const write = async (name: string): Promise<void> => {
+      const dir = join(root, 'claude', encodeProjectDir(`/repo/p-worktrees/${name}`))
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, `${name}.jsonl`), [JSON.stringify({ type: 'agent-name', agentName: 'p-reviewer', sessionId: name }), line(name, 0).replace('"s1"', `"${name}"`)].join('\n') + '\n')
+    }
+    for (const name of ['merge', 'parent-TK-1', 'parent-TK-2']) await write(name)
+    expect((await svc.summary({ range: {} })).totals.messages).toBe(0) // 没有归属记录：不是 app 建的
+    const dir = join(root, 'data', 'projects', 'p')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'merge-dir.json'), '{"phase":"ready"}')
+    await writeFile(join(dir, 'parent-dirs.json'), JSON.stringify({ 'TK-1': { setupAt: 'x' }, 'TK-2': { gone: true } }))
+    expect(cfg.appMerge).toBeUndefined()
+    const again = make().svc
+    await again.rebuild()
+    expect((await again.summary({ range: {} })).totals.messages).toBe(3)
   })
 
   it('TK-190：项目建立索引后新增的 worker（如 worker-glm）也被统计（会话名单随最新配置，不是首次建索引时的快照）', async () => {

@@ -30,13 +30,25 @@
           ]
         }
       ],
-      "stress": {
+      "full": {
         "commands": [
-          "volta run yarn test:slow",
-          "volta run yarn e2e"
+          {
+            "run": "volta run yarn lint"
+          },
+          {
+            "run": "volta run yarn typecheck"
+          },
+          {
+            "run": "volta run yarn test",
+            "retry": "volta run yarn vitest run {files}"
+          },
+          {
+            "run": "volta run yarn e2e",
+            "retry": "volta run yarn e2e {files}"
+          }
         ]
       },
-      "notes": "**worker 提交前自测用 `volta run yarn check:merge --related`**（lint、类型检查、与改动有关的测试），不要跑上面默认档里的 `check:merge`，也不要跑完整的 `yarn test`：完整的由合并时统一跑，多处同时跑会让机器过载。只改文档 / 提示词的按文档档跑。\n\n压力段（全部耗时测试 + 全量 e2e）只对标了 stressCheck 的任务，在合并后没有合并排队时由 app 补跑。worker 不要自己跑全量 e2e；改了界面的任务，自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录里附截图路径。\n\n发布脚本仍跑全部测试（`yarn test`）。"
+      "notes": "**worker 提交前自测用 `volta run yarn check:merge --related`**（lint、类型检查、与改动有关的测试），不要跑上面默认档里的 `check:merge`，也不要跑完整的 `yarn test`：完整的由合并时统一跑，多处同时跑会让机器过载。只改文档 / 提示词的按文档档跑。\n\n全量测试（lint、类型检查、全部单元测试、全量 e2e）由 app 每晚和阶段完成前跑，不用给任务打标记。worker 不要自己跑全量 e2e；改了界面的任务，自测时跑与改动相关的单个 spec（`volta run yarn e2e <spec>`），并在进展记录里附截图路径。\n\n发布脚本仍跑全部测试（`yarn test`）。"
     },
     "modelProfile": "@default",
     "sessions": [

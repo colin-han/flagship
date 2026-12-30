@@ -25,6 +25,8 @@ export interface MonitorServiceDeps {
   removeSession: (role: string) => Promise<void>
   /** 处理要求变化后重写该 Monitor 的提示词（处理要求并入系统提示词，D-82 q4）；失败自行记录，不抛出 */
   refreshPrompt: (role: string) => Promise<void>
+  /** 旧 Monitor 改到主工作目录的迁移（TK-660）：项目激活与批准后启动，项目关闭时停 */
+  migration?: { start: () => void; stop: () => void }
 }
 
 export interface MonitorCreateInput {
@@ -184,6 +186,7 @@ export class MonitorService {
     const config = await this.d.store.approve(name)
     if (!before.approved) await this.d.events.append({ actor, kind: 'monitor_updated', ref: name, text: `${actor} 批准了 Monitor ${name}，脚本开始运行` }, about(config))
     await this.sync(name, config, false)
+    this.d.migration?.start()
     return this.view(name, config)
   }
 
@@ -226,11 +229,18 @@ export class MonitorService {
     for (const w of await this.d.store.list()) {
       if (MonitorService.runnable(w.config)) await this.d.runner.start(w.name)
     }
+    this.d.migration?.start()
   }
 
   /** 项目关闭 / app 退出：停止全部脚本（进程组）。 */
   deactivate(): void {
+    this.d.migration?.stop()
     this.d.runner.stopAll()
+  }
+
+  /** app 退出：立即结束全部脚本（进程组），不等宽限（TK-671）。 */
+  stopForExit(): void {
+    this.d.runner.stopAllForExit()
   }
 
   static readonly DEFAULTS = MONITOR_DEFAULTS

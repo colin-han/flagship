@@ -30,8 +30,8 @@ function failText(e: unknown): string {
 
 /**
  * 补全 .gitignore / CLAUDE.md 该看哪个目录（本机看板 TK-50）：补全的提交落在**主工作分支**上，所以这两个文件有没有、内容如何，
- * 以主工作分支的检出为准——仓库目录检出主工作分支时就是仓库根；主工作分支检出在别的 worktree（集成目录）时是那个目录。
- * 集成目录还没创建时仍看仓库根（主工作分支还不存在时将从仓库目录的当前分支创建，跟踪的文件相同）。
+ * 以主工作分支的检出为准——仓库目录检出主工作分支时就是仓库根；主工作分支检出在别的 worktree（主工作目录）时是那个目录。
+ * 主工作目录还没创建时仍看仓库根（主工作分支还不存在时将从仓库目录的当前分支创建，跟踪的文件相同）。
  */
 async function filesDirOf(root: string, input: PreflightInput, currentBranch: string | undefined): Promise<string> {
   if (!currentBranch || currentBranch === (input.mainBranch.trim() || 'main')) return root
@@ -211,9 +211,9 @@ export interface FixOptions {
  *
  * 改动落点（本机看板 TK-50）：提交一律落在**主工作分支**上。
  * - 仓库目录检出的就是主工作分支（含刚 `git init -b <主工作分支>` 的新仓库）：在仓库目录里写文件、提交，和以前一样。
- * - 仓库目录检出的是别的分支：写文件、提交在集成目录（检出主工作分支的目录，`<worktreeRoot>/integration`）里进行；集成目录还没创建就从主工作分支建 worktree，
+ * - 仓库目录检出的是别的分支：写文件、提交在主工作目录（检出主工作分支的目录，`<worktreeRoot>/integration`）里进行；主工作目录还没创建就从主工作分支建 worktree，
  *   主工作分支还不存在就先从基线建分支。建不出来时这一批补全失败并说明原因，**不退回仓库目录**。
- * - 例外：仓库里还没有任何提交时，空的初始提交只能落在仓库目录当前所在的分支上（没有提交就建不出别的分支）；之后的补全按上面的规则走集成目录。
+ * - 例外：仓库里还没有任何提交时，空的初始提交只能落在仓库目录当前所在的分支上（没有提交就建不出别的分支）；之后的补全按上面的规则走主工作目录。
  */
 export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[], opts: FixOptions, deps: PreflightDeps): Promise<string[]> {
   const wanted = new Set(fixes)
@@ -248,7 +248,7 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   const main = input.mainBranch.trim() || 'main'
 
   // 补全落在哪个目录（本机看板 TK-50）：仓库目录检出主工作分支时就在仓库目录；否则提交会落到仓库目录当前检出的分支上，
-  // 所以改到集成目录（检出主工作分支的目录）里写文件、提交，仓库目录的工作区与当前分支不动
+  // 所以改到主工作目录（检出主工作分支的目录）里写文件、提交，仓库目录的工作区与当前分支不动
   let fixDir = root
   let viaIntegration = false
   if (facts.currentBranch !== main && (wanted.has('gitignore') || wanted.has('claudeMd'))) {
@@ -260,11 +260,11 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
     }
     try {
       const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
-      // 集成目录还没创建 → 从主工作分支建 worktree；已存在但不是主工作分支的 worktree → 同样报错（ensureWorktree 校验）
+      // 主工作目录还没创建 → 从主工作分支建 worktree；已存在但不是主工作分支的 worktree → 同样报错（ensureWorktree 校验）
       if (!loc.exists || !loc.checkedOut) await ensureWorktree(input.repoPath, loc.dir, { branch: main })
       fixDir = loc.dir
     } catch (e) {
-      throw new Error(`无法准备集成目录（主工作分支 ${main} 的 worktree），没有补全 .gitignore / CLAUDE.md，仓库目录 ${root} 没有改动：${failText(e)}`, { cause: e })
+      throw new Error(`无法准备主工作目录（主工作分支 ${main} 的 worktree），没有补全 .gitignore / CLAUDE.md，仓库目录 ${root} 没有改动：${failText(e)}`, { cause: e })
     }
     viaIntegration = true
   }
@@ -291,12 +291,12 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   const toCommit = written.map((w) => w.file).filter((f) => !skippedCommit.includes(f))
   if (toCommit.length > 0) {
     const sha = await commitFiles(fixDir, toCommit)
-    // 在集成目录里提交：说明提交落在主工作分支上
+    // 在主工作目录里提交：说明提交落在主工作分支上
     const where = viaIntegration ? `，在主工作分支 ${main} 上` : ''
     for (const w of written) if (toCommit.includes(w.file)) done.push(`${w.line}（已提交 ${sha}${where}）`)
   }
 
-  // 新建分支的基线：补全提交落在集成目录（主工作分支）时，发布分支从主工作分支切出才包含这次提交；其余情形仍是用户选的 / 预检建议的基线
+  // 新建分支的基线：补全提交落在主工作目录（主工作分支）时，发布分支从主工作分支切出才包含这次提交；其余情形仍是用户选的 / 预检建议的基线
   const branchBase = viaIntegration && toCommit.length > 0 ? main : base
   const branches = (await git(input.repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])).split('\n').map((l) => l.trim()).filter(Boolean)
   for (const id of ['createMainBranch', 'createReleaseBranch'] as const) {

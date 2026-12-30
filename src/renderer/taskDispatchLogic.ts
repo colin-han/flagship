@@ -7,18 +7,13 @@ import { isTaskDone } from './attention'
 
 export interface TaskDispatchForm {
   level: TaskLevel
-  /** 需要压力段（D-89 / TK-438） */
-  stressCheck: boolean
 }
 
-export const formOfDispatch = (t: Pick<Task, 'level' | 'stressCheck'>): TaskDispatchForm => ({ level: levelOf(t), stressCheck: t.stressCheck === true })
+export const formOfDispatch = (t: Pick<Task, 'level'>): TaskDispatchForm => ({ level: levelOf(t) })
 
 /** 只含变化项的补丁；没改动为空对象。 */
-export function buildDispatchPatch(t: Pick<Task, 'level' | 'stressCheck'>, f: TaskDispatchForm): TaskDispatchPatch {
-  return {
-    ...(f.level !== levelOf(t) ? { level: f.level } : {}),
-    ...(f.stressCheck !== (t.stressCheck === true) ? { stressCheck: f.stressCheck } : {})
-  }
+export function buildDispatchPatch(t: Pick<Task, 'level'>, f: TaskDispatchForm): TaskDispatchPatch {
+  return f.level !== levelOf(t) ? { level: f.level } : {}
 }
 
 /** 已收尾的任务不能再改。 */

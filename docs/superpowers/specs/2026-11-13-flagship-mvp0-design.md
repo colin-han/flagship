@@ -166,7 +166,7 @@ MVP0 必须跑通的闭环 **[用户定]**：
 
 - 默认模型为设计方定，可在创建表单中修改。
 - triage 的 cwd 是主仓库目录，只读，不改文件、不切分支。
-- reviewer 的 cwd 是**集成目录**：检出主工作分支的那个目录。若主工作分支已在主仓库目录检出，就用主仓库目录；否则 app 为其创建 `<worktreeRoot>/integration` worktree 检出主工作分支。flagship 项目中主仓库目录 `~/projects/flagship` 留给用户自己使用（检出 `main`），reviewer 在 `flagship-worktrees/integration`（检出 `develop`）中合并 [设计方定，依据用户「主工作分支用 develop」]。
+- reviewer 的 cwd 是**主工作目录**：检出主工作分支的那个目录。若主工作分支已在主仓库目录检出，就用主仓库目录；否则 app 为其创建 `<worktreeRoot>/integration` worktree 检出主工作分支。flagship 项目中主仓库目录 `~/projects/flagship` 留给用户自己使用（检出 `main`），reviewer 在 `flagship-worktrees/integration`（检出 `develop`）中合并 [设计方定，依据用户「主工作分支用 develop」]。
 - architect 与 worker-1 各自一个 worktree：`<worktreeRoot>/<角色>`。
 
 ### 5.3 讨论话题
@@ -234,7 +234,7 @@ branch: task/TK-1-<slug>
 - **triage**：只做分诊，不做实质工作；用户输入默认转给 architect，明确指名的转给对应会话；处理 `[flagship-event]` 事件并转给订阅者；简短告知用户转给了谁（`post_to_user`）。
 - **architect**：负责需求讨论、维护 `D-1 requirement` 与 `docs/requirements/`、架构决策、任务拆解；文档修改与代码一样走任务分支 + 合并请求；项目创建后的第一件事是根据项目目标起草/完善 `docs/requirements/` 并在 D-1 中列出待澄清问题。
 - **worker**：空闲时 `task_list` 挑选任务并 `task_claim`；从主工作分支最新提交切 `task/TK-<n>-<slug>` 分支；完成后提交（遵守 lint、禁止 `--no-verify` / `git add -f`）、`merge_request`、SendMessage reviewer；被打回时合并主工作分支解决冲突后重新提交。不 push，不切换主分支，不做破坏性 git 操作。
-- **reviewer（最简版）**：收到合并请求后，在集成目录（必须是干净工作区、处于主工作分支）执行 `git merge --no-ff <分支>`；成功则 `merge_result(merged=true)`；冲突则 `git merge --abort`、`merge_result(merged=false, conflicts)`，并 SendMessage worker 列出冲突文件。MVP0 不做质量审查。
+- **reviewer（最简版）**：收到合并请求后，在主工作目录（必须是干净工作区、处于主工作分支）执行 `git merge --no-ff <分支>`；成功则 `merge_result(merged=true)`；冲突则 `git merge --abort`、`merge_result(merged=false, conflicts)`，并 SendMessage worker 列出冲突文件。MVP0 不做质量审查。
 
 ## 8. 界面
 

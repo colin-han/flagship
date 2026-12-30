@@ -338,7 +338,7 @@ export class UserInputService {
         : r.fileExists
           ? `（已新建讨论 ${d.id} 并绑定该文件，主题就是文件内容；用户的话是第一条评论，请 discussion_get 后处理）`
           : r.uncommitted
-            ? `（已新建讨论 ${d.id} 并绑定该路径；文件在集成目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
+            ? `（已新建讨论 ${d.id} 并绑定该路径；文件在主工作目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
             : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
       this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, r.seq, { mentions: [architect], attachments: checked })
     }
@@ -354,7 +354,7 @@ export class UserInputService {
    */
   async sendToFilePreview(windowId: WindowId, path: string, line: number | undefined, text: string, attachments: Attachment[] = []): Promise<string> {
     const ctx = this.h.requireBound(windowId)
-    // 文件在集成目录（检出主工作分支的目录，本机看板 TK-47）里，不在仓库目录 repoPath；集成目录还没创建时直接说明原因
+    // 文件在主工作目录（检出主工作分支的目录，本机看板 TK-47）里，不在仓库目录 repoPath；主工作目录还没创建时直接说明原因
     const root = await projectFileRoot(ctx)
     const file = await resolveProjectFile(root, path)
     if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
@@ -376,7 +376,7 @@ export class UserInputService {
     let seq = 0
     const d = await ctx.board.createDiscussion({
       title,
-      body: `用户在预览文件 \`${ref}\`（项目集成目录）时发起的讨论。需要时请直接读取集成目录里的文件；要改它走直改或任务。`,
+      body: `用户在预览文件 \`${ref}\`（项目主工作目录）时发起的讨论。需要时请直接读取主工作目录里的文件；要改它走直改或任务。`,
       needsUser: false,
       createdBy: USER,
       subscribers: [architect],

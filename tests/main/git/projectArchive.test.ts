@@ -11,6 +11,7 @@ import { archiveFileName, archivePreviewSummary, detachedRefName, extraArchivedP
 import { EventLog } from '../../../src/main/store/eventLog'
 import { ensureTimeline } from '../../../src/main/store/timeline/timelineMigration'
 import type { ResolvedPlan } from '../../../src/main/git/archivePlan'
+import { MOUNTS_FILE } from '../../../src/main/git/subRepoMounts'
 import { both, it, realOnly } from '../../helpers/realGit'
 
 // 真实（临时）git 仓库 + 系统 tar：见 tests/helpers/timeouts.ts。
@@ -114,7 +115,7 @@ describe('纯函数', () => {
   })
   it('sessionWorktreeDirs：worktree 类按角色，integration 合并为一个，repo 类不算', () => {
     const cfg = { worktreeRoot: '/w', sessions: [...project().sessions, { role: 'reviewer', model: 's', cwd: 'integration' as const, modelProvider: 'x' }, { role: 'r2', model: 's', cwd: 'integration' as const, modelProvider: 'x' }] }
-    expect(sessionWorktreeDirs(cfg).map((d) => d.dir)).toEqual(['/w/worker-1', '/w/worker-2', '/w/worker-3', '/w/integration'])
+    expect(sessionWorktreeDirs(cfg, '/none').map((d) => d.dir)).toEqual(['/w/worker-1', '/w/worker-2', '/w/worker-3', '/w/integration'])
   })
 })
 
@@ -176,6 +177,24 @@ describe('未提交改动随包保存（TK-521）', () => {
     expect(await fs.readFile(path.join(wt1(), 'staged.txt'), 'utf8')).toBe('s\n')
     expect(await fs.readFile(path.join(wt1(), 'sub', 'deep', 'new.txt'), 'utf8')).toBe('new\n')
     expect(existsSync(path.join(wt1(), 'ignored.log'))).toBe(false)
+  })
+
+  it('app 挂在仓库目录里的子仓库一起卸掉（TK-667）', async () => {
+    const web = path.join(tmp, 'web')
+    const mount = path.join(repo, 'libs', 'web')
+    await fs.mkdir(web)
+    await git(web, 'init', '-b', 'main')
+    await git(web, 'config', 'user.name', 'Test')
+    await git(web, 'config', 'user.email', 'test@example.com')
+    await fs.writeFile(path.join(web, 'a.txt'), 'a\n')
+    await git(web, 'add', 'a.txt')
+    await git(web, 'commit', '-m', 'init')
+    await fs.mkdir(path.dirname(mount))
+    await git(web, 'worktree', 'add', '--detach', mount, 'main')
+    await fs.writeFile(path.join(await git(mount, 'rev-parse', '--absolute-git-dir'), 'flagship-mounted'), '')
+    await fs.writeFile(path.join(projectDir, MOUNTS_FILE), JSON.stringify({ mounts: [{ path: 'libs/web', dir: mount, repo: path.join(web, '.git') }] }))
+    await archiveProjectData(project(), ops())
+    expect(existsSync(mount)).toBe(false)
   })
 
   it('旧版本（version 1，没有 savedChanges）的压缩包仍能恢复', async () => {
@@ -302,6 +321,146 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
     for (const p of [path.join(repo, '.cache'), path.join(repo, 'logs'), claudeDir, wt1()]) expect(existsSync(p), p).toBe(true)
     expect(existsSync(path.join(projectDir, 'extra'))).toBe(false)
     expect(existsSync(path.join(projectDir, 'manifest.json'))).toBe(false)
+  })
+
+  // 这一条同时在真实 tar 上跑
+  both('打包项里的 *.lock、._* 等原样进包、恢复一致；数据目录自己的锁不打包（TK-675）', async () => {
+    const logs = path.join(repo, 'logs')
+    await fs.mkdir(path.join(logs, 'deps.lock'))
+    await fs.writeFile(path.join(logs, 'yarn.lock'), 'yarn\n')
+    await fs.writeFile(path.join(logs, 'deps.lock', 'a'), 'a\n')
+    await fs.writeFile(path.join(logs, '._run.log'), 'dot\n')
+    await fs.writeFile(path.join(logs, 'timeline.db-wal'), 'mine\n')
+    await fs.writeFile(path.join(wt1(), 'yarn.lock'), 'cargo\n') // 未提交改动里的锁文件
+    const r = await archiveProjectData(project(), ops(), plan())
+    const entries = await listTar(r.info.archivePath)
+    expect(entries).toEqual(expect.arrayContaining(['extra/0-logs/yarn.lock', 'extra/0-logs/deps.lock/a', 'extra/0-logs/._run.log', 'extra/0-logs/timeline.db-wal', 'worktrees/demo-worker-1/files/yarn.lock']))
+    expect(entries.some((e) => e.startsWith('board.lock'))).toBe(false)
+    const u = await restoreProjectData(project(), { projectDir })
+    expect(u.worktrees[0]).toMatchObject({ changes: 'applied' })
+    expect(await fs.readFile(path.join(logs, 'yarn.lock'), 'utf8')).toBe('yarn\n')
+    expect(await fs.readFile(path.join(logs, 'deps.lock', 'a'), 'utf8')).toBe('a\n')
+    expect(await fs.readFile(path.join(logs, '._run.log'), 'utf8')).toBe('dot\n')
+    expect(await fs.readFile(path.join(logs, 'timeline.db-wal'), 'utf8')).toBe('mine\n')
+    expect(await fs.readFile(path.join(wt1(), 'yarn.lock'), 'utf8')).toBe('cargo\n')
+  })
+
+  it('打包项里既有 worktree 又有先被删掉的清理项：复查不把自己的删除当作变化，worktree 照常删除（TK-676）', async () => {
+    // 打包项 nest/ 里有会话 worktree nest/w 和清理项 nest/cache（不在任何 worktree 里）
+    const nest = path.join(tmp, 'nest')
+    await fs.mkdir(path.join(nest, 'cache'), { recursive: true })
+    await fs.writeFile(path.join(nest, 'cache', 'blob'), 'cache')
+    await git(repo, 'worktree', 'add', '-b', 'task/nest', path.join(nest, 'w'), 'develop')
+    const cfg = { ...project(), worktreeRoot: nest, sessions: [{ role: 'w', model: 'sonnet', cwd: 'worktree' as const, modelProvider: 'claude-official' }] }
+    const nestPlan: ResolvedPlan = {
+      include: [{ path: nest, reason: '整个目录', kind: 'dir' }],
+      cleanup: [{ path: path.join(nest, 'cache'), reason: '缓存', kind: 'dir' }]
+    }
+    const r = await archiveProjectData(cfg, ops(), nestPlan)
+    expect(r.info.failed ?? []).toEqual([])
+    expect(existsSync(path.join(nest, 'w'))).toBe(false)
+    expect(existsSync(path.join(nest, 'cache'))).toBe(false)
+  })
+
+  describe('符号链接与套接字、管道（TK-676）', () => {
+    let extra: string
+    // 大小与剩余空间不是这里要测的：不跑 du（省进程）
+    const quick = (over: Partial<ArchiveOps> = {}): ArchiveOps => ops({ dirBytes: async () => 0, freeBytes: async () => Number.MAX_SAFE_INTEGER, ...over })
+    const planWithExtra = (): ResolvedPlan => ({ include: [{ path: extra, reason: '测试', kind: 'dir' }], cleanup: [] })
+    /** worker-1 里一个被 git 忽略的文件：删掉就丢（TK-682） */
+    const ignoredFile = async (): Promise<string> => {
+      await fs.appendFile(path.join(repo, '.git', 'info', 'exclude'), 'ignored.log\n')
+      await fs.writeFile(path.join(wtRoot, 'worker-1', 'ignored.log'), 'ig\n')
+      return path.join(wtRoot, 'worker-1', 'ignored.log')
+    }
+    beforeEach(async () => {
+      extra = path.join(tmp, 'extra')
+      await fs.mkdir(extra)
+      await fs.writeFile(path.join(extra, 'keep.txt'), 'k\n')
+    })
+
+    it('打包项里的链接指向会删的 worktree 内容：确认前列出；确认后只保存链接本身，不跟随', async () => {
+      const target = await ignoredFile()
+      await fs.symlink(target, path.join(extra, 'link-to-wt'))
+      const risk = (await previewArchive(project(), quick(), [extra])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(target)
+      await expect(archiveProjectData(project(), quick(), planWithExtra())).rejects.toThrow('未删除')
+      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), planWithExtra())
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('extra/0-extra/link-to-wt')
+      expect(entries.some((e) => e.startsWith('extra/0-extra/link-to-wt/'))).toBe(false)
+    })
+
+    it('worktree 里未跟踪的链接指向被忽略的内容：链接随未提交改动保存，确认前列出', async () => {
+      const ignored = await ignoredFile()
+      await fs.symlink(ignored, path.join(wtRoot, 'worker-1', 'link-ignored'))
+      const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(ignored)
+      await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
+      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), undefined)
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('worktrees/demo-worker-1/files/link-ignored')
+    })
+
+    it('数据目录里的链接指向被忽略的内容：确认前列出', async () => {
+      const ignored = await ignoredFile()
+      await fs.symlink(ignored, path.join(projectDir, 'tasks', 'link.md'))
+      const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(ignored)
+      await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
+    })
+
+    it('链接指向已提交的文件、或会随未提交改动保存的未跟踪文件：不提示', async () => {
+      await fs.symlink(path.join(wtRoot, 'worker-1', 'a.txt'), path.join(projectDir, 'tasks', 'to-committed.md'))
+      await fs.symlink(path.join(wtRoot, 'worker-1', 'dirty.txt'), path.join(projectDir, 'tasks', 'to-dirty.md'))
+      const risks = (await previewArchive(project(), quick(), [])).risks ?? []
+      expect(risks.filter((r) => r.kind === 'link')).toEqual([])
+    })
+
+    it('清理项里没打包的内容：链接指向它，确认前列出', async () => {
+      const cleanme = path.join(tmp, 'cleanme')
+      await fs.mkdir(cleanme)
+      await fs.writeFile(path.join(cleanme, 'x.txt'), 'x\n')
+      await fs.symlink(path.join(cleanme, 'x.txt'), path.join(extra, 'link-cleanme'))
+      const risk = (await previewArchive(project(), quick(), [extra], [cleanme])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(path.join(cleanme, 'x.txt'))
+    })
+
+    it('链接指向别处（不会删）：不提示', async () => {
+      const outside = path.join(tmp, 'outside.txt')
+      await fs.writeFile(outside, 'o\n')
+      await fs.symlink(outside, path.join(extra, 'link-out'))
+      const risks = (await previewArchive(project(), quick(), [extra])).risks ?? []
+      expect(risks.filter((r) => r.kind === 'link')).toEqual([])
+    })
+
+    // 打包项与数据目录里各一个管道：确认前都列出；确认「不要了」后都跳过，其余照常打包（TK-682）
+    realOnly('打包项与数据目录里的管道：确认前列出；确认「不要了」后跳过，其余照常打包', async () => {
+      await run('mkfifo', [path.join(extra, 'pipe')])
+      await run('mkfifo', [path.join(projectDir, 'tasks', 'pipe')])
+      const risks = (await previewArchive(project(), quick(), [extra])).risks?.filter((r) => r.kind === 'special') ?? []
+      expect(risks.map((r) => r.details[0]).sort()).toEqual([path.join(extra, 'pipe'), path.join(projectDir, 'tasks', 'pipe')].sort())
+      await expect(archiveProjectData(project(), quick(), planWithExtra())).rejects.toThrow('套接字或管道')
+      const r = await archiveProjectData(project(), quick({ discard: risks.map((x) => x.id) }), planWithExtra())
+      const entries = await listTar(r.info.archivePath)
+      expect(entries).toContain('extra/0-extra/keep.txt')
+      expect(entries).toContain('tasks/TK-1.md')
+      expect(entries.some((e) => e.includes('pipe'))).toBe(false)
+      expect(r.manifest.discardedNested?.map((d) => d.kind)).toEqual(['special', 'special'])
+    })
+  })
+
+  it('要删的打包项在复制之后又变了：停下，什么都不删（TK-675）', async () => {
+    const late = path.join(repo, 'logs', 'late.log')
+    const tar = {
+      ...systemTar,
+      create: async (src: string, out: string) => {
+        await systemTar.create(src, out)
+        await fs.writeFile(late, 'late\n')
+      }
+    }
+    await expect(archiveProjectData(project(), ops({ tar }), plan())).rejects.toThrow('复制之后又变了')
+    for (const p of [late, path.join(repo, '.cache'), claudeDir, wt1()]) expect(existsSync(p), p).toBe(true)
   })
 
   it('放回失败只报告，不让恢复失败', async () => {

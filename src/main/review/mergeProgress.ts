@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import { PROGRESS_MIN_SAMPLES, median, progressAt, type AppMergeProgress } from '../../shared/appMergeProgress'
 import { writeFileAtomic } from '../store/atomicFile'
 
-/** 合并 / 同步 / 压力段各步骤的历史耗时与这次运行的进度。历史只用于显示进度条，读写出问题不影响合并。 */
+/** 合并、同步、全量测试各步骤的历史耗时与这次运行的进度。历史只用于显示进度条，读写出问题不影响合并。 */
 
 export const MERGE_HISTORY_FILE = 'app-merge-history.json'
 export const HISTORY_KEEP = 20
@@ -16,7 +16,7 @@ export interface StepSample {
 }
 
 /** 按「类别 + 检查分档 + 命令（或步骤名）」区分。 */
-export const stepKey = (kind: 'merge' | 'stress' | 'sync', tier: string, command: string): string => JSON.stringify([kind, tier, command])
+export const stepKey = (kind: 'merge' | 'sync' | 'full', tier: string, command: string): string => JSON.stringify([kind, tier, command])
 
 /** 文件没有或损坏时当作没有历史。 */
 export async function readHistory(file: string): Promise<StepHistory> {

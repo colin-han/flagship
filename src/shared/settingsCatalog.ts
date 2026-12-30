@@ -69,6 +69,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
   { id: 'showActivity', section: 'general', label: '显示成员正在做什么', hint: '成员忙碌时用官方 Claude 的 Haiku 总结最近活动，显示在左栏名字下面；每个成员最多每分钟一次，每次约 0.0004 美元（全员持续忙碌时每天最多约 0.3 美元，走订阅时消耗额度）。发送的内容只有会话说的话、操作说明与文件名，不含你的输入原文、命令与输出、文件内容', fields: ['showActivity'], keys: ['showActivity'], words: ['haiku', '活动', 'activity'] },
   { id: 'coordinator', section: 'general', label: '协调者', hint: '不属于任何项目的助手，能查所有项目的任务、讨论、会话和资源，回答你的问题；对项目只读，看不到代码和密钥。只在你找它时启动，费用在状态窗口单独列出。打开后在总览窗口和项目窗口左栏底部可以找到它；关闭后对话和 memory 保留', fields: ['coordinator'], keys: ['coordinator', 'coordinatorSlot'], words: ['跨项目', 'coordinator', 'memory', '记忆'] },
+  { id: 'coordinatorResources', section: 'resources', label: '由协调者安排资源', hint: '要先打开「通用」里的「协调者」。已批准的独占申请和互斥资源，由协调者决定什么时候给、先给谁；它不能越过独占时段，也不能收回已经给出的资源。关闭后立即恢复原来的规则', fields: ['coordinatorResources'], keys: ['coordinatorResources'], words: ['独占', '互斥', '调度', '资源'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
   { id: 'hangGuard', section: 'general', label: '没有响应时自动重启', hint: 'Flagship 连续 3 分钟没有响应时，先保存当时的调用栈和内存情况，再自动重启；agent 不受影响。1 小时内最多自动重启 2 次，之后只发通知', fields: ['hangGuard'], keys: ['hangGuard'], words: ['卡死', '守护', '无响应'] },
@@ -89,7 +90,7 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位（H / M / L）的 worker 能接哪些难度级别的任务，见下表；对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
   { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭；打开了「消息直达 Architect」的项目不走查', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
-  { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
+  { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、主工作目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },

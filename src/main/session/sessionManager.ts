@@ -224,7 +224,7 @@ export class SessionManager extends EventEmitter {
     await this.logEvent(
       'session_status',
       name,
-      `注意：主工作分支 ${project.mainBranch} 已检出在 ${dir}，dev 版与正式版共用集成目录（git 不允许同一分支检出两次），合并操作会互相影响`
+      `注意：主工作分支 ${project.mainBranch} 已检出在 ${dir}，dev 版与正式版共用主工作目录（git 不允许同一分支检出两次），合并操作会互相影响`
     ).catch(() => undefined)
   }
 
@@ -318,7 +318,7 @@ export class SessionManager extends EventEmitter {
     this.emitChange()
   }
 
-  /** 巡检结果：集成目录合并进行中（中性信息）；有变化才触发 change。 */
+  /** 巡检结果：主工作目录合并进行中（中性信息）；有变化才触发 change。 */
   setMerging(sessionName: string, info: MergingInfo | undefined): void {
     const rt = [...this.sessions.values()].find((s) => s.name === sessionName)
     if (!rt) return
@@ -371,7 +371,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * 会话的工作目录被迁移（TK-514：reviewer 从集成目录迁到自己的 worktree）：下次以新会话启动；
+   * 会话的工作目录被迁移（TK-514：reviewer 从主工作目录迁到自己的 worktree）：下次以新会话启动；
    * 已存活的会话对账时不报「工作目录不一致」，而是标记需重启（空闲 / 任务边界自动重启到新目录）。
    */
   async relocate(role: string, cwd: CwdKind): Promise<void> {
@@ -862,7 +862,7 @@ export class SessionManager extends EventEmitter {
           await git.ensureWorktree(this.deps.project.repoPath, resolved.dir, {
             branch: resolved.branch ?? this.deps.project.mainBranch,
             createFrom: resolved.createFrom,
-            // agent 自己的 worktree 可能已切到任务分支；集成目录必须仍在主工作分支上。
+            // agent 自己的 worktree 可能已切到任务分支；主工作目录必须仍在主工作分支上。
             requireBranch: cfg.cwd !== 'worktree'
           })
         }

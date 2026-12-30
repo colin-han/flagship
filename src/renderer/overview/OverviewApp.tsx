@@ -17,7 +17,7 @@ import { useStore } from '../store'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { COORDINATOR_NAME } from '@shared/coordinator'
 import { CoordinatorFloat } from '../components/CoordinatorChat'
-import { useCoordinator, useCoordinatorShortcut } from '../coordinatorStore'
+import { hasUnread, useCoordinator, useCoordinatorShortcut } from '../coordinatorStore'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { archivedRowMeta } from '../archiveLogic'
@@ -167,6 +167,7 @@ export function OverviewApp(): React.JSX.Element {
   const initCoordinator = useCoordinator((s) => s.init)
   useEffect(() => initCoordinator(), [initCoordinator])
   const coordinatorOn = useCoordinator((s) => s.enabled)
+  const coordinatorUnread = useCoordinator((s) => hasUnread(s.view))
   useCoordinatorShortcut()
   const main = (
     <div className="overview" data-testid="overview">
@@ -178,6 +179,7 @@ export function OverviewApp(): React.JSX.Element {
         {coordinatorOn ? (
           <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => useCoordinator.getState().toggle()} data-testid="overview-open-coordinator" data-coordinator-toggle>
             {COORDINATOR_NAME}
+            {coordinatorUnread ? <span className="unread-dot" data-testid="overview-unread" aria-label="未读" /> : null}
           </button>
         ) : null}
       </div>

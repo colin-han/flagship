@@ -6,7 +6,7 @@ import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { Task } from '../../../src/shared/types'
 
-/** 主任务与子任务（docs/requirements/subtasks.md）：存储层的校验与连带状态。 */
+/** 父任务与子任务（docs/requirements/subtasks.md）：存储层的校验与连带状态。 */
 let dir: string
 let board: BoardStore
 beforeEach(async () => {
@@ -29,7 +29,7 @@ const land = async (id: string): Promise<void> => {
 const statuses = async (...ids: string[]): Promise<string[]> => Promise.all(ids.map(async (id) => (await board.getTask(id)).status))
 
 describe('建立', () => {
-  it('普通任务不受影响；子任务沿用主任务的阶段；重新读取后字段还在', async () => {
+  it('普通任务不受影响；子任务沿用父任务的阶段；重新读取后字段还在', async () => {
     const p = await board.createPhase({ title: 'P', goal: 'g', actor: 'architect' })
     const plain = await mk()
     const m = await mk({ tentative: true, phase: p.id })
@@ -51,7 +51,7 @@ describe('建立', () => {
     await expect(mk()).resolves.toBeDefined()
   })
 
-  it('没开工的普通任务可以改成子任务；开过工、被外面依赖、已属于别的主任务的不行', async () => {
+  it('没开工的普通任务可以改成子任务；开过工、被外面依赖、已属于别的父任务的不行', async () => {
     const m = await mk({ tentative: false })
     const a = await mk()
     expect((await board.updateTask(a.id, 'architect', { parentId: m.id })).parentId).toBe(m.id)
@@ -74,7 +74,7 @@ describe('建立', () => {
 })
 
 describe('状态', () => {
-  it('子任务没做完：主任务不能派单、不能请求合并；不能直接标为已完成', async () => {
+  it('子任务没做完：父任务不能派单、不能请求合并；不能直接标为已完成', async () => {
     const m = await mk({ tentative: false })
     await expect(board.dispatchTask(m.id, 'w')).rejects.toThrow('子任务全部完成')
     const s = await mk({ parentId: m.id })
@@ -83,7 +83,7 @@ describe('状态', () => {
     await expect(board.updateTask(m.id, 'w', { status: 'done' })).rejects.toThrow('merge_request')
   })
 
-  it('没有用户确认：任何人都不能把尝试性的主任务记为已合并', async () => {
+  it('没有用户确认：任何人都不能把尝试性的父任务记为已合并', async () => {
     const m = await mk({ tentative: true })
     await land((await mk({ parentId: m.id })).id)
     await start(m.id)
@@ -91,7 +91,7 @@ describe('状态', () => {
     for (const who of ['architect', 'flagship', 'user']) await expect(board.updateTask(m.id, who, { status: 'merged' })).rejects.toThrow('确认讨论')
   })
 
-  it('取消主任务：没做完的子任务一起取消并通知负责人，已合入的不动，分支保留', async () => {
+  it('取消父任务：没做完的子任务一起取消并通知负责人，已合入的不动，分支保留', async () => {
     const m = await mk({ tentative: false })
     const [a, b, c] = [await mk({ parentId: m.id }), await mk({ parentId: m.id }), await mk({ parentId: m.id })]
     await land(a.id)
@@ -103,7 +103,7 @@ describe('状态', () => {
     expect([(await board.getTask(b.id)).branch, told]).toEqual([`task/${b.id}`, [`${b.id} w`]])
   })
 
-  it('验收人因大问题挂起后加了子任务：主任务回到等子任务，做完可以再派', async () => {
+  it('验收人因大问题挂起后加了子任务：父任务回到等子任务，做完可以再派', async () => {
     const m = await mk({ tentative: false })
     await land((await mk({ parentId: m.id })).id)
     await start(m.id)
@@ -114,7 +114,7 @@ describe('状态', () => {
     await expect(board.dispatchTask(m.id, 'w2')).resolves.toBeDefined()
   })
 
-  it('外面依赖主任务的，等主任务合回才解除', async () => {
+  it('外面依赖父任务的，等父任务合回才解除', async () => {
     const m = await mk({ tentative: false })
     const outside = await mk({ dependsOn: [m.id] })
     await land((await mk({ parentId: m.id })).id)

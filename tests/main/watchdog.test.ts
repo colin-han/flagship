@@ -227,10 +227,10 @@ describe('MCP 服务自检', () => {
   })
 })
 
-describe('reviewer 集成目录不干净', () => {
+describe('reviewer 主工作目录不干净', () => {
   const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'idle', { cwd: '/integration', ...extra })
 
-  it('reviewer 在自己的 worktree 合并（TK-514）：集成目录不干净按 integrationDir 判定，reviewer 目录的改动不报', async () => {
+  it('reviewer 在自己的 worktree 合并（TK-514）：主工作目录不干净按 integrationDir 判定，reviewer 目录的改动不报', async () => {
     const dirty = { integ: false, rv: true }
     const sessions = [session('reviewer', 'idle', { cwd: '/wts/reviewer' })]
     const h = harness(sessions, {
@@ -251,7 +251,7 @@ describe('reviewer 集成目录不干净', () => {
     expect(h.reports[0].detail).toContain('快进会被暂缓')
   })
 
-  it('app 自动合并（TK-557）：没有 reviewer 会话；进度看 app 的状态，集成目录不干净照样报', async () => {
+  it('app 自动合并（TK-557）：没有 reviewer 会话；进度看 app 的状态，主工作目录不干净照样报', async () => {
     const state: { dirty: boolean; view: AppMergeView } = { dirty: false, view: { enabled: true, queue: [], held: [], current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', command: 'yarn test', startedAt: T0 } } }
     const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
     const h = harness([session('worker-1', 'idle')], {
@@ -276,6 +276,18 @@ describe('reviewer 集成目录不干净', () => {
     expect(texts).not.toContain('reviewer')
   })
 
+  it('app 合并、同步主线超时：说明是哪个', async () => {
+    const report = async (current: NonNullable<AppMergeView['current']>): Promise<string[]> => {
+      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], current } }] })
+      await h.wd.tick()
+      return h.reports.map((r) => `${r.label}：${r.detail}`)
+    }
+    const day = 24 * 60 * MIN
+    expect(await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 })).toEqual([])
+    expect((await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('同步主线长时间未完成：把主线同步到父任务 TK-5')
+    expect((await report({ kind: 'merge', taskId: 'TK-6', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('合并长时间未完成：TK-6 的合并')
+  })
+
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
     const h = harness([reviewer()])
     h.state.dirty = true
@@ -285,7 +297,7 @@ describe('reviewer 集成目录不干净', () => {
     expect(h.reports).toEqual([])
     h.clock.t = T0 + 11 * MIN
     await h.wd.tick()
-    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: '集成目录不干净' })
+    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: '主工作目录不干净' })
     expect(h.reports[0].detail).toContain('/integration')
   })
 
@@ -668,8 +680,8 @@ describe('任务状态一致性巡检 (TK-49)', () => {
     })
   })
 
-  describe('主任务与子任务', () => {
-    it('子任务只合入了主任务分支：不报「不在主工作分支」；尝试性主任务等用户确认：不报久未合并', async () => {
+  describe('父任务与子任务', () => {
+    it('子任务只合入了父任务分支：不报「不在主工作分支」；尝试性父任务等用户确认：不报久未合并', async () => {
       const h = th([task('TK-1', 'review', { main: { tentative: true } }), task('TK-2', 'merged', { parentId: 'TK-1' })], [session('worker-1', 'idle')])
       h.merged.set('task/TK-2', false)
       for (let i = 0; i < 5; i++) await tick(h, 30)
@@ -932,7 +944,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     }
   }
 
-  it('有 MERGE_HEAD 且有 review 任务：显示合并进行中，不报"集成目录不干净"', async () => {
+  it('有 MERGE_HEAD 且有 review 任务：显示合并进行中，不报"主工作目录不干净"', async () => {
     const x = mh()
     x.mergeAt.v = T0
     await x.h.wd.tick()
@@ -963,23 +975,6 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     x.h.clock.t = T0 + 31 * MIN
     await x.h.wd.tick()
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
-  })
-
-  it('压力段（TK-438）：集成目录干净也显示覆盖的任务；超过阈值提示压力段长时间未完成；跑完后清除', async () => {
-    const stress = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
-    const x = mh({ activeStress: () => Promise.resolve(stress.v), tasks: () => Promise.resolve([]) })
-    x.h.state.dirty = false
-    x.h.clock.t = T0 + 20 * MIN
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)?.info).toEqual({ kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 20 })
-    expect(x.h.reports).toEqual([])
-    x.h.clock.t = T0 + 31 * MIN
-    await x.h.wd.tick()
-    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('压力段（覆盖 TK-8、TK-9、TK-10）已进行 31 分钟')
-    stress.v = undefined
-    x.h.clock.t = T0 + 32 * MIN
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)?.info).toBeUndefined()
   })
 
   describe('reviewer 合并中与“任务久未合并”不再双重告警（TK-273）', () => {
@@ -1098,7 +1093,7 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     await x.h.wd.tick()
     x.h.clock.t = T0 + 11 * MIN
     await x.h.wd.tick()
-    expect(x.h.reports[0]).toMatchObject({ key: 'dirty:p', label: '集成目录不干净' })
+    expect(x.h.reports[0]).toMatchObject({ key: 'dirty:p', label: '主工作目录不干净' })
     expect(x.merging.at(-1)?.info).toBeUndefined()
   })
 
@@ -1566,16 +1561,6 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     const y = rh({ mergeDeferred: (_slug, id) => id === 'TK-9' })
     await y.h.wd.tick()
     expect(y.merging.at(-1)).toBeUndefined()
-  })
-
-  it('压力段进行中显示压力段；同时在合并则优先显示合并', async () => {
-    const x = rh({ activeStress: () => Promise.resolve({ taskIds: ['TK-3'], startedAt: T0 }) })
-    x.branch.v = undefined
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)).toMatchObject({ kind: 'stress', taskId: 'TK-3' })
-    x.branch.v = branchAt('TK-9', T0)
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)).toEqual({ taskId: 'TK-9', minutes: 0 })
   })
 
   it('检查阶段超过 30 分钟：提示合并长时间未完成，且不报"久未合并"', async () => {

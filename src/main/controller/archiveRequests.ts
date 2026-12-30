@@ -42,12 +42,13 @@ export interface ArchiveRequestDeps {
   getProject: (slug: string) => Promise<ProjectConfig | undefined>
   /** 项目在运行（已打开或后台运行）时直接返回；validate=false 时不拉起，未运行返回 undefined */
   projectHandle: (slug: string, opts?: { start?: boolean }) => Promise<ArchiveProjectHandle | undefined>
-  preview: (slug: string) => Promise<ArchivePreview>
+  /** packed = 清单里要打包的路径：完整打包的子仓库内容不列为风险 */
+  preview: (slug: string, packed?: readonly string[], removals?: readonly string[]) => Promise<ArchivePreview>
   planScope: (slug: string) => Promise<PlanScope>
   validate?: (input: { include: readonly ArchivePlanItem[]; cleanup: readonly ArchivePlanItem[] }, scope: PlanScope) => Promise<ResolvedPlan>
   dirBytes: (path: string) => Promise<number>
   /** 按清单归档（停止项目、打包、清理、删 worktree）；用户在忙碌确认框里取消返回 cancelled */
-  archive: (windowId: number | undefined, slug: string, plan: ResolvedPlan) => Promise<ArchiveResult | { cancelled: true }>
+  archive: (windowId: number | undefined, slug: string, plan: ResolvedPlan, discard?: string[]) => Promise<ArchiveResult | { cancelled: true }>
   windowExists: (id: number) => boolean
   /** 发给发起窗口并把它提到前台 */
   sendConfirm: (windowId: number, push: ArchiveConfirmPush) => void
@@ -216,7 +217,7 @@ export class ArchiveRequestService {
   async planView(id: string): Promise<ArchivePlanView> {
     const req = await this.need(id)
     if (!req.plan) throw new Error(`归档请求 ${id} 还没有提交清单`)
-    const preview = await this.d.preview(req.slug)
+    const preview = await this.d.preview(req.slug, req.plan.include.map((i) => i.path), req.plan.cleanup.map((i) => i.path))
     const sized = (items: readonly ArchivePlanItem[]): Promise<ArchivePlanView['include']> => Promise.all(items.map(async (i) => ({ ...i, bytes: await this.d.dirBytes(i.path) })))
     const include = await sized(req.plan.include)
     const cleanup = await sized(req.plan.cleanup)
@@ -224,7 +225,7 @@ export class ArchiveRequestService {
   }
 
   /** 用户在确认框里确认：重新校验清单后按清单归档。失败 / 在忙碌确认框里取消都回到「待确认」，可以再试。 */
-  async confirm(windowId: number | undefined, id: string): Promise<ArchiveResult | { cancelled: true }> {
+  async confirm(windowId: number | undefined, id: string, discard?: string[]): Promise<ArchiveResult | { cancelled: true }> {
     const req = await this.need(id)
     if (req.status !== 'confirming' || !req.plan) throw new Error(`归档请求 ${id} 不在待确认状态`)
     // 清单提交后文件可能变了：执行前按同一白名单再校验一次
@@ -232,7 +233,7 @@ export class ArchiveRequestService {
     await this.d.store.update(id, { status: 'archiving', lastError: undefined, ...(windowId !== undefined ? { origin: windowId } : {}) })
     await this.changed()
     try {
-      const r = await this.d.archive(windowId, req.slug, resolved)
+      const r = await this.d.archive(windowId, req.slug, resolved, discard)
       if ('cancelled' in r) {
         await this.d.store.update(id, { status: 'confirming' })
         return r

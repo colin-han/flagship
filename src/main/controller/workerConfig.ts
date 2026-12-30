@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto'
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
-import type { ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
+import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
+import { releaseMethodProblem } from '../fullTest/autoRelease'
+import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
@@ -15,7 +17,7 @@ import { join } from 'node:path'
 import { sessionNamesOf } from '../project/createProject'
 import { promptFilePath, renderPrompt, writePromptFiles } from '../project/prompts'
 import { applySessionPatch, unfinishedTasksOf, type SessionPatch } from '../project/workers'
-import { isWorker } from '../../shared/roles'
+import { assertRoleAllowed, isWorker } from '../../shared/roles'
 import { autoDisplayName, internalRoleOf, nextWorkerIdOf, validateDisplayName, workerRef } from '../../shared/workerIdentity'
 import { normalizeExtraPrompts } from '../../shared/extraPrompts'
 import { isKnownProfile, resolveProfile } from '../session/modelProvider'
@@ -83,6 +85,8 @@ export class WorkerConfigService {
       this.h.promptVarsOf(cfg)
     )
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
+    // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
+    ctx.fullTest.refresh()
   }
 
   /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */
@@ -251,6 +255,7 @@ export class WorkerConfigService {
     await (this.h.deps.session?.ensureTrusted ?? ((d: string) => realEnsureTrusted(d)))(resolved.dir)
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       if (cfg.sessions.some((s) => s.role === role)) throw new Error(`角色 ${role} 已存在`)
+      assertRoleAllowed(role)
       return { ...cfg, ...extra, sessions: [...cfg.sessions, session] }
     })
     ctx.sessions.addSession(session)
@@ -291,6 +296,7 @@ export class WorkerConfigService {
     const prevProfile = ctx.cfg.modelProfile
     const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
     for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
+    const releaseProblem = patch.mergeChecks?.full?.autoRelease === true ? await releaseMethodProblem(ctx.cfg.repoPath) : undefined
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name
@@ -305,6 +311,8 @@ export class WorkerConfigService {
       else if (patch.worktreeSetup !== undefined) next.worktreeSetup = patch.worktreeSetup
       if (patch.mergeChecks !== undefined) {
         const mc = normalizeMergeChecks(patch.mergeChecks)
+        // 只在打开时检查：脚本后来不见了，不妨碍保存别的设置
+        if (mc?.full?.autoRelease && !cfg.mergeChecks?.full?.autoRelease && releaseProblem !== undefined) throw new Error(releaseProblem)
         if (mc) next.mergeChecks = mc
         else delete next.mergeChecks
       }
@@ -336,10 +344,17 @@ export class WorkerConfigService {
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
       if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
+      if (patch.subRepos !== undefined) {
+        const list = normalizeSubRepos(patch.subRepos, cfg.mainBranch)
+        if (list) next.subRepos = list
+        else delete next.subRepos
+      }
+      if (next.appMerge && next.subRepos) throw new Error(cfg.appMerge ? APP_MERGE_BLOCKS_SUB_REPOS : SUB_REPOS_BLOCK_APP_MERGE)
       return next
     })
     ctx.sessions.setProjectSettings(saved)
     await this.applyConfig(ctx, saved)
+    if (patch.subRepos !== undefined) void ctx.subRepos.syncMounts()
     for (const k of toggled) await this.h.roleSwitch.changed(ctx, k, USER)
     // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
     if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
@@ -437,16 +452,16 @@ export class WorkerConfigService {
   }
 
   /**
-   * 设置文件所在的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
-   * 仓库目录检出的可能是别的分支，读写都不能碰它。集成目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
-   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「集成目录尚未创建」。
+   * 设置文件所在的目录 = 主工作目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
+   * 仓库目录检出的可能是别的分支，读写都不能碰它。主工作目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
+   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「主工作目录尚未创建」。
    */
   private async settingsRepoDir(ctx: ProjectContext): Promise<string> {
     const loc = await integrationLocationOfCtx(ctx)
     return loc.exists ? loc.dir : ctx.cfg.repoPath
   }
 
-  /** 「保存到仓库」写入的目录：必须是已经存在的集成目录，否则直接说明原因（不写仓库目录）。 */
+  /** 「保存到仓库」写入的目录：必须是已经存在的主工作目录，否则直接说明原因（不写仓库目录）。 */
   private async settingsRepoDirForWrite(ctx: ProjectContext): Promise<string> {
     const loc = await integrationLocationOfCtx(ctx)
     if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
@@ -477,7 +492,7 @@ export class WorkerConfigService {
     return { status: 'diff', digest, savedAt: file.savedAt, diff }
   }
 
-  /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致时不提交。 */
+  /** 「保存到仓库」：序列化当前可移植字段写入主工作目录并提交；内容一致时不提交。 */
   async saveRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsSaveResult> {
     const ctx = this.h.requireBound(windowId)
     const text = serializeProjectSettings(ctx.cfg)
@@ -709,7 +724,7 @@ export class WorkerConfigService {
     return worktree
   }
 
-  /** 创建 Monitor 会话（TK-120）：带 worktree，kind=monitor；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  /** 创建 Monitor 会话（TK-120）：在主工作目录里只读工作（TK-660），kind=monitor；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
   createMonitorSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
     return this.serialConfig(ctx, async () => {
       const modelProvider = ctx.cfg.sessions.find((s) => s.role === 'architect')?.modelProvider ?? ctx.cfg.sessions[0]?.modelProvider ?? 'claude-official'
@@ -720,7 +735,16 @@ export class WorkerConfigService {
       } catch {
         contextLimit = undefined
       }
-      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', modelProvider, kind: 'monitor', ...(contextLimit === undefined ? {} : { contextLimit }) })
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'integration', modelProvider, kind: 'monitor', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    })
+  }
+
+  /** 改 Monitor 会话的工作目录类型（迁移与退回，TK-660）：写回配置，会话下次以新会话在新目录启动。 */
+  setMonitorCwd(ctx: ProjectContext, role: string, cwd: CwdKind): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.map((s) => (s.role === role ? { ...s, cwd } : s)) }))
+      await ctx.sessions.relocate(role, cwd)
+      await this.applyConfig(ctx, saved)
     })
   }
 
@@ -814,7 +838,7 @@ export class WorkerConfigService {
     const { cfg: changed, roles } = migrateDefaultSessionsToIntegration(cfg)
     if (roles.length === 0) return { cfg, roles }
     const saved = await this.h.store.update(cfg.slug, () => changed)
-    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为集成目录（TK-49）`)
+    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为主工作目录（TK-49）`)
     return { cfg: saved, roles }
   }
 
@@ -869,9 +893,9 @@ export class WorkerConfigService {
 }
 
 /**
- * triage / task-manager 的默认工作目录从仓库目录改为集成目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
+ * triage / task-manager 的默认工作目录从仓库目录改为主工作目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
  * 改为 `integration`。纯函数（不写盘）；一次性、幂等——已经是 integration 或被用户自定义成别的值的角色不动。
- * 集成目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
+ * 主工作目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
  */
 export function migrateDefaultSessionsToIntegration(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
   const targets = cfg.sessions.filter((s) => (s.role === 'triage' || s.role === 'task-manager') && s.cwd === 'repo')

@@ -692,6 +692,14 @@ function worktree(r: Repo, args: readonly string[]): GitResult | string {
     fs.writeFileSync(join(known.gitDir, 'gitdir'), `${to}/.git\n`)
     return ''
   }
+  if (sub === 'repair') {
+    // 只支持给出路径：目录里的 .git 指向的登记记着别的位置时改过来
+    const admin = /^gitdir: (.+)$/m.exec(fs.readFileSync(join(path, '.git'), 'utf8'))?.[1] ?? unsupported(args)
+    const file = join(admin as string, 'gitdir')
+    if (fs.readFileSync(file, 'utf8').trim() === `${path}/.git`) return ''
+    fs.writeFileSync(file, `${path}/.git\n`)
+    return { code: 0, stdout: '', stderr: `repair: gitdir incorrect: ${file}\n` }
+  }
   if (sub !== 'add') return unsupported(args)
   if (known && !fs.existsSync(path)) return fatal(`'${f.rest[0]}' is a missing but already registered worktree;\nuse 'add -f' to override, or 'prune' or 'remove' to clear`)
   if (fs.existsSync(path) && (!fs.statSync(path).isDirectory() || fs.readdirSync(path).length > 0)) return fatal(`'${f.rest[0]}' already exists`)
@@ -1086,14 +1094,15 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       return f.has('-q', '--quiet') || !f.has('--hard') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`
     }
     case 'rev-list': {
-      const f = parse(args, '--count --left-right --no-merges --merges --max-count= -n=')
+      const f = parse(args, '--count --left-right --no-merges --merges --max-count= -n= --ignore-missing')
       const pair = f.rest[0]?.split('...')
       if (f.has('--left-right')) {
         if (pair?.length !== 2 || !f.has('--count')) return unsupported(args)
         const [a, b] = pair.map((s) => r.commit(s || 'HEAD')) as [string, string]
         return `${walk([a], [b]).length}\t${walk([b], [a]).length}\n`
       }
-      const { starts, excludes } = range(r, f.rest)
+      const known = f.has('--ignore-missing') ? f.rest.filter((s) => r.rev(s.replace(/^\^/, '')) !== undefined) : f.rest
+      const { starts, excludes } = range(r, known)
       let list = walk(starts, excludes)
       if (f.has('--no-merges')) list = list.filter((c) => c.parents.length < 2)
       if (f.has('--merges')) list = list.filter((c) => c.parents.length > 1)

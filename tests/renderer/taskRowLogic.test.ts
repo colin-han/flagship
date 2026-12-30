@@ -83,7 +83,7 @@ describe('组内排序：状态档 → 优先级 → 任务号倒序', () => {
     expect(taskNumber('TK-199')).toBe(199)
     expect(openRank(task('TK-1', 'in_progress'), NOW)).toBe(2)
   })
-  it('主任务只等自己的子任务时不算等待中', () => {
+  it('父任务只等自己的子任务时不算等待中', () => {
     const main = task('TK-1', 'todo', { main: { tentative: false } })
     const all = [main, task('TK-2', 'todo', { parentId: 'TK-1' })]
     expect(rowWait(main, lookup(all)(main))).toBeUndefined()

@@ -42,12 +42,16 @@ export function shouldEndInterveneOnKey(intervening: boolean, e: Pick<KeyboardEv
 
 /** store.selected 的「合并」页面（TK-594）：会话名由项目 slug 与角色拼成，不含 @ */
 export const MERGE_PAGE = '@merge'
+/** store.selected 的「全量测试」页面 */
+export const FULL_TEST_PAGE = '@full-test'
+/** 选中的是 app 自己的页面，不是会话 */
+export const isAppPage = (selected: string): boolean => selected === MERGE_PAGE || selected === FULL_TEST_PAGE
 
 /** 当前视图（决定 Esc 收起详情面板后焦点去哪）。 */
 export interface FocusView {
   /** 是否有打开的项目 */
   hasProject: boolean
-  /** 'main' = 主入口，MERGE_PAGE = 合并页面，其余为会话名（终端） */
+  /** 'main' = 主入口，isAppPage = 合并、全量测试页面，其余为会话名（终端） */
   selected: string
   /** 正在干预的会话名（无则 null） */
   intervening: string | null
@@ -64,7 +68,7 @@ export interface FocusView {
  */
 export type EscFocusTarget = 'main-input' | 'back-to-main' | 'terminal' | 'none'
 export function escFocusTarget(v: FocusView): EscFocusTarget {
-  if (!v.hasProject || v.overlayOpen || v.selected === MERGE_PAGE) return 'none'
+  if (!v.hasProject || v.overlayOpen || isAppPage(v.selected)) return 'none'
   if (v.selected === 'main') return 'main-input'
   return v.intervening === v.selected ? 'terminal' : 'back-to-main'
 }

@@ -1,0 +1,48 @@
+/**
+ * 监视脚本能不能换运行目录（D-161「改进二」，TK-660）：旧 Monitor 的脚本在自己的 worktree 里运行，改到 Monitor 数据目录前，
+ * 先看它依不依赖原来的目录。宁可错留不可错迁：有依赖、或看不出来的写法一律算作依赖，保持原样并把原因告诉用户。
+ */
+import { commandReasons, CWD_COMMANDS, GIT_EXPLICIT } from './commandBlockers'
+
+/** 默认对当前目录动手的命令：出现就按依赖原目录处理。 */
+const COMMAND_START = String.raw`(?:^|[;&|(!]|\$\(|\b(?:then|do|else|if|elif|while|until|exec|time|nohup|xargs)\s)\s*`
+
+/** 去掉整行注释与行尾注释（引号里的 `#` 保留）。 */
+function stripComments(script: string): string[] {
+  return script.split('\n').map((line) => {
+    let quote = ''
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]
+      if (quote) {
+        if (c === quote) quote = ''
+        else if (c === '\\' && quote === '"') i++
+      } else if (c === '"' || c === "'") quote = c
+      else if (c === '\\') i++
+      else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i)
+    }
+    return line
+  })
+}
+
+/**
+ * 脚本依赖原运行目录的原因；空数组 = 可以换目录。
+ * `entries` 是原目录顶层的文件与目录名：脚本里直接写了其中的名字（如 `cat VERSION`）也算依赖。
+ */
+export function monitorScriptBlockers(script: string, o: { oldDir: string; entries: readonly string[] }): string[] {
+  const reasons = new Set<string>()
+  const entries = new Set(o.entries.filter((e) => e !== '.git' && e !== 'test'))
+  for (const line of stripComments(script)) {
+    if (line.trim() === '') continue
+    if (line.includes(o.oldDir)) reasons.add('写死了原 worktree 的路径')
+    if (/\$\{?FLAGSHIP_WORKTREE\b/.test(line)) reasons.add('用了 $FLAGSHIP_WORKTREE')
+    if (/\$\{?(?:PWD|OLDPWD)\b/.test(line) || new RegExp(`${COMMAND_START}pwd\\b`).test(line)) reasons.add('读取了当前目录（pwd / $PWD）')
+    if (new RegExp(`${COMMAND_START}eval\\b`).test(line)) reasons.add('用了 eval，判断不了')
+    for (const m of line.matchAll(new RegExp(`${COMMAND_START}git\\b`, 'g'))) {
+      if (!GIT_EXPLICIT.test(line.slice(m.index + m[0].length))) reasons.add('直接运行 git')
+    }
+    const cmd = new RegExp(`${COMMAND_START}(${CWD_COMMANDS.join('|')})(?=\\s|$)`).exec(line)?.[1]
+    if (cmd) reasons.add(`运行了 ${cmd}（默认作用于当前目录）`)
+  }
+  for (const reason of commandReasons(script, { entries })) reasons.add(reason)
+  return [...reasons]
+}
