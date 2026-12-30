@@ -29,6 +29,7 @@ const api: FlagshipApi = {
   switchProject: (slug) => ipcRenderer.invoke(IPC.switchProject, slug),
   getOverview: () => ipcRenderer.invoke(IPC.getOverview),
   overviewJump: (slug, ref) => ipcRenderer.invoke(IPC.overviewJump, slug, ref),
+  runMenuCommand: (id) => ipcRenderer.invoke(IPC.runMenuCommand, id),
   openOverviewWindow: () => ipcRenderer.invoke(IPC.openOverviewWindow),
   coordinatorView: () => ipcRenderer.invoke(IPC.coordinatorView),
   coordinatorSend: (id, text) => ipcRenderer.invoke(IPC.coordinatorSend, id, text),

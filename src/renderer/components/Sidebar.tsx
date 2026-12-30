@@ -38,6 +38,7 @@ import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenu
 import { PopMenu } from './PopMenu'
 import { AppMergeRow } from './AppMergeRow'
 import { ResearchRows } from './ResearchRows'
+import { commandLabel } from '@shared/commandCatalog'
 import { COORDINATOR_NAME } from '@shared/coordinator'
 import { useCoordinator } from '../coordinatorStore'
 import { CoordinatorIcon, CostIcon, HelpIcon, OverviewIcon, SettingsIcon, SidebarToolbar } from './SidebarToolbar'
@@ -979,12 +980,12 @@ export function Sidebar(): React.JSX.Element {
         <PopMenu
           anchor={projectMenu}
           items={[
-            { label: '项目设置', onClick: openProjectSettings },
-            { label: '重启全部会话', onClick: () => openRestartDialog({ kind: 'all' }) },
+            { label: commandLabel('projectSettings'), onClick: openProjectSettings },
+            { label: commandLabel('restartSessions'), onClick: () => openRestartDialog({ kind: 'all' }) },
             ...(currentSlug !== null
               ? [
-                  { label: '停止项目', title: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
-                  { label: archiveRequest ? '继续归档…' : '归档项目', testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
+                  { label: commandLabel('stopProject'), title: '停止全部 agent 和 Monitor 脚本，窗口一起关闭，下次打开可接着做', testId: 'project-stop-close', onClick: () => void stopProjectAndClose(currentSlug) },
+                  { label: archiveRequest ? '继续归档…' : commandLabel('archiveProject'), testId: 'project-archive', onClick: () => openArchiveDialog(currentSlug, 'archive') },
                   { label: '删除项目…', danger: true, testId: 'project-delete', onClick: () => openDeleteDialog(currentSlug) }
                 ]
               : [])

@@ -103,7 +103,7 @@ interface UiState {
   /** 应用设置（Cmd+,）：设置页是否打开 + 最近一次从主进程取到的设置视图 */
   settingsOpen: boolean
   /** 打开设置时指定的分区；seq 每次递增，设置页据此切页（TK-493） */
-  settingsGoto: { section: SectionId; seq: number } | null
+  settingsGoto: { section: SectionId; seq: number; itemId?: string } | null
   settings: SettingsView | null
   /** 关闭窗口 / 退出时正在停止 agent */
   stopping: boolean
@@ -228,7 +228,10 @@ interface UiState {
   openProjectSettings(): void
   openSettings(): void
   /** 打开全局设置并落在指定分区（顶部资源状态条等入口，TK-493） */
-  openSettingsAt(section: SectionId): void
+  openSettingsAt(section: SectionId, itemId?: string): void
+  /** 项目设置页要定位到的项（⌘P 选中设置时） */
+  projectSettingsGoto: { itemId: string; seq: number } | null
+  openProjectSettingsAt(itemId: string): void
   openRestartDialog(scope: RestartScope): void
   closeRestartDialog(): void
   openDisableDialog(role: string): void
@@ -907,7 +910,7 @@ export const useStore = create<UiState>((set, get) => {
       set({ projectSettingsOpen: true, newProjectOpen: false })
     },
     closeProjectSettings() {
-      set({ projectSettingsOpen: false })
+      set({ projectSettingsOpen: false, projectSettingsGoto: null })
     },
     openRestartDialog(scope) {
       set({ restartDialog: scope })
@@ -954,10 +957,15 @@ export const useStore = create<UiState>((set, get) => {
         .then((settings) => set({ settings }))
         .catch((e: unknown) => get().reportError(`加载设置失败：${errMsg(e)}`))
     },
-    openSettingsAt(section) {
+    openSettingsAt(section, itemId) {
       get().openSettings()
       settingsGotoSeq += 1
-      set({ settingsGoto: { section, seq: settingsGotoSeq } })
+      set({ settingsGoto: { section, seq: settingsGotoSeq, ...(itemId ? { itemId } : {}) } })
+    },
+    projectSettingsGoto: null,
+    openProjectSettingsAt(itemId) {
+      settingsGotoSeq += 1
+      set({ settingsOpen: false, newProjectOpen: false, projectSettingsOpen: true, projectSettingsGoto: { itemId, seq: settingsGotoSeq } })
     },
     closeSettings() {
       set({ settingsOpen: false })
