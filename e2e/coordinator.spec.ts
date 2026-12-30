@@ -213,6 +213,11 @@ test('能看和改 memory 与模型', async () => {
   await main.getByTestId('coordinator-slot').selectOption('worker-low')
   await main.getByTestId('coordinator-memory-edit').click()
   await main.getByTestId('coordinator-memory-editor').fill('回答先说结论')
+  // 没保存的修改：关掉再打开还在
+  await main.keyboard.press('Escape')
+  await expect(main.getByTestId('coordinator-float')).toBeHidden()
+  await main.getByTestId('open-coordinator').click()
+  await expect(main.getByTestId('coordinator-memory-editor')).toHaveValue('回答先说结论')
   await main.getByTestId('coordinator-memory-save').click()
   await expect(main.getByTestId('coordinator-memory')).toContainText('回答先说结论')
   await expect.poll(() => main.evaluate(async () => (await (globalThis as unknown as { flagship: { getSettings(): Promise<{ settings: { coordinatorSlot?: string } }> } }).flagship.getSettings()).settings.coordinatorSlot)).toBe('worker-low')
