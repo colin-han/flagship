@@ -69,7 +69,7 @@ export interface GrantArbiter {
 }
 
 /** 几个「给」同时答复时，按数组里的先后发放 */
-export type GrantAnswer = { key: GrantKey; version: number } & ({ give: true; reason?: string } | { give: false; reason: string; wait: GrantWait })
+export type GrantAnswer = { key: GrantKey; version: number } & ({ give: true; reason: string } | { give: false; reason: string; wait: GrantWait })
 
 export interface GrantAnswerResult {
   key: GrantKey
@@ -94,6 +94,8 @@ export interface GrantEntry extends InquiryItem {
   holdSince?: string
   /** 从 holdSince 起的这次等待已经按没有答复通知过用户 */
   warned?: true
+  /** 放行过（之后可能又撤回）；再多要资源时总时限重新计 */
+  released?: true
   /** 互斥资源：询问期间暂时不满足硬条件（如 worker 刚好在忙），到点时不满足就撤回 */
   away?: true
   /** 先不给 */

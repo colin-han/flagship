@@ -89,7 +89,7 @@ export function registerCoordinatorTools(server: McpServer, ctx: CoordinatorTool
   server.registerTool(
     'grant_answer',
     {
-      description: '答复资源申请：give=true 给；give=false 先不给，必须写 reason 和 wait（等什么）。还在等的申请可以随时改答复。没被接受的按返回的原因改了再答。几个都给时，数组先后就是发放先后',
+      description: '答复资源申请：give=true 给；give=false 先不给，还要写 wait（等什么）。两种都必须写 reason（原因）。还在等的申请可以随时改答复。没被接受的按返回的原因改了再答。几个都给时，数组先后就是发放先后',
       inputSchema: {
         answers: z
           .array(
@@ -97,7 +97,7 @@ export function registerCoordinatorTools(server: McpServer, ctx: CoordinatorTool
               key: z.string(),
               version: z.number().int(),
               give: z.boolean(),
-              reason: z.string().max(500).optional(),
+              reason: z.string().max(500),
               wait: z
                 .object({
                   tasks: z.array(z.object({ project: z.string(), task: z.string().regex(/^TK-\d+$/) })).optional().describe('这些任务都结束'),
@@ -113,7 +113,7 @@ export function registerCoordinatorTools(server: McpServer, ctx: CoordinatorTool
     },
     ({ answers }) =>
       run(async () => {
-        const results = await ctx.grants.answer(answers.map((a): GrantAnswer => (a.give ? { key: a.key, version: a.version, give: true, ...(a.reason ? { reason: ctx.redact(a.reason) } : {}) } : { key: a.key, version: a.version, give: false, reason: ctx.redact(a.reason ?? ''), wait: a.wait ?? {} })))
+        const results = await ctx.grants.answer(answers.map((a): GrantAnswer => (a.give ? { key: a.key, version: a.version, give: true, reason: ctx.redact(a.reason) } : { key: a.key, version: a.version, give: false, reason: ctx.redact(a.reason), wait: a.wait ?? {} })))
         return results.map((r) => `${r.key}：${r.ok ? '已接受' : `没有接受：${r.error}`}`).join('\n')
       })
   )

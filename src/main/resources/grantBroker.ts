@@ -56,6 +56,7 @@ const holdLimit = (e: GrantEntry): number | undefined => (e.holding && e.holdSin
 function endWaiting(e: GrantEntry): void {
   delete e.holdSince
   delete e.warned
+  delete e.released
 }
 
 /**
@@ -162,7 +163,8 @@ export class GrantBroker {
         delete e.joint
         delete e.away
         Object.assign(e, item)
-        if (!e.holding) endWaiting(e)
+        // 放行过（哪怕后来撤回）又多要资源，是一次新的等待；没放行过的沿用原来的总时限
+        if (!e.holding || (more && e.released)) endWaiting(e)
         if (more && e.phase !== 'idle' && e.phase !== 'new') {
           e.why = 'changed'
           this.queue(e, item)
@@ -212,7 +214,7 @@ export class GrantBroker {
       e = { ...item, version: this.f.nextVersion++, phase: 'idle' }
       this.f.entries.push(e)
     }
-    this.log(e, 'user')
+    this.log(e, 'user', '用户选择现在就给')
     endWaiting(e)
     this.allow(e, 'user')
     void this.changed()
@@ -233,7 +235,7 @@ export class GrantBroker {
   async answer(answers: readonly GrantAnswer[]): Promise<GrantAnswerResult[]> {
     const out: GrantAnswerResult[] = []
     for (const a of answers) {
-      const problem = a.give ? undefined : await this.checkWait(a)
+      const problem = a.give ? (a.reason.trim() ? undefined : '给也要写明原因') : await this.checkWait(a)
       const e = this.entry(a.key)
       const error = !this.active
         ? '现在没有由协调者安排资源'
@@ -355,7 +357,7 @@ export class GrantBroker {
         e.unanswered = true
         if (!e.warned) unanswered.push(structuredClone(e))
         if (e.holding) e.warned = true
-        this.log(e, 'timeout', e.kind === 'mutex' ? '协调者没有答复，按先到先得发放' : '协调者没有答复，继续等')
+        this.log(e, 'timeout', e.kind === 'mutex' ? '协调者没有答复，按默认规则（先到先得）发放' : '协调者没有答复，按默认规则继续等')
         if (e.kind === 'mutex') this.allow(e, 'timeout')
       }
     }
@@ -429,6 +431,7 @@ export class GrantBroker {
   private allow(e: GrantEntry, by: 'user' | 'arbiter' | 'timeout'): void {
     this.settle(e)
     e.phase = 'allowed'
+    e.released = true
     e.allowedBy = by
     if (by !== 'timeout') e.seq = this.f.nextVersion++
   }

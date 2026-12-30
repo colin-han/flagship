@@ -184,9 +184,10 @@ describe('MCP 工具', () => {
       expect((await call('task_list')).text).toContain('demo/TK-1')
       expect(await call('task_get', { project: 'demo', id: 'TK-9' })).toMatchObject({ isError: true })
       expect((await call('grant_list')).text).toBe('待发放的申请')
-      const said = await call('grant_answer', { answers: [{ key: 'XR-1', version: 1, give: true }, { key: 'XR-2', version: 2, give: false }] })
+      const said = await call('grant_answer', { answers: [{ key: 'XR-1', version: 1, give: true, reason: '可以给' }, { key: 'XR-2', version: 2, give: false, reason: '' }] })
       expect(said.text).toBe('XR-1：已接受\nXR-2：没有接受：先不给要写明原因')
-      expect(answered).toEqual([{ key: 'XR-1', version: 1, give: true }, { key: 'XR-2', version: 2, give: false, reason: '', wait: {} }])
+      expect((await call('grant_answer', { answers: [{ key: 'XR-1', version: 1, give: true }] })).isError).toBe(true) // 不写原因的不收
+      expect(answered).toEqual([{ key: 'XR-1', version: 1, give: true, reason: '可以给' }, { key: 'XR-2', version: 2, give: false, reason: '', wait: {} }])
       expect((await call('request_send', { project: 'demo', what: '建计划任务', why: '夜里跑', relaying_user: true })).text).toContain('X-1')
       expect(sent[0]).toContain('建计划任务')
       await call('memory_append', { note: '先说结论' })

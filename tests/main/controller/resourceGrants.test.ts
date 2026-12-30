@@ -153,7 +153,7 @@ function last(key: string): InquiryItem {
   return item
 }
 const give = async (...keys: string[]): Promise<GrantAnswerResult[]> => {
-  const r = await ops.grants.answer(keys.map((key) => ({ key, version: last(key).version, give: true as const })))
+  const r = await ops.grants.answer(keys.map((key) => ({ key, version: last(key).version, give: true as const, reason: '可以给' })))
   await settle()
   return r
 }
@@ -258,7 +258,7 @@ describe('独占：先查硬条件再询问', () => {
     await flush()
     const old = last('XR-1').version
     await ops.service.updateDef('local:compute', { availability: 'never' })
-    const [r] = await ops.grants.answer([{ key: 'XR-1', version: old, give: true }])
+    const [r] = await ops.grants.answer([{ key: 'XR-1', version: old, give: true, reason: '可以给' }])
     await settle()
     expect(r.ok).toBe(false)
     expect(phase()).toBe('shared')
@@ -266,7 +266,7 @@ describe('独占：先查硬条件再询问', () => {
     await flush()
     expect(asked).toHaveLength(2)
     expect(last('XR-1')).toMatchObject({ why: 'changed' })
-    expect((await ops.grants.answer([{ key: 'XR-1', version: old, give: true }]))[0]).toMatchObject({ ok: false })
+    expect((await ops.grants.answer([{ key: 'XR-1', version: old, give: true, reason: '可以给' }]))[0]).toMatchObject({ ok: false })
     await settle()
     expect(phase()).toBe('shared')
     await give('XR-1')
@@ -547,7 +547,7 @@ describe('没有答复、现在就给、重启、关闭', () => {
     await ops.grantNow('XR-1')
     await settle()
     expect(running()).toEqual(['XR-1'])
-    expect(ops.snapshot().grants?.log.map((x) => x.action)).toEqual(['defer', 'user'])
+    expect(ops.snapshot().grants?.log.map((x) => [x.action, x.reason])).toEqual([['defer', '先跑测试'], ['user', '用户选择现在就给']])
 
     await ops.mutex.createDef({ name: '本地栈' })
     await mk(b, '录制', { resources: [{ resource: 'MX-1', mode: 'exclusive' }] })
@@ -653,7 +653,7 @@ describe('没有答复、现在就给、重启、关闭', () => {
     const old = last('XR-1').version
     const n = asked.length
     await pass(3 * MIN)
-    expect((await ops.grants.answer([{ key: 'XR-1', version: old, give: true }]))[0].ok).toBe(false)
+    expect((await ops.grants.answer([{ key: 'XR-1', version: old, give: true, reason: '可以给' }]))[0].ok).toBe(false)
     await pass(at(20, 0, 1) - clock.now())
     await flush()
     expect(asked.length).toBe(n + 1)
@@ -747,7 +747,10 @@ describe('持有独占的任务再要互斥资源', () => {
     const old = last('a:TK-1').version
     await acquire('MX-2')
     expect(last('a:TK-1').resources).toEqual(['MX-1', 'MX-2'])
-    expect((await ops.grants.answer([{ key: 'a:TK-1', version: old, give: true }]))[0].ok).toBe(false)
+    expect((await ops.grants.answer([{ key: 'a:TK-1', version: old, give: true, reason: '旧答复' }]))[0].ok).toBe(false)
+    // 迟到的答复不改变新的询问
+    expect(holder('MX-1')).toBeUndefined()
+    expect(ops.grants.entry('a:TK-1')?.phase).toBe('asking')
     await give('a:TK-1')
     expect([holder('MX-1'), holder('MX-2')]).toEqual(['a TK-1', 'a TK-1'])
   })
@@ -996,6 +999,7 @@ describe('持有独占的任务再要互斥资源', () => {
     ops.settingsChanged()
     await settle()
     expect(holder()).toBe('a TK-1')
+    expect(request()?.joint).toBeUndefined() // 没有过联合申请的，关闭后也不会出现
     settings.coordinatorResources = true
     ops.settingsChanged()
     await acquire('MX-2')
@@ -1103,7 +1107,7 @@ describe('协调者接入发放', () => {
     expect(phase()).toBe('shared')
 
     const wait = { tasks: [{ project: 'b', task: 'TK-1' }] }
-    expect(await first.tools.grants.answer([{ key: 'XR-1', version: 999, give: true }])).toMatchObject([{ ok: false, error: expect.stringContaining('过期') }])
+    expect(await first.tools.grants.answer([{ key: 'XR-1', version: 999, give: true, reason: '可以给' }])).toMatchObject([{ ok: false, error: expect.stringContaining('过期') }])
     expect(await first.tools.grants.answer(['XR-1', 'XR-2'].map((key) => ({ key, version: versionOf(first.text, key), give: false as const, reason: '等测试修完', wait })))).toMatchObject([{ ok: true }, { ok: true }])
     await first.reply()
     await settle()
@@ -1115,7 +1119,7 @@ describe('协调者接入发放', () => {
     expect(second.text).toContain('再次询问：等的条件已满足')
     expect(second.text).toContain('上次先不给：等测试修完（等 b TK-1 结束）')
     expect(await second.tools.grants.list()).toContain('现在的答复：还没有')
-    expect(await second.tools.grants.answer([{ key: 'XR-1', version: versionOf(second.text, 'XR-1'), give: true }])).toMatchObject([{ ok: true }])
+    expect(await second.tools.grants.answer([{ key: 'XR-1', version: versionOf(second.text, 'XR-1'), give: true, reason: '可以给' }])).toMatchObject([{ ok: true }])
     await settle()
     expect(running()).toEqual(['XR-1'])
     expect(await second.tools.grants.list()).toContain('a/TK-1 local:compute：给')
@@ -1131,7 +1135,7 @@ describe('协调者接入发放', () => {
     await first.tools.grants.answer([{ ...key, give: false, reason: '今晚先等', wait: { until: new Date(clock.now() + 60 * MIN).toISOString() } }])
     expect(await first.tools.grants.list()).toContain('现在的答复：先不给：今晚先等')
     await first.reply()
-    expect(await first.tools.grants.answer([{ ...key, give: true }])).toMatchObject([{ ok: true }])
+    expect(await first.tools.grants.answer([{ ...key, give: true, reason: '可以给' }])).toMatchObject([{ ok: true }])
     await settle()
     expect(running()).toEqual(['XR-1'])
   })
@@ -1143,7 +1147,7 @@ describe('协调者接入发放', () => {
     await exclusive(a, 'TK-1')
     await flush()
     const first = await turn(1)
-    await first.tools.grants.answer([{ key: 'XR-1', version: versionOf(first.text, 'XR-1'), give: true }])
+    await first.tools.grants.answer([{ key: 'XR-1', version: versionOf(first.text, 'XR-1'), give: true, reason: '可以给' }])
     await first.reply()
     await settle()
     const session = (await get(a, 'TK-1')).assignee ?? ''
