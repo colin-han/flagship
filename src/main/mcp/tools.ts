@@ -1421,7 +1421,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_defer',
     {
       description:
-        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 主工作目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在主工作目录合并）时使用——新流程（reviewer 的 cwd 是自己的 worktree）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下主工作目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（主工作目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；主工作目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在合并目录（reviewer 自己的 worktree）里进行，发布锁 / 文档锁 / 主工作目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在主工作目录合并）时使用——新流程（reviewer 的 cwd 是合并目录）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下主工作目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（主工作目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；主工作目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
       inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
     },
     ({ taskId, reason, detail }) =>
