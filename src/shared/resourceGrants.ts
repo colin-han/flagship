@@ -143,7 +143,45 @@ export function grantWaitText(w: GrantWait): string {
 /** 一条申请此刻在等什么；已经同意或不在询问中的返回 undefined */
 export function grantText(e: GrantEntry | undefined): string | undefined {
   if (!e) return undefined
-  if (e.phase === 'new' || e.phase === 'asking') return e.unanswered ? '协调者没有答复，继续等' : '等协调者决定'
+  if (e.phase === 'new' || e.phase === 'asking') return e.unanswered ? '协调者没有答复，继续等' : '正在询问协调者'
   if (e.phase === 'deferred' && e.deferred) return `协调者先不给：${e.deferred.reason}（等 ${grantWaitText(e.deferred.wait)}）`
   return undefined
+}
+
+/** 界面上当前生效的询问记录；开关关闭时一律没有 */
+export const grantOf = (grants: GrantsView | undefined, key: GrantKey): GrantEntry | undefined => (grants?.active ? grants.entries.find((e) => e.key === key) : undefined)
+
+/** 还在等决定的申请可以点「现在就给」 */
+export const canGrantNow = (e: GrantEntry | undefined): boolean => e !== undefined && e.phase !== 'idle' && e.phase !== 'allowed'
+
+/** 界面上显示的决定条数 */
+export const GRANT_LOG_SHOWN = 30
+
+const LOG_TEXT: Record<GrantAction, { result: string; by: string }> = {
+  give: { result: '给', by: '协调者' },
+  defer: { result: '先不给', by: '协调者' },
+  user: { result: '现在就给', by: '你' },
+  timeout: { result: '没有答复', by: '默认规则' },
+  void: { result: '没有发放', by: 'Flagship' },
+  off: { result: '不再询问', by: 'Flagship' }
+}
+
+export interface GrantLogRow {
+  at: string
+  project: string
+  task: string
+  result: string
+  reason?: string
+  by: string
+}
+
+/** 最近的决定，新的在前 */
+export function grantLogRows(log: readonly GrantLogEntry[]): GrantLogRow[] {
+  return log
+    .slice(-GRANT_LOG_SHOWN)
+    .reverse()
+    .map((e) => {
+      const reason = [e.reason, e.wait ? `（等 ${grantWaitText(e.wait)}）` : ''].filter(Boolean).join('')
+      return { at: e.at, project: e.project, task: e.task, ...LOG_TEXT[e.action], ...(reason ? { reason } : {}) }
+    })
 }

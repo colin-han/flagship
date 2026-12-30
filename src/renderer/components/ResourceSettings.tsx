@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { availabilityOf, formatHM, LOCAL_COMPUTE, queueOf, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
+import { grantOf } from '@shared/resourceGrants'
+import { queuedRequestText } from '@shared/taskWait'
 import { errMsg } from '../newProjectLogic'
 import { buildResourcePatch, formOfDef, moveInQueue, queueHint, REQUEST_STATUS_LABEL, statusBarView, windowText, type ResourceForm } from '../resourceLogic'
 import { useResources } from '../resourceStore'
@@ -8,6 +10,7 @@ import { useStore } from '../store'
 import { MutexSettings } from './MutexSettings'
 import { ConditionSettings } from './ConditionSettings'
 import { AvailabilitySelect } from './AvailabilitySelect'
+import { GrantLog, GrantNowButton, OpenCoordinatorButton } from './GrantControls'
 
 /**
  * 设置 → 资源（TK-493，docs/requirements/resources.md §7）：资源列表、可独占期（可编辑，支持跨零点）、让出宽限与到期提醒、
@@ -19,9 +22,16 @@ export function ResourceSettings(): React.JSX.Element {
   if (!snap) return <div className="empty-hint">正在读取资源状态…</div>
   return (
     <div className="resource-settings" data-testid="resource-settings">
+      {snap.grants?.active ? (
+        <div className="resource-grant-bar" data-testid="resource-coordinator-bar">
+          <span>独占和互斥资源由协调者决定什么时候给、先给谁。</span>
+          <OpenCoordinatorButton />
+        </div>
+      ) : null}
       {snap.resources.map((def) => (
         <ResourceCard key={def.id} def={def} />
       ))}
+      {snap.grants?.active ? <GrantLog log={snap.grants.log} now={now} /> : null}
       <History now={now} />
       <MutexSettings />
       <ConditionSettings />
@@ -78,6 +88,7 @@ function DefForm({ def }: { def: ResourceDef }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const coordinated = useResources((s) => s.snapshot?.grants?.active === true)
   // 定义在别处变了（另一个窗口保存、主进程更新）：表单没有未保存修改时跟着刷新（渲染期同步，不用 effect）
   const defKey = JSON.stringify(formOfDef(def))
   const [seenKey, setSeenKey] = useState(defKey)
@@ -113,6 +124,11 @@ function DefForm({ def }: { def: ResourceDef }): React.JSX.Element {
           <span className="settings-label">独占时段</span>
           <AvailabilitySelect testId="resource-availability" />
           <span className="dim">随时：已批准的申请立刻排队执行；禁止：一直等到解除；固定时段：按下面的可独占期。修改立即生效，所有项目共用。</span>
+          {coordinated ? (
+            <span className="dim" data-testid="resource-hard-limit">
+              独占时段是硬限制，协调者只能在时段内发放，不能越过。
+            </span>
+          ) : null}
         </div>
       ) : null}
       <div className="resource-field">
@@ -167,9 +183,29 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
     fn().catch((e: unknown) => setError(errMsg(e)))
   }
   const ids = queue.map((r) => r.id)
+  const snap = useResources((s) => s.snapshot)
+  const now = useNow(15_000)
+  const active = snap?.grants?.active === true
+  // 由协调者安排时，待批准和已发放的申请也列出来（不能调整顺序）
+  const others = active ? (snap?.requests ?? []).filter((r) => r.resource === resource && (r.status === 'pending' || r.status === 'running')) : []
+  const statusOf = (r: ExclusiveRequest): string =>
+    active && snap ? queuedRequestText(r, snap, now) : `${REQUEST_STATUS_LABEL[r.status]}${r.notBefore ? `（${new Date(r.notBefore).toLocaleDateString()} 起）` : ''}`
   return (
     <div className="resource-queue" data-testid="resource-queue">
       <span className="settings-label">独占队列</span>
+      {others.length > 0 ? (
+        <ul className="resource-queue-list">
+          {others.map((r) => (
+            <li key={r.id} data-testid="resource-grant-item" data-request={r.id}>
+              <span className="mono">{r.id}</span>
+              <span>
+                {nameOf(r.project)} {r.task}
+              </span>
+              <span className="dim">{r.status === 'pending' ? '等你批准' : '已发放'}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {queue.length === 0 ? (
         <div className="dim">队列是空的。独占申请经用户批准后在这里排队，按批准时间执行。</div>
       ) : (
@@ -180,11 +216,11 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
               <span>
                 {nameOf(r.project)} {r.task}
               </span>
-              <span className="dim">
-                {REQUEST_STATUS_LABEL[r.status]}
-                {r.notBefore ? `（${new Date(r.notBefore).toLocaleDateString()} 起）` : ''}
+              <span className="dim" data-testid="resource-queue-status">
+                {statusOf(r)}
               </span>
               <span className="resource-queue-actions">
+                <GrantNowButton entry={grantOf(snap?.grants, r.id)} />
                 <button type="button" className="btn" disabled={i === 0} onClick={() => run(() => window.flagship.resourceReorder(resource, moveInQueue(ids, r.id, -1)))} aria-label={`上移 ${r.id}`}>
                   ↑
                 </button>

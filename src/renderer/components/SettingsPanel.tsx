@@ -351,7 +351,6 @@ export function SettingsPanel(): React.JSX.Element {
             {show('notifications') ? <Check id="notifications" effect={eff('notifications')} checked={form.notifications} onChange={(v) => patchForm({ notifications: v })} /> : null}
             {show('showActivity') ? <Check id="showActivity" effect={eff('showActivity')} checked={form.showActivity} onChange={(v) => patchForm({ showActivity: v })} /> : null}
             {show('coordinator') ? <Check id="coordinator" effect={eff('coordinator')} checked={form.coordinator} onChange={(v) => patchForm({ coordinator: v })} /> : null}
-            {show('coordinatorResources') ? <Check id="coordinatorResources" effect={eff('coordinatorResources')} checked={form.coordinatorResources} disabled={!form.coordinator} onChange={(v) => patchForm({ coordinatorResources: v })} /> : null}
             {show('preventIdleSleep') ? <Check id="preventIdleSleep" effect={eff('preventIdleSleep')} checked={form.preventIdleSleep} onChange={(v) => patchForm({ preventIdleSleep: v })} /> : null}
             {show('sleepGuardNotBeforeHours') ? (
               <Field id="sleepGuardNotBeforeHours" effect={eff('sleepGuardNotBeforeHours')} error={errors['sleepGuardNotBeforeHours']} extra={blank(2)}>
@@ -510,6 +509,7 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="resources">
+            {show('coordinatorResources') ? <Check id="coordinatorResources" effect={eff('coordinatorResources')} checked={form.coordinatorResources} disabled={!form.coordinator} onChange={(v) => patchForm({ coordinatorResources: v })} /> : null}
             {show('resources') ? (
               <div data-setting-id="resources">
                 <ResourceSettings />

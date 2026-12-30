@@ -7,6 +7,8 @@ import { moveInQueue } from '../resourceLogic'
 import { useResources } from '../resourceStore'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
+import { grantOf, grantText } from '@shared/resourceGrants'
+import { GrantNowButton } from './GrantControls'
 
 /**
  * 设置 → 资源里的互斥资源（D-119，TK-545，docs/requirements/mutex-resources.md §5）：新建、编辑、删除，
@@ -277,6 +279,7 @@ function Holder({ v }: { v: MutexView }): React.JSX.Element {
 function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
   const nameOf = useProjectName()
   const [error, setError] = useState<string | null>(null)
+  const grants = useResources((s) => s.snapshot?.grants)
   if (v.queue.length === 0) return null
   const keys = v.queue.map(waiterKey)
   const move = (key: string, delta: -1 | 1): void => {
@@ -293,7 +296,13 @@ function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
               {nameOf(w.project)} {w.task}
             </span>
             <span className="dim">{w.priority}</span>
+            {grantOf(grants, waiterKey(w)) ? (
+              <span className="dim" data-testid="mutex-queue-status">
+                {grantText(grantOf(grants, waiterKey(w))) ?? '已同意，等发放'}
+              </span>
+            ) : null}
             <span className="resource-queue-actions">
+              <GrantNowButton entry={grantOf(grants, waiterKey(w))} />
               <button type="button" className="btn" disabled={i === 0} onClick={() => move(waiterKey(w), -1)} aria-label={`上移 ${w.task}`}>
                 ↑
               </button>
