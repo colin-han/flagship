@@ -75,6 +75,7 @@ function Content({ view }: { view: FullTestView }): React.JSX.Element {
       ) : (
         <p className="hint">
           {view.waiting ?? (view.last ? `${releaseHint(view)}。` : '还没有跑过。')}
+          {view.followUp !== undefined ? `正在${view.followUp}。` : ''}
           {view.nightlyAt !== undefined ? `每晚 ${view.nightlyAt} 自动运行。` : '每晚自动运行没有打开，可以在项目设置的「合并检查」里打开。'}
         </p>
       )}
@@ -100,7 +101,7 @@ function Content({ view }: { view: FullTestView }): React.JSX.Element {
                 <button type="button" className="link-btn" onClick={() => openDetail(t.id)}>
                   {t.id} {t.title}
                 </button>
-                {t.testFix?.kind === 'stable' && t.testFix.passed === undefined ? <span className="hint">修好前不能发布</span> : null}
+                {t.testFix?.environment ? <span className="hint">环境问题，不影响发布</span> : t.testFix?.kind === 'stable' && t.testFix.passed === undefined ? <span className="hint">修好前不能发布</span> : null}
               </li>
             ))}
           </ul>

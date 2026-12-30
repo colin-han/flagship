@@ -70,8 +70,8 @@ export class FullTestDir {
     return (await this.read()) !== undefined && (await this.d.exists(dir)) ? dir : undefined
   }
 
-  /** 建好、停在 commit 上，依赖变了就重新初始化。用不了时抛出原因。 */
-  async prepare(commit: string, signal: AbortSignal): Promise<string> {
+  /** 建好、停在 commit 上，依赖变了就重新初始化。codeOnly = 只看代码、不执行，不初始化。用不了时抛出原因。 */
+  async prepare(commit: string, signal: AbortSignal, codeOnly = false): Promise<string> {
     if (this.d.taken()) throw new Error(`已有会话叫 ${this.kind.name}，${this.kind.label}不能用这个名字`)
     const dir = await this.d.path()
     let entry = await this.read()
@@ -80,6 +80,11 @@ export class FullTestDir {
     if (!there || entry === undefined) await this.save((entry = {}))
     await this.d.create()
     await this.moveTo(dir, commit, entry)
+    if (codeOnly) {
+      // 依赖还是原来那个提交的，下次要执行时再比
+      await this.save({ at: commit, ...(entry.setupAt !== undefined ? { setupAt: entry.setupAt } : {}) })
+      return dir
+    }
     // 比不出来（提交已被清理）就当作变了
     const stale = entry.setupAt === undefined || (entry.setupAt !== commit && (await this.changed(dir, entry.setupAt, commit).then(changesDependencies, () => true)))
     // 先记成没初始化：中途退出后下次重装

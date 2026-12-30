@@ -270,6 +270,17 @@ describe('测试失败', () => {
     expect(ran).toEqual([`verify: unit '${A}' '${B}'`, 'merge: lint'])
   })
 
+  it('失败的测试另有任务正在修：照样打回，但记下来，考核不算是它发现的', async () => {
+    const fix = await board.createTask({ title: '修', body: 'b', priority: 'P0', createdBy: APP, level: 2, testFix: { kind: 'stable', run: 1, tests: [`${B} > 用例`] } })
+    const t = await reviewTask('src/b.ts', 'b\n')
+    select = () => pick('tests/*')
+    run = (c) => (c.includes(B) ? fail(B) : {})
+    const a = await boot()
+    await reaches(t.id, 'rejected')
+    expect(fix.testFix?.kind).toBe('stable')
+    expect((await a.verifier.records())[0]).toMatchObject({ stable: [`${B} > 用例`], known: [`${B} > 用例`] })
+  })
+
   it('重跑后通过：不挡合并，建 P2 任务；没做完时再出现只追加进展', async () => {
     run = (c, n) => (c.startsWith('unit') && n % 2 === 1 ? fail(A) : {})
     const t = await reviewTask('src/b.ts', 'b\n')
@@ -327,6 +338,28 @@ describe('没验证成：改跑完整的合并检查，并告诉用户', () => {
     spy.mockRestore()
     expect(ran.at(-1)).toBe('merge: full')
     expect(told).toEqual([expect.stringContaining('合并前验证出错：写入失败')])
+  })
+
+  it('连任务都读不到：停在待合并并告诉用户，不会一直重来', async () => {
+    const t = await reviewTask('src/b.ts', 'b\n')
+    let broken = 0
+    const get = board.getTask.bind(board)
+    const a = await (async () => {
+      const spy = vi.spyOn(board, 'getTask').mockImplementation(async (id) => {
+        if (new Error().stack?.includes('verifier.ts')) {
+          broken++
+          throw new Error('读取失败')
+        }
+        return get(id)
+      })
+      const x = await boot()
+      await waitFor(() => expect(told).toHaveLength(1))
+      await idle(x)
+      spy.mockRestore()
+      return x
+    })()
+    expect(told).toEqual([expect.stringContaining('停在待合并')])
+    expect([broken > 0, asked, (await board.getTask(t.id)).status, a.verifier.working]).toEqual([true, [], 'review', false])
   })
 
   it('网络等问题先重试，用完才退回', async () => {

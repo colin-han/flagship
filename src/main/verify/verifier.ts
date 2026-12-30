@@ -17,6 +17,7 @@ import { filesOfTests } from '../review/testFailures'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
+import { mergedCommit } from './mergedCommit'
 import { listTests, parseReference, resolveSelection, staleTests } from './selection'
 import type { TestSelector } from './testSelector'
 
@@ -79,7 +80,7 @@ export interface VerifierDeps {
   log: (m: string) => void
 }
 
-type Stop = 'stop' | 'cancel' | 'stale' | 'busy'
+type Stop = 'stop' | 'cancel' | 'stale' | 'busy' | 'broken'
 
 interface Current extends VerifyCurrent {
   ctl: AbortController
@@ -114,8 +115,8 @@ export class Verifier {
   private lastLog: { title: string; file: string } | undefined
   /** 验证有了结果（或被取消）：合并器接着处理队列 */
   onDone: () => void = () => undefined
-  /** 用户取消：任务停在待合并，等手动重试 */
-  onCancelled: (taskId: string) => Promise<void> = async () => undefined
+  /** 用户取消，或读不到任务：任务停在待合并，等手动重试 */
+  onCancelled: (taskId: string, reason: string) => Promise<void> = async () => undefined
   private readonly cmds: LoggedCommands
 
   constructor(private readonly d: VerifierDeps) {
@@ -241,7 +242,7 @@ export class Verifier {
       if (id === undefined) return
       const why = await this.process(id)
       this.queue = this.queue.filter((x) => x !== id)
-      if (why === 'cancel') await this.onCancelled(id)
+      if (why === 'cancel' || why === 'broken') await this.onCancelled(id, why === 'cancel' ? '你取消了合并前验证' : '合并前验证出错')
       // 停下的重新排队由合并器决定
       this.onDone()
       if (why === 'busy') return
@@ -275,6 +276,10 @@ export class Verifier {
         if (cur.source) {
           await this.mark(taskId, cur.source.head, 'normal')
           await this.tellBroken(taskId, errText(e))
+        } else {
+          // 连任务或分支都没读到，没法记结论：先停在待合并，免得一直重来
+          await this.d.notifyUser(taskId, `${taskId} 的合并前验证出错：${errText(e).slice(0, 500)}。任务停在待合并，处理好后在左栏「合并」里重试。`).catch((x: unknown) => this.d.log(`[合并前验证] ${taskId} 出错后没能通知用户：${errText(x)}`))
+          cur.why = 'broken'
         }
       }
     } finally {
@@ -307,7 +312,7 @@ export class Verifier {
       // 目标分支不在、已经合入、有冲突：交给合并器按原来的办法处理
       if (target === undefined || base === undefined || (await this.git(['merge-base', '--is-ancestor', head, base])).code === 0) return await this.mark(t.id, head, 'normal')
       draft.base = base
-      const commit = await this.mergedCommit(t.id, base, head)
+      const commit = await mergedCommit((args) => this.git(args), base, head, `verify ${t.id}`)
       if (commit === undefined) return await this.mark(t.id, head, 'normal')
       const changed = split(await this.out(['diff', '--name-only', '--no-renames', '-z', base, commit]))
       draft.changed = changed.length
@@ -323,14 +328,6 @@ export class Verifier {
     }
     this.step(cur, '记录结果')
     await this.finish(cur, t, n, draft, failures)
-  }
-
-  /** 任务分支合到 base 上的结果，做成一个不属于任何分支的提交；有冲突返回 undefined。 */
-  private async mergedCommit(taskId: string, base: string, head: string): Promise<string | undefined> {
-    const r = await this.git(['merge-tree', '--write-tree', '--no-messages', base, head])
-    if (r.code === 1) return undefined
-    if (r.code !== 0) throw new Error(`git merge-tree 失败：${r.stderr.trim()}`)
-    return this.out(['commit-tree', r.stdout.trim(), '-p', base, '-p', head, '-m', `verify ${taskId}`])
   }
 
   /** 选好的测试写进 draft；没做成抛错。 */
@@ -410,13 +407,14 @@ export class Verifier {
   private async finish(cur: Current, t: Task, n: number, draft: Draft, f: { stable: TestFailure[]; flaky: TestFailure[] }): Promise<void> {
     await this.check(cur)
     const [stable, flaky] = [namesOf(f.stable), namesOf(f.flaky)]
-    const record = await this.record(cur, n, draft, { outcome: stable.length > 0 ? 'failed' : 'passed', stable, flaky })
+    const others = openTestFixes(await this.d.board.listTasks(), 'stable').filter((x) => x.id !== t.id && x.testFix?.tests.some((y) => stable.includes(y)))
+    const known = stable.filter((x) => others.some((o) => o.testFix?.tests.includes(x)))
+    const record = await this.record(cur, n, draft, { outcome: stable.length > 0 ? 'failed' : 'passed', stable, ...(known.length > 0 ? { known } : {}), flaky })
     if (flaky.length > 0) await this.flakyTask(t, flaky, f.flaky)
     if (stable.length === 0) {
       await this.d.board.updateTask(t.id, this.d.appActor, { note: `合并前验证通过：选了 ${draft.tests.length} 个测试文件，用时 ${verifyDuration(record)}${flaky.length > 0 ? `；偶发失败 ${flaky.length} 个，重跑后通过` : ''}` })
       return this.mark(t.id, draft.head, 'passed')
     }
-    const others = openTestFixes(await this.d.board.listTasks(), 'stable').filter((x) => x.id !== t.id && x.testFix?.tests.some((y) => stable.includes(y)))
     const note = [
       `合并前验证没通过（重跑一次仍失败）：${stable.slice(0, 10).join('；')}${stable.length > 10 ? ` 等 ${stable.length} 个` : ''}`,
       ...(others.length > 0 ? [`其中有的在主工作分支上也失败，${others.map((x) => x.id).join('、')} 正在修；确认和这次改动无关的，可以等它合入后再请求合并`] : [])
@@ -479,7 +477,7 @@ export class Verifier {
     })
   }
 
-  private async record(cur: Current, n: number, d: Draft, r: Pick<VerifyRecord, 'outcome' | 'note' | 'stable' | 'flaky'>): Promise<VerifyRecord> {
+  private async record(cur: Current, n: number, d: Draft, r: Pick<VerifyRecord, 'outcome' | 'note' | 'stable' | 'known' | 'flaky'>): Promise<VerifyRecord> {
     const rec: VerifyRecord = { n, taskId: cur.taskId, ...(cur.parentId !== undefined ? { parentId: cur.parentId } : {}), startedAt: new Date(cur.startedAt).toISOString(), at: new Date(this.d.now()).toISOString(), ...d, ...r }
     const file = join(this.d.dir, VERIFY_RECORDS_FILE)
     await withLock(`${file}.lock`, async () => {

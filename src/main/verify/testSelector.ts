@@ -2,22 +2,10 @@
  * 验证 agent（docs/requirements/verification-agent.md 第 2 节）：一次性的 `claude -p`，按改动选要跑的测试。
  * 只有读文件和搜索的工具，不读任何设置与 MCP，不落会话记录；和一次性审查（review/decisionReview.ts）同一套运行方式。
  */
-import { randomBytes } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import type { ChangedFile } from '../review/decisionDiff'
 import type { VerifyUsage } from '../../shared/verify'
-import { appendActivityUsage } from '../cost/activityUsage'
-import { recordExec } from '../execStats'
-import { readChanges, type ChangedFile } from '../review/decisionDiff'
-import { retryableError } from '../review/decisionVerdict'
-import { claudeFailure, maskValues, OneShotError, oneShotEnv, parseClaudeOutput, profileSecrets, runClaude, usageOf, type OneShotRuntime } from '../session/oneShotClaude'
+import { changeText, createReadOnlyAsk, tagger, type ReadOnlyAskDeps } from './readOnlyAsk'
 import { parseSelection, type RawSelection, type TestList } from './selection'
-
-/** 选一次测试的时长上限。 */
-export const SELECT_TIMEOUT_MS = 10 * 60_000
-/** diff 超过这么多字符就写成文件让它自己读。 */
-const INLINE_DIFF_LIMIT = 150_000
 
 export const SELECT_PROMPT = [
   '你是合并前的验证 agent。只做一件事：读这次改动，决定合并前要跑哪些测试文件。测试由程序运行，你不运行任何东西，也不改代码。',
@@ -55,31 +43,12 @@ export interface SelectInput {
 export type SelectResult = { usage: VerifyUsage[] } & ({ ok: true; raw: RawSelection } | { ok: false; reason: string; retryable: boolean })
 export type TestSelector = (input: SelectInput, signal: AbortSignal) => Promise<SelectResult>
 
-export interface TestSelectorDeps {
-  binary: () => string
-  baseEnv: () => NodeJS.ProcessEnv
-  sessionEnv?: () => Record<string, string>
-  /** 模型槽位的设置，每次现取 */
-  runtime: () => OneShotRuntime
-  /** 用量记账文件 */
-  usageFile: string
-  log?: (message: string) => void
-  timeoutMs?: number
-}
-
-export const selectArgs = (model: string, addDir?: string): string[] => [
-  '-p', '--model', model, '--system-prompt', SELECT_PROMPT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'default', '--setting-sources', '',
-  '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'json', ...(addDir ? ['--add-dir', addDir] : [])
-]
+export type TestSelectorDeps = ReadOnlyAskDeps
 
 /** 资料放进带随机后缀的标签里：资料内容没法伪造结束标签。 */
 export function selectInputText(i: SelectInput, files: readonly ChangedFile[], diffDir?: string): string {
-  const nonce = randomBytes(4).toString('hex')
-  const wrap = (tag: string, body: string): string => `<${tag} ${nonce}>\n${body}\n</${tag} ${nonce}>`
+  const { nonce, wrap } = tagger()
   const marked = new Set(i.reference)
-  const change = diffDir
-    ? `改动太大，没有放在这里。下面是全部 ${files.length} 个改动文件，每个的改动内容在对应的文件里，请逐个读相关的：\n${files.map((f, n) => `${f.path} → ${join(diffDir, `${n + 1}.diff`)}`).join('\n')}`
-    : files.map((f) => f.text).join('\n\n')
   return [
     `资料都在带 ${nonce} 的标签里。`,
     wrap('memory', i.memory.trim() || '（空）'),
@@ -87,60 +56,15 @@ export function selectInputText(i: SelectInput, files: readonly ChangedFile[], d
     wrap('任务', i.background),
     ...(i.failedBefore.length > 0 ? [wrap('上次没通过的测试', i.failedBefore.join('\n'))] : []),
     wrap('测试清单', i.tests.map((t) => `## ${t.group.name}\n${t.files.map((f) => (marked.has(f) ? `${f}（参考）` : f)).join('\n') || '（没有）'}`).join('\n\n')),
-    wrap('改动', change),
+    wrap('改动', changeText(files, diffDir)),
     '按系统提示的格式输出 JSON。'
   ].join('\n\n')
 }
 
 export function createTestSelector(deps: TestSelectorDeps): TestSelector {
+  const ask = createReadOnlyAsk(deps)
   return async (input, signal) => {
-    let usage: VerifyUsage[] = []
-    let secrets: string[] = []
-    let tmp: string | undefined
-    try {
-      signal.throwIfAborted()
-      let runtime: OneShotRuntime
-      try {
-        runtime = deps.runtime()
-      } catch (e) {
-        throw new OneShotError(e instanceof Error ? e.message : String(e), false)
-      }
-      if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
-      secrets = profileSecrets(runtime.profile)
-
-      const files = await readChanges(input.cwd, input.base, input.head, signal)
-      if (files.reduce((n, f) => n + f.text.length, 0) > INLINE_DIFF_LIMIT) {
-        const dir = (tmp = await mkdtemp(join(tmpdir(), 'flagship-verify-')))
-        await Promise.all(files.map((f, n) => writeFile(join(dir, `${n + 1}.diff`), f.text)))
-      }
-      signal.throwIfAborted()
-      recordExec('claude:verify-select')
-      const run = await runClaude(deps.binary(), selectArgs(runtime.model, tmp), selectInputText(input, files, tmp), {
-        cwd: input.cwd,
-        env: oneShotEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
-        timeoutMs: deps.timeoutMs ?? SELECT_TIMEOUT_MS,
-        signal,
-        what: '选测试',
-        ...(input.onSpawn ? { onSpawn: input.onSpawn } : {})
-      })
-      const out = parseClaudeOutput(run.stdout)
-      usage = usageOf(out)
-      const t = new Date().toISOString()
-      for (const u of usage) await appendActivityUsage(deps.usageFile, { t, ...u })
-      const detail = claudeFailure(run, out)
-      if (detail !== undefined) throw new OneShotError(`claude -p 失败：${detail.slice(0, 300)}`, retryableError(detail))
-      try {
-        if (typeof out?.result !== 'string') throw new Error('claude -p 的输出不是预期的 JSON')
-        return { ok: true, raw: parseSelection(out.result), usage }
-      } catch (e) {
-        throw new OneShotError(`输出格式不对：${e instanceof Error ? e.message : String(e)}`, true)
-      }
-    } catch (e) {
-      const reason = maskValues(e instanceof Error ? e.message : String(e), secrets)
-      deps.log?.(`[合并前验证] ${input.taskId} 没能选出测试：${reason}`)
-      return { ok: false, reason, retryable: !signal.aborted && (e instanceof OneShotError ? e.retryable : true), usage }
-    } finally {
-      if (tmp) await rm(tmp, { recursive: true, force: true })
-    }
+    const r = await ask({ ...input, what: '选测试', system: SELECT_PROMPT, text: (files, dir) => selectInputText(input, files, dir), parse: parseSelection }, signal)
+    return r.ok ? { ok: true, raw: r.value, usage: r.usage } : r
   }
 }

@@ -26,19 +26,33 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
+const at = (name: string): string => join(app.env.root, name)
+const git = (cwd: string, ...args: string[]): Promise<string> => gitSync(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args])
+const reply = (stub: string, answer: unknown): void => writeFileSync(join(app.env.home, `.claude-stub-${stub}`), JSON.stringify(JSON.stringify(answer)))
+const selects = (answer: unknown): void => reply('verify', answer)
+const status = (id: string): Promise<string | undefined> => app.window.evaluate(async (t) => (await window.flagship.listTasks()).find((x) => x.id === t)?.status, id)
+const requestMerge = async (title: string, file: string): Promise<string> => {
+  const wt = at('task-wt')
+  const id = /TK-\d+/.exec(await architectCall(app, SLUG, 'task_create', { title, body: '## 背景\n\n说明', priority: 'P1', level: 5, selfAssign: true }))?.[0] as string
+  const branch = (await app.window.evaluate(async (t) => (await window.flagship.listTasks()).find((x) => x.id === t)?.branch, id)) as string
+  await git(wt, 'switch', '-q', '-c', branch, 'main')
+  writeFileSync(join(wt, file), `${title}\n`)
+  await git(wt, 'add', file)
+  await git(wt, 'commit', '-q', '-m', title)
+  await architectCall(app, SLUG, 'merge_request', { taskId: id })
+  return id
+}
+
 test('打开、验证、合并、查看结果；失败打回；memory 可以修改', async () => {
   test.setTimeout(240_000)
   const page = app.window
   const repo = app.env.repoPath
-  const at = (name: string): string => join(app.env.root, name)
-  const git = (cwd: string, ...args: string[]): Promise<string> => gitSync(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args])
   writeFileSync(join(repo, 'menu.test.ts'), '菜单\n')
   writeFileSync(join(repo, 'list.test.ts'), '列表\n')
   await git(repo, 'add', '.')
   await git(repo, 'commit', '-q', '-m', '测试')
   await createProjectViaUi(page, { name: 'Sigma', repoPath: repo, mainBranch: 'main' })
-  const answer = { tests: [{ files: ['menu.test.ts'], reason: '改了菜单的文字，菜单测试断言了它' }, { files: ['list.test.ts'], reason: '列表里也显示菜单' }], skipped: [] }
-  writeFileSync(join(app.env.home, '.claude-stub-verify'), JSON.stringify(JSON.stringify(answer)))
+  selects({ tests: [{ files: ['menu.test.ts'], reason: '改了菜单的文字，菜单测试断言了它' }, { files: ['list.test.ts'], reason: '列表里也显示菜单' }], skipped: [] })
 
   await page.getByRole('button', { name: '项目菜单' }).click()
   await page.getByText('项目设置', { exact: true }).click()
@@ -59,19 +73,7 @@ test('打开、验证、合并、查看结果；失败打回；memory 可以修�
   await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
   await page.getByRole('button', { name: '返回' }).click()
 
-  const wt = at('task-wt')
-  await git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main')
-  const requestMerge = async (title: string, file: string): Promise<string> => {
-    const id = /TK-\d+/.exec(await architectCall(app, SLUG, 'task_create', { title, body: '## 背景\n\n说明', priority: 'P1', level: 5, selfAssign: true }))?.[0] as string
-    const branch = (await page.evaluate(async (t) => (await window.flagship.listTasks()).find((x) => x.id === t)?.branch, id)) as string
-    await git(wt, 'switch', '-q', '-c', branch, 'main')
-    writeFileSync(join(wt, file), `${title}\n`)
-    await git(wt, 'add', file)
-    await git(wt, 'commit', '-q', '-m', title)
-    await architectCall(app, SLUG, 'merge_request', { taskId: id })
-    return id
-  }
-  const status = (id: string): Promise<string | undefined> => page.evaluate(async (t) => (await window.flagship.listTasks()).find((x) => x.id === t)?.status, id)
+  await git(repo, 'worktree', 'add', '-q', '--detach', at('task-wt'), 'main')
 
   writeFileSync(at('hold'), '')
   const good = await requestMerge('改菜单文字', 'menu.ts')
@@ -107,4 +109,55 @@ test('打开、验证、合并、查看结果；失败打回；memory 可以修�
   await expect(drawer).toContainText('验证 agent 的 memory')
   await expect(drawer).toContainText('在这里写选测试的规律')
   await page.screenshot({ path: screenshotPath('687-memory'), animations: 'disabled' })
+})
+
+test('漏选的测试在全量里失败：查到是哪个任务，改进 memory，考核里能看到、能退回（TK-688）', async () => {
+  test.setTimeout(240_000)
+  const page = app.window
+  rmSync(at('fail'))
+  await page.getByTestId('detail-drawer').getByRole('button', { name: '关闭' }).first().click()
+  await page.getByRole('button', { name: '项目菜单' }).click()
+  await page.getByText('项目设置', { exact: true }).click()
+  const form = page.locator('form.project-settings')
+  await form.locator('[data-testid="project-nav-merge"]').click()
+  await form.getByTestId('full-test-add').click()
+  await form.getByLabel('全量测试第 1 条命令', { exact: true }).fill('if [ -f tall.ts ]; then echo " FAIL  list.test.ts > 乙"; exit 1; fi')
+  await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
+  await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
+  await page.getByRole('button', { name: '返回' }).click()
+
+  const line = page.getByTestId('full-test-line')
+  await line.click()
+  await page.getByTestId('full-test-start').click()
+  await expect(line).toHaveText('上次通过', { timeout: 60_000 })
+  selects({ tests: [{ files: ['menu.test.ts'], reason: '改了菜单' }], skipped: [] })
+  const culprit = await requestMerge('菜单变高', 'tall.ts')
+  await expect.poll(() => status(culprit), { timeout: 60_000 }).toBe('merged')
+  await requestMerge('不相干的改动', 'other.ts').then((id) => expect.poll(() => status(id), { timeout: 60_000 }).toBe('merged'))
+
+  const rule = '菜单变高 → 选 list.test.ts，列表会被挤出去'
+  reply('coach', { why: '没想到列表和菜单在同一块区域', add: [rule], remove: [] })
+  selects({ tests: [{ files: ['*.test.ts'], reason: '菜单变高会影响列表' }], skipped: [] })
+  await page.getByTestId('full-test-start').click()
+  await expect(line).toHaveText('上次没通过：稳定失败 1 个', { timeout: 60_000 })
+
+  await page.getByTestId('app-merge-row').click()
+  const score = page.getByTestId('verify-score')
+  await expect(score).toContainText('已改进 memory', { timeout: 60_000 })
+  await expect(score).toContainText('漏选 1')
+  await score.locator('summary').click()
+  await expect(score).toContainText(culprit)
+  await expect(score).toContainText('没想到列表和菜单在同一块区域')
+  await expect(score).toContainText(rule)
+  await score.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('688-score'), animations: 'disabled' })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.screenshot({ path: screenshotPath('688-score-light'), animations: 'disabled' })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const fix = (await page.evaluate(() => window.flagship.listTasks())).find((t) => t.testFix?.kind === 'stable')
+  const body = await page.evaluate(async (id) => (await window.flagship.listTasks()).find((t) => t.id === id)?.body, fix?.id as string)
+  expect(body).toContain(`${culprit} 引起`)
+
+  await score.getByRole('button', { name: '退回' }).click()
+  await expect(score).toContainText('已退回')
 })

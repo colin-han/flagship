@@ -71,6 +71,8 @@ export interface VerifyRecord {
   reference: string[]
   runs: VerifyRun[]
   stable: string[]
+  /** stable 里另有任务正在修的，不是这个任务引起 */
+  known?: string[]
   flaky: string[]
   usage: VerifyUsage[]
   /** 用的哪一版 memory（内容哈希） */

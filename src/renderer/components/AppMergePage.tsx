@@ -8,21 +8,8 @@ import { useStore } from '../store'
 import { useNow } from '../useNow'
 import { AppMergeBar } from './AppMergeBar'
 import { CommandLog } from './CommandLog'
-
-function TaskLink({ id }: { id: string }): React.JSX.Element {
-  const openDetail = useStore((s) => s.openDetail)
-  const title = useStore((s) => s.tasks.find((t) => t.id === id)?.title)
-  return (
-    <button
-      type="button"
-      className="link-btn"
-      onClick={() => openDetail(id)}
-    >
-      {id}
-      {title ? ` ${title}` : ''}
-    </button>
-  )
-}
+import { TaskLink } from './TaskLink'
+import { VerifyScore } from './VerifyScore'
 
 /** 主窗口里的「合并」页面（TK-594）。合并结束后停在这里；关掉「app 自动合并」使左栏那一行消失时回主入口。 */
 export function AppMergePage(): React.JSX.Element | null {
@@ -65,7 +52,7 @@ function CurrentCard({ c, act }: { c: AppMergeCurrent; act: (p: Promise<void>) =
 }
 
 /** 合并前验证：正在验证的、排队的，和验证 agent 的 memory。 */
-function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => void }): React.JSX.Element {
+function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => Promise<void> }): React.JSX.Element {
   const now = useNow()
   const openDetail = useStore((s) => s.openDetail)
   const c = v.current
@@ -102,6 +89,7 @@ function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => voi
       <button type="button" className="link-btn" onClick={() => openDetail(`${MEMORY_REF_PREFIX}${VERIFY_MEMORY}`)} data-testid="verify-memory">
         查看和修改验证 agent 的 memory
       </button>
+      <VerifyScore act={act} />
       <CommandLog load={window.flagship.verifyLog} running={c !== undefined} step={`${c?.taskId}:${c?.step}`} testId="verify-log" />
     </div>
   )
@@ -111,9 +99,9 @@ function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const c = view.current
 
-  const act = (p: Promise<void>): void => {
+  const act = (p: Promise<void>): Promise<void> => {
     setError(null)
-    p.catch((e: unknown) => setError(errMsg(e)))
+    return p.catch((e: unknown) => setError(errMsg(e)))
   }
 
   return (
