@@ -56,6 +56,11 @@ export const PATH_TESTS = {
   'scripts/test-timings-vitest.d.mts': [],
   'scripts/test-timings-playwright.mjs': [],
   'scripts/test-timings.mjs': [],
+  'scripts/worktree-setup.sh': ['tests/scripts/worktreeSetupScript.test.ts'],
+  'scripts/worktree-setup.mjs': ['tests/scripts/worktreeSetupScript.test.ts'],
+  // 逻辑由普通测试直接 import 覆盖，耗时测试跑一遍接线
+  'scripts/worktree-setup-lib.mjs': ['tests/scripts/worktreeSetupScript.test.ts'],
+  'scripts/worktree-setup-lib.d.mts': [],
   'scripts/spikes/attach-spike.ts': []
 }
 

@@ -11,6 +11,15 @@
 
 自动防线（见下文「本地 pre-commit 钩子」与「发布流程」）：pre-commit 与 `release.sh` 会用**本机**的敏感词清单扫描新增内容，命中即拦下。清单只存在仓库外（`FLAGSHIP_SENSITIVE_PATTERNS`，默认 `~/.config/flagship/sensitive-patterns.txt`），**绝不能把清单或清单里的词写进仓库**（写进来就等于泄露）。清单只覆盖已知的词，新出现的项目名、客户名不在其中——规则本身才是主防线，不要依赖扫描兜底。
 
+## worktree 的依赖（TK-652 / D-157）
+
+`scripts/worktree-setup.sh` 给 worktree 准备 `node_modules`：从检出主工作分支的集成目录用 APFS `clonefile(2)` 整个克隆（写时复制，几乎不占磁盘），再 `yarn install --immutable`。这是本仓库自己的脚本，不是 Flagship 的功能。
+
+- **手动运行**：在要准备的 worktree 里 `bash scripts/worktree-setup.sh`。已有 `node_modules` 时只安装；加 `--replace` 才换成克隆的——旧的先移到 worktree 外，克隆、安装、`yarn typecheck` 都通过才删，失败或中断就移回来；有进程正在使用时拒绝并列出 pid。`--replace` 在集成目录里无效（只安装）。
+- **会动集成目录**：克隆前先在集成目录运行 `yarn install --immutable`（只改被忽略的文件）。
+- **不能克隆时**（不是 macOS、不在同一个 APFS 卷、集成目录安装或克隆失败、等锁超时）照常安装，输出里写明原因。同一台电脑同时只运行一个（锁在 git common dir）。
+- **清理磁盘时保留 yarn 缓存**：安装靠它才能在几十秒内完成、不重新下载。`du` 会把克隆共享的数据重复计算，不代表实际占用。
+
 ## 合并前必须通过的检查
 
 reviewer 在自己的 worktree 里把任务分支合并到从 develop 切出的临时分支 `review/TK-n-<时间戳>` 上（TK-514），按顺序执行下列命令，任一失败即打回；通过后由 app 把 develop 快进到临时分支的 HEAD，集成目录（仓库根目录，检出 develop）只会被这一步快进，不再出现半合并状态：
