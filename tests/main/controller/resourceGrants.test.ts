@@ -941,6 +941,54 @@ describe('持有独占的任务再要互斥资源', () => {
     expect(phase()).toBe('shared')
   })
 
+  /** 收集这次申请写进任务的进展 */
+  const captureNotes = (): string[] => {
+    const out: string[] = []
+    const update = a.board.updateTask.bind(a.board)
+    a.board.updateTask = async (id, actor, patch) => {
+      if (patch.note) out.push(patch.note)
+      return update(id, actor, patch)
+    }
+    return out
+  }
+
+  it('持有独占时要的资源被别的任务占用：文字与进展写明挂起并释放全部资源，不等协调者（TK-683）', async () => {
+    const notes = captureNotes()
+    await ops.service.mutateMutex((m) => void m.holders.push({ resource: 'MX-2', project: 'closed', task: 'TK-9', worker: 'closed-w1', acquiredAt: new Date(clock.now()).toISOString() }))
+    const r = await acquire('MX-2')
+    expect(asked).toEqual([])
+    expect(r.text).toContain('正被别的任务占用')
+    expect(r.text).toContain('挂起并释放持有的全部资源')
+    expect(r.text).not.toContain('保留独占')
+    expect(notes.join('\n')).toContain('挂起并释放持有的全部资源')
+    expect(notes.join('\n')).not.toContain('等协调者决定')
+  })
+
+  it('持有独占时占用检查发现正被占用：文字与进展写明挂起并释放全部资源（TK-683）', async () => {
+    const notes = captureNotes()
+    check = () => ({ status: 'busy', detail: 'busy-now' })
+    const r = await acquire()
+    check = () => ({ status: 'idle' })
+    expect(asked).toEqual([])
+    expect(r.text).toContain('检查发现它正被占用')
+    expect(r.text).toContain('挂起并释放持有的全部资源')
+    expect(r.text).not.toContain('保留独占')
+    expect(notes.join('\n')).toContain('没有拿到：检查发现它正被占用')
+    expect(notes.join('\n')).not.toContain('等协调者决定')
+  })
+
+  it('持有独占时占用检查失败：文字与进展写明挂起并释放全部资源（TK-683）', async () => {
+    const notes = captureNotes()
+    check = () => ({ status: 'failed', detail: 'boom' })
+    const r = await acquire()
+    check = () => ({ status: 'idle' })
+    expect(asked).toEqual([])
+    expect(r.text).toContain('占用检查失败')
+    expect(r.text).toContain('挂起并释放持有的全部资源')
+    expect(r.text).not.toContain('保留独占')
+    expect(notes.join('\n')).toContain('没有拿到：占用检查失败')
+  })
+
   it('答复后、登记前退出：重启后仍按「先不给」处理', async () => {
     await acquire()
     ops.mutex.dispose() // 答复写了盘，还没来得及处理就退出

@@ -214,7 +214,9 @@ export class MutexOps {
   private async acquireHeld(ctx: ProjectContext, session: string, task: Task, def: MutexResourceDef): Promise<AcquireResult> {
     const project = ctx.cfg.slug
     const taken = mutexHolderOf(this.service.mutexLocks(), def.id) !== undefined
-    if (!taken && def.checkCommand) await this.check(def, project)
+    const probe = !taken && def.checkCommand ? await this.check(def, project) : undefined
+    // 正被占用、检查没通过：不等协调者，直接挂起并释放全部资源（D-147 §7），文字要按这个写（TK-683）
+    const reason = taken ? `正被别的任务占用` : probe === undefined || probe.status === 'idle' ? undefined : probe.status === 'busy' ? `检查发现它正被占用${outputText(probe.detail)}` : `占用检查失败${outputText(probe.detail)}`
     await this.ownTask(ctx, session, task.id)
     const fresh = await this.service.mutateMutex((m, now, history) => {
       if (!this.service.mutexDef(def.id)) throw new Error(`互斥资源 ${def.id} 已被删除`)
@@ -223,6 +225,13 @@ export class MutexOps {
       history(def.id, `${project} ${task.id} 持有本机独占，申请「${def.name}」`)
       return true
     })
+    if (reason !== undefined) {
+      if (fresh) await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { note: `申请「${def.name}」（${def.id}）没有拿到：${reason}。${task.id} 会被挂起并释放持有的全部资源，之后一起再申请` })
+      return {
+        granted: false,
+        text: `没有拿到「${def.name}」（${def.id}）：${reason}。${task.id} 会被挂起并释放持有的全部资源，之后一起再申请，不等协调者决定。现在请：提交 WIP；用 task_update(id="${task.id}", note=…) 写明做到哪、拿到后下一步做什么；然后结束本轮。不要用后台命令排队或轮询。`
+      }
+    }
     if (fresh) await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { note: `申请「${def.name}」（${def.id}），等协调者决定；期间保留本机独占，不挂起` })
     return {
       granted: false,
