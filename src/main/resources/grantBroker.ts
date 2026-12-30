@@ -414,6 +414,7 @@ export class GrantBroker {
     else {
       if (e.deferred) e.last = { reason: e.deferred.reason, wait: e.deferred.wait }
       this.settle(e)
+      delete e.released // 新的询问还没放行过：等答复期间再多要资源，不重新计时
       e.version = this.f.nextVersion++
       e.phase = 'new'
     }

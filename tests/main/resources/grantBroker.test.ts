@@ -98,3 +98,23 @@ describe('超时放行之后', () => {
     expect(phase()).toBe('asking')
   })
 })
+
+describe('放行、撤回后重新询问', () => {
+  it.each(['arbiter', 'user'] as const)('重问还没答复时又加了资源：总时限不重新计（%s 放行）', async (by) => {
+    if (by === 'user') broker.allowByUser(item('MX-1'))
+    else expect(await broker.answer([{ key: KEY, version: broker.entry(KEY)?.version ?? 0, give: true, reason: '可以' }])).toEqual([{ key: KEY, ok: true }])
+    expect(phase()).toBe('allowed')
+    await sync([])
+    expect(phase()).toBe('idle')
+    await sync([item('MX-1')])
+    await pass(GRANT_BATCH_MS)
+    expect(phase()).toBe('asking')
+    await pass(GRANT_ANSWER_MS)
+    await sync([item('MX-1', 'MX-2')])
+    await pass(GRANT_BATCH_MS)
+    expect(asked.at(-1)?.items[0]?.resources).toEqual(['MX-1', 'MX-2'])
+    expect(phase()).toBe('asking')
+    await pass(GRANT_ANSWER_MS - GRANT_BATCH_MS)
+    expect(phase()).toBe('allowed')
+  })
+})
