@@ -278,6 +278,8 @@ export class SessionIoService {
     const ctx = this.h.requireBound(windowId)
     let seq = 0
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true, onSaved: (n) => (seq = n), ...(input ? { input } : {}) })
+    // 从主入口回复审查讨论，与在审查里提意见一样：之前点的「合入」作废
+    if (d.review) await ctx.reviews.withdraw(id).catch((e: unknown) => console.error(`[直改] 撤回 ${id} 的合入失败：`, e instanceof Error ? e.message : String(e)))
     this.h.notifyDiscussionReplied(ctx, d, body, seq)
   }
 
