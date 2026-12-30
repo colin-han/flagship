@@ -114,6 +114,12 @@ export const OverviewIcon = (): React.JSX.Element => (
     <rect x="9" y="9" width="5" height="5" rx="1" />
   </Svg>
 )
+export const CoordinatorIcon = (): React.JSX.Element => (
+  <Svg>
+    <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
+    <path d="M5.5 7h.01M8 7h.01M10.5 7h.01" />
+  </Svg>
+)
 export const CostIcon = (): React.JSX.Element => (
   <Svg>
     <path d="M2.5 13.5h11" />

@@ -193,6 +193,16 @@ describe('运行模式（TK-365）', () => {
   })
 })
 
+describe('coordinator', () => {
+  it('默认关闭；打开写 true，关掉写 null，不影响模型设置', () => {
+    const v = view({})
+    expect(formOf(v).coordinator).toBe(false)
+    expect(buildPatch(v, { ...formOf(v), coordinator: true }).patch).toEqual({ coordinator: true })
+    const on = view({ coordinator: true, coordinatorSlot: 'plan' })
+    expect(buildPatch(on, { ...formOf(on), coordinator: false }).patch).toEqual({ coordinator: null })
+  })
+})
+
 describe('backgroundStatusLine（TK-83）', () => {
   it('默认关闭；打开写入 true，关回默认写 null', () => {
     const v = view({})

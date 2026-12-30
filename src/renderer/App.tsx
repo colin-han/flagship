@@ -12,6 +12,8 @@ import { RightPanel } from './components/RightPanel'
 import { DetailDrawer } from './components/DetailDrawer'
 import { NewProject } from './components/NewProject'
 import { ProjectSettings } from './components/ProjectSettings'
+import { useCoordinator, useCoordinatorShortcut } from './coordinatorStore'
+import { CoordinatorPane } from './components/CoordinatorChat'
 import { SettingsPanel } from './components/SettingsPanel'
 import { LoadingScreen } from './components/LoadingScreen'
 import { RestartNotice } from './components/RestartNotice'
@@ -108,6 +110,8 @@ function Center(): React.JSX.Element {
   return <TerminalView key={selected} name={selected} />
 }
 
+const openCoordinatorPane = (): void => useCoordinator.getState().setPane(true)
+
 export function App(): React.JSX.Element {
   const init = useStore((s) => s.init)
   const stopping = useStore((s) => s.stopping)
@@ -120,6 +124,9 @@ export function App(): React.JSX.Element {
   // 归档前沟通（§11）：进行中的归档请求与「确认框可以弹出」推送
   const initArchiveRequests = useArchiveRequests((s) => s.init)
   useEffect(() => initArchiveRequests(), [initArchiveRequests])
+  const initCoordinator = useCoordinator((s) => s.init)
+  useEffect(() => initCoordinator(), [initCoordinator])
+  useCoordinatorShortcut(openCoordinatorPane)
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
@@ -165,6 +172,7 @@ export function App(): React.JSX.Element {
       <div className="layout">
         {newProjectOpen ? null : <Sidebar />}
         <main className="center">
+          <CoordinatorPane />
           {split ? (
             <div className="center-split" data-testid="center-split">
               <div className="center-left" data-testid="center-left">

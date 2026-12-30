@@ -90,6 +90,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } catch {
     return
   }
-  const text = typeof msg.message?.content === 'string' ? msg.message.content : ''
+  // 协调者的消息前面有 app 附的 memory 与时间，去掉后按用户原话处理
+  const text = (typeof msg.message?.content === 'string' ? msg.message.content : '').replace(/^(?:[\s\S]*\n)?（现在是 [^）]*）\n/, '')
   queue = queue.then(() => turn(text)).catch((e) => process.stderr.write(`stub 出错：${e instanceof Error ? e.message : String(e)}\n`))
 })

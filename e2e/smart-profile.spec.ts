@@ -126,3 +126,31 @@ test('网关变化（未取到 MAC 的新网络）：会话暂停，选择静态
   await page.screenshot({ path: screenshotPath('124-local-network-hint') })
   await page.getByRole('button', { name: '返回' }).click()
 })
+
+test('确认过的两个带 MAC 的网络之间来回切换：自动换 Profile，不弹框（D-148）', async () => {
+  const page = app.window
+  const dialog = page.locator('[data-testid="network-confirm"]')
+  const current = (): Promise<string> =>
+    page.evaluate(async () => {
+      const api = (window as unknown as { flagship: { networkState(): Promise<{ gateway?: { ip: string }; confirmed: Record<string, { staticProfile: string }>; pending: unknown[] }> } }).flagship
+      const s = await api.networkState()
+      return `${s.gateway?.ip} ${s.confirmed['通勤']?.staticProfile} ${s.pending.length}`
+    })
+  const home = { ip: '10.0.1.1', mac: '02:00:5e:10:00:a1', interface: 'en0' }
+
+  // 第二个带 MAC 的网络第一次遇到：仍要确认
+  await setGateway(home)
+  await expect(dialog).toBeVisible({ timeout: 20_000 })
+  await dialog.locator('[data-testid="network-choice"]').selectOption('家里')
+  await dialog.locator('[data-testid="network-confirm-ok"]').click()
+  await expect(dialog).toHaveCount(0)
+
+  await setGateway({ ip: '10.0.0.1', mac: '02:00:5e:10:00:f9', interface: 'en0' })
+  await expect.poll(current, { timeout: 20_000 }).toBe('10.0.0.1 Claude Official 0')
+  await expect(dialog).toHaveCount(0)
+  await setGateway(home)
+  await expect.poll(current, { timeout: 20_000 }).toBe('10.0.1.1 家里 0')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('[data-testid="network-hold"]')).toHaveCount(0)
+  await page.screenshot({ path: screenshotPath('125-network-auto-switch') })
+})

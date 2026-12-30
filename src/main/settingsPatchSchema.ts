@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MODEL_SLOTS } from '../shared/modelProfiles'
 
 /**
  * IPC `updateSettings` 的补丁入参 schema（TK-207：从 ipc.ts 拆出，便于单测；ipc.ts 依赖 electron）。
@@ -19,6 +20,8 @@ export const settingsPatch = z
     autoRestartStaleSessions: opt(z.boolean()),
     backgroundStatusLine: opt(z.boolean()),
     showActivity: opt(z.boolean()),
+    coordinator: opt(z.boolean()),
+    coordinatorSlot: opt(z.enum(MODEL_SLOTS)),
     disabledSessionPlugins: opt(z.array(z.string().min(1).max(200)).max(100)),
     preventIdleSleep: opt(z.boolean()),
     hangGuard: opt(z.boolean()),

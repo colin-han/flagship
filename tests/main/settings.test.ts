@@ -164,6 +164,13 @@ describe('parseSettings 校验', () => {
     expect(() => parseSettings({ mainEntryView: 'tree' }, f)).toThrow('mainEntryView')
     expect(SETTING_EFFECTS['mainEntryView']).toBe('immediate')
   })
+  it('coordinator / coordinatorSlot：类型校验，默认未设置（关闭）', () => {
+    expect(parseSettings({ coordinator: true, coordinatorSlot: 'plan' }, f)).toMatchObject({ coordinator: true, coordinatorSlot: 'plan' })
+    expect(parseSettings({}, f).coordinator).toBeUndefined()
+    expect(() => parseSettings({ coordinator: 1 }, f)).toThrow('coordinator')
+    expect(() => parseSettings({ coordinatorSlot: 'boss' }, f)).toThrow('coordinatorSlot')
+  })
+
   it('backgroundStatusLine：布尔值通过，非布尔报错，默认未设置（TK-83）', () => {
     expect(parseSettings({ backgroundStatusLine: true }, f).backgroundStatusLine).toBe(true)
     expect(parseSettings({}, f).backgroundStatusLine).toBeUndefined()

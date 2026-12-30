@@ -6,6 +6,9 @@ export const SETUP_ASSISTANT_ROLE = '建项目助手'
 export const UNATTRIBUTED_SLUG = '__unattributed__'
 export const UNATTRIBUTED_NAME = '未归属'
 
+/** 跨项目协调者：不属于任何项目，单独一行；只在「全部项目」视图里出现。 */
+export const COORDINATOR_COST_SLUG = '__coordinator__'
+
 /** Jev（TypeSafe System One，D-88）调用在成本里的角色名与「会话名」（Jev 是 HTTP 接口，没有 transcript，用这两个固定名把调用记录并进现有的按项目 / 角色聚合）。 */
 export const JEV_TRIAGE_ROLE = 'Jev（分诊）'
 export const JEV_EVAL_ROLE = 'Jev（评测）'

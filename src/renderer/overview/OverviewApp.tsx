@@ -13,6 +13,10 @@ import { ArchiveDialog } from '../components/ArchiveDialog'
 import { ArchiveButton } from '../components/ArchiveRequestBadge'
 import { useArchiveRequests } from '../archiveRequests'
 import { useStore } from '../store'
+import { shortcutKeys } from '@shared/shortcutRegistry'
+import { COORDINATOR_NAME } from '@shared/coordinator'
+import { CoordinatorChat } from '../components/CoordinatorChat'
+import { useCoordinator, useCoordinatorShortcut } from '../coordinatorStore'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
 import { archivedRowMeta } from '../archiveLogic'
@@ -36,6 +40,23 @@ function loadArchivedExpanded(): boolean {
 function saveArchivedExpanded(expanded: boolean): void {
   try {
     localStorage.setItem(ARCHIVED_GROUP_KEY, expanded ? '1' : '0')
+  } catch {
+    // 存储不可用时仅本次运行有效
+  }
+}
+
+/** 协调者面板是否展开：默认展开，记住用户的选择。 */
+const COORDINATOR_OPEN_KEY = 'flagship.overview.coordinatorOpen'
+function loadCoordinatorOpen(): boolean {
+  try {
+    return localStorage.getItem(COORDINATOR_OPEN_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+function saveCoordinatorOpen(open: boolean): void {
+  try {
+    localStorage.setItem(COORDINATOR_OPEN_KEY, open ? '1' : '0')
   } catch {
     // 存储不可用时仅本次运行有效
   }
@@ -159,26 +180,52 @@ export function OverviewApp(): React.JSX.Element {
     ])
   )
   const background = list.filter((p) => p.state === 'background')
+  const initCoordinator = useCoordinator((s) => s.init)
+  useEffect(() => initCoordinator(), [initCoordinator])
+  const coordinatorOn = useCoordinator((s) => s.enabled)
+  const [coordinatorOpen, setCoordinatorOpen] = useState(loadCoordinatorOpen)
+  const showCoordinator = useCallback((open: boolean): void => {
+    saveCoordinatorOpen(open)
+    setCoordinatorOpen(open)
+  }, [])
+  useCoordinatorShortcut(useCallback(() => showCoordinator(true), [showCoordinator]))
+  const main = (
+    <div className="overview" data-testid="overview">
+      {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
+      <NetworkConfirmDialog />
+      <ArchiveDialog />
+      <div className="overview-head">
+        <h2>跨项目总览</h2>
+        {coordinatorOn && !coordinatorOpen ? (
+          <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => showCoordinator(true)} data-testid="overview-open-coordinator">
+            {COORDINATOR_NAME}
+          </button>
+        ) : null}
+      </div>
+      {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
+      {error ? <div className="form-error">加载总览失败：{error}</div> : null}
+      {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
+      {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
+      {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
+      {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
+      <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
+      {archivedList.length > 0 ? <ArchivedGroup projects={archivedList} configs={projects} expanded={archivedExpanded} busySlug={restoring} onToggle={toggleArchived} onRestore={restore} /> : null}
+      {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} onArchive={archive} /> : null}
+    </div>
+  )
   return (
     <div className="overview-shell">
       <TitleBar title="总览" />
-      <div className="overview" data-testid="overview">
-        {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
-        <NetworkConfirmDialog />
-        <ArchiveDialog />
-        <div className="overview-head">
-          <h2>跨项目总览</h2>
+      {coordinatorOn && coordinatorOpen ? (
+        <div className="overview-with-coordinator">
+          {main}
+          <aside className="overview-coordinator">
+            <CoordinatorChat onClose={() => showCoordinator(false)} />
+          </aside>
         </div>
-        {snapshot ? <QuotaBar quota={snapshot.quota} now={now} /> : null}
-        {error ? <div className="form-error">加载总览失败：{error}</div> : null}
-        {jumpError ? <div className="form-error">操作失败：{jumpError}</div> : null}
-        {background.length > 0 ? <BackgroundBanner projects={background} busySlug={busySlug} onOpen={reopen} onStop={stop} /> : null}
-        {snapshot === null && !error ? <div className="empty-hint">正在汇总各项目…</div> : null}
-        {snapshot !== null && list.length === 0 ? <div className="empty-hint">还没有项目</div> : null}
-        <MasonryGrid keys={list.map((p) => p.slug)} render={(slug) => cards.get(slug)} />
-        {archivedList.length > 0 ? <ArchivedGroup projects={archivedList} configs={projects} expanded={archivedExpanded} busySlug={restoring} onToggle={toggleArchived} onRestore={restore} /> : null}
-        {closed.length > 0 ? <ClosedGroup projects={closed} configs={projects} expanded={closedExpanded} onToggle={toggleClosed} onOpen={reopen} onArchive={archive} /> : null}
-      </div>
+      ) : (
+        main
+      )}
     </div>
   )
 }

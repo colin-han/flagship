@@ -7,9 +7,10 @@ import { MermaidBlock } from './MermaidBlock'
 import { codeSourceOf, mermaidSourceOf } from '../mermaidLogic'
 import { CodeBlock } from './CodeBlock'
 import { rehypeTopicMarks, type TopicChanges } from '../topicDiff'
-import { REF_HREF_PREFIX, remarkRefLinks } from '../refLinks'
+import { COORDINATOR_REF_PREFIX, REF_HREF_PREFIX, remarkCoordinatorRefs, remarkRefLinks } from '../refLinks'
 import { useRefIndex } from '../useNames'
 import { useStore } from '../store'
+import { useCoordinator } from '../coordinatorStore'
 import { remarkFileLinks, useFileRefContext } from '../fileRefLinks'
 
 const MARK_PROPS: Record<string, string> = { dataMarkKind: 'data-mark-kind', dataMarkLines: 'data-mark-lines', dataMarkDels: 'data-mark-dels', dataDelBefore: 'data-del-before', dataDelAfter: 'data-del-after', dataCodeMarks: 'data-code-marks' }
@@ -34,6 +35,24 @@ const components: Components = {
           onClick={(e) => {
             e.preventDefault()
             useStore.getState().openDetail(ref)
+          }}
+        >
+          {children}
+        </a>
+      )
+    }
+    if (href?.startsWith(COORDINATOR_REF_PREFIX)) {
+      const target = href.slice(COORDINATOR_REF_PREFIX.length)
+      const [slug, ref] = target.split('/')
+      return (
+        <a
+          href={href}
+          className="ref-link"
+          title={title}
+          data-ref={target}
+          onClick={(e) => {
+            e.preventDefault()
+            useCoordinator.getState().openRef(slug, ref)
           }}
         >
           {children}
@@ -80,13 +99,13 @@ const components: Components = {
   }
 }
 
-const urlTransform = (url: string): string => (url.startsWith('file://') || url.startsWith(REF_HREF_PREFIX) ? url : defaultUrlTransform(url))
+const urlTransform = (url: string): string => (url.startsWith('file://') || url.startsWith(REF_HREF_PREFIX) || url.startsWith(COORDINATOR_REF_PREFIX) ? url : defaultUrlTransform(url))
 
-export function Markdown({ children, changes }: { children: string; /** 主题改动标记（TK-570）：按它给块元素打 data 属性 */ changes?: TopicChanges }): React.JSX.Element {
+export function Markdown({ children, changes, coordinatorSlugs }: { children: string; /** 主题改动标记（TK-570）：按它给块元素打 data 属性 */ changes?: TopicChanges; /** 协调者的回答：只认 `项目标识/编号`，不按当前项目链接 */ coordinatorSlugs?: ReadonlySet<string> }): React.JSX.Element {
   const refIndex = useRefIndex()
-  const fileCtx = useFileRefContext(children)
+  const fileCtx = useFileRefContext(coordinatorSlugs ? '' : children)
   // 文件引用先于对象引用：它生成的链接节点会被 remarkRefLinks 跳过
-  const remarkPlugins = useMemo(() => [remarkGfm, remarkFileLinks(fileCtx), remarkRefLinks(refIndex)], [refIndex, fileCtx])
+  const remarkPlugins = useMemo(() => (coordinatorSlugs ? [remarkGfm, remarkCoordinatorRefs(coordinatorSlugs)] : [remarkGfm, remarkFileLinks(fileCtx), remarkRefLinks(refIndex)]), [refIndex, fileCtx, coordinatorSlugs])
   const rehypePlugins = useMemo(() => (changes ? [rehypeTopicMarks(changes)] : []), [changes])
   return (
     <div className="markdown">

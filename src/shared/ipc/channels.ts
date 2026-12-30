@@ -21,6 +21,13 @@ export const IPC = {
   getOverview: 'flagship:getOverview',
   overviewJump: 'flagship:overviewJump',
   openOverviewWindow: 'flagship:openOverviewWindow',
+  coordinatorView: 'flagship:coordinatorView',
+  coordinatorSend: 'flagship:coordinatorSend',
+  coordinatorRetry: 'flagship:coordinatorRetry',
+  coordinatorStop: 'flagship:coordinatorStop',
+  coordinatorOpenRef: 'flagship:coordinatorOpenRef',
+  coordinatorMemory: 'flagship:coordinatorMemory',
+  coordinatorSaveMemory: 'flagship:coordinatorSaveMemory',
   openNewProjectWindow: 'flagship:openNewProjectWindow',
   setProjectArchived: 'flagship:setProjectArchived',
   archivePreview: 'flagship:archivePreview',
@@ -291,6 +298,8 @@ export const IPC_PUSH = {
   archiveConfirm: 'flagship:push:archiveConfirm',
   /** 跨项目总览（TK-211）有变化：界面重新取快照 */
   overviewChanged: 'flagship:push:overviewChanged',
+  /** 跨项目协调者：对话、状态或 memory 有变化 */
+  coordinator: 'flagship:push:coordinator',
   /** 智能 Profile 的网络确认状态变化（TK-333）：确认框与设置页卡片刷新 */
   networkState: 'flagship:push:networkState',
   /** agent 操控（TK-356）：本项目的待确认请求 / 授权有变化 */

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -276,7 +276,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(saved.confirmations['自动']).toMatchObject({ staticProfile: '公司', gateway: { ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:ff' } })
   })
 
-  it('没有映射：确认时保存映射；再遇到同一网络直接给出该映射', async () => {
+  it('没有映射：确认时保存映射；手填的映射第一次仍要确认；都确认过后来回切换自动进行（D-148）', async () => {
     const g = gate()
     await g.refresh()
     await g.onGateway(GW_B, undefined)
@@ -288,8 +288,59 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(g.view().pending[0]?.mapped).toBe('公司')
     await g.confirm('自动', '公司')
     expect(log.at(-1)).toBe('resume 自动 家里→公司')
+    log = []
     await g.onGateway(GW_B, GW_A)
-    expect(g.view().pending[0]?.mapped).toBe('家里')
+    expect(g.view().pending).toEqual([])
+    expect(g.confirmedMap()).toEqual({ 自动: '家里' })
+    expect(log).toEqual(['pause 自动', 'resume 自动 公司→家里'])
+    // 重启 app 后仍然记得
+    const g2 = gate()
+    await g2.refresh()
+    await g2.onGateway(GW_A, undefined)
+    expect(g2.view().pending).toEqual([])
+    expect(g2.confirmedMap()).toEqual({ 自动: '公司' })
+  })
+
+  it('D-148：两个确认过的网络用同一个静态 Profile，切换时不暂停会话', async () => {
+    const g = gate()
+    await g.refresh()
+    await g.onGateway(GW_A, undefined)
+    await g.confirm('自动', '公司')
+    await g.onGateway(GW_B, GW_A)
+    await g.confirm('自动', '公司')
+    log = []
+    await g.onGateway(GW_A, GW_B)
+    expect(log.filter((l) => l.startsWith('pause'))).toEqual([])
+    expect(g.confirmedMap()).toEqual({ 自动: '公司' })
+  })
+
+  it('D-148：没取到 MAC 的网络每次切换都要确认；映射改了静态 Profile 也要重新确认', async () => {
+    const ipOnly: GatewayInfo = { ip: '192.168.1.1', interface: 'en0' }
+    const g = gate()
+    await g.refresh()
+    await g.onGateway(ipOnly, undefined)
+    await g.confirm('自动', '家里')
+    await g.onGateway(GW_A, ipOnly)
+    await g.confirm('自动', '公司')
+    await g.onGateway(ipOnly, GW_A)
+    expect(g.view().pending[0]).toMatchObject({ gateway: ipOnly, mapped: '家里' })
+    await g.confirm('自动', '家里')
+    smart = { ...smart, 自动: { kind: 'smart', gateways: [{ ip: '10.0.0.1', mac: 'aa:bb:cc:dd:ee:ff', profile: '家里' }] } }
+    await g.onGateway(GW_A, ipOnly)
+    expect(g.view().pending[0]).toMatchObject({ gateway: GW_A, mapped: '家里' })
+  })
+
+  it('D-148：等待确认时回到确认过的网络，确认框撤掉并恢复会话；旧状态文件里最近一次确认也算', async () => {
+    await writeFile(join(dir, SMART_STATE_FILE), JSON.stringify({ version: 1, confirmations: { 自动: { gateway: { ip: GW_A.ip, mac: GW_A.mac }, staticProfile: '公司', confirmedAt: '2026-11-27T00:00:00.000Z' } } }))
+    const g = gate()
+    await g.refresh()
+    await g.onGateway(GW_B, undefined)
+    expect(g.view().pending).toHaveLength(1)
+    await g.onGateway(GW_A, GW_B)
+    expect(g.view().pending).toEqual([])
+    expect(g.confirmedMap()).toEqual({ 自动: '公司' })
+    expect(log.filter((l) => l.startsWith('pause'))).toHaveLength(1)
+    expect(log.at(-1)).toBe('resume 自动 公司→公司')
   })
 
   it('同 IP 不同 MAC：视为没有映射的新网络', async () => {
@@ -314,7 +365,7 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(g2.view().pending).toEqual([])
   })
 
-  it('取消：清除确认、终止全部 agent 并退出；下次启动在确认前不生效，并再次弹确认框', async () => {
+  it('取消：清除确认、终止全部 agent 并退出；下次启动仍在这个网络时再次弹确认框，回到确认过的网络则自动切换', async () => {
     const g1 = gate()
     await g1.refresh()
     await g1.onGateway(GW_A, undefined)
@@ -325,9 +376,12 @@ describe('SmartProfileGate：暂停 / 确认 / 取消', () => {
     expect(g1.view().pending).toEqual([])
     const g2 = gate()
     await g2.refresh()
-    await g2.onGateway(GW_A, undefined) // 即使回到原来的网络，也要重新确认
+    await g2.onGateway(GW_B, undefined)
     expect(g2.confirmedMap()).toEqual({})
     expect(g2.view().pending.map((p) => p.smart)).toEqual(['自动'])
+    await g2.onGateway(GW_A, GW_B)
+    expect(g2.confirmedMap()).toEqual({ 自动: '公司' })
+    expect(g2.view().pending).toEqual([])
   })
 
   it('多个智能 Profile 各弹一个确认框；不再被引用的撤掉确认框并解除等待', async () => {

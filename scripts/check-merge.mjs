@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { changedFiles, openSelector, repoRoot, resolveBase, SCAN_GUARD_TESTS, SLOW_PROJECT } from './check-merge-lib.mjs'
+import { gitInfo, writeRecord } from './test-timings-lib.mjs'
 
 const print = (text) => void process.stdout.write(`${text}\n`)
 const seconds = (since) => `${((Date.now() - since) / 1000).toFixed(1)} 秒`
@@ -23,7 +24,15 @@ const yarn = (args, { quiet = false } = {}) =>
     p.once('close', (code, signal) => done({ ok: code === 0, output: code === 0 || code !== null ? output : `${output}\n被信号 ${signal} 结束` }))
   })
 
+/** 整次检查的用时记录（本机看板 TK-631）；中途被停掉时不记。 */
+const record = (failedStep) =>
+  writeRecord(
+    { v: 1, at: new Date(started).toISOString(), kind: 'check:merge', part: 'total', ...source, durationMs: Date.now() - started, complete: true, ok: !failedStep, ...(failedStep ? { failedStep } : {}) },
+    { cwd: root }
+  )
+
 const fail = (names) => {
+  record(names.join('、'))
   print(`\n[check:merge] 失败：${names.join('、')}`)
   process.exit(1)
 }
@@ -60,6 +69,9 @@ if (flags.includes('--list')) {
 }
 
 const started = Date.now()
+const source = gitInfo(root)
+// 里面的各次 vitest 运行按这个标记记录用时
+process.env.FLAGSHIP_TIMINGS_KIND = 'check:merge'
 const STATIC = [
   ['lint', ['lint']],
   ['类型检查（主进程与测试）', ['tsc', '--noEmit', '-p', 'tsconfig.node.json']],
@@ -99,4 +111,5 @@ else {
 }
 if (selection.run.length > 0) await test('耗时测试', ['--project', SLOW_PROJECT, ...selection.run])
 
+record()
 print(`\n[check:merge] 全部通过（${seconds(started)}）`)
