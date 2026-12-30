@@ -9,6 +9,14 @@ const BACKUP_PREFIX = '.flagship-old-node_modules-'
 const DROP_AFTER_CLONE = ['.vitest-cache', '.vite']
 
 const message = (e) => (e instanceof Error ? e.message : String(e))
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** 信号触发时 reject；先建好，等待期间的 sleep 与它赛跑，Ctrl-C 不用等到下一次轮询。 */
+const abortedPromise = (signal) =>
+  new Promise((_, reject) => {
+    if (!signal) return
+    if (signal.aborted) reject(new Error('被中断'))
+    else signal.addEventListener('abort', () => reject(new Error('被中断')), { once: true })
+  })
 
 /** `git worktree list --porcelain` 里检出 branch 的目录；没有返回 undefined。 */
 export function findCheckout(porcelain, branch) {
@@ -53,9 +61,12 @@ export async function acquireLock(file, deps, { waitMs, pollMs }) {
   const temp = `${file}.${token}`
   await writeFile(temp, mine)
   const deadline = deps.now() + waitMs
+  const aborted = abortedPromise(deps.signal)
+  aborted.catch(() => undefined)
   let told = false
   try {
     for (;;) {
+      if (deps.signal?.aborted) throw new Error('被中断')
       try {
         await link(temp, file)
         return async () => {
@@ -88,7 +99,7 @@ export async function acquireLock(file, deps, { waitMs, pollMs }) {
       if (deps.now() >= deadline) return undefined
       if (!told) deps.log(`另一个初始化正在运行（pid ${holder}），排队等待`)
       told = true
-      await deps.sleep(pollMs)
+      await Promise.race([deps.sleep(pollMs), aborted])
     }
   } finally {
     await unlink(temp).catch(() => undefined)
@@ -173,11 +184,20 @@ export async function setupWorktree({ cwd, replace = false }, deps) {
     const info = await lstat(modules).catch(() => undefined)
     if (info?.isSymbolicLink()) throw new Error(`${modules} 是符号链接，不处理`)
 
-    // 上次 --replace 被强行结束时旧目录还在 worktree 外：原位空着就移回去，否则只提示（不删不是这次移走的目录）
-    const leftovers = (await readdir(dirname(worktree))).filter((n) => n.startsWith(`${BACKUP_PREFIX}${basename(worktree)}-`))
+    // 上次 --replace 被强行结束时旧目录还在 worktree 外：原位空着就移回去，否则只提示（不删不是这次移走的目录）。
+    // 名字必须严格是 <前缀><本 worktree 名>-<pid>-<时间戳>，免得 worker 认领到 worker-glm 的备份；pid 还在运行就不动它。
+    const backupRe = new RegExp(`^${escapeRegExp(`${BACKUP_PREFIX}${basename(worktree)}`)}-(\\d+)-(\\d+)$`)
+    const leftovers = (await readdir(dirname(worktree))).flatMap((name) => {
+      const m = backupRe.exec(name)
+      return m ? [{ name, pid: Number(m[1]) }] : []
+    })
     let present = info !== undefined
-    for (const name of leftovers) {
+    for (const { name, pid } of leftovers) {
       const path = join(dirname(worktree), name)
+      if (deps.isAlive(pid)) {
+        deps.log(`发现上次替换留下的目录，它的进程（pid ${pid}）还在运行，没有动它：${path}`)
+        continue
+      }
       if (!present) {
         await rename(path, modules)
         present = true

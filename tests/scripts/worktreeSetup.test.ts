@@ -207,6 +207,27 @@ describe('已有 node_modules', () => {
     await clean()
   })
 
+  it('名字互为前缀的别的 worktree 的备份不认：worker 不会认领到 worker-glm 的备份（TK-656）', async () => {
+    const left = join(root, '.flagship-old-node_modules-worker-glm-1-2')
+    await mkdir(join(left, 'pkg'), { recursive: true })
+    await writeFile(join(left, 'pkg', 'from'), 'old')
+    const r = await rig()
+    expect(await setupWorktree({ cwd: worktree }, r.deps)).toMatchObject({ code: 0, cloned: true })
+    expect(await origin()).toBe('integration')
+    expect(await readFile(join(left, 'pkg', 'from'), 'utf8')).toBe('old')
+  })
+
+  it('备份的进程还在运行：不移回、不动它，提示路径（TK-656）', async () => {
+    const left = join(root, '.flagship-old-node_modules-worker-999-1200')
+    await mkdir(join(left, 'pkg'), { recursive: true })
+    await writeFile(join(left, 'pkg', 'from'), 'old')
+    const r = await rig()
+    expect(await setupWorktree({ cwd: worktree }, r.deps)).toMatchObject({ code: 0, cloned: true })
+    expect(await origin()).toBe('integration')
+    expect(await readFile(join(left, 'pkg', 'from'), 'utf8')).toBe('old')
+    expect(r.logs.join('\n')).toContain(left)
+  })
+
   it.each<[string, Options]>([
     ['打开着里面的文件', { lsof: 'p42\nn{modules}/pkg/x.node\n' }],
     ['命令行里带着它', { ps: ' 42 node {modules}/.bin/vite\n' }]
@@ -255,6 +276,21 @@ describe('锁', () => {
     expect(JSON.parse(await readFile(lock(), 'utf8'))).toMatchObject({ pid: 500 })
     await release?.()
     expect(await readdir(common)).toEqual([])
+  })
+
+  it('排队时收到中断：立即退出，别人的锁不动，不留临时文件（TK-656）', async () => {
+    const held = JSON.stringify({ pid: 999, token: 'other' })
+    await writeFile(lock(), held)
+    const r = await rig()
+    // sleep 永远不返回：只有中断能让它结束
+    r.deps.sleep = () => {
+      r.controller.abort()
+      return new Promise<void>(() => undefined)
+    }
+    expect(await setupWorktree({ cwd: worktree }, r.deps)).toMatchObject({ code: 1, reason: '被中断' })
+    expect(r.yarnCalls).toEqual([])
+    expect(await readFile(lock(), 'utf8')).toBe(held)
+    expect(await readdir(common)).toEqual([LOCK_NAME])
   })
 
   it('等待超时：不克隆，照常安装，别人的锁不动', async () => {
