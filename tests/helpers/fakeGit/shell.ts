@@ -85,21 +85,19 @@ export async function runShell(script: string, cwd: string, stopped: () => boole
 
 /** `tar -czf / -tzf / -xzf`：包里是 JSON，条目名与 tar 一致 */
 export function runTar(args: readonly string[]): string {
+  // 读写 macOS 元数据的开关对这个实现没有意义
+  args = args.filter((a, i) => a !== '--no-mac-metadata' && a !== '--options' && args[i - 1] !== '--options')
   const file = args[1] as string
   type Entry = { mode: number; data?: string; link?: string }
   if (args[0] === '-czf') {
-    const exclude = args.flatMap((a, i) => (args[i - 1] === '--exclude' ? [new RegExp(`^${a.replace(/[.]/g, '\\.').replace(/\*/g, '.*')}$`)] : []))
     const root = args[args.indexOf('-C') + 1] as string
     const out: Record<string, Entry> = {}
-    const visit = (rel: string): void => {
+    for (const rel of fs.readFileSync(args[args.indexOf('-T') + 1] as string, 'utf8').split('\0').filter((l) => l !== '')) {
       const st = fs.lstatSync(join(root, rel))
       const mode = st.mode & 0o777
-      if (st.isDirectory()) {
-        out[`${rel}/`] = { mode }
-        for (const n of fs.readdirSync(join(root, rel)).sort()) if (!exclude.some((re) => re.test(n))) visit(`${rel}/${n}`)
-      } else out[rel] = st.isSymbolicLink() ? { mode, link: fs.readlinkSync(join(root, rel)) } : { mode, data: fs.readFileSync(join(root, rel), 'base64') }
+      if (st.isDirectory()) out[`${rel}/`] = { mode }
+      else out[rel] = st.isSymbolicLink() ? { mode, link: fs.readlinkSync(join(root, rel)) } : { mode, data: fs.readFileSync(join(root, rel), 'base64') }
     }
-    visit('.')
     fs.writeFileSync(file, JSON.stringify(out))
     return ''
   }

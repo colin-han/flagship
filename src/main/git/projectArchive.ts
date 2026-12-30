@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -80,26 +81,39 @@ const exists = (p: string): Promise<boolean> =>
 
 /** 打包 / 列出 / 解包（系统 tar；macOS 为 bsdtar）。可注入以测试失败路径。 */
 export interface TarOps {
-  /** 把 srcDir 的内容（不含 *.lock 与数据库附属文件）打包为 gzip 压缩的 outFile */
+  /** 把 srcDir 的内容（不含 Flagship 自己的锁文件与数据库附属文件，见 archiveEntries）打包为 gzip 压缩的 outFile */
   create(srcDir: string, outFile: string): Promise<void>
   /** 列出压缩包里的条目（路径，目录以 / 结尾） */
   list(file: string): Promise<string[]>
-  extract(file: string, destDir: string): Promise<void>
+  /** literal：压缩包里没有 macOS 元数据条目，`._*` 都是真实文件（archive.json 的 literal） */
+  extract(file: string, destDir: string, opts?: { literal?: boolean }): Promise<void>
 }
+
+/** macOS 的 bsdtar 默认把 `._*` 当作元数据条目，同名的真实文件会被静默丢掉 */
+const MAC = process.platform === 'darwin'
+const LITERAL_CREATE = MAC ? ['--no-mac-metadata'] : []
+const LITERAL_READ = MAC ? ['--options', 'tar:!mac-ext'] : []
 
 export const systemTar: TarOps = {
   async create(srcDir, outFile) {
     recordExec('tar:create')
-    await execBounded('tar', ['-czf', outFile, '--exclude', '*.lock', ...SQLITE_SIDE_FILES.flatMap((f) => ['--exclude', f]), '-C', srcDir, '.'], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
+    // 按文件清单打包：`--exclude` 的模式对所有层级生效，会连用户内容里的同名文件一起丢掉（TK-675）
+    const list = `${outFile}.list`
+    await fs.writeFile(list, (await archiveEntries(srcDir)).entries.map((e) => `${e}\0`).join(''))
+    try {
+      await execBounded('tar', [...LITERAL_CREATE, '-czf', outFile, '-C', srcDir, '--no-recursion', '--null', '-T', list], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
+    } finally {
+      await fs.rm(list, { force: true })
+    }
   },
   async list(file) {
     recordExec('tar:list')
-    const { stdout } = await execBounded('tar', ['-tzf', file], { maxBuffer: 256 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
+    const { stdout } = await execBounded('tar', [...LITERAL_READ, '-tzf', file], { maxBuffer: 256 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
     return stdout.split(/\r?\n/).filter((l) => l !== '')
   },
-  async extract(file, destDir) {
+  async extract(file, destDir, opts) {
     recordExec('tar:extract')
-    await execBounded('tar', ['-xzf', file, '-C', destDir], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
+    await execBounded('tar', [...(opts?.literal ? LITERAL_READ : []), '-xzf', file, '-C', destDir], { maxBuffer: 64 * 1024 * 1024, timeout: TAR_TIMEOUT_MS })
   }
 }
 
@@ -229,9 +243,9 @@ async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<Sc
 }
 
 /** 要删除的 worktree 里子仓库会丢的内容 */
-export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = []): Promise<NestedRisk[]> {
+export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = [], removals: readonly string[] = []): Promise<NestedRisk[]> {
   const dirs = (await scanWorktrees(cfg, projectDir)).filter((w) => w.exists).map((w) => w.dir)
-  return scanNestedRisks(cfg.repoPath, dirs, { packed, ...(gitDeps ? { deps: gitDeps } : {}) })
+  return scanNestedRisks(cfg.repoPath, dirs, { packed, removals, ...(gitDeps ? { deps: gitDeps } : {}) })
 }
 
 /** 时间线数据库的附属文件：归档前内容已并入主文件 */
@@ -242,16 +256,48 @@ const timelineWritten = async (dir: string): Promise<boolean> => {
   return st !== undefined && st.size > 0
 }
 
-/** 递归统计要打包的文件数（不含 *.lock、数据库附属文件与清单本身；符号链接算一个条目）。 */
-async function countFiles(dir: string, top = true): Promise<number> {
-  let n = 0
-  for (const d of await fs.readdir(dir, { withFileTypes: true })) {
-    if (d.name.endsWith('.lock') || SQLITE_SIDE_FILES.includes(d.name)) continue
-    if (top && d.name === MANIFEST_FILE) continue
-    if (d.isDirectory()) n += await countFiles(path.join(dir, d.name), false)
-    else n += 1
+/** 放用户内容的顶层目录：里面的东西一律原样打包 */
+const VERBATIM_DIRS: readonly string[] = [EXTRA_ROOT, SAVED_CHANGES_ROOT, KEPT_CHANGES_DIR, 'attachments', 'monitors']
+
+/**
+ * 数据目录里要打包的条目（`./` 开头）与其中的文件数（不含清单本身；符号链接算一个文件）。打包与校验用同一份规则。
+ * 只跳过 Flagship 自己的：锁（`*.lock`，可能是目录）和顶层的消息数据库附属文件。
+ */
+async function archiveEntries(root: string): Promise<{ entries: string[]; files: number }> {
+  const entries = ['.']
+  let files = 0
+  const walk = async (rel: string, verbatim: boolean): Promise<void> => {
+    for (const d of await fs.readdir(path.join(root, rel), { withFileTypes: true })) {
+      const top = rel === ''
+      const inUserDir = verbatim || (top && VERBATIM_DIRS.includes(d.name))
+      if (!inUserDir && d.name.endsWith('.lock')) continue
+      if (top && SQLITE_SIDE_FILES.includes(d.name)) continue
+      const child = top ? d.name : `${rel}/${d.name}`
+      entries.push(`./${child}`)
+      if (d.isDirectory()) await walk(child, inUserDir)
+      else if (!(top && d.name === MANIFEST_FILE)) files += 1
+    }
   }
-  return n
+  await walk('', false)
+  return { entries, files }
+}
+
+const countFiles = async (dir: string): Promise<number> => (await archiveEntries(dir)).files
+
+/** 目录树（或单个文件）的指纹：路径、权限、大小、修改时间、链接目标 */
+async function treeSignature(root: string): Promise<string> {
+  const lines: string[] = []
+  const walk = async (p: string): Promise<void> => {
+    const st = await fs.lstat(p).catch(() => undefined)
+    if (!st) return
+    const rel = path.relative(root, p)
+    if (st.isDirectory()) {
+      lines.push(`${rel}/ ${st.mode}`)
+      for (const name of (await fs.readdir(p)).sort()) await walk(path.join(p, name))
+    } else lines.push(`${rel} ${st.mode} ${st.size} ${st.mtimeMs} ${st.isSymbolicLink() ? await fs.readlink(p) : ''}`)
+  }
+  await walk(root)
+  return createHash('sha256').update(lines.join('\n')).digest('hex')
 }
 
 /** 压缩包条目里的文件数（目录条目以 / 结尾，`./` 前缀去掉）；清单单独返回。 */
@@ -269,7 +315,7 @@ function tarFiles(entries: readonly string[]): { files: number; hasManifest: boo
 }
 
 /** 预检（只读）：worktree 列表、未提交改动、大小、压缩包路径与目标卷剩余空间；空间不足时抛错。 */
-export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed: readonly string[] = []): Promise<ArchivePreview> {
+export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed: readonly string[] = [], removals: readonly string[] = []): Promise<ArchivePreview> {
   const dirBytes = ops.dirBytes ?? duBytes
   const scanned = await scanWorktrees(cfg, ops.projectDir)
   const worktrees: ArchiveWorktreeInfo[] = await Promise.all(
@@ -291,7 +337,7 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed
   const archivePath = path.join(ops.archiveDir, archiveFileName(cfg.slug, (ops.now ?? (() => new Date()))()))
   const freeBytes = await (ops.freeBytes ?? volumeFreeBytes)(ops.archiveDir)
   if (freeBytes < estimatedArchiveBytes) throw new Error(`压缩包目录 ${ops.archiveDir} 所在卷剩余空间不足：需要约 ${estimatedArchiveBytes} 字节，剩余 ${freeBytes} 字节`)
-  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
+  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, removals, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
   return {
     ...(risks.length > 0 ? { risks } : {}),
     slug: cfg.slug,
@@ -345,7 +391,7 @@ export function buildManifest(
 }
 
 /** 把额外打包项复制进数据目录的 extra/ 下（随数据一起打包）。 */
-async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string, progress: (phase: ArchivePhase, item?: string) => void): Promise<ArchiveExtra[]> {
+async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string, progress: (phase: ArchivePhase, item?: string) => void, signatures: Map<string, string>): Promise<ArchiveExtra[]> {
   const extras: ArchiveExtra[] = []
   if (!plan || plan.include.length === 0) return extras
   progress('collecting-extras')
@@ -354,6 +400,7 @@ async function collectExtras(plan: ResolvedPlan | undefined, projectDir: string,
     const archived = extraArchivedPath(i, it.path)
     const dest = path.join(projectDir, archived)
     await fs.mkdir(path.dirname(dest), { recursive: true })
+    signatures.set(it.path, await treeSignature(it.path))
     await fs.cp(it.path, dest, { recursive: true, verbatimSymlinks: true })
     extras.push({ path: it.path, archived, kind: it.kind, reason: it.reason })
   }
@@ -385,16 +432,24 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
 
   // 子仓库里有没确认过的内容：什么都不动（TK-665）
   const doomed = scanned.map((w) => w.dir)
-  const scanOpts = { doomed, packed: (plan?.include ?? []).map((i) => i.path), ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
+  // 清理项也会删：不论在 worktree 还是主仓库目录里，里面的子仓库一样检查（TK-675）
+  const removals = (plan?.cleanup ?? []).map((c) => c.path)
+  const scanOpts = { doomed, removals, packed: (plan?.include ?? []).map((i) => i.path), ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
   const found = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
   const unconfirmed = unconfirmedRisks(found, ops.discard)
   if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
   const risks = lostRisks(found)
   // 复查按「开始时见过的内容」比对：已打包的项在打包期间又改了，也算变了
   const seen = new Set(found.map((r) => r.id))
-  const assertUnchanged = async (dirs: readonly string[]): Promise<void> => {
-    const changed = (await scanNestedRisks(cfg.repoPath, dirs, scanOpts)).filter((r) => !seen.has(r.id))
+  const signatures = new Map<string, string>()
+  const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`)
+  const assertUnchanged = async (dirs: readonly string[], cleanups: readonly string[]): Promise<void> => {
+    const changed = (await scanNestedRisks(cfg.repoPath, dirs, { ...scanOpts, removals: cleanups })).filter((r) => !seen.has(r.id))
     if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
+    // 打包清单里、接下来要删的内容：复制之后改过的不在压缩包里
+    for (const [src, signature] of signatures) {
+      if ([...dirs, ...cleanups].some((d) => overlaps(src, d)) && (await treeSignature(src)) !== signature) throw new Error(`打包清单里的内容在复制之后又变了，未删除：${src}`)
+    }
   }
   const discardedNested = risks.map(({ worktree, repo, kind, count, details }) => ({ worktree, repo, kind, count, details }))
 
@@ -440,7 +495,7 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
       if (sc) w.savedChanges = sc
     }
     // 归档前沟通的额外打包项（§11）：复制失败同样按打包失败处理
-    const extras = await collectExtras(plan, ops.projectDir, progress)
+    const extras = await collectExtras(plan, ops.projectDir, progress, signatures)
     files = await countFiles(ops.projectDir)
     manifest = buildManifest(cfg, worktrees, files, at, ops.appVersion, { extras, cleanup: (plan?.cleanup ?? []).map((c) => ({ path: c.path, reason: c.reason })) })
     if (discardedNested.length > 0) manifest.discardedNested = discardedNested
@@ -450,12 +505,13 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     sealTimeline(ops.projectDir)
     await tar.create(ops.projectDir, partial)
     if (await timelineWritten(ops.projectDir)) throw new Error('打包期间有新消息写入，请重试')
+    if ((await countFiles(ops.projectDir)) !== files) throw new Error('打包期间数据目录里的文件有增减，请重试')
     progress('verifying')
     const listed = tarFiles(await tar.list(partial))
     if (!listed.hasManifest || listed.files !== files) throw new Error(`压缩包校验失败：应有 ${files} 个文件和清单，实际 ${listed.files} 个文件${listed.hasManifest ? '' : '、缺少清单'}`)
     if (await exists(finalPath)) throw new Error(`压缩包 ${finalPath} 已存在`)
     // 删任何东西之前复查（清理项里可能含子仓库）：打包期间内容变了就整个停下
-    await assertUnchanged(doomed)
+    await assertUnchanged(doomed, removals)
     await fs.rename(partial, finalPath)
   } catch (e) {
     await rollback()
@@ -487,8 +543,9 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     progress('removing-worktrees', w.path)
     try {
       // 删别的目录期间内容可能又变了：动它之前再看一遍
-      await assertUnchanged([w.path])
-      await clean(cleanup.filter((c) => inside(roots[i] as string, c.path)))
+      const own = cleanup.filter((c) => inside(roots[i] as string, c.path))
+      await assertUnchanged([w.path], own.map((c) => c.path))
+      await clean(own)
       await remove(cfg.repoPath, w.path)
       removed.push(w.path)
     } catch (e) {
@@ -515,7 +572,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
     failed,
     ...((manifest.extras ?? []).length > 0 ? { extras: (manifest.extras ?? []).length } : {}),
     ...(cleaned.length > 0 ? { cleaned } : {}),
-    ...(discardedNested.length > 0 ? { discardedNested } : {})
+    ...(discardedNested.length > 0 ? { discardedNested } : {}),
+    literal: true
   }
   await fs.writeFile(path.join(ops.projectDir, ARCHIVE_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`)
   progress('done')
@@ -682,7 +740,7 @@ export async function restoreProjectData(cfg: ProjectConfig, ops: RestoreOps): P
   await fs.rm(tmp, { recursive: true, force: true })
   await fs.mkdir(tmp, { recursive: true })
   try {
-    await tar.extract(info.archivePath, tmp)
+    await tar.extract(info.archivePath, tmp, info.literal ? { literal: true } : {})
     let manifest: ArchiveManifest
     try {
       manifest = JSON.parse(await fs.readFile(path.join(tmp, MANIFEST_FILE), 'utf8')) as ArchiveManifest

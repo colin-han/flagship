@@ -934,12 +934,12 @@ export class ProjectLifecycleService {
   }
 
   /** 归档预检（只读）：worktree、未提交改动、大小、压缩包位置与剩余空间（空间不足抛错）。 */
-  async archivePreview(slug: string, packed?: readonly string[]): Promise<ArchivePreview> {
+  async archivePreview(slug: string, packed?: readonly string[], removals?: readonly string[]): Promise<ArchivePreview> {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
-    return previewArchive(cfg, { ...this.archiveOps(cfg, 'archive'), onProgress: undefined }, packed)
+    return previewArchive(cfg, { ...this.archiveOps(cfg, 'archive'), onProgress: undefined }, packed, removals)
   }
 
   /**
@@ -955,7 +955,7 @@ export class ProjectLifecycleService {
         if (!cfg) throw new Error(`项目 ${slug} 不存在`)
         if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
         // 子仓库里有没确认过的内容：连项目都不停（TK-665）
-        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps, opts.plan?.include.map((i) => i.path)), opts.discard)
+        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps, opts.plan?.include.map((i) => i.path), opts.plan?.cleanup.map((i) => i.path)), opts.discard)
         if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
