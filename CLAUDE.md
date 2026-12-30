@@ -38,7 +38,7 @@ volta run yarn check:merge
 | 什么时候 | 跑什么 |
 |---|---|
 | **每次合并**（轻量段） | `yarn check:merge`：lint 与类型检查、全部普通测试、**与这次改动有关的**耗时测试 |
-| **全量测试**（每晚、阶段完成前、手动） | `yarn test:slow`（全部耗时测试）和 `yarn e2e` |
+| **全量测试**（每晚、阶段完成前、手动） | `yarn lint`、`yarn typecheck`、`yarn test`（全部单元测试）和 `yarn e2e` |
 | **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` 不能改成只跑一部分 |
 
 - **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。

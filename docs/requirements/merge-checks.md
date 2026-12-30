@@ -48,7 +48,7 @@ flagship 仓库自己的检查分三层，见 §7。
   - 全量测试的命令最多 20 条、每条 ≤500 字符；`retry` 里必须有 `{files}`，且不能写在引号里；
   - 不允许出现未知字段；空的 `tiers` 和空白的 `notes` 会被省略。
 - **没设置**（字段缺省）：提示词里给回退说明（见 §3）。
-- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；全量测试为 `yarn test:slow`、`yarn e2e`。分层的理由见 §7。
+- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；全量测试应设为 lint、typecheck、`yarn test`、`yarn e2e`（推荐值见 `.flagship/settings-develop.json`）。分层的理由见 §7。
 
 ## 3. 注入提示词
 
@@ -120,7 +120,7 @@ flagship 仓库自己的检查分三层，见 §7。
 |---|---|---|
 | worker 提交前 | `yarn check:merge --related` | lint、类型检查、与改动有关的普通测试和耗时测试 |
 | 每次合并 | `yarn check:merge` | lint、类型检查、**全部**普通测试、与改动有关的耗时测试 |
-| 全量测试 | `yarn test:slow`、`yarn e2e` | 全部耗时测试、端到端测试 |
+| 全量测试 | `yarn lint`、`yarn typecheck`、`yarn test`、`yarn e2e` | 全部检查、单元测试和端到端测试 |
 | 发布前 | `yarn test` | 全部测试；发布脚本与安装脚本固定用它 |
 
 **两组测试的分工（TK-576）**：机器忙时变慢的是启动进程和读写文件，不是计算，所以两类都要少。
