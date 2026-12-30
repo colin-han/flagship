@@ -122,7 +122,7 @@ export function readinessItems(t: Task, all: readonly Task[], now: number, phase
     out.push({ kind: 'subtasks', key: 'subtasks', text: total === 0 ? '还没有子任务，等 Architect 拆分' : `等子任务完成（${finished}/${total}）`, skip: 'never' })
   }
   const parent = t.parentId === undefined ? undefined : all.find((x) => x.id === t.parentId)
-  if (parent) out.push(...dependencyItems(parent, all, `（主任务 ${parent.id} 的依赖）`))
+  if (parent) out.push(...dependencyItems(parent, all, `（父任务 ${parent.id} 的依赖）`))
   out.push(...dependencyItems(t, all))
   const until = t.notBefore === undefined ? NaN : Date.parse(t.notBefore)
   if (until > now) out.push({ kind: 'time', key: 'time', text: `到${whenOf(until, now)}`, skip: 'direct', ...(t.pausedReason ? { note: t.pausedReason } : {}) })

@@ -4,16 +4,16 @@ import { join } from 'node:path'
 import { recordExec } from '../execStats'
 
 /**
- * Artifact 由 app 代写并提交到集成目录（检出主工作分支的目录，TK-339）：
+ * Artifact 由 app 代写并提交到主工作目录（检出主工作分支的目录，TK-339）：
  * - 持有 `<git common dir>/flagship-artifact.lock`（原子创建；先取自己的锁再检查发布锁，与 release.sh「先写发布锁再等 artifact 锁」配对，不会互相卡死）；
- * - 集成目录存在 MERGE_HEAD（reviewer 正在合并）或有 `flagship-release.lock`（发布同步中）这类**暂时性**原因：放开锁，指数退避后重试，总等待上限约 10 分钟，超时报错；
- *   集成目录检出的不是主工作分支这类**不会自己消失**的原因：立即报错并写明下一步（TK-531，不再等 10 分钟、也不让 MCP 侧显示成超时）；
+ * - 主工作目录存在 MERGE_HEAD（reviewer 正在合并）或有 `flagship-release.lock`（发布同步中）这类**暂时性**原因：放开锁，指数退避后重试，总等待上限约 10 分钟，超时报错；
+ *   主工作目录检出的不是主工作分支这类**不会自己消失**的原因：立即报错并写明下一步（TK-531，不再等 10 分钟、也不让 MCP 侧显示成超时）；
  * - 只 `git add` / `git commit` 涉及的路径；不 push，不加 --no-verify（钩子对 md / json 跳过 eslint / typecheck，但仍会做敏感信息扫描，命中则提交失败）。
  */
 
 export const ARTIFACT_LOCK = 'flagship-artifact.lock'
 export const RELEASE_LOCK = 'flagship-release.lock'
-/** artifact 锁内容里的标记：持有者是集成目录的 worktree 初始化（内容为 `<pid> <时间> <标记>`） */
+/** artifact 锁内容里的标记：持有者是主工作目录的 worktree 初始化（内容为 `<pid> <时间> <标记>`） */
 export const SETUP_LOCK_MARK = 'worktree-setup'
 /** 锁文件超过这个时间仍在，视为上次进程崩溃遗留，直接清除 */
 export const STALE_LOCK_MS = 30 * 60_000
@@ -64,20 +64,20 @@ async function mustGit(deps: ArtifactGitDeps, cwd: string, args: readonly string
   return r.stdout
 }
 
-/** 集成目录当前不能提交的原因；permanent = 不会自己消失（等多久都一样），调用方应立即报错而不是退避等待。 */
+/** 主工作目录当前不能提交的原因；permanent = 不会自己消失（等多久都一样），调用方应立即报错而不是退避等待。 */
 export interface BlockedInfo {
   reason: string
   permanent: boolean
 }
 
-/** 集成目录当前不能提交的原因（发布同步 / 正在合并 / 主工作分支没检出）；可以提交返回 undefined。 */
+/** 主工作目录当前不能提交的原因（发布同步 / 正在合并 / 主工作分支没检出）；可以提交返回 undefined。 */
 export async function blockedInfo(repo: string, mainBranch: string, commonDir: string, deps: ArtifactGitDeps): Promise<BlockedInfo | undefined> {
   if (await exists(join(commonDir, RELEASE_LOCK))) return { reason: '发布脚本正在同步主工作分支（flagship-release.lock）', permanent: false }
   const mergeHead = (await deps.git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])).stdout.trim()
-  if (mergeHead && (await exists(mergeHead))) return { reason: '集成目录正在合并（MERGE_HEAD）', permanent: false }
+  if (mergeHead && (await exists(mergeHead))) return { reason: '主工作目录正在合并（MERGE_HEAD）', permanent: false }
   const branch = (await deps.git(repo, ['branch', '--show-current'])).stdout.trim()
   if (branch !== mainBranch) {
-    return { reason: `集成目录 ${repo} 当前不在主工作分支 ${mainBranch}（是 ${branch || '游离 HEAD'}）；请在该目录切回 ${mainBranch}，或把它检出的分支换走后重试`, permanent: true }
+    return { reason: `主工作目录 ${repo} 当前不在主工作分支 ${mainBranch}（是 ${branch || '游离 HEAD'}）；请在该目录切回 ${mainBranch}，或把它检出的分支换走后重试`, permanent: true }
   }
   return undefined
 }
@@ -135,8 +135,8 @@ export async function tryAcquire(lock: string, now: number, mark?: string): Prom
 const chains = new Map<string, Promise<unknown>>()
 
 /**
- * 在集成目录可提交时持锁执行 fn：取得 artifact 锁后检查发布锁 / MERGE_HEAD / 当前分支，不满足则放开锁、退避重试（1s 起倍增、单次上限 60s），
- * 超过 waitLimitMs 报错；不会自己消失的原因（主工作分支不在集成目录）立即报错。
+ * 在主工作目录可提交时持锁执行 fn：取得 artifact 锁后检查发布锁 / MERGE_HEAD / 当前分支，不满足则放开锁、退避重试（1s 起倍增、单次上限 60s），
+ * 超过 waitLimitMs 报错；不会自己消失的原因（主工作分支不在主工作目录）立即报错。
  */
 export function withArtifactLock<T>(repo: string, mainBranch: string, fn: () => Promise<T>, deps: ArtifactGitDeps, waitLimitMs = DEFAULT_WAIT_LIMIT_MS): Promise<T> {
   const run = async (): Promise<T> => {
@@ -156,15 +156,15 @@ export function withArtifactLock<T>(repo: string, mainBranch: string, fn: () => 
           }
         }
         await unlink(lock).catch(() => undefined)
-        if (blocked.permanent) throw new Error(`集成目录不能提交 artifact：${blocked.reason}`)
+        if (blocked.permanent) throw new Error(`主工作目录不能提交 artifact：${blocked.reason}`)
         reason = blocked.reason
       } else if (await heldBySetup(lock)) {
         // 初始化有自己的超时，结束后一定放锁：一直等，不计入等待上限
-        reason = '集成目录正在执行 worktree 初始化'
+        reason = '主工作目录正在执行 worktree 初始化'
         start = deps.now()
       } else reason = '另一个 artifact 写入正在进行（flagship-artifact.lock）'
       const waited = deps.now() - start
-      if (waited + delay > waitLimitMs) throw new Error(`集成目录暂时不能提交 artifact，已等待 ${Math.round(waited / 1000)} 秒：${reason}`)
+      if (waited + delay > waitLimitMs) throw new Error(`主工作目录暂时不能提交 artifact，已等待 ${Math.round(waited / 1000)} 秒：${reason}`)
       deps.onWait?.(reason, delay)
       await deps.sleep(delay)
       delay = Math.min(delay * 2, 60_000)

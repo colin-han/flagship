@@ -210,7 +210,7 @@ export function evaluatePreflight(facts: PreflightFacts, input: PreflightInput):
     items.push({ id: 'commits', level: 'ok', title: '已有提交' })
     items.push(
       facts.dirtyCount > 0
-        ? { id: 'clean', level: 'warn', title: `工作区不干净（${facts.dirtyCount} 项未提交）`, detail: '只是警告，不阻止创建；agent 的 worktree 不受影响，但集成目录建议保持干净' }
+        ? { id: 'clean', level: 'warn', title: `工作区不干净（${facts.dirtyCount} 项未提交）`, detail: '只是警告，不阻止创建；agent 的 worktree 不受影响，但主工作目录建议保持干净' }
         : { id: 'clean', level: 'ok', title: '工作区干净' }
     )
     items.push(branchItem(facts, 'mainBranch', input.mainBranch, '主工作分支', false))

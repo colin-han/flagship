@@ -42,7 +42,7 @@ export const PROJECT_SETTING_ITEMS = [
   { id: 'worktreeTimeout', section: 'worktree', label: '初始化超时', hint: 'worktree 初始化命令的超时秒数', fields: ['timeoutSec'], words: ['超时', 'timeout'] },
   { id: 'mergeChecks', section: 'merge', label: '合并前检查', hint: '合并前运行的检查命令，可按改动文件分档', fields: ['mergeChecks'], words: ['检查命令', '测试', '压力段', 'lint'] },
   { id: 'appMerge', section: 'merge', label: 'app 自动合并', hint: '停用 reviewer，由 app 合并和执行检查', fields: ['appMerge'], words: ['reviewer', '合并'] },
-  { id: 'quarantine', section: 'merge', label: '集成目录隔离区', hint: '查看并恢复从集成目录移走的未跟踪文件', fields: [], words: ['隔离', '恢复文件'] },
+  { id: 'quarantine', section: 'merge', label: '主工作目录隔离区', hint: '查看并恢复从主工作目录移走的未跟踪文件', fields: [], words: ['隔离', '恢复文件'] },
   { id: 'repoSettings', section: 'repo', label: '仓库中的设置', hint: '把可移植设置写进仓库，或从仓库应用到本机', fields: [], words: ['同步', '导出', '导入'] }
 ] as const satisfies ReadonlyArray<ProjectSettingItem>
 

@@ -64,7 +64,7 @@ export interface ReleaseCheckInput {
 export async function checkReleases(input: ReleaseCheckInput): Promise<string[]> {
   const deps = input.deps ?? realDeps
   const status = new Map(input.tasks.map((t) => [t.id, t.status]))
-  // 主任务还没合回（或被取消）的子任务只在主任务分支上，不参与发布判定
+  // 父任务还没合回（或被取消）的子任务只在父任务分支上，不参与发布判定
   const landed = (t: Task): boolean => t.parentId === undefined || status.get(t.parentId) === 'merged' || status.get(t.parentId) === 'released'
   const merged = input.tasks.filter((t) => t.status === 'merged' && landed(t))
   if (merged.length === 0) return []

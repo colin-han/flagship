@@ -295,11 +295,11 @@ describe('模型单价与实际模型（TK-263）', () => {
   })
 })
 
-describe('主任务与子任务', () => {
+describe('父任务与子任务', () => {
   const main = (o: Partial<Task> = {}): Task => lv('TK-1', 2, 'P1', { main: { tentative: false }, ...o })
   const sub = (id: string, o: Partial<Task> = {}): Task => lv(id, 2, 'P1', { parentId: 'TK-1', ...o })
 
-  it('主任务等子任务全部完成；主任务自己的依赖没满足时子任务也等', () => {
+  it('父任务等子任务全部完成；父任务自己的依赖没满足时子任务也等', () => {
     expect(plan([main()], [w('a', 'H')]).waits['TK-1']).toBe('还没有子任务，等 Architect 拆分')
     const r = plan([main(), sub('TK-2', { status: 'merged' }), sub('TK-3')], [w('a', 'H'), w('b', 'H')])
     expect([r.waits['TK-1'], r.assignments.map((x) => x.taskId)]).toEqual(['等子任务完成（1/2）', ['TK-3']])

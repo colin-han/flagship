@@ -6,7 +6,7 @@ import type { SkillEntry } from '../../shared/skills'
 
 /**
  * 扫描主入口 `/` 可用的 skill（TK-337，D-63）。只读文件，不执行任何东西；单个文件解析失败跳过并记日志。
- * - 项目级（主工作分支的 worktree，即集成目录）：`.claude/skills/<名>/SKILL.md`、`.claude/commands/` 下的 .md（子目录映射为 `dir:name`）、`.agents/skills/<名>/SKILL.md`；
+ * - 项目级（主工作分支的 worktree，即主工作目录）：`.claude/skills/<名>/SKILL.md`、`.claude/commands/` 下的 .md（子目录映射为 `dir:name`）、`.agents/skills/<名>/SKILL.md`；
  * - 用户级：`~/.claude/skills`、`~/.claude/commands`、`~/.agents/skills`，规则同上；
  * - 插件：`~/.claude/settings.json` 的 enabledPlugins + `~/.claude/plugins/installed_plugins.json` 的安装路径，扫描其 `skills/<名>/SKILL.md` 与 `commands/` 下的 .md，名字 `插件名:skill`；Flagship 给会话禁用的插件不列出。
  * 同名优先级：项目 > 用户；同级同名 `.claude` 优先于 `.agents`。插件带前缀，不与前两类冲突。
@@ -16,8 +16,8 @@ export interface ScanDeps {
   /** 项目的仓库目录：只用来匹配 Claude Code 登记的项目级插件安装（`projectPath`），不在这里读工作区文件 */
   repoPath: string
   /**
-   * 扫描项目级 skill 的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48）：项目级 skill 是主工作分支上的文件，
-   * 仓库目录检出的可能是别的分支。不给 = 用 repoPath（项目创建等还没有集成目录的场合）；null = 集成目录还没创建，不扫项目级。
+   * 扫描项目级 skill 的目录 = 主工作目录（检出主工作分支的目录，本机看板 TK-48）：项目级 skill 是主工作分支上的文件，
+   * 仓库目录检出的可能是别的分支。不给 = 用 repoPath（项目创建等还没有主工作目录的场合）；null = 主工作目录还没创建，不扫项目级。
    */
   projectDir?: string | null
   /** 默认 os.homedir() */

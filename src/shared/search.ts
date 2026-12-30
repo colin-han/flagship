@@ -47,7 +47,7 @@ export interface SearchDoc {
   label: string
   /** 编号数字（编号模式前缀匹配用）；没有编号为 undefined */
   num?: number
-  /** 子任务所属主任务的 key：命中子任务时主任务一起列出 */
+  /** 子任务所属父任务的 key：命中子任务时父任务一起列出 */
   parentKey?: string
   /** 名字（agent / Monitor / scheduler 显示名、阶段名）与其拼音首字母（小写） */
   name?: string
@@ -91,7 +91,7 @@ export interface SearchHit {
   /** 命中位置（内容 / 历史记录），如“正文”“进展记录 · 11-25” */
   where?: string
   snippet?: SearchSnippet
-  /** 排在所属主任务下面的子任务 */
+  /** 排在所属父任务下面的子任务 */
   under?: boolean
 }
 
@@ -274,7 +274,7 @@ export function toHit(s: Pick<Scored, 'doc' | 'tier' | 'where' | 'snippet'>): Se
   return { doc, tier: s.tier, ...(s.where ? { where: s.where } : {}), ...(s.snippet ? { snippet: s.snippet } : {}) }
 }
 
-/** 子任务和它的主任务排在一起：主任务（命中与否）在前，取组内第一个相关命中的位置。 */
+/** 子任务和它的父任务排在一起：父任务（命中与否）在前，取组内第一个相关命中的位置。 */
 function withParents(hits: readonly Scored[], docs: readonly SearchDoc[]): SearchHit[] {
   const byKey = new Map(docs.filter((d) => d.kind === 'task').map((d) => [d.key, d]))
   const found = new Map(hits.map((h) => [h.doc.key, h]))

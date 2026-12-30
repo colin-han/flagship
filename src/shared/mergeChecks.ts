@@ -153,7 +153,7 @@ function normalizeQuick(raw: unknown): QuickChecks | undefined {
   return { ...(commands.length > 0 ? { commands } : {}), ...(testCommand !== undefined ? { testCommand } : {}), ...(testFiles.length > 0 ? { testFiles } : {}) }
 }
 
-/** 把主工作分支同步进主任务分支后跑的检查：直改检查就是 lint 和类型检查；没设就按改动选档。 */
+/** 把主工作分支同步进父任务分支后跑的检查：直改检查就是 lint 和类型检查；没设就按改动选档。 */
 export function syncCheckCommands(mc: MergeChecks | undefined, files: readonly string[]): readonly string[] {
   const quick = mc?.quick?.commands
   if (quick?.length) return quick.map((c) => fillFiles(c, files))

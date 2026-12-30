@@ -21,13 +21,13 @@ const ROW_BATCH = 500
 
 /**
  * 文件页顶部的一行小字：正在浏览的是哪个目录、哪个分支（本机看板 TK-47）。
- * 文件树看的是集成目录（检出主工作分支的目录），不一定是项目的仓库目录 repoPath——两者不一致时一眼能看出来。
+ * 文件树看的是主工作目录（检出主工作分支的目录），不一定是项目的仓库目录 repoPath——两者不一致时一眼能看出来。
  */
 export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): React.JSX.Element {
   const slug = useStore((s) => s.currentSlug) ?? ''
   const info = useIntegrationDir(slug, refreshToken)
   if (info === undefined) return <div className="file-tree-location file-tree-location-pending" data-testid="file-tree-location" />
-  const label = info.exists ? `主工作分支 ${info.branch}` : `主工作分支 ${info.branch} · 集成目录尚未创建`
+  const label = info.exists ? `主工作分支 ${info.branch}` : `主工作分支 ${info.branch} · 主工作目录尚未创建`
   const differs = info.dir !== info.repoPath
   return (
     <div className="file-tree-location" data-testid="file-tree-location" title={`${label}\n${info.dir}${differs ? `\n（项目的仓库目录是 ${info.repoPath}，文件页不浏览它）` : ''}`}>
@@ -39,7 +39,7 @@ export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): 
   )
 }
 
-/** 右栏「文件」页（TK-32）：集成目录文件树，点文件在详情面板预览；md / html 已绑定讨论的直接打开该讨论。 */
+/** 右栏「文件」页（TK-32）：主工作目录文件树，点文件在详情面板预览；md / html 已绑定讨论的直接打开该讨论。 */
 export function FileTreeTab({ visible }: { visible: boolean }): React.JSX.Element {
   const slug = useStore((s) => s.currentSlug) ?? ''
   return <FileTreeBody key={slug} slug={slug} visible={visible} />
@@ -66,7 +66,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
   const [compact, setCompact] = useState(() => loadCompactEnabled(localStorage))
   const fetchedAt = useRef(0)
   const loadingRef = useRef(false)
-  // 每次刷新（无论成败）都递增：作为集成目录信息的 refreshToken，让位置小字不落后于文件列表（TK-52）
+  // 每次刷新（无论成败）都递增：作为主工作目录信息的 refreshToken，让位置小字不落后于文件列表（TK-52）
   const [loadSeq, setLoadSeq] = useState(0)
   const containerRef = useRef<HTMLDivElement | null>(null)
   // 分批渲染（本机看板 TK-45）：一次性渲染上万行会明显卡顿（19000 行实测约 5.1s），先渲染首批、滚动到底再续；
@@ -526,7 +526,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
           这个目录里还没有文件
         </div>
       ) : (
-        <div className="file-tree" role="tree" aria-label="集成目录文件树" ref={containerRef} onKeyDown={onTreeKeyDown} data-testid="file-tree">
+        <div className="file-tree" role="tree" aria-label="主工作目录文件树" ref={containerRef} onKeyDown={onTreeKeyDown} data-testid="file-tree">
           {visibleRows.map(renderRow)}
           {rows.length > visibleRows.length ? (
             <div className="file-tree-filter-info" data-testid="file-tree-more">

@@ -89,7 +89,7 @@ export const ITEMS: readonly SettingItem[] = [
 
   { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位（H / M / L）的 worker 能接哪些难度级别的任务，见下表；对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
   { id: 'taskReviewIntervalMin', section: 'tasks', label: 'task-manager 走查间隔（分钟）', hint: '0 = 关闭；打开了「消息直达 Architect」的项目不走查', fields: ['taskReviewIntervalMin'], keys: ['taskReviewIntervalMin'], words: ['走查', '巡检'] },
-  { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、集成目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
+  { id: 'watchdogEnabled', section: 'tasks', label: '会话异常巡检', hint: '检测卡住、离线、主工作目录不干净等问题并告警；阈值见下方', fields: ['watchdogEnabled', 'watchdog'], keys: ['watchdog'], words: ['巡检', 'watchdog', '告警'] },
   ...THRESHOLD_ITEMS,
 
   { id: 'autoUpdate', section: 'release', label: '自动更新', hint: '发布分支前进时自动构建、安装并重启', fields: ['autoUpdate'], keys: ['autoUpdate'], words: ['发布', '升级'] },

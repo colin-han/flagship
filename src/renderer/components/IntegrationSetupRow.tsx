@@ -4,7 +4,7 @@ import type { IntegrationSetupView } from '../../shared/integrationSetup'
 const STATE_LABEL: Record<IntegrationSetupView['state'], string> = { none: '未初始化', running: '进行中', success: '成功', failed: '失败' }
 const POLL_MS = 2000
 
-/** 项目设置里集成目录的 worktree 初始化状态与手动重跑。 */
+/** 项目设置里主工作目录的 worktree 初始化状态与手动重跑。 */
 export function IntegrationSetupRow() {
   const [view, setView] = useState<IntegrationSetupView>()
   const [error, setError] = useState<string>()
@@ -37,7 +37,7 @@ export function IntegrationSetupRow() {
   return (
     <div className="integration-setup" data-testid="integration-setup">
       <div className="integration-setup-head">
-        <strong>集成目录</strong>
+        <strong>主工作目录</strong>
         <span className={`integration-setup-state ${view.state}`} data-testid="integration-setup-state">
           {view.command === undefined ? '未配置命令' : STATE_LABEL[view.state]}
         </span>
@@ -47,7 +47,7 @@ export function IntegrationSetupRow() {
       </div>
       <span className="mono hint">{view.dir}</span>
       {!view.exists ? <span className="hint">目录尚未创建，创建时会自动执行。</span> : null}
-      {view.isRepoDir ? <span className="hint">集成目录就是项目的仓库目录，不会自动执行，需要时点「重新运行」。</span> : null}
+      {view.isRepoDir ? <span className="hint">主工作目录就是项目的仓库目录，不会自动执行，需要时点「重新运行」。</span> : null}
       {view.state === 'failed' && view.error ? <span className="field-error">{view.error}</span> : null}
       {view.state === 'failed' && view.logTail ? <pre className="integration-setup-log">{view.logTail}</pre> : null}
       {view.logFile ? (

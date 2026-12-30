@@ -437,16 +437,16 @@ export class WorkerConfigService {
   }
 
   /**
-   * 设置文件所在的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
-   * 仓库目录检出的可能是别的分支，读写都不能碰它。集成目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
-   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「集成目录尚未创建」。
+   * 设置文件所在的目录 = 主工作目录（检出主工作分支的目录，本机看板 TK-48），不是项目的仓库目录 repoPath：
+   * 仓库目录检出的可能是别的分支，读写都不能碰它。主工作目录还没创建时读取退回仓库目录——readFromRepo 在那里只会走
+   * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「主工作目录尚未创建」。
    */
   private async settingsRepoDir(ctx: ProjectContext): Promise<string> {
     const loc = await integrationLocationOfCtx(ctx)
     return loc.exists ? loc.dir : ctx.cfg.repoPath
   }
 
-  /** 「保存到仓库」写入的目录：必须是已经存在的集成目录，否则直接说明原因（不写仓库目录）。 */
+  /** 「保存到仓库」写入的目录：必须是已经存在的主工作目录，否则直接说明原因（不写仓库目录）。 */
   private async settingsRepoDirForWrite(ctx: ProjectContext): Promise<string> {
     const loc = await integrationLocationOfCtx(ctx)
     if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
@@ -477,7 +477,7 @@ export class WorkerConfigService {
     return { status: 'diff', digest, savedAt: file.savedAt, diff }
   }
 
-  /** 「保存到仓库」：序列化当前可移植字段写入集成目录并提交；内容一致时不提交。 */
+  /** 「保存到仓库」：序列化当前可移植字段写入主工作目录并提交；内容一致时不提交。 */
   async saveRepoProjectSettings(windowId: WindowId): Promise<RepoSettingsSaveResult> {
     const ctx = this.h.requireBound(windowId)
     const text = serializeProjectSettings(ctx.cfg)
@@ -814,7 +814,7 @@ export class WorkerConfigService {
     const { cfg: changed, roles } = migrateDefaultSessionsToIntegration(cfg)
     if (roles.length === 0) return { cfg, roles }
     const saved = await this.h.store.update(cfg.slug, () => changed)
-    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为集成目录（TK-49）`)
+    console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为主工作目录（TK-49）`)
     return { cfg: saved, roles }
   }
 
@@ -869,9 +869,9 @@ export class WorkerConfigService {
 }
 
 /**
- * triage / task-manager 的默认工作目录从仓库目录改为集成目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
+ * triage / task-manager 的默认工作目录从仓库目录改为主工作目录（TK-49，本机看板）：旧项目里仍是 `cwd: 'repo'` 的这两个角色
  * 改为 `integration`。纯函数（不写盘）；一次性、幂等——已经是 integration 或被用户自定义成别的值的角色不动。
- * 集成目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
+ * 主工作目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
  */
 export function migrateDefaultSessionsToIntegration(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
   const targets = cfg.sessions.filter((s) => (s.role === 'triage' || s.role === 'task-manager') && s.cwd === 'repo')

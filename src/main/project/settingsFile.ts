@@ -13,7 +13,7 @@ import { parseProjectSettings, settingsFileName } from '../../shared/projectSett
 export const settingsFilePathOf = (mainBranch: string): string => settingsFileName(mainBranch)
 
 /**
- * 读仓库里的设置文件：主工作分支在集成目录检出时直接读工作区文件；
+ * 读仓库里的设置文件：主工作分支在主工作目录检出时直接读工作区文件；
  * 否则（如新建项目预填时仓库检出在别的分支）用 `git show <主工作分支>:<路径>` 读；
  * 都没有返回 undefined。
  */
@@ -34,9 +34,9 @@ export interface SaveResult {
 }
 
 /**
- * 把设置文件文本写进集成目录（检出主工作分支的目录）并提交这一个路径。
+ * 把设置文件文本写进主工作目录（检出主工作分支的目录）并提交这一个路径。
  * 设置内容（settings 字段）与仓库里现有文件完全一致时不提交（savedAt 是本次保存的时间，
- * 内容没变就不该产生无意义的新提交）。集成目录暂时不能提交（发布同步 / 正在合并）时按
+ * 内容没变就不该产生无意义的新提交）。主工作目录暂时不能提交（发布同步 / 正在合并）时按
  * artifactGit 的退避逻辑等待，超过 waitLimitMs（默认 10 分钟）报错。
  */
 export async function saveToRepo(repoPath: string, mainBranch: string, text: string, deps: ArtifactGitDeps, waitLimitMs?: number): Promise<SaveResult> {

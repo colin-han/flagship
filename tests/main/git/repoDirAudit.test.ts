@@ -17,7 +17,7 @@ import { makeSplitRepo } from './splitRepo'
 /**
  * 「除发布与项目创建外，Flagship 不动仓库目录」的回归用例（本机看板 TK-48）：
  * 项目设置文件、图标、项目级 skill、巡检找嵌套仓库、自动更新的脚本，在「仓库目录检出 main、主工作分支 feature/x 在另一个 worktree」
- * 的项目里都只读写集成目录，仓库目录的工作区与当前分支不变。真实 git 仓库上的用例，见 tests/helpers/timeouts.ts。
+ * 的项目里都只读写主工作目录，仓库目录的工作区与当前分支不变。真实 git 仓库上的用例，见 tests/helpers/timeouts.ts。
  */
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -64,19 +64,19 @@ const split = async (opts: { created?: boolean } = {}): Promise<Rig> => {
 
 const gitDeps = { git: realGit(), sleep: async () => undefined, now: () => Date.now() }
 
-describe('V1 项目设置文件：读写与提交都在集成目录', () => {
+describe('V1 项目设置文件：读写与提交都在主工作目录', () => {
   const service = (t: Rig): WorkerConfigService =>
     new WorkerConfigService({ requireBound: () => t.ctx, deps: { artifactGit: gitDeps }, baseEnv: process.env } as unknown as WorkerConfigServiceHost)
 
   it(
-    '「保存到仓库」把文件写进集成目录、提交落在主工作分支；仓库目录的 HEAD、分支、工作区、历史都没变',
+    '「保存到仓库」把文件写进主工作目录、提交落在主工作分支；仓库目录的 HEAD、分支、工作区、历史都没变',
     async () => {
       const t = await split()
       const before = t.main()
       const r = await service(t).saveRepoProjectSettings(1)
       expect(r.commit).toBeTruthy()
       const rel = settingsFileName('feature/x')
-      // 文件在集成目录里，提交在 feature/x 上，只提交这一个路径
+      // 文件在主工作目录里，提交在 feature/x 上，只提交这一个路径
       expect(JSON.parse(await fs.readFile(join(t.integration, rel), 'utf8')).settings).toMatchObject({ name: 'Demo', sessions: [{ role: 'triage' }] })
       expect(t.git(t.integration, 'branch', '--show-current').trim()).toBe('feature/x')
       expect(t.git(t.integration, 'show', '--name-only', '--format=%s', 'HEAD').trim().split('\n').filter((l) => l !== '')).toEqual([`chore(flagship): 更新项目设置（feature/x）`, rel])
@@ -93,7 +93,7 @@ describe('V1 项目设置文件：读写与提交都在集成目录', () => {
   )
 
   it(
-    '「读取 / 比较」读的是集成目录里的文件，不是仓库目录里别的分支上的那份',
+    '「读取 / 比较」读的是主工作目录里的文件，不是仓库目录里别的分支上的那份',
     async () => {
       const t = await split()
       const rel = settingsFileName('feature/x')
@@ -106,22 +106,22 @@ describe('V1 项目设置文件：读写与提交都在集成目录', () => {
       await svc.saveRepoProjectSettings(1)
       const view = await svc.compareRepoProjectSettings(1)
       expect(view.status).toBe('identical')
-      // 集成目录里的文件被改了（未提交）：读到的是工作区里改过的那份
+      // 主工作目录里的文件被改了（未提交）：读到的是工作区里改过的那份
       const saved = JSON.parse(await fs.readFile(join(t.integration, rel), 'utf8')) as { settings: Record<string, unknown> }
-      await t.put(t.integration, rel, `${JSON.stringify({ ...saved, settings: { ...saved.settings, goal: '集成目录里改过' } }, null, 2)}\n`)
-      expect(await svc.compareRepoProjectSettings(1)).toMatchObject({ status: 'diff', diff: expect.arrayContaining([expect.objectContaining({ path: 'goal', repo: '"集成目录里改过"' })]) })
+      await t.put(t.integration, rel, `${JSON.stringify({ ...saved, settings: { ...saved.settings, goal: '主工作目录里改过' } }, null, 2)}\n`)
+      expect(await svc.compareRepoProjectSettings(1)).toMatchObject({ status: 'diff', diff: expect.arrayContaining([expect.objectContaining({ path: 'goal', repo: '"主工作目录里改过"' })]) })
       expect(await fs.readFile(join(t.repo, rel), 'utf8')).toContain('main 上的旧设置')
     },
     T
   )
 
   it(
-    '集成目录尚未创建：保存报「集成目录尚未创建」，不写仓库目录；读取只走 git show（没有就是 missing）',
+    '主工作目录尚未创建：保存报「主工作目录尚未创建」，不写仓库目录；读取只走 git show（没有就是 missing）',
     async () => {
       const t = await split({ created: false })
       const before = t.main()
       const svc = service(t)
-      await expect(svc.saveRepoProjectSettings(1)).rejects.toThrow('集成目录尚未创建')
+      await expect(svc.saveRepoProjectSettings(1)).rejects.toThrow('主工作目录尚未创建')
       expect(await svc.compareRepoProjectSettings(1)).toEqual({ status: 'missing' })
       expect(t.main()).toEqual(before)
       await expect(fs.stat(join(t.repo, '.flagship'))).rejects.toThrow()
@@ -130,14 +130,14 @@ describe('V1 项目设置文件：读写与提交都在集成目录', () => {
   )
 })
 
-describe('V2 项目图标：已有项目在集成目录里找', () => {
+describe('V2 项目图标：已有项目在主工作目录里找', () => {
   const SVG_A = '<svg xmlns="http://www.w3.org/2000/svg"><title>a</title></svg>'
   const SVG_MAIN = '<svg xmlns="http://www.w3.org/2000/svg"><title>main only</title></svg>'
   const service = (t: Rig): ProjectIconService => {
     const host = { contexts: new Map(), deps: {}, store: { get: async (slug: string) => (slug === t.cfg.slug ? t.cfg : undefined) } } as unknown as ProjectIconServiceHost
     return new ProjectIconService(host)
   }
-  /** 集成目录里有 resources/logo.svg 与 docs/icon-dark.png；仓库目录（main）里只有 only-main-logo.svg */
+  /** 主工作目录里有 resources/logo.svg 与 docs/icon-dark.png；仓库目录（main）里只有 only-main-logo.svg */
   const withIcons = async (t: Rig): Promise<void> => {
     await t.put(t.integration, 'resources/logo.svg', SVG_A)
     await t.put(t.integration, 'docs/icon-dark.png', 'x')
@@ -145,7 +145,7 @@ describe('V2 项目图标：已有项目在集成目录里找', () => {
   }
 
   it(
-    '项目图标、预览、候选、相对路径换算都只看集成目录；项目还不存在时（slug 为空）才按界面给的仓库目录找',
+    '项目图标、预览、候选、相对路径换算都只看主工作目录；项目还不存在时（slug 为空）才按界面给的仓库目录找',
     async () => {
       const t = await split()
       await withIcons(t)
@@ -156,9 +156,9 @@ describe('V2 项目图标：已有项目在集成目录里找', () => {
       // 只在 main 上有的文件：对主工作分支来说不存在
       expect(await svc.previewIconFile('demo', t.repo, 'only-main-logo.svg')).toMatchObject({ ok: false, reason: '文件不存在：only-main-logo.svg' })
       expect(await svc.previewIconFile('demo', t.repo, 'resources/logo.svg')).toMatchObject({ ok: true })
-      // 候选列表来自集成目录
+      // 候选列表来自主工作目录
       expect(await svc.listIconCandidates('demo', t.repo)).toEqual(['docs/icon-dark.png', 'resources/logo.svg'])
-      // 相对路径：集成目录里的文件能换算；仓库目录里的文件不在「项目的集成目录」内
+      // 相对路径：主工作目录里的文件能换算；仓库目录里的文件不在「项目的主工作目录」内
       expect(await svc.relativizeIconFile('demo', t.repo, join(t.integration, 'resources', 'logo.svg'))).toEqual({ path: 'resources/logo.svg' })
       expect(await svc.relativizeIconFile('demo', t.repo, join(t.repo, 'only-main-logo.svg'))).toMatchObject({ error: expect.stringContaining('不在项目仓库目录内') })
       expect(await svc.iconRootDir('demo', t.repo)).toBe(t.integration)
@@ -173,25 +173,25 @@ describe('V2 项目图标：已有项目在集成目录里找', () => {
   )
 
   it(
-    '集成目录尚未创建：给出原因，不退回仓库目录',
+    '主工作目录尚未创建：给出原因，不退回仓库目录',
     async () => {
       const t = await split({ created: false })
       await t.put(t.repo, 'logo.svg', SVG_MAIN)
       const svc = service(t)
       const withIcon = service({ ...t, cfg: { ...t.cfg, icon: { kind: 'file', path: 'logo.svg' } } as ProjectConfig })
-      expect(await withIcon.projectIconData('demo')).toMatchObject({ ok: false, reason: expect.stringContaining('集成目录尚未创建') })
-      expect(await svc.previewIconFile('demo', t.repo, 'logo.svg')).toMatchObject({ ok: false, reason: expect.stringContaining('集成目录尚未创建') })
-      await expect(svc.listIconCandidates('demo', t.repo)).rejects.toThrow('集成目录尚未创建')
-      await expect(svc.iconRootDir('demo', t.repo)).rejects.toThrow('集成目录尚未创建')
+      expect(await withIcon.projectIconData('demo')).toMatchObject({ ok: false, reason: expect.stringContaining('主工作目录尚未创建') })
+      expect(await svc.previewIconFile('demo', t.repo, 'logo.svg')).toMatchObject({ ok: false, reason: expect.stringContaining('主工作目录尚未创建') })
+      await expect(svc.listIconCandidates('demo', t.repo)).rejects.toThrow('主工作目录尚未创建')
+      await expect(svc.iconRootDir('demo', t.repo)).rejects.toThrow('主工作目录尚未创建')
     },
     T
   )
 })
 
-describe('V3 项目级 skill：在集成目录里扫', () => {
-  it('projectDir 给集成目录时项目级 skill 来自它；null（集成目录还没创建）时没有项目级', async () => {
+describe('V3 项目级 skill：在主工作目录里扫', () => {
+  it('projectDir 给主工作目录时项目级 skill 来自它；null（主工作目录还没创建）时没有项目级', async () => {
     const t = await split()
-    await t.put(t.integration, '.claude/skills/review/SKILL.md', '---\nname: review\ndescription: 集成目录里的 skill\n---\n正文\n')
+    await t.put(t.integration, '.claude/skills/review/SKILL.md', '---\nname: review\ndescription: 主工作目录里的 skill\n---\n正文\n')
     await t.put(t.repo, '.claude/skills/main-only/SKILL.md', '---\nname: main-only\ndescription: main 上的 skill\n---\n正文\n')
     const home = join(t.root, 'home')
     await fs.mkdir(home, { recursive: true })
@@ -203,14 +203,14 @@ describe('V3 项目级 skill：在集成目录里扫', () => {
   })
 })
 
-describe('V4 巡检找嵌套仓库：在集成目录里找', () => {
+describe('V4 巡检找嵌套仓库：在主工作目录里找', () => {
   const service = (t: Rig): PatrolService => new PatrolService({ contexts: new Map([['demo', t.ctx]]), deps: {}, watchdog: { report: () => undefined } } as unknown as PatrolServiceHost)
 
   it(
     '只在主工作分支的 worktree 里有的嵌套子仓库也参与「任务分支是否已合入」的判断',
     async () => {
       const t = await split()
-      // 嵌套子仓库只在集成目录里（主工作分支的目录结构）；嵌套仓库与根仓库用同名的主工作分支，它的 task/x 还没合入
+      // 嵌套子仓库只在主工作目录里（主工作分支的目录结构）；嵌套仓库与根仓库用同名的主工作分支，它的 task/x 还没合入
       const sub = join(t.integration, 'v6', 'sub')
       await fs.mkdir(sub, { recursive: true })
       const g = (...args: string[]): string => t.git(sub, ...args)
@@ -232,7 +232,7 @@ describe('V4 巡检找嵌套仓库：在集成目录里找', () => {
     T
   )
 
-  it('集成目录尚未创建：只剩根仓库的 git 对象检查', async () => {
+  it('主工作目录尚未创建：只剩根仓库的 git 对象检查', async () => {
     const t = await split({ created: false })
     expect(await service(t).branchExists('demo', 'feature/x')).toBe(true)
     expect(await service(t).branchExists('demo', 'no-such-branch')).toBe(false)
@@ -240,10 +240,10 @@ describe('V4 巡检找嵌套仓库：在集成目录里找', () => {
 })
 
 describe('V5 自动更新的脚本目录', () => {
-  it('是集成目录；两者相同的布局就是仓库目录；集成目录尚未创建时报错、不回退仓库目录', async () => {
+  it('是主工作目录；两者相同的布局就是仓库目录；主工作目录尚未创建时报错、不回退仓库目录', async () => {
     const t = await split()
     expect(await updateScriptDir(t.cfg, defaultGit)).toBe(t.integration)
     expect(await updateScriptDir({ ...t.cfg, mainBranch: 'main' }, defaultGit)).toBe(t.repo)
-    await expect(updateScriptDir({ ...t.cfg, mainBranch: 'develop', worktreeRoot: join(t.root, 'wt-none') }, defaultGit)).rejects.toThrow('集成目录尚未创建')
+    await expect(updateScriptDir({ ...t.cfg, mainBranch: 'develop', worktreeRoot: join(t.root, 'wt-none') }, defaultGit)).rejects.toThrow('主工作目录尚未创建')
   })
 })

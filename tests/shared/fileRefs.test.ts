@@ -14,7 +14,7 @@ describe('normalizeFileRef', () => {
     expect(normalizeFileRef('README.md')).toEqual({ path: 'README.md' })
     expect(normalizeFileRef('Makefile')).toEqual({ path: 'Makefile' })
   })
-  it('集成目录绝对路径转相对；其他绝对路径、越界、URL 一律拒绝', () => {
+  it('主工作目录绝对路径转相对；其他绝对路径、越界、URL 一律拒绝', () => {
     expect(normalizeFileRef(`${ROOT}/docs/a.md:3`, ROOT)).toEqual({ path: 'docs/a.md', line: 3 })
     expect(normalizeFileRef(`${ROOT}/docs/a.md`, `${ROOT}/`)).toEqual({ path: 'docs/a.md' })
     expect(normalizeFileRef('/etc/passwd', ROOT)).toBeNull()

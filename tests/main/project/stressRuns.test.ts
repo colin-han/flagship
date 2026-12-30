@@ -104,7 +104,7 @@ describe('压力段（D-89 / TK-438）', () => {
     expect(h.svc.affects('TK-1')).toBe(true)
   })
 
-  it('子任务和主任务不进待跑清单、不写发布拦截标记：主任务的压力段在验收时跑', async () => {
+  it('子任务和父任务不进待跑清单、不写发布拦截标记：父任务的压力段在验收时跑', async () => {
     const h = harness([mk('TK-1', 'merged', { stressCheck: true, main: { tentative: false } }), mk('TK-2', 'merged', { stressCheck: true, parentId: 'TK-1' })])
     await h.svc.onMerged('TK-2')
     await h.svc.onMerged('TK-1')

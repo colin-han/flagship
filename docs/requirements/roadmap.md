@@ -383,7 +383,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | D-122 小改动直改与「审查」讨论 | 定稿 [quick-change.md](quick-change.md)：讨论新增第四类「审查」，在里面看 diff、按行提意见；直改由 Architect 改完、用户点「合入」 | TK-551（审查）/ TK-552（直改） |
 | D-124 主脑 + 工位 | 定稿 [lead-slot.md](lead-slot.md)：先做「消息直达 Architect」与「app 自动合并」两个项目开关，默认关闭；后两步看效果再定 | TK-555（消息直达）/ TK-557（自动合并） |
 | D-99 主入口消息线程 | 新增「对话分组」显示模式（系统开关）；12-16 起默认对话分组，时间线保留为可选项 | TK-473 / 482 / 484 / 511 |
-| D-102 集成目录不干净 | 提示里列出文件明细，未跟踪文件可一键「移到隔离区」（可恢复、需确认） | TK-487 |
+| D-102 主工作目录不干净 | 提示里列出文件明细，未跟踪文件可一键「移到隔离区」（可恢复、需确认） | TK-487 |
 | D-103 讨论 / 任务 / Roadmap 抽成组件集成到其他多 agent 体系 | 初期目标 DSH；DSH 原生插件为主，同时保留通用 MCP server；先在本仓库拆成 monorepo 独立包，Flagship 自己先用；任务模型继续调研后再定（转 D-108） | D-108 |
 | D-105 跨项目「暂停 e2e」协作改进 | 做「资源与独占锁」机制；机制落地前跨项目暂停 e2e 每次问用户，有截止时间的确认到期未答默认拒绝并主动告知对方 | D-106 |
 | D-106 资源与独占锁 | 定稿 [resources.md](resources.md)，见上文「P-10 阶段小结」 | TK-492 / 493 |
@@ -423,7 +423,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | D-125 统一主时间线 | 消息和事件存进每个项目一个的 SQLite，主时间线与详情面板共用一个组件，见 [unified-timeline.md](unified-timeline.md) | TK-559 / 560 / 561 |
 | D-126 直改合入后先删分支再标记「已合入」（审查） | 已合入 | TK-565 |
 | D-127 合并太慢 | 主因是测试写文件、起进程太多：改用内存与假 git；合并时只跑有关的耗时测试，其余放进压力段；发布前仍跑全部 | TK-572 / 576 / 577 |
-| D-128 长线任务 | 采用「主任务 + 子任务」，不引入「长线分支」；尝试性的主任务合回主线前由用户确认，见 [subtasks.md](subtasks.md) | TK-573 / 574 |
+| D-128 长线任务 | 采用「父任务 + 子任务」，不引入「长线分支」；尝试性的父任务合回主线前由用户确认，见 [subtasks.md](subtasks.md) | TK-573 / 574 |
 | D-129 每日体检重复触发 | 不改监视脚本，重复的直接跳过 | — |
 
 其他：手机远程（P-6）的全部代码已按用户要求移除（TK-562）。
@@ -433,7 +433,7 @@ D-1 中 Q1~Q8 已由用户"全部接受"建议默认值（2026-11-13），结论
 | 讨论 | 结论 | 落地 |
 |---|---|---|
 | D-130 子任务说明补两处（审查） | 已合入 | 直改 |
-| D-131 主任务挂起、暂停、打回时的状态显示（审查） | 已合入 | 直改 |
+| D-131 父任务挂起、暂停、打回时的状态显示（审查） | 已合入 | 直改 |
 | D-132 讨论回复送不到挂着后台命令的会话 | 用户的讨论回复在会话忙碌时也立即送达并落盘；其他 app 事件仍等空闲，见 [discussions.md](discussions.md) §3.4 | TK-582 |
 | D-133 远端同步连不上 | 用户连好网络后补查 | TK-581 |
 | D-134 左栏底部：提交 hash 缩成图标，排在一行（审查） | 已合入 | 直改 |
@@ -1007,8 +1007,8 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-484 对话分组：并入后的追问不再显示引用摘要 | P0 | released |
 | TK-485 成本面板记录 Jev 调用成本 | P0 | released |
 | TK-486 删除 Jev 评测功能 | P1 | released |
-| TK-487 集成目录不干净：列文件明细 + 移到隔离区（D-102） | P1 | released |
-| TK-488 详情面板预览集成目录文件并关联讨论 | P0 | released |
+| TK-487 主工作目录不干净：列文件明细 + 移到隔离区（D-102） | P1 | released |
+| TK-488 详情面板预览主工作目录文件并关联讨论 | P0 | released |
 | TK-489 已关联讨论的文档点击直接打开讨论 | P0 | released |
 | TK-490 建项目助手：内嵌终端确认仓库信任 | P0 | released |
 | TK-491 同步各 remote 到 develop（scheduler 生成，12-10） | P1 | done |
@@ -1051,7 +1051,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-528 triage 提示词与 Jev 路由：task-manager 改白名单 + 排除项等（D-113） | P1 | released |
 | TK-529 dsh-plugin README 补记 DSH Desktop 实测可用（D-112） | P2 | released |
 | TK-530 同步各 remote 到 develop（scheduler 生成，12-21） | P1 | done |
-| TK-531 修复：主工作分支未检出时讨论定论入库失败（按需创建集成目录，长期不可用立即报错） | P0 | released |
+| TK-531 修复：主工作分支未检出时讨论定论入库失败（按需创建主工作目录，长期不可用立即报错） | P0 | released |
 | TK-532 docs: roadmap.md 补到 TK-531、D-110 ~ D-113 | P2 | released |
 | TK-533 同步各 remote 到 develop（scheduler 生成，12-22） | P1 | done |
 | TK-534 交互式演示（一）：网页播放器与第 1 幕（D-115） | P0 | released |
@@ -1093,8 +1093,8 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-570 讨论主题显示改动标记，对比基准可选 | P0 | released |
 | TK-571 右栏文件页显示文件类型图标 | P0 | released |
 | TK-572 合并检查提速：耗时测试只在相关时跑，其余放进压力段（D-127） | P0 | released |
-| TK-573 主任务与子任务 1/2：独立分支、派单与合并、验收后合回主线（D-128） | P0 | released |
-| TK-574 主任务与子任务 2/2：任务面板层级与合回确认（D-128） | P0 | released |
+| TK-573 父任务与子任务 1/2：独立分支、派单与合并、验收后合回主线（D-128） | P0 | released |
+| TK-574 父任务与子任务 2/2：任务面板层级与合回确认（D-128） | P0 | released |
 | TK-575 压力段中止后残留测试用的 Electron | P0 | released |
 | TK-576 减轻测试负担：少启动进程、少写临时文件（D-127） | P0 | released |
 | TK-577 减少平时运行时启动的 git 进程（D-127） | P1 | released |
@@ -1127,7 +1127,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-604 修复压力段 #64 的失败：讨论主题改动标记的 e2e 用例 | P0 | released |
 | TK-605 文件预览：CSV / TSV 显示为表格，可切换到源文本 | P0 | released |
 | TK-606 同步各 remote 到 develop（scheduler 生成，12-29） | P1 | done |
-| TK-607 集成目录也运行 worktree 初始化命令：新建时、以前漏掉的补跑，并能手动重跑 | P0 | released |
+| TK-607 主工作目录也运行 worktree 初始化命令：新建时、以前漏掉的补跑，并能手动重跑 | P0 | released |
 | TK-608 docs: roadmap.md 补到 TK-607、D-139 ~ D-144 | P2 | released |
 | TK-609 接着上一条说的独立消息归入同一个会话 | P0 | released |
 | TK-610 文件浏览按磁盘实际内容显示，并显示 git 状态 | P0 | released |
@@ -1142,7 +1142,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-619 新建项目时可以选择各档 worker 的数量，最少 0 个 | P0 | released |
 | TK-620 发布 v1.1.9 | P0 | done |
 | TK-621 计划任务可以定时运行压力段（D-147，用户决定不做） | P1 | cancelled |
-| TK-622 资源调度 agent（主任务，D-147） | P1 | blocked |
+| TK-622 资源调度 agent（父任务，D-147） | P1 | blocked |
 | TK-623 全局会话：不属于任何项目的 agent 会话（TK-622 的子任务） | P1 | blocked |
 | TK-624 发放资源前先询问调度方（TK-622 的子任务） | P1 | blocked |
 | TK-625 资源调度 agent 的工具与提示词（TK-622 的子任务） | P1 | blocked |
@@ -1151,10 +1151,10 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 | TK-628 docs: roadmap.md 补到 TK-627、D-145 ~ D-147 | P2 | in_progress |
 | TK-30（本机看板）自动更新启动超时先弹确认框：由用户选「回滚到上一版」还是「继续等待」，无人应答才自动回滚 | P0 | merged |
 | TK-31（本机看板）右栏分页（一）：页签骨架——现有讨论 / 任务归为「看板」页，Git 移到独立的「Git」页，「文件」页占位 | P0 | merged |
-| TK-32（本机看板）右栏分页（二）：「文件」页——集成目录文件树，点文件在详情面板预览；md / html 直接打开关联讨论 | P0 | merged |
+| TK-32（本机看板）右栏分页（二）：「文件」页——主工作目录文件树，点文件在详情面板预览；md / html 直接打开关联讨论 | P0 | merged |
 | TK-37（本机看板）文本文件绑定讨论（二）：界面——文件预览增强（图片 / 纯文本 / 含不可见字符不可预览），讨论详情显示文本主题（代码视图、版本、对比） | P0 | merged |
 | TK-46（本机看板）reviewer 迁到独立 worktree 后仍被「恢复对话」唤醒：迁移 / 提示词变更后一律以新会话启动，merge_defer 新流程给引导 | P1 | merged |
-| TK-49（本机看板）triage / task-manager 的默认工作目录从仓库目录改为集成目录（旧项目自动迁移），提示词写明集成目录只读 | P1 | in_progress |
+| TK-49（本机看板）triage / task-manager 的默认工作目录从仓库目录改为主工作目录（旧项目自动迁移），提示词写明主工作目录只读 | P1 | in_progress |
 
 ### 用户新增需求的设计决定（2026-11-13，设计方定，用户可推翻）
 
@@ -1162,7 +1162,7 @@ P-6 列标注阶段内任务；其余为随时通道（P-5 / P-6 期间的计划
 - task-manager 默认模型 haiku，cwd 为主仓库（只读）；只做看板简单操作，不拆任务、不写代码/文档、不做 git 操作。
 - `task_update` 新增 `priority`、`title` 参数；变更写入进展记录。
 - 已有项目打开时缺少 task-manager 则自动补入配置（TK-64 之后提示词不含名单，其他会话无需重启，TK-115）。
-- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、集成目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到 `git remote` 列出的全部远端（TK-313；按名字排序逐个推，某个远端失败不影响其他；`--remote` 可重复、只推指定的远端，不存在则发布前报错；`FLAGSHIP_PUSH_REMOTES` 列出每个远端的结果），这是仓库里唯一被授权的 push——不强推、不推 develop；某远端 main 不是祖先时该远端拒绝并报错；推送失败不回滚本地发布，退出码 3 并逐个远端提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
+- **发布模型**（D-2 定）：`develop` 是集成分支，`main` 是发布分支。发布只用 `scripts/release.sh [patch|minor|major]`（TK-23）：从 `main` 建 `release/v<版本>` → 合并 `develop` → 升级 `package.json` 版本号并提交 → install / lint / typecheck / test / build 全部通过 → `main` 快进到发布分支并打本地 tag。develop 只被快进、绝不产生新提交（TK-85）：发布分支合并 develop 得到合并提交 M 后立即把 develop 快进到 M（发布期间新合并的任务建立在 M 之上，不分叉）；main 快进并打 tag 后再把 develop 快进到 main，使 develop == main。develop 不是祖先（发布期间有新提交）、主工作目录不干净或正在合并时不动 develop，只提示（发布仍成功）；同步期间创建 `.git/flagship-release.lock`，reviewer 见到则暂缓合并；`--no-sync-develop` 可跳过。**推送（TK-86）**：发布成功后脚本推送 `main:main` 与版本 tag 到 `git remote` 列出的全部远端（TK-313；按名字排序逐个推，某个远端失败不影响其他；`--remote` 可重复、只推指定的远端，不存在则发布前报错；`FLAGSHIP_PUSH_REMOTES` 列出每个远端的结果），这是仓库里唯一被授权的 push——不强推、不推 develop；某远端 main 不是祖先时该远端拒绝并报错；推送失败不回滚本地发布，退出码 3 并逐个远端提示重试；`--no-push` / `FLAGSHIP_RELEASE_PUSH=0` 跳过。agent 其余场景永不 push。界面一键发布（TK-20）调用该脚本，完成提示显示 develop 同步结果与推送状态。
 - **"热加载"的实现方式**（D-2 定）：打包版无法热替换主进程，因此采用"自动构建 + 安装 + 重启"（TK-19）。agent 会话由 `claude --bg` 托管，不受影响；窗口和项目由 `openProjects` 恢复。安装前在构建目录跑检查，失败不装、不重试；安装前备份 `.Flagship.app.prev`；新版 90 秒内未写 `launch-ok` 则自动回滚（TK-30 起先抄启动日志末尾进守护日志，再弹系统确认框让用户选「继续等待」（再等 5 分钟，最多连续 3 次）或「回滚到上一版」（默认，Esc 与无人应答 120 秒同回滚）；弹框期间 `launch-ok` 出现即关框按成功收尾；e2e / 无 osascript / 非图形会话不弹框直接回滚，`update-failed.json` 的 `reason` 区分各路径）。**重启时机**：任一窗口的任一输入框有未提交内容、或有进行中的提交时不重启，并在输入框上方提示；全部干净后才重启。终端输入属于 claude 会话，不纳入判定。
 - **worker 名字与专长**（TK-16）：名字即角色名（会话名 `<slug>-<名字>`），创建后不可改；`SessionConfig.kind='worker'` 标识 worker（旧的 `worker-N` 自动推断）；`taskFilter`（markdown）限定取任务范围，可修改，会话重启后生效。**（taskFilter 已由 [dispatch.md](dispatch.md) / D-32 废弃）**
 - **任务指定执行者**（TK-17）：任务可选字段 `worker`；指定后只有该 worker 能 `task_claim`；由 architect 按专长指定，或由 task-manager 按用户指令指定。**（已由 [dispatch.md](dispatch.md) / D-32 废弃）**

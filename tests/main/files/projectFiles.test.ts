@@ -23,7 +23,7 @@ afterEach(async () => {
 const deps = { lastCommit: async () => ({ hash: 'abc1234', subject: '改文档', date: '2026-01-01T00:00:00Z' }) }
 
 describe('resolveProjectFile / checkProjectFiles', () => {
-  it('集成目录内的真实文件存在；不存在的、目录、越界的不存在', async () => {
+  it('主工作目录内的真实文件存在；不存在的、目录、越界的不存在', async () => {
     expect((await resolveProjectFile(root, 'docs/a.md'))?.path).toBe('docs/a.md')
     expect(await resolveProjectFile(root, 'docs/none.md')).toBeNull()
     expect(await resolveProjectFile(root, 'docs')).toBeNull()
@@ -121,7 +121,7 @@ describe('previewProjectFile', () => {
   })
 })
 
-// ---------- repoTree（TK-32：右栏「文件」页的集成目录文件树） ----------
+// ---------- repoTree（TK-32：右栏「文件」页的主工作目录文件树） ----------
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'

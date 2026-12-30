@@ -263,7 +263,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     checkOff: async (ctx) => {
       const open = (await ctx.board.listTasks()).filter((t) => t.main && !isTaskClosed(t))
-      if (open.length > 0) throw new Error(`还有没做完的主任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
+      if (open.length > 0) throw new Error(`还有没做完的父任务 ${open.map((t) => t.id).join('、')}：子任务只能由 app 合并，做完或取消后才能关闭「app 自动合并」`)
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)

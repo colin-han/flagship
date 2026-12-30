@@ -6,8 +6,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 集成目录不干净（TK-487 / D-102）：巡检告警（左栏 reviewer 的 ⚠）带「处理」入口，对话框显示文件明细；
- * 未跟踪文件可确认后「移到隔离区」，集成目录变干净、告警消失；隔离区批次可恢复。
+ * 主工作目录不干净（TK-487 / D-102）：巡检告警（左栏 reviewer 的 ⚠）带「处理」入口，对话框显示文件明细；
+ * 未跟踪文件可确认后「移到隔离区」，主工作目录变干净、告警消失；隔离区批次可恢复。
  * 巡检阈值调小（每秒巡检、约 0.6 秒算不干净），其余走真实的 watchdog / git 路径。
  */
 
@@ -52,7 +52,7 @@ test('异常提示显示文件明细，确认后移到隔离区，提示消失�
   await expect(dialog.getByTestId('quarantine-confirm-box')).toContainText('stray 外部.tmp')
   await page.screenshot({ path: screenshotPath('487-quarantine-confirm') })
   await dialog.getByTestId('quarantine-confirm').click()
-  await expect(dialog.getByTestId('quarantine-info')).toContainText('集成目录已干净')
+  await expect(dialog.getByTestId('quarantine-info')).toContainText('主工作目录已干净')
   expect(existsSync(stray)).toBe(false)
   await expect(dialog.getByTestId('quarantine-clean')).toBeVisible()
   await expect(dialog.getByTestId('quarantine-batch')).toHaveCount(1)

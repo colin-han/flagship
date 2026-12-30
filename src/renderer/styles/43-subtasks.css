@@ -1,4 +1,4 @@
-/* 主任务与子任务（TK-574）：右栏层级、主任务详情、合回确认。右栏可能很窄，缩进保持小、文字允许换行。 */
+/* 父任务与子任务（TK-574）：右栏层级、父任务详情、合回确认。右栏可能很窄，缩进保持小、文字允许换行。 */
 .task-fold-btn { flex: none; width: 16px; padding: 0; border: 0; background: none; color: var(--text-dim); font-size: 12px; line-height: 16px; cursor: pointer; }
 .task-fold-btn:hover { color: var(--text); }
 .task-fold-btn, .task-item { outline-offset: -2px; }

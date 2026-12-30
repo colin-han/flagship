@@ -1335,7 +1335,7 @@ describe('新版本提示与自动更新 (A1)', () => {
       settings: { selfProject: 'alpha', ...settings },
       restartCountdownMs: COUNTDOWN,
       restartClock: clock,
-      // 更新脚本从集成目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
+      // 更新脚本从主工作目录读（本机看板 TK-48）：假 git 不会给出 worktree 列表，直接指定脚本目录
       update: { enabled, build: 'a'.repeat(40), git: (_cwd, args) => git(args), scriptDir: () => Promise.resolve('/repo'), ...update }
     })
   }
@@ -1640,14 +1640,14 @@ describe('release branch 项目配置（TK-66）', () => {
 })
 
 describe('reviewer 迁到自己的 worktree（TK-514）', () => {
-  it('打开 reviewer 仍在集成目录的旧项目：配置改为 worktree 并写回，reviewer 以新会话在自己的 worktree 启动', async () => {
+  it('打开 reviewer 仍在主工作目录的旧项目：配置改为 worktree 并写回，reviewer 以新会话在自己的 worktree 启动', async () => {
     await seedProject('gamma')
     const legacy = project('gamma')
     await new ProjectStore(paths).save({ ...legacy, sessions: legacy.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
-    // triage / task-manager 同时被迁到集成目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
+    // triage / task-manager 同时被迁到主工作目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
     expect(cfg?.sessions.filter((s) => ['triage', 'task-manager'].includes(s.role)).every((s) => s.cwd === 'integration')).toBe(true)
     expect(cfg?.sessions.filter((s) => ['architect', 'worker-1'].includes(s.role)).every((s) => s.cwd === 'repo')).toBe(true)
     expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
@@ -2834,7 +2834,7 @@ describe('worker 配置：新增 / 修改 / 删除 (C3)', () => {
     expect(await controller.rerunWorktreeSetup(1, 'w-2')).toEqual({ ok: true })
     expect(calls).toHaveLength(2)
     expect((await controller.getSessions(1)).find((s) => s.role === 'w-2')?.setupError).toBeUndefined()
-    // triage 现在的工作目录是集成目录（TK-49）：可以重跑初始化
+    // triage 现在的工作目录是主工作目录（TK-49）：可以重跑初始化
     expect(await controller.rerunWorktreeSetup(1, 'triage')).toEqual({ ok: true })
     // 使用仓库目录的会话没有 worktree 可初始化
     await expect(controller.rerunWorktreeSetup(1, 'architect')).rejects.toThrow('没有 worktree')
@@ -4994,7 +4994,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
-  it('主任务与子任务：没打开时不能建；有没收尾的主任务时不能关', async () => {
+  it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {
     await controller.openProject(1, 'alpha')
     const mk = (): Promise<{ id: string }> => ctxOf().board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect', tentative: true })
     await expect(mk()).rejects.toThrow('app 自动合并')

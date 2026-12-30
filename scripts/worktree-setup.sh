@@ -1,5 +1,5 @@
 #!/bin/bash
-# 本仓库 worktree 的依赖准备（TK-652 / D-157）：从集成目录克隆 node_modules 再安装；已有 node_modules 时只安装。
+# 本仓库 worktree 的依赖准备（TK-652 / D-157）：从主工作目录克隆 node_modules 再安装；已有 node_modules 时只安装。
 #   bash scripts/worktree-setup.sh [--replace]     在要准备的 worktree 里运行
 # 说明见仓库 CLAUDE.md「worktree 的依赖」。兼容 macOS 自带 bash 3.2。
 set -eu

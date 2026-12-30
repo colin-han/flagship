@@ -13,7 +13,7 @@ import { both, it } from '../../helpers/realGit'
 
 /**
  * 项目设置文件读写与提交（D-6 / TK-21）：真实 git 临时仓库。
- * 集成目录 = 临时仓库（检出 develop，即主工作分支）。
+ * 主工作目录 = 临时仓库（检出 develop，即主工作分支）。
  */
 const deps = realArtifactGitDeps()
 let root: string | undefined
@@ -58,7 +58,7 @@ describe('项目设置文件：读（readFromRepo）', () => {
       await writeFile(join(repo, rel), '{"from":"develop"}\n', 'utf8')
       git('add', rel)
       git('commit', '-q', '-m', 'settings')
-      git('switch', '-q', '-c', 'other', 'HEAD~1') // 切到没有这个文件的提交（集成目录不在主工作分支检出）
+      git('switch', '-q', '-c', 'other', 'HEAD~1') // 切到没有这个文件的提交（主工作目录不在主工作分支检出）
       expect(await readFile(join(repo, rel), 'utf8').catch(() => 'missing')).toBe('missing')
       expect(await readFromRepo(repo, 'develop', deps)).toBe('{"from":"develop"}\n')
       // 别的分支上没有这个文件
@@ -98,7 +98,7 @@ describe('项目设置文件：写并提交（saveToRepo）', () => {
   )
 
   it(
-    '集成目录不能提交（发布锁存在）时报错且不落盘；遗留的 artifact 锁超时后被清除、照常保存',
+    '主工作目录不能提交（发布锁存在）时报错且不落盘；遗留的 artifact 锁超时后被清除、照常保存',
     async () => {
       await setup()
       await writeFile(join(gitDir(), RELEASE_LOCK), 'release\n', 'utf8')

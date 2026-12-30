@@ -120,7 +120,7 @@ export interface WorktreeSetupServiceOptions {
   now?: () => Date
   /** 透传给 runSetupCommand 的 bash 参数；缺省为登录 shell（见 DEFAULT_SETUP_SHELL_ARGS）。 */
   shellArgs?: readonly string[]
-  /** 集成目录初始化读 git 公共目录（放文档锁）；测试注入 */
+  /** 主工作目录初始化读 git 公共目录（放文档锁）；测试注入 */
   git?: IntegrationSetupOptions['git']
   sleep?: IntegrationSetupOptions['sleep']
 }
@@ -128,7 +128,7 @@ export interface WorktreeSetupServiceOptions {
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
 export class WorktreeSetupService {
   private readonly running = new Set<string>()
-  /** 集成目录的初始化：独立的执行记录、并发合并与文档锁 */
+  /** 主工作目录的初始化：独立的执行记录、并发合并与文档锁 */
   readonly integration: IntegrationSetup
 
   constructor(private readonly opts: WorktreeSetupServiceOptions) {
@@ -169,7 +169,7 @@ export class WorktreeSetupService {
       mainBranch: cfg.mainBranch,
       repo: cfg.repoPath
     })
-    // 脚本靠它分辨自己是不是在集成目录里（会话触发时 FLAGSHIP_ROLE 是会话角色，不能靠角色判断）
+    // 脚本靠它分辨自己是不是在主工作目录里（会话触发时 FLAGSHIP_ROLE 是会话角色，不能靠角色判断）
     if (integration) env.FLAGSHIP_INTEGRATION = '1'
     else delete env.FLAGSHIP_INTEGRATION
     return (this.opts.run ?? runSetupCommand)({
@@ -193,7 +193,7 @@ export class WorktreeSetupService {
     const r = await git.ensureWorktree(cfg.repoPath, resolved.dir, {
       branch: resolved.branch ?? cfg.mainBranch,
       createFrom: resolved.createFrom,
-      // agent 自己的 worktree 可能已切到任务分支（C1）；集成目录必须仍在主工作分支上。
+      // agent 自己的 worktree 可能已切到任务分支（C1）；主工作目录必须仍在主工作分支上。
       requireBranch: session.cwd !== 'worktree'
     })
     if (r !== 'created') return { created: false }

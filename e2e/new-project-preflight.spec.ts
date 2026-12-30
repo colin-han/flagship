@@ -8,7 +8,7 @@ import { screenshotPath } from './helpers/env'
 /**
  * 新建项目预检面板（TK-232）：一个"没有 develop、没有 CLAUDE.md、.gitignore 不完整、工作区不干净"的仓库，
  * 预检逐项列出 → ✗ 阻止创建 → 勾选补全后全部通过、可以创建；补全的 .gitignore / CLAUDE.md 自动提交（TK-403）。
- * 这个仓库的目录检出的是 main、主工作分支是 develop（两个目录不同的布局，本机看板 TK-50）：补全在集成目录里进行、提交落在 develop 上，仓库目录不动。
+ * 这个仓库的目录检出的是 main、主工作分支是 develop（两个目录不同的布局，本机看板 TK-50）：补全在主工作目录里进行、提交落在 develop 上，仓库目录不动。
  */
 
 let app: AppInstance
@@ -83,7 +83,7 @@ test('预检列出三项问题并阻止创建；一键补全后通过，补全�
   expect(git('status', '--porcelain')).toBe('?? dirty.txt')
   expect(readFileSync(join(repo, '.gitignore'), 'utf8')).toBe('node_modules\n')
   expect(existsSync(join(repo, 'CLAUDE.md'))).toBe(false)
-  // 补全在集成目录（develop 的 worktree，由 app 创建）里进行：文件在那里，已提交，工作区干净
+  // 补全在主工作目录（develop 的 worktree，由 app 创建）里进行：文件在那里，已提交，工作区干净
   const worktreeRoot: string = await page.evaluate(() => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot('messy'))
   const integration = join(worktreeRoot, 'integration')
   const gi = (...args: string[]): string => execFileSync('git', args, { cwd: integration, encoding: 'utf8' }).trim()

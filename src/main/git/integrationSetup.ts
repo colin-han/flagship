@@ -10,7 +10,7 @@ import { dirExists } from './integrationDir'
 import type { SetupResult } from './worktreeSetup'
 
 /**
- * 集成目录的 worktree 初始化（TK-607）：所有执行都经过这里。
+ * 主工作目录的 worktree 初始化（TK-607）：所有执行都经过这里。
  * - 结果记在项目数据目录（记目录和命令），打开项目时只对没有记录的目录补跑一次；
  * - 执行期间持有 artifact 锁，app 的快进合并与文档写入、发布脚本的同步都会让路；
  * - 同一目录同时只跑一个，重复调用拿到同一个结果。
@@ -112,9 +112,9 @@ export class IntegrationSetup {
   /** 在这个目录里查东西时需要向读结果的人说明的状况；没有返回 undefined。 */
   async note(cfg: ProjectConfig, dir: string): Promise<string | undefined> {
     if (!cfg.worktreeSetup) return undefined
-    if (this.isRunning(dir)) return '查的时候集成目录还没初始化完，嵌套子仓库等内容可能读不到'
+    if (this.isRunning(dir)) return '查的时候主工作目录还没初始化完，嵌套子仓库等内容可能读不到'
     const r = await this.record(cfg.slug)
-    return r?.dir === real(dir) && !r.ok ? '集成目录的 worktree 初始化失败，子仓库可能不全' : undefined
+    return r?.dir === real(dir) && !r.ok ? '主工作目录的 worktree 初始化失败，子仓库可能不全' : undefined
   }
 
   private isRepoDir(cfg: ProjectConfig, dir: string): boolean {
@@ -153,7 +153,7 @@ export class IntegrationSetup {
     }
     if (!signal.aborted) {
       const record: SetupRecord = { dir, command, ok: result.ok, logFile: result.logFile, at: (this.opts.now ?? (() => new Date()))().toISOString(), ...(result.ok ? {} : { error: result.error }) }
-      await writeFileAtomic(this.recordFile(cfg.slug), JSON.stringify(record, null, 2)).catch((e: unknown) => console.error('[集成目录初始化] 写执行记录失败：', e instanceof Error ? e.message : String(e)))
+      await writeFileAtomic(this.recordFile(cfg.slug), JSON.stringify(record, null, 2)).catch((e: unknown) => console.error('[主工作目录初始化] 写执行记录失败：', e instanceof Error ? e.message : String(e)))
     }
     return result
   }

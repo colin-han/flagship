@@ -186,11 +186,11 @@ export class SessionIoService {
     return this.h.requireBound(windowId).repoDocs.searchFiles(query)
   }
 
-  // ---------- 文件引用与预览（TK-488，只读，限定在项目集成目录内） ----------
-  // 这里的根目录都是集成目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./integration.ts
+  // ---------- 文件引用与预览（TK-488，只读，限定在项目主工作目录内） ----------
+  // 这里的根目录都是主工作目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./integration.ts
 
   /**
-   * 集成目录的信息（界面据此显示正在浏览的目录与分支、识别文件引用的根目录）：主工作分支已经检出时是它所在的 worktree，
+   * 主工作目录的信息（界面据此显示正在浏览的目录与分支、识别文件引用的根目录）：主工作分支已经检出时是它所在的 worktree，
    * 还没有检出时是它应该在的位置（此时 exists = false）。界面不自己拼这个路径。
    */
   async integrationDirInfo(windowId: WindowId): Promise<IntegrationDirInfo> {
@@ -201,14 +201,14 @@ export class SessionIoService {
     return { slug: ctx.cfg.slug, dir: loc.dir, branch: loc.branch, exists: loc.exists, repoPath }
   }
 
-  /** 批量检查哪些相对路径是集成目录里真实存在的文件；集成目录还没创建时都不存在（这里只返回真假，原因看文件树 / 预览）。 */
+  /** 批量检查哪些相对路径是主工作目录里真实存在的文件；主工作目录还没创建时都不存在（这里只返回真假，原因看文件树 / 预览）。 */
   async fileRefsCheck(windowId: WindowId, paths: string[]): Promise<Record<string, boolean>> {
     const ctx = this.h.requireBound(windowId)
     const root = await projectFileRoot(ctx).catch(() => undefined)
     return root === undefined ? Object.fromEntries(paths.map((p) => [p, false])) : checkProjectFiles(root, paths)
   }
 
-  /** 文件预览；带上绑定了该文件的讨论（D-74）。集成目录还没创建时抛错说明原因。 */
+  /** 文件预览；带上绑定了该文件的讨论（D-74）。主工作目录还没创建时抛错说明原因。 */
   async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
     const ctx = this.h.requireBound(windowId)
     const root = await projectFileRoot(ctx)
@@ -231,7 +231,7 @@ export class SessionIoService {
     return d ? { ...p, discussion: { id: d.id, title: d.title, status: d.status } } : p
   }
 
-  /** 右栏「文件」页：集成目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。子仓库只给位置与分支（TK-610）。 */
+  /** 右栏「文件」页：主工作目录文件树（TK-32，只读；git ls-files，10 秒超时、2 万条上限；git 失败向上抛）。子仓库只给位置与分支（TK-610）。 */
   async repoTree(windowId: WindowId): Promise<RepoTreeResult> {
     const root = await projectFileRoot(this.h.requireBound(windowId))
     const git = timeoutGit(defaultGit, REPO_TREE_TIMEOUT_MS)

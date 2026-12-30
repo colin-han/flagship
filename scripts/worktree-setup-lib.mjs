@@ -1,11 +1,11 @@
-// 本仓库 worktree 的依赖准备（TK-652 / D-157）：从集成目录用 clonefile(2) 克隆 node_modules，再 yarn install。
+// 本仓库 worktree 的依赖准备（TK-652 / D-157）：从主工作目录用 clonefile(2) 克隆 node_modules，再 yarn install。
 // 只用 node 内置模块（新 worktree 里还没有 node_modules）。进程、clonefile、时钟都由调用方注入，测试不启动进程。
 import { link, lstat, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 export const LOCK_NAME = 'flagship-worktree-setup.lock'
 const BACKUP_PREFIX = '.flagship-old-node_modules-'
-/** 克隆后要删掉的缓存：里面是按集成目录路径生成的内容 */
+/** 克隆后要删掉的缓存：里面是按主工作目录路径生成的内容 */
 const DROP_AFTER_CLONE = ['.vitest-cache', '.vite']
 
 const message = (e) => (e instanceof Error ? e.message : String(e))
@@ -149,15 +149,15 @@ export async function setupWorktree({ cwd, replace = false }, deps) {
     return { code: 0, cloned: false, reason }
   }
 
-  /** 集成目录先装好依赖；返回可克隆的 node_modules 路径。只允许改动被忽略的文件。 */
+  /** 主工作目录先装好依赖；返回可克隆的 node_modules 路径。只允许改动被忽略的文件。 */
   const prepareSource = async () => {
     const before = await git(source, 'status', '--porcelain')
-    await install(source, '更新集成目录的依赖')
-    if ((await git(source, 'status', '--porcelain')) !== before) throw new Error('集成目录安装后 git status 有变化，请检查集成目录')
+    await install(source, '更新主工作目录的依赖')
+    if ((await git(source, 'status', '--porcelain')) !== before) throw new Error('主工作目录安装后 git status 有变化，请检查主工作目录')
     const from = join(source, 'node_modules')
     const info = await lstat(from)
     if (!info.isDirectory()) throw new Error(`${from} 不是目录`)
-    if (info.dev !== (await stat(worktree)).dev) throw new Error('集成目录与 worktree 不在同一个卷上')
+    if (info.dev !== (await stat(worktree)).dev) throw new Error('主工作目录与 worktree 不在同一个卷上')
     return from
   }
 
@@ -263,7 +263,7 @@ export async function setupWorktree({ cwd, replace = false }, deps) {
     )
     if (!release) return await plain('等锁超时')
     try {
-      if (inIntegration) return await plain('当前目录是集成目录')
+      if (inIntegration) return await plain('当前目录是主工作目录')
       return await run()
     } finally {
       await release()
