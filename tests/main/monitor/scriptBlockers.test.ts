@@ -168,3 +168,156 @@ done
     expect(of(script)).toEqual([])
   })
 })
+
+describe('仍漏判的写法与常见误报（TK-674）', () => {
+  const entries = ['docs', 'VERSION', 'e2e', 'src']
+  const check = (script: string, extra: string[] = []): string[] => monitorScriptBlockers(script, { oldDir: '/repo-worktrees/m-1', entries: [...entries, ...extra] })
+
+  it.each([
+    'cat console.log',
+    'tail -F console.log | grep x',
+    'cat notes',
+    'chmod +x notes',
+    'chmod 755 notes',
+    'while read -r l; do :; done < notes',
+    'echo x > state',
+    'done_count=1; : > marker',
+    'grep -c ERROR notes',
+    "find /tmp -name '*.x' -exec cat notes \\;",
+    "find /tmp -name '*.x' -exec mytool {} \\;",
+    "find /tmp -execdir ./fix {} +",
+    'find /tmp -ok cat notes \\;',
+    'find /tmp -fprint found',
+    'ps | awk \'{ system("cat notes") }\'',
+    "ps | awk '{ system($1) }'",
+    'ps | awk \'BEGIN { while ((getline l < "notes") > 0) print l }\'',
+    "ps | awk -v f=\"$F\" '{ getline l < f }'",
+    'ps | awk \'{ "cat notes" | getline l }\'',
+    'ps | awk \'{ print $1 > "out" }\'',
+    'ps | awk \'{ printf("%s", $1) >> "out" }\'',
+    'ps | awk \'{ print $1 | "tee notes" }\'',
+    "ps | awk -f /opt/demo/prog.awk",
+    'ps | xargs cat notes',
+    'ps | xargs -a list echo',
+    'env -u X cat notes',
+    'env -S "cat notes"',
+    'nohup cat notes',
+    'timeout 5 cat notes',
+    'timeout 5 git log -1',
+    'flock /tmp/l mytool',
+    "bash -c 'cat notes'",
+    "bash -c 'git log -1'",
+    'eval "$CMD"',
+    'builtin eval "$CMD"',
+    "trap 'cat notes' EXIT",
+    'x="${X:-$(cat notes)}"',
+    'n=$(( $(cat notes) + 1 ))',
+    "osascript -e 'do shell script \"cat notes\"'"
+  ])('报出原因：%s', (script) => {
+    expect(check(script)).not.toEqual([])
+  })
+
+  it.each([
+    'tail -F "$HOME/Library/Application Support/Demo/x.log"',
+    'cat "$HOME/Library/Application Support/Demo/e2e docs.txt"',
+    '# 跑完 e2e 之后看 docs\necho ok',
+    'ps | awk \'{ # e2e 的进程\n if ($1 ~ /e2e/) print "e2e src/x" }\'',
+    'ps | awk -F : -v n=1 \'$2 > n { print $1 > "/dev/stderr" }\'',
+    'ps | awk \'{ system("date"); "date" | getline d; if (length(d) > 3) print d }\'',
+    "find /tmp -name '*.x' -exec rm -f {} \\;",
+    "find /tmp -type f -exec cat {} +",
+    'cut -d , -f 1 < "$F" | head -n 5 | tail -n +2 | sort -k 2 -t :',
+    'jq -r .status "$F"',
+    "sed -i '' -e s/a/b/ \"$F\"",
+    'chmod +x "$F" && chmod 600 "$F"',
+    'node -e "console.log(Date.now())"',
+    'if command -v flagship >/dev/null 2>&1; then flagship sessions --json; fi',
+    'CLI="$(command -v flagship || echo "$HOME/.local/bin/flagship")"\n"$CLI" events --follow',
+    'CLI="$HOME/.local/bin/flagship"\n${CLI} send --project demo --to W-0 --from e2e --message "看 docs"',
+    '"$HOME/.local/bin/flagship" export --project demo --out "$HOME/x"'
+  ])('不依赖原目录：%s', (script) => {
+    expect(check(script)).toEqual([])
+  })
+
+  it.each([
+    'CLI="$(command -v mytool || echo "$HOME/.local/bin/mytool")"\n"$CLI" run',
+    'CLI="$(command -v flagship || echo ./flagship)"\n"$CLI" sessions',
+    'CLI="$(command -v flagship)"\nCLI="$OTHER"\n"$CLI" sessions',
+    'CLI="$(command -v flagship)"\nread -r CLI\n"$CLI" sessions',
+    'CLI="$(command -v flagship)"; "$OTHER" sessions',
+    '"$CLI" sessions',
+    '/opt/demo/flagship sessions',
+    'flagship export --project demo --out backup',
+    'flagship export --project demo --out=backup',
+    'command mytool'
+  ])('其他变量命令与 CLI 的相对输出仍算依赖：%s', (script) => {
+    expect(check(script)).not.toEqual([])
+  })
+
+  const py = (code: string, flags = '-u -I'): string => `ps | python3 ${flags} -c '${code}'`
+
+  it.each([
+    py('import json, re, sys, time\nfrom datetime import datetime\n# open 只在注释里\nfor line in sys.stdin:\n  e = json.loads(line)\n  if re.search("exec|open|os", e.get("cwd", "")): print(f"{datetime.now()} {e[\'status\']} stat", flush=True)'),
+    py('import json, sys\nprint("system rename exists")', '-u')
+  ])('只用安全标准库、从标准输入读的 Python 可以放行：%s', (script) => {
+    expect(check(script)).toEqual([])
+  })
+
+  it.each([
+    py('import sys\nopen("x")'),
+    py('import os\nprint("a")\nos.listdir()'),
+    py('import subprocess'),
+    py('import pathlib'),
+    py('import helper'),
+    py('__import__("o" + "s")'),
+    py('exec("x=1")'),
+    py('eval("1")'),
+    py('import sys\nsys.path.insert(0, "x")'),
+    py('import sys\nsys.modules["o"+"s"]'),
+    py('getattr(__builtins__, "op" + "en")("x")'),
+    py('import sys\nprint(f"{open(1)}")')
+  ])('拿不准的 Python 仍算依赖：%s', (script) => {
+    expect(check(script)).not.toEqual([])
+  })
+
+  it('不带 -I 时原目录里的同名模块会被导入', () => {
+    const script = py('import json, sys\nprint("open")', '-u')
+    expect(check(script, ['json.py'])).not.toEqual([])
+    expect(check(py('import json, sys\nprint(1)', '-u -I'), ['json.py'])).toEqual([])
+  })
+
+  it('采样循环 + CLI 事件流 + Python 过滤的合成脚本可以迁移', () => {
+    const script = `#!/bin/bash
+# 采样 e2e 进程，并把 Flagship 事件里的告警打出来（不读当前目录，docs 只是说明）
+set -uo pipefail
+STATE="$HOME/Library/Application Support/Demo Watch"
+mkdir -p "$STATE"
+CLI="$(command -v flagship || echo "$HOME/.local/bin/flagship")"
+
+sample() {
+  while true; do
+    ps -Ao pid,pcpu,comm | awk -v limit=80 'NR > 1 && $2 > limit {
+      # e2e 进程
+      printf "%s %s e2e/src\\n", $1, $2
+    }' >> "$STATE/cpu sample.log"
+    sleep 60
+  done
+}
+
+sample &
+"$CLI" events --follow | python3 -u -I -c '
+import json, re, sys, time
+from datetime import datetime
+
+for line in sys.stdin:
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    if re.search("error|open", e.get("text", "")):
+        print(f"{datetime.now():%H:%M} {e.get(\\"project\\")}: {e.get(\\"text\\")}", flush=True)
+'
+`
+    expect(check(script)).toEqual([])
+  })
+})
