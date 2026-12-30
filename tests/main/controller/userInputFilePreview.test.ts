@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { UserInputService, type UserInputServiceHost } from '../../../src/main/controller/userInput'
 import type { FlagshipEvent, ProjectConfig } from '../../../src/shared/types'
 
-/** 文件预览下的输入分流（TK-488 / D-7）：已绑定 → 续写原讨论；md / html 与其余文本文件 → 新建并绑定；图片 → 新建普通讨论；含不可见字符 / 超过 1MB → 拒绝。 */
+/** 文件预览下的输入分流（TK-488 / D-7）：已绑定 → 续写原讨论；md / html → 新建并绑定；其他文件（代码、图片，D-151）→ 新建普通讨论；含不可见字符 / 超过 1MB → 拒绝。 */
 
 let dir: string
 let repo: string
@@ -108,11 +108,13 @@ describe('sendToFilePreview', () => {
     expect(rig.woken).toEqual(['demo-architect'])
   })
 
-  it('其他文本文件（D-7）：和 md 一样新建并绑定该文件的讨论（带行号也只按文件绑定）', async () => {
+  it('代码文件（D-151 不能绑定）：新建普通讨论，正文带路径与行号', async () => {
     const rig = makeRig(false)
-    expect(await rig.svc.sendToFilePreview(1, 'src.ts', 12, '这里为什么这样写？')).toBe('D-9')
-    expect(rig.openForFile).toEqual([{ path: 'src.ts', comment: '这里为什么这样写？', subscriber: 'demo-architect' }])
-    expect(rig.created).toHaveLength(0)
+    expect(await rig.svc.sendToFilePreview(1, 'src.ts', 12, '这里为什么这样写？')).toBe('D-7')
+    expect(rig.openForFile).toHaveLength(0)
+    expect((rig.created[0] as { body: string }).body).toContain('`src.ts:12`')
+    expect((rig.created[0] as { repoPath?: string }).repoPath).toBeUndefined()
+    expect(rig.bridge[0]).toContain('[关于文件 src.ts')
   })
 
   it('图片（不能绑定）：新建普通讨论，主题引用路径与行号，用户的话是第一条留言；标题用较短的第一行', async () => {
@@ -122,7 +124,7 @@ describe('sendToFilePreview', () => {
     const c = rig.created[0] as { title: string; body: string; subscribers: string[]; entries: Array<{ author: string; body: string }>; createdBy: string }
     expect(c.title).toBe('这里为什么这样写？')
     expect(c.body).toContain('`logo.png`')
-    expect(c.body).toContain('图片，不能绑定')
+    expect(c.body).toContain('直改或任务')
     expect(c.subscribers).toEqual(['demo-architect'])
     expect(c.createdBy).toBe('user')
     expect(c.entries[0]).toMatchObject({ author: 'user', body: '这里为什么这样写？\n详细说明' })

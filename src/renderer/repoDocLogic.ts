@@ -7,15 +7,14 @@ import { repoBindingState, repoDocKind, repoStateText, type RepoBindingState, ty
  * 规格见 docs/requirements/discussion-repo.md §6。
  */
 
-/** 状态标记（讨论详情标题下）：草稿，未入库 / 仓库里的文件已有更新 / 文件已不在 / 文件当前不能作为主题显示；没有特别状态为空数组。 */
-export function bindingBadges(d: Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen' | 'repoTopicProblem'>): Array<{ key: 'draft' | 'fileChanged' | 'missing' | 'topicProblem'; text: string }> {
+/** 状态标记（讨论详情标题下）：草稿，未入库 / 仓库里的文件已有更新 / 文件已不在；没有特别状态为空数组。 */
+export function bindingBadges(d: Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen'>): Array<{ key: 'draft' | 'fileChanged' | 'missing'; text: string }> {
   const s = repoBindingState(d)
   if (!s) return []
   return [
     ...(s.draft ? [{ key: 'draft' as const, text: '草稿，未入库' }] : []),
     ...(s.fileChanged ? [{ key: 'fileChanged' as const, text: '仓库里的文件已有更新' }] : []),
-    ...(s.missing ? [{ key: 'missing' as const, text: '文件已不在' }] : []),
-    ...(s.topicProblem ? [{ key: 'topicProblem' as const, text: '文件当前不能作为主题显示' }] : [])
+    ...(s.missing ? [{ key: 'missing' as const, text: '文件已不在' }] : [])
   ]
 }
 
@@ -30,10 +29,10 @@ export function topicSourceLabel(source: TopicSource | undefined): string {
   return source.commit ? `已入库 ${source.commit}` : '已入库'
 }
 
-/** 「与仓库文件对比」只在草稿时提供，并且文件还在。 */
+/** 「与仓库文件对比」只在草稿时提供，并且文件还在、是 md / html。 */
 export const canCompareWithRepo = (d: Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen'>): boolean => {
   const s = repoBindingState(d)
-  return s !== undefined && s.draft && !s.missing
+  return s !== undefined && s.draft && !s.missing && repoDocKind(s.path) !== undefined
 }
 
 /** 讨论的当前主题文本（问题陈述，不含讨论记录）；解析不出来时取全文。 */
@@ -47,12 +46,8 @@ export function bindPathProblem(input: string, current: string | undefined): str
   return null
 }
 
-/** 绑定路径旁的类型标记（TK-37）：md / html → 文档，文本 → 文本；图片不能绑定（undefined 不显示）。 */
-export function repoKindLabel(path: string): '文档' | '文本' | undefined {
-  const k = repoDocKind(path)
-  if (k === undefined) return undefined
-  return k === 'text' ? '文本' : '文档'
-}
+/** 绑定路径旁的类型标记：md / html → 文档；旧讨论里绑定的其他文件只能查看（D-151）。 */
+export const repoKindLabel = (path: string): '文档' | '只读' => (repoDocKind(path) === undefined ? '只读' : '文档')
 
-/** 绑定条的提示文案（TK-37 起文本文件也能绑定，不再写死 md）。 */
-export const bindHint = (): string => '把讨论主题与仓库里的文件同步（md / html / 文本；定论时写回文件）'
+/** 绑定条的提示文案。 */
+export const bindHint = (): string => '把讨论主题与仓库里的文件同步（只支持 md / html；定论时写回文件）'

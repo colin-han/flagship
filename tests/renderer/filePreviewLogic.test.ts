@@ -32,11 +32,10 @@ describe('文件预览显示逻辑（TK-37）', () => {
     expect(canComposePreview(preview({ kind: 'image', imageUrl: 'data:' }))).toBe(true)
   })
 
-  it('previewHint：已绑定 → 回复；可绑定（md / html / 文本）→ 新建绑定讨论；图片 → 不能绑定', () => {
+  it('previewHint：已绑定 → 回复；md / html → 新建绑定讨论；其他文件 → 带路径的普通讨论', () => {
     expect(previewHint(true, true)).toContain('回复')
     expect(previewHint(false, true)).toContain('新建绑定该文件的讨论')
-    expect(previewHint(false, false)).toContain('图片')
-    expect(previewHint(false, false)).not.toContain('不能绑定，Enter')
-    expect(previewHint(false, false)).toContain('不能绑定')
+    expect(previewHint(false, false)).toContain('带文件路径的普通讨论')
+    expect(previewHint(false, false)).toContain('只有 md / html 能绑定')
   })
 })
