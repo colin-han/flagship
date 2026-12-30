@@ -198,7 +198,7 @@ function MonitorSessionSection({ role, sessionName, archived }: { role: string; 
 export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
   const boardRev = useStore((st) => st.boardRev)
   const refreshBoard = useStore((st) => st.refreshBoard)
-  const closeDetail = useStore((st) => st.closeDetail)
+  const followDetail = useStore((st) => st.followDetail)
   const select = useStore((st) => st.select)
   const sessions = useStore((st) => st.sessions)
   const tasks = useStore((st) => st.tasks)
@@ -529,11 +529,12 @@ export function MonitorPanel({ name }: { name: string }): React.JSX.Element {
                   type="button"
                   className="btn small danger"
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    const from = useStore.getState().detailRef
                     void act(() => window.flagship.archiveMonitor(name), '归档失败', undefined, () => {
-                      closeDetail()
+                      followDetail(from, null)
                     })
-                  }
+                  }}
                 >
                   确认归档
                 </button>
@@ -602,7 +603,7 @@ function MonitorNameEditor({ name, detail, onSaved }: { name: string; detail: Mo
 
 /** 新增 Monitor（TK-121）：用户亲自新建的直接视为已批准，保存后立即启动。 */
 export function NewMonitorForm(): React.JSX.Element {
-  const openDetail = useStore((st) => st.openDetail)
+  const followDetail = useStore((st) => st.followDetail)
   const refreshBoard = useStore((st) => st.refreshBoard)
   const others = useOtherDisplayNames()
   const [name, setName] = useState('')
@@ -627,10 +628,11 @@ export function NewMonitorForm(): React.JSX.Element {
     if (!t.ok) return setError(t.error)
     setBusy(true)
     setError(null)
+    const from = useStore.getState().detailRef
     try {
       const created = await window.flagship.createMonitor({ name: name.trim(), model, script, instructions, ...t.value })
       await refreshBoard()
-      openDetail(monitorRef(created.name))
+      followDetail(from, monitorRef(created.name))
     } catch (e) {
       setError(`创建失败：${errMsg(e)}`)
       setBusy(false)

@@ -189,6 +189,8 @@ interface UiState {
   /** 详情面板后退 / 前进一步（不能走时什么也不做） */
   detailGo(dir: 'back' | 'forward'): void
   closeDetail(): void
+  /** 异步操作返回后跳到 to（null = 关闭）；面板已经不在发起时的 from 上就不动（TK-690） */
+  followDetail(from: string | null, to: string | null): void
   setDetailPinned(on: boolean): void
   /** 切换当前详情面板的 Pin（讨论 / 文档，TK-354）；没有 Pin 功能时返回 false、什么也不做。 */
   toggleDetailPin(): boolean
@@ -764,6 +766,11 @@ export const useStore = create<UiState>((set, get) => {
     closeDetail() {
       get().setDetailPinned(false)
       set({ detailRef: null, detailNav: EMPTY_DETAIL_NAV })
+    },
+    followDetail(from, to) {
+      if (get().detailRef !== from) return
+      if (to === null) get().closeDetail()
+      else get().openDetail(to)
     },
     detailGo(dir) {
       const s = get()
