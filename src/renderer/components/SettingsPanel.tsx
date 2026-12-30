@@ -42,11 +42,11 @@ function Field({ id, effect, error, extra, children }: { id: string; effect?: Se
 }
 
 /** 开关项：复选框 + 标签 + 生效标注，说明在下一行。 */
-function Check({ id, effect, checked, onChange }: { id: string; effect?: SettingEffect; checked: boolean; onChange(v: boolean): void }): React.JSX.Element {
+function Check({ id, effect, checked, disabled, onChange }: { id: string; effect?: SettingEffect; checked: boolean; disabled?: boolean; onChange(v: boolean): void }): React.JSX.Element {
   const m = metaOf(id)
   return (
     <label className="settings-check" data-setting-id={id}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="settings-check-text">
         <span className="settings-check-label">
           {m.label} <Effect kind={effect} />
@@ -493,6 +493,7 @@ export function SettingsPanel(): React.JSX.Element {
           </SectionBlock>
 
           <SectionBlock on={sections} id="resources">
+            {show('coordinatorResources') ? <Check id="coordinatorResources" effect={eff('coordinatorResources')} checked={form.coordinatorResources} disabled={!form.coordinator} onChange={(v) => patchForm({ coordinatorResources: v })} /> : null}
             {show('resources') ? (
               <div data-setting-id="resources">
                 <ResourceSettings />

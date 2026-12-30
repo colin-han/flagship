@@ -38,6 +38,7 @@ import { ResourceConfirmDialog } from './components/ResourceConfirmDialog'
 import { useResources } from './resourceStore'
 import { ExternalConfirmDialog } from './components/ExternalConfirmDialog'
 import { useExternal } from './externalStore'
+import { Mascot } from './components/Mascot'
 
 function ErrorBanner(): React.JSX.Element | null {
   const appErrors = useStore((s) => s.appErrors)
@@ -76,6 +77,7 @@ function Center(): React.JSX.Element {
   if (currentSlug === null) {
     return (
       <div className="empty-state">
+        <Mascot pose="point" size={112} className="empty-mascot" />
         <h2>还没有打开的项目</h2>
         <p>{projectCount > 0 ? '从左上角选择一个项目，或创建新项目。' : '创建第一个项目，让一队 Claude 会话开始工作。'}</p>
         {projectCount === 0 ? (

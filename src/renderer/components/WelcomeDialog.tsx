@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { WELCOME_STEPS } from '../onboardingLogic'
+import { Mascot } from './Mascot'
 
 /**
  * 首次启动欢迎页（TK-453）：3–4 步说明，可随时跳过；看完或跳过都写「已看过」标记（主进程，数据目录下的 welcome-seen）。
@@ -33,6 +34,7 @@ function WelcomeBody(): React.JSX.Element {
         <div className="welcome-progress" data-testid="welcome-progress">
           第 {step + 1} / {WELCOME_STEPS.length} 步
         </div>
+        <Mascot pose={cur.pose} size={96} className="welcome-mascot" />
         <h3 data-testid="welcome-title">{cur.title}</h3>
         {cur.lines.map((l) => (
           <p key={l}>{l}</p>

@@ -166,6 +166,8 @@ describe('parseSettings 校验', () => {
     expect(parseSettings({ coordinator: true, coordinatorSlot: 'plan' }, f)).toMatchObject({ coordinator: true, coordinatorSlot: 'plan' })
     expect(parseSettings({}, f).coordinator).toBeUndefined()
     expect(() => parseSettings({ coordinator: 1 }, f)).toThrow('coordinator')
+    expect(parseSettings({ coordinatorResources: true }, f).coordinatorResources).toBe(true)
+    expect(() => parseSettings({ coordinatorResources: 1 }, f)).toThrow('coordinatorResources')
     expect(() => parseSettings({ coordinatorSlot: 'boss' }, f)).toThrow('coordinatorSlot')
   })
 

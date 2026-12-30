@@ -193,7 +193,7 @@ function parseSessionEnv(raw: unknown, file: string): Record<string, string> | u
 /** 校验解析后的 settings.json 内容（只认已知字段，未知字段忽略）；不合法抛出带文件路径的错误。 */
 export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (!isRecord(parsed)) throw new Error(`${file} 必须是 JSON 对象`)
-  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, coordinator, coordinatorSlot, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
+  const { hangGuard, claudePath, mcpPort, selfProject, notifications, autoUpdate, signingNoticeDismissed, releaseBranch, taskReviewIntervalMin, gitAutoFetchMin, watchdog, contextWindow, costPrices, defaultModel, recentCustomModels, terminal, modelProviders, sessionEnv, autoRestartStaleSessions, backgroundStatusLine, showActivity, coordinator, coordinatorResources, coordinatorSlot, disabledSessionPlugins, preventIdleSleep, sleepGuardNotBeforeHours, longRunExclude, agentsPoll, terminalAttach, dispatch, runMode, triageRouter, jevConfidence, mainEntryView, archiveDir, modelProfiles, defaultModelProvider, defaultModelProfile, smartProfiles } = parsed
   if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
     throw new Error(`${file} 中 claudePath 必须是非空字符串`)
   }
@@ -254,6 +254,9 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
   if (coordinator !== undefined && typeof coordinator !== 'boolean') {
     throw new Error(`${file} 中 coordinator 必须是布尔值`)
   }
+  if (coordinatorResources !== undefined && typeof coordinatorResources !== 'boolean') {
+    throw new Error(`${file} 中 coordinatorResources 必须是布尔值`)
+  }
   if (coordinatorSlot !== undefined && !(MODEL_SLOTS as readonly unknown[]).includes(coordinatorSlot)) {
     throw new Error(`${file} 中 coordinatorSlot 必须是 ${MODEL_SLOTS.join(' / ')}`)
   }
@@ -295,6 +298,7 @@ export function parseSettings(parsed: unknown, file: string): AppSettings {
     backgroundStatusLine,
     showActivity,
     coordinator,
+    coordinatorResources,
     coordinatorSlot: coordinatorSlot as ModelSlot | undefined,
     disabledSessionPlugins,
     preventIdleSleep,
@@ -451,6 +455,7 @@ export const SETTING_EFFECTS: Record<string, SettingEffect> = {
   backgroundStatusLine: 'sessions',
   showActivity: 'immediate',
   coordinator: 'immediate',
+  coordinatorResources: 'immediate',
   coordinatorSlot: 'immediate',
   disabledSessionPlugins: 'sessions',
   preventIdleSleep: 'immediate',

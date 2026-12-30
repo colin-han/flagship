@@ -47,6 +47,8 @@ export interface MutexWaiter {
   enqueuedAt: string
   /** 任务回到 todo 后仍要先取得资源才能派单（让出后恢复、派单失败或被收回） */
   resume?: true
+  /** 任务正持有本机独占、仍在执行中，等协调者答复：值是它的 worker（会话名），拿到后原地继续，不挂起（D-147） */
+  held?: string
 }
 
 export interface MutexHolder {
@@ -126,7 +128,7 @@ const same = (a: { project: string; task: string }, project: string, task: strin
 export const priorityClass = (priority: string): MutexQueueClass => (priority === 'P0' ? 1 : 2)
 
 /** 入队（已在队列里则保留原位置）；分级缺省按优先级 */
-export function enqueueWaiter(m: MutexLocks, w: { resource: string; project: string; task: string; priority: string; cls?: MutexQueueClass; resume?: true }, now: number): MutexWaiter {
+export function enqueueWaiter(m: MutexLocks, w: { resource: string; project: string; task: string; priority: string; cls?: MutexQueueClass; resume?: true; held?: string }, now: number): MutexWaiter {
   const old = m.queue.find((x) => x.resource === w.resource && same(x, w.project, w.task))
   if (old) return old
   const out: MutexWaiter = { ...w, cls: w.cls ?? priorityClass(w.priority), pos: m.nextPos++, enqueuedAt: new Date(now).toISOString() }
@@ -197,7 +199,7 @@ export function mutexWaiterText(v: MutexView, project: string, task: string): st
   else if (v.lastCheck?.status === 'busy') parts.push(`检查发现仍被占用${v.lastCheck.detail ? `（${v.lastCheck.detail}）` : ''}`)
   else if (v.lastCheck?.status === 'failed') parts.push(`占用检查失败${v.lastCheck.detail ? `（${v.lastCheck.detail}）` : ''}`)
   if (ahead > 0) parts.push(`前面还有 ${ahead} 个`)
-  if (parts.length === 0) parts.push('已空闲，等合适的空闲 worker')
+  if (parts.length === 0) parts.push(v.queue[ahead]?.held ? '已空闲，任务保留本机独占等着' : '已空闲，等合适的空闲 worker')
   return `等${v.name}：${parts.join('，')}`
 }
 
