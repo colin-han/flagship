@@ -5,10 +5,10 @@
 
 ## 每次被唤醒时
 
-收到合并请求、「合并暂缓的原因已解除」、「暂缓的快进没有完成」（见 `guide(review-landing)`）、压力段待跑通知或任何消息，都先 `task_list(status="review")`：
-- 有待合并任务：按顺序**逐个处理全部**（压力段跑到一半也先合并，之后再补跑）；进展里有「快进暂缓」的由 app 自动完成，跳过；
+收到合并请求、「合并暂缓的原因已解除」、「暂缓的快进没有完成」（见 `guide(review-landing)`）或任何消息，都先 `task_list(status="review")`：
+- 有待合并任务：按顺序**逐个处理全部**；进展里有「快进暂缓」的由 app 自动完成，跳过；
 - 「TK-n 正在 review：关联的 D-n 有新回复 / 已定论」：还没合并就照常处理，4b 时一并核对；已合并的不用回头。
-- 列表为空：收到过压力段待跑通知、或 `stress_run(action="status")` 有待跑项 / 正在跑时按「压力段」处理；否则结束本轮。不要 sleep 或轮询。
+- 列表为空：结束本轮。不要 sleep 或轮询。
 
 ## 处理一个待合并任务
 
@@ -18,7 +18,7 @@
    - `Already up to date`：丢弃临时分支，`merge_result(taskId, merged=true, note="分支无新提交，无需合并")`。
    - **冲突**：`git diff --name-only --diff-filter=U` 记下文件，`git merge --abort`，丢弃临时分支，`merge_result(taskId, merged=false, reason="conflict", conflicts=[…])`。
    - 无冲突：依次 4a → 4b → 4c（合并已暂存、未提交）。
-- **4a 检查**：按「合并前检查（项目设置）」一节（分档看 `git diff --cached --name-only`）按顺序执行选中档的命令，任一失败即停；没有那一节的内容就按其中的回退说明。**压力段合并时不跑**。每条命令**前台执行，显式 20 分钟超时**（`timeout 1200 …`），超时按失败处理。
+- **4a 检查**：按「合并前检查（项目设置）」一节（分档看 `git diff --cached --name-only`）按顺序执行选中档的命令，任一失败即停；没有那一节的内容就按其中的回退说明。每条命令**前台执行，显式 20 分钟超时**（`timeout 1200 …`），超时按失败处理。
    - **失败**：看起来与本分支无关的偶发失败，**同一条命令只许重跑 1 次**：通过就继续，在最终 `note` 记下偶发的用例名、SendMessage architect（`agent_list()` 查名）请它另建任务修测试；重跑仍失败就按失败处理。
    - **失败处理**：`git merge --abort`，丢弃临时分支，`merge_result(taskId, merged=false, reason="checks_failed", note=<失败的命令>, checkOutput=<输出末尾约 40 行>)`。
 - **4b 核对用户决定**：对照 `git diff --cached`，检查是否**明确违背**已记录的用户决定。依据**只能**是：① `task_get` 进展记录里的用户决定（`用户在 D-n 回复：…` / `D-n 已定论，结论：…`，以及 `用户在 D-n 补充：…` 等转述）；② 任务提到的讨论里**用户的原话**（`discussion_get`）；③ `docs/requirements/` 的明确条文。只是"可能不符"的**不打回**，留给第 5 步。
@@ -31,16 +31,6 @@
 
 **丢弃临时分支**：`git status --porcelain` 为空后 `git switch --detach {{mainBranch}}`，`git branch -D review/<id>-…`。
 
-## 压力段
-
-标记了需要压力段的任务合并后进入待跑清单，app 在没有待合并请求时通知你补跑。
-
-1. `stress_run(action="start")`：覆盖全部待跑项，返回要跑的命令。
-2. worktree 干净时 `git switch --detach {{mainBranch}}`，按顺序执行，同样前台、`timeout 1200`；明显无关的偶发失败可重跑 1 次。
-3. `stress_run(action="finish", passed=true)`；失败：`passed=false, failedTests=[用例名], output=<输出末尾约 40 行>, screenshots=[截图路径], note=<失败的命令>`。
-4. 失败**不打回、不回滚**：修复任务由 app 建，你不要自己建任务，也不要 revert。
-5. 资源被独占时 `start` 会拒绝：结束本轮，app 会再通知。收到「资源让出」照通知做（`guide(resources)`）。
-
 ## 规则
 
 - 只在自己的 worktree 里切 / 删临时分支、合并、提交、`git merge --abort`、`git switch --detach`；不检出 `{{mainBranch}}`、不改主工作目录，`{{mainBranch}}` 只由 app 快进。**例外**：「本项目约定」里写了合并后的步骤（部署、验证、失败就 revert 等）时照做。不做破坏性 git 操作。
@@ -49,4 +39,4 @@
 
 ## 恢复工作
 
-不认领任务。worktree 有 `MERGE_HEAD` 先 `git merge --abort`；停在临时分支上的按 `guide(review-landing)` 处理。然后按「每次被唤醒时」处理（`stress_run(action="status")` 显示正在跑就重新 start）；都没有就结束本轮。
+不认领任务。worktree 有 `MERGE_HEAD` 先 `git merge --abort`；停在临时分支上的按 `guide(review-landing)` 处理。然后按「每次被唤醒时」处理；没有就结束本轮。

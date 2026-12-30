@@ -43,7 +43,7 @@ async function shoot(name: string): Promise<void> {
   await app.window.emulateMedia({ colorScheme: 'dark' })
 }
 
-/** 让在某个目录里跑的检查（或压力段）停住，直到 release。 */
+/** 让在某个目录里跑的检查停住，直到 release。 */
 const holdFile = (name: string): string => join(app.env.root, `hold-${name}`)
 const hold = (name: string): void => writeFileSync(holdFile(name), '')
 const release = (name: string): void => rmSync(holdFile(name))
@@ -112,7 +112,6 @@ test('建尝试性父任务与子任务：层级、折叠、记住折叠状态�
   await form.locator('[data-testid="project-nav-merge"]').click()
   await form.getByTestId('setting-app-merge').setChecked(true)
   await form.locator('[data-testid="merge-checks-commands"]').fill(wait('$(basename "$PWD")'))
-  await form.locator('[data-testid="merge-checks-stress-commands"]').fill(wait('stress'))
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
   await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
   await page.getByRole('button', { name: '返回' }).click()
@@ -278,38 +277,20 @@ test('详情里可以切换是否尝试性', async () => {
   await expect(row(main).getByTestId('task-tentative')).toHaveCount(0)
 })
 
-test('压力段和同步主线同时跑：各占一行，输出各看各的', async () => {
+test('同步主线：在父任务目录里做，写明是哪个父任务，能看到输出', async () => {
   test.setTimeout(300_000)
   const page = app.window
   await page.keyboard.press('Escape')
-  hold('stress')
-  const text = await architectCall(app, SLUG, 'task_create', { title: '要跑压力段的改动', body: BODY, priority: 'P1', level: 5, selfAssign: true, stressCheck: true })
-  const plain = /TK-\d+/.exec(text)?.[0] as string
-  const wt = join(app.env.root, `wt-${plain}`)
-  await gitSync(app.env.repoPath, ['worktree', 'add', '-q', '-b', (await taskOf(plain))?.branch as string, wt, MAIN])
-  writeFileSync(join(wt, 'plain.txt'), 'plain\n')
-  await gitSync(wt, ['add', 'plain.txt'])
-  await gitSync(wt, [...IDENT, 'commit', '-q', '-m', plain])
-  await architectCall(app, SLUG, 'merge_request', { taskId: plain })
-  await expect.poll(() => statusOf(plain), { timeout: 90_000 }).toBe('merged')
-
   const main = await create('换一套日志', { tentative: false })
   await finishSubtask(await create('日志模块', { parent: main }), main, 'log.txt')
-  await expect(mergeLine()).toHaveText(`压力段（${plain}） · 第 1/1 条`, { timeout: 90_000 })
   await advanceMain('main-2.txt')
   hold(`parent-${main}`)
   await create('接上日志', { parent: main })
   await expect(mergeLine()).toHaveText(`正在把主线同步到父任务 ${main} · 检查 1/1`, { timeout: 90_000 })
-  await expect(page.getByTestId('app-merge-stress-line')).toHaveText(`压力段（${plain}） · 第 1/1 条`)
   await mergeLine().click()
-  await expect(page.getByTestId('app-merge-current-stress')).toBeVisible()
   await expect(page.getByTestId('app-merge-log')).toContainText(`hold-$(basename`)
-  await expect(page.getByTestId('app-merge-stress-log')).toContainText('hold-stress')
-  await shoot('661-both')
+  await shoot('661-sync')
   release(`parent-${main}`)
-  await expect(page.getByTestId('app-merge-stress-line')).toHaveCount(0, { timeout: 60_000 })
-  await expect(mergeLine()).toHaveText(`压力段（${plain}） · 第 1/1 条`)
-  release('stress')
   await expect(mergeLine()).toHaveText('空闲', { timeout: 60_000 })
 
   // 合回和放弃的父任务，目录都删了

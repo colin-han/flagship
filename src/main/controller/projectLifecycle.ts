@@ -29,6 +29,7 @@ import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/p
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { currentLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
+import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
@@ -647,8 +648,8 @@ export class ProjectLifecycleService {
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
     // 有没登记的子仓库时在主入口说明一次
     void ctx.subRepos.announce().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
-    // 压力段（TK-438）：同步发布拦截标记；有待跑项且 reviewer 空闲时通知它补跑
-    void ctx.stress.syncMarker().then(() => ctx.stress.maybeNotify()).catch((e: unknown) => console.error('[压力段] 启动检查失败：', errMsg(e)))
+    // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
+    void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
@@ -784,6 +785,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
+    ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
     ctx.quick.stop()
@@ -797,7 +799,8 @@ export class ProjectLifecycleService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
-    for (const c of ctx.appMerge.active) busy.push(`app：${currentLine(c)}`)
+    if (ctx.appMerge.active) busy.push(`app：${currentLine(ctx.appMerge.active)}`)
+    if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
     return this.h.deps.host.confirm(windowId, {
@@ -841,6 +844,7 @@ export class ProjectLifecycleService {
       }
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
+      await ctx.fullTest.stopped()
       await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
       ctx.login.dispose()

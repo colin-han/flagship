@@ -1,0 +1,4 @@
+/* 全量测试：左栏的行与主窗口的页面，版式沿用合并页面（39-app-merge.css） */
+.full-test-result.failed { color: var(--red); }
+.full-test-names { margin: 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.full-test-actions { display: flex; gap: 8px; }

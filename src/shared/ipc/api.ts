@@ -498,10 +498,17 @@ export interface FlagshipApi {
   taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
-  appMergeLog(stress?: boolean): Promise<import('../appMerge').AppMergeLog | null>
+  appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>
   /** 取消当前合并：任务留在待合并，等手动重试 */
   appMergeCancel(taskId: string): Promise<void>
   appMergeRetry(taskId: string): Promise<void>
+  /** 当前项目的全量测试；没有打开项目时为 null */
+  fullTestView(): Promise<import('../fullTest').FullTestView | null>
+  /** 正在跑的（或最近一次）命令输出 */
+  fullTestLog(): Promise<import('../appMerge').AppMergeLog | null>
+  fullTestStart(): Promise<void>
+  fullTestCancel(): Promise<void>
+  onFullTest(cb: (view: import('../fullTest').FullTestView) => void): Unsubscribe
   onAppMerge(cb: (view: import('../appMerge').AppMergeView) => void): Unsubscribe
   onResourceChanged(cb: (snap: import('../resources').ResourceSnapshot) => void): Unsubscribe
   onResourcePending(cb: (card: import('../resources').ResourcePendingCard) => void): Unsubscribe

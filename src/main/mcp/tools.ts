@@ -54,8 +54,6 @@ import type { LandingResult } from '../git/reviewLanding'
 import { recordMerged, withWaiver } from '../project/mergeRecord'
 import type { SubRepoService } from '../project/subRepoService'
 import { SUB_REPO_STATE_LABEL } from '../../shared/subRepos'
-import type { StressService } from '../project/stressRuns'
-import { stressGate, stressGateText } from '../../shared/stress'
 import { discussionConclusion } from '../project/discussionTaskSync'
 import type { ArchivePlanItem } from '../../shared/archiveRequest'
 
@@ -121,8 +119,8 @@ export interface ToolContext {
   submitArchivePlan?: (requestId: string, include: ArchivePlanItem[], cleanup: ArchivePlanItem[]) => Promise<string>
   /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 主工作目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
-  /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
-  stress?: Pick<StressService, 'start' | 'finish' | 'status'>
+  /** 阶段现在不能完成的原因（全量测试还没通过）；会按需要排上一次 */
+  phaseBlock?: (phaseId: string) => Promise<string | undefined>
   /** 负责人带原因挂起任务时通知 architect 并跟踪到处理为止（TK-563） */
   architectWaits?: Pick<ArchitectWaits, 'raise' | 'handled'>
   /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
@@ -826,13 +824,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时只跑轻量段，标记的任务合并后进入待跑压力段，没有合并排队时补跑；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
     },
-    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
+    ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
       guarded(async () => {
         assertFollowUp(inputSeq, followUp)
-        if (stressCheck !== undefined) assertStressSetter()
         if (parent?.trim() || tentative !== undefined) assertMainTaskSetter()
         const claims = checkedClaims(resources)
         if (claims?.some((c) => !isMutexId(c.resource) && !isConditionId(c.resource))) throw new Error('建任务时只能声明互斥资源（MX-n）或条件资源（CD-n）；要独占本机计算资源，建好任务后用 resource_request 申请')
@@ -841,14 +838,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level === undefined) throw new Error(`缺少 level：建任务必须填难度级别。${levelGuideFor(mode())}`)
-        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(stressCheck ? { stressCheck: true } : {}), ...(claims?.length ? { resources: claims } : {}), ...(discussions?.length ? { discussions } : {}), ...(parent?.trim() ? { parentId: parent.trim() } : {}), ...(tentative !== undefined ? { tentative } : {}) })
+        const t = await board.createTask({ title, body, priority, createdBy: session, level, ...(inputSeq !== undefined ? { inputSeq } : {}), ...(phase?.trim() ? { phase: phase.trim() } : {}), ...(schedule?.window.trim() ? { schedule } : {}), ...(dependsOn?.length ? { dependsOn } : {}), ...(selfAssign ? { selfAssign: true } : {}), ...(claims?.length ? { resources: claims } : {}), ...(discussions?.length ? { discussions } : {}), ...(parent?.trim() ? { parentId: parent.trim() } : {}), ...(tentative !== undefined ? { tentative } : {}) })
         const marked = markFollowUp(inputSeq, followUp)
         if (selfAssign) {
           const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
           const c = await board.claimTask(t.id, session, branch)
           return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}${marked}`
         }
-        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}父任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，每天时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
+        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}父任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，每天时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
       })
   )
 
@@ -966,7 +963,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、每天时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],note?:"…",reason?:"…"}，前置任务用 dependsOn 设置，前置任务、discussions、resources、reason 至少一项。note 是说明：只解释为什么等，不算条件，默认写它；reason 是还要等的事：app 判断不了的事才写；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；没有 reason 的，条件满足后自动解除回 todo，note 记进进展告诉接手的人；带 reason 的（含只有 reason 的）条件满足后不自动开工，app 通知 architect 核对后用 task_update(status="todo") 解除；要等用户做事就用关联讨论提问来等（waitFor.discussions），不要只写成 reason：只有前者会标成需要用户处理；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个父任务的子任务，或传 tentative 变成父任务；父任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 architect / task-manager）',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、每天时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],note?:"…",reason?:"…"}，前置任务用 dependsOn 设置，前置任务、discussions、resources、reason 至少一项。note 是说明：只解释为什么等，不算条件，默认写它；reason 是还要等的事：app 判断不了的事才写；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；没有 reason 的，条件满足后自动解除回 todo，note 记进进展告诉接手的人；带 reason 的（含只有 reason 的）条件满足后不自动开工，app 通知 architect 核对后用 task_update(status="todo") 解除；要等用户做事就用关联讨论提问来等（waitFor.discussions），不要只写成 reason：只有前者会标成需要用户处理；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个父任务的子任务，或传 tentative 变成父任务；父任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 architect / task-manager）',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -979,7 +976,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         schedule: scheduleInput.optional(),
         dependsOn: z.array(z.string()).optional(),
         phase: z.string().optional(),
-        stressCheck: z.boolean().optional(),
         resources: resourcesInput,
         discussions: discussionsInput,
         parent: z.string().optional(),
@@ -988,9 +984,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示')
       }
     },
-    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, stressCheck, resources, discussions, parent, tentative, waitFor, worker }) =>
+    ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, resources, discussions, parent, tentative, waitFor, worker }) =>
       guarded(async () => {
-        if (stressCheck !== undefined) assertStressSetter()
         if (parent !== undefined || tentative !== undefined) assertMainTaskSetter()
         const claims = checkedClaims(resources)
         assertMutexExists(ctx.resources, waitFor?.resources ?? [])
@@ -1030,7 +1025,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           priority,
           title,
           level,
-          ...(stressCheck !== undefined ? { stressCheck } : {}),
           ...(claims !== undefined ? { resources: claims } : {}),
           ...(discussions !== undefined ? { discussions } : {}),
           ...(parent !== undefined ? { parentId: parent } : {}),
@@ -1084,10 +1078,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       if (c.mode === undefined && !isMutexId(c.resource) && !isConditionId(c.resource)) throw new Error(`${c.resource} 必须写明 mode（shared / exclusive）`)
       return { resource: c.resource, mode: c.mode ?? (isConditionId(c.resource) ? 'shared' : 'exclusive') }
     })
-  }
-  const assertStressSetter = (): void => {
-    const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以设置任务是否需要压力段（stressCheck）')
   }
   const assertMainTaskSetter = (): void => {
     const me = callerRole()
@@ -1155,16 +1145,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'phase_update',
     {
       description:
-        '更新阶段（仅 architect / task-manager）：压力段未清零（有待跑项或未完成的压力段修复任务）时不能把阶段设为 done；tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
+        '更新阶段（仅 architect / task-manager）：设了全量测试的项目，阶段的改动要先通过一次全量测试才能设为 done（没通过会被拒绝，并自动安排运行）；tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
       inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
     ({ id, tasks, ...patch }) =>
       guarded(async () => {
         assertPhaseWriter()
-        if (patch.status === 'done' && ctx.stress) {
-          // 阶段结束前压力段必须清零（D-89 / TK-438）：待跑项跑完、修复任务收尾
-          const blocked = stressGateText(stressGate(await board.listTasks()))
-          if (blocked) throw new Error(`${blocked}。阶段结束前必须跑完压力段并修复全部问题`)
+        if (patch.status === 'done') {
+          const blocked = await ctx.phaseBlock?.(id)
+          if (blocked) throw new Error(blocked)
         }
         const ids = tasks?.length ? await board.validateTaskIds(tasks) : []
         const p = await board.updatePhase(id, session, patch)
@@ -1481,31 +1470,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (callerRole() !== 'architect') throw new Error('只有 architect 可以提交归档清单')
         if (!ctx.submitArchivePlan) throw new Error('当前环境不支持 archive_plan_set')
         return ctx.submitArchivePlan(requestId.trim(), include, cleanup)
-      })
-  )
-
-  server.registerTool(
-    'stress_run',
-    {
-      description:
-        '压力段（仅 reviewer；D-89 / TK-438）：合并时只跑轻量段；标记了需要压力段的任务合并后进入待跑清单，没有待合并请求时 app 通知你补跑。action=start：开始一次（覆盖当前全部待跑项，返回要执行的命令；已在跑时重新开始）；然后在主工作分支顶端按顺序执行压力段命令；action=finish：上报结果——passed=true 清掉覆盖的待跑项；passed=false 时 failedTests 列出失败用例名，并尽量附 output（输出末尾）、screenshots（截图路径）、note（失败的命令）。失败**不打回、不回滚**：app 对新出现的失败用例自动建 P0 修复任务（已知失败只追加进展），修复并重跑通过前不许发布、阶段不能完成。action=status：正在跑的压力段、待跑清单与修复中的任务（恢复工作时先查）',
-      inputSchema: {
-        action: z.enum(['start', 'finish', 'status']),
-        passed: z.boolean().optional(),
-        failedTests: z.array(z.string()).optional(),
-        output: z.string().optional(),
-        screenshots: z.array(z.string()).optional(),
-        note: z.string().optional()
-      }
-    },
-    ({ action, passed, failedTests, output, screenshots, note }) =>
-      guarded(async () => {
-        if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以使用 stress_run')
-        if (!ctx.stress) throw new Error('当前环境不支持 stress_run')
-        if (action === 'status') return ctx.stress.status()
-        if (action === 'start') return ctx.stress.start(session)
-        if (passed === undefined) throw new Error('action=finish 时必须给 passed（true / false）')
-        return ctx.stress.finish({ passed, ...(failedTests ? { failedTests } : {}), ...(output ? { output } : {}), ...(screenshots ? { screenshots } : {}), ...(note ? { note } : {}) }, session)
       })
   )
 

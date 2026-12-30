@@ -136,11 +136,9 @@ export interface Rejection {
   /** 失败命令的输出尾部（reason=checks_failed） */
   checkOutput?: string
 }
-/** reviewer 正在合并（TK-434）或跑压力段（TK-438，kind=stress，taskIds = 覆盖的任务） */
+/** reviewer 正在合并（TK-434） */
 export interface MergingInfo {
-  kind?: 'merge' | 'stress'
   taskId?: string
-  taskIds?: string[]
   minutes: number
 }
 
@@ -172,28 +170,10 @@ export interface Task extends BoardTask {
   releasedAt?: string
   /** 每天时段（TK-103）：只在每天这个时间窗口内派单与执行，窗口结束时 app 通知负责人暂停 */
   schedule?: TaskSchedule
-  /** 需要压力段（D-89 / TK-438）：只有 architect / task-manager 能设；合并后进入「待跑压力段」 */
-  stressCheck?: boolean
-  /** 待跑压力段（TK-438）：标记了 stressCheck 的任务合并后由 app 写入，压力段补跑（通过或失败）后清除 */
-  stressPending?: StressPendingInfo
-  /** 压力段修复任务（TK-438）：压力段失败时 app 自动建；未完成期间这些用例算「已知失败」，且禁止发布 / 阶段完成 */
-  stressFix?: StressFixInfo
+  /** 全量测试建的修复任务（稳定失败未修好时不能发布，阶段也不能完成） */
+  testFix?: import('./fullTest').TestFixInfo
   /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
   resources?: import('./resources').TaskResourceClaim[]
-}
-/** 待跑压力段（TK-438）：合并提交与进入清单的时间 */
-export interface StressPendingInfo {
-  /** 合并进主工作分支的提交（可能缺省） */
-  commit?: string
-  /** ISO */
-  at: string
-}
-/** 压力段修复任务的标记（TK-438）：失败用例与出问题的那次压力段 */
-export interface StressFixInfo {
-  /** 第几次压力段（时间线里的「压力段 #n」） */
-  run: number
-  /** 这个任务负责修的失败用例（已知失败） */
-  failedTests: string[]
 }
 /** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
 /** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
@@ -280,7 +260,9 @@ export type EventKind =
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
-  /** 压力段（D-89 / TK-438）：开始 / 结束（覆盖的任务、结果、耗时） */
+  /** 全量测试：开始、结束、跳过、停下 */
+  | 'full_test'
+  /** 已删除的压力段留下的历史记录，只用于显示 */
   | 'stress_check'
   | 'session_started'
   | 'session_status'

@@ -65,7 +65,7 @@ export class MergeDirectory {
     return (await this.d.exists(legacy)) ? legacy : target
   }
 
-  /** 开始一次合并、同步或压力段之前调用（这时没有别的在用）：能搬就搬，没有就建。 */
+  /** 开始一次合并或同步之前调用（这时没有别的在用）：能搬就搬，没有就建。 */
   async prepare(): Promise<string> {
     const legacy = await this.d.pathOf(LEGACY)
     const useLegacy = async (why?: string): Promise<string> => {

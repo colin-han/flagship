@@ -103,7 +103,7 @@ export interface ResourceServiceDeps {
  * 资源锁管理器（TK-492，主进程单例）：
  * - 资源定义与锁状态持久化在数据目录（resources.json / resource-locks.json，写锁文件互斥、原子替换），app 重启后恢复；
  * - 按定时器推进锁状态机（可独占期开始、宽限到期、到期提醒、可独占期结束），副作用交给 deps.apply 落到各项目；
- * - 本机所有项目共用这一份状态：派单 / 合并 / 压力段在各自项目里通过 gate / isShared 查询。
+ * - 本机所有项目共用这一份状态：派单 / 合并 / 全量测试在各自项目里通过 gate / isShared 查询。
  */
 const usageOf = (usage: string | undefined): { usage?: string } => {
   const text = cleanConditionText(usage ?? '')

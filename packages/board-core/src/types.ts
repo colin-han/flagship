@@ -1,4 +1,4 @@
-// 讨论 / 任务 / 阶段的数据类型（D-108 M0）。宿主专属的字段（如 Flagship 的派单、合并、压力段、资源锁）由宿主扩展 BoardTask。
+// 讨论 / 任务 / 阶段的数据类型（D-108 M0）。宿主专属的字段（如 Flagship 的派单、合并、全量测试、资源锁）由宿主扩展 BoardTask。
 
 /**
  * needs-user 等待回答 / answered 已回答（用户回复后自动进入，待 agent 确认）/ discussing 讨论中 / settled 已定论（有结论）/
@@ -120,7 +120,7 @@ export interface MainTaskInfo {
   sync?: MainSyncProblem
 }
 
-/** 任务的通用部分：宿主可以扩展（Flagship 的 Task 在此之上加派单、合并、压力段、资源锁等字段） */
+/** 任务的通用部分：宿主可以扩展（Flagship 的 Task 在此之上加派单、合并、全量测试、资源锁等字段） */
 export interface BoardTask {
   id: string
   title: string

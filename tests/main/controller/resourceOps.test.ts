@@ -26,7 +26,8 @@ interface Proj {
   events: EventLog
   runtimes: Map<string, SessionStatus>
   mergeTicks: number
-  stressChecks: number
+  /** 全量测试：正在跑，与收到的让出 / 继续 */
+  fullTest: { working: boolean; calls: string[] }
   /** app 自动合并：正在做的事，与收到的让出 / 继续 */
   appMerge: { active: boolean; calls: string[] }
   appMergeOn: boolean
@@ -48,7 +49,7 @@ async function makeProject(slug: string): Promise<Proj> {
   const pdir = join(dir, slug)
   const events = new EventLog(pdir)
   const board = new BoardStore(pdir, events)
-  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, stressChecks: 0, deferred: [], appMerge: { active: false, calls: [] }, appMergeOn: false }
+  const p: Proj = { slug, board, events, runtimes: new Map(), mergeTicks: 0, fullTest: { working: false, calls: [] }, deferred: [], appMerge: { active: false, calls: [] }, appMergeOn: false }
   projects.set(slug, p)
   return p
 }
@@ -72,13 +73,19 @@ function makeOps(): ResourceOps {
         sessions: { list: () => [...p.runtimes].map(([name, status]) => ({ name, status })) },
         appMerge: {
           get active() {
-            return p.appMerge.active ? [{}] : []
+            return p.appMerge.active ? {} : undefined
           },
-          yieldResource: (force: boolean) => void p.appMerge.calls.push(force ? '立即停' : '让出'),
+          yieldResource: () => void p.appMerge.calls.push('立即停'),
           kick: () => void p.appMerge.calls.push('继续')
         },
         mergeDefer: { tick: async () => void (p.mergeTicks += 1), defer: (id: string, reason: string, detail?: string) => void p.deferred.push({ id, reason, ...(detail ? { detail } : {}) }) },
-        stress: { maybeNotify: async () => void (p.stressChecks += 1) }
+        fullTest: {
+          get working() {
+            return p.fullTest.working
+          },
+          yieldResource: () => void p.fullTest.calls.push('让出'),
+          tick: async () => void p.fullTest.calls.push('继续')
+        }
       }
     ])
   )
@@ -243,12 +250,12 @@ describe('资源锁接线（TK-492）', () => {
     expect(writes.at(-1)).toEqual({ name: 'a-w1', text: '\x1b' })
     expect(ops.service.stateOf().phase).toBe('shared')
 
-    // §10-5 释放后：让出挂起的任务回到 todo（优先派回原负责人），恢复暂缓的合并与压力段补跑，触发派单
+    // §10-5 释放后：让出挂起的任务回到 todo（优先派回原负责人），恢复暂缓的合并与全量测试，触发派单
     const b1After = await b.board.getTask('TK-1')
     expect(b1After.status).toBe('todo')
     expect(b1After.lastAssignee).toBe('b-w1')
     expect(b.mergeTicks).toBeGreaterThan(0)
-    expect(b.stressChecks).toBeGreaterThan(0)
+    expect(b.fullTest.calls).toContain('继续')
     expect(dispatchChecks).toBeGreaterThan(ticksBefore)
     expect(await waitReason(ops, b, 'TK-2')).toBeUndefined()
 
@@ -300,7 +307,7 @@ describe('资源锁接线（TK-492）', () => {
     expect(ops.service.stateOf().phase).toBe('exclusive')
   })
 
-  it('app 正在自动合并（TK-557）：算共享持有者；让出时通知它停压力段，宽限到了停合并，回到共享后继续', async () => {
+  it('app 正在自动合并（TK-557）：算共享持有者；让出时马上停全量测试，宽限到了停合并，回到共享后继续', async () => {
     const a = await makeProject('a')
     const b = await makeProject('b')
     await mk(a, '性能测量')
@@ -309,18 +316,22 @@ describe('资源锁接线（TK-492）', () => {
     await b.board.updateTask('TK-1', 'b-w1', { status: 'review' })
     b.appMergeOn = true
     b.appMerge.active = true
+    b.fullTest.working = true
     const ops = makeOps()
     await ops.start()
     const [req] = await ops.requestFor({ cfg: { slug: 'a' }, board: a.board } as never, ['TK-1'], '性能测量')
     await ops.service.decide(req.batch, 'approve')
     await advanceTo(ops, t(20))
     expect(ops.service.stateOf().phase).toBe('yielding')
-    expect(b.appMerge.calls).toEqual(['让出'])
+    expect([b.appMerge.calls, b.fullTest.calls]).toEqual([[], ['让出']])
     expect(b.deferred).toEqual([]) // 不走 reviewer 的暂缓
     expect(injected.filter((x) => x.to === 'b-reviewer')).toEqual([])
     await advanceTo(ops, t(20, 16))
-    expect(b.appMerge.calls).toEqual(['让出', '立即停'])
+    expect(b.appMerge.calls).toEqual(['立即停'])
     b.appMerge.active = false
+    await advanceTo(ops, t(20, 16, 30))
+    expect(ops.service.stateOf().phase).toBe('yielding') // 全量测试还没停完
+    b.fullTest.working = false
     await advanceTo(ops, t(20, 17))
     expect(ops.service.stateOf().phase).toBe('exclusive')
     await a.board.updateTask('TK-1', 'pm', { status: 'cancelled', note: '不做了' })

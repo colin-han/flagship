@@ -1,4 +1,4 @@
-/** 合并 / 压力段的进度预估（docs/requirements/lead-slot.md §5「界面」）：纯函数，时间由参数传入。 */
+/** 合并和全量测试的进度预估（docs/requirements/lead-slot.md §5「界面」）：纯函数，时间由参数传入。 */
 
 /** 执行中最多显示到这里，真正结束（进度条消失）前不到 100%。 */
 export const PROGRESS_CAP = 0.95

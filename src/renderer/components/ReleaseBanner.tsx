@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { ReleaseLevel } from '@shared/ipc'
+import { releaseHint } from '@shared/fullTest'
+import { useFullTest } from '../fullTestStore'
 import { useStore } from '../store'
 import { DEFAULT_LEVEL, describeRelease, RELEASE_LEVELS, type ReleaseAction } from '../releaseLogic'
 
@@ -13,8 +15,14 @@ export function ReleaseBanner(): React.JSX.Element | null {
   const [level, setLevel] = useState<ReleaseLevel>(DEFAULT_LEVEL)
   const [commits, setCommits] = useState<string[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const fullTest = useFullTest((s) => s.view)
   const info = describeRelease(state)
   if (!info) return null
+
+  const hint = info.levelPicker ? releaseHint(fullTest) : undefined
+  const testFirst = (): void => {
+    window.flagship.fullTestStart().then(() => setError(null), (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
 
   const view = (): void => {
     if (commits !== null) {
@@ -46,8 +54,14 @@ export function ReleaseBanner(): React.JSX.Element | null {
               日志：<span className="mono">{info.logFile}</span>
             </>
           ) : null}
+          {hint !== undefined ? <span data-testid="release-full-test"> {hint}。</span> : null}
         </span>
         <span className="update-banner-actions">
+          {hint !== undefined && !fullTest?.current && fullTest?.mergedSincePass !== 0 ? (
+            <button type="button" className="btn small" onClick={testFirst} data-testid="release-test-first">
+              先跑一次全量
+            </button>
+          ) : null}
           {info.levelPicker ? (
             <select className="ui-select" value={level} onChange={(e) => setLevel(e.target.value as ReleaseLevel)} aria-label="版本级别">
               {RELEASE_LEVELS.map((l) => (

@@ -134,7 +134,7 @@ sequenceDiagram
 
 - 允许同时运行多套（容量大于 1）。
 - 由 Flagship 代为启动或关闭栈。
-- reviewer 的合并检查与压力段申请互斥资源。
+- reviewer 的合并检查与全量测试申请互斥资源。
 
 ## 9. 验收要点
 

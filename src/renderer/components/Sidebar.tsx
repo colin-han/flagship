@@ -37,6 +37,7 @@ import { disabledLabel } from '../workerDisableLogic'
 import { clampMenuPosition, freshRestartConfirm, schedulerMenuItems, sessionMenuItems, monitorMenuItems, type SchedulerMenuAction, type SessionMenuAction, type MonitorMenuAction } from '../sessionMenu'
 import { PopMenu } from './PopMenu'
 import { AppMergeRow } from './AppMergeRow'
+import { FullTestRow } from './FullTestRow'
 import { ResearchRows } from './ResearchRows'
 import { commandLabel } from '@shared/commandCatalog'
 import { COORDINATOR_NAME } from '@shared/coordinator'
@@ -225,9 +226,9 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               环境异常
             </span>
           ) : null}
-          {/* 任务标签已经写了任务号时不再重复一行合并文字（压力段照旧）；任务已离开 review 时两者都不显示 */}
-          {session.merging && (session.merging.kind === 'stress' || session.merging.taskId === undefined) ? (
-            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的主工作目录正在合并（不是外来改动）'} data-testid="merging-info">
+          {/* 任务标签已经写了任务号时不再重复一行合并文字；任务已离开 review 时两者都不显示 */}
+          {session.merging && session.merging.taskId === undefined ? (
+            <span className="merging-info" title="reviewer 的主工作目录正在合并（不是外来改动）" data-testid="merging-info">
               {mergingText(session.merging)}
             </span>
           ) : null}
@@ -1013,6 +1014,7 @@ export function Sidebar(): React.JSX.Element {
             </div>
             <SessionGroups slug={currentSlug} sessions={sessions} />
             <AppMergeRow slug={currentSlug} />
+            <FullTestRow slug={currentSlug} />
             <ResearchRows slug={currentSlug} />
             <MonitorGroup slug={currentSlug} />
             <SchedulerGroup slug={currentSlug} />

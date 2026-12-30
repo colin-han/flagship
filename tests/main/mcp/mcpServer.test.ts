@@ -66,7 +66,7 @@ let archivePlans: Array<[string, unknown, unknown]> = []
 /** 本用例的项目设置覆盖 */
 let projectOver: Partial<ProjectConfig> = {}
 let researchCalls: unknown[][] = []
-let stressCalls: unknown[][]
+let blockedPhase: string | undefined
 /** landMerge 的下一次结果（TK-514）与收到的调用 */
 let landNext: LandingResult
 let landCalls: Array<[string, PendingLanding]>
@@ -141,7 +141,7 @@ beforeEach(async () => {
   archivePlans = []
   projectOver = {}
   researchCalls = []
-  stressCalls = []
+  blockedPhase = undefined
   landCalls = []
   landNext = { kind: 'landed', commit: 'f00dfeed', removed: ['review/TK-1-20260101000000'] }
   port = await freePort()
@@ -188,17 +188,7 @@ beforeEach(async () => {
           landCalls.push([taskId, landing])
           return landNext
         },
-        stress: {
-          start: async (actor) => {
-            stressCalls.push(['start', actor])
-            return '已开始压力段 #1'
-          },
-          finish: async (input, actor) => {
-            stressCalls.push(['finish', input, actor])
-            return '已记录'
-          },
-          status: async () => '没有正在跑的压力段'
-        },
+        phaseBlock: async (id) => (id === blockedPhase ? '阶段完成前要先通过一次全量测试' : undefined),
         // 与 appController 相同的接线：把关用真实的 TaskDiscussionSync（本机看板 D-10 / TK-62）
         discussionGate: async (taskId, action) => {
           const gate = new TaskDiscussionSync({
@@ -999,37 +989,17 @@ describe('mcp server', () => {
     expect(archivePlans).toEqual([['AR-1', [{ path: '/repo/logs', reason: '运行日志' }], [{ path: '/repo/.cache', reason: '缓存' }]]])
   })
 
-  it('stress_run（TK-438）：仅 reviewer；start / finish / status 转给 stress；finish 必须给 passed', async () => {
-    const w = await connect('p-worker')
-    const denied = await call(w, 'stress_run', { action: 'status' })
-    expect(denied.isError).toBe(true)
-    expect(denied.content[0].text).toContain('只有 reviewer')
-    const r = await connect('p-reviewer')
-    expect((await call(r, 'stress_run', { action: 'status' })).content[0].text).toBe('没有正在跑的压力段')
-    expect((await call(r, 'stress_run', { action: 'start' })).content[0].text).toContain('#1')
-    const noPassed = await call(r, 'stress_run', { action: 'finish' })
-    expect(noPassed.isError).toBe(true)
-    expect(noPassed.content[0].text).toContain('必须给 passed')
-    await call(r, 'stress_run', { action: 'finish', passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] })
-    expect(stressCalls).toEqual([
-      ['start', 'p-reviewer'],
-      ['finish', { passed: false, failedTests: ['smoke › 主窗口'], screenshots: ['/repo/test-results/a.png'] }, 'p-reviewer']
-    ])
-  })
-
-  it('stressCheck（TK-438）：只有 architect / task-manager 能设置；task_get 显示', async () => {
-    const w = await connect('p-worker')
-    const denied = await call(w, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
-    expect(denied.isError).toBe(true)
+  it('phase_update(done)：全量测试还没通过时拒绝，状态不变；通过后放行', async () => {
     const a = await connect('p-architect')
-    const r = await call(a, 'task_create', { title: '改界面', body: 'x', priority: 'P1', level: 3, stressCheck: true })
-    expect(r.isError).toBeFalsy()
-    const id = /TK-\d+/.exec(r.content[0].text)?.[0] as string
-    expect((await board.getTask(id)).stressCheck).toBe(true)
-    const wu = await call(w, 'task_update', { id, stressCheck: false })
-    expect(wu.isError).toBe(true)
-    expect((await call(a, 'task_update', { id, stressCheck: false })).isError).toBeFalsy()
-    expect((await board.getTask(id)).stressCheck).toBeFalsy()
+    const p = await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    blockedPhase = p.id
+    const denied = await call(a, 'phase_update', { id: p.id, status: 'done' })
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('全量测试')
+    expect((await board.getPhase(p.id)).status).toBe('active')
+    blockedPhase = undefined
+    expect((await call(a, 'phase_update', { id: p.id, status: 'done' })).isError).toBeFalsy()
+    expect((await board.getPhase(p.id)).status).toBe('done')
   })
 
   it('把关（本机看板 D-10 / TK-62）：关联着开着的讨论且负责人没回复时，merge_request 与 task_update(done) 被拒绝且状态不变；回复后通过；只关联已定论的讨论不设关', async () => {

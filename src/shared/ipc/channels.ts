@@ -214,6 +214,10 @@ export const IPC = {
   taskSubRepos: 'flagship:taskSubRepos',
   appMergeView: 'flagship:appMergeView',
   appMergeLog: 'flagship:appMergeLog',
+  fullTestView: 'flagship:fullTestView',
+  fullTestLog: 'flagship:fullTestLog',
+  fullTestStart: 'flagship:fullTestStart',
+  fullTestCancel: 'flagship:fullTestCancel',
   appMergeCancel: 'flagship:appMergeCancel',
   appMergeRetry: 'flagship:appMergeRetry',
   resourcePendingList: 'flagship:resourcePendingList',
@@ -313,6 +317,7 @@ export const IPC_PUSH = {
   /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
   resourceChanged: 'flagship:push:resourceChanged',
   appMerge: 'flagship:push:appMerge',
+  fullTest: 'flagship:push:fullTest',
   research: 'flagship:push:research',
   resourcePending: 'flagship:push:resourcePending',
   /** 外部程序的消息（D-117）：来源名单或待确认的新来源有变化 */

@@ -96,7 +96,7 @@ export interface ReleaserDeps {
   onReleased?: (info: { version: string; level: ReleaseLevel; ahead: number; releaseBranch: string }) => void
   /** 确认对话框：返回 false 取消 */
   confirm: (info: { level: ReleaseLevel; ahead: number; branch: string; releaseBranch: string }) => Promise<boolean>
-  /** 发布前的拦截检查（D-89 / TK-438：压力段未清零）：返回原因则不弹确认框、直接失败；release.sh 自身也会拦 */
+  /** 发布前的拦截检查（全量测试发现的问题还没修好）：返回原因则不弹确认框、直接失败；release.sh 自身也会拦 */
   blocker?: () => Promise<string | undefined>
   git?: GitRunner
   spawn?: SpawnFn
@@ -172,7 +172,7 @@ export class Releaser {
     if (!project) return this.fail('找不到 app 自身所属的项目')
     const ahead = cur.phase === 'available' ? cur.ahead : 0
     const blocked = await this.deps.blocker?.().catch(() => undefined)
-    if (blocked) return this.fail(`${blocked}：待跑的压力段跑完、修复任务合并后再发布`)
+    if (blocked) return this.fail(`${blocked}。修复任务合并后再发布`)
     let confirmed: boolean
     try {
       confirmed = await this.deps.confirm({ level, ahead, branch: project.mainBranch, releaseBranch: this.branchOf(project) })

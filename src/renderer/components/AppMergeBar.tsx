@@ -1,11 +1,10 @@
-import type { AppMergeCurrent } from '@shared/appMerge'
-import { progressAt, progressText } from '@shared/appMergeProgress'
+import { progressAt, progressText, type AppMergeProgress } from '@shared/appMergeProgress'
 import { useNow } from '../useNow'
 
 const TICK_MS = 1000
 
-/** 合并 / 压力段的进度条（TK-596）。主进程只在步骤变化时推预估，这里用本地时钟推进；历史不够时显示不确定进度。 */
-export function AppMergeBar({ current, withText }: { current: AppMergeCurrent; withText?: boolean }): React.JSX.Element {
+/** 合并和全量测试的进度条（TK-596）。主进程只在步骤变化时推预估，这里用本地时钟推进；历史不够时显示不确定进度。 */
+export function AppMergeBar({ current, label, withText }: { current: { startedAt: number; progress?: AppMergeProgress }; label: string; withText?: boolean }): React.JSX.Element {
   const tick = useNow(TICK_MS)
   const p = current.progress
   // 步骤刚换时定时器还是旧时间：不早于这一步的开始
@@ -16,7 +15,7 @@ export function AppMergeBar({ current, withText }: { current: AppMergeCurrent; w
     <div
       className={`app-merge-bar${p ? '' : ' unknown'}`}
       role="progressbar"
-      aria-label={{ stress: '压力段进度', sync: '同步进度', merge: '合并进度' }[current.kind]}
+      aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}

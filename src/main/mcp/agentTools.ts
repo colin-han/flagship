@@ -132,12 +132,14 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
   const mergeChecksParam = z.object({
     commands: z.array(z.string()),
     tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()).min(1), commands: z.array(z.string()) })).optional(),
-    stress: z.object({ commands: z.array(z.string()).min(1) }).optional(),
+    full: z
+      .object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() })).min(1), nightly: z.boolean().optional(), nightlyAt: z.string().optional() })
+      .optional(),
     notes: z.string().optional(),
     quick: z.object({ commands: z.array(z.string()).optional(), testCommand: z.string().optional(), testFiles: z.array(z.string()).optional() }).optional()
   })
   const MERGE_CHECKS_DESC =
-    'R2：合并前检查，写进 reviewer / worker 提示词。commands = 默认档命令（按顺序，任一失败打回）；tiers = 分档（改动文件全部命中 when 里的 glob 时改用该档 commands，按顺序取第一个命中的；commands 为空 = 该档不跑检查）；stress = 压力段（{commands} 至少一条；只给标记了需要压力段的任务用：合并时不跑，合并后由 reviewer 空闲时补跑，失败另建修复任务，不打回）；notes = 补充说明；quick = 小改动直改的检查（由 app 执行）：commands 直改检查、testCommand 运行单元测试的命令、testFiles 哪些文件是单元测试（glob，不填按常见写法），命令里的 {files} 换成相关文件，不能放在引号里；只设 quick 时 commands 可为空数组。整体替换，改一项时把其余的一起传。null = 清除（回退读仓库 CLAUDE.md）'
+    'R2：合并前检查，写进 reviewer / worker 提示词。commands = 默认档命令（按顺序，任一失败打回）；tiers = 分档（改动文件全部命中 when 里的 glob 时改用该档 commands，按顺序取第一个命中的；commands 为空 = 该档不跑检查）；full = 全量测试（由 app 在单独的目录里测主工作分支，阶段完成前自动跑，也可以手动开始）：commands 至少一条，run 是命令，retry（可选）是只重跑失败测试的命令，{files} 换成失败的测试文件，不填就重跑整条命令；nightly=true 每晚自动跑，默认关闭；nightlyAt 是时间 HH:mm（本机时区），默认 20:00；notes = 补充说明；quick = 小改动直改的检查（由 app 执行）：commands 直改检查、testCommand 运行单元测试的命令、testFiles 哪些文件是单元测试（glob，不填按常见写法），命令里的 {files} 换成相关文件，不能放在引号里；只设 quick 或 full 时 commands 可为空数组。整体替换，改一项时把其余的一起传。null = 清除（回退读仓库 CLAUDE.md）'
   const COMMON = '需用户在界面确认后由 app 执行（仅 architect）；立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。'
 
   server.registerTool(

@@ -11,8 +11,6 @@ import type {
   Task,
   TaskComment,
   Rejection,
-  StressFixInfo,
-  StressPendingInfo,
   TaskSchedule,
   TaskStatus
 } from '../../shared/types'
@@ -23,6 +21,7 @@ import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
+import type { TestFixInfo } from '../../shared/fullTest'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
 import type { SubRepoChange } from '../../shared/subRepos'
 import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
@@ -55,13 +54,15 @@ type TaskMeta = Omit<Task, 'body'>
 /** D-40 之前的任务字段（读取时换算成 level 后丢弃）。 */
 /** 已结束的任务：迁移 expedite 时不再升 P0。 */
 const LEGACY_FINISHED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
-type LegacyDispatchMeta = { complexity?: string; clarity?: string; expedite?: boolean }
+type LegacyDispatchMeta = { complexity?: string; clarity?: string; expedite?: boolean; stressCheck?: boolean; stressPending?: unknown; stressFix?: { run: number; failedTests: string[] } }
 
-/** 任务文件 → Task：旧的 complexity / clarity 换算成 level（D-40），expedite 丢弃（升 P0 由 migrateDispatch 一次性完成）。 */
+/** 任务文件 → Task：旧的 complexity / clarity 换算成 level（D-40），expedite 丢弃（升 P0 由 migrateDispatch 一次性完成）；压力段修复任务改成全量测试的。 */
 function toTask(meta: TaskMeta & LegacyDispatchMeta, body: string): Task {
-  const { complexity, clarity, expedite, ...rest } = meta
-  void expedite // 已废弃（D-40）：读取时丢弃
+  const { complexity, clarity, expedite, stressCheck, stressPending, stressFix, ...rest } = meta
+  // 已废弃：读取时丢弃（升级处理 D-40；压力段标记和待跑清单 D-163）
+  void [expedite, stressCheck, stressPending]
   const t: Task = { ...rest, body }
+  if (stressFix && !t.testFix) t.testFix = { kind: 'stable', run: stressFix.run, tests: stressFix.failedTests }
   if (!isTaskLevel(t.level)) {
     delete t.level
     if (complexity !== undefined || clarity !== undefined) t.level = legacyLevel(complexity, clarity)
@@ -911,10 +912,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     phase?: string
     /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
     selfAssign?: boolean
-    /** 需要压力段（TK-438） */
-    stressCheck?: boolean
-    /** 压力段修复任务标记（TK-438，仅 app 创建） */
-    stressFix?: StressFixInfo
+    /** 全量测试建的修复任务（仅 app 创建） */
+    testFix?: TestFixInfo
     /** 回应的用户输入 seq（D-96 M3） */
     inputSeq?: number
     /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
@@ -957,8 +956,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         ...(deps.length > 0 ? { dependsOn: deps } : {}),
         ...(phase ? { phase } : {}),
         ...(input.selfAssign ? { status: 'in_progress' as const, assignee: input.createdBy, selfAssigned: true } : {}),
-        ...(input.stressCheck ? { stressCheck: true } : {}),
-        ...(input.stressFix ? { stressFix: input.stressFix } : {}),
+        ...(input.testFix ? { testFix: input.testFix } : {}),
         ...(parentId !== undefined ? { parentId } : {}),
         ...(input.tentative !== undefined ? { main: { tentative: input.tentative } } : {}),
         ...(discussions.length > 0 ? { discussions } : {}),
@@ -1193,10 +1191,6 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       /** 请求合并时记下的子仓库改动：整体替换（同时清掉上次的放行理由）；null 清除 */
       subRepoChanges?: SubRepoChange[] | null
       subRepoWaiver?: string
-      /** 需要压力段（TK-438）：true / false 设置 */
-      stressCheck?: boolean
-      /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
-      stressPending?: StressPendingInfo | null
       /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
       discussions?: string[]
       /** 把还没开工的普通任务改成这个父任务的子任务 */
@@ -1318,16 +1312,6 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         }
       }
       if (patch.skipScheduleUntil !== undefined && doc.schedule) doc.schedule = { ...doc.schedule, skipUntil: patch.skipScheduleUntil }
-      const stressFlagChanged = patch.stressCheck !== undefined && patch.stressCheck !== (doc.stressCheck === true)
-      if (stressFlagChanged) {
-        if (patch.stressCheck) doc.stressCheck = true
-        else delete doc.stressCheck
-        trace.push(patch.stressCheck ? '标记为需要压力段' : '取消「需要压力段」标记')
-      }
-      if (patch.stressPending !== undefined) {
-        if (patch.stressPending) doc.stressPending = patch.stressPending
-        else delete doc.stressPending
-      }
       if (patch.resources !== undefined) {
         const show = (c: TaskResourceClaim[] | undefined): string => (c && c.length > 0 ? c.map((x) => `${x.resource}:${x.mode === 'exclusive' ? '独占' : '共享'}`).join(', ') : '默认（共享）')
         const next = normalizeClaims(patch.resources ?? [])
@@ -1392,9 +1376,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
-      if (stressFlagChanged) parts.push('修改压力段标记')
       if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
-      if (patch.stressPending !== undefined) parts.push(patch.stressPending ? '进入待跑压力段' : '移出待跑压力段')
       if (patch.tentative !== undefined) parts.push(`${doc.main?.tentative ? '尝试性' : '普通'}父任务`)
       if (addedTo !== undefined) parts.push(`改成 ${addedTo} 的子任务`)
       await this.saveTask(path, doc, [{

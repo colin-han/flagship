@@ -84,6 +84,8 @@ export class WorkerConfigService {
       this.h.promptVarsOf(cfg)
     )
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
+    // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
+    ctx.fullTest.refresh()
   }
 
   /** agent worktree 的分支名按 dev / 正式版区分（I4），与 createProject / SessionManager 一致。 */

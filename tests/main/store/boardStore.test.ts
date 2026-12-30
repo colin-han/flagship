@@ -1004,3 +1004,13 @@ describe('看板文件读取对半截文件的防御（TK-54）', () => {
     expect(all.map((d) => d.id)).toEqual([good.id])
   })
 })
+
+it('旧任务里的压力段字段：标记和待跑清单忽略，修复任务改成全量测试的稳定失败', async () => {
+  const t = await board.createTask({ title: '旧任务', body: 'b', priority: 'P1', createdBy: 'pm' })
+  const file = join(dir, 'tasks', (await readdir(join(dir, 'tasks'))).find((f) => f.startsWith(t.id)) as string)
+  const text = await readFile(file, 'utf8')
+  await writeFile(file, text.replace('---\n', "---\nstressCheck: true\nstressPending:\n  at: '2026-12-01T00:00:00Z'\nstressFix:\n  run: 3\n  failedTests:\n    - smoke\n"))
+  const got = await new BoardStore(dir, events).getTask(t.id)
+  expect(got.testFix).toEqual({ kind: 'stable', run: 3, tests: ['smoke'] })
+  expect(Object.keys(got).filter((k) => k.startsWith('stress'))).toEqual([])
+})

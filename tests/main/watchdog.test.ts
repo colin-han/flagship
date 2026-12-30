@@ -276,17 +276,16 @@ describe('reviewer 主工作目录不干净', () => {
     expect(texts).not.toContain('reviewer')
   })
 
-  it('同步主线和压力段同时在跑：哪个超时报哪个', async () => {
-    const day = 24 * 60 * MIN
-    const labels = async (sync: number, stress: number): Promise<string[]> => {
-      const view: AppMergeView = { enabled: true, queue: [], held: [], current: { kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - sync }, stress: { kind: 'stress', taskIds: ['TK-1'], step: '第 1/2 条', startedAt: T0 - stress } }
-      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: view }] })
+  it('app 合并、同步主线超时：说明是哪个', async () => {
+    const report = async (current: NonNullable<AppMergeView['current']>): Promise<string[]> => {
+      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], current } }] })
       await h.wd.tick()
       return h.reports.map((r) => `${r.label}：${r.detail}`)
     }
-    expect(await labels(0, 0)).toEqual([])
-    expect((await labels(0, day)).join()).toContain('压力段长时间未完成：压力段（覆盖 TK-1）')
-    expect((await labels(day, 0)).join()).toContain('同步主线长时间未完成：把主线同步到父任务 TK-5')
+    const day = 24 * 60 * MIN
+    expect(await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 })).toEqual([])
+    expect((await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('同步主线长时间未完成：把主线同步到父任务 TK-5')
+    expect((await report({ kind: 'merge', taskId: 'TK-6', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('合并长时间未完成：TK-6 的合并')
   })
 
   it('持续 10 分钟以上才告警，挂在 reviewer 名下', async () => {
@@ -978,23 +977,6 @@ describe('合并进行中 / 长时间运行命令 / 系统过载 (TK-75)', () =>
     expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toMatch(/TK-9.*31 分钟.*yarn test/)
   })
 
-  it('压力段（TK-438）：主工作目录干净也显示覆盖的任务；超过阈值提示压力段长时间未完成；跑完后清除', async () => {
-    const stress = { v: { taskIds: ['TK-8', 'TK-9', 'TK-10'], startedAt: T0 } as { taskIds: string[]; startedAt: number } | undefined }
-    const x = mh({ activeStress: () => Promise.resolve(stress.v), tasks: () => Promise.resolve([]) })
-    x.h.state.dirty = false
-    x.h.clock.t = T0 + 20 * MIN
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)?.info).toEqual({ kind: 'stress', taskId: 'TK-8', taskIds: ['TK-8', 'TK-9', 'TK-10'], minutes: 20 })
-    expect(x.h.reports).toEqual([])
-    x.h.clock.t = T0 + 31 * MIN
-    await x.h.wd.tick()
-    expect(x.h.reports.find((r) => r.key === 'merge-stale:p')?.detail).toContain('压力段（覆盖 TK-8、TK-9、TK-10）已进行 31 分钟')
-    stress.v = undefined
-    x.h.clock.t = T0 + 32 * MIN
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)?.info).toBeUndefined()
-  })
-
   describe('reviewer 合并中与“任务久未合并”不再双重告警（TK-273）', () => {
     const staleReview = { id: 'TK-9', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0).toISOString() } as Task
     const staleReports = (x: ReturnType<typeof mh>): string[] => x.h.reports.filter((r) => r.key.startsWith('task-review-stale:') || r.key.startsWith('merge-stale:')).map((r) => r.key)
@@ -1579,16 +1561,6 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     const y = rh({ mergeDeferred: (_slug, id) => id === 'TK-9' })
     await y.h.wd.tick()
     expect(y.merging.at(-1)).toBeUndefined()
-  })
-
-  it('压力段进行中显示压力段；同时在合并则优先显示合并', async () => {
-    const x = rh({ activeStress: () => Promise.resolve({ taskIds: ['TK-3'], startedAt: T0 }) })
-    x.branch.v = undefined
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)).toMatchObject({ kind: 'stress', taskId: 'TK-3' })
-    x.branch.v = branchAt('TK-9', T0)
-    await x.h.wd.tick()
-    expect(x.merging.at(-1)).toEqual({ taskId: 'TK-9', minutes: 0 })
   })
 
   it('检查阶段超过 30 分钟：提示合并长时间未完成，且不报"久未合并"', async () => {

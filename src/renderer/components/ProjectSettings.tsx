@@ -347,7 +347,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                 <span>{projectSettingLabel('appMerge')}</span>
               </label>
               <Hint
-                short="停用 reviewer，由 app 自己合并、执行上面的检查和压力段。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
+                short="停用 reviewer，由 app 自己合并、执行上面的检查。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />
               {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-blocked">{SUB_REPOS_BLOCK_APP_MERGE}</div> : null}

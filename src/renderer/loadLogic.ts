@@ -6,14 +6,8 @@ export const overloadText = (i: SystemLoadInfo): string => `系统负载过高�
 /** 占用最高的进程的一行说明。 */
 export const topLine = (t: SystemLoadInfo['top'][number]): string => `${t.summary}（pid ${t.pid}，CPU ${t.cpu}%）`
 
-/** 左栏会话下"合并进行中"的文案（中性信息）；跑压力段（TK-438）时为「压力段：覆盖 TK-a +N」。 */
-export const mergingText = (m: MergingInfo): string => {
-  if (m.kind === 'stress') {
-    const ids = m.taskIds ?? []
-    return `压力段：覆盖 ${ids[0] ?? ''}${ids.length > 1 ? ` +${ids.length - 1}` : ''}（已 ${m.minutes} 分钟）`
-  }
-  return `合并进行中${m.taskId ? `：${m.taskId}` : ''}（已 ${m.minutes} 分钟）`
-}
+/** 左栏会话下"合并进行中"的文案（中性信息）。 */
+export const mergingText = (m: MergingInfo): string => `合并进行中${m.taskId ? `：${m.taskId}` : ''}（已 ${m.minutes} 分钟）`
 
 /** 左栏长时间运行命令的徽标文字与悬停说明。 */
 export function longRunBadge(c: LongRunningCmd): { text: string; title: string } {

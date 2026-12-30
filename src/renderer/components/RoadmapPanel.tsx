@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { composerKeyAction, composerKeyOf, isMacPlatform, sendButtonTitle, sendKeyHint } from '../composerLogic'
 import type { Phase } from '@shared/types'
 import { PHASE_STATUS_LABEL, phaseProgress, phaseSummaryStats, sortPhases, unassignedMentions } from '@flagship/board-core'
-import { stressGate, stressGateText } from '@shared/stress'
+import { blockingFixesText } from '@shared/fullTest'
 import { effectiveReleaseBranch } from '@shared/release'
 import { taskStatusText } from '../mainView'
 import { useStore } from '../store'
@@ -22,19 +22,18 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 function ProgressBar({ phase }: { phase: Phase }): React.JSX.Element {
   const tasks = useStore((s) => s.tasks)
   const pr = phaseProgress(phase.id, tasks)
-  // 压力段未清零（D-89 / TK-438）：进行中的阶段不会判定完成
-  const stress = phase.status === 'active' ? stressGateText(stressGate(tasks)) : undefined
+  const blocked = phase.status === 'active' ? blockingFixesText(tasks) : undefined
   return (
-    <div className="phase-progress" title={`已收尾 ${pr.finished} / 共 ${pr.total}（含已取消；已完成 ${pr.completed}）${stress ? `\n${stress}，阶段不会判定完成` : ''}`}>
+    <div className="phase-progress" title={`已收尾 ${pr.finished} / 共 ${pr.total}（含已取消；已完成 ${pr.completed}）${blocked ? `\n${blocked}，阶段不能完成` : ''}`}>
       <div className="phase-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent(pr)}>
         <div className="phase-bar-fill" style={{ width: `${progressPercent(pr)}%` }} />
       </div>
       <span className="phase-count" data-testid="phase-count">
         {pr.finished}/{pr.total}
       </span>
-      {stress ? (
-        <span className="phase-stress" data-testid="phase-stress">
-          压力段未清零
+      {blocked ? (
+        <span className="phase-blocked" data-testid="phase-blocked">
+          全量测试有问题没修好
         </span>
       ) : null}
     </div>

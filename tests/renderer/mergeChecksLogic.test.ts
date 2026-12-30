@@ -14,7 +14,7 @@ describe('合并检查表单（TK-421）', () => {
   })
 
   it('空行忽略、逐行 trim；完全空白的分档丢弃', () => {
-    const r = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], stressCommands: '', notes: '  ' })
+    const r = mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, commands: '\n  yarn lint \n\nyarn test\n', tiers: [{ name: '', when: ' ', commands: '' }], notes: '  ' })
     expect(r).toEqual({ ok: true, value: { commands: ['yarn lint', 'yarn test'] } })
   })
 
@@ -27,13 +27,14 @@ describe('合并检查表单（TK-421）', () => {
     expect(noGlob.ok).toBe(false)
   })
 
-  it('压力段（TK-438）：命令往返一致；只有压力段也要有默认命令', () => {
-    const withStress = { ...mc, stress: { commands: ['yarn e2e'] } }
-    const f = mergeChecksFormOf(withStress)
-    expect(f.stressCommands).toBe('yarn e2e')
-    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: withStress })
-    expect(mergeChecksOfForm({ ...f, stressCommands: ' ' })).toEqual({ ok: true, value: mc })
-    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, stressCommands: 'yarn e2e' }).ok).toBe(false)
+  it('全量测试：往返一致；可以单独填写；空行忽略；只填重跑命令报错', () => {
+    const v = { ...mc, full: { commands: [{ run: 'yarn e2e', retry: 'yarn e2e {files}' }, { run: 'yarn slow' }], nightly: true, nightlyAt: '21:30' } }
+    const f = mergeChecksFormOf(v)
+    expect(f).toMatchObject({ nightly: true, nightlyAt: '21:30' })
+    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: v })
+    expect(mergeChecksOfForm({ ...f, full: [{ run: ' ', retry: '' }] })).toEqual({ ok: true, value: mc })
+    expect(mergeChecksOfForm({ ...EMPTY_MERGE_CHECKS_FORM, full: [{ run: 'yarn e2e', retry: '' }] })).toEqual({ ok: true, value: { commands: [], full: { commands: [{ run: 'yarn e2e' }] } } })
+    expect(mergeChecksOfForm({ ...f, full: [{ run: '', retry: 'a {files}' }] })).toMatchObject({ ok: false, error: expect.stringContaining('重跑命令') as string })
   })
 
   it('直改检查（D-122）：往返一致；可以单独填写', () => {

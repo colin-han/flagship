@@ -41,18 +41,10 @@ export function TaskDispatchEditor({ t }: { t: Task }): React.JSX.Element {
           ))}
         </select>
       </label>
-      <label className="timing-row" title="合并时不跑压力段；合并后进入待跑清单，没有合并排队时在主工作分支顶端补跑（D-89）">
-        <span>需要压力段</span>
-        <input type="checkbox" checked={form.stressCheck} disabled={!editable || saving} onChange={(e) => setForm({ ...form, stressCheck: e.target.checked })} data-testid="dispatch-stress-check" />
-      </label>
-      {t.stressPending ? (
-        <div className="hint" data-testid="dispatch-stress-pending">
-          已合并，压力段待跑（没有合并排队时补跑）
-        </div>
-      ) : null}
-      {t.stressFix ? (
-        <div className="hint" data-testid="dispatch-stress-fix">
-          压力段 #{t.stressFix.run} 失败的修复任务：{t.stressFix.failedTests.join('；')}
+      {t.testFix ? (
+        <div className="hint" data-testid="dispatch-test-fix">
+          全量测试 #{t.testFix.run} {t.testFix.kind === 'stable' ? '稳定失败' : '偶发失败'}的修复任务：{t.testFix.tests.join('；')}
+          {t.testFix.passed !== undefined ? `（#${t.testFix.passed} 已通过）` : ''}
         </div>
       ) : null}
       <div className="hint" data-testid="dispatch-min-tier">

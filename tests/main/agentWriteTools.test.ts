@@ -282,20 +282,19 @@ describe('flagship_project_update：合并前检查（TK-421）', () => {
     expect(e.cfg.project.mergeChecks).toBeUndefined()
   })
 
-  it('带 stress（压力段）：不被参数校验丢弃，确认对照里可见，批准后写入；不带 stress 时保持原值（TK-451）', async () => {
+  it('全量测试：不被参数校验丢弃，确认对照里可见，批准后写入', async () => {
     const e = make()
-    const withStress = { commands: ['yarn lint'], stress: { commands: ['volta run yarn e2e'] } }
-    const r = await e.call('flagship_project_update', { mergeChecks: withStress, reason: R })
+    const mergeChecks = { commands: ['yarn lint'], full: { commands: [{ run: 'yarn e2e', retry: 'yarn e2e {files}' }], nightly: true, nightlyAt: '21:30' } }
+    const r = await e.call('flagship_project_update', { mergeChecks, reason: R })
     expect(r.isError).toBe(false)
     const req = (await e.svc.get(idOf(r.text))) as AgentRequest
-    const op = req.ops.find((o) => o.field === 'mergeChecks')
-    expect(op?.after).toEqual({ commands: ['yarn lint'], stress: { commands: ['volta run yarn e2e'] } })
+    expect(req.ops.find((o) => o.field === 'mergeChecks')?.after).toEqual(mergeChecks)
     expect((await e.decide(req.id, true)).status).toBe('approved')
-    expect(e.cfg.project.mergeChecks?.stress?.commands).toEqual(['volta run yarn e2e'])
-    // 与当前值相同（含 stress）→ 没有改动
-    expect((await e.call('flagship_project_update', { mergeChecks: withStress, reason: R })).text).toContain('没有任何改动')
-    // stress 必须至少一条命令
-    expect((await e.call('flagship_project_update', { mergeChecks: { commands: ['yarn lint'], stress: { commands: [] } }, reason: R })).isError).toBe(true)
+    expect(e.cfg.project.mergeChecks).toEqual(mergeChecks)
+    // 与当前值相同 → 没有改动
+    expect((await e.call('flagship_project_update', { mergeChecks, reason: R })).text).toContain('没有任何改动')
+    for (const full of [{ commands: [] }, { commands: [{ run: 'a', retry: 'a' }] }, { commands: [{ run: 'a' }], nightlyAt: '25:00' }])
+      expect((await e.call('flagship_project_update', { mergeChecks: { commands: ['yarn lint'], full }, reason: R })).isError).toBe(true)
   })
 
   it('参数不合法直接报错，不进入确认', async () => {

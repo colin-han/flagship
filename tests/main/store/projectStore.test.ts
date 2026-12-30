@@ -262,3 +262,18 @@ describe('worker 编号迁移（D-56）', () => {
     }
   })
 })
+
+it('旧的压力段设置改成全量测试：命令原样带过来，每晚运行关闭，写回文件并备份；只做一次', async () => {
+  const { store, projectDir } = await setup()
+  await store.save(cfg('demo'))
+  const file = join(projectDir('demo'), 'project.json')
+  const raw = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+  await writeFile(file, JSON.stringify({ ...raw, mergeChecks: { commands: ['yarn lint'], stress: { commands: ['yarn slow', 'yarn e2e'] } } }))
+  const want = { commands: ['yarn lint'], full: { commands: [{ run: 'yarn slow' }, { run: 'yarn e2e' }] } }
+  expect((await store.get('demo'))?.mergeChecks).toEqual(want)
+  expect((JSON.parse(await readFile(file, 'utf8')) as ProjectConfig).mergeChecks).toEqual(want)
+  const files = await readdir(projectDir('demo'))
+  expect(files).toContain('full-test-notice.json')
+  await store.get('demo')
+  expect(await readdir(projectDir('demo'))).toEqual(files)
+})
