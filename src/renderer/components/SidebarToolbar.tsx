@@ -14,6 +14,8 @@ export interface ToolbarEntry {
   icon: React.ReactNode
   onClick(): void
   testId?: string
+  /** 协调者的开关：点它不算点在浮动窗口外面 */
+  coordinatorToggle?: boolean
 }
 
 export interface ToolbarPrimary {
@@ -73,7 +75,7 @@ export function SidebarToolbar({ entries, primary }: { entries: ToolbarEntry[]; 
   return (
     <div className="sidebar-toolbar" ref={rowRef} role="toolbar" aria-label="左栏工具栏" data-testid="sidebar-toolbar">
       {shown.map((e) => (
-        <button key={e.id} type="button" className="toolbar-icon-btn" title={tooltip(e)} aria-label={e.label} onClick={e.onClick} data-testid={e.testId}>
+        <button key={e.id} type="button" className="toolbar-icon-btn" title={tooltip(e)} aria-label={e.label} onClick={e.onClick} data-testid={e.testId} data-coordinator-toggle={e.coordinatorToggle || undefined}>
           {e.icon}
         </button>
       ))}
