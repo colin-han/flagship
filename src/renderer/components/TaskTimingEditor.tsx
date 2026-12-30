@@ -2,7 +2,9 @@ import { useState } from 'react'
 import type { Task } from '@shared/types'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, modeOfTask, type TaskTimingForm, type TimingMode } from '../taskTimingLogic'
+import { buildTimingPatch, canEditNotBefore, canEditSchedule, formOfTask, notBeforeReadOnly, timingModeOptions, type TaskTimingForm, type TimingMode } from '../taskTimingLogic'
+
+const MODE_LABEL: Record<TimingMode, string> = { none: '不限', after: '某个时间之后', daily: '每天某时段', both: '两个都要' }
 
 /**
  * 任务详情里「等到某时间」的设置（TK-106、D-150）：用户在界面上改不受角色限制，也是 MCP 工具参数过期时的兜底。
@@ -34,16 +36,17 @@ export function TaskTimingEditor({ t }: { t: Task }): React.JSX.Element | null {
       <label className="timing-row">
         <span>等到某时间</span>
         <select value={form.mode} onChange={(e) => patchForm({ mode: e.target.value as TimingMode })} data-testid="timing-mode">
-          <option value="none">不限</option>
-          {canEditNotBefore(t) ? <option value="after">某个时间之后</option> : null}
-          <option value="daily">每天某时段</option>
-          {modeOfTask(t) === 'both' && canEditNotBefore(t) ? <option value="both">两个都要</option> : null}
+          {timingModeOptions(t).map((m) => (
+            <option key={m} value={m}>
+              {MODE_LABEL[m]}
+            </option>
+          ))}
         </select>
       </label>
-      {(form.mode === 'after' || form.mode === 'both') && canEditNotBefore(t) ? (
+      {(form.mode === 'after' || form.mode === 'both') && (canEditNotBefore(t) || t.notBefore) ? (
         <label className="timing-row">
           <span>时间</span>
-          <input type="datetime-local" value={form.notBefore} onChange={(e) => patchForm({ notBefore: e.target.value })} data-testid="timing-notbefore" />
+          <input type="datetime-local" value={form.notBefore} disabled={!canEditNotBefore(t)} onChange={(e) => patchForm({ notBefore: e.target.value })} data-testid="timing-notbefore" />
         </label>
       ) : null}
       {form.mode === 'daily' || form.mode === 'both' ? (
@@ -58,7 +61,7 @@ export function TaskTimingEditor({ t }: { t: Task }): React.JSX.Element | null {
           </label>
         </>
       ) : null}
-      <div className="hint">到了时间才派单。每天某时段：只在该时段内派单与执行，时段结束时会通知负责人暂停。{canEditNotBefore(t) ? '' : '「某个时间之后」只有还没开工的任务可设。'}</div>
+      <div className="hint">到了时间才派单。每天某时段：只在该时段内派单与执行，时段结束时会通知负责人暂停。{canEditNotBefore(t) ? '' : notBeforeReadOnly(t) ? '「某个时间之后」已不能修改（任务已开工），保存时保留。' : '「某个时间之后」只有还没开工的任务可设。'}</div>
       <div className="row actions">
         <button type="button" className="btn small" disabled={!dirty || saving} onClick={save} data-testid="timing-save">
           {saving ? '保存中…' : '保存'}

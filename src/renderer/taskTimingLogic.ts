@@ -39,6 +39,19 @@ export const formOfTask = (t: Pick<Task, 'schedule' | 'notBefore'>): TaskTimingF
 export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => t.status === 'todo' || t.status === 'in_progress' || t.status === 'rejected'
 export const canEditNotBefore = (t: Pick<Task, 'status'>): boolean => t.status === 'todo'
 
+/** 下拉框里要列出的选项：同时有两种设置的任务必须能显示「两个都要」（即使 notBefore 已不能改，TK-654）。 */
+export function timingModeOptions(t: Pick<Task, 'status' | 'schedule' | 'notBefore'>): TimingMode[] {
+  const cur = modeOfTask(t)
+  const opts: TimingMode[] = ['none']
+  if (canEditNotBefore(t) || cur === 'after' || cur === 'both') opts.push('after')
+  opts.push('daily')
+  if (cur === 'both') opts.push('both')
+  return opts
+}
+
+/** 「某个时间之后」的时间是否只读展示：任务已不是 todo、但仍带着 notBefore（保存时保留，不提交）。 */
+export const notBeforeReadOnly = (t: Pick<Task, 'status' | 'notBefore'>): boolean => !canEditNotBefore(t) && t.notBefore !== undefined
+
 export type BuildResult = { ok: true; patch: TaskTimingPatch } | { ok: false; error: string }
 
 /**
