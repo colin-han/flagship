@@ -26,10 +26,7 @@ export function runCommand(target: string): void {
     overview: () => void window.flagship.openOverviewWindow(),
     status: () => void window.flagship.openCostWindow().catch(() => undefined),
     settings: () => st.openSettings(),
-    coordinator: () => {
-      useCoordinator.getState().setPane(true)
-      useCoordinator.getState().focusInput()
-    },
+    coordinator: () => useCoordinator.getState().focusInput(),
     help: () => st.openHelp(),
     welcome: () => useStore.setState({ welcomeOpen: true, shortcutsOpen: false }),
     shortcuts: () => useStore.setState({ shortcutsOpen: true })
@@ -42,6 +39,8 @@ export function openSetting(target: string): void {
   const colon = target.indexOf(':')
   const itemId = target.slice(colon + 1)
   const st = useStore.getState()
+  // 别让协调者浮动窗口盖住要定位的设置项
+  useCoordinator.getState().hide()
   if (target.slice(0, colon) === 'project') return st.openProjectSettingsAt(itemId)
   const item = ITEMS.find((i) => i.id === itemId)
   if (item) st.openSettingsAt(item.section, itemId)
