@@ -6,7 +6,7 @@ import { tierOf, type MergeChecks, type VerifyConfig } from '../../shared/mergeC
 import { truncateCheckOutput } from '../../shared/rejection'
 import { fillFiles } from '../../shared/review/quickChange'
 import type { Task } from '../../shared/types'
-import { verifyMinutes, type TaskVerifyView, type VerifyCurrent, type VerifyPick, type VerifyRecord, type VerifyRun, type VerifySkip, type VerifyUsage, type VerifyView } from '../../shared/verify'
+import { verifyDuration, type TaskVerifyView, type VerifyCurrent, type VerifyPick, type VerifyRecord, type VerifyRun, type VerifySkip, type VerifyUsage, type VerifyView } from '../../shared/verify'
 import type { GitResult } from '../artifacts/artifactGit'
 import type { FullTestDir } from '../fullTest/fullTestDir'
 import { collectEvidence } from '../review/decisionEvidence'
@@ -354,7 +354,7 @@ export class Verifier {
       draft.usage.push(...r.usage)
       this.alive(cur)
       if (r.ok) {
-        const s = resolveSelection(r.raw, tests, draft.reference, failedBefore)
+        const s = resolveSelection(r.raw, tests, draft.reference, failedBefore, memory.content)
         draft.tests = s.tests
         draft.skipped = s.skipped
         break
@@ -409,7 +409,7 @@ export class Verifier {
     const record = await this.record(cur, n, draft, { outcome: stable.length > 0 ? 'failed' : 'passed', stable, flaky })
     if (flaky.length > 0) await this.flakyTask(t, flaky, f.flaky)
     if (stable.length === 0) {
-      await this.d.board.updateTask(t.id, this.d.appActor, { note: `合并前验证通过：选了 ${draft.tests.length} 个测试文件，用时 ${verifyMinutes(record)} 分钟${flaky.length > 0 ? `；偶发失败 ${flaky.length} 个，重跑后通过` : ''}` })
+      await this.d.board.updateTask(t.id, this.d.appActor, { note: `合并前验证通过：选了 ${draft.tests.length} 个测试文件，用时 ${verifyDuration(record)}${flaky.length > 0 ? `；偶发失败 ${flaky.length} 个，重跑后通过` : ''}` })
       return this.mark(t.id, draft.head, 'passed')
     }
     const others = openTestFixes(await this.d.board.listTasks(), 'stable').filter((x) => x.id !== t.id && x.testFix?.tests.some((y) => stable.includes(y)))

@@ -74,6 +74,31 @@ describe('全量测试', () => {
   })
 })
 
+describe('合并前验证', () => {
+  const verify = { enabled: true, required: ['yarn lint'], groups: [{ name: '单元', files: ['tests/**'], run: 'yarn vitest run {files}' }] }
+
+  it('规整：关闭的开关省略；没有命令、没有 {files}、重名、槽位不对都报错', () => {
+    expect(normalizeMergeChecks({ commands: ['a'], verify: { ...verify, enabled: false, reference: ' ' + 'list' } })?.verify).toEqual({ required: verify.required, groups: verify.groups, reference: 'list' })
+    const bad = (v: object): (() => unknown) => () => normalizeMergeChecks({ commands: ['a'], verify: { ...verify, ...v } })
+    expect(bad({ required: [] })).toThrow('至少要有一条')
+    expect(bad({ groups: [] })).toThrow('至少要有一组测试')
+    expect(bad({ groups: [{ ...verify.groups[0], run: 'yarn test' }] })).toThrow('{files}')
+    expect(bad({ groups: [{ ...verify.groups[0], run: "yarn test '{files}'" }] })).toThrow('引号')
+    expect(bad({ groups: [verify.groups[0], verify.groups[0]] })).toThrow('重名')
+    expect(bad({ slot: 'nope' })).toThrow('槽位')
+    expect(() => normalizeMergeChecks({ commands: [], verify })).toThrow('至少要有一条') // 没验证成时要靠完整检查
+  })
+
+  it('打开后 worker 提交前只跑必跑命令和相关测试；没打开、不是 app 合并时提示词不变', () => {
+    const mc: MergeChecks = { ...full, verify }
+    const on = mergeChecksSection(mc, 'worker', true)
+    expect(on).toContain('合并前验证')
+    expect(on).toContain('不用跑下面的默认档')
+    for (const [m, byApp] of [[mc, false], [{ ...full, verify: { ...verify, enabled: false } }, true]] as const) expect(mergeChecksSection(m, 'worker', byApp)).toBe(mergeChecksSection(full, 'worker', byApp))
+    expect(mergeChecksSection(mc, 'reviewer')).toBe(mergeChecksSection(full, 'reviewer'))
+  })
+})
+
 describe('mergeChecksSection', () => {
   it('未设置：reviewer 回退读 CLAUDE.md，仍没有就只合并并在 note 注明；worker 先按 CLAUDE.md 自检', () => {
     const r = mergeChecksSection(undefined, 'reviewer')

@@ -17,6 +17,14 @@ describe('app 自动合并的界面文字（TK-557）', () => {
     expect(appMergeLine(view({}))).toBe('空闲')
   })
 
+  it('合并前验证：合并优先显示，其次正在验证、等待验证', () => {
+    const verify = { current: { taskId: 'TK-3', step: '选择测试', startedAt: 0 }, queue: ['TK-4'] }
+    const v = { enabled: true, queue: [], held: [], verify }
+    expect(appMergeLine(v)).toBe('正在验证 TK-3 · 选择测试')
+    expect(appMergeLine({ ...v, verify: { queue: ['TK-4'], waiting: '本机计算资源被独占' } })).toBe('1 个等待验证：本机计算资源被独占')
+    expect(appMergeLine({ ...v, current: { kind: 'merge', taskId: 'TK-1', step: '检查 1/1', startedAt: 0 } })).toBe('TK-1 · 检查 1/1')
+  })
+
   it('停用的角色不再出现在组头副标题与停滞提示里', () => {
     expect(groupSubtitle('infra', false)).toBe('分诊 · 合并 · 看板管理')
     expect(groupSubtitle('infra', true)).toBe('合并')

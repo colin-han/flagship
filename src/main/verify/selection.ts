@@ -56,18 +56,21 @@ export function parseSelection(text: string): RawSelection {
 
 /**
  * 换成具体的测试文件。选了不存在的、或一个也没选，抛错（改跑完整的合并检查）。
+ * 不存在的测试在 memory 里原样写着的，是 memory 过时（测试改名或删掉了）：不算选错，忽略并记下来。
  * 补上：上次验证没通过的测试；参考结果里没选、也没写理由的。
  */
-export function resolveSelection(raw: RawSelection, tests: readonly TestList[], reference: readonly string[], failedBefore: readonly string[]): { tests: VerifyPick[]; skipped: VerifySkip[] } {
+export function resolveSelection(raw: RawSelection, tests: readonly TestList[], reference: readonly string[], failedBefore: readonly string[], memory = ''): { tests: VerifyPick[]; skipped: VerifySkip[] } {
   const all = tests.flatMap((t) => t.files)
   const known = new Set(all)
   const picks = new Map<string, VerifyPick>()
+  const stale = new Set<string>()
   for (const { files, reason } of raw.tests) {
     for (const f of files) {
       // 先按文件名认：文件名里可能有 [ ] 之类的字符
       const rule = known.has(f) ? undefined : /[*?]/.test(f) ? globToRegExp(f) : null
       const hit = rule === undefined ? [f] : rule === null ? [] : all.filter((x) => rule.test(x))
-      if (hit.length === 0) throw new Error(`选了不存在的测试：${f}`)
+      if (hit.length === 0 && memory.includes(f)) stale.add(f)
+      else if (hit.length === 0) throw new Error(`选了不存在的测试：${f}`)
       for (const file of hit) if (!picks.has(file)) picks.set(file, { file, reason })
     }
   }
@@ -79,5 +82,6 @@ export function resolveSelection(raw: RawSelection, tests: readonly TestList[], 
   const skipped = raw.skipped.filter((s) => s.reason !== '')
   const rules = skipped.flatMap((s) => s.files).map((f) => ({ f, re: globToRegExp(f) }))
   for (const f of reference) if (!rules.some((r) => r.f === f || r.re.test(f))) add(f, '现有规则选了它，验证 agent 没有选也没写理由')
+  if (stale.size > 0) skipped.push({ files: [...stale], reason: 'memory 里写着它，但现在没有这个测试：请更新 memory' })
   return { tests: all.flatMap((f) => picks.get(f) ?? []), skipped }
 }

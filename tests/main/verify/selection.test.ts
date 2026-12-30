@@ -31,6 +31,14 @@ describe('选测试', () => {
     expect(() => resolveSelection({ tests: [], skipped: [] }, tests, [], [])).toThrow('一个测试也没有选')
   })
 
+  it('memory 里写着、现在已经没有的测试：忽略并记下来；只剩它时仍不能用', () => {
+    const memory = '- `tests/old.test.ts`：改了 a 要跑'
+    const go = (...files: string[]): ReturnType<typeof resolveSelection> => resolveSelection({ tests: [{ files, reason: 'r' }], skipped: [] }, tests, [], [], memory)
+    expect(go('tests/a.test.ts', 'tests/old.test.ts')).toMatchObject({ tests: [{ file: 'tests/a.test.ts' }], skipped: [{ files: ['tests/old.test.ts'], reason: expect.stringContaining('更新 memory') as string }] })
+    expect(() => go('tests/old.test.ts')).toThrow('一个测试也没有选')
+    expect(() => go('tests/a.test.ts', 'tests/other.test.ts')).toThrow('不存在')
+  })
+
   it('补上参考里没选也没写理由的，和上次没通过的', () => {
     const r = resolveSelection(
       { tests: [{ files: ['tests/a.test.ts'], reason: '改了 a' }], skipped: [{ files: ['tests/ui/b*'], reason: '只是间接引用' }, { files: ['tests/ui/[c].test.ts'], reason: '' }] },

@@ -37,6 +37,15 @@ describe('合并检查表单（TK-421）', () => {
     expect(mergeChecksOfForm({ ...f, full: [{ run: '', retry: 'a {files}' }] })).toMatchObject({ ok: false, error: expect.stringContaining('重跑命令') as string })
   })
 
+  it('合并前验证：往返一致；要先打开 app 自动合并', () => {
+    const v = { ...mc, verify: { enabled: true, required: ['yarn lint'], groups: [{ name: '单元', files: ['tests/**', 'spec/**'], run: 'yarn t {files}' }], reference: 'yarn list', slot: 'plan' as const } }
+    const f = mergeChecksFormOf(v)
+    expect(mergeChecksOfForm(f)).toEqual({ ok: true, value: v })
+    expect(mergeChecksOfForm({ ...f, verify: false })).toEqual({ ok: true, value: { ...v, verify: { ...v.verify, enabled: undefined } } })
+    const s = settingsFormOf({ ...buildProjectConfig({ ...form, mergeChecks: f }, sessions), appMerge: true })
+    expect([settingsFormProblem(s), settingsFormProblem({ ...s, appMerge: false })]).toEqual([null, '「合并前验证」要先打开「app 自动合并」'])
+  })
+
   it('直改检查（D-122）：往返一致；可以单独填写', () => {
     const v = { ...mc, quick: { commands: ['yarn lint {files}'], testCommand: 'yarn vitest run {files}', testFiles: ['spec/**'] } }
     expect(mergeChecksOfForm(mergeChecksFormOf(v))).toEqual({ ok: true, value: v })

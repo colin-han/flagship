@@ -16,3 +16,34 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* 合并页面里的验证输出：和合并的命令输出同样的外观 */
+.app-merge-page [data-testid="verify-block"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.app-merge-page [data-testid="verify-block"] .app-merge-log {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 5px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 开关和文字在同一行 */
+.merge-checks label.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.merge-checks label.row > * {
+  flex: 0 0 auto;
+  width: auto;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { verifyMinutes, verifyResultText, type TaskVerifyView, type VerifyPick } from '@shared/verify'
+import { verifyDuration, verifyResultText, type TaskVerifyView, type VerifyPick } from '@shared/verify'
 import { useAppMerge } from '../appMergeStore'
 import { TaskFold } from './TaskFold'
 
@@ -62,7 +62,7 @@ export function TaskVerifySection({ taskId, version }: { taskId: string; version
       <div className="verify-detail">
         {!mine && last ? (
           <div className="hint">
-            {new Date(last.at).toLocaleString('zh-CN', { hour12: false })} · 用时 {verifyMinutes(last)} 分钟 · 改动 {last.changed} 个文件
+            {new Date(last.at).toLocaleString('zh-CN', { hour12: false })} · 用时 {verifyDuration(last)} · 改动 {last.changed} 个文件
           </div>
         ) : null}
         {!mine && last ? <Lines title="失败" items={last.stable} /> : null}
@@ -77,7 +77,7 @@ export function TaskVerifySection({ taskId, version }: { taskId: string; version
         ) : null}
         {!mine && last && last.skipped.length > 0 ? (
           <>
-            <div>参考里没有采用的</div>
+            <div>没有采用的</div>
             <Picks tests={last.skipped.map((s) => ({ file: s.files.join('\n'), reason: s.reason }))} />
           </>
         ) : null}

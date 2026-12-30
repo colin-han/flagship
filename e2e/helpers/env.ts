@@ -66,6 +66,15 @@ case "$1" in
     for a in "$@"; do
       if [ "$a" = "--input-format" ]; then exec ${chat} "$@"; fi
     done
+    # 验证 agent 选测试（D-163）：$HOME/.claude-stub-verify 里是它的回复（JSON 字符串），没有就当作出错
+    for a in "$@"; do
+      case "$a" in
+        *合并前的验证*)
+          cat > /dev/null
+          printf '{"type":"result","is_error":false,"result":%s,"modelUsage":{}}\\n' "$(cat "$HOME/.claude-stub-verify")"
+          exit 0 ;;
+      esac
+    done
     # 活动总结（TK-540，claude -p --no-session-persistence）：回固定结果；$HOME/.claude-stub-activity 可指定文字
     for a in "$@"; do
       if [ "$a" = "--no-session-persistence" ]; then

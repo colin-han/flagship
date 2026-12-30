@@ -101,7 +101,11 @@ export interface TaskVerifyView {
   last?: VerifyRecord
 }
 
-export const verifyMinutes = (r: Pick<VerifyRecord, 'startedAt' | 'at'>): number => Math.max(0, Math.round((Date.parse(r.at) - Date.parse(r.startedAt)) / 60_000))
+/** 用时，如「3 分钟」「40 秒」。 */
+export function verifyDuration(r: Pick<VerifyRecord, 'startedAt' | 'at'>): string {
+  const sec = Math.max(0, Math.round((Date.parse(r.at) - Date.parse(r.startedAt)) / 1000))
+  return sec < 60 ? `${sec} 秒` : `${Math.round(sec / 60)} 分钟`
+}
 
 export function verifyResultText(r: VerifyRecord): string {
   const flaky = r.flaky.length > 0 ? `，偶发失败 ${r.flaky.length} 个` : ''
