@@ -9,7 +9,7 @@ import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
 import { MergeDeferTracker } from '../../../src/main/project/mergeNotice'
 import { recordMerged } from '../../../src/main/project/mergeRecord'
 import { STRESS_MARKER, StressService } from '../../../src/main/project/stressRuns'
-import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, STRESS_MAX_YIELDS, type AppMergerDeps } from '../../../src/main/review/appMerger'
+import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, type AppMergerDeps } from '../../../src/main/review/appMerger'
 import type { DecisionReviewer, DecisionReviewResult } from '../../../src/main/review/decisionReview'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
@@ -551,7 +551,7 @@ describe('退出后恢复', () => {
     const rb = `review/${t.id}-20260101000000`
     git(wt, 'switch', '-q', '-c', rb, MAIN)
     git(wt, 'merge', '-q', '--no-ff', '--no-commit', t.branch as string)
-    await fs.writeFile(path.join(data, 'app-merge.json'), JSON.stringify({ run: { kind: 'merge', taskId: t.id, reviewBranch: rb }, held: {}, stressYields: 0 }))
+    await fs.writeFile(path.join(data, 'app-merge.json'), JSON.stringify({ run: { kind: 'merge', taskId: t.id, reviewBranch: rb }, held: {} }))
     await boot()
     await reaches(t.id, 'merged')
     expect(await results(t.id)).toBe(1)
@@ -755,24 +755,25 @@ describe('压力段', () => {
     expect(await status(t.id)).toBe('merged')
   })
 
-  it('来了合并请求就停下让路，之后重跑；让路用完后先跑完压力段', async () => {
+  it('来了合并请求就停下让路，不限次数；全部合并完才重跑（D-159）', async () => {
     checks = { commands: [LOG('light')], stress: { commands: [HANG()] } }
     const s = await pending()
     const app = last()
-    for (let i = 0; i < STRESS_MAX_YIELDS; i++) {
+    for (let i = 0; i < 4; i++) {
       await waitFor(async () => expect((await ran()).filter((x) => x === 'hang')).toHaveLength(i + 1))
-      const t = await reviewTask(`src/y${i}.ts`, 'y\n')
-      await app.merger.requested(t.id)
-      await reaches(t.id, 'merged')
+      const first = await reviewTask(`src/y${i}.ts`, 'y\n')
+      const second = await reviewTask(`src/z${i}.ts`, 'z\n')
+      await app.merger.requested(first.id)
+      await app.merger.requested(second.id)
+      await reaches(first.id, 'merged')
+      await reaches(second.id, 'merged')
     }
-    await waitFor(async () => expect((await ran()).filter((x) => x === 'hang')).toHaveLength(STRESS_MAX_YIELDS + 1))
-    const blocked = await reviewTask('src/z.ts', 'z\n')
-    await app.merger.requested(blocked.id)
-    expect(app.merger.view().current?.kind).toBe('stress')
+    // 每轮的两个任务都合并完才重跑一次；待跑的任务一直保留
+    await waitFor(async () => expect((await ran()).filter((x) => x === 'hang')).toHaveLength(5))
+    expect((await board.getTask(s.id)).stressPending).toBeDefined()
     await release()
-    await reaches(blocked.id, 'merged')
-    expect((await board.getTask(s.id)).stressPending).toBeUndefined()
-    expect((await ran()).filter((x) => x === 'hang')).toHaveLength(STRESS_MAX_YIELDS + 1)
+    await waitFor(async () => expect((await board.getTask(s.id)).stressPending).toBeUndefined())
+    expect((await ran()).filter((x) => x === 'hang')).toHaveLength(5)
   })
 
   realOnly('本机被独占时不跑，要让出时立即停下', async () => {
