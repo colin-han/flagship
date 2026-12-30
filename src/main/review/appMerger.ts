@@ -184,7 +184,7 @@ export class AppMerger {
   constructor(private readonly d: AppMergerDeps) {
     this.cmds = new LoggedCommands({ logDir: join(d.dir, 'logs', 'app-merge'), procFile: join(d.dir, PROC_FILE), exec: d.exec })
     d.verifier.onDone = () => this.kick()
-    d.verifier.onCancelled = (id) => this.holdTask(id, '你取消了合并前验证')
+    d.verifier.onCancelled = (id, reason) => this.holdTask(id, reason)
   }
 
   // ---------- 生命周期 ----------

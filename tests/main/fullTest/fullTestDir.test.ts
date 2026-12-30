@@ -91,3 +91,15 @@ it('不碰别人的东西：同名会话、已有的目录、开始前就有的�
   await expect(make().prepare(head, signal)).rejects.toThrow('未提交的改动')
   expect(await fs.readFile(path.join(dir, 'a.txt'), 'utf8')).toBe('有人改的\n')
 })
+
+it('只看代码：不初始化依赖；之后要执行时，依赖变过就补上', async () => {
+  const d = make()
+  const first = git(repo, 'rev-parse', 'HEAD')
+  await d.prepare(first, signal)
+  const before = setups
+  const changed = await commit('package.json', '{"a":1}\n')
+  expect(await d.prepare(changed, signal, true)).toBe(dir)
+  expect([git(dir, 'rev-parse', 'HEAD'), setups]).toEqual([changed, before])
+  await d.prepare(changed, signal)
+  expect(setups).toBe(before + 1)
+})

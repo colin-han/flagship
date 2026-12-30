@@ -504,6 +504,10 @@ export interface FlagshipApi {
   verifyLog(): Promise<import('../appMerge').AppMergeLog | null>
   /** 某个任务的合并前验证：正在做的、上次的结果 */
   taskVerify(taskId: string): Promise<import('../verify').TaskVerifyView>
+  /** 验证 agent 最近 30 天的考核、漏选和 memory 修改 */
+  verifyScore(): Promise<import('../verifyReview').VerifyScoreView>
+  /** 退回 app 对验证 agent memory 的一次修改 */
+  verifyMemoryRevert(changeId: number): Promise<void>
   appMergeCancel(taskId: string): Promise<void>
   appMergeRetry(taskId: string): Promise<void>
   /** 当前项目的全量测试；没有打开项目时为 null */

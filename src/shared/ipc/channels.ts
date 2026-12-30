@@ -220,6 +220,8 @@ export const IPC = {
   fullTestCancel: 'flagship:fullTestCancel',
   verifyLog: 'flagship:verifyLog',
   taskVerify: 'flagship:taskVerify',
+  verifyScore: 'flagship:verifyScore',
+  verifyMemoryRevert: 'flagship:verifyMemoryRevert',
   appMergeCancel: 'flagship:appMergeCancel',
   appMergeRetry: 'flagship:appMergeRetry',
   resourcePendingList: 'flagship:resourcePendingList',

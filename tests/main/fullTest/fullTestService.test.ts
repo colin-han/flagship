@@ -38,7 +38,7 @@ const FAIL = (...names: string[]): { output: string; ok: false } => ({ output: n
 const A = 'tests/a.test.ts > 甲'
 const B = 'tests/b.test.ts > 乙'
 
-function make(autoRelease?: FullTestDeps['release']): FullTestService {
+function make(autoRelease?: FullTestDeps['release'], extra: Partial<FullTestDeps> = {}): FullTestService {
   const git: FullTestDeps['git'] = async (_cwd, args) => {
     const ok = (stdout: string): { code: number; stdout: string; stderr: string } => ({ code: 0, stdout, stderr: '' })
     const idx = (ref: string): number => (ref.startsWith('refs/heads/') ? commits.length - 1 : commits.indexOf(ref))
@@ -82,7 +82,8 @@ function make(autoRelease?: FullTestDeps['release']): FullTestService {
     busy: () => busy,
     notifyUser: async (text) => void told.push(text),
     onChange: () => undefined,
-    log: () => undefined
+    log: () => undefined,
+    ...extra
   })
   services.push(svc)
   return svc
@@ -536,5 +537,83 @@ describe('每晚通过后请求自动发布（TK-686）', () => {
     await runAll(s)
     await night(s, 1)
     expect(requested).toEqual([commits[commits.length - 1]])
+  })
+})
+
+describe('失败之后的归因与改进（TK-688）', () => {
+  type Blame = NonNullable<FullTestDeps['blame']>
+  let queued: Parameters<Blame['enqueue']>[0][]
+  let blameNext: Blame['next']
+  let coached: number
+  const bootWith = async (): Promise<FullTestService> => {
+    queued = []
+    coached = 0
+    const s = make(undefined, {
+      blame: { step: '查失败', recover: async () => undefined, enqueue: async (i) => void queued.push(i), next: (signal) => blameNext(signal) },
+      coach: { step: undefined, next: async () => (coached++, false) }
+    })
+    await s.start()
+    return s
+  }
+
+  it('稳定失败排队归因：从上次通过的提交到这次失败的；偶发不查；查完才改进 memory', async () => {
+    const order: string[] = []
+    blameNext = async () => (queued.length > order.length ? (order.push('查'), {}) : undefined)
+    const s = await bootWith()
+    await runAll(s)
+    const good = commits.at(-1)
+    await merged()
+    run = () => FAIL(A)
+    await runAll(s)
+    const [fix] = await fixes()
+    expect(queued).toEqual([expect.objectContaining({ fixId: fix.id, good, bad: commits.at(-1), tests: [expect.objectContaining({ name: A })] })])
+    expect([order, coached > 0]).toEqual([['查'], true])
+
+    run = (c) => (c === 'yarn test' ? FAIL(B) : {})
+    await runAll(s)
+    expect(queued).toHaveLength(1)
+  })
+
+  it('环境问题：不再拦住发布；同一提交上阶段完成前不自动重跑，手动可以', async () => {
+    await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
+    await merged({ phase: 'P-1' })
+    let done = false
+    blameNext = async () => {
+      if (done || queued.length === 0) return undefined
+      done = true
+      await board.editTask(queued[0].fixId, 'app', undefined, (t) => {
+        if (t.testFix) t.testFix.environment = true
+        t.status = 'cancelled'
+      })
+      return { environment: queued[0].bad }
+    }
+    const s = await bootWith()
+    run = () => FAIL(A)
+    await runAll(s)
+    expect(existsSync(marker())).toBe(false)
+    const before = ran.length
+    expect(await s.phaseBlock('P-1')).toContain('环境问题')
+    await s.stopped()
+    expect(ran).toHaveLength(before)
+    run = () => ({})
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+  })
+
+  it('有全量测试要跑、资源要让出时，归因立刻让开', async () => {
+    let aborted = 0
+    blameNext = (signal) => (queued.length === 0 || aborted > 1 ? Promise.resolve(undefined) : new Promise((_resolve, reject) => signal.addEventListener('abort', () => (aborted++, reject(new Error('让开'))), { once: true })))
+    const s = await bootWith()
+    run = () => FAIL(A)
+    await s.runNow()
+    await waitFor(async () => expect((await s.view()).followUp).toBe('查失败'))
+    const before = ran.length
+    await s.runNow()
+    await waitFor(() => expect(ran.length).toBeGreaterThan(before))
+    await waitFor(async () => expect((await s.view()).followUp).toBe('查失败'))
+    busy = '被占用'
+    s.yieldResource()
+    await s.stopped()
+    expect([aborted, s.working]).toEqual([2, false])
   })
 })

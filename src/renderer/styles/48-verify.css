@@ -47,3 +47,37 @@
   flex: 0 0 auto;
   width: auto;
 }
+/* 验证 agent 的考核 */
+.verify-score {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.verify-score dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+.verify-score dd {
+  margin: 0;
+}
+.verify-score .hint {
+  margin: 0;
+}
+.verify-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.verify-list summary {
+  cursor: pointer;
+}
+.verify-list .verify-detail {
+  padding: 8px 0 0 16px;
+}

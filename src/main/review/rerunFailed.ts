@@ -10,7 +10,7 @@ export interface TestFailure {
 }
 
 /** 认不出是哪个测试失败时，用命令代替测试名。 */
-const commandFailure = (command: string): string => `命令失败：${command}`
+export const commandFailure = (command: string): string => `命令失败：${command}`
 
 export const namesOf = (list: readonly TestFailure[]): string[] => [...new Set(list.flatMap((f) => f.names))]
 

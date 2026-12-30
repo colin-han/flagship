@@ -319,6 +319,8 @@ export interface ProjectContext {
   appMerge: AppMerger
   /** 验证 agent 的 memory；没写过时先用仓库里的初始内容 */
   verifyMemory: () => Promise<MemorySnapshot>
+  /** 验证 agent 的漏选记录、考核和 memory 改进 */
+  verifyCoach: import('../verify/memoryCoach').MemoryCoach
   /** 调研助手：开关关闭时不接新的 */
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
