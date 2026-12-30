@@ -174,6 +174,9 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 - 监视型会话 `kind: monitor`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
 - 文件：`<dataDir>/projects/<slug>/monitors/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`monitor.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。
+- **工作目录（D-161「改进二」，TK-660）**：Monitor 会话在主工作目录里只读工作，不建 worktree；监视脚本在上面的 Monitor 数据目录里运行，环境变量 `FLAGSHIP_INTEGRATION_DIR` 指向主工作目录。主工作目录还没创建时，启动会话或脚本前先按主工作分支创建，失败按脚本启动失败处理（退避重试并记原因）。
+  - **旧 Monitor 自动迁移**：项目启动后检查。脚本依赖原目录（相对路径、直接运行 git、`$FLAGSHIP_WORKTREE` / `pwd`、写死原路径、`npm` / `yarn` 等默认作用于当前目录的命令、`eval`）或读不到而判断不了的，保持原样并告诉用户原因。可以迁移的等会话空闲再切换：停脚本、改目录、以新会话重启、启动脚本；脚本内容与批准状态不变，处理要求、memory、还没发出的脚本输出都保留。切换失败退回原目录。
+  - 切换后原 worktree 没有未提交改动（含未跟踪文件）就删除（不加 `--force`），有就保留并告诉用户；分支一律保留。
 - **会话与批次（D-82，TK-425）**：
   - **每批开新会话**：Monitor 会话收过一批后，下一批到来前 app 先把它换成全新的会话（不 `--resume`）；休眠的会话被唤醒时本来就是新会话。批次之间没有对话记忆，跨批状态只靠 Monitor 自己的 memory。目的是避免每批都恢复一段很长的历史（恢复时重写缓存，输入 token 很高）。
   - **自检只做一次**：新会话启动时，只有首次启动、或模型 / Model Provider 与上次自检时不同，初始提示才要求 `session_hello` 自检；其余启动的初始提示只说「无需自检，等待批次」。app 在会话记录里保存上次自检的 `<模型>|<Model Provider>`。
@@ -252,7 +255,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 |---|---|---|---|---|---|
 | 仓库目录 | Repository Directory | 建项目时选的目录，即 `repoPath` | 用户（建项目时选择）；Flagship 只在发布和项目创建 / 预检时写入 | 每个项目 1 个 | 检出的分支可以不是主工作分支（见 3.2.7） |
 | 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「集成目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration` 是它的实际标识，保持不变 |
-| 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager 等只读角色使用主工作目录，不建会话目录 |
+| 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager、Monitor 等只读角色使用主工作目录，不建会话目录（旧 Monitor 迁移见 3.2.5） |
 | 合并目录 | Merge Directory | 合并、跑检查和压力段的 worktree | 打开「app 自动合并」时是 app，没打开时是 reviewer（都由 app 快进主工作分支） | 每个项目 1 个 | 打开「app 自动合并」的项目是 `<worktreeRoot>/merge`（第一次合并前从 `reviewer` 搬过来，搬不了时先用原来的，见 [lead-slot.md §5](lead-slot.md)）；没打开的就是 reviewer 会话自己的目录 `<worktreeRoot>/reviewer` |
 | 父任务目录 | Parent Task Directory | 父任务自己的目录：派子任务前同步主线、子任务合入父任务分支（D-161） | app | 每个进行中的父任务 1 个，结束后删除 | **还没实现**，文档里不要写成已完成 |
 | 数据目录 | Data Directory | app 存任务、讨论、设置、日志的地方，不进 git | app | 整个 app 1 个，里面每个项目一份 | 不是仓库里的目录 |

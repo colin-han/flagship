@@ -1280,7 +1280,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     server.registerTool(
       `${prefix}_create`,
       {
-        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为 Monitor 的 worktree，环境变量含 FLAGSHIP_*），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
+        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为该 Monitor 的数据目录，读仓库用 $FLAGSHIP_INTEGRATION_DIR 即主工作目录、不要往里写，另有其他 FLAGSHIP_* 环境变量），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
         inputSchema: {
           name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),

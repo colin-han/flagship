@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ACTIVITY_ROLE, ACTIVITY_SESSION, COORDINATOR_COST_SLUG, JEV_EVAL_ROLE, JEV_EVAL_SESSION, JEV_TRIAGE_ROLE, JEV_TRIAGE_SESSION, RESEARCH_ROLE, RESEARCH_SESSION, REVIEW_ROLE, REVIEW_SESSION, SETUP_ASSISTANT_ROLE, UNATTRIBUTED_NAME, UNATTRIBUTED_SLUG, type CostByTask, type CostRange, type CostRealtime, type CostRealtimeQuery, type CostSummary, type CostTimeline, type CostTimelineQuery, type ModelPrice } from '../../shared/cost'
 import { COORDINATOR_NAME } from '../../shared/coordinator'
-import { MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
+import { isMonitor, MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
@@ -60,6 +60,8 @@ export interface SetupSessionRecord {
 export function defaultSessionCwds(cfg: ProjectConfig): string[] {
   const dirs = new Set<string>()
   for (const s of cfg.sessions) {
+    // Monitor 改到主工作目录前的历史会话在原 worktree 里（TK-660）；归属仍按会话名，不会算到别的会话头上
+    if (isMonitor(s)) dirs.add(join(cfg.worktreeRoot, s.role))
     if (s.cwd === 'repo') dirs.add(cfg.repoPath)
     else if (s.cwd === 'worktree') dirs.add(join(cfg.worktreeRoot, s.role))
     else {

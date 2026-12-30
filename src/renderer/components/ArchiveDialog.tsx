@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
+import { NestedRisks, useDiscard } from './NestedRisks'
 import { archiveInfoText, archiveResultLines, branchText, groupWorktrees, progressText, restoreResultLines } from '../archiveLogic'
 import { formatBytes, type ArchiveInfo, type ArchivePreview, type ArchiveProgress } from '@shared/projectArchive'
 import type { ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '@shared/archiveRequest'
@@ -212,6 +213,10 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<string[] | null>(null)
   const progress = useArchiveProgress(slug, busy)
+  // 归档失败后重新预检：子仓库内容可能变了
+  const [attempt, setAttempt] = useState(0)
+  const risks = view.state === 'ready' ? view.value.preview.risks : undefined
+  const discard = useDiscard(risks)
 
   useEffect(() => {
     let alive = true
@@ -222,7 +227,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
     return () => {
       alive = false
     }
-  }, [requestId])
+  }, [requestId, attempt])
 
   if (done) {
     return (
@@ -242,11 +247,12 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
     setBusy(true)
     setError(null)
     try {
-      const r = await window.flagship.archiveRequestConfirm(requestId)
+      const r = await window.flagship.archiveRequestConfirm(requestId, discard.ids)
       if ('cancelled' in r) setError('已取消归档（请求保留，可以稍后再确认）')
       else setDone(archiveResultLines(r))
     } catch (e) {
       setError(errMsg(e))
+      setAttempt((n) => n + 1)
     } finally {
       setBusy(false)
       void refreshProjects()
@@ -294,6 +300,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
           </div>
         ) : null}
         {v?.request.lastError ? <div className="form-error">上次归档没有完成：{v.request.lastError}</div> : null}
+        <NestedRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
         {v ? (
           <>
             <h4>打包（{includeRows.length} 项）</h4>
@@ -319,7 +326,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
         ) : null}
         {error ? <div className="form-error">{error}</div> : null}
         <div className="row actions">
-          <button type="button" className="btn danger" disabled={busy || view.state !== 'ready'} onClick={() => void submit()} data-testid="archive-confirm">
+          <button type="button" className="btn danger" disabled={busy || view.state !== 'ready' || discard.pending} onClick={() => void submit()} data-testid="archive-confirm">
             {busy ? '正在归档…' : '确认归档'}
           </button>
           <button type="button" className="btn" disabled={busy} onClick={close} data-testid="archive-later">
@@ -344,6 +351,9 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<string[] | null>(null)
   const progress = useArchiveProgress(slug, busy)
+  const [attempt, setAttempt] = useState(0)
+  const risks = preview.state === 'ready' ? preview.value.risks : undefined
+  const discard = useDiscard(risks)
 
   useEffect(() => {
     let alive = true
@@ -354,7 +364,7 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
     return () => {
       alive = false
     }
-  }, [slug])
+  }, [slug, attempt])
 
   const finish = (): void => {
     close()
@@ -368,11 +378,12 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const r = await window.flagship.archiveProject(slug)
+      const r = await window.flagship.archiveProject(slug, discard.ids)
       if ('cancelled' in r) setError('已取消归档')
       else setDone(archiveResultLines(r))
     } catch (e) {
       setError(errMsg(e))
+      setAttempt((n) => n + 1)
     } finally {
       setBusy(false)
       void refreshProjects()
@@ -394,6 +405,7 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
             无法归档：{preview.message}
           </div>
         ) : null}
+        <NestedRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
         {groups && preview.state === 'ready' ? (
           <>
             {groups.dirty.length > 0 ? (
@@ -457,7 +469,7 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
         {error ? <div className="form-error">{error}</div> : null}
         <div className="row actions">
-          <button type="button" className="btn danger" disabled={busy || preview.state !== 'ready'} onClick={() => void submit()} data-testid="archive-confirm">
+          <button type="button" className="btn danger" disabled={busy || preview.state !== 'ready' || discard.pending} onClick={() => void submit()} data-testid="archive-confirm">
             {busy ? '正在归档…' : '归档并释放空间'}
           </button>
           <button type="button" className="btn" disabled={busy} onClick={close} data-testid="archive-cancel">

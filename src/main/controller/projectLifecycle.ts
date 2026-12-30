@@ -2,6 +2,8 @@ import { MERGE_DIR_NAME } from '../../shared/roles'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isMonitor } from '../../shared/roles'
+import { dirExists } from '../git/integrationDir'
 import { encodeProjectDir } from '../session/contextUsage'
 import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
@@ -30,8 +32,9 @@ import type { SetupCreateOptions } from '../mcp/setupTools'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
-import { cleanupProject } from '../git/projectCleanup'
-import { archiveProjectData, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
+import { cleanupProject, cleanupRisks } from '../git/projectCleanup'
+import { nestedRiskError, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import { archiveProjectData, archiveRisks, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
 import { EventLog } from '../store/eventLog'
@@ -371,6 +374,11 @@ export class ProjectLifecycleService {
     // triage / task-manager 的工作目录从仓库目录改为主工作目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
     for (const role of cwdMoved.roles) {
       await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
+    }
+    // Monitor 改到主工作目录后、原会话还没重启就退出过（TK-660）：原目录还在的照样按「工作目录迁移」处理
+    for (const s of cfg.sessions.filter((x) => isMonitor(x) && x.cwd === 'integration')) {
+      if (!(await dirExists(join(cfg.worktreeRoot, s.role)))) continue
+      await ctx.sessions.relocate(s.role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${s.role} 重启失败：`, errMsg(e)))
     }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)
@@ -896,6 +904,7 @@ export class ProjectLifecycleService {
         return s && s.workerId !== undefined ? sessionLabel(s) : role
       },
       onProgress: (phase, item) => this.archiveProgress(cfg.slug, op, phase, item),
+      ...(this.h.deps.gitDeps ? { gitDeps: this.h.deps.gitDeps } : {}),
       ...this.h.deps.archiveIo
     }
   }
@@ -937,7 +946,7 @@ export class ProjectLifecycleService {
    * 归档（D-69）：有忙碌会话时先确认（skipConfirm 跳过）→ 停止项目 → 打包数据目录 → 删除 worktree → 标记 archived。
    * 整个过程在 windowState.serial 内串行（与打开 / 关闭 / 删除项目互斥）。打包失败时项目保持「已关闭、未归档」并抛错。
    */
-  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan } = {}): Promise<ArchiveResult | { cancelled: true }> {
+  async archiveProject(windowId: WindowId | undefined, slug: string, opts: { skipConfirm?: boolean; plan?: ResolvedPlan; discard?: readonly string[] } = {}): Promise<ArchiveResult | { cancelled: true }> {
     validateSlug(slug)
     if (!opts.skipConfirm && !(await this.confirmBusy(windowId, slug, '归档'))) return { cancelled: true }
     try {
@@ -945,9 +954,12 @@ export class ProjectLifecycleService {
         const cfg = await this.h.store.get(slug)
         if (!cfg) throw new Error(`项目 ${slug} 不存在`)
         if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
+        // 子仓库里有没确认过的内容：连项目都不停（TK-665）
+        const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
+        if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
-        const ops = this.archiveOps(cfg, 'archive')
+        const ops = { ...this.archiveOps(cfg, 'archive'), ...(opts.discard ? { discard: opts.discard } : {}) }
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
           .append({
@@ -1049,6 +1061,14 @@ export class ProjectLifecycleService {
     return { ok: true, failed: r.unstopped }
   }
 
+  /** 删除项目时勾选删除 worktree 会丢的子仓库内容（TK-665，界面逐项确认用） */
+  async deletePreview(slug: string): Promise<NestedRisk[]> {
+    validateSlug(slug)
+    const cfg = await this.h.store.get(slug)
+    if (!cfg) throw new Error(`项目 ${slug} 不存在`)
+    return cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps)
+  }
+
   /**
    * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
    * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
@@ -1059,9 +1079,13 @@ export class ProjectLifecycleService {
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
     if (confirmName.trim() !== cfg.name.trim()) throw new Error('输入的项目名不一致，未删除')
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
+    if (opts.worktrees) {
+      const unconfirmed = unconfirmedRisks(await cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
+      if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+    }
     const { failed } = await this.closeNow(slug)
     closeTimeline(this.h.deps.paths.projectDir(slug))
-    const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts))
+    const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts, this.h.deps.gitDeps))
     const skipped = report.items.filter((i) => !i.ok)
     console.log(`[项目] 已删除项目 ${slug}：删除 ${report.items.length - skipped.length} 项，跳过 ${skipped.length} 项${skipped.length > 0 ? `（${skipped.map((i) => `${i.target}：${i.reason ?? ''}`).join('；')}）` : ''}`)
     this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)

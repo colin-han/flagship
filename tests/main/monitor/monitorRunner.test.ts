@@ -80,6 +80,22 @@ describe('MonitorRunner 节流合批（TK-120）', () => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
   })
+
+  it('pause / resume 换运行目录：还没发出的输出不丢（TK-660）', async () => {
+    const h = harness()
+    await h.runner.start('m')
+    h.procs[0].emit('before')
+    await advance(1000)
+    expect(h.runner.pause('m')).toBe(true)
+    await advance(300_000)
+    expect(h.injected).toEqual([])
+    expect(await h.runner.resume('m')).toBe(true)
+    await advance(300_000)
+    expect(h.injected).toHaveLength(1)
+    expect(h.injected[0]).toContain('before')
+    h.runner.stop('m')
+    expect(h.runner.pause('m')).toBe(false)
+  })
   afterEach(() => {
     vi.useRealTimers()
   })

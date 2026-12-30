@@ -22,6 +22,8 @@ export interface ProjectDeleteOptions {
   worktrees: boolean
   /** 删除已合入主工作分支的 task/* 分支（未合入的跳过） */
   branches: boolean
+  /** 用户逐项确认「不要了」的子仓库风险标识（TK-665） */
+  discard?: string[]
 }
 
 /** 关闭 / 归档 / 删除的结果：cancelled = 有忙碌会话时用户取消；failed = 未能停止的会话。 */

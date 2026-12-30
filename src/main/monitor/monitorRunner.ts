@@ -320,6 +320,24 @@ export class MonitorRunner {
     await this.start(name)
   }
 
+  /** 停下脚本但保留还没发出的输出（换运行目录时用，TK-660）；返回原来是否在运行。 */
+  pause(name: string): boolean {
+    const run = this.runs.get(name)
+    if (!run || !this.isRunning(name)) return false
+    this.halt(run)
+    run.state = 'stopped'
+    return true
+  }
+
+  /** `pause` 之后重新启动，保留的输出照常合批发出；返回脚本是否起来了。 */
+  async resume(name: string): Promise<boolean> {
+    await this.start(name)
+    const run = this.runs.get(name)
+    if (!run) return false
+    if (run.buf.length > 0 && run.fireTimer === undefined) await this.schedule(name, run)
+    return run.state === 'running'
+  }
+
   /** 停止全部（项目关闭）：先 SIGTERM，宽限后补 SIGKILL。 */
   stopAll(): void {
     for (const name of this.runs.keys()) this.stop(name)

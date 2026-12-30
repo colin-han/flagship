@@ -103,6 +103,11 @@ describe('deletableDataDir：只允许删除 <数据目录>/projects/<slug>', ()
 })
 
 describe('worktree 清理', () => {
+  it('projectWorktreeDirs：改到主工作目录的 Monitor，原 worktree 仍在清理范围（TK-660）', () => {
+    const dirs = projectWorktreeDirs({ worktreeRoot: wtRoot, sessions: [{ role: 'm-1', model: 'sonnet', cwd: 'integration', modelProvider: 'e', kind: 'monitor' }] })
+    expect(dirs).toContain(path.join(wtRoot, 'm-1'))
+  })
+
   it('projectWorktreeDirs：worktree 类会话与 integration，不含 repo 类', () => {
     expect(projectWorktreeDirs(project()).sort()).toEqual([path.join(wtRoot, 'integration'), path.join(wtRoot, 'worker-1'), path.join(wtRoot, 'worker-2')].sort())
   })

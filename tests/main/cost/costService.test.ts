@@ -40,6 +40,11 @@ const line = (id: string, min: number): string =>
   })
 
 describe('defaultSessionCwds', () => {
+  it('Monitor 改到主工作目录后，原 worktree 里的历史会话仍在统计范围（TK-660）', () => {
+    const c: ProjectConfig = { ...cfg, sessions: [{ role: 'm-1', model: 'sonnet', cwd: 'integration', modelProvider: 'claude-official', kind: 'monitor' }] }
+    expect(defaultSessionCwds(c)).toContain('/repo/p-worktrees/m-1')
+  })
+
   it('repo / worktree / integration 推算各会话目录', () => {
     expect(defaultSessionCwds(cfg).sort()).toEqual(['/repo/p', '/repo/p-worktrees/integration', '/repo/p-worktrees/worker-1'].sort())
     expect(defaultSessionCwds({ ...cfg, appMerge: true })).toContain('/repo/p-worktrees/merge')
