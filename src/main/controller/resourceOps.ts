@@ -380,7 +380,7 @@ export class ResourceOps {
         if (this.sessionRunning(ctx, name)) n += 1
         else this.yielders.get(slug)?.delete(name)
       }
-      n += (ctx.appMerge.active ? 1 : 0) + (ctx.fullTest.working ? 1 : 0)
+      n += (ctx.appMerge.active ? 1 : 0) + (ctx.appMerge.verifying ? 1 : 0) + (ctx.fullTest.working ? 1 : 0)
       const reviewer = ctx.sessionNames.reviewer
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }

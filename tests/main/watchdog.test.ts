@@ -276,6 +276,20 @@ describe('reviewer 主工作目录不干净', () => {
     expect(texts).not.toContain('reviewer')
   })
 
+  it('合并前验证：久未合并时说明在验证；超过 90 分钟提醒', async () => {
+    const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
+    const verify = { current: { taskId: 'TK-1', step: '选择测试', startedAt: T0 }, queue: [] }
+    const h = harness([session('worker-1', 'idle')], {
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], verify } }],
+      tasks: () => Promise.resolve([review])
+    })
+    await h.wd.tick()
+    expect(h.reports.map((r) => r.detail).join()).toContain('正在做合并前验证：选择测试')
+    h.clock.t = T0 + 91 * MIN
+    await h.wd.tick()
+    expect(h.reports.map((r) => r.label)).toContain('合并前验证长时间未完成')
+  })
+
   it('app 合并、同步主线超时：说明是哪个', async () => {
     const report = async (current: NonNullable<AppMergeView['current']>): Promise<string[]> => {
       const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], current } }] })

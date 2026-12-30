@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { appendFile, readFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { isTaskClosed, linkedDiscussionIds, needsConfirm, type MainSyncProblem } from '@flagship/board-core'
-import type { AppMergeCurrent, AppMergeLog, AppMergeView } from '../../shared/appMerge'
+import { currentLine, verifyLine, type AppMergeCurrent, type AppMergeLog, type AppMergeView } from '../../shared/appMerge'
 import { syncCheckCommands, tierOf, type MergeChecks } from '../../shared/mergeChecks'
 import { truncateCheckOutput } from '../../shared/rejection'
 import type { Rejection, Task } from '../../shared/types'
+import type { TaskVerifyView } from '../../shared/verify'
 import type { GitResult } from '../artifacts/artifactGit'
 import { dropReviewBranch, reviewBranchName, taskOfReviewBranch, worktreeBranches, type LandingDeps, type LandingResult } from '../git/reviewLanding'
 import { mergedText, recordMerged } from '../project/mergeRecord'
@@ -20,9 +21,12 @@ import { killLeftover } from './leftoverProcess'
 import { LoggedCommands, tail, type CommandResult, type ExecCommand } from './loggedCommands'
 import { MERGE_HISTORY_FILE, RunProgress, addHistory, readHistory, stepKey, type StepHistory } from './mergeProgress'
 import type { ParentDirs } from './parentDirs'
+import type { Verifier } from '../verify/verifier'
 
 /**
  * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在合并目录（mergeDir.ts）里一次处理一个任务。
+ *
+ * 打开了合并前验证的，先由 verifier 在另外的目录里验证，有了结论才进这里的队列（docs/requirements/merge-checks.md §7）。
  *
  * 切临时分支 → 试合并 → 按改动文件选档执行检查 → 关联了讨论的做一次性审查 → 正常提交（提交钩子照跑）→ 快进。
  *
@@ -87,6 +91,8 @@ export interface AppMergerDeps {
   mergeChecks: () => MergeChecks | undefined
   exec: ExecCommand
   review: DecisionReviewer
+  /** 合并前验证；生命周期跟着合并器 */
+  verifier: Verifier
   /** 快进；被锁挡住时登记等待，原因解除后自动重试（MergeDeferTracker.landOrDefer） */
   land: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   dropLanding: (taskId: string) => void
@@ -177,6 +183,8 @@ export class AppMerger {
 
   constructor(private readonly d: AppMergerDeps) {
     this.cmds = new LoggedCommands({ logDir: join(d.dir, 'logs', 'app-merge'), procFile: join(d.dir, PROC_FILE), exec: d.exec })
+    d.verifier.onDone = () => this.kick()
+    d.verifier.onCancelled = (id) => this.holdTask(id, '你取消了合并前验证')
   }
 
   // ---------- 生命周期 ----------
@@ -185,6 +193,7 @@ export class AppMerger {
   async recover(): Promise<void> {
     if (this.started) return
     await this.stopped()
+    await this.d.verifier.recover()
     this.state = await this.read()
     const { run, oldStress } = this.state
     // 上次用的目录：关掉开关、等手上的做完时退出的，和现在该用的不是同一个
@@ -214,6 +223,7 @@ export class AppMerger {
   /** 开始处理队列（会话对账完成后调用）。 */
   start(): void {
     this.started = true
+    this.d.verifier.start()
     this.kick()
   }
 
@@ -222,12 +232,14 @@ export class AppMerger {
     this.started = false
     this.abort(this.cur, 'stop')
     this.building?.abort()
+    this.d.verifier.stop()
     this.disarm()
   }
 
   /** stop 之后等正在收尾的 git 命令结束（重新打开项目前）。 */
   async stopped(): Promise<void> {
     while (this.pumping) await this.pumping
+    await this.d.verifier.stopped()
   }
 
   get running(): boolean {
@@ -242,19 +254,41 @@ export class AppMerger {
     return { kind, step, startedAt, taskId, ...(parentId ? { parentId } : {}), ...(command ? { command } : {}), ...(progress ? { progress } : {}) }
   }
 
-  /** 正在合并或审查：项目不能算空闲。 */
+  /** 正在合并、审查或验证：项目不能算空闲。 */
   get working(): boolean {
-    return this.cur !== undefined || this.pumping !== undefined
+    return this.cur !== undefined || this.pumping !== undefined || this.d.verifier.working
+  }
+
+  /** 正在验证：占着本机计算资源 */
+  get verifying(): boolean {
+    return this.d.verifier.working
+  }
+
+  /** 任务详情里的验证情况。 */
+  taskVerify(taskId: string): Promise<TaskVerifyView> {
+    return this.d.verifier.taskView(taskId)
+  }
+
+  verifyLog(): Promise<AppMergeLog | undefined> {
+    return this.d.verifier.log()
+  }
+
+  /** 正在做什么，一句话（合并优先，其次验证）；空闲返回 undefined。 */
+  get activity(): string | undefined {
+    const verifying = this.d.verifier.current
+    return this.active ? currentLine(this.active) : verifying && verifyLine(verifying)
   }
 
   view(): AppMergeView {
     const current = this.active
+    const verify = this.d.verifier.view()
     return {
       enabled: this.d.enabled(),
       ...(current ? { current } : {}),
       queue: this.queue.filter((id) => id !== current?.taskId),
       held: Object.entries(this.state.held).map(([taskId, reason]) => ({ taskId, reason })),
-      ...(this.waiting !== undefined ? { waiting: this.waiting } : {})
+      ...(this.waiting !== undefined ? { waiting: this.waiting } : {}),
+      ...(verify ? { verify } : {})
     }
   }
 
@@ -290,6 +324,7 @@ export class AppMerger {
 
   /** 用户取消当前合并：任务留在待合并，等手动重试。 */
   cancel(taskId: string): void {
+    if (this.d.verifier.current?.taskId === taskId) return this.d.verifier.cancel(taskId)
     if (this.cur?.kind !== 'merge' || this.cur.taskId !== taskId) throw new Error(`${taskId} 没有在合并`)
     this.abort(this.cur, 'cancel')
   }
@@ -303,6 +338,7 @@ export class AppMerger {
   /** 本机计算资源要让出、宽限期已到：停下，之后重新验证。 */
   yieldResource(): void {
     this.abort(this.cur, 'busy')
+    this.d.verifier.yieldResource()
     this.building?.abort()
   }
 
@@ -311,6 +347,8 @@ export class AppMerger {
     if (!this.started) return
     if (this.pumping) {
       this.again = true
+      // 手上的合并要很久：先把新来的交给验证
+      void this.refreshQueue().catch(() => undefined)
       return
     }
     this.pumping = this.pump()
@@ -332,7 +370,7 @@ export class AppMerger {
   /** 队列不空或正在处理时定期检查：作废条件、等待的原因是否解除。 */
   private arm(): void {
     if (!this.started || this.timer !== undefined) return
-    if (!this.cur && this.queue.length === 0 && this.syncs.size === 0 && this.waiting === undefined && !this.d.parents.retrying) return
+    if (!this.cur && this.queue.length === 0 && this.syncs.size === 0 && this.waiting === undefined && !this.d.parents.retrying && !this.d.verifier.pending) return
     this.timer = this.d.setTimer(() => {
       this.timer = undefined
       void this.tick().finally(() => this.arm())
@@ -347,6 +385,7 @@ export class AppMerger {
   private async tick(): Promise<void> {
     const cur = this.cur
     if (cur) await this.validate(cur).catch(() => undefined)
+    await this.d.verifier.validate().catch(() => undefined)
     if (this.cur) await this.refreshQueue().catch(() => undefined)
     else this.kick()
     this.changed()
@@ -354,6 +393,7 @@ export class AppMerger {
 
   /** 看板变化时立即检查当前任务是否还有效。 */
   async taskChanged(taskId: string): Promise<void> {
+    if (this.d.verifier.current?.taskId === taskId) await this.d.verifier.validate().catch(() => undefined)
     if (this.cur?.taskId === taskId) await this.validate(this.cur).catch(() => undefined)
     else if (this.state.held[taskId] !== undefined || (await this.d.parents.list()).includes(taskId)) this.kick()
   }
@@ -404,7 +444,18 @@ export class AppMerger {
     const landing = new Set(this.d.landings())
     const at = new Map<string, number>()
     for (const e of await this.d.events.list()) if (e.kind === 'merge_requested' && e.ref) at.set(e.ref, e.seq)
-    this.queue = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => dependentCount(b, tasks) - dependentCount(a, tasks) || (at.get(a) ?? 0) - (at.get(b) ?? 0))
+    const ready = review.filter((id) => this.state.held[id] === undefined && (!landing.has(id) || id === this.cur?.taskId)).sort((a, b) => dependentCount(b, tasks) - dependentCount(a, tasks) || (at.get(a) ?? 0) - (at.get(b) ?? 0))
+    if (!this.d.verifier.on) {
+      this.queue = ready
+      return
+    }
+    const unverified = new Set<string>()
+    for (const id of ready) {
+      const t = tasks.find((x) => x.id === id)
+      if (t && id !== this.cur?.taskId && this.d.verifier.gate(t, t.branch === undefined ? undefined : await this.tip(t.branch)) === 'pending') unverified.add(id)
+    }
+    this.queue = ready.filter((id) => !unverified.has(id))
+    await this.d.verifier.setQueue([...unverified], review)
   }
 
   // ---------- 队列 ----------
@@ -704,6 +755,8 @@ export class AppMerger {
       return this.reject(cur, t, { reason: 'other', note: `还没有把主工作分支合进来：先在任务分支上 git merge ${this.d.repo().mainBranch} 并解决冲突，提交后再请求合并` })
     }
     const main = target === undefined ? await this.mainTip() : await this.out(this.d.repo().path, ['rev-parse', `refs/heads/${target}`])
+    const gate = this.d.verifier.gate(t, head)
+    if (gate === 'pending') return // 刚有新提交：先验证
     if (await this.isMerged(head, target)) return fix ? this.recordFix(taskId) : this.record(taskId, main, '分支无新提交，无需合并')
 
     const tryKey = stepKey('merge', '', '试合并')
@@ -718,7 +771,7 @@ export class AppMerger {
     const tree = await this.out(dir, ['write-tree'])
     const files = await this.stagedFiles(dir)
 
-    const { tier, commands } = fix ? { tier: 'sync', commands: syncCheckCommands(this.d.mergeChecks(), files) } : this.commandsFor(files)
+    const { tier, commands } = fix ? { tier: 'sync', commands: syncCheckCommands(this.d.mergeChecks(), files) } : gate === 'passed' ? this.requiredCommands() : this.commandsFor(files)
     const withReview = !fix && linkedDiscussionIds(t).length > 0
     const keys = commands.map((c) => stepKey('merge', tier, c))
     const reviewKey = stepKey('merge', tier, '核对用户决定')
@@ -862,6 +915,11 @@ export class AppMerger {
         delete x.syncFix
       })
     )
+  }
+
+  /** 验证通过的：测试已经跑过，只跑必跑的。 */
+  private requiredCommands(): { tier: string; commands: readonly string[] } {
+    return { tier: 'verified', commands: this.d.mergeChecks()?.verify?.required ?? [] }
   }
 
   /** 按改动的文件选档。 */

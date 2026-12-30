@@ -39,12 +39,14 @@ function problemText(p: NonNullable<Task['syncFix']>): string {
 
 /** 父任务验收步骤。 */
 function verifySteps(t: Task, project: Pick<ProjectConfig, 'mainBranch' | 'mergeChecks'>): string {
-  const full = project.mergeChecks?.commands ?? []
+  const mc = project.mergeChecks
+  const verify = mc?.verify?.enabled ? mc.verify : undefined
+  const full = (verify?.required ?? mc?.commands ?? []).map((c) => `\`${c}\``).join('、')
   return [
     `这是父任务的验收：子任务都已合入分支 ${t.branch ?? ''}。`,
     `1. git switch ${t.branch ?? ''}（不要新切分支）${t.main?.sync ? `，先 git merge ${project.mainBranch} 解决同步问题（${problemText(t.main.sync)}）并提交` : ''}`,
     '2. 对照父任务的验收条件逐条核对整体效果',
-    `3. 跑完整检查${full.length > 0 ? `：${full.map((c) => `\`${c}\``).join('、')}` : ''}`,
+    verify ? `3. 跑必跑命令：${full}，以及和父任务整体改动有关的测试（请求合并后，验证 agent 会按全部改动再选一遍）` : `3. 跑完整检查${full !== '' ? `：${full}` : ''}`,
     '4. 小问题直接在这个分支上改并提交。大问题用 task_update(status="blocked", waitFor={reason:"<问题>"}) 退回，由 Architect 加子任务，完成后重新验收',
     '5. 用 task_update(note=…) 写清验收结果（用户确认时会看到这一条），再 merge_request'
   ].join('\n')

@@ -171,6 +171,24 @@ export async function openSelector(root) {
   }
 }
 
+/**
+ * 与改动有导入关系的普通测试，加上总是要跑的守护测试。
+ * @param {string} root 仓库根目录
+ * @param {readonly string[]} files 改动的文件
+ * @returns {Promise<string[]>}
+ */
+export async function relatedUnitTests(root, files) {
+  const graph = files.filter((f) => GRAPH_PATTERNS.some((p) => p.test(f)))
+  if (graph.length === 0) return [...SCAN_GUARD_TESTS]
+  const { createVitest } = await import('vitest/node')
+  const vitest = await createVitest('test', { root, watch: false, run: true, project: ['unit'], related: graph.map((f) => resolve(root, f)) })
+  try {
+    return [...new Set([...SCAN_GUARD_TESTS, ...(await vitest.getRelevantTestSpecifications()).map((s) => relative(root, s.moduleId))])]
+  } finally {
+    await vitest.close()
+  }
+}
+
 /** 主工作分支：优先本地的，没有就用远端的。 */
 export function resolveBase(cwd, name = process.env.FLAGSHIP_CHECK_BASE || 'develop') {
   for (const ref of [name, `origin/${name}`]) {

@@ -15,8 +15,10 @@ export type TestFixKind = 'stable' | 'flaky'
 /** 全量测试建的修复任务上的标记：未完成期间，同样的失败只追加进展，不重复建任务。 */
 export interface TestFixInfo {
   kind: TestFixKind
-  /** 第几次全量测试 */
+  /** 第几次全量测试；合并前验证建的是 0 */
   run: number
+  /** 合并前验证建的：当时在验证哪个任务 */
+  from?: string
   /** 这个任务负责修的测试 */
   tests: string[]
   /** 之后的第几次全量测试里，这些测试都通过了：任务还没结束，但不再拦住发布 */

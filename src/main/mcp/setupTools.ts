@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { MODEL_SLOTS } from '../../shared/modelProfiles'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../../shared/projectSettingsFile'
 import type { CreateProjectResult } from '../../shared/ipc'
@@ -53,6 +54,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
       commands: z.array(z.string()),
       tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()), commands: z.array(z.string()) }).strict()).optional(),
       full: z.object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() }).strict()), nightly: z.boolean().optional(), nightlyAt: z.string().optional() }).strict().optional(),
+      verify: z.object({ enabled: z.boolean().optional(), required: z.array(z.string()), groups: z.array(z.object({ name: z.string(), files: z.array(z.string()), run: z.string() }).strict()), reference: z.string().optional(), slot: z.enum(MODEL_SLOTS).optional() }).strict().optional(),
       notes: z.string().optional(),
       quick: z.object({ commands: z.array(z.string()).optional(), testCommand: z.string().optional(), testFiles: z.array(z.string()).optional() }).strict().optional()
     })
@@ -82,7 +84,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         '- icon：项目图标，{name, color}（图标库键名与预设底色）或 {kind:"file", path}（仓库内图片的相对路径）；默认按名称与标识自动生成。',
         '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
         '- worktreeSetup：每个新 worktree 创建后执行一次的初始化命令（bash -lc，相对仓库根或绝对路径）；默认不配置。',
-        '- mergeChecks：合并前检查 {commands（默认档，至少一条）, tiers?[{name, when[glob], commands[]}], full?{commands[{run, retry?}], nightly?, nightlyAt?}（全量测试：阶段完成前自动跑，nightly=true 时每晚也跑，默认 20:00；retry 里 {files} 换成失败的测试文件）, notes?, quick?{commands[], testCommand, testFiles[glob]}（小改动直改用的检查，由 app 执行，命令里 {files} 换成相关文件；都可不填）}；默认不设置，reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」。',
+        '- mergeChecks：合并前检查 {commands（默认档，至少一条）, tiers?[{name, when[glob], commands[]}], full?{commands[{run, retry?}], nightly?, nightlyAt?}（全量测试：阶段完成前自动跑，nightly=true 时每晚也跑，默认 20:00；retry 里 {files} 换成失败的测试文件）, verify?{enabled?, required[], groups[{name, files[glob], run}], reference?, slot?}（合并前验证：由验证 agent 选测试，要打开 app 自动合并才生效，新项目一般不设）, notes?, quick?{commands[], testCommand, testFiles[glob]}（小改动直改用的检查，由 app 执行，命令里 {files} 换成相关文件；都可不填）}；默认不设置，reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」。',
         '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。',
         '- themeColor：主题色（#rrggbb），字符串传空串 = 自动分配。',
         '- artifactDir：Artifact 目录（仓库内相对路径），传空串 = 不启用。',

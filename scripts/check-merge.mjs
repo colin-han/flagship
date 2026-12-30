@@ -3,11 +3,12 @@
 //
 //   yarn check:merge            在任务分支上、或试合并但还没提交时运行
 //   yarn check:merge --list     只列出会跑和跳过的耗时测试
+//   yarn check:merge --names    只输出与改动有关的测试文件（普通和耗时），每行一个；给合并前验证作参考
 //   yarn check:merge --related  不跑全部普通测试，只跑与改动有关的，外加读源码目录的守护测试（worker 提交前自测）
 // 主工作分支默认 develop，用环境变量 FLAGSHIP_CHECK_BASE 改。
 import { spawn } from 'node:child_process'
 import process from 'node:process'
-import { changedFiles, openSelector, repoRoot, resolveBase, SCAN_GUARD_TESTS, SLOW_PROJECT } from './check-merge-lib.mjs'
+import { changedFiles, openSelector, relatedUnitTests, repoRoot, resolveBase, SCAN_GUARD_TESTS, SLOW_PROJECT } from './check-merge-lib.mjs'
 import { gitInfo, writeRecord } from './test-timings-lib.mjs'
 
 const print = (text) => void process.stdout.write(`${text}\n`)
@@ -38,7 +39,7 @@ const fail = (names) => {
 }
 
 const flags = process.argv.slice(2)
-const unknown = flags.filter((f) => f !== '--list' && f !== '--related')
+const unknown = flags.filter((f) => f !== '--list' && f !== '--names' && f !== '--related')
 if (unknown.length > 0) {
   print(`不认识的参数：${unknown.join(' ')}`)
   process.exit(2)
@@ -61,6 +62,12 @@ const describe = ({ run, skip, reason }) => {
   print(`[check:merge] 耗时测试：跑 ${run.length} 个文件，跳过 ${skip.length} 个${reason ? `。全部运行，因为${reason}` : ''}`)
   for (const f of run) print(`  跑    ${f}`)
   for (const f of skip) print(`  跳过  ${f}`)
+}
+
+if (flags.includes('--names')) {
+  const slow = await select()
+  for (const f of [...new Set([...slow.run, ...(await relatedUnitTests(root, change?.files ?? []))])].sort()) print(f)
+  process.exit(0)
 }
 
 if (flags.includes('--list')) {

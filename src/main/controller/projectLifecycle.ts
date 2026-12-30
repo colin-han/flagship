@@ -28,7 +28,6 @@ import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
-import { currentLine } from '../../shared/appMerge'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -803,7 +802,7 @@ export class ProjectLifecycleService {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
-    if (ctx.appMerge.active) busy.push(`app：${currentLine(ctx.appMerge.active)}`)
+    if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true

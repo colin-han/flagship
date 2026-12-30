@@ -1,4 +1,5 @@
 import { DEFAULT_NIGHTLY_AT } from './fullTest'
+import { isModelSlot, type ModelSlot } from './modelProfiles'
 import { filesPlaceholderQuoted, fillFiles } from './review/quickChange'
 import { globToRegExp } from './review/reviewDiff'
 
@@ -39,6 +40,28 @@ export interface FullTestConfig {
   autoRelease?: boolean
 }
 
+/** 一组可以单独运行的测试。 */
+export interface VerifyTestGroup {
+  name: string
+  /** 哪些文件是这组的测试（glob） */
+  files: string[]
+  /** 运行选中的文件，`{files}` 换成文件列表 */
+  run: string
+}
+
+/** 合并前验证（§7）：验证 agent 按改动选测试、由 app 运行；要先打开「app 自动合并」。 */
+export interface VerifyConfig {
+  enabled?: boolean
+  /** 验证通过后，合并时仍要跑的命令（lint、类型检查等）；至少一条 */
+  required: string[]
+  /** 可选的测试；至少一组 */
+  groups: VerifyTestGroup[]
+  /** 列出现有规则会选哪些测试的命令：输出里每行一个测试文件，只作参考 */
+  reference?: string
+  /** 验证 agent 用哪个模型槽位；不设 = reviewer */
+  slot?: ModelSlot
+}
+
 /** 小改动直改的检查（D-122，docs/requirements/quick-change.md §5）：由 app 执行，不进提示词。命令里的 `{files}` 换成相关文件。 */
 export interface QuickChecks {
   /** 直改检查：按顺序执行，任一失败就不能合入；不设 = 不检查 */
@@ -56,6 +79,8 @@ export interface MergeChecks {
   tiers?: MergeCheckTier[]
   /** 全量测试；不设 = 不跑 */
   full?: FullTestConfig
+  /** 合并前验证；不设 = 不用 */
+  verify?: VerifyConfig
   /** 补充说明（markdown，如 e2e 的触发条件） */
   notes?: string
   quick?: QuickChecks
@@ -102,12 +127,12 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
   if (input === undefined || input === null) return undefined
   if (!isObject(input)) throw new Error('合并检查必须是对象')
   const raw = migrateStressChecks(input) ?? input
-  checkKeys(raw, ['commands', 'tiers', 'full', 'notes', 'quick'], '合并检查')
+  checkKeys(raw, ['commands', 'tiers', 'full', 'verify', 'notes', 'quick'], '合并检查')
   const L = MERGE_CHECK_LIMITS
   const quick = normalizeQuick(raw['quick'])
   const full = normalizeFullTest(raw['full'])
   // 只设了直改检查或全量测试：默认命令可以为空（合并前检查仍按「没设置」处理）
-  const noMerge = (quick !== undefined || full !== undefined) && ['tiers', 'notes'].every((k) => raw[k] === undefined || raw[k] === null)
+  const noMerge = (quick !== undefined || full !== undefined) && ['tiers', 'verify', 'notes'].every((k) => raw[k] === undefined || raw[k] === null)
   const commands = lines(raw['commands'] ?? (noMerge ? [] : undefined), '合并检查的默认命令', L.commands, L.commandLength, noMerge)
   const out: MergeChecks = { commands }
   const tiersRaw = raw['tiers']
@@ -134,6 +159,8 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
     if (tiers.length > 0) out.tiers = tiers
   }
   if (full) out.full = full
+  const verify = normalizeVerify(raw['verify'])
+  if (verify) out.verify = verify
   const notes = raw['notes']
   if (notes !== undefined) {
     if (typeof notes !== 'string') throw new Error('合并检查的补充说明必须是字符串')
@@ -178,6 +205,36 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   if (auto !== undefined && auto !== null && typeof auto !== 'boolean') throw new Error('自动发布必须是 true 或 false')
   if (auto === true && raw['nightly'] !== true) throw new Error('自动发布只由每晚那次全量测试触发，要同时打开「每晚自动运行」')
   return { commands, ...(raw['nightly'] === true ? { nightly: true } : {}), ...(typeof at === 'string' && at !== DEFAULT_NIGHTLY_AT ? { nightlyAt: at } : {}), ...(auto === true ? { autoRelease: true } : {}) }
+}
+
+function normalizeVerify(raw: unknown): VerifyConfig | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isObject(raw)) throw new Error('合并前验证必须是对象')
+  checkKeys(raw, ['enabled', 'required', 'groups', 'reference', 'slot'], '合并前验证')
+  const L = MERGE_CHECK_LIMITS
+  const required = lines(raw['required'], '验证通过后仍要跑的命令', L.commands, L.commandLength, false)
+  const list = raw['groups']
+  if (!Array.isArray(list) || list.length === 0) throw new Error('合并前验证至少要有一组测试')
+  if (list.length > L.tiers) throw new Error(`合并前验证最多 ${L.tiers} 组测试`)
+  const names = new Set<string>()
+  const groups = list.map((g: unknown, i): VerifyTestGroup => {
+    const where = `合并前验证第 ${i + 1} 组测试`
+    if (!isObject(g)) throw new Error(`${where}必须是对象`)
+    checkKeys(g, ['name', 'files', 'run'], where)
+    const [name] = lines([g['name']], `${where}的名称`, 1, L.tierName, false)
+    if (names.has(name)) throw new Error(`合并前验证的测试组重名：${name}`)
+    names.add(name)
+    const files = lines(g['files'], `${where}的文件规则`, L.globs, L.globLength, false)
+    const [run] = lines([g['run']], `${where}的命令`, 1, L.commandLength, false)
+    if (!run.includes('{files}')) throw new Error(`${where}的命令里要有 {files}（换成选中的测试文件）`)
+    if (filesPlaceholderQuoted(run)) throw new Error(`{files} 不能写在引号里（文件名已经转义过）：${run}`)
+    return { name, files, run }
+  })
+  const { enabled, reference, slot } = raw
+  if (enabled !== undefined && enabled !== null && typeof enabled !== 'boolean') throw new Error('合并前验证的开关必须是 true 或 false')
+  if (slot !== undefined && slot !== null && !isModelSlot(slot)) throw new Error('合并前验证的模型槽位不合法')
+  const ref = reference === undefined || reference === null || reference === '' ? undefined : lines([reference], '合并前验证的参考命令', 1, L.commandLength, false)[0]
+  return { ...(enabled === true ? { enabled } : {}), required, groups, ...(ref !== undefined ? { reference: ref } : {}), ...(isModelSlot(slot) ? { slot } : {}) }
 }
 
 /** 直改检查：全部为空返回 undefined。 */
@@ -247,6 +304,17 @@ const NOT_DECLARED_REVIEWER =
 const NOT_DECLARED_WORKER =
   '本项目**未声明**合并前检查：按仓库 `CLAUDE.md` 里的「合并前必须通过的检查」在任务分支上先跑一遍；没有这一节就按仓库惯例跑 lint 和测试。'
 
+/** 打开合并前验证后，worker 提交前要跑什么。 */
+function verifySection(mc: MergeChecks, v: VerifyConfig): string {
+  const tiers = mc.tiers?.length ? '改动文件全部命中下面某个分档的，不经过验证，按那一档的命令检查；提交前先跑一遍。\n\n' : ''
+  return [
+    '本项目打开了**合并前验证**：`merge_request` 后，验证 agent 按你的改动选测试，app 在单独的目录里运行。失败的重跑一次，仍失败就打回给你；通过后合并时只跑必跑命令。',
+    `**提交 \`merge_request\` 之前**，在任务分支上跑：\n\n1. 必跑命令：\n\n${codeBlock(v.required)}\n\n2. 你新增、改过的测试，以及你知道会受影响的测试。`,
+    `不用跑下面的默认档：它只在验证没做成时由 app 执行。在任务进展里写清改了哪些行为、跑过哪些测试，验证 agent 会参考。`,
+    `${tiers}${checksBody(mc)}`
+  ].join('\n\n')
+}
+
 /**
  * 提示词里的「## 合并前检查（项目设置）」一节（以 `\n` 开头，便于直接拼接）。
  * reviewer：在自己 worktree 的临时分支上按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
@@ -254,6 +322,7 @@ const NOT_DECLARED_WORKER =
 export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker', byApp = false): string {
   const head = '\n## 合并前检查（项目设置）\n\n'
   if (!mc || mc.commands.length === 0) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
+  if (audience === 'worker' && byApp && mc.verify?.enabled) return `${head}${verifySection(mc, mc.verify)}\n`
   const lead =
     audience === 'reviewer'
       ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'

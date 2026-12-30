@@ -19,6 +19,7 @@ import { manualClock, type ManualClock } from '../../helpers/clock'
 import { both, isRealGroup, it } from '../../helpers/realGit'
 import { inProcess } from '../../helpers/inProcess'
 import { makeParentDirs } from '../../helpers/parentDirs'
+import { makeVerifier } from '../../helpers/verifier'
 import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
@@ -153,6 +154,7 @@ async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
       setup: live(async (name, dir, signal) => { setups.push(name); return setup(name, dir, signal) }),
       notifyUser: async (_id, t) => void notices.push(t), log: (m) => void logs.push(m)
     }),
+    verifier: makeVerifier({ dir: data, board: b, events, git: g, repo: () => ({ path: repo, mainBranch: MAIN }), exec: async () => { throw new Error('不该验证') } }),
     exec: live(({ base, ...o }) => {
       if (!o.command.startsWith('git ')) ranIn.push(path.basename(o.cwd))
       return runSetupCommand({ ...o, timeoutSec: timeoutSec ?? o.timeoutSec, command: o.command.replaceAll('$CHECK_BASE', base ?? MAIN), ...(isRealGroup ? {} : inProcess()), env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })

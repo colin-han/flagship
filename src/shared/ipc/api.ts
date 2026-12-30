@@ -500,6 +500,10 @@ export interface FlagshipApi {
   /** 正在执行（或最近一次）的命令输出 */
   appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>
   /** 取消当前合并：任务留在待合并，等手动重试 */
+  /** 最近一次合并前验证的输出 */
+  verifyLog(): Promise<import('../appMerge').AppMergeLog | null>
+  /** 某个任务的合并前验证：正在做的、上次的结果 */
+  taskVerify(taskId: string): Promise<import('../verify').TaskVerifyView>
   appMergeCancel(taskId: string): Promise<void>
   appMergeRetry(taskId: string): Promise<void>
   /** 当前项目的全量测试；没有打开项目时为 null */

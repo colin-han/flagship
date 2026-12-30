@@ -70,5 +70,5 @@ export const activityMinuteRows = (entries: readonly ActivityUsageEntry[], sessi
 /** 调研助手调用记录（项目目录下） */
 export const researchUsageFile = (projectDir: string): string => join(projectDir, 'research-usage.jsonl')
 
-/** 一次性审查调用记录（项目目录下，TK-556） */
+/** 一次性审查（TK-556）和合并前验证选测试的调用记录（项目目录下） */
 export const reviewUsageFile = (projectDir: string): string => join(projectDir, 'review-usage.jsonl')

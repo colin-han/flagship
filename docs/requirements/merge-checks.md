@@ -26,6 +26,14 @@ interface MergeChecks {
     nightly?: boolean     // 每晚运行，默认关闭
     nightlyAt?: string    // HH:mm，本机时区，默认 20:00
   }
+  /** 合并前验证：验证 agent 按改动选测试，见 §7 */
+  verify?: {
+    enabled?: boolean     // 默认关闭；要先打开「app 自动合并」
+    required: string[]    // 必跑：验证通过后，合并时只跑这些（lint、类型检查等）
+    groups: { name: string; files: string[]; run: string }[]  // 测试：files 是哪些文件（glob），run 运行选中的 {files}
+    reference?: string    // 列出现有规则会选哪些测试，每行一个文件，只作参考
+    slot?: ModelSlot      // 验证 agent 的模型槽位，默认 reviewer
+  }
   /** 补充说明（markdown） */
   notes?: string
 }
@@ -33,7 +41,7 @@ interface MergeChecks {
 
 上面的 `commands` / `tiers` 每次合并都跑。
 
-flagship 仓库自己的检查分三层，见 §7。
+flagship 仓库自己的检查分三层，见 §8。
 
 - **选档规则**：用 `git diff --name-only <主工作分支>...<任务分支>` 列出改动的文件；按 `tiers` 的顺序逐个看，第一个「改动文件**全部**命中它的某条 glob」的档生效，都不命中用默认档 `commands`。glob 里 `*` 匹配不含 `/` 的任意字符，`**` 匹配任意多层目录（如 `docs/**`、`**/*.md`）。分档用来替代以前写死在 reviewer 模板里的「只改文档时只跑 X」。
 - **直改检查 `quick`（可选，D-122 / TK-552）**：`{commands?, testCommand?, testFiles?}`，只用于 Architect 的小改动直改（[quick-change.md](quick-change.md) §5），由 **app** 执行，不进 reviewer / worker 的提示词。
@@ -48,7 +56,7 @@ flagship 仓库自己的检查分三层，见 §7。
   - 全量测试的命令最多 20 条、每条 ≤500 字符；`retry` 里必须有 `{files}`，且不能写在引号里；
   - 不允许出现未知字段；空的 `tiers` 和空白的 `notes` 会被省略。
 - **没设置**（字段缺省）：提示词里给回退说明（见 §3）。
-- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；全量测试应设为 lint、typecheck、`yarn test`、`yarn e2e`（推荐值见 `.flagship/settings-develop.json`）。分层的理由见 §7。
+- **flagship 项目当前配置**（2026-12-28 核对，存于项目设置、不在仓库里）：默认档为 `install --immutable` / `check:merge`；文档档（`docs/**`、`**/*.md`、`resources/prompts/**`）只跑 install / lint / typecheck；全量测试应设为 lint、typecheck、`yarn test`、`yarn e2e`（推荐值见 `.flagship/settings-develop.json`）。分层的理由见 §8。
 
 ## 3. 注入提示词
 
@@ -127,7 +135,52 @@ flagship 仓库自己的检查分三层，见 §7。
 
 **代码**：`src/shared/fullTest.ts`（判定与文字，主进程与界面共用）、`src/main/fullTest/`（`FullTestService`、`FullTestDir`、旧数据迁移、`autoRelease.ts` 自动发布）、`src/main/review/loggedCommands.ts`（执行命令与登记进程，和自动合并共用）、`src/main/review/testFailures.ts`（认出失败的测试）。状态存项目数据目录 `full-test.json`。
 
-## 7. flagship 仓库的三层检查（D-127 / TK-572）
+## 7. 合并前验证（D-163 第二步）
+
+任务请求合并后、进合并队列之前，由一次性的「验证 agent」按改动决定跑哪些测试，app 在单独的目录里运行。设计理由见 [verification-agent.md](verification-agent.md) 第 2 节。通用功能，不限测试框架；每个项目单独打开，默认关闭，要先打开「app 自动合并」。关闭时合并照原来的检查进行。
+
+```mermaid
+flowchart TD
+  A[任务请求合并] --> B{改动全部命中某个分档，或有冲突}
+  B -->|是| N[不验证，按原来的检查合并]
+  B -->|否| C[把任务分支合到目标分支当时的提交上，检出到验证目录]
+  C --> D[验证 agent 选测试]
+  D -->|没做成| F[改跑完整的合并检查，告诉用户]
+  D --> E[app 运行选中的测试]
+  E -->|失败的重跑一次，仍失败| R[打回原来的 worker]
+  E -->|通过；偶发失败另建 P2 任务| P[合并，只跑必跑命令]
+```
+
+**验证 agent**
+
+- 每次一个新会话，只能读文件，不能改文件、任务和设置，也不能执行命令。输入是改动、任务说明和进展、自己的 memory、可选的测试、参考命令选出的测试、上次没通过的测试。
+- 输出测试文件（可以用 glob）和理由。参考命令选出的、上次没通过的都可以不采用，但要写理由；没选也没写理由的，由 app 补上，记录里标明。
+- 选了不存在的测试、一个也没选、没有答复或超时，都算没做成。都改跑完整的合并检查，并告诉用户。为了避免照抄过时的 memory，app 先把 memory 里写着、现在已经没有的测试单独列给它；它还是选了的，照样退回，通知里提醒更新 memory。验证环节自己出错时同样处理。网络、额度等问题先隔 30 秒、2 分钟各重试一次。
+
+**运行**
+
+- 目录是 `<worktreeRoot>/verify`，和全量测试目录用同一套代码管理：只检出提交、不占分支，依赖变了才重新初始化。会话不能叫 `verify`。
+- 一次验证一个任务，不占合并目录，别的任务照常合并。本机计算资源被独占时等待，运行中要让出就停下，之后重新验证。
+- 子任务按父任务的分支验证；父任务合回时按全部改动验证。只解决主线冲突的合入不验证。
+- 每组测试执行一条命令，最长 1 小时。失败的在同一提交上只重跑一次：仍失败就打回，附输出；重跑通过算偶发，不挡合并，建 P2 任务，已有没做完的任务在修同一个测试时只追加进展。
+
+**结论什么时候有效**
+
+- 跟着任务分支的提交走：分支有新提交就重新验证；目标分支前进了不重跑测试，只跑必跑命令。两个任务合在一起才出现的问题由全量测试发现。
+- 任务被打回后重新请求合并，会重新验证。
+- 取消验证后任务停在待合并，手动重试时重新验证。app 重启后，没做完的重新验证，已有的结论保留。
+
+**memory**：和会话的 memory 同样存放、同样的大小上限，在左栏「合并」页面查看和修改，每次验证读最新的内容。从没写过时，读主工作分支上的 `.flagship/verify-memory.md` 作为初始内容；写过以后不再读这个文件。
+
+**记录**：项目数据目录的 `verify-records.json`，每次一条：选了哪些测试和理由、没采用的参考、各组用时、结果、失败的测试、改动的提交、模型用量和 memory 版本。最多 300 条、4MB，超过就删最旧的。模型用量计入 reviewer。
+
+**界面**：任务详情有「合并前验证」一节；左栏「合并」行显示验证进度，点开能看到队列、命令输出，也能取消。
+
+**代码**：`src/shared/verify.ts`、`src/main/verify/`（`Verifier`、选测试、memory）、`src/main/review/rerunFailed.ts`（失败重跑，和全量测试共用）。合并器用 `Verifier.gate` 决定任务能不能进队列、按哪套命令检查。
+
+## 8. flagship 仓库的三层检查（D-127 / TK-572）
+
+> 打开合并前验证（§7）后，下表「每次合并」一行换成验证 agent 选的测试，合并时只跑 install、lint 和类型检查；`check:merge` 只在验证没做成时执行。参考命令是 `yarn check:merge --names`，推荐设置见 `.flagship/settings-develop.json`。
 
 一次合并检查曾要约 8 分钟，其中 6 分钟是要启动真实 git 和脚本的耗时测试（vitest 的 `real-process` 组）。用户在 D-127 决定：这些测试合并时只跑与改动有关的，其余放进全量测试；发布前仍跑全部。
 

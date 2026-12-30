@@ -66,9 +66,15 @@ export interface WatchdogProject {
 }
 
 /** 待合并很久的任务为什么没合并（app 自动合并）。 */
+/** 合并前验证超过这么久才提醒：要跑的测试可能很多，比合并的上限宽。 */
+const VERIFY_STALE_MIN = 90
+
 const appMergeNote = (v: AppMergeView, taskId: string): string => {
   const held = v.held.find((h) => h.taskId === taskId)
   if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  const verify = v.verify
+  if (verify?.current?.taskId === taskId) return `（正在做合并前验证：${verify.current.step}）`
+  if (verify?.queue.includes(taskId)) return `（等待合并前验证${verify.waiting ? `：${verify.waiting}` : ''}）`
   return v.waiting ? `（${v.waiting}）` : '（在合并队列中）'
 }
 
@@ -837,7 +843,12 @@ export class Watchdog {
   private appMergeProblem(p: WatchdogProject, view: AppMergeView, now: number, t: WatchdogThresholds): Problem | undefined {
     this.mergingProjects.delete(p.slug)
     const c = view.current
-    if (!c) return undefined
+    if (!c) {
+      const v = view.verify?.current
+      const minutes = v ? Math.floor(this.awake(v.startedAt, now) / MIN) : 0
+      if (!v || minutes < VERIFY_STALE_MIN) return undefined
+      return { key: `verify-stale:${p.slug}`, session: p.anchor, label: '合并前验证长时间未完成', detail: `${v.taskId} 的合并前验证已进行 ${minutes} 分钟，当前步骤：${v.step}${v.command ? `（${v.command}）` : ''}。可以在左栏「合并」里取消` }
+    }
     this.mergingProjects.add(p.slug)
     const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
     if (minutes < t.mergeStaleMin) return undefined

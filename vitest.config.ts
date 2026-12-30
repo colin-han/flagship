@@ -13,6 +13,7 @@ import { REAL_PROCESS_TIMEOUT_MS, REAL_PROCESS_WAIT_MS } from './tests/helpers/t
  * 用例执行的脚本等没有导入关系的，写进 scripts/check-merge-lib.mjs 的对应表。
  */
 const REAL_PROCESS_FILES = [
+  'tests/main/verify/testSelector.test.ts',
   // worktree 依赖脚本：真实 git 与 clonefile(2)（TK-652）
   'tests/scripts/worktreeSetupScript.test.ts',
   'tests/main/git/fakeGit.test.ts',
@@ -64,6 +65,7 @@ const REAL_PROCESS_FILES = [
  */
 const BOTH_GROUPS_FILES = [
   'tests/main/fullTest/fullTestDir.test.ts',
+  'tests/main/verify/verifier.test.ts',
   'tests/main/git/appMerger.test.ts',
   'tests/main/git/nestedRisk.test.ts',
   'tests/main/git/subRepoMerge.test.ts',

@@ -17,12 +17,16 @@ import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
-import { FullTestDir } from '../fullTest/fullTestDir'
+import { FullTestDir, VERIFY_DIR } from '../fullTest/fullTestDir'
 import { Releaser } from '../update/release'
 import { DEFAULT_RELEASE_BRANCH } from '../settings'
 import { blockingFixesText } from '../../shared/fullTest'
 import { AutoRelease, releaseMethodProblem } from '../fullTest/autoRelease'
 import { FullTestService } from '../fullTest/fullTestService'
+import { Verifier } from '../verify/verifier'
+import { createTestSelector } from '../verify/testSelector'
+import { readVerifyMemory } from '../verify/verifyMemory'
+import { DEFAULT_VERIFY_SLOT } from '../../shared/verify'
 import type { ExecCommand } from '../review/loggedCommands'
 import { AppMerger } from '../review/appMerger'
 import { SubRepoService } from '../project/subRepoService'
@@ -52,7 +56,7 @@ import { sessionNamesOf } from '../project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
 import { monitorLabel } from '../../shared/monitorIdentity'
 import { BatchSessionGate } from '../monitor/batchSessionGate'
-import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup, VERIFY_DIR_NAME } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
@@ -323,7 +327,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, verifyMemory: undefined as unknown as ProjectContext['verifyMemory'], runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -620,6 +624,57 @@ export class ContextFactory {
       now: () => this.h.deps.now?.() ?? Date.now(),
       log: (m) => console.log(m)
     })
+    // 合并前验证（D-163）：生命周期由合并器管
+    const verifier = new Verifier({
+      dir,
+      board,
+      events,
+      git: docGit.git,
+      repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
+      checks: () => {
+        const mc = ctx.cfg.mergeChecks
+        return appMergeOn() && mc?.verify?.enabled ? { ...mc, verify: mc.verify } : undefined
+      },
+      workdir: new FullTestDir({
+        kind: VERIFY_DIR,
+        dir,
+        mainBranch: () => ctx.cfg.mainBranch,
+        taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === VERIFY_DIR_NAME),
+        path: async () => (await parentCwd(VERIFY_DIR_NAME)).dir,
+        git: docGit.git,
+        exists: pathExists,
+        create: () => createDetachedDir(VERIFY_DIR_NAME, ctx.cfg.mainBranch),
+        setup: (cwd, signal) => setupOwnDir(VERIFY_DIR_NAME, cwd, signal)
+      }),
+      exec: execCheck,
+      select: createTestSelector({
+        binary: () => this.h.claudeRuntime.claudeBinary(),
+        baseEnv: () => this.h.baseEnv,
+        sessionEnv: () => this.h.sessionEnv,
+        runtime: () => oneShotRuntime({ session: { profileSlot: ctx.cfg.mergeChecks?.verify?.slot ?? DEFAULT_VERIFY_SLOT, model: this.h.deps.settings.defaultModel ?? 'sonnet', modelProvider: '' }, profiles: this.h.deps.settings.modelProfiles, projectProfile: ctx.cfg.modelProfile, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults: this.h.smartNetwork.defaults() }),
+        usageFile: reviewUsageFile(dir),
+        log: (m) => console.log(m)
+      }),
+      memory: () => ctx.verifyMemory(),
+      blocked: () => (reviewerAlive(ctx) ? '等 reviewer 做完手上的' : this.h.resources.service.busyText()),
+      notifyUser: async (ref, text) => {
+        await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ref, text })
+      },
+      onChange: () => {
+        this.h.pushProject(cfg.slug, IPC_PUSH.appMerge, ctx.appMerge.view())
+        this.h.overview.changed()
+      },
+      appActor: APP_EVENT_ACTOR,
+      now: Date.now,
+      setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      log: (m) => console.log(m)
+    })
+    ctx.verifyMemory = () =>
+      readVerifyMemory(ctx.memory, async (path) => {
+        const r = await docGit.git(ctx.cfg.repoPath, ['show', `refs/heads/${ctx.cfg.mainBranch}:${path}`])
+        return r.code === 0 ? r.stdout : undefined
+      }, APP_EVENT_ACTOR)
     // app 自动合并（TK-557）：打开开关后代替 reviewer 会话
     ctx.appMerge = new AppMerger({
       dir,
@@ -641,6 +696,7 @@ export class ContextFactory {
         usageFile: reviewUsageFile(dir),
         log: (m) => console.log(m)
       }),
+      verifier,
       land: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       dropLanding: (taskId) => ctx.mergeDefer.drop(taskId),
       landings: () => ctx.mergeDefer.landings,

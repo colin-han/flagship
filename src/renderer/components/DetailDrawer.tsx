@@ -84,6 +84,8 @@ import { TaskWaitCard } from './TaskWaitCard'
 import { rowWait } from '../taskRowLogic'
 import { useWaitOf } from '../useWait'
 import { TaskDispatchEditor } from './TaskDispatchEditor'
+import { TaskVerifySection } from './TaskVerifySection'
+import { VERIFY_MEMORY } from '@shared/verify'
 import { TaskResourceSection } from './TaskResourceSection'
 import { useNow } from '../useNow'
 import { SchedulerDetail } from './SchedulerDetail'
@@ -570,6 +572,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             <TaskTimingEditor key={`${t.id}:${t.updatedAt}`} t={t} />
           </TaskFold>
           <TaskResourceSection t={t} />
+          <TaskVerifySection key={`verify:${t.id}`} taskId={t.id} version={t.updatedAt} />
           <TaskChangesSection
             taskId={t.id}
             status={t.status}
@@ -1236,7 +1239,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   const kind = detailKindOf(detailRef)
   if (detailRef.startsWith(MEMORY_REF_PREFIX)) {
     const role = detailRef.slice(MEMORY_REF_PREFIX.length)
-    title = `${role} 的 memory`
+    title = `${role === VERIFY_MEMORY ? '验证 agent' : role} 的 memory`
     content = <MemoryPanel key={role} role={role} />
   } else if (detailRef === NEW_WORKER_REF) {
     title = '新增 worker'

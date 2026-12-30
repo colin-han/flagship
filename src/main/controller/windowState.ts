@@ -1,5 +1,4 @@
 
-import { currentLine } from '../../shared/appMerge'
 import { fullTestLine } from '../../shared/fullTest'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -154,7 +153,7 @@ export class WindowStateService {
 
   private async infoOf(ctx: ProjectContext, windowId?: WindowId): Promise<CloseInfo> {
     const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
-    const merging = ctx.appMerge.active
+    const merging = ctx.appMerge.activity
     let tasks: Task[] = []
     if (busy.length > 0) {
       try {
@@ -173,7 +172,7 @@ export class WindowStateService {
           return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
         }),
         ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),
-        ...(merging ? [{ session: 'app 合并', task: currentLine(merging) }] : []),
+        ...(merging !== undefined ? [{ session: 'app 合并', task: merging }] : []),
         ...(ctx.fullTest.working ? [{ session: '全量测试', task: fullTestLine(await ctx.fullTest.view()) }] : [])
       ]
     }

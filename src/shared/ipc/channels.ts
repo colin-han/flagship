@@ -218,6 +218,8 @@ export const IPC = {
   fullTestLog: 'flagship:fullTestLog',
   fullTestStart: 'flagship:fullTestStart',
   fullTestCancel: 'flagship:fullTestCancel',
+  verifyLog: 'flagship:verifyLog',
+  taskVerify: 'flagship:taskVerify',
   appMergeCancel: 'flagship:appMergeCancel',
   appMergeRetry: 'flagship:appMergeRetry',
   resourcePendingList: 'flagship:resourcePendingList',

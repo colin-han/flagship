@@ -42,6 +42,7 @@ volta run yarn check:merge
 | **发布前** | `yarn test`（两组全部测试），由发布脚本执行；`release.sh` / `install-local.sh` 不能改成只跑一部分 |
 
 - **`check:merge` 怎么选耗时测试**：按 vitest 的导入关系（直接或间接 import 了改动的文件，`?raw` 导入也算）；测试执行的脚本等没有导入关系的，按 `scripts/check-merge-lib.mjs` 的对应表 `PATH_TESTS`。**拿不准就全跑**：取不到改动列表，或改了依赖、锁文件、vitest / tsconfig 配置、`tests/helpers/`，或改了它不认识的路径。输出里列出跑了和跳过了哪些；`yarn check:merge --list` 只列出不执行。新增 `scripts/` 或 `resources/bin/` 下的文件要登记到对应表，漏了会有测试失败提醒。
+- **合并前验证（D-163，默认关闭）**：在项目设置里打开后，任务请求合并先由验证 agent 按改动选测试（含界面测试），app 在 `<worktreeRoot>/verify` 里运行；通过后合并时只跑 install、lint、类型检查，`check:merge` 只在验证没做成时执行。worker 提交前的要求不变。验证 agent 的初始 memory 在 `.flagship/verify-memory.md`；app 里有了自己的 memory 之后，改这个文件不再起作用，要在左栏「合并」页面改。`yarn check:merge --names` 列出现有规则会选的测试，给它参考。规格见 `docs/requirements/merge-checks.md` §7。
 - **轻量段**分档：只改文档 / 提示词 / 注释（改动文件全在 `docs/`、`*.md`、`resources/prompts/` 内）时只跑 install + lint + typecheck。reviewer 每条检查命令前台执行、20 分钟超时，超时按失败处理。
 - **全量测试**：`e2e` 是 Playwright + Electron，脚本自己会先 `yarn build`。合并时不跑，由 app 在 `<worktreeRoot>/full-test` 里固定测 develop 的一个提交，合并照常进行：每晚（项目设置里打开后）、阶段的任务全部结束后，或在左栏「全量测试」手动开始。失败的测试重跑一次：仍失败建 P0 修复任务，修好前不能发布、阶段不能完成；重跑通过的算偶发，建 P2 任务。规格见 `docs/requirements/merge-checks.md` §6。
 

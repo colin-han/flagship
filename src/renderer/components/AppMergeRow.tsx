@@ -12,17 +12,17 @@ export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | nul
   const active = useStore((s) => s.selected === MERGE_PAGE)
   const select = useStore((s) => s.select)
   useEffect(() => watch(), [slug, watch])
-  if (!view || (!view.enabled && !view.current)) return null
+  if (!view || (!view.enabled && !view.current && !view.verify?.current)) return null
   const line = appMergeLine(view)
   return (
     <div className={`row app-merge-row${active ? ' active' : ''}`} onClick={() => select(MERGE_PAGE)} title={line} data-testid="app-merge-row">
-      <span className={`dot dot-${view.current ? 'busy' : view.held.length > 0 ? 'waiting' : 'idle'}`} />
+      <span className={`dot dot-${view.current || view.verify?.current ? 'busy' : view.held.length > 0 ? 'waiting' : 'idle'}`} />
       <div className="row-body">
         <div className="row-title">合并</div>
         <div className="row-sub" data-testid="app-merge-line">
           {line}
         </div>
-        {view.current ? <AppMergeBar current={view.current} label={view.current.kind === 'sync' ? '同步进度' : '合并进度'} /> : null}
+        {view.current ? <AppMergeBar current={view.current} label={view.current.kind === 'sync' ? '同步进度' : '合并进度'} /> : view.verify?.current ? <AppMergeBar current={view.verify.current} label="验证进度" /> : null}
       </div>
     </div>
   )

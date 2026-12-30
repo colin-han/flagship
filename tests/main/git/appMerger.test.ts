@@ -20,6 +20,7 @@ import type { Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
 import { inProcess } from '../../helpers/inProcess'
 import { makeParentDirs } from '../../helpers/parentDirs'
+import { makeVerifier } from '../../helpers/verifier'
 import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
@@ -167,6 +168,7 @@ async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: n
     repo: () => ({ path: repo, mainBranch: MAIN }),
     worktree: over.worktree ?? (async () => wt),
     parents: makeParentDirs({ data, repo, root: path.join(tmp, 'wts'), git: g }),
+    verifier: makeVerifier({ dir: data, board: b, events, git: g, repo: () => ({ path: repo, mainBranch: MAIN }), exec: async () => { throw new Error('不该验证') } }),
     mergeChecks: () => checks,
     exec: live((o) => runSetupCommand({ ...o, ...(isRealGroup ? {} : inProcess()), timeoutSec: over.timeoutSec ?? o.timeoutSec, env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })),
     review: live((i, s) => { reviewCalls++; return review(i, s) }),

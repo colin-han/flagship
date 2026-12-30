@@ -73,6 +73,10 @@ sequenceDiagram
 - 暂缓记录只在内存里：app 重启后 reviewer 被唤醒时会从 `task_list` 重新处理 `review` 任务（停在临时分支上、进展里有「快进暂缓」的，重新 `merge_result` 带同一个 commit 即可）；任务已离开 `review` 的记录自动丢弃。
 - 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并状态照旧显示在左栏。
 
+### 合并前验证
+
+打开后，任务请求合并先由验证 agent 选测试、app 在 `<worktreeRoot>/verify` 里运行，通过才进合并队列，见 [merge-checks.md §7](merge-checks.md)。
+
 ### 全量测试
 
 合并时只跑合并前检查。耗时的完整测试由 app 每晚、阶段完成前或手动在单独的目录里跑，不占用合并目录，也不影响合并，见 [merge-checks.md §6](merge-checks.md)。
