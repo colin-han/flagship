@@ -11,11 +11,11 @@ export const PHASE_STATUS_LABEL: Record<PhaseStatus, string> = { planned: '未�
 export const isCompleted = (t: Pick<Task, 'status'>): boolean => COMPLETED.has(t.status)
 
 /**
- * 任务是否被阶段挡住（TK-182）：属于 planned 阶段的任务不派单、不可认领，**P0 例外**。
+ * 任务是否被阶段挡住（TK-182）：属于 planned 阶段的任务不派单、不可认领，**P0 与用户放行过的例外**。
  * 不指定阶段的任务（"随时"通道）、属于 active / done / archived 阶段的任务、阶段不存在的任务都不受影响。
  */
-export function isHeldByPhase(task: Pick<Task, 'phase' | 'priority'>, phases: readonly Pick<Phase, 'id' | 'status'>[] | undefined): boolean {
-  if (!task.phase || task.priority === 'P0' || !phases) return false
+export function isHeldByPhase(task: Pick<Task, 'phase' | 'priority' | 'phaseReleased'>, phases: readonly Pick<Phase, 'id' | 'status'>[] | undefined): boolean {
+  if (!task.phase || task.priority === 'P0' || task.phaseReleased === task.phase || !phases) return false
   return phases.find((p) => p.id === task.phase)?.status === 'planned'
 }
 

@@ -20,7 +20,7 @@ import { BoardStore } from '../store/boardStore'
 import { EventLog } from '../store/eventLog'
 import type { AppController } from '../appController'
 
-export type CoordinatorOpsHost = Pick<AppController, 'deps' | 'store' | 'contexts' | 'overview' | 'resources' | 'external' | 'settingsOps' | 'smartNetwork' | 'claudeRuntime' | 'sessionEnv' | 'crossProject'>
+export type CoordinatorOpsHost = Pick<AppController, 'deps' | 'store' | 'contexts' | 'overview' | 'resources' | 'external' | 'settingsOps' | 'smartNetwork' | 'claudeRuntime' | 'sessionEnv' | 'crossProject' | 'taskCycle'>
 
 const FOLLOW_UP_TITLE: Record<XFollowUp, string> = { answered: '有答复', rejected: '被拒绝', overdue: '超过 24 小时没有结论', undelivered: '没有送到' }
 
@@ -104,6 +104,7 @@ export class CoordinatorOps {
       for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) offline.add(ctx.sessionNames[s.role])
       return {
         board: ctx.board,
+        dispatches: this.h.taskCycle.waits.get(cfg.slug),
         schedulers: () => ctx.schedulers.list(),
         unapprovedMonitors: async () => (await ctx.monitors.list()).filter((m) => m.config.enabled && !m.config.approved).map((m) => m.config.displayName ?? m.name),
         sessionNames: ctx.sessionNames,

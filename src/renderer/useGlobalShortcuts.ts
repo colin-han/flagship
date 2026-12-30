@@ -3,6 +3,8 @@ import { effectiveReleaseBranch } from '@shared/release'
 import { orderStartedProjects, projectAt } from '@shared/projectOrder'
 import { useStore } from './store'
 import { useCoordinator } from './coordinatorStore'
+import { useResources } from './resourceStore'
+import { waitOfState } from './useWait'
 import { canGoBack, canGoForward, detailNavDirection, isPinToggleKey, isSplitToggleKey, splitFocusDirection } from './drawerLogic'
 import { isRoadmapRef, ROADMAP_REF } from './components/labels'
 import { layoutShortcut } from './layoutLogic'
@@ -147,7 +149,7 @@ export function useGlobalShortcuts(): void {
       e.preventDefault()
       e.stopPropagation()
       const project = s.projects.find((p) => p.slug === s.currentSlug)
-      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases, (t) => mainExpanded(t, s.mainFolds[s.currentSlug ?? ''] ?? loadMainFoldsFor(localStorage, s.currentSlug ?? '')))
+      const primary = primaryTargets(s.discussions, s.events, s.tasks, Date.now(), effectiveReleaseBranch(project) !== undefined, s.phases, (t) => mainExpanded(t, s.mainFolds[s.currentSlug ?? ''] ?? loadMainFoldsFor(localStorage, s.currentSlug ?? '')), waitOfState(s, useResources.getState().snapshot, Date.now()))
       const effect = resolveShortcut(action, primary, auxTargets(s.monitors, s.schedulers))
       if (effect === null) return
       // 焦点要移到主入口或详情面板

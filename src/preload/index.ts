@@ -137,6 +137,7 @@ const api: FlagshipApi = {
   startPhase: (id) => ipcRenderer.invoke(IPC.startPhase, id),
   setTaskPhase: (taskId, phase) => ipcRenderer.invoke(IPC.setTaskPhase, taskId, phase),
   setTaskBlocked: (taskId, waitFor) => ipcRenderer.invoke(IPC.setTaskBlocked, taskId, waitFor),
+  startTaskNow: (taskId, seen) => ipcRenderer.invoke(IPC.startTaskNow, taskId, seen),
   addTaskComment: (taskId, body) => ipcRenderer.invoke(IPC.addTaskComment, taskId, body),
   setTerminalViewed: (name) => ipcRenderer.invoke(IPC.setTerminalViewed, name),
   listMonitors: () => ipcRenderer.invoke(IPC.listMonitors),

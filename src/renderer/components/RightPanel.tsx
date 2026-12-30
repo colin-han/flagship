@@ -9,11 +9,13 @@ import { DONE_PAGE_SIZE, loadCollapsedFor, loadMainFoldsFor, loadPanelTabFor, lo
 import { useNameBook } from '../useNames'
 import { childrenOf, mainExpanded, pendingCount, rowStatusOf } from '../mainView'
 import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glossary'
-import { BLOCKED_NO_REASON, executorOf, foldChips, requirementBadge, secondaryChips, shortWait, statusGlossaryHint, waitReasonOf } from '../taskRowLogic'
-import { displayStatus, formatNotBefore, shortCommit, taskTimeOf } from '../taskDisplay'
+import { executorOf, foldChips, requirementBadge, rowWait, secondaryChips, shortWait, statusGlossaryHint } from '../taskRowLogic'
+import { displayStatus, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
-import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, dependencyState, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, unmergedToMain, type ArchiveKindFilter } from '@flagship/board-core'
+import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, unmergedToMain, type ArchiveKindFilter } from '@flagship/board-core'
 import { useNow } from '../useNow'
+import { useWaitOf } from '../useWait'
+import { queueTextOf } from '@shared/taskWait'
 import { scheduleBadge } from '../scheduleLogic'
 import { filterArchived, loadArchiveFilterFor, saveArchiveFilterFor, splitDiscussions } from '../discussionArchive'
 import { GitBody, useGitRefresh } from './GitSection'
@@ -29,7 +31,7 @@ import { discussionRowItems, phaseRowItems, taskRowItems } from '../boardMenu'
 import { MenuZone } from './BoardMenu'
 import { PanelCollapseButton } from './PanelToggle'
 import { useResources } from '../resourceStore'
-import { blockedLine, blockedWaitLabel, heldMutexNames } from '../mutexLogic'
+import { heldMutexNames } from '../mutexLogic'
 
 interface SectionProps {
   title: string
@@ -215,42 +217,35 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
   const allTasks = useStore((s) => s.tasks)
   const pendingRelease = t.status === 'merged' && hasRelease && !unmergedToMain(t, allTasks)
-  const allDiscussions = useStore((s) => s.discussions)
-  const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   const unread = useStore((s) => unreadBadgeCount(t, s.commentSeen, seenKey(s.currentSlug, t.id)))
-  const phases = useStore((s) => s.phases)
   const slug = useStore((s) => s.currentSlug)
   const mutexes = useResources((s) => s.snapshot?.mutexes)
-  const conditions = useResources((s) => s.snapshot?.conditions)
-  const waits = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]))
-  const waitReason = waitReasonOf(t, waits, allTasks, now, phases)
-  const status = rowStatusOf(t, shown, now, hasRelease, allTasks)
+  const full = useWaitOf(now)(t)
+  const wait = rowWait(t, full)
+  const dispatch = useStore((s) => (s.currentSlug === null ? undefined : s.dispatchWaits[s.currentSlug]?.[t.id]))
+  const queue = full ? undefined : queueTextOf(t, dispatch)
+  const status = rowStatusOf(t, shown, now, hasRelease, allTasks, full)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
   const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)
-  const waitCtx = { tasks: allTasks, discussions: allDiscussions }
-  const blockedShort = t.status === 'blocked' ? blockedWaitLabel(t, 60, waitCtx, slug, mutexes, conditions) : ''
-  const blockedFull = t.status === 'blocked' ? blockedWaitLabel(t, 200, waitCtx, slug, mutexes, conditions) : ''
-  const depText = !dep || t.status === 'blocked' ? undefined : t.status === 'todo' ? (dep.cancelled.length > 0 ? `阻塞：${dep.cancelled.join('、')} 已取消` : dep.satisfied ? '依赖已满足' : `等待 ${dep.unmet.join('、')}`) : ''
   // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
   const time = taskTimeOf(t, new Date(now))
   const chips = foldChips(
     secondaryChips({
       unread,
-      wait: waitReason ? { text: shortWait(waitReason), title: waitReason } : undefined,
+      wait: queue ? { text: shortWait(queue), title: queue } : undefined,
       holding: heldMutexNames(mutexes, slug, t.id),
       req: isTaskDone(t) ? undefined : requirementBadge(t, runMode),
-      dep: depText === undefined || waitReason ? undefined : { text: depText, title: dependencyLabel(t, allTasks) ?? '', waiting: dep ? !dep.satisfied : false },
-      schedule: badge ?? null,
-      notBefore: t.status === 'todo' && t.pausedReason && t.notBefore ? { text: `${formatNotBefore(t.notBefore)} 后`, title: `已暂停：${t.pausedReason}（${formatNotBefore(t.notBefore)} 之前不派）` } : undefined,
+      dep: t.dependsOn?.length && t.status !== 'todo' && t.status !== 'blocked' ? { title: dependencyLabel(t, allTasks) ?? '' } : undefined,
+      schedule: badge,
       rejection: showsRejection(t) && t.lastRejection ? REJECTION_LABEL[t.lastRejection.reason] : undefined,
       merge: pendingRelease ? { text: t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit), title: t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : (t.mergeCommit ?? '') } : undefined,
       phase: showPhase ? t.phase : undefined
     })
   )
   return (
-    <MenuZone build={() => taskRowItems(t)}>
-    <div className={`item task-item${active ? ' active' : ''}${status.tone === 'alert' ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}${t.status === 'blocked' ? ' blocked' : ''}`}
+    <MenuZone build={() => taskRowItems(t, wait)}>
+    <div className={`item task-item${active ? ' active' : ''}${status.tone === 'alert' ? ' attention' : ''}${isTaskDone(t) ? ' done' : ''}${wait && !wait.needsUser ? ' blocked' : ''}`}
       data-testid={`task-row-${t.id}`}
       tabIndex={0}
       onClick={() => openDetail(t.id)}
@@ -293,8 +288,8 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
             尝试
           </span>
         ) : null}
-        <span className={`tag status-${status.tone}`} title={[statusGlossaryHint(status.kind), status.kind === 'paused' && t.pausedReason ? `原因：${t.pausedReason}` : '', status.kind === 'rejected' && status.tone === 'alert' ? '连续被打回多次，或打回后很久没人处理' : ''].filter(Boolean).join('\n')} data-testid="task-status">
-          {status.kind === 'blocked' ? '⏸ ' : ''}
+        <span className={`tag status-${status.tone}`} title={[statusGlossaryHint(status.kind), ...(wait?.items.map((i) => `· ${i.text}${i.note ? `（${i.note}）` : ''}`) ?? []), status.kind === 'rejected' && status.tone === 'alert' ? '连续被打回多次，或打回后很久没人处理' : ''].filter(Boolean).join('\n')} data-testid="task-status">
+          {status.kind === 'waiting' ? '⏸ ' : ''}
           {status.label}
         </span>
         {time ? (
@@ -319,9 +314,9 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
           </span>
         ) : null}
       </div>
-      {t.status === 'blocked' ? (
-        <div className="task-note" title={blockedFull ? `挂起：${blockedLine(blockedFull, '等待 ')}` : BLOCKED_NO_REASON} data-testid="blocked-reason">
-          {blockedShort ? blockedLine(blockedShort, '等待：') : BLOCKED_NO_REASON}
+      {wait ? (
+        <div className={`task-note${wait.needsUser ? ' needs-user' : ''}`} title={wait.items.map((i) => i.text).join('\n')} data-testid="task-wait">
+          {wait.text}
         </div>
       ) : null}
       {stalledMs === undefined ? null : (
@@ -395,7 +390,7 @@ function TaskTail({ pending, done, now, collapsed, toggle, releaseBranch, aheadO
 }
 
 /**
- * 阶段分组（TK-183 / TK-194 / TK-200）：随时 / 当前阶段 / 未来阶段，组内只有未收尾任务（按状态档排序，挂起最后）。
+ * 阶段分组（TK-183 / TK-194 / TK-200）：随时 / 当前阶段 / 未来阶段，组内只有未收尾任务（按状态档排序）。
  * 随时与未来阶段的折叠状态记在 localStorage；当前阶段默认展开且**不读写 localStorage**（groupKey 含阶段开始时间，
  * 阶段刚切换为 active 时是新的键，必然展开；用户手动折叠后本次运行内保持折叠）。
  */
@@ -443,7 +438,7 @@ function RoadmapEntry(): React.JSX.Element {
 
 /** 任务组头「？」图例（TK-454）：状态流转一行图 + 标签说明，文案来自术语表。 */
 function TaskLegend(): React.JSX.Element {
-  const keys: GlossaryKey[] = ['level', 'priority', 'blocked', 'paused', 'taskRejected', 'taskStalled']
+  const keys: GlossaryKey[] = ['level', 'priority', 'waiting', 'taskRejected', 'taskStalled']
   return (
     <div className="task-legend" data-testid="task-legend">
       <div className="task-legend-flow" data-testid="task-legend-flow">
@@ -517,11 +512,12 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
 
   const discussionGroups = useMemo(() => splitDiscussions(discussions, events, now), [discussions, events, now])
   const archivedShown = useMemo(() => filterArchived(discussionGroups.archived, archiveFilter), [discussionGroups.archived, archiveFilter])
-  const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined)
-  const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined), [tasks, phases, now, releaseBranch])
+  const waitOf = useWaitOf(now)
+  const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined, waitOf)
+  const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined, waitOf), [tasks, phases, now, releaseBranch, waitOf])
   // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
   const folds = useStore((s) => s.mainFolds[slug]) ?? loadMainFoldsFor(localStorage, slug)
-  const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases, (t) => mainExpanded(t, folds))), [discussions, events, tasks, now, releaseBranch, phases, folds])
+  const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases, (t) => mainExpanded(t, folds), waitOf)), [discussions, events, tasks, now, releaseBranch, phases, folds, waitOf])
   const unreadDiscussions = countUnreadDiscussions(discussionGroups.active, discussionReads)
   const attentionTasks = tasks.filter((t) => !isTaskDone(t) && isAttention(t, now)).length
   // 页签角标（TK-31）：看板 = 未读讨论 + 需关注任务；Git 与段头同源；快照没拉过不显示、也不为此刷新

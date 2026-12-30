@@ -15,7 +15,8 @@ const monitor = (name: string, cfg: Partial<MonitorView['config']>, state: Monit
   summary: ''
 })
 
-const input = (o: Partial<OverviewInput> = {}): OverviewInput => ({ slug: 'p', name: 'P', loaded: true, discussions: [], tasks: [], sessions: [sess('p-triage', 'idle')], expectedOffline: new Set(), monitors: [], waits: {}, ...o })
+const NOW = Date.parse('2026-11-20T12:00:00.000Z')
+const input = (o: Partial<OverviewInput> = {}): OverviewInput => ({ slug: 'p', name: 'P', loaded: true, discussions: [], tasks: [], sessions: [sess('p-triage', 'idle')], expectedOffline: new Set(), monitors: [], waits: {}, resources: null, now: NOW, ...o })
 
 describe('buildOverviewProject', () => {
   it('等你回答只含 needs-user（最久的在前）；执行中含 in_progress / review / rejected', () => {
@@ -34,11 +35,19 @@ describe('buildOverviewProject', () => {
   })
 
   it('待派单：todo 任务按开始等待时间排序，带派单引擎的等待原因', () => {
-    const p = buildOverviewProject(input({ tasks: [task('TK-1', 'todo', { createdAt: '2026-11-20T10:00:00.000Z' }), task('TK-2', 'todo', { createdAt: '2026-11-20T08:00:00.000Z' })], waits: { 'TK-2': '没有空闲的强档 worker' } }))
+    const p = buildOverviewProject(input({ tasks: [task('TK-1', 'todo', { createdAt: '2026-11-20T10:00:00.000Z' }), task('TK-2', 'todo', { createdAt: '2026-11-20T08:00:00.000Z' })], waits: { 'TK-2': { text: '没有空闲的强档 worker', kind: 'queue' } } }))
     expect(p.pending.map((t) => [t.id, t.reason])).toEqual([
       ['TK-2', '没有空闲的强档 worker'],
       ['TK-1', undefined]
     ])
+  })
+
+  it('还有条件没满足的任务进「等待中」，不算待派单；要用户处理的在前', () => {
+    const tasks = [task('TK-1', 'todo', { notBefore: '2026-11-21T12:00:00.000Z' }), task('TK-2', 'blocked', { blockedOn: { discussions: ['D-1'] } }), task('TK-3', 'todo'), task('TK-4', 'todo')]
+    const p = buildOverviewProject(input({ tasks, discussions: [disc('D-1', 'needs-user')], waits: { 'TK-4': { text: '限额中，18:30 重置', kind: 'quota' } } }))
+    expect(p.pending.map((t) => t.id)).toEqual(['TK-3'])
+    expect(p.waiting.map((t) => [t.id, t.needsUser])).toEqual([['TK-2', true], ['TK-1', false], ['TK-4', false]])
+    expect(p.waiting.map((t) => t.text)).toEqual(['等你回答 D-1', expect.stringMatching(/^到明天 /), '额度用完，18:30 重置'])
   })
 
   it('项目状态：未加载 = 已关闭（待派单原因为未运行，不报会话异常）；全部休眠 = 休眠；否则运行中', () => {

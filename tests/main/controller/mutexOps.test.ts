@@ -327,7 +327,7 @@ describe('派单', () => {
     await settle()
     expect((await get(a, 'TK-3')).status).toBe('todo')
     expect(queueText()).toEqual(['b TK-1', 'a TK-3'])
-    expect(cycle.waits.get('a')?.['TK-3']).toBe('等本地栈：TK-1 正在使用，前面还有 1 个')
+    expect(cycle.waits.get('a')?.['TK-3']?.text).toBe('等本地栈：TK-1 正在使用，前面还有 1 个')
     await release(a, 'TK-1', 'w1')
     await until(() => holderText() === 'b TK-1')
     await b.board.claimTask('TK-1', 'b-w1', 'task/1')

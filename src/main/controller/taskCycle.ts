@@ -9,7 +9,8 @@ import { DependencyNotices, dependencyMessage, findDependencyIssues } from '../p
 import { switchOn } from '../../shared/roleSwitches'
 import { formatWindow, inWindow } from '../../shared/schedule'
 import { DISPATCH_CONFIRM_MS, scheduleEndMessage, UNAVAILABLE_MS } from '../project/dispatch'
-import { planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
+import { dispatchWaitsOf, planDispatch, unitPriceUsd, workerModel, workerTier, type DispatchInput, type DispatchPlan } from '../../shared/dispatchRules'
+import type { DispatchWait } from '../../shared/taskWait'
 import { modelPriceForDispatch } from '../cost/pricing'
 import { customProfiles } from '../session/modelProvider'
 import { REVIEW_CHECK_MS, SCHEDULE_GRACE_MS, SCHEDULER_CHECK_MS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -37,10 +38,10 @@ export class TaskCycleService {
   /** worker 变为空闲的时间（key = slug:会话名）：派单时空闲最久的优先 */
   private readonly idleSince = new Map<string, number>()
   /** 项目 → 最近一轮的等待原因（任务号 → 原因），供界面显示 */
-  readonly waits = new Map<string, DispatchPlan['waits']>()
+  readonly waits = new Map<string, Record<string, DispatchWait>>()
 
   /** 全部项目当前的等待原因（slug → 任务号 → 原因），给新打开的窗口取初值（D-32） */
-  allWaits(): Record<string, DispatchPlan['waits']> {
+  allWaits(): Record<string, Record<string, DispatchWait>> {
     return Object.fromEntries(this.waits)
   }
   private checkingSchedules = false
@@ -265,9 +266,10 @@ export class TaskCycleService {
     const input = await this.planInputOf(ctx, now)
     const plan = await this.planWithMains(ctx, { ...input, resourceGate: (t) => this.h.resources.service.gate(slug, t) ?? this.h.resources.condition.gate(t) ?? this.h.resources.mutex.gate(slug, t) })
     const prevWaits = JSON.stringify(this.waits.get(slug) ?? {})
-    this.waits.set(slug, plan.waits)
-    if (JSON.stringify(plan.waits) !== prevWaits) {
-      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits: plan.waits })
+    const waits = dispatchWaitsOf(plan)
+    this.waits.set(slug, waits)
+    if (JSON.stringify(waits) !== prevWaits) {
+      this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits })
       this.h.overview.changed()
     }
     // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
@@ -302,7 +304,7 @@ export class TaskCycleService {
         else held.set(taskId, hold.reason)
       }
       if (skipped.size > before) continue
-      return { assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
+      return { ...plan, assignments: plan.assignments.filter((a) => !held.has(a.taskId)), waits: { ...plan.waits, ...Object.fromEntries(held) } }
     }
   }
 

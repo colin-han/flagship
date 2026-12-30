@@ -1,3 +1,4 @@
+import { noWait, type WaitOf } from './taskRowLogic'
 import type { Discussion, FlagshipEvent, Phase, Scheduler, Task, TaskStatus } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
 import { canComment } from '@flagship/board-core'
@@ -32,9 +33,9 @@ const NUMBERED_TASK_STATUS: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['in_p
  * ⌘数字的编号目标：右栏"讨论"区的活跃讨论（Pin 在前，不含已归档）在前，其后是进行中 / 待认领的任务（按右栏顺序），
  * 共取前 9 个；有阶段时任务顺序与右栏一致（随时 → 当前阶段 → 未来阶段，TK-194）。不修改入参。
  */
-export function primaryTargets(discussions: readonly Discussion[], events: readonly FlagshipEvent[], tasks: readonly Task[], now: number, hasRelease: boolean, phases: readonly Phase[] = [], expanded: (main: Task) => boolean = () => true): ShortcutTarget[] {
+export function primaryTargets(discussions: readonly Discussion[], events: readonly FlagshipEvent[], tasks: readonly Task[], now: number, hasRelease: boolean, phases: readonly Phase[] = [], expanded: (main: Task) => boolean = () => true, waitOf: WaitOf = noWait): ShortcutTarget[] {
   const { active } = splitDiscussions(discussions, events, now)
-  const top = hasPhases(phases) ? phaseSections(tasks, phases, now, hasRelease).sections.flatMap((s) => s.open) : splitTasks([...tasks], now, hasRelease).open
+  const top = hasPhases(phases) ? phaseSections(tasks, phases, now, hasRelease, waitOf).sections.flatMap((s) => s.open) : splitTasks([...tasks], now, hasRelease, waitOf).open
   // 按显示顺序：展开的主任务后面接它的子任务
   const open = top.flatMap((t) => [t, ...(expanded(t) ? childrenOf(t.id, tasks) : [])])
   const out: ShortcutTarget[] = [

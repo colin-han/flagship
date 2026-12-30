@@ -1,6 +1,7 @@
 import type { Phase, PhaseStatus, Task } from '@shared/types'
 import { activePhase, phaseProgress, sortPhases, type PhaseProgress } from '@flagship/board-core'
 import { splitTasks } from './rightPanelLogic'
+import { noWait, type WaitOf } from './taskRowLogic'
 
 /** 右栏任务分组（TK-183）：随时（没有阶段）→ 当前阶段（展开）→ 未来阶段（折叠）。 */
 export interface PhaseTaskGroups {
@@ -80,10 +81,10 @@ export function completionPrompt(tasks: readonly Task[], phases: readonly Phase[
 
 export type TaskPhaseNote = { kind: 'p0'; text: string } | { kind: 'future'; text: string } | null
 
-/** 任务详情里的阶段提示：P0 不受阶段限制；属于未来阶段的非 P0 任务暂不派发。 */
-export function taskPhaseNote(task: Pick<Task, 'phase' | 'priority'>, phases: readonly Phase[]): TaskPhaseNote {
+/** 任务详情里的阶段提示：P0 不受阶段限制；属于未来阶段的非 P0 任务暂不派发，用户点「现在就做」放行过的除外。 */
+export function taskPhaseNote(task: Pick<Task, 'phase' | 'priority' | 'phaseReleased'>, phases: readonly Phase[]): TaskPhaseNote {
   if (task.priority === 'P0') return { kind: 'p0', text: 'P0 不受阶段限制' }
-  if (task.phase && phases.find((p) => p.id === task.phase)?.status === 'planned') return { kind: 'future', text: '未来期，暂不派发' }
+  if (task.phase && phases.find((p) => p.id === task.phase)?.status === 'planned') return { kind: 'future', text: task.phaseReleased === task.phase ? '未来期，这个任务已放行' : '未来期，暂不派发' }
   return null
 }
 
@@ -95,7 +96,7 @@ export function phaseOptions(phases: readonly Phase[], current: string | undefin
   return [{ value: '', label: '随时（不属于任何阶段）' }, ...opts]
 }
 
-/** 右栏任务区的一个阶段分组（TK-194）：只含未收尾的任务（挂起排在最后）。 */
+/** 右栏任务区的一个阶段分组（TK-194）：只含未收尾的任务。 */
 export interface PhaseSection {
   kind: 'anytime' | 'current' | 'future'
   /** 当前 / 未来阶段的阶段；随时没有 */
@@ -110,8 +111,8 @@ export interface PhaseSection {
  * 有阶段时右栏任务区的结构（TK-194）：随时 → 当前阶段 → 各未来阶段，每组只留未收尾任务；
  * 待发布、已完成提到最外层（全部阶段合并，含随时）。显示顺序即 ⌘数字 的编号顺序。
  */
-export function phaseSections(tasks: readonly Task[], phases: readonly Phase[], now: number, hasRelease: boolean): { sections: PhaseSection[]; pending: Task[]; done: Task[] } {
-  const global = splitTasks([...tasks], now, hasRelease)
+export function phaseSections(tasks: readonly Task[], phases: readonly Phase[], now: number, hasRelease: boolean, waitOf: WaitOf = noWait): { sections: PhaseSection[]; pending: Task[]; done: Task[] } {
+  const global = splitTasks([...tasks], now, hasRelease, waitOf)
   const g = groupTasksByPhase(tasks, phases)
   const openOf = (members: readonly Task[]): Task[] => {
     const ids = new Set(members.map((t) => t.id))
