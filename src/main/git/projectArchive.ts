@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { isMonitor, MERGE_DIR_NAME } from '../../shared/roles'
 import { ownedMergeDir } from '../review/mergeDir'
+import { ownedParentDirs } from '../review/parentDirs'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
@@ -183,7 +184,7 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
   return entries
 }
 
-/** 本项目会话的 worktree：worktree 类会话为 `<worktreeRoot>/<role>`，integration 类为 `<worktreeRoot>/integration`（同一目录合并）；repo 类会话用主仓库，不归档。另加 app 建的合并目录。 */
+/** 本项目会话的 worktree：worktree 类会话为 `<worktreeRoot>/<role>`，integration 类为 `<worktreeRoot>/integration`（同一目录合并）；repo 类会话用主仓库，不归档。另加 app 建的合并目录和父任务目录。 */
 export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>, projectDir: string): Array<{ role: string; dir: string }> {
   const out: Array<{ role: string; dir: string }> = []
   const seen = new Set<string>()
@@ -195,6 +196,7 @@ export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 's
   }
   const merge = ownedMergeDir(projectDir, cfg)
   if (merge !== undefined) out.push({ role: MERGE_DIR_NAME, dir: merge })
+  out.push(...ownedParentDirs(projectDir, cfg))
   return out
 }
 

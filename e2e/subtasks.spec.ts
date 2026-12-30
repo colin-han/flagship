@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { architectCall, sessionCall } from './helpers/archive'
@@ -43,6 +43,19 @@ async function shoot(name: string): Promise<void> {
   await app.window.emulateMedia({ colorScheme: 'dark' })
 }
 
+/** 让在某个目录里跑的检查（或压力段）停住，直到 release。 */
+const holdFile = (name: string): string => join(app.env.root, `hold-${name}`)
+const hold = (name: string): void => writeFileSync(holdFile(name), '')
+const release = (name: string): void => rmSync(holdFile(name))
+const wait = (name: string): string => `echo 开始检查; while [ -f "${app.env.root}/hold-${name}" ]; do sleep 0.1; done`
+const mergeLine = () => app.window.getByTestId('app-merge-line')
+/** 主工作分支往前走一个提交，下次派子任务前要同步。 */
+async function advanceMain(file: string): Promise<void> {
+  writeFileSync(join(app.env.repoPath, file), `${file}\n`)
+  await gitSync(app.env.repoPath, ['add', file])
+  await gitSync(app.env.repoPath, [...IDENT, 'commit', '-q', '-m', file])
+}
+
 const taskOf = (id: string) => app.window.evaluate(async (t) => (await window.flagship.listTasks()).find((x) => x.id === t), id)
 const statusOf = async (id: string): Promise<string | undefined> => (await taskOf(id))?.status
 
@@ -60,7 +73,7 @@ async function claim(id: string): Promise<(name: string, args: Record<string, un
 }
 
 /** 子任务：认领、在它的分支上提交一个文件、请求合并，等 app 合进父任务分支。 */
-async function finishSubtask(id: string, parent: string, file: string): Promise<void> {
+async function finishSubtask(id: string, parent: string, file: string, merging?: () => Promise<void>): Promise<void> {
   const call = await claim(id)
   const wt = join(app.env.root, `wt-${id}`)
   await gitSync(app.env.repoPath, ['worktree', 'add', '-q', '-b', (await taskOf(id))?.branch as string, wt, (await taskOf(parent))?.branch as string])
@@ -69,6 +82,7 @@ async function finishSubtask(id: string, parent: string, file: string): Promise<
   await gitSync(wt, [...IDENT, 'commit', '-q', '-m', id])
   await gitSync(wt, ['switch', '-q', '--detach'])
   await call('merge_request', { taskId: id })
+  await merging?.()
   await expect.poll(() => statusOf(id), { timeout: 90_000 }).toBe('merged')
 }
 
@@ -97,7 +111,8 @@ test('建尝试性父任务与子任务：层级、折叠、记住折叠状态�
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
   await form.getByTestId('setting-app-merge').setChecked(true)
-  await form.locator('[data-testid="merge-checks-commands"]').fill('true')
+  await form.locator('[data-testid="merge-checks-commands"]').fill(wait('$(basename "$PWD")'))
+  await form.locator('[data-testid="merge-checks-stress-commands"]').fill(wait('stress'))
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
   await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
   await page.getByRole('button', { name: '返回' }).click()
@@ -111,7 +126,22 @@ test('建尝试性父任务与子任务：层级、折叠、记住折叠状态�
   await expect(row(landId)).toContainText('进行中 · 0/2')
   await expect(row(landId).getByTestId('task-tentative')).toBeVisible()
 
-  await finishSubtask(a, landId, 'export.txt')
+  // 合并那里写清楚是合入父任务，不是父任务在合并
+  hold('merge')
+  hold(`parent-${landId}`)
+  await finishSubtask(a, landId, 'export.txt', async () => {
+    await expect(mergeLine()).toHaveText(`正在把 ${a} 合入父任务 ${landId} · 检查 1/1`, { timeout: 90_000 })
+    await mergeLine().click()
+    await expect(page.getByTestId('app-merge-current-merge')).toContainText(/正在把 .+ 合入父任务 /)
+    await page.screenshot({ path: screenshotPath('661-subtask'), animations: 'disabled' })
+    await advanceMain('main-1.txt')
+    release('merge')
+  })
+  await expect(mergeLine()).toHaveText(`正在把主线同步到父任务 ${landId} · 检查 1/1`, { timeout: 90_000 })
+  await expect(page.getByTestId('app-merge-current-sync')).toContainText('正在把主线同步到父任务')
+  await page.screenshot({ path: screenshotPath('661-sync'), animations: 'disabled' })
+  release(`parent-${landId}`)
+  await page.locator('.main-row').click()
   await expect(row(a)).toContainText('已合入父任务')
   await expect(row(a)).not.toContainText('已合并')
   await expect(row(a)).not.toContainText('待发布')
@@ -246,4 +276,44 @@ test('详情里可以切换是否尝试性', async () => {
   await box.click()
   await expect.poll(async () => (await taskOf(main))?.main?.tentative).toBe(false)
   await expect(row(main).getByTestId('task-tentative')).toHaveCount(0)
+})
+
+test('压力段和同步主线同时跑：各占一行，输出各看各的', async () => {
+  test.setTimeout(300_000)
+  const page = app.window
+  await page.keyboard.press('Escape')
+  hold('stress')
+  const text = await architectCall(app, SLUG, 'task_create', { title: '要跑压力段的改动', body: BODY, priority: 'P1', level: 5, selfAssign: true, stressCheck: true })
+  const plain = /TK-\d+/.exec(text)?.[0] as string
+  const wt = join(app.env.root, `wt-${plain}`)
+  await gitSync(app.env.repoPath, ['worktree', 'add', '-q', '-b', (await taskOf(plain))?.branch as string, wt, MAIN])
+  writeFileSync(join(wt, 'plain.txt'), 'plain\n')
+  await gitSync(wt, ['add', 'plain.txt'])
+  await gitSync(wt, [...IDENT, 'commit', '-q', '-m', plain])
+  await architectCall(app, SLUG, 'merge_request', { taskId: plain })
+  await expect.poll(() => statusOf(plain), { timeout: 90_000 }).toBe('merged')
+
+  const main = await create('换一套日志', { tentative: false })
+  await finishSubtask(await create('日志模块', { parent: main }), main, 'log.txt')
+  await expect(mergeLine()).toHaveText(`压力段（${plain}） · 第 1/1 条`, { timeout: 90_000 })
+  await advanceMain('main-2.txt')
+  hold(`parent-${main}`)
+  await create('接上日志', { parent: main })
+  await expect(mergeLine()).toHaveText(`正在把主线同步到父任务 ${main} · 检查 1/1`, { timeout: 90_000 })
+  await expect(page.getByTestId('app-merge-stress-line')).toHaveText(`压力段（${plain}） · 第 1/1 条`)
+  await mergeLine().click()
+  await expect(page.getByTestId('app-merge-current-stress')).toBeVisible()
+  await expect(page.getByTestId('app-merge-log')).toContainText(`hold-$(basename`)
+  await expect(page.getByTestId('app-merge-stress-log')).toContainText('hold-stress')
+  await shoot('661-both')
+  release(`parent-${main}`)
+  await expect(page.getByTestId('app-merge-stress-line')).toHaveCount(0, { timeout: 60_000 })
+  await expect(mergeLine()).toHaveText(`压力段（${plain}） · 第 1/1 条`)
+  release('stress')
+  await expect(mergeLine()).toHaveText('空闲', { timeout: 60_000 })
+
+  // 合回和放弃的父任务，目录都删了
+  const root = await page.evaluate((slug) => window.flagship.defaultWorktreeRoot(slug), SLUG)
+  expect(existsSync(join(root, `parent-${main}`))).toBe(true)
+  for (const id of [landId, dropId]) await expect.poll(() => existsSync(join(root, `parent-${id}`)), { timeout: 60_000 }).toBe(false)
 })

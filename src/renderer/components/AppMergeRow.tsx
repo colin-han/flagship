@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { appMergeLine } from '@shared/appMerge'
+import { appMergeLine, currentLine } from '@shared/appMerge'
 import { useAppMerge } from '../appMergeStore'
 import { MERGE_PAGE } from '../interventionLogic'
 import { useStore } from '../store'
@@ -15,7 +15,7 @@ export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | nul
   if (!view || (!view.enabled && !view.current)) return null
   const line = appMergeLine(view)
   return (
-    <div className={`row app-merge-row${active ? ' active' : ''}`} onClick={() => select(MERGE_PAGE)} title={line} data-testid="app-merge-row">
+    <div className={`row app-merge-row${active ? ' active' : ''}`} onClick={() => select(MERGE_PAGE)} title={view.stress ? `${line}\n${currentLine(view.stress)}` : line} data-testid="app-merge-row">
       <span className={`dot dot-${view.current ? 'busy' : view.held.length > 0 ? 'waiting' : 'idle'}`} />
       <div className="row-body">
         <div className="row-title">合并</div>
@@ -23,6 +23,14 @@ export function AppMergeRow({ slug }: { slug: string }): React.JSX.Element | nul
           {line}
         </div>
         {view.current ? <AppMergeBar current={view.current} /> : null}
+        {view.stress ? (
+          <>
+            <div className="row-sub" data-testid="app-merge-stress-line">
+              {currentLine(view.stress)}
+            </div>
+            <AppMergeBar current={view.stress} />
+          </>
+        ) : null}
       </div>
     </div>
   )

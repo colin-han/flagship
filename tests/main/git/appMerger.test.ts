@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +19,8 @@ import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
 import type { Task } from '../../../src/shared/types'
 import { manualClock, type ManualClock } from '../../helpers/clock'
+import { inProcess } from '../../helpers/inProcess'
+import { makeParentDirs } from '../../helpers/parentDirs'
 import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
@@ -119,20 +121,6 @@ const HANG = (): string => `echo hang >> "${tmp}/ran"; echo ${isRealGroup ? '$$'
 const LOG = (name: string): string => `echo ${name} >> "${tmp}/ran"`
 const release = (): Promise<void> => fs.writeFile(path.join(tmp, 'go'), '')
 
-/** 普通测试里没有真进程：结束命令时直接让假的 bash 停下，也不去查后代进程 */
-const inProcess = (): Partial<Parameters<typeof runSetupCommand>[0]> => {
-  let child: ChildProcess | undefined
-  return {
-    sweep: false,
-    onSpawn: undefined,
-    spawn: (cmd, args, o) => {
-      child = spawn(cmd, args, { cwd: o.cwd, stdio: ['ignore', o.stdout, o.stdout] })
-      return Object.assign(child, { pid: 0 })
-    },
-    kill: () => void child?.kill('SIGKILL')
-  }
-}
-
 interface App {
   merger: AppMerger
   tracker: MergeDeferTracker
@@ -189,6 +177,7 @@ async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: n
     dir: data, board: b, events, git: g, exists, stress,
     repo: () => ({ path: repo, mainBranch: MAIN }),
     worktree: over.worktree ?? (async () => wt),
+    parents: makeParentDirs({ data, repo, root: path.join(tmp, 'wts'), git: g }),
     mergeChecks: () => checks,
     exec: live((o) => runSetupCommand({ ...o, ...(isRealGroup ? {} : inProcess()), timeoutSec: over.timeoutSec ?? o.timeoutSec, env: { ...process.env, LC_ALL: 'C' }, shellArgs: ['-c'] })),
     review: live((i, s) => { reviewCalls++; return review(i, s) }),
@@ -456,7 +445,7 @@ describe('作废', () => {
     expect(merger.view().current).toMatchObject({ kind: 'merge', taskId: t.id, step: '检查 1/1' })
     merger.cancel(t.id)
     await waitFor(() => expect(merger.view()).toMatchObject({ held: [{ taskId: t.id }], queue: [] }))
-    await waitFor(() => expect(merger.active).toBeUndefined())
+    await waitFor(() => expect(merger.active).toEqual([]))
     expect(await status(t.id)).toBe('review')
     merger.kick()
     await expectClean()
@@ -717,7 +706,7 @@ describe('进度历史', () => {
     const { merger } = await boot()
     await pidOf()
     merger.cancel(t.id)
-    await waitFor(() => expect(merger.active).toBeUndefined())
+    await waitFor(() => expect(merger.active).toEqual([]))
     expect(await history()).toEqual([])
 
     checks = { commands: ['exit 1'] }
@@ -731,7 +720,7 @@ describe('进度历史', () => {
       const x = await reviewTask(f, `${i}\n`)
       await merger.requested(x.id)
       await reaches(x.id, 'merged')
-      await waitFor(() => expect(merger.active).toBeUndefined())
+      await waitFor(() => expect(merger.active).toEqual([]))
     }
     expect(await history()).toEqual(['merge  试合并', 'merge  试合并', `merge  ${LOG('full')}`, `merge  ${LOG('full')}`, 'merge  提交', 'merge  提交'].sort())
 
@@ -743,7 +732,7 @@ describe('进度历史', () => {
     // 第二条命令没有历史：不给数字
     expect(merger.view().current?.progress).toBeUndefined()
     merger.cancel(y.id)
-    await waitFor(() => expect(merger.active).toBeUndefined())
+    await waitFor(() => expect(merger.active).toEqual([]))
   })
 
   it('历史文件损坏不影响合并；历史够了推送里带预估', async () => {
@@ -754,7 +743,7 @@ describe('进度历史', () => {
       const t = await reviewTask(f, `${i}\n`)
       await merger.requested(t.id)
       await reaches(t.id, 'merged')
-      await waitFor(() => expect(merger.active).toBeUndefined())
+      await waitFor(() => expect(merger.active).toEqual([]))
       // 前两次历史不够，不给数字
       expect(pushed.some((p) => p !== undefined)).toBe(i === 2)
     }
@@ -858,8 +847,8 @@ it('关掉开关：手上的合并做完，后面的不再处理', async () => {
   await pidOf()
   enabled = false
   const drained = merger.drain()
-  expect(merger.active).toBeDefined()
+  expect(merger.active).toHaveLength(1)
   await release()
   await drained
-  expect([await status(a.id), await status(b.id), merger.active]).toEqual(['merged', 'review', undefined])
+  expect([await status(a.id), await status(b.id), merger.active]).toEqual(['merged', 'review', []])
 })

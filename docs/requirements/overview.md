@@ -36,7 +36,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - **路径写法**（TK-595）：新建项目的仓库路径和 worktree 根目录支持开头的 `~`、`$NAME` / `${NAME}`（取用户登录 shell 的环境变量）、终端里复制来的反斜杠转义和整段引号；只做文字替换，不执行命令、不支持默认值写法与通配符。输入框保留原文，下方显示解析结果或原因；项目配置里只存解析后的绝对路径。磁盘上存在与原文完全相同的绝对路径时按原文用。
 - 可选 **合并前检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
-- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在主仓库根目录（= reviewer 的主工作目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏主工作目录、卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
+- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在仓库目录的 `.claude/worktrees/` 下建游离 worktree，会弄脏仓库目录；仓库目录同时是主工作目录时（检出的就是主工作分支），还会卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
 
 ### 3.1.1 agent 生命周期（2026-11-13 用户定，TK-46；2026-11-25 D-57 修订，TK-303）
 
@@ -175,7 +175,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - 监视型会话 `kind: monitor`：**不从任务队列取活**（不被派单，`task_claim` 拒绝），可以建任务、通知用户、提问。默认模型 sonnet，context 上限 200k（自动压缩）。
 - 文件：`<dataDir>/projects/<slug>/monitors/<名字>/`，包括 `watch.sh`、`instructions.md`（处理要求）、`monitor.json`（启用 / 批准 / 节流参数）、`history/`（旧版本）。
 - **工作目录（D-161「改进二」，TK-660）**：Monitor 会话在主工作目录里只读工作，不建 worktree；监视脚本在上面的 Monitor 数据目录里运行，环境变量 `FLAGSHIP_INTEGRATION_DIR` 指向主工作目录。主工作目录还没创建时，启动会话或脚本前先按主工作分支创建，失败按脚本启动失败处理（退避重试并记原因）。
-  - **旧 Monitor 自动迁移**：项目启动后检查。脚本依赖原目录（相对路径、直接运行 git、`$FLAGSHIP_WORKTREE` / `pwd`、写死原路径、`npm` / `yarn` 等默认作用于当前目录的命令、`eval`、没写路径的 `ls` / `du` / `tree` 和搜索命令（`rg`、`grep -r`、`ag`、`fd`，从管道读输入的不算）、相对的通配符、解释器内联代码里的相对路径或当前目录、`curl -O`、读写文件的命令与重定向里的相对路径、`find -exec` 一类后面的命令、awk 的 `system()` / `getline` / 输出重定向与管道；Flagship 自己的 CLI（`export --out` 写相对路径除外）和只导入指定标准库、从标准输入读的 Python 内联代码不算）或判断不了的（读不到脚本或原目录、清单外的自定义程序或脚本、`source`、看不出读哪里的内联代码），保持原样并告诉用户原因。可以迁移的等会话空闲再切换：停脚本、改目录、以新会话重启、启动脚本；脚本内容与批准状态不变，处理要求、memory、还没发出的脚本输出都保留。切换失败退回原目录。
+  - **旧 Monitor 自动迁移**：项目启动后检查。脚本依赖原目录（相对路径、直接运行 git、`$FLAGSHIP_WORKTREE` / `pwd`、写死原路径、`npm` / `yarn` 等默认作用于当前目录的命令、`eval`、没写路径的 `ls` / `du` / `tree` 和搜索命令（`rg`、`grep -r`、`ag`、`fd`，从管道读输入的不算）、相对的通配符、解释器内联代码里的相对路径或当前目录、`curl -O`、读写文件的命令与重定向里的相对路径、`find -exec` 一类后面的命令、awk 的 `system()` / `getline` / 输出重定向与管道；Flagship 自己的 CLI（`export --out` 写相对路径除外）和只导入指定标准库、从标准输入读的 Python 内联代码不算）或判断不了的（读不到脚本或原目录、清单外的自定义程序或脚本、`source`、看不出读哪里的内联代码），保持原样并告诉用户原因。**检查发现不了的例外**：相对文件名经变量传入（`f=notes; cat "$f"`）或从标准输入读来（`… | xargs cat`）时，仍会迁移。可以迁移的等会话空闲再切换：停脚本、改目录、以新会话重启、启动脚本；脚本内容与批准状态不变，处理要求、memory、还没发出的脚本输出都保留。切换失败退回原目录。
   - 切换后原 worktree 没有未提交改动（含未跟踪文件）就删除（不加 `--force`），有就保留并告诉用户；分支一律保留。
 - **会话与批次（D-82，TK-425）**：
   - **每批开新会话**：Monitor 会话收过一批后，下一批到来前 app 先把它换成全新的会话（不 `--resume`）；休眠的会话被唤醒时本来就是新会话。批次之间没有对话记忆，跨批状态只靠 Monitor 自己的 memory。目的是避免每批都恢复一段很长的历史（恢复时重写缓存，输入 token 很高）。
@@ -257,7 +257,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「集成目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration`、环境变量 `FLAGSHIP_INTEGRATION_DIR` 是它的实际标识，保持不变 |
 | 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager、Monitor 等只读角色使用主工作目录，不建会话目录（旧 Monitor 迁移见 3.2.5） |
 | 合并目录 | Merge Directory | 合并、跑检查和压力段的 worktree | 打开「app 自动合并」时是 app，没打开时是 reviewer（都由 app 快进主工作分支） | 每个项目 1 个 | 打开「app 自动合并」的项目是 `<worktreeRoot>/merge`（第一次合并前从 `reviewer` 搬过来，搬不了时先用原来的，见 [lead-slot.md §5](lead-slot.md)）；没打开的就是 reviewer 会话自己的目录 `<worktreeRoot>/reviewer` |
-| 父任务目录 | Parent Task Directory | 父任务自己的目录：派子任务前同步主线、子任务合入父任务分支（D-161） | app | 每个进行中的父任务 1 个，结束后删除 | **还没实现**，文档里不要写成已完成 |
+| 父任务目录 | Parent Task Directory | 派子任务前和验收前，把主线同步进父任务分支并跑检查（D-161）。子任务合入父任务分支仍在合并目录做，合入后它再跟上 | app | 每个进行中的父任务 1 个，结束后删除 | `<worktreeRoot>/parent-TK-n`，只检出提交、不占住父任务分支，见 [subtasks.md §6](subtasks.md) |
 | 数据目录 | Data Directory | app 存任务、讨论、设置、日志的地方，不进 git | app | 整个 app 1 个，里面每个项目一份 | 不是仓库里的目录 |
 | 临时目录 | Temporary Directory | 一次性中间文件，用完就删 | 任何需要的进程 | 不限 | 用完即删，不作为持久数据 |
 

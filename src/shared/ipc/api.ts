@@ -490,7 +490,7 @@ export interface FlagshipApi {
   onResearch(cb: (view: import('../research').ResearchView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
-  appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>
+  appMergeLog(stress?: boolean): Promise<import('../appMerge').AppMergeLog | null>
   /** 取消当前合并：任务留在待合并，等手动重试 */
   appMergeCancel(taskId: string): Promise<void>
   appMergeRetry(taskId: string): Promise<void>

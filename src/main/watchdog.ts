@@ -2,7 +2,7 @@ import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
 import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
-import type { AppMergeView } from '../shared/appMerge'
+import type { AppMergeCurrent, AppMergeView } from '../shared/appMerge'
 import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
@@ -837,16 +837,18 @@ export class Watchdog {
   /** app 自动合并（TK-557）：正在合并时不报「久未合并」，超过 mergeStaleMin 才提示并写明停在哪一步。 */
   private appMergeProblem(p: WatchdogProject, view: AppMergeView, now: number, t: WatchdogThresholds): Problem | undefined {
     this.mergingProjects.delete(p.slug)
-    const c = view.current
-    if (!c) return undefined
+    const running = [view.current, view.stress].filter((c) => c !== undefined)
+    if (running.length === 0) return undefined
     this.mergingProjects.add(p.slug)
-    const minutes = Math.floor(this.awake(c.startedAt, now) / MIN)
-    if (minutes < t.mergeStaleMin) return undefined
-    const what = c.kind === 'stress' ? `压力段（覆盖 ${(c.taskIds ?? []).join('、')}）` : `${c.taskId} 的合并`
+    const minutesOf = (c: AppMergeCurrent): number => Math.floor(this.awake(c.startedAt, now) / MIN)
+    const c = running.find((x) => minutesOf(x) >= t.mergeStaleMin)
+    if (!c) return undefined
+    const minutes = minutesOf(c)
+    const what = c.kind === 'stress' ? `压力段（覆盖 ${(c.taskIds ?? []).join('、')}）` : c.kind === 'sync' ? `把主线同步到父任务 ${c.taskId}` : `${c.taskId} 的合并`
     return {
       key: `merge-stale:${p.slug}`,
       session: p.anchor,
-      label: c.kind === 'stress' ? '压力段长时间未完成' : '合并长时间未完成',
+      label: c.kind === 'stress' ? '压力段长时间未完成' : c.kind === 'sync' ? '同步主线长时间未完成' : '合并长时间未完成',
       detail: `${what}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
     }
   }

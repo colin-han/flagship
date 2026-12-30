@@ -11,6 +11,8 @@ describe('app 自动合并的界面文字（TK-557）', () => {
   it('左栏一行：当前任务、步骤、后面还有几个', () => {
     expect(appMergeLine(view({ current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', startedAt: 0 }, queue: ['TK-2', 'TK-3'] }))).toBe('TK-1 · 检查 2/4，后面还有 2 个')
     expect(appMergeLine(view({ current: { kind: 'stress', taskIds: ['TK-1', 'TK-2'], step: '第 1/1 条', startedAt: 0 } }))).toBe('压力段（TK-1 +1） · 第 1/1 条')
+    expect(appMergeLine(view({ current: { kind: 'sync', taskId: 'TK-1', step: '检查 1/1', startedAt: 0 } }))).toBe('正在把主线同步到父任务 TK-1 · 检查 1/1')
+    expect(appMergeLine(view({ current: { kind: 'merge', taskId: 'TK-2', parentId: 'TK-1', step: '提交', startedAt: 0 } }))).toBe('正在把 TK-2 合入父任务 TK-1 · 提交')
     expect(appMergeLine(view({ queue: ['TK-2'], waiting: '资源被独占' }))).toBe('1 个待合并：资源被独占')
     expect(appMergeLine(view({ held: [{ taskId: 'TK-4', reason: 'x' }] }))).toContain('TK-4 已停下')
     expect(appMergeLine(view({}))).toBe('空闲')
