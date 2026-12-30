@@ -50,9 +50,9 @@ test.afterAll(async () => {
 test('每天的时段：直接开始，时段保留、只跳过这一次', async () => {
   const page = app.window
   await expect(row(page, 'TK-1').getByTestId('task-status')).toContainText('等待中', { timeout: 30_000 })
-  await expect(row(page, 'TK-1').getByTestId('task-wait')).toContainText(`执行时段 ${later.start}–${later.end}`)
+  await expect(row(page, 'TK-1').getByTestId('task-wait')).toContainText(`每天时段 ${later.start}–${later.end}`)
   await row(page, 'TK-1').click()
-  await expect(page.getByTestId('task-wait-card')).toContainText(`执行时段 ${later.start}–${later.end}`)
+  await expect(page.getByTestId('task-wait-card')).toContainText(`每天时段 ${later.start}–${later.end}`)
   await page.screenshot({ path: screenshotPath('646-waiting-schedule'), animations: 'disabled' })
   await page.getByTestId('start-now').click()
   await expect(page.getByTestId('task-wait-card')).toHaveCount(0)
@@ -108,4 +108,33 @@ test('独占：等你批准时排最前、颜色醒目；批准后列表和详�
   await expect(row(page, 'TK-4').getByTestId('task-wait')).toContainText('XR-1 已批准')
   await expect(row(page, 'TK-4')).not.toHaveClass(/attention/)
   await page.screenshot({ path: screenshotPath('646-approved'), animations: 'disabled' })
+})
+
+test('先等着…：说明与还要等的事分开填写和显示；等到某时间两种设置切换', async () => {
+  const page = app.window
+  seed('TK-5', '先放一放', 'todo')
+  await page.reload()
+  await row(page, 'TK-5').click()
+  await page.getByTestId('task-adjust-toggle').click()
+  await page.getByTestId('block-open').click()
+  await page.getByTestId('block-note').fill('排在后面做')
+  await expect(page.getByTestId('block-submit')).toBeDisabled()
+  await page.getByTestId('block-reason').fill('等对方接口上线')
+  await page.screenshot({ path: screenshotPath('647-block-editor'), animations: 'disabled' })
+  await page.getByTestId('block-submit').click()
+  await expect(page.getByTestId('task-wait-card')).toContainText('等对方接口上线')
+  await expect(page.getByTestId('wait-note')).toHaveText('说明：排在后面做')
+  await page.screenshot({ path: screenshotPath('647-wait-note'), animations: 'disabled' })
+
+  // 时间设置：每天某时段 → 某个时间之后，旧的那种随之清除
+  await row(page, 'TK-1').click()
+  await page.getByTestId('task-adjust-toggle').click()
+  await expect(page.getByTestId('timing-mode')).toHaveValue('daily')
+  await page.getByTestId('timing-mode').selectOption('after')
+  await expect(page.getByTestId('timing-window')).toHaveCount(0)
+  await page.getByTestId('timing-notbefore').fill('2030-01-01T09:00')
+  await page.screenshot({ path: screenshotPath('647-timing-after'), animations: 'disabled' })
+  await page.getByTestId('timing-save').click()
+  await expect.poll(() => readFileSync(file('TK-1'), 'utf8')).toContain('notBefore')
+  expect(readFileSync(file('TK-1'), 'utf8')).not.toContain('schedule:')
 })

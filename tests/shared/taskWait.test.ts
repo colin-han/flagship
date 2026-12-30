@@ -68,7 +68,7 @@ describe('每一种等待', () => {
 
   it('每天的时段：直接开始，写明下次开始时间；跳过期间不算等待', () => {
     const w = wait(task('TK-1', 'todo', { schedule: { window: '18:00-09:00' } }))
-    expect(rows(w)).toEqual([['到今天 18:00（执行时段 18:00–09:00）', 'direct', false]])
+    expect(rows(w)).toEqual([['到今天 18:00（每天时段 18:00–09:00）', 'direct', false]])
     expect(wait(task('TK-1', 'todo', { schedule: { window: '18:00-09:00', skipUntil: iso(18) } }))).toBeUndefined()
   })
 

@@ -83,10 +83,11 @@ export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned
   ]
 }
 
-/** 右栏任务行：打开、现在就做（等待中且没有不能跳过的事）、拷贝编号、拷贝编号与标题。 */
+/** 右栏任务行：打开、现在就做（有不能跳过的事时打开详情说明为什么）、拷贝编号、拷贝编号与标题。 */
 export function taskRowItems(t: Pick<Task, 'id' | 'title'>, wait?: Pick<TaskWait, 'startNow'>): BoardMenuItem[] {
   const items: BoardMenuItem[] = [{ key: 'open', label: '打开', action: { type: 'open', ref: t.id } }]
   if (wait?.startNow === 'direct' || wait?.startNow === 'confirm') items.push({ key: 'start-now', label: '现在就做', action: { type: 'start-now', id: t.id } })
+  else if (wait?.startNow === 'blocked') items.push({ key: 'start-now', label: '现在就做', action: { type: 'open', ref: t.id } })
   items.push({ key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: t.id }, separator: true }, { key: 'copy-id-title', label: '拷贝编号与标题', action: { type: 'copy', text: `${t.id} ${t.title}` } })
   return items
 }

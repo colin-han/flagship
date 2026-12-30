@@ -41,8 +41,9 @@ export function assertTransition(task: Pick<Task, 'id' | 'status' | 'reviewed'>,
 }
 
 /** 挂起（blocked）必须至少有一项等待条件（前置任务 / 讨论 / 原因），否则抛错。 */
-export function assertBlockedCondition(id: string, deps: readonly string[], waitFor: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string }): void {
+export function assertBlockedCondition(id: string, deps: readonly string[], waitFor: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string; note?: string }): void {
   if (!hasWaitCondition({ tasks: [...deps], discussions: [...(waitFor.discussions ?? [])], resources: waitFor.resources, reason: waitFor.reason })) {
+    if (waitFor.note) throw new Error(`挂起任务 ${id} 只写了说明（waitFor.note），app 没法判断什么时候恢复：补上前置任务（dependsOn）、讨论（waitFor.discussions）或资源（waitFor.resources）；确实有 app 判断不了的事就改写成 waitFor.reason`)
     throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）、等待的独占申请或互斥资源（waitFor.resources）或原因（waitFor.reason）至少一项`)
   }
 }

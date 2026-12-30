@@ -115,12 +115,12 @@ describe('次要信息折叠', () => {
   const all = secondaryChips({
     unread: 2,
     dep: { title: '依赖 TK-1' },
-    schedule: { text: '⏰ 18:00-09:00', title: '执行时段' },
+    schedule: { text: '⏰ 18:00-09:00', title: '每天时段' },
     rejection: '合并冲突',
     merge: { text: 'abc1234 11-20 10:00', title: 'abc1234' },
     phase: 'P-2'
   })
-  it('按重要性排序：未读 > 依赖 > 执行时段 > 打回原因 > 合并提交 > 阶段', () => {
+  it('按重要性排序：未读 > 依赖 > 每天时段 > 打回原因 > 合并提交 > 阶段', () => {
     expect(all.map((c) => c.key)).toEqual(['unread', 'dep', 'schedule', 'rejection', 'merge', 'phase'])
     expect(all[0]).toMatchObject({ text: '💬2', tone: 'alert' })
   })

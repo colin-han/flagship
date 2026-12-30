@@ -625,7 +625,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.setTaskBlocked(
       e.sender.id,
       parse(z.string().regex(/^TK-\d+$/), id, 'taskId'),
-      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional() }), wf, 'waitFor')
+      parse(z.object({ discussions: z.array(z.string().regex(/^D-\d+$/)).max(20).optional(), reason: z.string().max(500).optional(), note: z.string().max(500).optional() }), wf, 'waitFor')
     )
   )
   handle(IPC.startTaskNow, (e, id: unknown, seen: unknown) =>
