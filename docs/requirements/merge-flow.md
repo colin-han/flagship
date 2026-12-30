@@ -30,7 +30,7 @@ reviewer 休眠则先唤醒。注入 key 为 `merge-request:TK-n`，同一任务
 
 ```mermaid
 sequenceDiagram
-  participant R as reviewer worktree
+  participant R as 合并目录（reviewer worktree）
   participant A as app
   participant I as 主工作目录（检出主工作分支）
   R->>R: git switch -c review/TK-n-<时间戳> <主工作分支>
@@ -48,11 +48,11 @@ sequenceDiagram
   end
 ```
 
-- **reviewer worktree**：会话配置 `cwd: 'worktree'`，与 worker 同级（`<worktreeRoot>/reviewer`），由 app 在 reviewer 启动时创建（首次创建停在停靠分支 `<slug>/reviewer`，第一次合并后起空闲时保持 detached）；`yarn install` 等初始化与 worker 相同。它**从不检出主工作分支**，所以发布脚本「develop 在某个 worktree 检出」的判断仍只命中主工作目录。
+- **合并目录（reviewer worktree）**：就是 reviewer 会话的工作目录，现在它的用途是合并、跑检查和压力段，名字改为「合并目录」只是叫法，路径与配置（`cwd: 'worktree'`、`<worktreeRoot>/reviewer`）不变。它与 worker 同级，由 app 在 reviewer 启动时创建（首次创建停在停靠分支 `<slug>/reviewer`，第一次合并后起空闲时保持 detached）；`yarn install` 等初始化与 worker 相同。它**从不检出主工作分支**，所以发布脚本「develop 在某个 worktree 检出」的判断仍只命中主工作目录。
 - **迁移**：打开 reviewer 仍为 `cwd: 'integration'` 的旧项目时，app 把配置改为 `worktree` 并写回 `project.json`；reviewer 下次以**新会话**在新目录启动（已在旧目录运行的会话对账时不报「工作目录不一致」，标记需重启，空闲 / 任务边界自动重启）。
 - **旧项目迁移后一律新会话（TK-46，本机看板）**：reviewer 与 triage / Monitor 一样，**任何启动都是新会话**（不带 `--resume`）——它不认领任务，工作靠看板 `task_list(status="review")` 就够；迁移、提示词升级后带着旧对话历史被「恢复」，会按旧流程（在主工作目录合并、不在主工作分支就暂缓）办事，某个旧项目迁移后曾因此空转。新流程下 reviewer 误调 `merge_defer` 时 app 不记录暂缓、直接在工具结果里返回新流程的合并引导（`git switch -c review/<任务号>-<时间戳> <主工作分支>` 后合并即可），不会出现「解除 → 再暂缓」的反复注入。
 - **临时分支** `review/TK-n-<yyyymmddHHMMSS>`：从主工作分支最新提交切出；提交信息保持 git 默认的 `Merge branch '<任务分支>' into review/…`。**只在本地，永不推送。**
-- **快进由 app 做**（`merge_result` 带 `commit`）：app 先取 `flagship-artifact.lock`（与文档入库互斥），再确认没有 `flagship-release.lock`，然后检查主工作分支是否是该提交的祖先：是 → 在主工作目录 `git merge --ff-only <commit>`（主工作分支检出在那里，不能用 `update-ref`；没有任何目录检出时才用带旧值保护的 `update-ref`），记录 `mergeCommit`，删除已合入的临时分支并把检出它的 reviewer worktree 切回 detached；否 → 拒绝并列出主工作分支新增改动的文件，reviewer 在同一临时分支 `git merge <主工作分支>` 后按新增改动**分档**重新验证（只多了文档就只跑文档档）。
+- **快进由 app 做**（`merge_result` 带 `commit`）：app 先取 `flagship-artifact.lock`（与文档入库互斥），再确认没有 `flagship-release.lock`，然后检查主工作分支是否是该提交的祖先：是 → 在主工作目录 `git merge --ff-only <commit>`（主工作分支检出在那里，不能用 `update-ref`；没有任何目录检出时才用带旧值保护的 `update-ref`），记录 `mergeCommit`，删除已合入的临时分支并把检出它的合并目录切回 detached；否 → 拒绝并列出主工作分支新增改动的文件，reviewer 在同一临时分支 `git merge <主工作分支>` 后按新增改动**分档**重新验证（只多了文档就只跑文档档）。
 - **不合并的结果**（冲突、检查失败、违背用户决定、钩子拦下）：reviewer `merge --abort`，`git switch --detach` + `git branch -D` 丢弃临时分支，`merge_result(merged=false, …)`。主工作目录全程不受影响。
 - 不带 `commit` 的 `merge_result merged=true`（旧流程、分支无新提交）照旧：读取主工作分支当前提交作为 `mergeCommit`。
 - **兜底清理**：项目激活时（app 启动 / 打开项目）删除遗留的临时分支：已合入主工作分支的，和未合入但对应任务已不在 `review` 的；检出它的 worktree 工作区不干净时跳过。
@@ -71,7 +71,7 @@ sequenceDiagram
 - **merge_defer**（TK-422，旧流程）：reviewer 直接在主工作目录合并时调用 `merge_defer(taskId, reason, detail?)`（仅 reviewer，任务必须处于 `review`），任务保持 `review`，进展里追加「合并暂缓：…」；条件解除后 app 向 reviewer 注入 `[flagship-event] 合并暂缓的原因已解除，可以继续合并：TK-a、TK-b …`（同一轮解除的合成一条，休眠则先唤醒）。新流程不需要它；已在等快进的任务再被 `merge_defer` 不会覆盖待快进的提交。
 - 本机计算资源被独占（TK-492）时 app 直接把合并请求记为暂缓（`resource`），资源回到共享后通知 reviewer。
 - 暂缓记录只在内存里：app 重启后 reviewer 被唤醒时会从 `task_list` 重新处理 `review` 任务（停在临时分支上、进展里有「快进暂缓」的，重新 `merge_result` 带同一个 commit 即可）；任务已离开 `review` 的记录自动丢弃。
-- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），reviewer worktree 的合并 / 压力段状态照旧显示在左栏。
+- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并 / 压力段状态照旧显示在左栏。
 
 ### 压力段
 

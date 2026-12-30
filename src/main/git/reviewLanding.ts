@@ -82,7 +82,7 @@ export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: 
 
 /**
  * 把主工作分支快进到 commit（reviewer 临时分支验证通过后的 HEAD）。不抛错：所有结果都在返回值里。
- * 成功后删除已合入主工作分支的临时分支，检出它的 reviewer worktree 回到 detached。
+ * 成功后删除已合入主工作分支的临时分支，检出它的合并目录回到 detached。
  */
 export async function landReviewedCommit(repo: string, mainBranch: string, commit: string, deps: LandingDeps): Promise<LandingResult> {
   let sha: string

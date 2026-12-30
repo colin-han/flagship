@@ -251,7 +251,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 中文名 | 英文名 | 用途 | 谁会改 | 数量 | 说明 |
 |---|---|---|---|---|---|
 | 仓库目录 | Repository Directory | 建项目时选的目录，即 `repoPath` | 用户（建项目时选择）；Flagship 只在发布和项目创建 / 预检时写入 | 每个项目 1 个 | 检出的分支可以不是主工作分支（见 3.2.7） |
-| 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「主工作目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration` 是它的实际标识，保持不变 |
+| 主工作目录 | Main Working Directory | 检出主工作分支的目录，原名「集成目录」 | app（合并快进、讨论入库、文件操作等） | 每个项目 1 个 | 代码中的 `integrationDir`、`cwd: 'integration'`、`<worktreeRoot>/integration` 是它的实际标识，保持不变 |
 | 会话目录 | Session Directory | 每个会话自己的 worktree | 对应会话（在自己的任务分支上改代码） | 每个会话 1 个 | triage、task-manager 等只读角色使用主工作目录，不建会话目录 |
 | 合并目录 | Merge Directory | 合并、跑检查和压力段的 worktree | reviewer（检查通过后由 app 快进主工作分支） | 每个项目 1 个 | 现在的路径仍是 `reviewer`，改名只是叫法，路径暂不变 |
 | 父任务目录 | Parent Task Directory | 父任务自己的目录：派子任务前同步主线、子任务合入父任务分支（D-161） | app | 每个进行中的父任务 1 个，结束后删除 | **还没实现**，文档里不要写成已完成 |
