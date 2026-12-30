@@ -129,11 +129,11 @@ export function installEnv(base: NodeJS.ProcessEnv, home: string, verified = fal
 }
 
 /**
- * app 自身项目里更新脚本所在的目录 = 集成目录（检出主工作分支的目录，本机看板 TK-48）：
- * `scripts/install-local.sh`、`scripts/hot-update.sh`、`scripts/update-watchdog.sh` 都是主工作分支上的文件，从集成目录读、以它为 cwd 运行。
+ * app 自身项目里更新脚本所在的目录 = 主工作目录（检出主工作分支的目录，本机看板 TK-48）：
+ * `scripts/install-local.sh`、`scripts/hot-update.sh`、`scripts/update-watchdog.sh` 都是主工作分支上的文件，从主工作目录读、以它为 cwd 运行。
  * 脚本用自身位置定位仓库根，再在临时 worktree 里构建目标提交，所以在仓库的任何一个 worktree 里跑结果都一样；
  * 而仓库目录 repoPath 检出的可能是别的分支（脚本可以是别的版本、甚至不存在），所以不读它的工作区。
- * 集成目录还没创建时报错，不回退仓库目录。只走 git 对象的检查（新版本判定、验证标记）不受影响，仍在仓库目录执行。
+ * 主工作目录还没创建时报错，不回退仓库目录。只走 git 对象的检查（新版本判定、验证标记）不受影响，仍在仓库目录执行。
  */
 export async function updateScriptDir(project: IntegrationCfg, git: GitRunner): Promise<string> {
   const loc = await integrationLocationOf(project, (cwd, args) => git(cwd, [...args]))
@@ -200,7 +200,7 @@ export async function runLogged(opts: {
   }
 }
 
-/** 在 repoPath（应是集成目录，见 updateScriptDir）运行 `bash scripts/install-local.sh <分支>`，输出写入 logDir 下的日志文件。 */
+/** 在 repoPath（应是主工作目录，见 updateScriptDir）运行 `bash scripts/install-local.sh <分支>`，输出写入 logDir 下的日志文件。 */
 export async function runInstall(opts: {
   repoPath: string
   branch: string
@@ -275,7 +275,7 @@ export interface SelfUpdaterDeps {
   /** 按项目解析发布分支（项目配置 releaseBranch 优先）；缺省用 branch */
   resolveBranch?: (project: ProjectConfig) => string
   getProject: () => Promise<ProjectConfig | undefined>
-  /** 更新脚本所在的目录（缺省：app 自身项目的集成目录，见 updateScriptDir；测试注入） */
+  /** 更新脚本所在的目录（缺省：app 自身项目的主工作目录，见 updateScriptDir；测试注入） */
   scriptDir?: (project: ProjectConfig) => Promise<string>
   dataDir: string
   logDir: string
@@ -476,7 +476,7 @@ export class SelfUpdater {
     this.deps.onChange(next)
   }
 
-  /** 在集成目录（更新脚本所在的地方）构建并安装 head；auto 时成功后等输入框都提交完自动重启，手动时等用户重启。 */
+  /** 在主工作目录（更新脚本所在的地方）构建并安装 head；auto 时成功后等输入框都提交完自动重启，手动时等用户重启。 */
   private installedAt: number | undefined
   /** 用户取消自动重启的那个提交（TK-444） */
   private cancelledHead: string | undefined
@@ -488,7 +488,7 @@ export class SelfUpdater {
       this.set(failed)
       return { status: 'failed', error: failed.error }
     }
-    // 更新脚本从集成目录读（本机看板 TK-48）：集成目录还没创建时不构建，直接说明原因（不回退仓库目录）
+    // 更新脚本从主工作目录读（本机看板 TK-48）：主工作目录还没创建时不构建，直接说明原因（不回退仓库目录）
     let scriptDir: string
     try {
       scriptDir = await (this.deps.scriptDir ?? ((p: ProjectConfig) => updateScriptDir(p, this.deps.git ?? defaultGit)))(project)
@@ -674,7 +674,7 @@ export class SelfUpdater {
       const project = await this.deps.getProject()
       const appPath = this.deps.appBundlePath
       if (!project || !appPath) return
-      // 守护脚本也是主工作分支上的文件：从集成目录读（本机看板 TK-48）
+      // 守护脚本也是主工作分支上的文件：从主工作目录读（本机看板 TK-48）
       const scriptDir = await (this.deps.scriptDir ?? ((p: ProjectConfig) => updateScriptDir(p, this.deps.git ?? defaultGit)))(project).catch((e: unknown) => {
         this.deps.onError?.(`找不到回滚守护脚本所在的目录：${errText(e)}；本次重启没有自动回滚保护`)
         return undefined

@@ -14,7 +14,7 @@ const cfg = (over: Partial<ProjectConfig> = {}): ProjectConfig => ({
   ...over
 })
 
-describe('triage / task-manager 工作目录迁到集成目录（TK-49）', () => {
+describe('triage / task-manager 工作目录迁到主工作目录（TK-49）', () => {
   it('默认配置里两个角色的 cwd 是 integration（检出主工作分支的目录）', () => {
     const byRole = Object.fromEntries(defaultSessions().map((s) => [s.role, s.cwd]))
     expect(byRole['triage']).toBe('integration')

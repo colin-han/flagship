@@ -91,7 +91,7 @@ export function taskDoc(t: Task, label: Labeler, all: readonly Task[] = [], wait
     history: [...history, ...comments],
     done: DONE_TASK.has(t.status),
     updatedAt: t.updatedAt,
-    meta: [`状态：${unmergedToMain(t, all) ? IN_MAIN_LABEL : wait ? `${WAITING_LABEL} · ${wait.text}` : TASK_STATUS_TEXT[t.status]}`, ...(parent ? [`主任务：${parent.id} ${parent.title}`] : []), ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
+    meta: [`状态：${unmergedToMain(t, all) ? IN_MAIN_LABEL : wait ? `${WAITING_LABEL} · ${wait.text}` : TASK_STATUS_TEXT[t.status]}`, ...(parent ? [`父任务：${parent.id} ${parent.title}`] : []), ...(t.assignee ? [`负责人：${label(t.assignee)}`] : []), ...(t.phase ? [`阶段：${t.phase}`] : []), `优先级：${t.priority}`],
     ...(preview(content) ? { preview: preview(content) } : {}),
     actions: [{ type: 'detail', label: '打开详情', target: t.id }],
     refs: [t.id]

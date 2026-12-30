@@ -254,7 +254,7 @@ function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly Dispa
  * 一轮派单计划（纯函数，D-40）：
  * 1. 亲和：原负责人能做该级别且空闲 → 先派给他；原负责人不空闲且释放不满 15 分钟 → 留给他（等待）；
  * 2. 其余空闲 worker 从便宜到贵依次挑（L → M → H，同档按模型单价从低到高，单价相同空闲最久的先；TK-263），各自在能做的级别里按档位偏好挑一个任务；
- *    主任务的验收优先派给没做过它的子任务的 worker；没有别人能接时照常派，不死等；
+ *    父任务的验收优先派给没做过它的子任务的 worker；没有别人能接时照常派，不死等；
  * 3. 并发上限内派发；派不出去的写等待原因。
  */
 export function planDispatch(input: DispatchInput): DispatchPlan {
@@ -295,7 +295,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     assignments.push({ taskId: t.id, worker: w.name, tier: w.tier, text: `${t.id}（${levelOf(t)} 级）→ ${w.name}（${w.tier} 档${how ? `，${how}` : ''}）` })
   }
 
-  /** 验收主任务时，做过它的子任务的 worker 先让给别人 */
+  /** 验收父任务时，做过它的子任务的 worker 先让给别人 */
   const doers = (t: Task): ReadonlySet<string | undefined> => new Set(t.main ? subtasksOf(t.id, tasks).filter((x) => x.status !== 'cancelled').map((x) => x.assignee ?? x.lastAssignee) : [])
   const shouldYield = (t: Task, name: string): boolean => {
     const did = doers(t)

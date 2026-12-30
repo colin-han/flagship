@@ -117,7 +117,7 @@ export interface ToolContext {
   deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => string | undefined
   /** 归档前沟通（§11）：architect 提交归档请求 AR-n 的最终清单；缺省时 archive_plan_set 不可用 */
   submitArchivePlan?: (requestId: string, include: ArchivePlanItem[], cleanup: ArchivePlanItem[]) => Promise<string>
-  /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 集成目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
+  /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 主工作目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 压力段（D-89 / TK-438）：待跑清单、补跑记录与修复任务；缺省时 stress_run 不可用、阶段不受压力段门槛限制 */
   stress?: Pick<StressService, 'start' | 'finish' | 'status'>
@@ -231,7 +231,7 @@ const updatableStatus = taskStatus.exclude(['released'])
 /** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
 export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
-const MAIN_TASK_HELP = '主任务与子任务（仅 architect / task-manager）：传 tentative 建主任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入主任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖主任务'
+const MAIN_TASK_HELP = '父任务与子任务（仅 architect / task-manager）：传 tentative 建父任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入父任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖父任务'
 
 const ACK_HELP = 'true = 只是先回一句（说明接下来要做什么），还没给结果；给结果时不传'
 
@@ -680,7 +680,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const hint = !st
           ? ''
           : st.fileChanged
-            ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取集成目录里的最新文件，把修改合进主题）`
+            ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取主工作目录里的最新文件，把修改合进主题）`
             : st.missing
               ? `\n（${st.path} 已不在仓库里，下面是 app 留存的最后一版；可用 discussion_bind 改路径或解除绑定）`
               : st.draft
@@ -805,7 +805,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为执行时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；stressCheck（可选，D-89，仅 architect / task-manager 可设）：任务需要压力段（项目设置里声明的慢护栏）时传 true，按本项目约定判断——合并时只跑轻量段，标记的任务合并后进入待跑压力段，没有合并排队时补跑；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属主任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是主任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), stressCheck: z.boolean().optional().describe('仅 architect / task-manager：需要压力段'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, stressCheck, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
       guarded(async () => {
@@ -826,7 +826,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const c = await board.claimTask(t.id, session, branch)
           return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}${marked}`
         }
-        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}主任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
+        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}父任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.stressCheck ? '，需要压力段' : ''}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，执行时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
       })
   )
 
@@ -921,7 +921,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
         // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认
         if (callerRole() === 'architect' && current.status === 'todo') {
-          if (current.main || current.parentId) throw new Error(`${id} 是${current.main ? '主任务' : '子任务'}，由 app 派给 worker，不能自行认领`)
+          if (current.main || current.parentId) throw new Error(`${id} 是${current.main ? '父任务' : '子任务'}，由 app 派给 worker，不能自行认领`)
           await board.dispatchTask(id, session, 'architect 自行认领')
           current = await board.getTask(id)
         }
@@ -943,7 +943,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],reason?:"…"}，前置任务用 dependsOn 设置，四者至少一项；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个主任务的子任务，或传 tentative 变成主任务；主任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 architect / task-manager）',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、执行时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、是否需要压力段（stressCheck=true/false，D-89；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],reason?:"…"}，前置任务用 dependsOn 设置，四者至少一项；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；有前置任务或讨论且没有 reason 的，会在它们合并 / 定论后自动解除回 todo；带 reason 的（含只有 reason 的）条件满足后也不自动解除，需 task_update(status="todo") 手动解除（D-83 q3）；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个父任务的子任务，或传 tentative 变成父任务；父任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 architect / task-manager）',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -1066,7 +1066,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const assertMainTaskSetter = (): void => {
     const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以建主任务和子任务')
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以建父任务和子任务')
   }
   const assertPhaseWriter = (): void => {
     const me = callerRole()
@@ -1411,9 +1411,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ref: taskId,
           text: `请求合并 ${taskId}（分支 ${t.branch ?? '未知'}）`
         })
-        if (needsConfirm(t)) return `已提交 ${taskId}：这是尝试性的主任务，app 会先问用户要不要合回；用户答复前不会合并，你不用等，结束本轮即可`
-        if (before.syncFix) return `已请求把主工作分支的同步合入主任务 ${t.parentId ?? ''} 的分支；合入后 ${taskId} 会回到执行中，app 会通知你接着做`
-        return `已请求合并 ${taskId}${t.parentId ? `（合入主任务 ${t.parentId} 的分支）` : ''}`
+        if (needsConfirm(t)) return `已提交 ${taskId}：这是尝试性的父任务，app 会先问用户要不要合回；用户答复前不会合并，你不用等，结束本轮即可`
+        if (before.syncFix) return `已请求把主工作分支的同步合入父任务 ${t.parentId ?? ''} 的分支；合入后 ${taskId} 会回到执行中，app 会通知你接着做`
+        return `已请求合并 ${taskId}${t.parentId ? `（合入父任务 ${t.parentId} 的分支）` : ''}`
       })
   )
 
@@ -1421,7 +1421,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_defer',
     {
       description:
-        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 集成目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在集成目录合并）时使用——新流程（reviewer 的 cwd 是自己的 worktree）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下集成目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（集成目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；集成目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在 reviewer 自己的 worktree 里进行，发布锁 / 文档锁 / 主工作目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在主工作目录合并）时使用——新流程（reviewer 的 cwd 是自己的 worktree）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下主工作目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（主工作目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；主工作目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
       inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
     },
     ({ taskId, reason, detail }) =>
@@ -1486,7 +1486,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。' +
-        'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 集成目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
+        'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 主工作目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
         '驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict',
       inputSchema: {
         taskId: z.string(),
@@ -1501,7 +1501,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     ({ taskId, merged, commit, conflicts, note, reason, checkOutput }) =>
       guarded(async () => {
         const own = await board.getTask(taskId)
-        if (own.parentId || own.main) throw new Error(`${taskId} 是${own.main ? '主任务' : '子任务'}，只能由 app 自动合并`)
+        if (own.parentId || own.main) throw new Error(`${taskId} 是${own.main ? '父任务' : '子任务'}，只能由 app 自动合并`)
         if (merged && commit?.trim()) {
           // TK-514：reviewer 在自己的 worktree 验证完，由 app 快进主工作分支
           if (!ctx.landMerge) throw new Error('当前环境不支持由 app 快进（不要传 commit）')

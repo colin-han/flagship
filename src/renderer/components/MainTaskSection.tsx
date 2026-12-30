@@ -29,20 +29,20 @@ function RefLink({ id, children }: { id: string; children?: React.ReactNode }): 
   )
 }
 
-/** 子任务详情顶部：跳回主任务。 */
+/** 子任务详情顶部：跳回父任务。 */
 export function ParentTaskLine({ t }: { t: Task }): React.JSX.Element | null {
   const parent = useStore((s) => (t.parentId === undefined ? undefined : s.tasks.find((x) => x.id === t.parentId)))
   if (t.parentId === undefined) return null
   return (
     <div className="task-summary-line" data-testid="task-parent">
-      <span className="field-label">主任务</span>
+      <span className="field-label">父任务</span>
       <RefLink id={t.parentId}> {parent?.title}</RefLink>
       {parent?.status === 'cancelled' ? <span className="hint">（已取消，改动没有进主工作分支）</span> : null}
     </div>
   )
 }
 
-/** 主任务详情顶部：步骤、完成数、尝试性开关。 */
+/** 父任务详情顶部：步骤、完成数、尝试性开关。 */
 export function MainTaskLine({ t }: { t: Task }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const refreshBoard = useStore((s) => s.refreshBoard)
@@ -53,11 +53,11 @@ export function MainTaskLine({ t }: { t: Task }): React.JSX.Element | null {
   const fixed = step === 'merged' || step === 'cancelled' || step === 'landing'
   return (
     <div className="task-summary-line" data-testid="task-main">
-      <span className="field-label">主任务</span>
+      <span className="field-label">父任务</span>
       <span data-testid="task-main-step">
         {total === 0 ? '还没有子任务' : `${MAIN_STEP_LABEL[step]} · 子任务 ${finished}/${total}`}
       </span>
-      <label className="task-main-tentative" title="尝试性的主任务验收通过后，要你确认才合回主工作分支">
+      <label className="task-main-tentative" title="尝试性的父任务验收通过后，要你确认才合回主工作分支">
         <input
           type="checkbox"
           data-testid="task-main-tentative"
@@ -78,7 +78,7 @@ export function MainTaskLine({ t }: { t: Task }): React.JSX.Element | null {
   )
 }
 
-/** 主任务详情：子任务清单。 */
+/** 父任务详情：子任务清单。 */
 export function SubtaskList({ t }: { t: Task }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
@@ -100,7 +100,7 @@ export function SubtaskList({ t }: { t: Task }): React.JSX.Element | null {
   )
 }
 
-/** 尝试性主任务等确认时：验收结果、整体改动和三个选择（与确认讨论里是同一张表单）。 */
+/** 尝试性父任务等确认时：验收结果、整体改动和三个选择（与确认讨论里是同一张表单）。 */
 export function MainConfirmCard({ t }: { t: Task }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const discussion = useStore((s) => (t.main?.confirm === undefined ? undefined : s.discussions.find((d) => d.id === t.main?.confirm)))

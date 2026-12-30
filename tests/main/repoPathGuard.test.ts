@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { REPO_PATH_CATEGORIES, REPO_PATH_REGISTRY, type RepoPathEntry, type RepoPathCategory } from '../helpers/repoPathRegistry'
 
 /**
- * 防回归守护（本机看板 TK-48）：除发布与项目创建外，Flagship 不动仓库目录——读写工作区一律在集成目录。
+ * 防回归守护（本机看板 TK-48）：除发布与项目创建外，Flagship 不动仓库目录——读写工作区一律在主工作目录。
  * 项目的仓库目录在代码里只以 `repoPath` 这个名字出现，所以数每个文件里这个名字的个数，与登记表比对；
- * 新增一处没登记的用法就失败，并提示先判断它是不是在读写工作区文件（是就改用集成目录，不是就登记并写明理由）。
+ * 新增一处没登记的用法就失败，并提示先判断它是不是在读写工作区文件（是就改用主工作目录，不是就登记并写明理由）。
  */
 
 const ROOTS = ['src/main', 'src/preload', 'src/renderer']
@@ -52,7 +52,7 @@ function problems(actual: Record<string, number>, registry: Record<string, RepoP
 }
 
 const HOW_TO_FIX = [
-  `新增的那一处如果在读写工作区文件、列目录、创建 / 修改 / 删除文件或提交：已有项目一律在集成目录（检出主工作分支的目录）里做，`,
+  `新增的那一处如果在读写工作区文件、列目录、创建 / 修改 / 删除文件或提交：已有项目一律在主工作目录（检出主工作分支的目录）里做，`,
   `  不要用仓库目录 repoPath——见 src/main/controller/integration.ts（integrationLocationOfCtx / projectFileRoot）与 src/main/git/integrationDir.ts。`,
   `确实需要用到仓库目录（只走 git 对象、只是路径字符串、讨论的绑定路径、发布或项目创建的例外）：在 tests/helpers/repoPathRegistry.ts 里登记或更新个数，并在理由里写清楚它做什么。`,
   `归类含义：${Object.entries(REPO_PATH_CATEGORIES)
@@ -96,7 +96,7 @@ describe('仓库目录使用守护（本机看板 TK-48）', () => {
 
   it('只数标识符：注释与字符串里出现 repoPath 不算', () => {
     const source = [
-      '// 仓库目录 repoPath 不是集成目录',
+      '// 仓库目录 repoPath 不是主工作目录',
       "/* repoPath */",
       "const hint = '不要读 repoPath 的工作区'",
       "const k = 'repoPath' in source ? 1 : 0",

@@ -273,7 +273,7 @@ describe('合并与检查', () => {
     const done = await board.getTask(b.id)
     expect(done.mergeCommit).toBe(main())
     expect(git(repo, 'log', '-1', '--format=%s', MAIN)).toMatch(new RegExp(`^Merge branch 'task/${b.id}' into review/${b.id}-`))
-    expect(existsSync(path.join(repo, 'docs/x.md'))).toBe(true) // 集成目录跟着更新
+    expect(existsSync(path.join(repo, 'docs/x.md'))).toBe(true) // 主工作目录跟着更新
     expect(git(repo, 'status', '--porcelain')).toBe('')
     expect([await results(a.id), await results(b.id), reviewCalls]).toEqual([1, 1, 0])
     await expectClean()
@@ -434,7 +434,7 @@ describe('作废', () => {
   })
 })
 
-describe('锁与集成目录', () => {
+describe('锁与主工作目录', () => {
   const waits = async (app: App, id: string): Promise<void> => {
     await waitFor(() => expect(app.merger.view().current?.step).toContain('等待合入'))
     await waitFor(async () => expect((await board.getTask(id)).body).toContain('合入暂缓'))
@@ -453,7 +453,7 @@ describe('锁与集成目录', () => {
     await expectClean()
   })
 
-  it('集成目录有改动挡住快进：不覆盖它，清理后自动合入', async () => {
+  it('主工作目录有改动挡住快进：不覆盖它，清理后自动合入', async () => {
     const t = await reviewTask('src/a.ts', 'export const a = 2\n')
     await put(repo, 'src/a.ts', '没提交的改动\n')
     const app = await boot()

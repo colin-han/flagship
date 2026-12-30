@@ -311,16 +311,16 @@ export class ContextFactory {
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
-    // 集成目录（检出主工作分支的目录，本机看板 TK-47）：文件树 / 预览 / 文件引用的根目录。每次调用重新解析，不缓存
+    // 主工作目录（检出主工作分支的目录，本机看板 TK-47）：文件树 / 预览 / 文件引用的根目录。每次调用重新解析，不缓存
     const integrationLocation = (): Promise<IntegrationLocation> => integrationLocationOf(ctx.cfg, gitFnRunner(docGit.git))
     ctx.integrationLocation = integrationLocation
-    /** 刷新巡检用的集成目录：主工作分支已经检出才更新（没有检出时没有可巡检的目录，清掉） */
+    /** 刷新巡检用的主工作目录：主工作分支已经检出才更新（没有检出时没有可巡检的目录，清掉） */
     const refreshIntegrationDir = async (): Promise<void> => {
       const loc = await integrationLocation()
       ctx.integrationDir = loc.checkedOut ? loc.dir : undefined
     }
     // 构建上下文时就解析一次（解析要起 git 进程，构建本身是同步的，所以不阻塞在这里）
-    void refreshIntegrationDir().catch((e: unknown) => console.error(`[集成目录] 解析项目 ${cfg.slug} 的集成目录失败：`, errMsg(e)))
+    void refreshIntegrationDir().catch((e: unknown) => console.error(`[主工作目录] 解析项目 ${cfg.slug} 的主工作目录失败：`, errMsg(e)))
     // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
     ctx.repoDocs = new RepoDocService({
       cfg: () => ctx.cfg,
@@ -331,7 +331,7 @@ export class ContextFactory {
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged),
       log: (m) => console.log(m),
-      // 主工作分支没有在任何 worktree 检出时，写操作按需建出集成目录（TK-531；复用会话 worktree 的 ensureWorktree）
+      // 主工作分支没有在任何 worktree 检出时，写操作按需建出主工作目录（TK-531；复用会话 worktree 的 ensureWorktree）
       ensureIntegration: async (loc) => {
         // 随后就要写这个目录：等初始化结束
         await this.h.integrationSetup.ensureCreated(ctx, loc, true)
@@ -364,7 +364,7 @@ export class ContextFactory {
       this.h.wakeSession(ctx, a)
       this.h.injectorFor(ctx, a).enqueueOnce(key, text)
     }
-    /** 把主工作分支（或 target：主任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的集成目录 */
+    /** 把主工作分支（或 target：父任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的主工作目录 */
     const landMain = async (commit: string, target = ctx.cfg.mainBranch): Promise<LandingResult> => {
       const r = await landReviewedCommit(ctx.cfg.repoPath, target, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
       if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
@@ -402,7 +402,7 @@ export class ContextFactory {
       },
       log: (m) => console.log(m)
     })
-    // 小改动直改（D-122）：合入复用 reviewer 合并的快进（发布锁、文档锁、集成目录检查都一样）
+    // 小改动直改（D-122）：合入复用 reviewer 合并的快进（发布锁、文档锁、主工作目录检查都一样）
     ctx.quick = new QuickChangeService({
       dir,
       board,
@@ -510,7 +510,7 @@ export class ContextFactory {
         return resolved.dir
       },
       mergeChecks: () => ctx.cfg.mergeChecks,
-      // 合入主任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
+      // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
       exec: ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'reviewer', worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } }),
       review: createDecisionReviewer({
         board,
@@ -538,14 +538,14 @@ export class ContextFactory {
       },
       mainBranchName: (t) => freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.cfg.slug, (branch) => this.h.patrol.branchExists(ctx.cfg.slug, branch)),
       onSynced: () => void this.h.checkDispatch(),
-      onFixLanded: (t) => tellOwner(t.assignee, `main-synced:${t.id}:${Date.now()}`, `[flagship-event] 你解决的主工作分支冲突已合入主任务 ${t.parentId ?? ''} 的分支，${t.id} 回到执行中：接着在原分支上做这个子任务的内容，做完再 merge_request`),
+      onFixLanded: (t) => tellOwner(t.assignee, `main-synced:${t.id}:${Date.now()}`, `[flagship-event] 你解决的主工作分支冲突已合入父任务 ${t.parentId ?? ''} 的分支，${t.id} 回到执行中：接着在原分支上做这个子任务的内容，做完再 merge_request`),
       appActor: APP_EVENT_ACTOR,
       now: Date.now,
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       log: (m) => console.log(m)
     })
-    // 调研助手（docs/requirements/readonly-agents.md）：在集成目录里只读地查
+    // 调研助手（docs/requirements/readonly-agents.md）：在主工作目录里只读地查
     const integrationDirOf = async (): Promise<string> => {
       const loc = await integrationLocation()
       // 调研不等初始化：直接开始，结果里注明还没初始化完
@@ -609,7 +609,7 @@ export class ContextFactory {
       now: Date.now,
       log: (m) => console.log(m)
     })
-    board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '主任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
+    board.mainTasksUnsupported = () => (appMergeOn() ? undefined : '父任务和子任务只支持打开了「app 自动合并」的项目：请用户先在项目设置里打开，或拆成普通任务')
     board.onTaskWithdrawn = (id, owner, why) => tellOwner(owner, `task-withdrawn:${id}:${Date.now()}`, `[flagship-event] ${id} 不再归你：${why}。请提交现有改动到它的分支，然后等下一个派单`)
     // 压力段（TK-438）：合并结果出来后记入待跑清单 / 空闲时通知 reviewer；待跑或修复任务变化后同步发布拦截标记
     events.on('event', (e) => {

@@ -7,7 +7,7 @@ const sizeText = (n: number | undefined): string => (n === undefined ? '—' : n
 const timeText = (iso: string | undefined): string => (iso ? iso.replace('T', ' ').slice(0, 19) : '—')
 
 /**
- * 集成目录隔离区（TK-487 / D-102）：显示不干净的文件明细；有未跟踪文件时可「移到隔离区」（先确认，列出将移动的文件）；
+ * 主工作目录隔离区（TK-487 / D-102）：显示不干净的文件明细；有未跟踪文件时可「移到隔离区」（先确认，列出将移动的文件）；
  * 隔离区的批次可「恢复」（原处已有同名文件则报错，不覆盖）。已跟踪文件的改动、正在合并、不在主工作分支时只显示明细与建议。
  */
 export function QuarantineDialog(): React.JSX.Element | null {
@@ -43,7 +43,7 @@ function QuarantineBody(): React.JSX.Element {
     setError(null)
     try {
       const r = await window.flagship.integrationQuarantine()
-      setInfo(`已移到隔离区（批次 ${r.batch.id}，${r.batch.entries.length} 个文件）${r.clean ? '；集成目录已干净，合并会自动继续' : '；集成目录仍有其他改动'}`)
+      setInfo(`已移到隔离区（批次 ${r.batch.id}，${r.batch.entries.length} 个文件）${r.clean ? '；主工作目录已干净，合并会自动继续' : '；主工作目录仍有其他改动'}`)
       setConfirming(false)
       await load()
     } catch (e) {
@@ -68,10 +68,10 @@ function QuarantineBody(): React.JSX.Element {
 
   return (
     <div className="modal-backdrop" role="presentation">
-      <div className="modal quarantine-dialog" role="dialog" aria-label="集成目录隔离区" data-testid="quarantine-dialog">
-        <h3>集成目录隔离区</h3>
+      <div className="modal quarantine-dialog" role="dialog" aria-label="主工作目录隔离区" data-testid="quarantine-dialog">
+        <h3>主工作目录隔离区</h3>
         {!view && !error ? <p className="hint">读取中…</p> : null}
-        {view && !detail ? <p className="hint" data-testid="quarantine-clean">集成目录是干净的。</p> : null}
+        {view && !detail ? <p className="hint" data-testid="quarantine-clean">主工作目录是干净的。</p> : null}
         {detail ? (
           <>
             <p className="hint mono">

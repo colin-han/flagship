@@ -80,7 +80,7 @@ describe('按磁盘列目录与子仓库（TK-610）', () => {
     expect(a['main.ts']?.ignored).toBeUndefined()
   })
 
-  both('状态：主仓库与子仓库各查各的，路径都相对集成目录', async () => {
+  both('状态：主仓库与子仓库各查各的，路径都相对主工作目录', async () => {
     const s = await treeStatus(root)
     expect(s.repos).toEqual([{ path: 'backend/api', branch: 'main' }])
     expect(s.errors).toEqual([])

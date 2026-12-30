@@ -165,7 +165,7 @@ export class ReleaseGitService {
   async getTaskChanges(windowId: WindowId, taskId: string): Promise<TaskChanges | null> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    // 子任务的改动相对主任务的分支算
+    // 子任务的改动相对父任务的分支算
     const base = task.parentId === undefined ? undefined : (await ctx.board.getTask(task.parentId)).branch
     const input = { repoPath: ctx.cfg.repoPath, mainBranch: base ?? ctx.cfg.mainBranch, status: task.status, branch: task.branch, mergeCommit: task.mergeCommit }
     const run = this.gitDeps()?.run

@@ -22,7 +22,7 @@ import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
-/** 主任务与子任务（docs/requirements/subtasks.md）：同步主线、合入主任务分支、验收、确认、合回，以及每一步重启。 */
+/** 父任务与子任务（docs/requirements/subtasks.md）：同步主线、合入父任务分支、验收、确认、合回，以及每一步重启。 */
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -203,7 +203,7 @@ afterEach(async () => {
 // ---------- 步骤 ----------
 
 const create = (title: string, over: Partial<Parameters<BoardStore['createTask']>[0]> = {}): Promise<Task> => board.createTask({ title, body: '说明', priority: 'P1', createdBy: ARCHITECT, level: 2, ...over })
-/** 等门槛放行再派单、认领；返回分支名（子任务从主任务分支切出）。 */
+/** 等门槛放行再派单、认领；返回分支名（子任务从父任务分支切出）。 */
 const dispatch = async (app: App, id: string, worker = 'demo-worker-1'): Promise<string> => {
   await waitFor(async () => expect(await app.mains.gate({ id })).toBeUndefined())
   await board.dispatchTask(id, worker)
@@ -222,13 +222,13 @@ const reaches = (id: string, s: string): Promise<void> => waitFor(async () => ex
 const step = async (id: string): Promise<string | undefined> => mainStepOf(await board.getTask(id), await board.listTasks())
 const results = async (id: string): Promise<number> => (await events.list()).filter((e) => e.kind === 'merge_result' && e.ref === id).length
 const idle = (app: App): Promise<void> => waitFor(() => expect(app.merger.working).toBe(false))
-/** 做完一个子任务并合入主任务分支。 */
+/** 做完一个子任务并合入父任务分支。 */
 const finishSub = async (app: App, id: string, rel: string, content = `${rel}\n`): Promise<void> => {
   commitTo(await dispatch(app, id), rel, content)
   await request(app, id)
   await reaches(id, 'merged')
 }
-/** 建一个主任务和一个已合入的子任务，走到验收人请求合并。 */
+/** 建一个父任务和一个已合入的子任务，走到验收人请求合并。 */
 const verified = async (app: App, tentative: boolean): Promise<string> => {
   const m = await create('大改动', { tentative })
   await finishSub(app, (await create('子任务', { parentId: m.id })).id, 'src/s1.ts')
@@ -332,7 +332,7 @@ describe('同步主工作分支', () => {
     expect(show(branch, 'src/c.ts')).toBe('c')
   })
 
-  it('检查没过：同样交给接手的 worker，附上输出；验收前没过的由验收人在主任务分支上解决', async () => {
+  it('检查没过：同样交给接手的 worker，附上输出；验收前没过的由验收人在父任务分支上解决', async () => {
     const app = await boot()
     const m = await create('大改动', { tentative: false })
     await finishSub(app, (await create('一', { parentId: m.id })).id, 'src/s1.ts')
@@ -396,7 +396,7 @@ describe('用户确认', () => {
     expect(show(MAIN, 'src/s1.ts')).toBeUndefined()
   })
 
-  it('选「放弃」：主任务取消，分支保留，主工作分支不变', async () => {
+  it('选「放弃」：父任务取消，分支保留，主工作分支不变', async () => {
     const app = await boot()
     const before = tip(MAIN)
     const id = await verified(app, true)

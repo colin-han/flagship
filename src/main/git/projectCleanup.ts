@@ -84,7 +84,7 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
 
 /**
  * 本项目会话的 worktree 候选目录：worktree 类会话为 `<worktreeRoot>/<role>`，另加 `<worktreeRoot>/integration`
- * （app 建的集成目录：旧项目的 reviewer 是 integration 类；TK-514 起 reviewer 迁到自己的 worktree，集成目录仍可能留着）。
+ * （app 建的主工作目录：旧项目的 reviewer 是 integration 类；TK-514 起 reviewer 迁到自己的 worktree，主工作目录仍可能留着）。
  * 不存在的目录删除时会跳过。
  */
 export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] {

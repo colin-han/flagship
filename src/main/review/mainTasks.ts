@@ -7,9 +7,9 @@ import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 
 /**
- * 主任务与子任务（docs/requirements/subtasks.md）里由 app 做的两件事：
- * - 派单门槛：派出子任务或验收前，主任务分支必须含主工作分支的最新提交；合不进来的交给接手的 worker；
- * - 尝试性主任务的确认：建讨论问用户，只认用户自己提交的表单答案。
+ * 父任务与子任务（docs/requirements/subtasks.md）里由 app 做的两件事：
+ * - 派单门槛：派出子任务或验收前，父任务分支必须含主工作分支的最新提交；合不进来的交给接手的 worker；
+ * - 尝试性父任务的确认：建讨论问用户，只认用户自己提交的表单答案。
  *
  * 两件事都只看看板、讨论和 git 的当前状态，不另记进度：重启或漏了事件，下一次检查接着做。
  */
@@ -45,7 +45,7 @@ const CHOICES = ['land', 'rework', 'abandon'] as const
 type Choice = (typeof CHOICES)[number]
 
 const QUESTIONS: FormQuestion[] = [
-  { id: DECISION, prompt: '这个主任务怎么处理？', type: 'single', options: ['合回主工作分支', '还要改', '放弃（分支保留）'], allowOther: false },
+  { id: DECISION, prompt: '这个父任务怎么处理？', type: 'single', options: ['合回主工作分支', '还要改', '放弃（分支保留）'], allowOther: false },
   { id: 'note', prompt: '补充说明（选「还要改」时写要改什么）', type: 'text', optional: true }
 ]
 
@@ -103,16 +103,16 @@ export class MainTasks {
     }
     if (t.syncFix) return undefined
     const holder = t.main ? undefined : subtasksOf(mainId, await this.d.board.listTasks()).find((x) => x.syncFix && !isTaskClosed(x) && x.status !== 'blocked')
-    if (holder) return { reason: `等 ${holder.id} 先解决主工作分支与主任务分支的冲突`, skip: true }
+    if (holder) return { reason: `等 ${holder.id} 先解决主工作分支与父任务分支的冲突`, skip: true }
     const problem = m.main?.sync
     if (problem?.main === tip && m.branch !== undefined) {
       if (t.main) await this.release(m.branch)
-      else await this.d.board.editTask(t.id, this.d.appActor, '主工作分支没能自动同步进主任务分支，由这个子任务先解决', (x) => void (x.syncFix = problem))
+      else await this.d.board.editTask(t.id, this.d.appActor, '主工作分支没能自动同步进父任务分支，由这个子任务先解决', (x) => void (x.syncFix = problem))
       return undefined
     }
     const skip = this.d.syncBlocked(mainId)
     this.d.requestSync(mainId)
-    return { reason: `正在把主工作分支同步进主任务 ${mainId} 的分支`, skip }
+    return { reason: `正在把主工作分支同步进父任务 ${mainId} 的分支`, skip }
   }
 
   private async tip(branch: string): Promise<string | undefined> {
@@ -124,7 +124,7 @@ export class MainTasks {
     return (await this.d.git(this.d.repo().path, ['merge-base', '--is-ancestor', commit, `refs/heads/${branch}`])).code === 0
   }
 
-  /** 一个分支只能检出在一处：上一个验收人的 worktree 还停在主任务分支上时，干净就让出来。仓库目录（列表第一项）是用户自己的，不动。 */
+  /** 一个分支只能检出在一处：上一个验收人的 worktree 还停在父任务分支上时，干净就让出来。仓库目录（列表第一项）是用户自己的，不动。 */
   private async release(branch: string): Promise<void> {
     const list = await worktreeBranches({ git: this.d.git, exists: async () => false, now: this.d.now }, this.d.repo().path)
     const dir = list.slice(1).find((w) => w.branch === branch)?.dir
@@ -135,10 +135,10 @@ export class MainTasks {
 
   // ---------- 用户确认 ----------
 
-  /** 检查所有主任务的确认（幂等，串行）。 */
+  /** 检查所有父任务的确认（幂等，串行）。 */
   check(): Promise<void> {
     const next = this.running.then(() => this.checkAll())
-    this.running = next.catch((e: unknown) => this.d.log(`[主任务] 检查确认失败：${e instanceof Error ? e.message : String(e)}`))
+    this.running = next.catch((e: unknown) => this.d.log(`[父任务] 检查确认失败：${e instanceof Error ? e.message : String(e)}`))
     return this.running
   }
 
@@ -196,8 +196,8 @@ export class MainTasks {
     this.d.notifyArchitect(
       `main-confirm:${t.id}:${discussion}`,
       choice === 'rework'
-        ? `[flagship-event] ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在主任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
-        : `[flagship-event] ${t.id}《${t.title}》：${text}。主任务和没完成的子任务已取消`
+        ? `[flagship-event] ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在父任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
+        : `[flagship-event] ${t.id}《${t.title}》：${text}。父任务和没完成的子任务已取消`
     )
   }
 
@@ -239,7 +239,7 @@ export class MainTasks {
     const shown = files.slice(0, MAX_FILES).map((f) => `- \`${f.path}\`${f.added === null ? '' : `（+${f.added} −${f.removed ?? 0}）`}`)
     if (files.length > MAX_FILES) shown.push(`- 另有 ${files.length - MAX_FILES} 个文件`)
     return [
-      `${t.id}《${t.title}》是尝试性的主任务，已经验收通过。全部改动还在它自己的分支 \`${t.branch ?? ''}\` 上，你选「合回」之前不会进入主工作分支。`,
+      `${t.id}《${t.title}》是尝试性的父任务，已经验收通过。全部改动还在它自己的分支 \`${t.branch ?? ''}\` 上，你选「合回」之前不会进入主工作分支。`,
       `## 验收结果\n\n${verifyNote(t) ?? '验收人没有写说明'}`,
       `## 整体改动\n\n${subs.map((x) => `- ${x.id} ${x.title}`).join('\n')}\n\n改动 ${files.length} 个文件：\n\n${shown.join('\n')}`,
       `> 截至 ${formatMinute(new Date(this.d.now()))}。选「合回」后主工作分支如果又有新改动，会自动同步并重新检查，不用再确认。`

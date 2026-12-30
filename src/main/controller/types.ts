@@ -137,7 +137,7 @@ export interface UpdateDeps {
   git?: GitRunner
   spawn?: SpawnFn
   spawnWatchdog?: SpawnWatchdog
-  /** 更新脚本所在的目录（缺省：app 自身项目的集成目录；测试注入） */
+  /** 更新脚本所在的目录（缺省：app 自身项目的主工作目录；测试注入） */
   scriptDir?: (project: ProjectConfig) => Promise<string>
   /** 当前运行的 Flagship.app 路径（回滚守护用） */
   appBundlePath?: string
@@ -301,12 +301,12 @@ export interface ProjectContext {
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
-  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，集成目录长时间不干净通知 architect */
+  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 architect */
   mergeDefer: MergeDeferTracker
-  /** 集成目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「集成目录不干净」 */
+  /** 主工作目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「主工作目录不干净」 */
   integrationDir?: string
   /**
-   * 集成目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
+   * 主工作目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
    * 每次调用重新解析（不缓存）：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。
    */
   integrationLocation?: () => Promise<IntegrationLocation>
@@ -320,7 +320,7 @@ export interface ProjectContext {
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
   reportsPending?: boolean
-  /** 主任务与子任务：派单前同步主线、合回前的用户确认 */
+  /** 父任务与子任务：派单前同步主线、合回前的用户确认 */
   mainTasks: MainTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
   mergeWorktreeBranch: () => Promise<string | undefined>

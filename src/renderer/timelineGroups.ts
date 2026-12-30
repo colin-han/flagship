@@ -2,6 +2,9 @@ import type { FlagshipEvent } from '@shared/types'
 import { buildRouting } from '@shared/routing'
 import { TASK_STATUS_LABEL } from './components/labels'
 
+/** 「合入父任务」是新文字；改名前写入的旧事件是「合入主任务」，两种都认。 */
+const isIntoParent = (text: string): boolean => text.includes('合入父任务') || text.includes('合入主任务')
+
 /** 默认展开的事件：用户输入、知会（message_to_user，含旧的 post_to_user）、提问卡片、agent 操控请求卡片（TK-356）与外部程序的消息（D-117）；其余事件在两条展开消息之间折成一组。 */
 export function isExpandedKind(kind: FlagshipEvent['kind']): boolean {
   return kind === 'user_input' || kind === 'post_to_user' || kind === 'message_to_user' || kind === 'question_to_user' || kind === 'agent_request' || kind === 'cross_project' || kind === 'external_message'
@@ -65,7 +68,7 @@ function taskStatusOf(e: FlagshipEvent): string | undefined {
     case 'merge_requested':
       return 'review'
     case 'merge_result':
-      return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? (e.text.includes('合入主任务') ? '已合入主任务' : 'merged') : undefined
+      return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? (isIntoParent(e.text) ? '已合入父任务' : 'merged') : undefined
     case 'task_updated': {
       // 认领即开工：新事件"认领任务 … 并开始执行"直接是 in_progress；历史事件只有"认领任务"，按 claimed。
       if (e.text.startsWith('认领任务')) return e.text.includes('并开始执行') ? 'in_progress' : 'claimed'
@@ -283,7 +286,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
         if (id) tasks.set(id, taskStatusOf(e) ?? tasks.get(id))
         if (e.kind === 'merge_result') {
           if (e.text.includes('被驳回')) rejected++
-          else if (e.text.startsWith('已合并') && !e.text.includes('合入主任务')) merged++
+          else if (e.text.startsWith('已合并') && !isIntoParent(e.text)) merged++
         }
         break
       }

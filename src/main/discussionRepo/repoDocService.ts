@@ -27,19 +27,19 @@ import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, 
 /**
  * 讨论入库（D-74，docs/requirements/discussion-repo.md）：讨论绑定仓库里的一个文件。
  * - 没有草稿时主题跟随文件：app 发现文件版本变化就把内容镜像成讨论的一个新主题版本（来源写提交号），数据目录里因此始终留有最后一版；
- * - agent 改主题只存本机并标记草稿，**定论时**由 app 在集成目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
+ * - agent 改主题只存本机并标记草稿，**定论时**由 app 在主工作目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
  * - 改路径由 app `git mv` 并提交；解除绑定后讨论保留当时的主题。
- * 文件版本以主工作分支的提交为准，内容从**集成目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
- * 集成目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
+ * 文件版本以主工作分支的提交为准，内容从**主工作目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
+ * 主工作目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
  * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/integrationDir.ts），主工作分支换了位置下一次操作就跟过去。
- * 集成目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开讨论）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「集成目录尚未创建」，轮询只记日志。
- * 集成目录检出的不是主工作分支这类不会自己消失的原因，withArtifactLock 立即报错，不退避等待。
+ * 主工作目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开讨论）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「主工作目录尚未创建」，轮询只记日志。
+ * 主工作目录检出的不是主工作分支这类不会自己消失的原因，withArtifactLock 立即报错，不退避等待。
  *
  * 只能绑定 md / html 文档（D-151）。旧讨论里绑定的其他文件只能查看和解除绑定：不跟随文件、不写回。
  */
 
 export const REPO_POLL_MS = 5000
-/** 集成目录暂时读不了（正在合并 / 有未提交改动）时，隔这么久再试 */
+/** 主工作目录暂时读不了（正在合并 / 有未提交改动）时，隔这么久再试 */
 export const REPO_RETRY_MS = 30_000
 /** 还没能读到文件内容时 repoSeen 的占位值（不等于任何哈希，下次检查时会镜像） */
 export const SEEN_PENDING = 'pending'
@@ -59,7 +59,7 @@ export interface RepoDocDeps {
   log?: (m: string) => void
   pollMs?: number
   /**
-   * 创建集成目录（TK-531）：主工作分支没有在任何 worktree 检出、`<worktreeRoot>/integration` 也不存在时，写操作（绑定 / 入库 / 移动）先调它
+   * 创建主工作目录（TK-531）：主工作分支没有在任何 worktree 检出、`<worktreeRoot>/integration` 也不存在时，写操作（绑定 / 入库 / 移动）先调它
    * 建出检出主工作分支的 worktree（复用 ensureWorktree）；失败抛带 git 真实原因的错误。不提供时不自动创建（读路径、老测试）。
    */
   ensureIntegration?: (loc: IntegrationLocation) => Promise<void>
@@ -113,40 +113,40 @@ export class RepoDocService {
   private refSig: string | undefined
   private commonDir: string | undefined
   private index: string[] | undefined
-  /** 上次建立索引时的集成目录 */
+  /** 上次建立索引时的主工作目录 */
   private indexRepo: string | undefined
   private retryAt: number | undefined
   /** 有没有已绑定的讨论（没有时轮询什么都不做，不起 git 进程） */
   private hasBound = false
-  /** 本次操作解析出的集成目录（串行操作入口、files / repoVersion 开始时刷新） */
+  /** 本次操作解析出的主工作目录（串行操作入口、files / repoVersion 开始时刷新） */
   private loc: IntegrationLocation | undefined
 
   constructor(private readonly d: RepoDocDeps) {}
 
-  /** 重新解析集成目录（每个操作开始时调用，不缓存到下一次）。 */
+  /** 重新解析主工作目录（每个操作开始时调用，不缓存到下一次）。 */
   private async locate(create = false): Promise<IntegrationLocation> {
     const resolve = (): Promise<IntegrationLocation> => integrationLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
     this.loc = await resolve()
-    // 写操作：集成目录还不存在就按需创建（只读路径继续提示「尚未创建」，不为读取去建 worktree）
+    // 写操作：主工作目录还不存在就按需创建（只读路径继续提示「尚未创建」，不为读取去建 worktree）
     if (create && !this.loc.exists && this.d.ensureIntegration) {
       try {
         await this.d.ensureIntegration(this.loc)
       } catch (e) {
-        throw new Error(`无法创建集成目录（${this.loc.dir}，主工作分支 ${this.branch} 的 worktree）：${errText(e)}`, { cause: e })
+        throw new Error(`无法创建主工作目录（${this.loc.dir}，主工作分支 ${this.branch} 的 worktree）：${errText(e)}`, { cause: e })
       }
-      this.d.log?.(`[讨论入库] 已创建集成目录 ${this.loc.dir}（主工作分支 ${this.branch}）`)
+      this.d.log?.(`[讨论入库] 已创建主工作目录 ${this.loc.dir}（主工作分支 ${this.branch}）`)
       this.loc = await resolve()
     }
     return this.loc
   }
 
-  /** 集成目录；还没创建时抛错说明原因（不报路径错误）。调用前须先 locate()（串行操作里由 serial 代劳）。 */
+  /** 主工作目录；还没创建时抛错说明原因（不报路径错误）。调用前须先 locate()（串行操作里由 serial 代劳）。 */
   private get repo(): string {
     if (!this.loc?.exists) throw new Error(integrationDirMissing({ dir: this.loc?.dir ?? this.d.cfg().repoPath, branch: this.branch }))
     return this.loc.dir
   }
 
-  /** 串行操作之外的调用方（files / repoVersion / checkPath）用：解析后取集成目录。 */
+  /** 串行操作之外的调用方（files / repoVersion / checkPath）用：解析后取主工作目录。 */
   private async locateRepo(): Promise<string> {
     await this.locate()
     return this.repo
@@ -189,7 +189,7 @@ export class RepoDocService {
     return this.serial(() => this.checkPathIn(raw, selfId))
   }
 
-  /** checkPath 的本体：在串行操作内部调用（已经解析过集成目录）。 */
+  /** checkPath 的本体：在串行操作内部调用（已经解析过主工作目录）。 */
   private async checkPathIn(raw: string, selfId?: string): Promise<{ path: string; kind: ArtifactKind }> {
     const norm = normalizeRepoPath(raw)
     if ('error' in norm) throw new Error(norm.error)
@@ -214,7 +214,7 @@ export class RepoDocService {
   // ---------- 镜像：主题跟随文件 ----------
 
   /**
-   * 把仓库里的文件内容写成讨论的一个新主题版本（来源写提交号）。集成目录现在读不了时返回 false（稍后重试）。
+   * 把仓库里的文件内容写成讨论的一个新主题版本（来源写提交号）。主工作目录现在读不了时返回 false（稍后重试）。
    * patch 在同一次写入里修改绑定字段。
    */
   private async mirror(id: string, path: string, kind: ArtifactKind, st: RepoFileState, reason: string, opts: { patch: (doc: Discussion) => void; silent: boolean; actor: string }): Promise<boolean> {
@@ -287,7 +287,7 @@ export class RepoDocService {
       this.retryAt = undefined
       const bound = (await this.d.board.listDiscussions()).filter((x) => x.repoPath)
       this.hasBound = bound.length > 0
-      // 集成目录还没创建（项目刚建、worktree 还没建）：现在没有文件可跟，等它出现后的下一次主工作分支变化再检查
+      // 主工作目录还没创建（项目刚建、worktree 还没建）：现在没有文件可跟，等它出现后的下一次主工作分支变化再检查
       if (!this.loc?.exists) {
         this.d.log?.(`[讨论入库] ${integrationDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
         return 0
@@ -364,9 +364,9 @@ export class RepoDocService {
         },
         { touch: true }
       )
-      // 文件在集成目录里但没提交到主工作分支：按「不存在」处理（定论时不会覆盖它），把原因说清楚
+      // 文件在主工作目录里但没提交到主工作分支：按「不存在」处理（定论时不会覆盖它），把原因说清楚
       if (await exists(join(this.repo, ...path.split('/'))))
-        return `已绑定 ${path}：集成目录里有这个文件，但还没有提交到 ${this.branch}，主题暂时不能显示它的内容。请先把它提交到 ${this.branch}，再用 discussion_update_topic(discardDraft=true) 让主题回到文件；在那之前当前主题是草稿，定论不会覆盖未提交的文件`
+        return `已绑定 ${path}：主工作目录里有这个文件，但还没有提交到 ${this.branch}，主题暂时不能显示它的内容。请先把它提交到 ${this.branch}，再用 discussion_update_topic(discardDraft=true) 让主题回到文件；在那之前当前主题是草稿，定论不会覆盖未提交的文件`
       return `已绑定 ${path}（文件还不存在）：当前主题是草稿，定论时由 app 新建文件并提交`
     }
     if (empty) {
@@ -379,13 +379,13 @@ export class RepoDocService {
       }
       const done = await this.mirror(d.id, path, kind, st, `绑定仓库文件 ${path}`, { patch: setPath, silent: true, actor })
       if (!done) {
-        // 集成目录暂时读不了：先记下绑定，内容稍后补上
+        // 主工作目录暂时读不了：先记下绑定，内容稍后补上
         await this.d.board.patchDiscussion(d.id, (doc) => {
           setPath(doc)
           doc.repoSeen = SEEN_PENDING
         })
         this.retryAt = this.d.now() + REPO_RETRY_MS
-        return `已绑定 ${path}：集成目录暂时读不了（正在合并或有未提交的改动），主题稍后自动显示文件内容`
+        return `已绑定 ${path}：主工作目录暂时读不了（正在合并或有未提交的改动），主题稍后自动显示文件内容`
       }
       return `已绑定 ${path}：主题显示文件内容，没有草稿`
     }
@@ -541,7 +541,7 @@ export class RepoDocService {
         silent: false,
         actor
       })
-      if (!done) throw new Error(`集成目录暂时读不了 ${path}（正在合并或有未提交的改动），请稍后再试`)
+      if (!done) throw new Error(`主工作目录暂时读不了 ${path}（正在合并或有未提交的改动），请稍后再试`)
       this.d.onChange()
       return this.d.board.getDiscussion(id)
     })
@@ -579,7 +579,7 @@ export class RepoDocService {
           }
           const commit = await lastCommitOf(repo, this.branch, this.pathsOf(path, st), this.d.git)
           throw new Error(
-            `定论失败，草稿没有入库：${path} 在草稿期间已被${commit ? `提交 ${commit} ` : '别的提交'}修改，为避免覆盖没有写入；讨论状态未变、草稿保留。下一步：① 读取集成目录里最新的 ${path}（主工作分支 ${this.branch}）；② 把文件里的修改合进主题，调用 discussion_update_topic（草稿已经包含这些修改时内容不变也要调用一次，表示已合并）；③ 重新定论`
+            `定论失败，草稿没有入库：${path} 在草稿期间已被${commit ? `提交 ${commit} ` : '别的提交'}修改，为避免覆盖没有写入；讨论状态未变、草稿保留。下一步：① 读取主工作目录里最新的 ${path}（主工作分支 ${this.branch}）；② 把文件里的修改合进主题，调用 discussion_update_topic（草稿已经包含这些修改时内容不变也要调用一次，表示已合并）；③ 重新定论`
           )
         }
         const title = oneLine(d.title)
@@ -629,7 +629,7 @@ export class RepoDocService {
         }
         const scope = st.folder || resources.length > 0 ? [repoDirOf(path)] : [path]
         const blocked = await worktreeBlocked(repo, this.branch, scope, this.d.git)
-        if (blocked) throw new Error(`定论失败，草稿没有入库：${blocked}。请先处理集成目录里的这些改动（或稍后重试），讨论状态未变、草稿保留`)
+        if (blocked) throw new Error(`定论失败，草稿没有入库：${blocked}。请先处理主工作目录里的这些改动（或稍后重试），讨论状态未变、草稿保留`)
         let commit: string | undefined
         try {
           await put(path, mainData)
@@ -658,7 +658,7 @@ export class RepoDocService {
     , { create: true })
   }
 
-  /** 写入 / 提交失败后尽力把集成目录恢复原状（失败只记日志，不掩盖原始错误）。 */
+  /** 写入 / 提交失败后尽力把主工作目录恢复原状（失败只记日志，不掩盖原始错误）。 */
   private async rollback(written: readonly string[], created: readonly string[], removed: readonly string[]): Promise<void> {
     try {
       const repo = this.repo
@@ -667,13 +667,13 @@ export class RepoDocService {
       if (written.length + removed.length > 0) await this.d.git.git(repo, ['--literal-pathspecs', 'reset', '-q', '--', ...written, ...removed])
       if (tracked.length > 0) await this.d.git.git(repo, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', ...tracked])
     } catch (e) {
-      this.d.log?.(`[讨论入库] 回滚集成目录失败：${errText(e)}`)
+      this.d.log?.(`[讨论入库] 回滚主工作目录失败：${errText(e)}`)
     }
   }
 
   // ---------- 仓库版本（界面「与仓库文件对比」） ----------
 
-  /** 绑定文件在集成目录里的当前版本（界面「与仓库文件对比」）：md 返回全文；html 返回资源目录与主文件名（预览协议用）。文件不在返回 undefined。 */
+  /** 绑定文件在主工作目录里的当前版本（界面「与仓库文件对比」）：md 返回全文；html 返回资源目录与主文件名（预览协议用）。文件不在返回 undefined。 */
   async repoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; dir: string; main: string } | undefined> {
     const d = await this.d.board.getDiscussion(id)
     const path = d.repoPath
@@ -688,9 +688,9 @@ export class RepoDocService {
 
   // ---------- @ 文件 ----------
 
-  /** 主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（缓存；主工作分支前进或集成目录换位置后失效）。索引取自集成目录的 `git ls-files`（本机看板 TK-47）。 */
+  /** 主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（缓存；主工作分支前进或主工作目录换位置后失效）。索引取自主工作目录的 `git ls-files`（本机看板 TK-47）。 */
   async files(): Promise<string[]> {
-    // 集成目录换了位置（主工作分支被检出到别的 worktree）后缓存作废：与上次解析结果不同就重读
+    // 主工作目录换了位置（主工作分支被检出到别的 worktree）后缓存作废：与上次解析结果不同就重读
     const repo = await this.locateRepo()
     if (this.indexRepo !== repo) this.index = undefined
     this.indexRepo = repo
@@ -731,7 +731,7 @@ export class RepoDocService {
       const st = await this.state(path, kind)
       // 标题：md 第一个一级标题 / html <title>
       let title = repoDocTitle(path, '')
-      // 文件在集成目录里但还没提交到主工作分支：标题照样取文档标题，主题要等它提交后才能显示
+      // 文件在主工作目录里但还没提交到主工作分支：标题照样取文档标题，主题要等它提交后才能显示
       const uncommitted = !st.exists && (await exists(join(this.repo, ...path.split('/'))))
       if (st.exists || uncommitted) {
         const text = await readRepoText(this.repo, path).catch(() => undefined)
@@ -786,7 +786,7 @@ export class RepoDocService {
     this.pollTimer = undefined
   }
 
-  /** 主工作分支引用文件的签名（mtime + 大小）：提交、合并、快进、切换分支都会改变它。公共 git 目录是整个仓库共用的，从仓库目录读（不依赖集成目录存在）。 */
+  /** 主工作分支引用文件的签名（mtime + 大小）：提交、合并、快进、切换分支都会改变它。公共 git 目录是整个仓库共用的，从仓库目录读（不依赖主工作目录存在）。 */
   private async refSignature(): Promise<string> {
     if (this.commonDir === undefined) {
       const r = await this.d.git.git(this.d.cfg().repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])

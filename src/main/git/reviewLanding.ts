@@ -6,13 +6,13 @@ import { parseWorktreeList } from './integrationDir'
 /**
  * reviewer 的合并落地（TK-514）：reviewer 在自己的 worktree 里从主工作分支最新提交切出临时分支 `review/TK-n-<时间戳>`，
  * `git merge --no-ff <任务分支>` 并跑完合并检查；验证通过后由 app 把主工作分支**快进**到临时分支的 HEAD。
- * 集成目录（检出主工作分支的目录）全程只有这一步 `git merge --ff-only`，不会出现半合并、未验证的状态。
+ * 主工作目录（检出主工作分支的目录）全程只有这一步 `git merge --ff-only`，不会出现半合并、未验证的状态。
  *
  * 快进前提（任一不满足就不动主工作分支）：
  * - 没有 `flagship-release.lock`（发布脚本在同步 develop）；
  * - 拿到 `flagship-artifact.lock`（与 app 的文档入库互斥；持锁期间完成快进）；
  * - 主工作分支是该提交的祖先（验证期间主工作分支没有前进）；否则交给 reviewer 合入最新主工作分支后重新验证；
- * - 集成目录没有进行中的合并，`ff-only` 没被未提交改动挡住。
+ * - 主工作目录没有进行中的合并，`ff-only` 没被未提交改动挡住。
  */
 
 export const REVIEW_BRANCH_PREFIX = 'review/'
@@ -95,7 +95,7 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   if (await deps.exists(join(commonDir, RELEASE_LOCK))) return { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
   const lock = join(commonDir, ARTIFACT_LOCK)
   if (!(await tryAcquire(lock, deps.now()))) {
-    const detail = (await heldBySetup(lock)) ? '集成目录正在执行 worktree 初始化' : 'app 正在集成目录写入文档'
+    const detail = (await heldBySetup(lock)) ? '主工作目录正在执行 worktree 初始化' : 'app 正在主工作目录写入文档'
     return { kind: 'blocked', block: 'artifact_lock', detail: `${detail}（flagship-artifact.lock）` }
   }
   let landed: string
@@ -112,9 +112,9 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
       const dir = (await worktreeBranches(deps, repo)).find((w) => w.branch === mainBranch)?.dir
       if (dir) {
         const mergeHead = await out(deps, dir, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])
-        if (await deps.exists(mergeHead)) return { kind: 'blocked', block: 'dirty', detail: '集成目录正在合并（MERGE_HEAD）' }
+        if (await deps.exists(mergeHead)) return { kind: 'blocked', block: 'dirty', detail: '主工作目录正在合并（MERGE_HEAD）' }
         const r = await deps.git(dir, ['merge', '--ff-only', sha])
-        if (r.code !== 0) return { kind: 'blocked', block: 'dirty', detail: `集成目录 git merge --ff-only 失败：${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(0, 8).join('\n')}` }
+        if (r.code !== 0) return { kind: 'blocked', block: 'dirty', detail: `主工作目录 git merge --ff-only 失败：${(r.stderr.trim() || r.stdout.trim()).split('\n').slice(0, 8).join('\n')}` }
       } else {
         // 主工作分支没有检出在任何目录：带旧值保护直接移动引用
         await out(deps, repo, ['update-ref', `refs/heads/${mainBranch}`, sha, main])

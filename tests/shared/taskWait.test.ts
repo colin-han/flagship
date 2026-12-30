@@ -107,9 +107,9 @@ describe('每一种等待', () => {
     expect(w?.startNow).toBe('blocked')
   })
 
-  it('子任务等主任务的依赖；主任务等子任务', () => {
+  it('子任务等父任务的依赖；父任务等子任务', () => {
     const main = task('TK-5', 'todo', { main: { tentative: false }, dependsOn: ['TK-2'] })
-    expect(rows(wait(task('TK-6', 'todo', { parentId: 'TK-5' }), { tasks: [main, task('TK-2')] }))).toEqual([['等 TK-2 合并（主任务 TK-5 的依赖）', 'never', false]])
+    expect(rows(wait(task('TK-6', 'todo', { parentId: 'TK-5' }), { tasks: [main, task('TK-2')] }))).toEqual([['等 TK-2 合并（父任务 TK-5 的依赖）', 'never', false]])
     const m = task('TK-5', 'todo', { main: { tentative: false } })
     expect(rows(wait(m, { tasks: [task('TK-6', 'merged', { parentId: 'TK-5' }), task('TK-7', 'todo', { parentId: 'TK-5' })] }))).toEqual([['等子任务完成（1/2）', 'never', false]])
     expect(rows(wait(m))).toEqual([['还没有子任务，等 Architect 拆分', 'never', false]])

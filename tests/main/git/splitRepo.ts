@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /**
- * 「仓库目录与集成目录不是同一个目录」的临时仓库（本机看板 TK-47）：
+ * 「仓库目录与主工作目录不是同一个目录」的临时仓库（本机看板 TK-47）：
  * 仓库目录 repoPath 检出的是仓库默认分支 `main`，主工作分支 `feature/x` 检出在另一个 worktree（`<worktreeRoot>/integration`）。
  * - `v6/a.md` 只在 `feature/x` 上有；`only-main.txt` 只在 `main` 上有；
  * - `README.md` 两个分支都有，内容不同（按哪个目录读一眼就能看出来）。
@@ -18,7 +18,7 @@ export interface SplitRepo {
   repo: string
   /** 项目的 worktree 根目录 */
   worktreeRoot: string
-  /** 集成目录（检出 feature/x） */
+  /** 主工作目录（检出 feature/x） */
   integration: string
   git: (cwd: string, ...args: string[]) => string
   put: (dir: string, rel: string, content: string) => Promise<void>

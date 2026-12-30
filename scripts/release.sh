@@ -51,7 +51,7 @@
 set -euo pipefail
 
 # 整个脚本包在函数里再调用：bash 会先完整解析函数体再执行，
-# 之后 develop 快进（可能改写集成目录里的本脚本文件）不会影响正在运行的脚本。
+# 之后 develop 快进（可能改写主工作目录里的本脚本文件）不会影响正在运行的脚本。
 main() {
 
 SYNC_DEVELOP=1
@@ -297,12 +297,12 @@ sync_develop() {
   if [ "$cur" = "$target" ]; then SYNC_STATE="synced"; SYNC_REASON=""; return 0; fi
   if ! g merge-base --is-ancestor "$cur" "$target"; then
     SYNC_STATE="unsynced"; SYNC_REASON="develop 在发布期间有新提交，无法快进到${label}"
-    info "提示：${SYNC_REASON}；请在下次发布时自然合并，或执行 git -C <集成目录> merge --no-ff main"
+    info "提示：${SYNC_REASON}；请在下次发布时自然合并，或执行 git -C <主工作目录> merge --no-ff main"
     return 0
   fi
   LOCK_FILE="$(g rev-parse --path-format=absolute --git-common-dir)/flagship-release.lock"
   echo "$$" > "$LOCK_FILE"
-  # app 正在集成目录写入 Artifact（TK-339，flagship-artifact.lock）：先写发布锁、再等它结束（app 看到发布锁会让路），最多等 ARTIFACT_LOCK_WAIT 秒
+  # app 正在主工作目录写入 Artifact（TK-339，flagship-artifact.lock）：先写发布锁、再等它结束（app 看到发布锁会让路），最多等 ARTIFACT_LOCK_WAIT 秒
   local artifact_lock waited=0
   artifact_lock="$(dirname "$LOCK_FILE")/flagship-artifact.lock"
   while [ -e "$artifact_lock" ] && [ "$waited" -lt "${ARTIFACT_LOCK_WAIT:-60}" ]; do
@@ -310,14 +310,14 @@ sync_develop() {
   done
   if [ -e "$artifact_lock" ]; then
     SYNC_STATE="unsynced"; SYNC_REASON="app 正在写入 Artifact（flagship-artifact.lock 超过 ${ARTIFACT_LOCK_WAIT:-60} 秒仍在），未快进到${label}"
-    info "提示：${SYNC_REASON}；稍后可执行 git -C <集成目录> merge --ff-only ${target}"
+    info "提示：${SYNC_REASON}；稍后可执行 git -C <主工作目录> merge --ff-only ${target}"
     rm -f "$LOCK_FILE"; LOCK_FILE=""
     return 0
   fi
   wt="$(g worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch refs\/heads\/develop$/{print p; exit}')"
   if [ -n "$wt" ]; then
     if [ -n "$(git -C "$wt" status --porcelain)" ] || git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
-      SYNC_STATE="unsynced"; SYNC_REASON="develop 所在的集成目录 $wt 不干净或正在合并，未快进到${label}"
+      SYNC_STATE="unsynced"; SYNC_REASON="develop 所在的主工作目录 $wt 不干净或正在合并，未快进到${label}"
       info "提示：${SYNC_REASON}；清理后可执行 git -C $wt merge --ff-only ${target}"
     elif git -C "$wt" merge --ff-only "$target" >/dev/null 2>&1; then
       SYNC_STATE="synced"; SYNC_REASON=""

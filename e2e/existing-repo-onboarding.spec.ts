@@ -98,7 +98,7 @@ interface Case {
   shot: string
 }
 
-/** 项目的集成目录（主工作分支的 worktree）：仓库目录检出的是别的分支时，预检补全落在这里（本机看板 TK-50）。 */
+/** 项目的主工作目录（主工作分支的 worktree）：仓库目录检出的是别的分支时，预检补全落在这里（本机看板 TK-50）。 */
 async function integrationOf(page: Page, slug: string): Promise<{ dir: string; git: (...args: string[]) => string }> {
   const root: string = await page.evaluate((s) => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot(s), slug)
   const dir = join(root, 'integration')
@@ -239,7 +239,7 @@ test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补
   expect(existsSync(join(dir, '.gitignore'))).toBe(false)
   expect(git('rev-list', '--count', `${head}..develop`)).toBe('1')
   expect(git('show', '--name-only', '--format=', 'develop')).toBe('.gitignore\nCLAUDE.md')
-  // 补全在集成目录（develop 的 worktree）里进行：创建流程结束后它仍然干净、检出主工作分支
+  // 补全在主工作目录（develop 的 worktree）里进行：创建流程结束后它仍然干净、检出主工作分支
   const integ = await integrationOf(page, 'plain')
   expect(integ.git('branch', '--show-current')).toBe('develop')
   expect(integ.git('status', '--porcelain')).toBe('')
@@ -257,7 +257,7 @@ test('已有 develop，.gitignore 缺少条目：补全 .gitignore 后创建', a
   })
   const head = git('rev-parse', 'HEAD')
   const page = await onboard({ name: 'Devy', slug: 'devy', repo: dir, mainBranch: 'develop', problems: ['.gitignore 缺少 .env.local'], shot: '61-develop' })
-  // 补全提交落在 develop 上：集成目录里的 .gitignore 两个条目都有；仓库目录（main）里的原样未动
+  // 补全提交落在 develop 上：主工作目录里的 .gitignore 两个条目都有；仓库目录（main）里的原样未动
   const integ = await integrationOf(page, 'devy')
   const ignore = readFileSync(join(integ.dir, '.gitignore'), 'utf8')
   expect(ignore).toContain('node_modules')

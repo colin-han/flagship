@@ -109,7 +109,7 @@ export async function createProject(
       await git.ensureWorktree(input.repoPath, r.dir, {
         branch: r.branch ?? input.mainBranch,
         createFrom: r.createFrom,
-        // agent 自己的 worktree 可能已切到任务分支；集成目录必须仍在主工作分支上。
+        // agent 自己的 worktree 可能已切到任务分支；主工作目录必须仍在主工作分支上。
         requireBranch: s.cwd !== 'worktree'
       })
     }

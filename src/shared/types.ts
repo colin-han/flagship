@@ -93,7 +93,7 @@ export interface ProjectConfig {
   archived?: boolean
   /** 引用的全局模型 Profile 名（TK-278）：缺省 = 不使用（所有会话按各自配置运行）；引用被删除时项目回退为不使用 */
   modelProfile?: string
-  /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以集成目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
+  /** Artifact 目录（TK-339 / D-64）：仓库内相对路径（如 docs/artifacts），以主工作目录（检出主工作分支）中的文件为准；缺省 = 不启用 Artifact */
   artifactDir?: string
   /** 消息直达 Architect（TK-555，lead-slot.md §4）：打开后停用 triage 与 task-manager；缺省关闭。见 shared/roleSwitches.ts */
   directToArchitect?: boolean
@@ -437,7 +437,7 @@ export interface SessionRuntime {
   strays?: StrayInfo[]
   /** 会话进程（claude 后台会话）的 pid；巡检据此扫描它的子孙进程 */
   pid?: number
-  /** reviewer 的集成目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
+  /** reviewer 的主工作目录正在合并（存在 MERGE_HEAD）：任务号与已进行的分钟数；中性信息，不报错 */
   merging?: MergingInfo
   /** 会话下运行时间超过阈值的命令（巡检）：左栏显示 ⏱，可终止 */
   longRunning?: LongRunningCmd[]
@@ -455,7 +455,7 @@ export interface SessionRuntime {
   profileFallback?: string
   /** 使用的智能 Profile 正等待网络确认（TK-333）：值为智能 Profile 名；期间会话不启动（状态保持 dormant），不派单、不催办；左栏显示「等待网络确认」 */
   networkHold?: string
-  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 集成目录不干净 / MCP 异常；问题消失后清除 */
+  /** 巡检（watchdog）发现的异常原因：卡住 / 意外离线 / 主工作目录不干净 / MCP 异常；问题消失后清除 */
   alert?: string
   /** 任务一致性提示（TK-49 / TK-100：同时进行多个任务、分支已合入但仍在 review 等）：只是橙色 ⚠ 提示，不是会话异常——不改变状态、不影响忙闲 / 闲置判定；每轮巡检重新计算，条件解除即清除 */
   taskAlert?: string
@@ -503,7 +503,7 @@ export interface WatchdogThresholds {
   stuckSilentMin: number
   /** 会话离线 / 失败（且不是用户手动停止）持续多少分钟才告警（避开启动 / 重启的瞬时状态） */
   offlineMin: number
-  /** reviewer 的集成目录持续多少分钟不干净才告警 */
+  /** reviewer 的主工作目录持续多少分钟不干净才告警 */
   dirtyMin: number
   /** 同一问题多少分钟内不重复告警 */
   dedupeMin: number

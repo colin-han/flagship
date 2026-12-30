@@ -7,7 +7,7 @@ import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
 
 /**
- * 主任务与子任务的界面（TK-574）：层级与折叠、搜索命中子任务、互相跳转、整体改动、合回确认的三种选择。
+ * 父任务与子任务的界面（TK-574）：层级与折叠、搜索命中子任务、互相跳转、整体改动、合回确认的三种选择。
  * 走真实流程：派单、认领、提交、app 合并都是真的，只有 claude 是 stub（这里代它调工具）。
  */
 
@@ -59,7 +59,7 @@ async function claim(id: string): Promise<(name: string, args: Record<string, un
   return call
 }
 
-/** 子任务：认领、在它的分支上提交一个文件、请求合并，等 app 合进主任务分支。 */
+/** 子任务：认领、在它的分支上提交一个文件、请求合并，等 app 合进父任务分支。 */
 async function finishSubtask(id: string, parent: string, file: string): Promise<void> {
   const call = await claim(id)
   const wt = join(app.env.root, `wt-${id}`)
@@ -72,7 +72,7 @@ async function finishSubtask(id: string, parent: string, file: string): Promise<
   await expect.poll(() => statusOf(id), { timeout: 90_000 }).toBe('merged')
 }
 
-/** 主任务验收：认领后直接请求合并，尝试性的会停下来等用户确认。 */
+/** 父任务验收：认领后直接请求合并，尝试性的会停下来等用户确认。 */
 async function verify(id: string): Promise<void> {
   const call = await claim(id)
   await call('merge_request', { taskId: id })
@@ -88,7 +88,7 @@ const choose = async (label: string): Promise<void> => {
 let landId = ''
 let dropId = ''
 
-test('建尝试性主任务与子任务：层级、折叠、记住折叠状态、子任务合入后显示「已合入主任务」', async () => {
+test('建尝试性父任务与子任务：层级、折叠、记住折叠状态、子任务合入后显示「已合入父任务」', async () => {
   test.setTimeout(300_000)
   const page = app.window
   await createProjectViaUi(page, { name: 'Sigma', repoPath: app.env.repoPath, mainBranch: MAIN })
@@ -112,7 +112,7 @@ test('建尝试性主任务与子任务：层级、折叠、记住折叠状态�
   await expect(row(landId).getByTestId('task-tentative')).toBeVisible()
 
   await finishSubtask(a, landId, 'export.txt')
-  await expect(row(a)).toContainText('已合入主任务')
+  await expect(row(a)).toContainText('已合入父任务')
   await expect(row(a)).not.toContainText('已合并')
   await expect(row(a)).not.toContainText('待发布')
   await expect(row(a)).not.toContainText('已完成')
@@ -135,11 +135,11 @@ test('建尝试性主任务与子任务：层级、折叠、记住折叠状态�
   await expect(title()).toContainText(a)
   await shoot('574-hierarchy')
 
-  // 子任务 ↔ 主任务互相跳转；收起时打开子任务会展开
+  // 子任务 ↔ 父任务互相跳转；收起时打开子任务会展开
   await expect(drawer().getByTestId('task-parent')).toContainText(landId)
   await drawer().getByTestId('task-parent').locator(`a[data-ref="${landId}"]`).click()
   await expect(title()).toContainText(landId)
-  await expect(drawer().getByTestId(`subtask-${a}`)).toContainText('已合入主任务')
+  await expect(drawer().getByTestId(`subtask-${a}`)).toContainText('已合入父任务')
   await fold.click()
   await expect(row(a)).toHaveCount(0)
   await drawer().getByTestId(`subtask-${b}`).locator(`a[data-ref="${b}"]`).click()
@@ -151,14 +151,14 @@ test('建尝试性主任务与子任务：层级、折叠、记住折叠状态�
   await verify(landId)
 })
 
-test('搜索命中子任务时带着它的主任务', async () => {
+test('搜索命中子任务时带着它的父任务', async () => {
   const page = app.window
   await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('flagship:push:openSearch')))
   const box = page.getByTestId('search-palette')
   if ((await box.count()) === 0) await page.keyboard.press('Meta+p')
   await box.locator('input').fill('界面接上新模块')
-  await expect(box).toContainText(`主任务：${landId}`)
-  // 主任务排在前面，子任务缩在它下面
+  await expect(box).toContainText(`父任务：${landId}`)
+  // 父任务排在前面，子任务缩在它下面
   const rows = box.getByTestId('search-row')
   await expect(rows.first()).toContainText(landId)
   await expect(rows.nth(1)).toContainText('└ TK-')
@@ -232,7 +232,7 @@ test('放弃前再确认一次，写明取消哪些子任务、分支保留', as
   await confirmCard().getByTestId('abandon-confirm-yes').click()
   await expect.poll(() => statusOf(dropId), { timeout: 60_000 }).toBe('cancelled')
   await expect(row(a)).toHaveCount(0)
-  await expect(drawer().getByTestId(`subtask-${a}`)).toContainText('已合入主任务')
+  await expect(drawer().getByTestId(`subtask-${a}`)).toContainText('已合入父任务')
   expect(await gitSync(app.env.repoPath, ['branch', '--list', (await taskOf(dropId))?.branch as string])).not.toBe('')
 })
 

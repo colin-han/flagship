@@ -91,7 +91,7 @@ export interface BlockedOn {
   noted?: string[]
 }
 
-/** 主工作分支没能自动同步进主任务分支：冲突，或同步后检查没过 */
+/** 主工作分支没能自动同步进父任务分支：冲突，或同步后检查没过 */
 export interface MainSyncProblem {
   /** 要合进来的主工作分支提交 */
   main: string
@@ -103,7 +103,7 @@ export interface MainSyncProblem {
   at: string
 }
 
-/** 主任务（docs/requirements/subtasks.md）；所处步骤由 mainStepOf 推算 */
+/** 父任务（docs/requirements/subtasks.md）；所处步骤由 mainStepOf 推算 */
 export interface MainTaskInfo {
   /** 尝试性：合回主工作分支前必须由用户确认 */
   tentative: boolean
@@ -148,11 +148,11 @@ export interface BoardTask {
   dependsOn?: string[]
   /** 暂停任务的最早调度时间（ISO）：在此之前调度不派 */
   notBefore?: string
-  /** 所属主任务 TK-n：这是一个子任务，合入主任务的分支而不是主工作分支 */
+  /** 所属父任务 TK-n：这是一个子任务，合入父任务的分支而不是主工作分支 */
   parentId?: string
-  /** 这是一个主任务：下面可以有子任务 */
+  /** 这是一个父任务：下面可以有子任务 */
   main?: MainTaskInfo
-  /** 派单时主工作分支合不进主任务分支：这个子任务要先解决它，再开始开发 */
+  /** 派单时主工作分支合不进父任务分支：这个子任务要先解决它，再开始开发 */
   syncFix?: MainSyncProblem
   createdAt: string
   updatedAt: string

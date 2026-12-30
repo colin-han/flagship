@@ -18,7 +18,7 @@ const lock = (): string => join(env.repo, '.git', 'flagship-release.lock')
 
 describe('release.sh：同步 develop 与推送', () => {
   it(
-    'develop 在集成目录检出：检查时 develop 已是合并提交 M（不含版本号）；发布后 develop == main，锁已删；首次推送新建远端 main 与 tag，不推 develop',
+    'develop 在主工作目录检出：检查时 develop 已是合并提交 M（不含版本号）；发布后 develop == main，锁已删；首次推送新建远端 main 与 tag，不推 develop',
     () => {
       env = createReleaseEnv({ withRemote: true })
       const probe = join(env.root, 'probe.txt')
@@ -82,7 +82,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '集成目录不干净 + fetch 之后远端 main 又被别人更新（竞态）：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
+    '主工作目录不干净 + fetch 之后远端 main 又被别人更新（竞态）：develop 不变并提示；推送被拒、不强推、退出码 3，本地发布保留，tag 不推',
     () => {
       env = createReleaseEnv({ withRemote: true })
       env.git(env.repo, 'push', '-q', 'origin', 'main:main')

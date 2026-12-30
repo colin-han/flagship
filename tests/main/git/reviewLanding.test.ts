@@ -12,7 +12,7 @@ import { both, it } from '../../helpers/realGit'
 
 /**
  * reviewer 在自己的 worktree 合并、app 快进主工作分支（TK-514）：真实 git 临时仓库。
- * 集成目录 = 仓库根（检出 develop）；reviewer worktree 在旁边，空闲时 detached。
+ * 主工作目录 = 仓库根（检出 develop）；reviewer worktree 在旁边，空闲时 detached。
  */
 
 const roots: string[] = []
@@ -29,7 +29,7 @@ async function setup(): Promise<{
   rgit: (...args: string[]) => string
   put: (rel: string, content: string) => Promise<void>
   commonDir: string
-  /** 建一个任务分支（从 develop，改一个文件并提交），不动集成目录的检出 */
+  /** 建一个任务分支（从 develop，改一个文件并提交），不动主工作目录的检出 */
   taskBranch: (branch: string, file: string, content: string) => void
   /** reviewer 在临时分支上合并任务分支并提交，返回临时分支名与 HEAD */
   review: (taskId: string, branch: string) => { temp: string; head: string }
@@ -79,13 +79,13 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
   })
 
   both(
-    '正常合并：验证期间集成目录不动（无半合并状态）；快进到临时分支 HEAD，删除临时分支，reviewer worktree 回到 detached',
+    '正常合并：验证期间主工作目录不动（无半合并状态）；快进到临时分支 HEAD，删除临时分支，reviewer worktree 回到 detached',
     async () => {
       const s = await setup()
       s.taskBranch('task/TK-1-a', 'src/a.ts', 'export const a = 1\n')
       const before = s.git('rev-parse', 'HEAD').trim()
       const { temp, head } = s.review('TK-1', 'task/TK-1-a')
-      // 合并与检查都在 reviewer 的 worktree：集成目录 HEAD、文件、MERGE_HEAD 都没变
+      // 合并与检查都在 reviewer 的 worktree：主工作目录 HEAD、文件、MERGE_HEAD 都没变
       expect(s.git('rev-parse', 'HEAD').trim()).toBe(before)
       expect(s.git('status', '--porcelain')).toBe('')
       expect(existsSync(join(s.repo, '.git', 'MERGE_HEAD'))).toBe(false)
@@ -110,10 +110,10 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
   )
 
   both(
-    '冲突 / 检查失败：reviewer 丢弃临时分支，集成目录的 HEAD 与文件始终不变',
+    '冲突 / 检查失败：reviewer 丢弃临时分支，主工作目录的 HEAD 与文件始终不变',
     async () => {
       const s = await setup()
-      await s.put('README.md', '# 集成目录上的改动\n')
+      await s.put('README.md', '# 主工作目录上的改动\n')
       s.git('commit', '-q', '-am', 'docs: readme')
       const before = s.git('rev-parse', 'HEAD').trim()
       // 任务分支从旧提交切出，改了同一个文件 → 与 develop 冲突
@@ -125,7 +125,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       s.rgit('switch', '-q', '-c', temp, 'develop')
       expect(() => s.rgit('merge', '-q', '--no-ff', '--no-commit', 'task/TK-3-c')).toThrow()
       expect(s.rgit('diff', '--name-only', '--diff-filter=U').trim()).toBe('README.md')
-      // 冲突期间集成目录不受影响
+      // 冲突期间主工作目录不受影响
       expect(s.git('rev-parse', 'HEAD').trim()).toBe(before)
       expect(s.git('status', '--porcelain')).toBe('')
       // 丢弃临时分支
@@ -134,7 +134,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       s.rgit('branch', '-q', '-D', temp)
       expect(branches(s.git)).toEqual([])
       expect(s.git('rev-parse', 'develop').trim()).toBe(before)
-      expect(await readFile(join(s.repo, 'README.md'), 'utf8')).toBe('# 集成目录上的改动\n')
+      expect(await readFile(join(s.repo, 'README.md'), 'utf8')).toBe('# 主工作目录上的改动\n')
     },
     REAL_PROCESS_TIMEOUT_MS
   )
@@ -166,7 +166,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
   )
 
   both(
-    '发布锁 / 文档锁存在：快进暂缓，主工作分支不动；集成目录未提交改动挡住 ff-only 时按 dirty 暂缓',
+    '发布锁 / 文档锁存在：快进暂缓，主工作分支不动；主工作目录未提交改动挡住 ff-only 时按 dirty 暂缓',
     async () => {
       const s = await setup()
       s.taskBranch('task/TK-5-e', 'README.md', '# 任务改了 README\n')
@@ -183,11 +183,11 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       expect(existsSync(join(s.commonDir, ARTIFACT_LOCK))).toBe(true)
       await unlink(join(s.commonDir, ARTIFACT_LOCK))
 
-      await s.put('README.md', '# 集成目录里没提交的改动\n')
+      await s.put('README.md', '# 主工作目录里没提交的改动\n')
       const dirty = await landReviewedCommit(s.repo, 'develop', head, deps)
       expect(dirty).toMatchObject({ kind: 'blocked', block: 'dirty' })
       expect(s.git('rev-parse', 'develop').trim()).toBe(before)
-      expect(await readFile(join(s.repo, 'README.md'), 'utf8')).toBe('# 集成目录里没提交的改动\n')
+      expect(await readFile(join(s.repo, 'README.md'), 'utf8')).toBe('# 主工作目录里没提交的改动\n')
       expect(existsSync(join(s.commonDir, ARTIFACT_LOCK))).toBe(false)
     },
     REAL_PROCESS_TIMEOUT_MS

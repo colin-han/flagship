@@ -80,7 +80,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const mergedVerb = (id: string): string => {
     const x = byId.get(id)
-    if (x && unmergedToMain(x, tasks)) return '已合入主任务'
+    if (x && unmergedToMain(x, tasks)) return '已合入父任务'
     return x?.status === 'merged' ? '已合并' : '已完成'
   }
   const out: BlockedAction[] = []

@@ -45,7 +45,7 @@ beforeEach(async () => {
   gate = undefined
 })
 
-describe('集成目录初始化', () => {
+describe('主工作目录初始化', () => {
   it('补跑一次：成功后重启（新实例）不再执行', async () => {
     await service().integration.catchUp(cfg(), dir)
     expect(calls).toEqual([{ cwd: dir, role: 'integration', integration: '1' }])
@@ -65,7 +65,7 @@ describe('集成目录初始化', () => {
     expect((await service().integration.view(cfg(), dir)).state).toBe('success')
   })
 
-  it('集成目录就是仓库目录：不自动执行，手动执行', async () => {
+  it('主工作目录就是仓库目录：不自动执行，手动执行', async () => {
     const c = cfg({ repoPath: dir })
     expect(await service().integration.catchUp(c, dir)).toBeUndefined()
     expect(calls).toHaveLength(0)
@@ -131,7 +131,7 @@ describe('集成目录初始化', () => {
     expect(calls).toHaveLength(2)
   })
 
-  it('会话新建集成目录走同一入口并写记录', async () => {
+  it('会话新建主工作目录走同一入口并写记录', async () => {
     const s = service()
     const git = { ensureWorktree: async () => 'created' as const }
     await s.ensure(git, cfg(), { role: 'architect', cwd: 'integration' }, { dir })

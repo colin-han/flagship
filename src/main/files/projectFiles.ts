@@ -4,8 +4,8 @@ import { FILE_PREVIEW_IMAGE_MAX_BYTES, FILE_PREVIEW_MAX_BYTES, MAX_FILE_CHECK, i
 import type { GitRunner } from '../update/selfUpdate'
 
 /**
- * 项目集成目录里的文件（TK-488）：存在校验与只读预览，一律限定在集成目录内。
- * 路径先规范化（拒绝 `..` / 绝对路径 / 特殊字符），再取真实路径校验仍在（真实的）集成目录内——符号链接指到目录外的一律当作不存在。
+ * 项目主工作目录里的文件（TK-488）：存在校验与只读预览，一律限定在主工作目录内。
+ * 路径先规范化（拒绝 `..` / 绝对路径 / 特殊字符），再取真实路径校验仍在（真实的）主工作目录内——符号链接指到目录外的一律当作不存在。
  */
 
 export const isInside = (base: string, p: string): boolean => {
@@ -16,13 +16,13 @@ export const isInside = (base: string, p: string): boolean => {
 export interface ResolvedFile {
   /** 规范化后的相对路径 */
   path: string
-  /** 真实的绝对路径（已校验在集成目录内） */
+  /** 真实的绝对路径（已校验在主工作目录内） */
   real: string
   size: number
 }
 
 /**
- * 解析相对路径到集成目录内的真实文件；不合法 / 越界 / 不存在 / 不是普通文件返回 null。
+ * 解析相对路径到主工作目录内的真实文件；不合法 / 越界 / 不存在 / 不是普通文件返回 null。
  * 调用方给的是一个明确的路径（文件树、预览、@ 文件），所以没有扩展名的文件也算（D-7），不限于 markdown 里识别文件引用用的常见文件名。
  */
 export async function resolveProjectFile(root: string, rawPath: string): Promise<ResolvedFile | null> {
@@ -36,7 +36,7 @@ export async function resolveProjectFile(root: string, rawPath: string): Promise
   return { path: norm.path, real, size: st.size }
 }
 
-/** 批量检查哪些路径是集成目录里真实存在的文件（最多 MAX_FILE_CHECK 个，超出的忽略）。 */
+/** 批量检查哪些路径是主工作目录里真实存在的文件（最多 MAX_FILE_CHECK 个，超出的忽略）。 */
 export async function checkProjectFiles(root: string, paths: readonly string[]): Promise<Record<string, boolean>> {
   const unique = [...new Set(paths)].slice(0, MAX_FILE_CHECK)
   const out: Record<string, boolean> = {}
@@ -90,7 +90,7 @@ export async function previewProjectFile(root: string, rawPath: string, deps: Pr
   }
 }
 
-/** 预览协议用：`file:<相对路径>` 文档的资源目录 = 主文件所在目录（真实路径，已校验在集成目录内）；不合法 / 不存在返回 undefined。 */
+/** 预览协议用：`file:<相对路径>` 文档的资源目录 = 主文件所在目录（真实路径，已校验在主工作目录内）；不合法 / 不存在返回 undefined。 */
 export async function projectFileBaseDir(root: string, rawPath: string): Promise<string | undefined> {
   const f = await resolveProjectFile(root, rawPath)
   if (!f) return undefined
@@ -99,7 +99,7 @@ export async function projectFileBaseDir(root: string, rawPath: string): Promise
 
 export const projectFileName = (path: string): string => basename(path)
 
-// ---------- 文件树（TK-32：右栏「文件」页，只读，限定在集成目录内） ----------
+// ---------- 文件树（TK-32：右栏「文件」页，只读，限定在主工作目录内） ----------
 
 /** 一次 ls-files 最多返回多少个条目，超过截断。 */
 export const REPO_TREE_MAX_ENTRIES = 20_000
@@ -113,7 +113,7 @@ export const repoTreeExcluded = (path: string): boolean => {
 }
 
 /**
- * 集成目录里 git 关心的文件：`git ls-files -z --cached --others --exclude-standard`
+ * 主工作目录里 git 关心的文件：`git ls-files -z --cached --others --exclude-standard`
  * （已跟踪的 + 未跟踪但没被忽略的；忽略的与 `.git` 内部 git 本来就不列）。git 失败向上抛（界面显示错误与重试）。
  */
 export async function repoTreeEntries(root: string, git: GitRunner): Promise<RepoTreeResult> {

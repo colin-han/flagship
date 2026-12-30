@@ -227,7 +227,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
           ) : null}
           {/* 任务标签已经写了任务号时不再重复一行合并文字（压力段照旧）；任务已离开 review 时两者都不显示 */}
           {session.merging && (session.merging.kind === 'stress' || session.merging.taskId === undefined) ? (
-            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的集成目录正在合并（不是外来改动）'} data-testid="merging-info">
+            <span className="merging-info" title={session.merging.kind === 'stress' ? 'reviewer 正在主工作分支顶端补跑压力段' : 'reviewer 的主工作目录正在合并（不是外来改动）'} data-testid="merging-info">
               {mergingText(session.merging)}
             </span>
           ) : null}
@@ -318,7 +318,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
             </span>
           ) : null}
           {session.alert?.includes(INTEGRATION_DIRTY_LABEL) ? (
-            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看集成目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
+            <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看主工作目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
               处理
             </button>
           ) : null}

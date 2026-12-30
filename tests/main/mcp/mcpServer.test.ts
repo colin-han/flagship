@@ -875,7 +875,7 @@ describe('mcp server', () => {
     const ok = await call(r, 'merge_defer', { taskId: id, reason: 'dirty', detail: '有未提交改动' })
     expect(ok.isError).toBeFalsy()
     expect(deferred).toEqual([{ taskId: id, reason: 'dirty', detail: '有未提交改动' }])
-    expect((await board.getTask(id)).body).toContain('合并暂缓：集成目录不干净（有未提交改动）')
+    expect((await board.getTask(id)).body).toContain('合并暂缓：主工作目录不干净（有未提交改动）')
   })
 
   it('merge_defer 新流程引导（TK-46）：reviewer 的 cwd 是 worktree 时返回引导文字，不记录暂缓、不改任务', async () => {
@@ -1926,17 +1926,17 @@ describe('条件资源的提醒（TK-597）', () => {
   })
 })
 
-describe('主任务与子任务', () => {
+describe('父任务与子任务', () => {
   const textOf = async (c: Client, name: string, args: Record<string, unknown> = {}): Promise<string> => (await call(c, name, args)).content[0].text
 
-  it('architect 建主任务和子任务；列表和详情看得出层级；worker 认领时得到主任务分支', async () => {
+  it('architect 建父任务和子任务；列表和详情看得出层级；worker 认领时得到父任务分支', async () => {
     const arch = await connect('p-architect')
     await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
     await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
     await call(arch, 'task_create', { title: '第二步', body: 'b', priority: 'P1' })
     await call(arch, 'task_update', { id: 'TK-3', parent: 'TK-1' })
     const list = await textOf(arch, 'task_list')
-    for (const s of ['尝试性主任务，子任务 0/2', 'TK-1 的子任务']) expect(list, s).toContain(s)
+    for (const s of ['尝试性父任务，子任务 0/2', 'TK-1 的子任务']) expect(list, s).toContain(s)
     expect(await textOf(arch, 'task_get', { id: 'TK-1' })).toContain('- 子任务 TK-3 [todo] 第二步')
     await board.editTask('TK-1', 'flagship', '建分支', (t) => void (t.branch = 'main/TK-1'))
     const claimed = await textOf(await connect('p-worker'), 'task_claim', { id: 'TK-2' })
@@ -1944,13 +1944,13 @@ describe('主任务与子任务', () => {
     expect(claimed).toContain('不要直接合主工作分支')
   })
 
-  it('worker 不能建主任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
+  it('worker 不能建父任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
     const [arch, worker] = [await connect('p-architect'), await connect('p-worker')]
     expect((await call(worker, 'task_create', { title: 'x', body: 'b', priority: 'P1', tentative: true })).isError).toBe(true)
     await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: true })
     await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
     expect(await textOf(arch, 'task_update', { id: 'TK-1', tentative: false })).toContain('只有用户')
-    expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖主任务 TK-1')
+    expect(await textOf(arch, 'task_create', { title: 'y', body: 'b', priority: 'P1', dependsOn: ['TK-2'] })).toContain('只能依赖父任务 TK-1')
     expect((await board.getTask('TK-1')).main?.tentative).toBe(true)
   })
 })

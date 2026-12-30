@@ -46,7 +46,7 @@ export function formatDiff(d: GitDiff | undefined): string {
 
 export type RowTone = 'normal' | 'conflict' | 'error' | 'warn'
 
-/** 行颜色：冲突标红；git 出错标红；集成目录有改动（它应保持干净）提示橙色。 */
+/** 行颜色：冲突标红；git 出错标红；主工作目录有改动（它应保持干净）提示橙色。 */
 export function rowTone(s: RepoStatus, cwdKind?: GitSessionEntry['cwdKind']): RowTone {
   if (s.counts.conflicted > 0) return 'conflict'
   if (s.error !== undefined) return 'error'

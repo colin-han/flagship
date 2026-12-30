@@ -9,7 +9,7 @@ import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_MAX_FILES, TOPIC_TOTAL_MAX_BYTES, type TopicFile } from '../store/discussionTopic'
 
 /**
- * 讨论绑定的仓库文件（D-74）的 git 读取：版本以**主工作分支的提交**为准（`<主工作分支>:<路径>`），内容从集成目录（检出主工作分支的目录）读取。
+ * 讨论绑定的仓库文件（D-74）的 git 读取：版本以**主工作分支的提交**为准（`<主工作分支>:<路径>`），内容从主工作目录（检出主工作分支的目录）读取。
  * - 单个文件：版本 = blob 哈希；
  * - 带资源的 html（主文件所在文件夹是专用文件夹：顶层只有这一个 md / html）：版本 = 文件夹内全部文件（路径 + blob）的哈希，前缀 `d:`。
  */
@@ -104,15 +104,15 @@ export async function lastCommitOf(repo: string, branch: string, paths: readonly
 }
 
 /**
- * 集成目录现在能不能读 / 写这些路径：必须检出主工作分支、没有进行中的合并，且这些路径相对 HEAD 没有未提交的改动（含未跟踪文件）。
+ * 主工作目录现在能不能读 / 写这些路径：必须检出主工作分支、没有进行中的合并，且这些路径相对 HEAD 没有未提交的改动（含未跟踪文件）。
  * 可以返回 undefined，否则返回原因。
  */
 export async function worktreeBlocked(repo: string, branch: string, paths: readonly string[], deps: ArtifactGitDeps): Promise<string | undefined> {
   const cur = (await deps.git(repo, ['branch', '--show-current'])).stdout.trim()
-  if (cur !== branch) return `集成目录当前不在主工作分支 ${branch}（是 ${cur || '游离 HEAD'}）`
+  if (cur !== branch) return `主工作目录当前不在主工作分支 ${branch}（是 ${cur || '游离 HEAD'}）`
   const st = await deps.git(repo, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', ...paths])
-  if (!ok(st)) return `读取集成目录状态失败：${st.stderr.trim()}`
-  if (st.stdout.trim() !== '') return `集成目录里 ${paths.join('、')} 有未提交的改动：${st.stdout.trim().split('\n').slice(0, 3).join('；')}`
+  if (!ok(st)) return `读取主工作目录状态失败：${st.stderr.trim()}`
+  if (st.stdout.trim() !== '') return `主工作目录里 ${paths.join('、')} 有未提交的改动：${st.stdout.trim().split('\n').slice(0, 3).join('；')}`
   return undefined
 }
 
@@ -121,7 +121,7 @@ const insideRepo = (rel: string): boolean => rel !== '' && rel !== '..' && !rel.
 /** 解析符号链接后路径仍必须在仓库内（已存在的最深一级祖先的真实路径在仓库真实路径之内）；通过返回 undefined。 */
 export async function symlinkProblem(repo: string, path: string): Promise<string | undefined> {
   const root = await realpath(repo).catch(() => undefined)
-  if (root === undefined) return `集成目录不可用：${repo}`
+  if (root === undefined) return `主工作目录不可用：${repo}`
   let cur = join(repo, ...path.split('/'))
   for (;;) {
     const st = await lstat(cur).catch(() => undefined)
@@ -140,8 +140,8 @@ export async function symlinkProblem(repo: string, path: string): Promise<string
 }
 
 /**
- * 绑定一个已存在的文件前的内容检查（本机看板 D-7 / TK-36）：文件以主工作分支上的版本为准，内容从集成目录读——
- * 读不到集成目录里的这个文件时不检查（镜像时还会再检查一次）。
+ * 绑定一个已存在的文件前的内容检查（本机看板 D-7 / TK-36）：文件以主工作分支上的版本为准，内容从主工作目录读——
+ * 读不到主工作目录里的这个文件时不检查（镜像时还会再检查一次）。
  * 含不可见字符的文件不能绑定：它不能预览，也不能作为主题显示。
  * 返回不能绑定的原因，可以绑定返回 undefined。
  */
@@ -152,13 +152,13 @@ export async function textFileProblem(repo: string, path: string): Promise<strin
   return reason ? `文件含不可见字符（${reason}）` : undefined
 }
 
-/** 从集成目录读 md 文件全文（调用前须确认 worktreeBlocked 通过）。 */
+/** 从主工作目录读 md 文件全文（调用前须确认 worktreeBlocked 通过）。 */
 export async function readRepoText(repo: string, path: string): Promise<string> {
   return readFile(join(repo, ...path.split('/')), 'utf8')
 }
 
 /**
- * 从集成目录读 html 文档，组织成 topic 目录的文件列表：主文件改名为 index.html / index.slide.html，专用文件夹里的资源保持相对路径。
+ * 从主工作目录读 html 文档，组织成 topic 目录的文件列表：主文件改名为 index.html / index.slide.html，专用文件夹里的资源保持相对路径。
  */
 export async function readRepoHtml(repo: string, path: string, state: RepoFileState): Promise<TopicFile[]> {
   const main = repoBaseName(path)
@@ -175,7 +175,7 @@ export async function readRepoHtml(repo: string, path: string, state: RepoFileSt
 }
 
 /**
- * 主工作分支上被 git 跟踪、可以绑定讨论的文件（集成目录的索引，D-74 §4 / 本机看板 D-7）：只有 md / html 文档，
+ * 主工作分支上被 git 跟踪、可以绑定讨论的文件（主工作目录的索引，D-74 §4 / 本机看板 D-7）：只有 md / html 文档，
  * 路径规则不合法的（以 . 开头的路径段、node_modules 之内……）滤掉。
  */
 export async function listRepoDocs(repo: string, deps: ArtifactGitDeps): Promise<string[]> {
