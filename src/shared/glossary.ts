@@ -23,8 +23,7 @@ export type GlossaryKey =
   | 'anytime'
   | 'pendingMerge'
   | 'pendingRelease'
-  | 'blocked'
-  | 'paused'
+  | 'waiting'
   | 'monitor'
   | 'scheduler'
   | 'runMode'
@@ -70,15 +69,14 @@ export const GLOSSARY: Record<GlossaryKey, GlossaryEntry> = {
   anytime: { term: '随时', brief: '不属于任何阶段的任务，不受阶段限制，随时可以派单', anchor: 'phase' },
   pendingMerge: { term: '待合并', brief: 'worker 做完了，等检查后合并进主工作分支', anchor: 'task-flow' },
   pendingRelease: { term: '待发布', brief: '已合并进主工作分支，等下一次发布', anchor: 'task-flow' },
-  blocked: { term: '挂起', brief: '在等某件事（讨论定论、前置任务）；条件满足后自动解除，只写了原因的需要手动解除', anchor: 'blocked-paused' },
-  paused: { term: '已暂停', brief: '到某个时间之前不做；到点自动回到待派单，沿用原分支', anchor: 'blocked-paused' },
+  waiting: { term: '等待中', brief: '还有条件没满足（前置任务、讨论、时间、阶段、资源、额度），后面写明在等什么；满足后自动继续，时间、阶段、讨论这类可以点「现在就做」跳过', anchor: 'waiting' },
   monitor: { term: 'Monitor（M-n）', brief: '持续运行的监视脚本，输出由一个会话分析处理；需你批准后才启动', anchor: 'monitor' },
   scheduler: { term: 'Scheduler（S-n）', brief: '按 cron 定时创建任务', anchor: 'scheduler' },
   runMode: { term: '运行模式', brief: '默认 / 贫穷 / 效率：决定各档位 worker 能接哪些难度的任务', anchor: 'run-mode' },
   dormant: { term: '休眠', brief: '项目空闲一段时间后会话自动休眠，有消息时自动唤醒', anchor: 'dormant' },
   configConfirm: { term: '配置确认（C-n）', brief: 'architect 想修改 Flagship 配置时，需要你在界面确认', anchor: 'config-confirm' },
   crossProject: { term: '跨项目（X-n）', brief: '项目之间的提问 / 请求（仅 architect 之间）', anchor: 'cross-project' },
-  taskTodo: { term: '待派单', brief: '还没有 worker 接手；由 app 按难度级别自动派给空闲的 worker', anchor: 'task-flow' },
+  taskTodo: { term: '待派单', brief: '随时可以开始，正在排队等空闲的 worker；由 app 按难度级别自动派单', anchor: 'task-flow' },
   taskRunning: { term: '执行中', brief: 'worker 正在实现', anchor: 'task-flow' },
   taskRejected: { term: '打回', brief: '合并前检查失败或有冲突，退回给 worker 处理', anchor: 'task-flow' },
   taskStalled: { term: '停滞', brief: '负责人很久没有进展，可能卡住了；app 会提示，不会自动处理', anchor: 'task-flow' },

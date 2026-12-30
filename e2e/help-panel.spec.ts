@@ -40,8 +40,8 @@ test('创建项目；左栏「帮助」按钮打开帮助面板：流程图渲�
 
 test('搜索术语：只显示匹配项，无匹配有提示', async () => {
   const { window } = app
-  await window.getByTestId('help-search').fill('挂起')
-  await expect(panel().getByTestId('help-term-blocked')).toBeVisible()
+  await window.getByTestId('help-search').fill('等待中')
+  await expect(panel().getByTestId('help-term-waiting')).toBeVisible()
   await expect(panel().getByTestId('help-term-mainBranch')).toHaveCount(0)
   await window.screenshot({ path: screenshotPath('458-help-search') })
   await window.getByTestId('help-search').fill('这个词不存在zzz')
@@ -65,8 +65,8 @@ test('任务图例的「了解更多」定位到术语表对应条目', async ()
   const { window } = app
   await window.keyboard.press('Escape')
   await window.locator('.legend-btn').first().click()
-  await window.getByTestId('legend-more-blocked').click()
-  const term = panel().getByTestId('help-term-blocked')
+  await window.getByTestId('legend-more-waiting').click()
+  const term = panel().getByTestId('help-term-waiting')
   await expect(term).toBeVisible()
   await expect(term).toHaveClass(/help-target/)
   await window.screenshot({ path: screenshotPath('458-help-anchor') })

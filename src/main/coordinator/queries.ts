@@ -10,7 +10,8 @@ import { AVAILABILITY_LABEL, availabilityOf, type ResourceSnapshot } from '../..
 import { formatWait, sessionProblem, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { quotaFallbackText, quotaWindowText } from '../../shared/quotaUsage'
 import { stalledForMs } from '../../shared/taskStall'
-import type { Discussion, DiscussionStatus, ProjectConfig, Scheduler, SessionRuntime, Task, TaskStatus } from '../../shared/types'
+import type { Discussion, DiscussionStatus, Phase, ProjectConfig, Scheduler, SessionRuntime, Task, TaskStatus } from '../../shared/types'
+import { WAITING_LABEL, waitLookup, type DispatchWait, type TaskWait } from '../../shared/taskWait'
 import { displayNameOfSessionName } from '../../shared/workerIdentity'
 import { formatMinute } from '../store/memoryStore'
 
@@ -21,7 +22,10 @@ export interface ProjectSource {
     getTask(id: string): Promise<Task>
     listDiscussions(status?: DiscussionStatus): Promise<Discussion[]>
     getDiscussion(id: string): Promise<Discussion>
+    listPhases(): Promise<Phase[]>
   }
+  /** 派单引擎的原因（项目运行时才有） */
+  dispatches?: Readonly<Record<string, DispatchWait>>
   schedulers(): Promise<Scheduler[]>
   /** 已启用、还没批准的 Monitor 的显示名 */
   unapprovedMonitors(): Promise<string[]>
@@ -44,7 +48,7 @@ export interface QueriesDeps {
 }
 
 const STATE_TEXT: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '没有运行' }
-const TASK_TEXT: Record<TaskStatus, string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '已打回', blocked: '挂起', merged: '已合并', released: '已发布', done: '已完成', cancelled: '已取消' }
+const TASK_TEXT: Record<TaskStatus, string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '已打回', blocked: WAITING_LABEL, merged: '已合并', released: '已发布', done: '已完成', cancelled: '已取消' }
 const DISCUSSION_TEXT: Record<DiscussionStatus, string> = { 'needs-user': '等你回答', answered: '已回答', discussing: '讨论中', settled: '已定论', closed: '已关闭' }
 const SESSION_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
 const FINISHED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
@@ -122,7 +126,7 @@ export class CoordinatorQueries {
     const rows = snap.projects.map((p) => {
       const n = (label: string, count: number): string[] => (count > 0 ? [`${label} ${count}`] : [])
       const phase = p.roadmap.find((r) => r.status === 'active')
-      const parts = [STATE_TEXT[p.state], ...n('执行中的任务', p.active.length), ...n('待派单', p.pending.length), ...n('等你回答的讨论', p.needsUser.length), ...n('异常会话', p.sessions.length), ...n('有问题的 Monitor', p.monitors.length), ...(phase ? [`当前阶段 ${p.slug}/${phase.id} ${phase.title}（${phase.finished}/${phase.total}）`] : [])]
+      const parts = [STATE_TEXT[p.state], ...n('执行中的任务', p.active.length), ...n('待派单', p.pending.length), ...n('等待中的任务', p.waiting.length), ...n('等你回答的讨论', p.needsUser.length), ...n('异常会话', p.sessions.length), ...n('有问题的 Monitor', p.monitors.length), ...(phase ? [`当前阶段 ${p.slug}/${phase.id} ${phase.title}（${phase.finished}/${phase.total}）`] : [])]
       const goal = oneLine(goals.get(p.slug) ?? '', 80)
       return `- ${p.slug}（${p.name}）：${parts.join('，')}${goal ? `。目标：${goal}` : ''}`
     })
@@ -134,10 +138,16 @@ export class CoordinatorQueries {
     return this.sections(
       f.project,
       async (cfg, src) => {
-        const tasks = (await src.board.listTasks()).filter((t) => (f.status ? t.status === f.status : !FINISHED.has(t.status)))
+        const all = await src.board.listTasks()
+        const waitOf = await this.waits(cfg, src, all)
+        const statusOf = (t: Task): string => {
+          const wait = waitOf(t)
+          return wait ? `${WAITING_LABEL} · ${wait.text}` : TASK_TEXT[t.status]
+        }
+        const tasks = all.filter((t) => (f.status ? t.status === f.status : !FINISHED.has(t.status)))
         tasks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         return this.limited(
-          tasks.map((t) => `- ${cfg.slug}/${t.id} [${TASK_TEXT[t.status]}] ${t.priority} ${t.title}${t.assignee ? `（${this.who(cfg, src, t.assignee)}）` : ''}，更新于 ${time(t.updatedAt)}`),
+          tasks.map((t) => `- ${cfg.slug}/${t.id} [${statusOf(t)}] ${t.priority} ${t.title}${t.assignee ? `（${this.who(cfg, src, t.assignee)}）` : ''}，更新于 ${time(t.updatedAt)}`),
           f.limit
         )
       },
@@ -171,13 +181,13 @@ export class CoordinatorQueries {
     const [cfg] = await this.pick(project)
     const src = this.d.source(cfg)
     const t = await src.board.getTask(id)
-    const wait = this.blockedText(t)
+    const wait = (await this.waits(cfg, src, await src.board.listTasks()))(t)
     const meta = [
       `# ${cfg.slug}/${t.id} ${t.title}`,
       ...(src.sessions ? [] : [`（${NOT_RUNNING}）`]),
-      `状态：${TASK_TEXT[t.status]}，优先级 ${t.priority}，级别 ${t.level ?? '未定'}，负责人 ${this.who(cfg, src, t.assignee) || '无'}`,
+      `状态：${wait ? WAITING_LABEL : TASK_TEXT[t.status]}，优先级 ${t.priority}，级别 ${t.level ?? '未定'}，负责人 ${this.who(cfg, src, t.assignee) || '无'}`,
       `创建于 ${time(t.createdAt)}，更新于 ${time(t.updatedAt)}`,
-      ...(wait ? [`在等：${wait}`] : []),
+      ...(wait ? [`在等：${wait.items.map((i) => i.text).join('；')}`] : []),
       ...(t.dependsOn?.length ? [`依赖：${t.dependsOn.join('、')}`] : []),
       ...(t.discussions?.length ? [`关联讨论：${t.discussions.join('、')}`] : []),
       ...(t.pausedReason ? [`暂停原因：${t.pausedReason}`] : [])
@@ -194,9 +204,10 @@ export class CoordinatorQueries {
     return this.page(`${meta.join('\n')}\n\n${copyableBody(x.body)}`, page)
   }
 
-  private blockedText(t: Task): string {
-    const b = t.blockedOn
-    return t.status === 'blocked' ? [...(t.dependsOn ?? []), ...(b?.discussions ?? []), ...(b?.resources ?? []), ...(b?.reason ? [oneLine(b.reason, 200)] : [])].join('、') || '没有写明' : ''
+  /** 项目里任意任务在等什么，与界面同一份判断 */
+  private async waits(cfg: ProjectConfig, src: ProjectSource, tasks: readonly Task[]): Promise<(t: Task) => TaskWait | undefined> {
+    const [discussions, phases] = await Promise.all([src.board.listDiscussions(), src.board.listPhases()])
+    return waitLookup({ now: this.now(), project: cfg.slug, tasks, discussions, phases, resources: this.d.resources(), dispatches: src.dispatches })
   }
 
   async waitingList(project?: string): Promise<string> {
@@ -207,6 +218,7 @@ export class CoordinatorQueries {
       project,
       async (cfg, src) => {
         const [discussions, tasks, monitors, requests] = await Promise.all([src.board.listDiscussions('needs-user'), src.board.listTasks(), src.unapprovedMonitors(), src.agentRequests?.() ?? []])
+        const waitOf = await this.waits(cfg, src, tasks)
         const ref = (id: string): string => `${cfg.slug}/${id}`
         const group = (title: string, rows: string[]): string[] => (rows.length > 0 ? [`### ${title}`, ...this.limited(rows, undefined)] : [])
         const exclusive = res.requests.filter((r) => r.status === 'pending' && r.project === cfg.slug)
@@ -218,7 +230,7 @@ export class CoordinatorQueries {
             ...monitors.map((m) => `- Monitor「${m}」的脚本还没批准`),
             ...ext.filter((c) => c.project === cfg.slug).map((c) => `- 外部程序「${c.source}」第一次发消息，等你决定是否允许`)
           ]),
-          ...group('挂起的任务', tasks.filter((t) => t.status === 'blocked').map((t) => `- ${ref(t.id)} ${t.title}，在等：${this.blockedText(t)}`)),
+          ...group('等待中的任务', tasks.flatMap((t) => { const wait = waitOf(t); return wait ? [`- ${ref(t.id)} ${t.title}，${wait.text}`] : [] })),
           ...group(
             '停摆的任务（很久没有进展）',
             tasks.flatMap((t) => {

@@ -2,7 +2,8 @@ import type { Task, TaskStatus } from '@shared/types'
 import { IN_MAIN_LABEL, isTaskClosed, mainStepOf, subtaskProgress, subtasksOf, unmergedToMain, type MainStep } from '@flagship/board-core'
 import { taskStage } from '@shared/release'
 import { stageLabel, displayStatus } from './taskDisplay'
-import { mainStatusOf, taskNumber, type MainStatus } from './taskRowLogic'
+import { WAITING_LABEL, type TaskWait } from '@shared/taskWait'
+import { mainStatusOf, rowWait, taskNumber, type MainStatus } from './taskRowLogic'
 
 /** 主任务与子任务在界面上的层级与状态文字（docs/requirements/subtasks.md §3）。步骤推算直接用 board-core 的函数。 */
 
@@ -15,9 +16,9 @@ export function topTasks(tasks: readonly Task[]): Task[] {
 /** 某个主任务的子任务，按编号从小到大。 */
 export const childrenOf = (id: string, tasks: readonly Task[]): Task[] => subtasksOf(id, tasks).sort((a, b) => taskNumber(a.id) - taskNumber(b.id))
 
-/** 任务状态文字：没进主工作分支的子任务显示「已合入主任务」。 */
-export function taskStatusText(t: Task, tasks: readonly Task[], hasRelease: boolean): string {
-  return unmergedToMain(t, tasks) ? IN_MAIN_LABEL : stageLabel(displayStatus(t), hasRelease)
+/** 任务状态文字：没进主工作分支的子任务显示「已合入主任务」；还有条件没满足的显示「等待中」。 */
+export function taskStatusText(t: Task, tasks: readonly Task[], hasRelease: boolean, wait: TaskWait | undefined): string {
+  return unmergedToMain(t, tasks) ? IN_MAIN_LABEL : rowWait(t, wait) ? WAITING_LABEL : stageLabel(displayStatus(t), hasRelease)
 }
 
 /** 待发布组头的数量：合回之后的子任务照常计入，没合回的不算。 */
@@ -31,9 +32,9 @@ const STEP_STATUS: Partial<Record<MainStep, Pick<MainStatus, 'label' | 'tone' | 
   landing: { kind: 'review', label: '合回中', tone: 'accent' }
 }
 
-/** 主任务那一行的状态（步骤 · 完成数）；已合回 / 取消 / 挂起 / 暂停 / 打回时返回 undefined，按普通任务显示。 */
-export function mainRowStatus(t: Task, tasks: readonly Task[]): MainStatus | undefined {
-  if (t.status === 'blocked' || t.status === 'rejected' || (t.status === 'todo' && t.pausedReason)) return undefined
+/** 主任务那一行的状态（步骤 · 完成数）；已合回 / 取消 / 等待中 / 打回时返回 undefined，按普通任务显示。 */
+export function mainRowStatus(t: Task, tasks: readonly Task[], wait?: TaskWait): MainStatus | undefined {
+  if (t.status === 'blocked' || t.status === 'rejected' || rowWait(t, wait)) return undefined
   const step = mainStepOf(t, tasks)
   const base = step === undefined ? undefined : STEP_STATUS[step]
   if (!base) return undefined
@@ -42,11 +43,11 @@ export function mainRowStatus(t: Task, tasks: readonly Task[]): MainStatus | und
   return { ...base, label: `${base.label} · ${finished}/${total}` }
 }
 
-/** 任务行的状态：主任务挂起 / 暂停 / 打回时用普通任务的文字，后面仍带子任务完成数。 */
-export function rowStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[]): MainStatus {
-  const step = mainRowStatus(t, all)
+/** 任务行的状态：主任务等待中 / 打回时用普通任务的文字，后面仍带子任务完成数。 */
+export function rowStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease: boolean, all: readonly Task[], wait?: TaskWait): MainStatus {
+  const step = mainRowStatus(t, all, wait)
   if (step) return step
-  const status = mainStatusOf(t, shown, now, hasRelease, all)
+  const status = mainStatusOf(t, shown, now, hasRelease, all, wait)
   const { finished, total } = subtaskProgress(t.id, all)
   return t.main && total > 0 && !isTaskClosed(t) ? { ...status, label: `${status.label} · ${finished}/${total}` } : status
 }

@@ -305,6 +305,14 @@ export function queueOf(requests: readonly ExclusiveRequest[], resource: string)
     .sort((a, b) => (a.decidedAt ?? '').localeCompare(b.decidedAt ?? '') || (a.batch === b.batch ? a.order - b.order : a.batch.localeCompare(b.batch)) || a.id.localeCompare(b.id))
 }
 
+const ACTIVE_REQUEST: ReadonlySet<ExclusiveRequestStatus> = new Set(['pending', 'approved', 'running', 'suspended'])
+
+/** 某项目某任务当前活跃的独占申请（没有活跃的取最近一条） */
+export function activeRequest(requests: readonly ExclusiveRequest[], project: string, task: string): ExclusiveRequest | undefined {
+  const mine = requests.filter((r) => r.project === project && r.task === task)
+  return mine.find((r) => ACTIVE_REQUEST.has(r.status)) ?? mine[mine.length - 1]
+}
+
 /** 队首中此刻可以开始的申请（notBefore 已到） */
 export function queueHead(requests: readonly ExclusiveRequest[], resource: string, now: number): ExclusiveRequest | undefined {
   return queueOf(requests, resource).find((r) => !r.notBefore || Date.parse(r.notBefore) <= now)

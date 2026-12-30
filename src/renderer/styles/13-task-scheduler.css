@@ -10,7 +10,11 @@
 .timing-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .timing-row > span { flex: none; width: 56px; color: var(--text-dim); }
 .timing-row > input:not([type='checkbox']), .timing-row > select { flex: 1; min-width: 0; }
-.dispatch-wait { color: var(--text); }
+.task-wait { max-height: 40vh; overflow-y: auto; margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--blocked); border-radius: 4px; background: color-mix(in srgb, var(--blocked) 10%, transparent); }
+.task-wait.needs-user { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.task-wait ul { margin: 4px 0 6px; padding-left: 18px; }
+.task-wait li.needs-user { color: var(--red); font-weight: 600; }
+.task-wait .link-btn { margin-left: 8px; }
 .claude-memory-item { margin: 4px 0; border: 1px solid var(--border, rgba(128,128,128,.3)); border-radius: 4px; padding: 4px 8px; }
 .claude-memory-item > summary { cursor: pointer; }
 .link-btn { background: none; border: none; padding: 0; color: var(--accent, #4a8cff); cursor: pointer; text-decoration: underline; }

@@ -37,7 +37,8 @@ describe('各处文案保持一致', () => {
   })
 })
 
-import { formatMergedAt, formatNotBefore, formatTaskTime, shortCommit, stageLabel, taskTimeOf } from '../../src/renderer/taskDisplay'
+import { formatNotBefore } from '../../src/shared/taskWait'
+import { formatMergedAt, formatTaskTime, shortCommit, stageLabel, taskTimeOf } from '../../src/renderer/taskDisplay'
 import { effectiveReleaseBranch, taskStage } from '../../src/shared/release'
 
 describe('formatNotBefore（TK-104）', () => {

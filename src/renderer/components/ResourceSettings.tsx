@@ -225,7 +225,7 @@ function EndNow({ resource, active, always }: { resource: string; active: boolea
       {confirming ? (
         <div className="resource-endnow-confirm" role="alertdialog" data-testid="resource-endnow-confirm">
           <span>
-            确定立即结束独占？持有独占锁的任务会被挂起，{always ? '独占时段会自动切到「禁止」' : '队列顺延到下一个可独占期'}，其他任务恢复共享。
+            确定立即结束独占？持有独占锁的任务会被中断，{always ? '独占时段会自动切到「禁止」' : '队列顺延到下一个可独占期'}，其他任务恢复共享。
           </span>
           <button type="button" className="btn danger" disabled={busy} onClick={() => void end()} data-testid="resource-endnow-yes">
             确认结束

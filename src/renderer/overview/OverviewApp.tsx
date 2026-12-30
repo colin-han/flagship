@@ -1,3 +1,4 @@
+import { WAITING_LABEL } from '@shared/taskWait'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { backgroundSummary, formatWait, phaseFill, roadmapSummary, splitOverview, type OverviewArchivedProject, type OverviewProject, type OverviewSnapshot } from '@shared/overview'
 import { PHASE_STATUS_LABEL } from '@flagship/board-core'
@@ -421,7 +422,7 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
   const oldest = p.pending[0]
   const jobs = p.jobs ?? { monitors: [], schedulers: [] }
   const jobCount = jobs.monitors.length + jobs.schedulers.length
-  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0 && jobCount === 0
+  const quiet = p.needsUser.length === 0 && p.sessions.length === 0 && p.monitors.length === 0 && stalled.length === 0 && p.active.length === 0 && p.pending.length === 0 && p.waiting.length === 0 && jobCount === 0
   return (
     <section className={`overview-project state-${p.state}`} data-testid={`overview-project-${p.slug}`}>
       <div className="overview-project-head">
@@ -490,6 +491,14 @@ function ProjectBlock({ p, now, config, onJump, onOpenProject, busy, onStop, onA
             <Row key={t.id} id={t.id} title={t.title} meta={t.reason ?? `已等 ${since(t.since, now)}`} onClick={() => onJump(t.id)} />
           ))}
           {p.pending.length > PENDING_SHOWN ? <div className="empty-hint">还有 {p.pending.length - PENDING_SHOWN} 个…</div> : null}
+        </Group>
+      ) : null}
+      {p.waiting.length > 0 ? (
+        <Group title={WAITING_LABEL} count={p.waiting.length} tone={p.waiting[0].needsUser ? 'attention' : undefined}>
+          {p.waiting.slice(0, PENDING_SHOWN).map((t) => (
+            <Row key={t.id} id={t.id} title={t.title} meta={t.text} onClick={() => onJump(t.id)} />
+          ))}
+          {p.waiting.length > PENDING_SHOWN ? <div className="empty-hint">还有 {p.waiting.length - PENDING_SHOWN} 个…</div> : null}
         </Group>
       ) : null}
       {quiet ? <div className="empty-hint">没有需要关注的事项</div> : null}

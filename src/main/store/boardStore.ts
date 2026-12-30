@@ -1358,6 +1358,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         const next = patch.phase.trim() === '' ? undefined : await this.assertPhaseExists(patch.phase.trim())
         if (next !== doc.phase) {
           trace.push(`阶段 ${doc.phase ?? '无（随时）'} → ${next ?? '无（随时）'}`)
+          delete doc.phaseReleased
           if (next) doc.phase = next
           else delete doc.phase
         }

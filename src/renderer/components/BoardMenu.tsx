@@ -53,11 +53,12 @@ export function useBoardMenu(
         if (!a.read && useStore.getState().detailRef === a.id) useStore.getState().closeDetail()
         window.flagship[a.read ? 'discussionMarkRead' : 'discussionMarkUnread'](a.id).catch((err: unknown) => reportError(`标记${a.read ? '已读' : '未读'}失败：${errMsg(err)}`))
         return
-      case 'unblock':
+      case 'start-now':
+        // 需要确认或不能跳过时打开详情，由那里的等待说明继续
         window.flagship
-          .setTaskBlocked(a.id, null)
-          .then(() => refreshBoard())
-          .catch((err: unknown) => reportError(`解除挂起失败：${errMsg(err)}`))
+          .startTaskNow(a.id, [])
+          .then((r) => (r.status === 'started' ? refreshBoard() : openDetail(a.id)))
+          .catch((err: unknown) => reportError(`「现在就做」失败：${errMsg(err)}`))
         return
       case 'quote':
       case 'history':
