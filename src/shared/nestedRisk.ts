@@ -2,7 +2,7 @@
  * 删除 worktree 会丢掉的子仓库内容（TK-665，docs/requirements/project-archive.md §12）——主进程与界面共用。
  */
 
-export type NestedRiskKind = 'uncommitted' | 'commits' | 'stash' | 'detached' | 'error'
+export type NestedRiskKind = 'uncommitted' | 'commits' | 'stash' | 'detached' | 'error' | 'link' | 'special'
 
 export interface NestedRisk {
   /** 按内容算出的标识：内容变了标识就变，原来的「不要了」确认随之失效 */
@@ -27,10 +27,12 @@ export const NESTED_RISK_LABEL: Record<NestedRiskKind, string> = {
   commits: '只存在于这一份里的提交',
   stash: '只存在于这一份里的 stash',
   detached: '不在任何分支或标签上的提交',
-  error: '没能检查'
+  error: '没能检查',
+  link: '指向会删除内容的符号链接（打包的只是链接本身）',
+  special: '套接字或管道（无法打包）'
 }
 
-const UNIT: Record<NestedRiskKind, string> = { uncommitted: '个文件', commits: '个提交', stash: '条', detached: '个提交', error: '' }
+const UNIT: Record<NestedRiskKind, string> = { uncommitted: '个文件', commits: '个提交', stash: '条', detached: '个提交', error: '', link: '个链接', special: '个' }
 
 /** 一条风险的标题：`目录 › 子仓库：未提交的改动 3 个文件` */
 export function nestedRiskTitle(r: NestedRisk): string {

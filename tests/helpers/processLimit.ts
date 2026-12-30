@@ -19,7 +19,9 @@ const LIMITS: Record<string, number> = {
   'tests/main/git/mainTasks.test.ts': 480,
   'tests/main/git/quickChange.test.ts': 350,
   // 发布与同步脚本：每条都要建带远端的真实仓库再执行脚本
-  'tests/main/update/releaseScript.test.ts': 350
+  'tests/main/update/releaseScript.test.ts': 350,
+  // 归档全流程（真实 git worktree 与 tar）：每条都要建仓库、打包、删除；TK-676 新增符号链接与管道的几条，实际约 207 次
+  'tests/main/git/projectArchive.test.ts': 230
 }
 
 let started = 0

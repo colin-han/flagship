@@ -239,6 +239,47 @@ async function checkRemoval(s: Scan, item: string, roots: readonly string[], che
 }
 
 /**
+ * 归档专用（TK-676）：打包项里的符号链接指向会删的内容（且没打包），以及套接字与管道（tar 打不了，复制也会失败）。
+ * 每个文件一条，内容变了标识就变。git 不跟踪套接字与管道，worktree 里的不会影响保存改动，不查。
+ */
+async function archiveOnlyRisks(s: Scan): Promise<NestedRisk[]> {
+  const out: NestedRisk[] = []
+  const ownerOf = (p: string): string | undefined => s.doomed.find((d) => within(p, d))
+  const packedBy = (p: string): boolean => s.packed.some((root) => within(p, root))
+  const special = (owner: string, full: string): void => {
+    out.push(risk(owner, '', 'special', 1, [full], full))
+  }
+  // 不存在的项跳过（归档中途可能已被清理项删掉；缺失的打包项由复制步骤报告）
+  const gone = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'ENOENT'
+  const walk = async (root: string, dir: string): Promise<void> => {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e: unknown) => (gone(e) ? [] : Promise.reject(e)))
+    for (const d of entries) {
+      const full = path.join(dir, d.name)
+      if (d.isDirectory()) await walk(root, full)
+      else if (d.isSocket() || d.isFIFO()) special(root, full)
+      else if (d.isSymbolicLink()) {
+        const raw = await fs.readlink(full).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
+        if (raw === undefined) continue
+        const target = await realpathOr(path.resolve(dir, raw))
+        const owner = ownerOf(target)
+        if (owner !== undefined && !packedBy(target)) out.push(risk(owner, '', 'link', 1, [`${full} → ${target}`], `${full}\0${target}`))
+      }
+    }
+  }
+  for (const root of s.packed) {
+    try {
+      const st = await fs.lstat(root).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
+      if (st === undefined) continue
+      if (st.isDirectory()) await walk(root, root)
+      else if (st.isSocket() || st.isFIFO()) special(root, root)
+    } catch (e) {
+      out.push(failedRisk(root, '', e))
+    }
+  }
+  return out
+}
+
+/**
  * 扫描 targets（要删的 worktree）和 removals（另外要删的路径，归档清理项）里的子仓库。
  * doomed 是这次操作要删除的全部 worktree（缺省 = targets），它和 removals 里的内容不能算「别处还有」。
  * packed 是归档打包清单里的路径：完整包含在里面的项标 covered。
@@ -279,5 +320,6 @@ export async function scanNestedRisks(repoPath: string, targets: readonly string
   }
   const roots = await Promise.all([repoPath, ...(opts.doomed ?? targets)].map(realpathOr))
   for (const item of removals) out.push(...(await checkRemoval(s, item, roots, checked)))
+  if (opts.packed !== undefined) out.push(...(await archiveOnlyRisks(s)))
   return out
 }
