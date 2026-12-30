@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { IPC_PUSH } from '../../shared/ipc'
 import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveSessionCwd } from '../git/gitService'
 import type { WorkerTier } from '../../shared/dispatchRules'
-import type { ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
+import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
@@ -709,7 +709,7 @@ export class WorkerConfigService {
     return worktree
   }
 
-  /** 创建 Monitor 会话（TK-120）：带 worktree，kind=monitor；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
+  /** 创建 Monitor 会话（TK-120）：在主工作目录里只读工作（TK-660），kind=monitor；默认模型 sonnet、context 上限 200k（窗口不够时不设上限）。 */
   createMonitorSession(ctx: ProjectContext, role: string, model?: string): Promise<void> {
     return this.serialConfig(ctx, async () => {
       const modelProvider = ctx.cfg.sessions.find((s) => s.role === 'architect')?.modelProvider ?? ctx.cfg.sessions[0]?.modelProvider ?? 'claude-official'
@@ -720,7 +720,16 @@ export class WorkerConfigService {
       } catch {
         contextLimit = undefined
       }
-      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'worktree', modelProvider, kind: 'monitor', ...(contextLimit === undefined ? {} : { contextLimit }) })
+      await this.addSessionConfig(ctx, { role, model: useModel, cwd: 'integration', modelProvider, kind: 'monitor', ...(contextLimit === undefined ? {} : { contextLimit }) })
+    })
+  }
+
+  /** 改 Monitor 会话的工作目录类型（迁移与退回，TK-660）：写回配置，会话下次以新会话在新目录启动。 */
+  setMonitorCwd(ctx: ProjectContext, role: string, cwd: CwdKind): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => ({ ...cfg, sessions: cfg.sessions.map((s) => (s.role === role ? { ...s, cwd } : s)) }))
+      await ctx.sessions.relocate(role, cwd)
+      await this.applyConfig(ctx, saved)
     })
   }
 

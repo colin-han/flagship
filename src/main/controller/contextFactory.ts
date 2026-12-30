@@ -64,6 +64,10 @@ import { OfflineRecoverer } from '../offlineRecover'
 import { BoardStore } from '../store/boardStore'
 import { SchedulerService } from '../scheduler/schedulerService'
 import { ensureMonitorCwd } from '../monitor/ensureCwd'
+import { monitorScriptRequest } from '../monitor/scriptRequest'
+import { MonitorWorkdirMigrator } from '../monitor/workdirMigration'
+import { dirEntries } from '../monitor/dirEntries'
+import { removeWorktrees } from '../git/projectCleanup'
 import { spawnScript, type ScriptProc, type ScriptSpawnRequest } from '../monitor/scriptProc'
 import { MonitorRunner } from '../monitor/monitorRunner'
 import { MonitorService } from '../monitor/monitorService'
@@ -83,7 +87,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'setMonitorCwd' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -631,7 +635,7 @@ export class ContextFactory {
     return ctx
   }
 
-  /** Monitor 服务：脚本在 Monitor 自己的 worktree 里以 bash 运行，输出分批经注入队列交给 Monitor 会话。 */
+  /** Monitor 服务：脚本在 Monitor 数据目录里以 bash 运行（未迁移的旧 Monitor 仍在自己的 worktree，TK-660），输出分批经注入队列交给 Monitor 会话。 */
   private buildMonitors(ctx: ProjectContext): MonitorService {
     const store = new MonitorStore(ctx.dir)
     const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
@@ -651,12 +655,8 @@ export class ContextFactory {
         const resolved = await git.resolveSessionCwd(ctx.cfg, cfg, this.h.worktreeBranchOpts(ctx.cfg.slug))
         // 工作目录被外部删除时先按原分支重建（TK-525）；重建失败抛出，由 MonitorRunner 记为「启动脚本失败」并退避
         await ensureMonitorCwd({ cfg: ctx.cfg, session: cfg, resolved, git, setup: this.h.setup, log: (m) => console.warn(m) })
-        const cwd = resolved.dir
-        const req: ScriptSpawnRequest = {
-          scriptPath: store.scriptPath(name),
-          cwd,
-          env: setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: name, worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath })
-        }
+        const mainDir = (await git.resolveSessionCwd(ctx.cfg, { ...cfg, cwd: 'integration' }, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir
+        const req: ScriptSpawnRequest = monitorScriptRequest({ cfg: ctx.cfg, session: cfg, sessionDir: resolved.dir, mainDir, monitorDir: store.dir(name), scriptPath: store.scriptPath(name), baseEnv: this.h.baseEnv, home: homedir() })
         recordExec(`monitor:${name}`)
         return (this.h.deps.spawnScript ?? spawnScript)(req)
       },
@@ -674,7 +674,9 @@ export class ContextFactory {
         void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: level === 'error' ? 'error' : 'monitor_run', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e))),
       alert: (name, text) => this.h.reportWatchdog({ slug: ctx.cfg.slug, session: sessionOf(name), label: '监视脚本连续失败', detail: text })
     })
+    const migration = this.buildMonitorMigration(ctx, store, runner)
     return new MonitorService({
+      migration,
       slug: ctx.cfg.slug,
       store,
       runner,
@@ -692,6 +694,48 @@ export class ContextFactory {
           console.error(`[monitor] 重写 ${role} 的提示词失败：`, errMsg(e))
         }
       }
+    })
+  }
+
+  /** 已有 Monitor 从自己的 worktree 改到主工作目录（TK-660）。 */
+  private buildMonitorMigration(ctx: ProjectContext, store: MonitorStore, runner: MonitorRunner): MonitorWorkdirMigrator {
+    const sessionOf = (name: string): string => ctx.sessionNames[name] ?? name
+    const configOf = (name: string): SessionConfig | undefined => ctx.cfg.sessions.find((s) => s.role === name)
+    const oldDir = (name: string): string => join(ctx.cfg.worktreeRoot, name)
+    return new MonitorWorkdirMigrator({
+      list: async () => (await store.list()).filter((w) => configOf(w.name)).map((w) => ({ name: w.name, label: monitorLabel(w.name, w.config) })),
+      cwdOf: (name) => configOf(name)?.cwd,
+      oldDir,
+      oldDirEntries: (name) => dirEntries(oldDir(name)),
+      script: async (name) => (await store.get(name)).script,
+      ensureMainDir: async (name) => {
+        const session = { ...(configOf(name) as SessionConfig), cwd: 'integration' as const }
+        const git = this.h.gitOps()
+        const resolved = await git.resolveSessionCwd(ctx.cfg, session, this.h.worktreeBranchOpts(ctx.cfg.slug))
+        await ensureMonitorCwd({ cfg: ctx.cfg, session, resolved, git, setup: this.h.setup, log: (m) => console.warn(m) })
+      },
+      session: (name) => {
+        const rt = ctx.sessions.list().find((r) => r.name === sessionOf(name))
+        return { status: rt?.status, cwd: rt?.cwd, pending: ctx.injectors.get(sessionOf(name))?.pending ?? 0 }
+      },
+      setCwd: (name, cwd) => this.h.setMonitorCwd(ctx, name, cwd),
+      restartSession: async (name) => {
+        await ctx.sessions.restart(name, { fresh: true })
+        const rt = ctx.sessions.list().find((r) => r.name === sessionOf(name))
+        if (rt?.status === 'failed') throw new Error(`会话启动失败：${rt.error ?? '原因未知'}`)
+      },
+      pauseScript: (name) => runner.pause(name),
+      resumeScript: (name) => runner.resume(name),
+      removeOldDir: async (name) => {
+        const [r] = await removeWorktrees(ctx.cfg.repoPath, [oldDir(name)])
+        return r?.ok ? undefined : (r?.reason ?? '删除失败')
+      },
+      tell: async (name, text) => {
+        if (!(await store.setWorkdirNote(name, text))) return
+        await ctx.issues.report({ text, ref: sessionOf(name), issueKey: `monitor-workdir:${name}`, level: 'warn' })
+      },
+      log: (name, text) =>
+        void ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: sessionOf(name), text }).catch((e: unknown) => console.error('[monitor] 写入事件失败：', errMsg(e)))
     })
   }
 

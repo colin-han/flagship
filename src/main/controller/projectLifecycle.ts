@@ -1,6 +1,8 @@
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isMonitor } from '../../shared/roles'
+import { dirExists } from '../git/integrationDir'
 import { encodeProjectDir } from '../session/contextUsage'
 import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
@@ -370,6 +372,11 @@ export class ProjectLifecycleService {
     // triage / task-manager 的工作目录从仓库目录改为主工作目录（TK-49）：同样按「工作目录迁移」处理，下次以新会话启动
     for (const role of cwdMoved.roles) {
       await ctx.sessions.relocate(role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${role} 重启失败：`, errMsg(e)))
+    }
+    // Monitor 改到主工作目录后、原会话还没重启就退出过（TK-660）：原目录还在的照样按「工作目录迁移」处理
+    for (const s of cfg.sessions.filter((x) => isMonitor(x) && x.cwd === 'integration')) {
+      if (!(await dirExists(join(cfg.worktreeRoot, s.role)))) continue
+      await ctx.sessions.relocate(s.role, 'integration').catch((e: unknown) => console.error(`[迁移] 标记 ${s.role} 重启失败：`, errMsg(e)))
     }
     ctx.cfg = cfg
     ctx.sessionNames = sessionNamesOf(this.h.deps.paths, cfg)

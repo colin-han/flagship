@@ -1,6 +1,7 @@
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { isMonitor } from '../../shared/roles'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projectRemoval'
@@ -89,7 +90,7 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
  */
 export function projectWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] {
   const dirs = new Set<string>()
-  for (const s of cfg.sessions) if (s.cwd === 'worktree') dirs.add(path.join(cfg.worktreeRoot, s.role))
+  for (const s of cfg.sessions) if (s.cwd === 'worktree' || isMonitor(s)) dirs.add(path.join(cfg.worktreeRoot, s.role))
   dirs.add(path.join(cfg.worktreeRoot, 'integration'))
   return [...dirs]
 }
