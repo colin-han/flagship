@@ -161,6 +161,18 @@ describe('每晚运行', () => {
     expect(prepared).toEqual([commits[0], commits[1]])
   })
 
+  it('同一提交通过过又稳定失败：到点照跑，不因旧的通过记录跳过（TK-693）', async () => {
+    config = { ...config!, nightly: true }
+    const s = await boot()
+    await runAll(s)
+    run = () => FAIL(A)
+    await runAll(s)
+    run = () => ({})
+    const before = ran.length
+    await tickAt(s, at(1, 20))
+    expect(ran.length).toBe(before + 1)
+  })
+
   it('到点时 app 没开：下次打开后补跑一次，错过几晚也只补一次；改时间从下一次算起', async () => {
     config = { ...config!, nightly: true, nightlyAt: '02:30' }
     const first = await boot()
@@ -325,7 +337,7 @@ describe('失败处理', () => {
     ran.length = 0
     run = (c) => (c === 'make check' ? { ...FAIL(A), timedOut: true } : {})
     await runAll(s)
-    // 整条命令跑不过：后面的照跑，最后汇总（TK-692）
+    // 超时的命令：后面的命令照跑，但这次不算全部通过（没跑到的测试没有结果）
     expect(ran).toEqual(['make check', 'make check', 'make e2e'])
     expect((await fixes()).at(-1)?.testFix).toMatchObject({ kind: 'stable', tests: ['命令失败：make check'] })
   })
@@ -350,6 +362,16 @@ describe('失败处理', () => {
     expect(ran).toEqual(['lint', 'lint', 'build', 'build', 'make test'])
     expect((await fixes()).map((t) => t.testFix?.tests)).toEqual([['命令失败：lint']])
     expect((await texts()).some((t) => t.includes('依赖前面失败的命令 1 条'))).toBe(true)
+  })
+
+  it('一条命令稳定失败：后面的命令照跑，各自的失败都建任务', async () => {
+    config = { commands: [{ run: 'yarn lint' }, { run: 'yarn test' }] }
+    const s = await boot()
+    run = (c) => (c === 'yarn lint' ? { ok: false, output: 'lint 报错' } : c === 'yarn test' ? FAIL(A) : {})
+    await runAll(s)
+    expect(ran).toEqual(['yarn lint', 'yarn lint', 'yarn test', 'yarn test'])
+    // 同一次运行的稳定失败合成一个修复任务
+    expect((await fixes()).map((t) => t.testFix?.tests)).toEqual([['命令失败：yarn lint', A]])
   })
 })
 
@@ -393,6 +415,39 @@ describe('阶段完成前', () => {
     run = () => ({})
     expect(await s.phaseBlock('P-1')).toContain('已经安排运行')
     await s.stopped()
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+  })
+
+  it('同一提交上通过过，之后又稳定失败：阶段不能完成；修好并再次通过后才放行', async () => {
+    await merged({ phase: 'P-1' })
+    const s = await boot()
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+    run = () => FAIL(A)
+    await runAll(s)
+    const msg = await s.phaseBlock('P-1')
+    const [fix] = await fixes()
+    expect([msg?.includes(fix.id), fix.phase]).toEqual([true, 'P-1'])
+    commits.push('c9'.padEnd(40, '0'))
+    await finish(fix.id)
+    run = () => ({})
+    await runAll(s)
+    expect(await s.phaseBlock('P-1')).toBeUndefined()
+  })
+
+  it('同一提交上通过过又稳定失败、修复任务直接取消：旧的通过记录作废，重跑通过才放行（TK-693）', async () => {
+    await merged({ phase: 'P-1' })
+    const s = await boot()
+    await runAll(s)
+    run = () => FAIL(A)
+    await runAll(s)
+    const [fix] = await fixes()
+    await board.updateTask(fix.id, 'pm', { status: 'cancelled' })
+    run = () => ({})
+    const before = ran.length
+    expect(await s.phaseBlock('P-1')).toContain('已经安排运行')
+    await s.stopped()
+    expect(ran.length).toBe(before + 1)
     expect(await s.phaseBlock('P-1')).toBeUndefined()
   })
 

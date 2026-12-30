@@ -115,7 +115,7 @@ interface Failure {
 interface Outcome {
   stable: Failure[]
   flaky: Failure[]
-  /** 全部命令都执行过，且没有认不出测试名的失败（那样就不知道测试是不是都通过了） */
+  /** 没有命令超时，也没有依赖前面失败的命令：超时或依赖失败的，后面的测试没有可靠结果，不能算「全部通过」（TK-691、TK-692） */
   complete: boolean
   /** 前面已经有非测试失败（如装依赖、构建）之后，又认不出测试名失败的命令：多半是依赖前面的，不另建修复任务（TK-692） */
   dependent: string[]
@@ -287,10 +287,13 @@ export class FullTestService {
     await this.load()
     const head = await this.head()
     if (head === undefined) return '读不到主工作分支的提交'
-    if (this.state.passed?.commit === head) return undefined
     const tasks = await this.d.board.listTasks()
-    const at = this.state.phases?.[phaseId]
-    if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    // 放行前先看有没有没修好的稳定失败：同一提交上通过过，也不能完成阶段（TK-691）
+    if (blockingFixes(tasks).length === 0) {
+      if (this.state.passed?.commit === head) return undefined
+      const at = this.state.phases?.[phaseId]
+      if (at !== undefined && (await this.contains(at, tasks, phaseId))) return undefined
+    }
     const reason: FullTestReason = `phase:${phaseId}`
     if (this.cur && this.cur.why === undefined) {
       // 正在测的提交缺这个阶段的改动时，跑完再来一次
@@ -513,6 +516,8 @@ export class FullTestService {
     const keys = commands.map((c) => stepKey('full', '', c.run))
     cur.run.setPlan(keys)
     const out: Outcome = { stable: [], flaky: [], complete: true, dependent: [] }
+    // 前面有过认不出测试名的失败（如装依赖、构建）：之后同类的多半是依赖它的
+    let nonTestFailed = false
     for (const [i, c] of commands.entries()) {
       const label = `第 ${i + 1}/${commands.length} 条`
       this.step(cur, label, keys[i], c.run)
@@ -538,10 +543,13 @@ export class FullTestService {
       if (second.ok) add(out.flaky, failed, first.output)
       // 认不出是哪个测试（如装依赖、构建）：不是测试失败，后面的命令照常跑（TK-692）
       else if (!known) {
-        // 前面已经有这种失败，这条多半是依赖它的：记下，不另建修复任务
-        if (out.complete) add(out.stable, again.length === 0 ? failed : again, second.output)
-        else out.dependent.push(c.run)
-        out.complete = false
+        if (!nonTestFailed) add(out.stable, again.length === 0 ? failed : again, second.output)
+        else {
+          // 依赖前面失败的：记下，不另建修复任务；这次结果不算全部通过
+          out.dependent.push(c.run)
+          out.complete = false
+        }
+        nonTestFailed = true
       }
       // 第二次认不出是哪个：第一次的都算
       else if (again.length === 0) add(out.stable, failed, second.output)
@@ -549,6 +557,8 @@ export class FullTestService {
         add(out.stable, failed.filter((x) => again.includes(x)), second.output)
         add(out.flaky, uniq([...failed.filter((x) => !again.includes(x)), ...again.filter((x) => !failed.includes(x))]), first.output)
       }
+      // 超时：这条命令后面没跑到的测试没有结果，这次不足以判断它们通过了（TK-691）
+      if (first.timedOut || second.timedOut) out.complete = false
     }
     return out
   }
@@ -560,6 +570,12 @@ export class FullTestService {
       const id = phaseOfReason(r)
       if (id !== undefined) s.phases = { ...s.phases, [id]: commit }
     }
+  }
+
+  /** 这个提交后来又没通过：以前的通过记录作废，阶段完成前和每晚都要重跑（TK-693）。 */
+  private forgetPassed(s: State, commit: string): void {
+    if (s.passed?.commit === commit) delete s.passed
+    if (s.phases) s.phases = Object.fromEntries(Object.entries(s.phases).filter(([, at]) => at !== commit))
   }
 
   private async finish(cur: Current, cfg: FullTestConfig, o: Outcome): Promise<void> {
@@ -583,9 +599,8 @@ export class FullTestService {
       if (passed) {
         s.passed = { n, commit }
         this.notePhases(s, reasons, commit)
-      } else if (s.passed?.commit === commit) {
-        // 这个提交先通过过、现在又稳定失败：不能再当作通过（阶段放行、夜间跳过都认 passed，TK-692）
-        delete s.passed
+      } else {
+        this.forgetPassed(s, commit)
       }
     })
     const made = (fixes.length > 0 ? `。处理任务：${fixes.join('、')}` : '') + (o.dependent.length > 0 ? `。依赖前面失败的命令 ${o.dependent.length} 条没有另建任务` : '')
