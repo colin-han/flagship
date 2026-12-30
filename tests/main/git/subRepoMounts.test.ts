@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { realArtifactGitDeps, realGit, withArtifactLock } from '../../../src/main/artifacts/artifactGit'
+import { cleanupProject } from '../../../src/main/git/projectCleanup'
 import { readMounts, unmountSubRepos } from '../../../src/main/git/subRepoMounts'
 import { SubRepoService } from '../../../src/main/project/subRepoService'
 import type { NewEvent } from '../../../src/main/store/eventLog'
@@ -55,7 +56,7 @@ beforeEach(async () => {
   repo = join(tmp, 'repo')
   shared = join(tmp, 'shared', 'web')
   worker = join(tmp, 'wts', 'worker-1')
-  data = join(tmp, 'data')
+  data = join(tmp, 'appdata', 'projects', 'demo')
   events = []
   await init(repo)
   await writeFile(join(repo, '.gitignore'), 'libs/\n')
@@ -191,6 +192,41 @@ describe('补齐主工作目录里的子仓库', () => {
     expect(listed()).toBe(true)
     expect(await unmountSubRepos(realGit(), await readMounts(data))).toEqual([])
     expect([existsSync(target()), listed()]).toEqual([false, false])
+  })
+
+  /** 在 app 挂的子仓库里提交（游离状态，不在任何分支上），之后工作区是干净的 */
+  const commitLoose = async (): Promise<string> => {
+    await svc.syncMounts()
+    return commit(target(), 'loose.txt')
+  }
+
+  it('里面提交过、不在任何分支上：不卸掉', async () => {
+    const loose = await commitLoose()
+    const kept = await unmountSubRepos(realGit(), await readMounts(data))
+    expect([kept.map((m) => m.path), at(target())]).toEqual([['libs/web'], loose])
+  })
+
+  it('里面还有别的仓库、或所在的 worktree 保留下来：不卸掉', async () => {
+    await svc.syncMounts()
+    const records = await readMounts(data)
+    expect((await unmountSubRepos(realGit(), records, [repo])).length).toBe(1)
+    await writeFile(join(repo, '.git', 'info', 'exclude'), '')
+    await writeFile(join(shared, '.git', 'info', 'exclude'), 'inner/\n')
+    await init(join(target(), 'inner'))
+    expect((await unmountSubRepos(realGit(), records)).length).toBe(1)
+    expect(existsSync(join(target(), 'inner'))).toBe(true)
+  })
+
+  it('删除项目（含删 worktree）：卸掉 app 挂的；有会丢提交的保留', async () => {
+    const listed = (): boolean => git(shared, 'worktree', 'list', '--porcelain').includes(target())
+    await svc.syncMounts()
+    await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
+    expect([existsSync(target()), listed()]).toEqual([false, false])
+
+    await mkdir(data, { recursive: true })
+    const loose = await commitLoose()
+    await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
+    expect(at(target())).toBe(loose)
   })
 
   it('巡检用的仓库目录：没挂进主工作目录的也能找到，带各自的工作分支', async () => {

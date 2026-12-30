@@ -576,8 +576,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   }
 
   progress('cleaning')
-  // app 挂的子仓库：还在的卸掉，随 worktree 删掉的清登记（TK-667）
-  await unmountProjectSubRepos(ops.projectDir).catch((e: unknown) => console.warn(`[归档] 卸掉子仓库失败：${errText(e)}`))
+  // app 挂的子仓库：随 worktree 删掉的清登记，仓库目录里的卸掉；没删掉的 worktree 里的不动（TK-667）
+  await unmountProjectSubRepos(ops.projectDir, worktrees.map((w) => w.path))
   closeTimeline(ops.projectDir)
   await fs.rm(path.join(ops.projectDir, TIMELINE_MARKER), { force: true })
   for (const d of await fs.readdir(ops.projectDir)) {

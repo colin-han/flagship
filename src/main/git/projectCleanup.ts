@@ -254,10 +254,10 @@ export async function cleanupProject(
   const dir = await deletableDataDir(dataDir, cfg.slug, cfg)
   const items: ProjectDeleteItem[] = []
   if (opts.worktrees) {
-    // app 挂进主工作目录的子仓库先卸掉；目录随 worktree 一起删掉的，事后再清登记（TK-667）
-    await unmountProjectSubRepos(dir)
-    items.push(...(await removeWorktrees(cfg.repoPath, projectWorktreeDirs(cfg, ownedDirs(dir, cfg)), { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
-    await unmountProjectSubRepos(dir)
+    const dirs = projectWorktreeDirs(cfg, ownedDirs(dir, cfg))
+    items.push(...(await removeWorktrees(cfg.repoPath, dirs, { ...(opts.discard ? { discard: opts.discard } : {}), ...(deps ? { deps } : {}) })))
+    // 先检查、删 worktree，之后才处理 app 挂的子仓库（TK-667）
+    await unmountProjectSubRepos(dir, dirs)
   }
   if (opts.branches) items.push(...(await removeMergedTaskBranches(cfg.repoPath, cfg.mainBranch, cfg.releaseBranch ? [cfg.releaseBranch] : [])))
   items.push(await removeDataDir(dir))

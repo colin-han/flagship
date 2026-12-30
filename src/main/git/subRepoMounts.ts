@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/pro
 import path from 'node:path'
 import { subRepoBranch, type SubRepoConfig } from '../../shared/subRepos'
 import { realGit } from '../artifacts/artifactGit'
+import { findNestedRepos, realDeps } from './gitStatus'
 import type { GitResultFn } from './integrationDir'
 import { changedFiles, mounted, sharedRepo, type SubRepoPlaces } from './subRepoMerge'
 
@@ -45,6 +46,11 @@ async function owned(git: GitResultFn, dir: string): Promise<boolean> {
   const gitDir = await git(dir, ['rev-parse', '--absolute-git-dir'])
   if (gitDir.code !== 0 || !(await exists(path.join(gitDir.stdout.trim(), MARKER)))) return false
   return (await git(dir, ['symbolic-ref', '-q', 'HEAD'])).code !== 0
+}
+
+/** 这个提交在某个分支、标签或远端跟踪分支里，删掉 worktree 不会丢 */
+async function onRef(git: GitResultFn, dir: string, commit: string): Promise<boolean> {
+  return (await out(git, dir, ['for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads/', 'refs/tags/', 'refs/remotes/'])) !== ''
 }
 
 /** 缺失或空目录 */
@@ -101,7 +107,7 @@ async function syncOne(git: GitResultFn, t: Target): Promise<{ record?: MountRec
   const inner = t.all.filter((o) => o.path.startsWith(`${t.repo.path}/`)).map((o) => o.path.slice(t.repo.path.length + 1))
   const files = changedFiles((await git(m.dir, ['status', '--porcelain', '-z', '--untracked-files=all'])).stdout, inner)
   if (files.length > 0) return { problem: `有 ${files.length} 个文件的改动没提交（${files.slice(0, FILES_SHOWN).join('、')}），没有更新。处理掉以后自动跟上` }
-  if ((await git(m.dir, ['merge-base', '--is-ancestor', head, tip])).code !== 0 && (await out(git, m.dir, ['for-each-ref', `--contains=${head}`, '--format=%(refname)', 'refs/heads/', 'refs/remotes/'])) === '') {
+  if ((await git(m.dir, ['merge-base', '--is-ancestor', head, tip])).code !== 0 && !(await onRef(git, m.dir, head))) {
     return { problem: `当前提交 ${head.slice(0, 7)} 不在任何分支上，没有更新` }
   }
   await out(git, m.dir, ['switch', '--quiet', '--detach', tip])
@@ -129,24 +135,50 @@ export async function syncSubRepoMounts(git: GitResultFn, o: Omit<Target, 'repo'
   return result
 }
 
+/** 现在卸掉会丢东西的原因；可以卸返回 undefined。git worktree remove 自己会拒绝有未提交改动的。 */
+async function lossIfRemoved(git: GitResultFn, dir: string): Promise<string | undefined> {
+  const head = await out(git, dir, ['rev-parse', 'HEAD'])
+  if (!(await onRef(git, dir, head))) return `当前提交 ${head.slice(0, 7)} 不在任何分支上`
+  // 里面被忽略的仓库不会让 git 拒绝删除
+  const inner = await findNestedRepos(dir, realDeps, { maxDepth: 4, hidden: true, descend: true })
+  return inner.length > 0 ? `里面还有别的仓库（${inner.join('、')}）` : undefined
+}
+
+const within = (p: string, root: string): boolean => {
+  const rel = path.relative(root, p)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 /**
- * 卸掉 app 挂的（归档、删除项目删 worktree 时）：不强制删除，有改动的保留；目录已经没了的清掉登记。
- * 返回还留着的记录。
+ * 卸掉 app 挂的（归档、删除项目删 worktree 之后调用，删之前的子仓库检查看得到它们）：会丢东西的、
+ * 在 keep（要删的 worktree）里且没删掉的保留；目录已经随 worktree 删掉的清掉登记。返回还留着的记录。
  */
-export async function unmountSubRepos(git: GitResultFn, records: readonly MountRecord[]): Promise<MountRecord[]> {
+export async function unmountSubRepos(git: GitResultFn, records: readonly MountRecord[], keep: readonly string[] = []): Promise<MountRecord[]> {
+  const roots = await Promise.all(keep.map((k) => realpath(k).catch(() => k)))
   const kept: MountRecord[] = []
+  // 里层在前
   for (const r of [...records].sort((a, b) => b.dir.length - a.dir.length)) {
     if (!(await exists(r.repo))) continue
-    if (await exists(r.dir)) {
+    if (!(await exists(r.dir))) {
+      await git(r.repo, ['worktree', 'remove', r.dir])
+      continue
+    }
+    try {
       if (!(await owned(git, r.dir))) continue
-      if ((await git(r.repo, ['worktree', 'remove', r.dir])).code !== 0) kept.push(r)
-    } else await git(r.repo, ['worktree', 'remove', r.dir])
+      if (roots.some((root) => within(r.dir, root)) || (await lossIfRemoved(git, r.dir)) !== undefined || (await git(r.repo, ['worktree', 'remove', r.dir])).code !== 0) kept.push(r)
+    } catch {
+      kept.push(r)
+    }
   }
   return kept
 }
 
-/** 卸掉这个项目记录过的（记录在项目数据目录里） */
-export async function unmountProjectSubRepos(projectDir: string): Promise<void> {
-  const kept = await unmountSubRepos(realGit(), await readMounts(projectDir))
-  for (const k of kept) console.warn(`[子仓库] 没能卸掉 ${k.dir}，保留`)
+/** 卸掉这个项目记录过的（记录在项目数据目录里）。失败只记日志，不打断归档、删除。 */
+export async function unmountProjectSubRepos(projectDir: string, keep: readonly string[]): Promise<void> {
+  try {
+    const kept = await unmountSubRepos(realGit(), await readMounts(projectDir), keep)
+    for (const k of kept) console.warn(`[子仓库] 保留 ${k.dir}，没有卸掉`)
+  } catch (e) {
+    console.warn(`[子仓库] 卸掉失败：${e instanceof Error ? e.message : String(e)}`)
+  }
 }
