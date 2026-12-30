@@ -54,7 +54,7 @@ export function ReleaseBanner(): React.JSX.Element | null {
               日志：<span className="mono">{info.logFile}</span>
             </>
           ) : null}
-          {hint !== undefined ? <span data-testid="release-full-test"> {hint}。</span> : null}
+          {hint !== undefined ? <span data-testid="release-full-test">；{hint}</span> : null}
         </span>
         <span className="update-banner-actions">
           {hint !== undefined && !fullTest?.current && fullTest?.mergedSincePass !== 0 ? (
