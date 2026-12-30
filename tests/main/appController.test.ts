@@ -4635,10 +4635,12 @@ describe('智能 Profile：网络变化暂停 / 确认恢复 / 取消（TK-333�
     expect(texts.some((t) => t.includes('已确认网络 192.168.1.1（MAC 11:22:33:44:55:66，en0）：智能 Profile 自动 使用静态 Profile 家里（已保存映射）'))).toBe(true)
     expect((await controller.listEvents(2)).some((e) => e.text.includes('智能 Profile'))).toBe(false)
 
-    // 回到原网络：确认框直接给出映射
+    // 回到确认过的网络（IP + MAC 都匹配）：不弹框，自动换回「公司」并重启会话（D-148）
     gw = GW_A
     await detect()
-    expect(controller.smartNetwork.view().pending[0]?.mapped).toBe('公司')
+    expect(controller.smartNetwork.view().pending).toEqual([])
+    expect(rtOf('alpha', 'worker-1')?.networkHold).toBeUndefined()
+    expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'opus' })
   })
 
   it('取消：终止全部 agent 并退出；下次启动时确认前不启动使用该智能 Profile 的会话', async () => {

@@ -227,7 +227,7 @@ export function SmartProfilesSection({ view, createSeq }: { view: SettingsView; 
   return (
     <div className="smart-profiles" data-testid="smart-profiles">
       <h4 className="settings-subhead">智能 Profile</h4>
-      <p className="hint">智能 Profile 不直接配置槽位，而是按当前网络（默认网关的 IP + MAC）选用一个静态 Profile。网络变化时，使用它的会话先暂停，弹窗确认后再继续。</p>
+      <p className="hint">智能 Profile 不直接配置槽位，而是按当前网络（默认网关的 IP + MAC）选用一个静态 Profile。IP 和 MAC 都取到的网络，第一次确认后会自动切换；新网络，或只有 IP 的网络，切换时先暂停使用它的会话，弹窗确认后再继续。</p>
       {net?.localNetwork === 'unresolved' ? (
         <p className="hint" data-testid="local-network-unresolved">
           暂时没取到网关 MAC（本地网络权限正常，可能网关还没应答），目前只按网关 IP 识别；下次检测会重试。
