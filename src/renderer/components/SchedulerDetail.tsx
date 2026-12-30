@@ -253,7 +253,7 @@ function TemplateSection({ sc }: { sc: Scheduler }): React.JSX.Element {
 /** 计划任务设置（TK-282，D-52）：顶部分区标签切换——概览 / 触发规则 / 任务模板 / 运行记录 / 危险操作。 */
 export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
   const refreshBoard = useStore((st) => st.refreshBoard)
-  const closeDetail = useStore((st) => st.closeDetail)
+  const followDetail = useStore((st) => st.followDetail)
   const now = new Date(useNow())
   const chat = useOpensChat(sc.id)
   const [tab, setTab] = useDrawerTab(SCHEDULER_TABS, chat ? 'chat' : undefined)
@@ -474,12 +474,13 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
                   type="button"
                   className="btn small danger"
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    const from = useStore.getState().detailRef
                     void act(async () => {
                       await window.flagship.archiveScheduler(sc.id)
-                      closeDetail()
+                      followDetail(from, null)
                     }, '归档失败')
-                  }
+                  }}
                 >
                   确认归档
                 </button>

@@ -716,7 +716,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
 }
 
 function NewWorkerForm(): React.JSX.Element {
-  const closeDetail = useStore((st) => st.closeDetail)
+  const followDetail = useStore((st) => st.followDetail)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -726,6 +726,7 @@ function NewWorkerForm(): React.JSX.Element {
   const submit = async (v: WorkerConfigValue): Promise<void> => {
     setBusy(true)
     setError(null)
+    const from = useStore.getState().detailRef
     try {
       await window.flagship.addWorker({
         model: v.model,
@@ -735,7 +736,7 @@ function NewWorkerForm(): React.JSX.Element {
         ...(v.contextLimit ? { contextLimit: v.contextLimit } : {}),
         ...(v.profileSlot ? { profileSlot: v.profileSlot } : {})
       })
-      closeDetail()
+      followDetail(from, null)
     } catch (e) {
       setError(`新增失败：${errMsg(e)}`)
       setBusy(false)
@@ -799,6 +800,7 @@ function DisplayNameField({ role, config }: { role: string; config: SessionConfi
 function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): React.JSX.Element {
   const select = useStore((st) => st.select)
   const closeDetail = useStore((st) => st.closeDetail)
+  const followDetail = useStore((st) => st.followDetail)
   const sessionAction = useStore((st) => st.sessionAction)
   const project = useStore((st) => st.projects.find((p) => p.slug === st.currentSlug))
   const config = sessionConfigOf(project, s.role)
@@ -859,9 +861,10 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
   const remove = async (): Promise<void> => {
     setBusy(true)
     setError(null)
+    const from = useStore.getState().detailRef
     try {
       await window.flagship.removeWorker(s.role)
-      closeDetail()
+      followDetail(from, null)
     } catch (e) {
       setError(`删除失败：${errMsg(e)}`)
       setConfirmDelete(false)
