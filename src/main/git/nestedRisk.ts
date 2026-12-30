@@ -256,13 +256,66 @@ async function archiveOnlyRisks(s: Scan, worktrees: readonly string[]): Promise<
   }
   // 不存在的项跳过（归档中途可能已被清理项删掉；缺失的打包项由复制步骤报告）
   const gone = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === 'ENOENT'
-  /** 链接指向要删的内容、且那内容没打包：提示（链接本身照常保存） */
+  // 要删的 worktree（真实路径）：里面的内容只有不会随归档保存、又没打包的才会丢（TK-682）
+  const doomedTrees = new Set(await Promise.all(worktrees.map(realpathOr)))
+  const split = (o: string): string[] => o.split('\0').filter((f) => f !== '')
+  const untrackedCache = new Map<string, Promise<string[]>>()
+  /** 要删的 worktree 里未被忽略的未跟踪项（会原样放进 files/，TK-521）。每个 worktree 只查一次。 */
+  const untrackedIn = (wt: string): Promise<string[]> => {
+    let r = untrackedCache.get(wt)
+    if (r === undefined) {
+      r = s.deps.run(wt, ['ls-files', '--others', '--exclude-standard', '-z']).then(split)
+      untrackedCache.set(wt, r)
+    }
+    return r
+  }
+  const savedCache = new Map<string, Promise<Set<string>>>()
+  /**
+   * 要删的 worktree 里会随归档保存的内容：未被忽略的未跟踪项，加上已跟踪的文件（已提交，或未提交改动的 patch）。
+   * 只在有链接指向它时才查（省进程），每个 worktree 只查一次。目录项以 / 结尾（嵌套的仓库）。
+   */
+  const savedIn = (wt: string): Promise<Set<string>> => {
+    let r = savedCache.get(wt)
+    if (r === undefined) {
+      r = Promise.all([untrackedIn(wt), s.deps.run(wt, ['ls-files', '--cached', '-z']).then(split)]).then(([untracked, cached]) => new Set([...cached, ...untracked]))
+      savedCache.set(wt, r)
+    }
+    return r
+  }
+  /**
+   * 目标在要删的内容里，删掉后内容会丢（链接本身照常保存）：
+   * 清理项不在 git 里，没打包就丢；要删的 worktree 里，目标不存在则无内容可丢，目标是文件则看它会不会随归档保存，
+   * 目标是目录则逐个文件看，只要有一个不会保存就丢。查不了的抛出，由调用方当作有风险。
+   */
+  const lostIn = async (owner: string, target: string): Promise<boolean> => {
+    if (!doomedTrees.has(owner)) return true
+    if (!(await s.deps.fs.exists(target))) return false
+    const saved = await savedIn(owner)
+    // 路径本身或它的某个上级目录（嵌套仓库）在保存的内容里
+    const savedPath = (p: string): boolean => {
+      if (saved.has(p)) return true
+      const seg = p.split('/')
+      return seg.some((_, i) => i > 0 && saved.has(`${seg.slice(0, i).join('/')}/`))
+    }
+    const unsavedUnder = async (abs: string, rel: string): Promise<boolean> => {
+      if (rel !== '' && saved.has(`${rel}/`)) return false
+      if (!(await fs.lstat(abs)).isDirectory()) return !savedPath(rel)
+      for (const e of await fs.readdir(abs)) {
+        if (e === '.git') continue
+        if (await unsavedUnder(path.join(abs, e), rel === '' ? e : `${rel}/${e}`)) return true
+      }
+      return false
+    }
+    return unsavedUnder(target, path.relative(owner, target).split(path.sep).join('/'))
+  }
+  /** 链接指向要删的内容、且那内容没打包、会丢：提示（链接本身照常保存） */
   const linkRisk = async (dir: string, full: string): Promise<void> => {
     const raw = await fs.readlink(full).catch((e: unknown) => (gone(e) ? undefined : Promise.reject(e)))
     if (raw === undefined) return
     const target = await realpathOr(path.resolve(dir, raw))
     const owner = ownerOf(target)
-    if (owner !== undefined && !packedBy(target)) out.push(risk(owner, '', 'link', 1, [`${full} → ${target}`], `${full}\0${target}`))
+    if (owner === undefined || packedBy(target)) return
+    if (await lostIn(owner, target)) out.push(risk(owner, '', 'link', 1, [`${full} → ${target}`], `${full}\0${target}`))
   }
   const walk = async (root: string, dir: string): Promise<void> => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((e: unknown) => (gone(e) ? [] : Promise.reject(e)))
@@ -285,12 +338,11 @@ async function archiveOnlyRisks(s: Scan, worktrees: readonly string[]): Promise<
       out.push(failedRisk(root, '', e))
     }
   }
-  // worktree 里未跟踪的链接会随未提交改动保存（TK-521）：目标在要删的内容里且没打包，同样提示
+  // worktree 里未跟踪的链接会随未提交改动保存（TK-521）：目标在要删的内容里且会丢，同样提示
   for (const dir of worktrees) {
     if (!(await s.deps.fs.exists(dir))) continue
     try {
-      const files = (await s.deps.run(dir, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => f !== '')
-      for (const f of files) {
+      for (const f of await untrackedIn(dir)) {
         const full = path.join(dir, f)
         if ((await fs.lstat(full).catch(() => undefined))?.isSymbolicLink()) await linkRisk(dir, full)
       }

@@ -348,6 +348,12 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
     // 大小与剩余空间不是这里要测的：不跑 du（省进程）
     const quick = (over: Partial<ArchiveOps> = {}): ArchiveOps => ops({ dirBytes: async () => 0, freeBytes: async () => Number.MAX_SAFE_INTEGER, ...over })
     const planWithExtra = (): ResolvedPlan => ({ include: [{ path: extra, reason: '测试', kind: 'dir' }], cleanup: [] })
+    /** worker-1 里一个被 git 忽略的文件：删掉就丢（TK-682） */
+    const ignoredFile = async (): Promise<string> => {
+      await fs.appendFile(path.join(repo, '.git', 'info', 'exclude'), 'ignored.log\n')
+      await fs.writeFile(path.join(wtRoot, 'worker-1', 'ignored.log'), 'ig\n')
+      return path.join(wtRoot, 'worker-1', 'ignored.log')
+    }
     beforeEach(async () => {
       extra = path.join(tmp, 'extra')
       await fs.mkdir(extra)
@@ -355,7 +361,7 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
     })
 
     it('打包项里的链接指向会删的 worktree 内容：确认前列出；确认后只保存链接本身，不跟随', async () => {
-      const target = path.join(wtRoot, 'worker-1', 'a.txt')
+      const target = await ignoredFile()
       await fs.symlink(target, path.join(extra, 'link-to-wt'))
       const risk = (await previewArchive(project(), quick(), [extra])).risks?.find((r) => r.kind === 'link')
       expect(risk?.details[0]).toContain(target)
@@ -366,23 +372,39 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
       expect(entries.some((e) => e.startsWith('extra/0-extra/link-to-wt/'))).toBe(false)
     })
 
-    it('worktree 里未跟踪的链接指向要删的内容：随未提交改动保存，确认前列出', async () => {
-      const dirty = path.join(wtRoot, 'worker-1', 'dirty.txt')
-      await fs.symlink(dirty, path.join(wtRoot, 'worker-1', 'link-dirty'))
+    it('worktree 里未跟踪的链接指向被忽略的内容：链接随未提交改动保存，确认前列出', async () => {
+      const ignored = await ignoredFile()
+      await fs.symlink(ignored, path.join(wtRoot, 'worker-1', 'link-ignored'))
       const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
-      expect(risk?.details[0]).toContain(dirty)
+      expect(risk?.details[0]).toContain(ignored)
       await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
       const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), undefined)
       const entries = await listTar(r.info.archivePath)
-      expect(entries).toContain('worktrees/demo-worker-1/files/link-dirty')
+      expect(entries).toContain('worktrees/demo-worker-1/files/link-ignored')
     })
 
-    it('数据目录里的链接指向要删的内容：确认前列出', async () => {
-      const dirty = path.join(wtRoot, 'worker-1', 'dirty.txt')
-      await fs.symlink(dirty, path.join(projectDir, 'tasks', 'link.md'))
+    it('数据目录里的链接指向被忽略的内容：确认前列出', async () => {
+      const ignored = await ignoredFile()
+      await fs.symlink(ignored, path.join(projectDir, 'tasks', 'link.md'))
       const risk = (await previewArchive(project(), quick(), [])).risks?.find((r) => r.kind === 'link')
-      expect(risk?.details[0]).toContain(dirty)
+      expect(risk?.details[0]).toContain(ignored)
       await expect(archiveProjectData(project(), quick(), undefined)).rejects.toThrow('未删除')
+    })
+
+    it('链接指向已提交的文件、或会随未提交改动保存的未跟踪文件：不提示', async () => {
+      await fs.symlink(path.join(wtRoot, 'worker-1', 'a.txt'), path.join(projectDir, 'tasks', 'to-committed.md'))
+      await fs.symlink(path.join(wtRoot, 'worker-1', 'dirty.txt'), path.join(projectDir, 'tasks', 'to-dirty.md'))
+      const risks = (await previewArchive(project(), quick(), [])).risks ?? []
+      expect(risks.filter((r) => r.kind === 'link')).toEqual([])
+    })
+
+    it('清理项里没打包的内容：链接指向它，确认前列出', async () => {
+      const cleanme = path.join(tmp, 'cleanme')
+      await fs.mkdir(cleanme)
+      await fs.writeFile(path.join(cleanme, 'x.txt'), 'x\n')
+      await fs.symlink(path.join(cleanme, 'x.txt'), path.join(extra, 'link-cleanme'))
+      const risk = (await previewArchive(project(), quick(), [extra], [cleanme])).risks?.find((r) => r.kind === 'link')
+      expect(risk?.details[0]).toContain(path.join(cleanme, 'x.txt'))
     })
 
     it('链接指向别处（不会删）：不提示', async () => {
@@ -393,16 +415,19 @@ describe('按归档清单额外打包 / 清理（归档前沟通 §11）', () =>
       expect(risks.filter((r) => r.kind === 'link')).toEqual([])
     })
 
-    realOnly('打包项里的管道：确认前列出；确认「不要了」后跳过，其余照常打包', async () => {
+    // 打包项与数据目录里各一个管道：确认前都列出；确认「不要了」后都跳过，其余照常打包（TK-682）
+    realOnly('打包项与数据目录里的管道：确认前列出；确认「不要了」后跳过，其余照常打包', async () => {
       await run('mkfifo', [path.join(extra, 'pipe')])
-      const risk = (await previewArchive(project(), quick(), [extra])).risks?.find((r) => r.kind === 'special')
-      expect(risk?.details).toEqual([path.join(extra, 'pipe')])
+      await run('mkfifo', [path.join(projectDir, 'tasks', 'pipe')])
+      const risks = (await previewArchive(project(), quick(), [extra])).risks?.filter((r) => r.kind === 'special') ?? []
+      expect(risks.map((r) => r.details[0]).sort()).toEqual([path.join(extra, 'pipe'), path.join(projectDir, 'tasks', 'pipe')].sort())
       await expect(archiveProjectData(project(), quick(), planWithExtra())).rejects.toThrow('套接字或管道')
-      const r = await archiveProjectData(project(), quick({ discard: [risk?.id ?? ''] }), planWithExtra())
+      const r = await archiveProjectData(project(), quick({ discard: risks.map((x) => x.id) }), planWithExtra())
       const entries = await listTar(r.info.archivePath)
       expect(entries).toContain('extra/0-extra/keep.txt')
+      expect(entries).toContain('tasks/TK-1.md')
       expect(entries.some((e) => e.includes('pipe'))).toBe(false)
-      expect(r.manifest.discardedNested?.map((d) => d.kind)).toEqual(['special'])
+      expect(r.manifest.discardedNested?.map((d) => d.kind)).toEqual(['special', 'special'])
     })
   })
 
