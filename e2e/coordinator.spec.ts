@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 跨项目协调者（docs/requirements/coordinator.md）：总开关、总览与项目窗口两处对话、编号跳转、草稿不丢、memory。claude 用 stub。 */
+/** 跨项目协调者（docs/requirements/coordinator.md）：总开关、总览与项目窗口的浮动窗口、各种关闭与不关闭、编号跳转、草稿不丢、memory。claude 用 stub。 */
 
 let app: AppInstance
 
@@ -44,6 +44,21 @@ const ask = async (page: Page, text: string): Promise<void> => {
   await page.getByTestId('coordinator-input').press('Enter')
 }
 
+const expectCentered = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => {
+      const box = await page.getByTestId('coordinator-float').boundingBox()
+      const view = await page.evaluate(() => {
+        const w = globalThis as unknown as { innerWidth: number; innerHeight: number }
+        return { width: w.innerWidth, height: w.innerHeight }
+      })
+      if (!box) return false
+      const inside = box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height
+      return inside && Math.abs(box.x * 2 + box.width - view.width) <= 2 && Math.abs(box.y * 2 + box.height - view.height) <= 2
+    })
+    .toBe(true)
+}
+
 test('默认关闭：两处都没有入口', async () => {
   await createProjectViaUi(app.window, { name: 'Kappa', repoPath: app.env.repoPath })
   await expect(app.window.getByTestId('open-overview')).toBeVisible()
@@ -64,9 +79,20 @@ test('打开开关 → 在总览里提问 → 收到回答 → 点编号跳到�
   await expect.poll(() => main.evaluate(async () => (await (globalThis as unknown as { flagship: { getSettings(): Promise<{ settings: { coordinator?: boolean } }> } }).flagship.getSettings()).settings.coordinator)).toBe(true)
 
   const overview = await openOverview()
-  await expect(overview.getByTestId('coordinator')).toBeVisible()
-  await overview.getByTestId('coordinator-close').click()
+  // 总览打开时默认不显示
   await expect(overview.getByTestId('coordinator')).toHaveCount(0)
+  await overview.getByTestId('overview-open-coordinator').click()
+  await expect(overview.getByTestId('coordinator-input')).toBeFocused()
+  await expectCentered(overview)
+  await overview.getByTestId('coordinator-close').click()
+  await expect(overview.getByTestId('coordinator')).toBeHidden()
+  await overview.keyboard.press('Meta+Shift+KeyE')
+  await expect(overview.getByTestId('coordinator-input')).toBeFocused()
+  await overview.keyboard.press('Escape')
+  await expect(overview.getByTestId('coordinator')).toBeHidden()
+  await overview.keyboard.press('Meta+Shift+KeyE')
+  await overview.mouse.click(8, 200)
+  await expect(overview.getByTestId('coordinator')).toBeHidden()
   await overview.keyboard.press('Meta+Shift+KeyE')
   await expect(overview.getByTestId('coordinator-input')).toBeFocused()
   await ask(overview, '/tool task_get {"project":"kappa","id":"TK-1"}')
@@ -83,22 +109,101 @@ test('打开开关 → 在总览里提问 → 收到回答 → 点编号跳到�
   await expect(main.getByTestId('detail-drawer')).toContainText('导出报表', { timeout: 30_000 })
 })
 
-test('项目窗口左栏底部也能打开：同一段对话、草稿还在、点编号不会关掉面板', async () => {
+test('项目窗口左栏底部也能打开：同一段对话、草稿还在、点编号跳到详情时让开', async () => {
   const main = app.window
   await main.keyboard.press('Meta+Shift+KeyE')
   await expect(main.getByTestId('coordinator-input')).toBeFocused()
-  await main.getByTestId('coordinator-close').click()
-  await expect(main.getByTestId('coordinator-pane')).toHaveCount(0)
+  await main.keyboard.press('Meta+Shift+KeyE')
+  await expect(main.getByTestId('coordinator-float')).toBeHidden()
   await main.getByTestId('open-coordinator').click()
-  await expect(main.getByTestId('coordinator-pane')).toBeVisible()
+  await expect(main.getByTestId('coordinator-float')).toBeVisible()
+  await expectCentered(main)
   await expect(main.getByTestId('coordinator-input')).toHaveValue('没写完的问题')
   await expect(main.locator('[data-testid="coordinator-msg-assistant"] a[data-ref="kappa/TK-1"]')).toBeVisible()
   await ask(main, '你好')
   await expect(main.getByTestId('coordinator-msg-assistant').last()).toContainText('收到：你好', { timeout: 30_000 })
   await main.getByTestId('coordinator-input').fill('又一句草稿')
-  await main.locator('[data-testid="coordinator-msg-assistant"] a[data-ref="kappa/TK-1"]').click()
-  await expect(main.getByTestId('coordinator-input')).toHaveValue('又一句草稿')
   await main.screenshot({ path: screenshotPath('630-coordinator-project') })
+  // 点编号跳到本窗口的详情：浮动窗口让开
+  await main.locator('[data-testid="coordinator-msg-assistant"] a[data-ref="kappa/TK-1"]').click()
+  await expect(main.getByTestId('coordinator-float')).toBeHidden()
+  await expect(main.getByTestId('detail-drawer')).toContainText('导出报表', { timeout: 30_000 })
+})
+
+test('关闭与不关闭：快捷键移走焦点、点外面、Esc、输入法、切走窗口；草稿和进行中的回答都还在', async () => {
+  const main = app.window
+  const float = main.getByTestId('coordinator-float')
+  const input = main.getByTestId('coordinator-input')
+  const open = async (): Promise<void> => {
+    await main.keyboard.press('Meta+Shift+KeyE')
+    await expect(input).toBeFocused()
+  }
+  await open()
+  await expect(input).toHaveValue('又一句草稿')
+
+  // 输入法选词时按 Esc、窗口失焦都不关
+  await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await main.evaluate(() => (globalThis as unknown as { dispatchEvent(e: unknown): void; Event: new (t: string) => unknown }).dispatchEvent(new (globalThis as unknown as { Event: new (t: string) => unknown }).Event('blur')))
+  await expect(float).toBeVisible()
+  // 点里面、操作下拉框不关
+  await main.getByTestId('coordinator-config-toggle').click()
+  await main.getByTestId('coordinator-slot').focus()
+  await expect(float).toBeVisible()
+  await main.getByTestId('coordinator-config-toggle').click()
+
+  // ⌘E：焦点到主入口
+  await input.focus()
+  await main.keyboard.press('Meta+KeyE')
+  await expect(float).toBeHidden()
+
+  // ⌘1：焦点到详情面板
+  await open()
+  await main.keyboard.press('Meta+Digit1')
+  await expect(float).toBeHidden()
+  await expect(main.getByTestId('detail-drawer')).toBeVisible()
+
+  // 手动关闭后焦点回到打开前的位置（先收起详情面板，免得它盖住输入框）
+  await main.keyboard.press('Meta+KeyE')
+  await expect(main.getByTestId('detail-drawer')).toBeHidden()
+  const composer = main.locator('.center textarea').first()
+  await composer.click()
+  await open()
+  await main.keyboard.press('Escape')
+  await expect(float).toBeHidden()
+  await expect(composer).toBeFocused()
+
+  // 点外面：那次点击照常生效
+  await open()
+  await composer.click()
+  await expect(float).toBeHidden()
+  await expect(composer).toBeFocused()
+
+  // 回答进行中关掉，不中断
+  await open()
+  await ask(main, '关着也要答完')
+  await main.keyboard.press('Escape')
+  await expect(float).toBeHidden()
+  await expect(main.getByTestId('coordinator-msg-assistant').last()).toContainText('收到：关着也要答完', { timeout: 30_000 })
+  await open()
+  await input.fill('又一句草稿')
+})
+
+test('最小窗口尺寸下不超出边界', async () => {
+  const main = app.window
+  const resize = (size: [number, number] | null): Promise<[number, number]> =>
+    app.electronApp.evaluate(({ BrowserWindow }, next) => {
+      const w = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().endsWith('#overview'))
+      if (!w) throw new Error('没有项目窗口')
+      const before = w.getSize() as [number, number]
+      const [mw, mh] = w.getMinimumSize()
+      w.setSize(...(next ?? [mw || 800, mh || 500]))
+      return before
+    }, size)
+  const before = await resize(null)
+  await expectCentered(main)
+  await expect(main.getByTestId('coordinator-send')).toBeInViewport()
+  await main.screenshot({ path: screenshotPath('640-coordinator-min-window') })
+  await resize(before)
 })
 
 test('能看和改 memory 与模型', async () => {
@@ -121,7 +226,7 @@ test('关掉开关：入口和面板都消失，重新打开后对话还在', as
   const main = app.window
   const set = (v: boolean | null): Promise<unknown> => main.evaluate((x) => (globalThis as unknown as { flagship: { updateSettings(p: unknown): Promise<unknown> } }).flagship.updateSettings({ coordinator: x }), v)
   await set(null)
-  await expect(main.getByTestId('coordinator-pane')).toHaveCount(0)
+  await expect(main.getByTestId('coordinator-float')).toHaveCount(0)
   await expect(main.getByTestId('open-coordinator')).toHaveCount(0)
   await set(true)
   await main.getByTestId('open-coordinator').click()

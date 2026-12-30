@@ -15,7 +15,7 @@ import { useArchiveRequests } from '../archiveRequests'
 import { useStore } from '../store'
 import { shortcutKeys } from '@shared/shortcutRegistry'
 import { COORDINATOR_NAME } from '@shared/coordinator'
-import { CoordinatorChat } from '../components/CoordinatorChat'
+import { CoordinatorFloat } from '../components/CoordinatorChat'
 import { useCoordinator, useCoordinatorShortcut } from '../coordinatorStore'
 import { TitleBar } from '../components/TitleBar'
 import { useAppStatusFeeds } from '../useAppStatusFeeds'
@@ -40,23 +40,6 @@ function loadArchivedExpanded(): boolean {
 function saveArchivedExpanded(expanded: boolean): void {
   try {
     localStorage.setItem(ARCHIVED_GROUP_KEY, expanded ? '1' : '0')
-  } catch {
-    // 存储不可用时仅本次运行有效
-  }
-}
-
-/** 协调者面板是否展开：默认展开，记住用户的选择。 */
-const COORDINATOR_OPEN_KEY = 'flagship.overview.coordinatorOpen'
-function loadCoordinatorOpen(): boolean {
-  try {
-    return localStorage.getItem(COORDINATOR_OPEN_KEY) !== '0'
-  } catch {
-    return true
-  }
-}
-function saveCoordinatorOpen(open: boolean): void {
-  try {
-    localStorage.setItem(COORDINATOR_OPEN_KEY, open ? '1' : '0')
   } catch {
     // 存储不可用时仅本次运行有效
   }
@@ -183,12 +166,7 @@ export function OverviewApp(): React.JSX.Element {
   const initCoordinator = useCoordinator((s) => s.init)
   useEffect(() => initCoordinator(), [initCoordinator])
   const coordinatorOn = useCoordinator((s) => s.enabled)
-  const [coordinatorOpen, setCoordinatorOpen] = useState(loadCoordinatorOpen)
-  const showCoordinator = useCallback((open: boolean): void => {
-    saveCoordinatorOpen(open)
-    setCoordinatorOpen(open)
-  }, [])
-  useCoordinatorShortcut(useCallback(() => showCoordinator(true), [showCoordinator]))
+  useCoordinatorShortcut()
   const main = (
     <div className="overview" data-testid="overview">
       {/* 项目都在后台运行时，智能 Profile 的网络确认框在总览窗口弹出（TK-333） */}
@@ -196,8 +174,8 @@ export function OverviewApp(): React.JSX.Element {
       <ArchiveDialog />
       <div className="overview-head">
         <h2>跨项目总览</h2>
-        {coordinatorOn && !coordinatorOpen ? (
-          <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => showCoordinator(true)} data-testid="overview-open-coordinator">
+        {coordinatorOn ? (
+          <button type="button" className="btn small" title={`打开协调者（${shortcutKeys('coordinator')}）`} onClick={() => useCoordinator.getState().toggle()} data-testid="overview-open-coordinator" data-coordinator-toggle>
             {COORDINATOR_NAME}
           </button>
         ) : null}
@@ -216,16 +194,8 @@ export function OverviewApp(): React.JSX.Element {
   return (
     <div className="overview-shell">
       <TitleBar title="总览" />
-      {coordinatorOn && coordinatorOpen ? (
-        <div className="overview-with-coordinator">
-          {main}
-          <aside className="overview-coordinator">
-            <CoordinatorChat onClose={() => showCoordinator(false)} />
-          </aside>
-        </div>
-      ) : (
-        main
-      )}
+      {main}
+      <CoordinatorFloat />
     </div>
   )
 }
