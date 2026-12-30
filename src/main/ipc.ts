@@ -11,6 +11,7 @@ import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
+import { MAX_SUB_REPOS } from '../shared/subRepos'
 import { defaultSessions, validateSlug } from './store/projectStore'
 import { settingsPatch } from './settingsPatchSchema'
 import { readSetupChat } from './project/setupChatLog'
@@ -100,6 +101,8 @@ const projectSettingsPatch = z
     artifactDir: z.string().trim().max(500).nullable().optional(),
     directToArchitect: z.boolean().nullable().optional(),
     appMerge: z.boolean().nullable().optional(),
+    // 路径与分支的规则由 normalizeSubRepos 校验（需要主工作分支名）
+    subRepos: z.array(z.object({ path: z.string().max(500), branch: z.string().max(200).optional() }).strict()).max(MAX_SUB_REPOS).nullable().optional(),
     research: z.boolean().nullable().optional(),
     researchSlot: z.enum(MODEL_SLOTS).nullable().optional()
   })
@@ -606,6 +609,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
+  handle(IPC.subReposScan, (e) => c.subReposScan(e.sender.id))
+  handle(IPC.taskSubRepos, (e, id: unknown) => c.taskSubRepos(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>
     c.updateTaskDispatch(

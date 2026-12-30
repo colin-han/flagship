@@ -24,6 +24,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { StressService } from '../project/stressRuns'
 import type { AppMerger } from '../review/appMerger'
+import type { SubRepoService } from '../project/subRepoService'
 import type { ResearchService } from '../research/researchService'
 import type { MainTasks } from '../review/mainTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
@@ -310,6 +311,8 @@ export interface ProjectContext {
   integrationLocation?: () => Promise<IntegrationLocation>
   /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
+  /** 登记的子仓库：扫描、记录改动、合入核对 */
+  subRepos: SubRepoService
   /** 压力段（D-89 / TK-438）：待跑清单、空闲补跑通知、修复任务与发布拦截标记 */
   stress: StressService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */

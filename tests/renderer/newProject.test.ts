@@ -154,6 +154,15 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsFormProblem({ ...settingsFormOf(bare), appMerge: true })).toContain('需要先设置合并检查')
     expect(settingsFormProblem({ ...settingsFormOf({ ...cfg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toBeNull()
   })
+  it('子仓库：登记、改分支、取消登记；与 app 自动合并互斥；不合法的分支不能保存', () => {
+    const f = settingsFormOf(cfg)
+    expect(settingsPatchOf(cfg, { ...f, subRepos: [{ path: 'libs/web', branch: '' }] })).toEqual({ subRepos: [{ path: 'libs/web' }] })
+    const reg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'next' }] }
+    expect(settingsPatchOf(reg, settingsFormOf(reg))).toBeUndefined()
+    expect(settingsPatchOf(reg, { ...settingsFormOf(reg), subRepos: [] })).toEqual({ subRepos: null })
+    expect(settingsFormProblem({ ...f, subRepos: [{ path: 'libs/web', branch: 'a b' }] })).toContain('工作分支不合法')
+    expect(settingsFormProblem({ ...settingsFormOf({ ...reg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toContain('不能打开「app 自动合并」')
+  })
   it('autoHibernate：缺省开启；关闭 / 自定义分钟写入，回到默认清除为 null；分钟数校验', () => {
     const f = settingsFormOf(cfg)
     expect(f).toMatchObject({ hibernateEnabled: true, hibernateIdleMin: '' })

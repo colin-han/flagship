@@ -24,6 +24,7 @@ import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
 import { topicLayoutOf, type DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { formatWindow, normalizeSchedule } from '../../shared/schedule'
+import type { SubRepoChange } from '../../shared/subRepos'
 import { normalizeClaims, type TaskResourceClaim } from '../../shared/resources'
 import { withLock, writeFileAtomic } from './atomicFile'
 import type { EventLog, NewEvent } from './eventLog'
@@ -1189,6 +1190,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
+      /** 请求合并时记下的子仓库改动：整体替换（同时清掉上次的放行理由）；null 清除 */
+      subRepoChanges?: SubRepoChange[] | null
+      subRepoWaiver?: string
       /** 需要压力段（TK-438）：true / false 设置 */
       stressCheck?: boolean
       /** 待跑压力段（TK-438，仅 app）：设置；null 清除 */
@@ -1275,6 +1279,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         doc.mergeCommit = patch.mergeCommit
         delete doc.mergeUnknown
       }
+      if (patch.subRepoChanges !== undefined) {
+        if (patch.subRepoChanges) doc.subRepoChanges = patch.subRepoChanges
+        else delete doc.subRepoChanges
+        delete doc.subRepoWaiver
+      }
+      if (patch.subRepoWaiver !== undefined) doc.subRepoWaiver = patch.subRepoWaiver
       const now = new Date()
       const trace: string[] = []
       const fromPriority = doc.priority

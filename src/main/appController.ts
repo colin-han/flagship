@@ -84,6 +84,7 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { SubRepoCandidate, SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -808,6 +809,7 @@ export class AppController {
         return undefined
       },
       submitArchivePlan: (id, include, cleanup) => this.archiveRequests.submitPlan(ctx.cfg.slug, id, { include, cleanup }, session),
+      subRepos: ctx.subRepos,
       landMerge: (taskId, landing) => ctx.mergeDefer.landOrDefer(taskId, landing),
       research: {
         start: (i) => ctx.research.start(i),
@@ -1101,6 +1103,8 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
+  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
+  async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId, stress?: boolean): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log(stress)) ?? null }
   appMergeCancel(windowId: WindowId, taskId: string): void { this.requireBound(windowId).appMerge.cancel(taskId) }

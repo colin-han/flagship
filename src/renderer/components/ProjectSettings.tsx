@@ -16,6 +16,8 @@ import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
 import { sameMergeChecks } from '../mergeChecksLogic'
+import { sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '@shared/subRepos'
+import { SubReposEditor } from './SubReposEditor'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
@@ -86,6 +88,7 @@ export function ProjectSettings(): React.JSX.Element | null {
       // 附加提示词 / 合并检查变化：受影响的会话需重启才会读到新提示词（合并检查写进 reviewer 与 worker 的提示词）
       const keys = changedExtraKeys(project.extraPrompts, next.extraPrompts)
       if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', ...(next.appMerge ? [] : ['reviewer']))
+      if (!sameSubRepos(project.subRepos, next.subRepos)) keys.push('worker', 'reviewer')
       const roles = new Set(keys.flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
     } catch (err) {
@@ -340,13 +343,20 @@ export function ProjectSettings(): React.JSX.Element | null {
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">
-                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving} data-testid="setting-app-merge" />
+                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving || (form.subRepos.length > 0 && !form.appMerge)} data-testid="setting-app-merge" />
                 <span>{projectSettingLabel('appMerge')}</span>
               </label>
               <Hint
                 short="停用 reviewer，由 app 自己合并、执行上面的检查和压力段。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />
+              {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-blocked">{SUB_REPOS_BLOCK_APP_MERGE}</div> : null}
+              <h3 data-setting-id="subRepos">{projectSettingLabel('subRepos')}</h3>
+              <Hint
+                short="项目里还有别的 git 仓库时在这里登记。登记后，任务改过的仓库都合入各自的工作分支，才会标为「已合并」。"
+                more="worker 请求合并时，app 查它目录里每个登记的子仓库：有没提交的改动、提交不在任务分支上、仓库缺失，都会拒绝。工作分支留空 = 与主工作分支同名。合并仍由 reviewer 做，app 只核对有没有合入，不能证明检查跑过。保存后需重启 reviewer 与 worker 生效。"
+              />
+              <SubReposEditor value={form.subRepos} mainBranch={project.mainBranch} blocked={form.appMerge} disabled={saving} onChange={(subRepos) => patch({ subRepos })} />
               <h3 data-setting-id="quarantine">{projectSettingLabel('quarantine')}</h3>
               <Hint short="主工作目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">

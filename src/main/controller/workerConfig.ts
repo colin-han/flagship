@@ -6,6 +6,7 @@ import { ensureWorktree as realEnsureWorktree, resolveSessionCwd as realResolveS
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
+import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
@@ -337,6 +338,12 @@ export class WorkerConfigService {
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
       if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
+      if (patch.subRepos !== undefined) {
+        const list = normalizeSubRepos(patch.subRepos, cfg.mainBranch)
+        if (list) next.subRepos = list
+        else delete next.subRepos
+      }
+      if (next.appMerge && next.subRepos) throw new Error(cfg.appMerge ? APP_MERGE_BLOCKS_SUB_REPOS : SUB_REPOS_BLOCK_APP_MERGE)
       return next
     })
     ctx.sessions.setProjectSettings(saved)

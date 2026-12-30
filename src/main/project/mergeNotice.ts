@@ -74,6 +74,8 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
+  /** 放行子仓库核对的理由 */
+  subRepoWaiver?: string
   /** 快进哪个分支；不填 = 主工作分支（子任务合入父任务的分支） */
   target?: string
   /** 快进后怎么记录；不填 = 任务转为已合并 */
@@ -110,6 +112,8 @@ export interface MergeDeferDeps {
   resourceBusy?: () => string | undefined
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
   land?: (commit: string, target?: string) => Promise<LandingResult>
+  /** 快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
+  gate?: (taskId: string, landing: PendingLanding) => Promise<string | undefined>
   /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
   onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
@@ -129,10 +133,15 @@ export class MergeDeferTracker {
 
   constructor(private readonly deps: MergeDeferDeps) {}
 
-  private landSerial({ commit, target }: PendingLanding): Promise<LandingResult> {
+  private landSerial(taskId: string, landing: PendingLanding): Promise<LandingResult> {
+    const { commit, target } = landing
     const land = this.deps.land
     if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
-    const next = this.landing.then(() => land(commit, target))
+    const next = this.landing.then(async (): Promise<LandingResult> => {
+      // 合入父任务分支、同步主线不算「已合并」，不核对
+      const missing = target === undefined ? await this.deps.gate?.(taskId, landing) : undefined
+      return missing === undefined ? land(commit, target) : { kind: 'invalid', message: missing }
+    })
     this.landing = next.catch(() => undefined)
     return next
   }
@@ -142,7 +151,7 @@ export class MergeDeferTracker {
    * 返回本次尝试的结果（landed / stale / invalid 由调用方处理；blocked 已记下暂缓）。
    */
   async landOrDefer(taskId: string, landing: PendingLanding): Promise<LandingResult> {
-    const r = await this.landSerial(landing)
+    const r = await this.landSerial(taskId, landing)
     if (r.kind === 'blocked') {
       const prev = this.entries.get(taskId)
       this.entries.set(taskId, { reason: r.block, detail: r.detail, since: prev?.reason === r.block ? prev.since : this.deps.now(), land: landing })
@@ -259,7 +268,7 @@ export class MergeDeferTracker {
       return false
     }
     if (!this.entries.has(id)) return false // 等待期间被放弃
-    const r = await this.landSerial(landing)
+    const r = await this.landSerial(id, landing)
     if (r.kind === 'blocked') {
       if (!this.entries.has(id)) return false
       if (r.block !== d.reason) this.entries.set(id, { ...d, reason: r.block, detail: r.detail, since: this.deps.now() })

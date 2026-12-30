@@ -19,6 +19,7 @@ import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
 import { StressService } from '../project/stressRuns'
 import { AppMerger } from '../review/appMerger'
+import { SubRepoService } from '../project/subRepoService'
 import { createDecisionReviewer, decisionReviewRuntime } from '../review/decisionReview'
 import { researchUsageFile, reviewUsageFile } from '../cost/activityUsage'
 import { AppData } from '../research/appData'
@@ -316,7 +317,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, subRepos: undefined as unknown as SubRepoService, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, stress: undefined as unknown as StressService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -393,6 +394,16 @@ export class ContextFactory {
       this.h.wakeSession(ctx, r)
       this.h.injectorFor(ctx, r).enqueueOnce(key, text)
     }
+    ctx.subRepos = new SubRepoService({
+      cfg: () => ctx.cfg,
+      dir,
+      git: docGit.git,
+      mainDir: async () => (await integrationLocation()).dir,
+      sessionDir: async (s) => (await this.h.gitOps().resolveSessionCwd(ctx.cfg, s, this.h.worktreeBranchOpts(ctx.cfg.slug))).dir,
+      sessionOf: (name) => ctx.cfg.sessions.find((s) => ctx.sessionNames[s.role] === name),
+      appendEvent: (e) => events.append(e),
+      appActor: APP_EVENT_ACTOR
+    })
     ctx.mergeDefer = new MergeDeferTracker({
       git: docGit.git,
       now: Date.now,
@@ -406,8 +417,9 @@ export class ContextFactory {
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
       land: landMain,
+      gate: async (taskId, landing) => ctx.subRepos.gate(await board.getTask(taskId), { ...(landing.subRepoWaiver !== undefined ? { waiver: landing.subRepoWaiver } : {}), byApp: landing.onSettled !== undefined }),
       onLanded: async (taskId, landing, commit) => {
-        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
+        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}), ...(landing.subRepoWaiver !== undefined ? { subRepoWaiver: landing.subRepoWaiver } : {}) })
       },
       log: (m) => console.log(m)
     })

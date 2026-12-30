@@ -13,6 +13,7 @@ import { monitorLabel } from '../../shared/monitorIdentity'
 import { ROLE_SWITCH_KEYS, switchOn, type RoleSwitchKey } from '../../shared/roleSwitches'
 import { sessionLabel } from '../../shared/workerIdentity'
 import { mergeChecksSection, type MergeChecks } from '../../shared/mergeChecks'
+import { subReposSection, type SubRepoConfig } from '../../shared/subRepos'
 import type { ExtraPrompts, ProjectConfig } from '../../shared/types'
 import { profileSpec } from '../session/modelProvider'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -35,6 +36,8 @@ export interface PromptVars {
   extraPrompts?: ExtraPrompts
   /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
   mergeChecks?: MergeChecks
+  /** 登记的子仓库：只渲染进 reviewer / worker 提示词 */
+  subRepos?: SubRepoConfig[]
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
@@ -67,6 +70,7 @@ export function promptVarsFor(cfg: ProjectConfig, sessionNames: Record<string, s
     identities: Object.fromEntries(cfg.sessions.map((s) => [s.role, sessionLabel(s)])),
     ...(cfg.extraPrompts ? { extraPrompts: cfg.extraPrompts } : {}),
     ...(cfg.mergeChecks ? { mergeChecks: cfg.mergeChecks } : {}),
+    ...(cfg.subRepos ? { subRepos: cfg.subRepos } : {}),
     switches: ROLE_SWITCH_KEYS.filter((k) => switchOn(cfg, k))
   }
 }
@@ -215,7 +219,8 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const instr = tplName === 'monitor' ? monitorDirSection(vars.monitorDirs?.[role]) + monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
-  return `${out}${instr}${checks}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
+  const subRepos = tplName === 'reviewer' || tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, tplName, vars.mainBranch)) : ''
+  return `${out}${instr}${checks}${subRepos}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
 }
 
 function monitorDirSection(dir: string | undefined): string {

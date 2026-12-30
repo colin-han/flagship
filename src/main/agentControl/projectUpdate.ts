@@ -4,6 +4,7 @@ import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
 import type { ProjectIcon } from '../../shared/projectIcon'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
+import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '../../shared/subRepos'
 import type { ExtraPrompts, ProjectConfig, WorktreeSetup } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
 
@@ -28,6 +29,7 @@ export interface ProjectUpdateInput {
   mergeChecks?: MergeChecks | null
   directToArchitect?: boolean | null
   appMerge?: boolean | null
+  subRepos?: SubRepoConfig[] | null
 }
 
 export type ProjectField = keyof ProjectUpdateInput
@@ -51,7 +53,8 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   worktreeSetup: 'worktree 初始化钩子',
   mergeChecks: '合并前检查',
   directToArchitect: '消息直达 Architect',
-  appMerge: 'app 自动合并'
+  appMerge: 'app 自动合并',
+  subRepos: '子仓库'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
 
@@ -96,6 +99,8 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
     case 'directToArchitect':
     case 'appMerge':
       return v === true ? true : null // 关闭 = 不设置
+    case 'subRepos':
+      return (normalizeSubRepos(v, deps.project().mainBranch) ?? null) as unknown as JsonValue
     case 'icon':
     case 'autoHibernate':
       return v
@@ -117,6 +122,11 @@ export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateI
     if (JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(after))) continue
     ops.push({ target: p.slug, targetLabel: `项目 ${p.name}`, field: f, fieldLabel: FIELD_LABEL[f], before, after, ...(COMMAND_FIELDS.includes(f) ? { warn: true } : {}) })
   }
+  // 注定失败的请求不进入确认；逐项写入时先写 appMerge，所以取消登记和打开自动合并要分两次
+  const after = (f: ProjectField): JsonValue => ops.find((o) => o.field === f)?.after ?? null
+  if (after('appMerge') === true && p.subRepos?.length) throw new Error(SUB_REPOS_BLOCK_APP_MERGE)
+  const appMerge = input.appMerge === undefined ? p.appMerge === true : input.appMerge === true
+  if (appMerge && after('subRepos') !== null) throw new Error(APP_MERGE_BLOCKS_SUB_REPOS)
   if (ops.length === 0) throw new Error('没有任何改动（传入的值与当前值相同）')
   return { ops, level: ops.some((o) => (COMMAND_FIELDS as readonly string[]).includes(o.field)) ? 'R2' : 'R1' }
 }
