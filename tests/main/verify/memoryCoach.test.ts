@@ -81,6 +81,8 @@ describe('按漏选改 memory', () => {
     expect(await content()).toBe(`${USER_TEXT.trimEnd()}\n\n${(await content()).slice((await content()).indexOf(RULES_HEADING))}`)
     expect(await content()).toContain(`- ${RULE}`)
     expect(told).toEqual([expect.stringContaining('没想到弹层高度')])
+    expect(told[0]).toContain('对 1 个历史问题重新选过，都能选到')
+    expect((await c.view()).changes[0].unreplayed).toBeUndefined()
     for (const x of ['超出弹层', '说明', `${KEYS} › 甲`]) expect(asked[0]).toContain(x)
     expect(asked[0]).not.toContain('后来发现')
     expect(selected[0].background).not.toContain('后来发现')
@@ -111,7 +113,21 @@ describe('按漏选改 memory', () => {
     await c.addMiss(miss(records[0]))
     await c.next(signal)
     expect(selected.map((s) => s.taskId)).toEqual(['TK-1', ...Array.from({ length: MAX_REPLAYS - 1 }, (_, i) => `TK-${20 - i}`)])
-    expect(told).toHaveLength(1)
+    // 到上限照常采用，但要写明还有多少没回放（提交找不到的也算）
+    expect((await c.view()).changes[0]).toMatchObject({ replayed: MAX_REPLAYS, unreplayed: 21 - MAX_REPLAYS })
+    expect(told).toEqual([expect.stringContaining(`回放了 ${MAX_REPLAYS} 个历史问题，还有 ${21 - MAX_REPLAYS} 个没回放`)])
+    expect(told[0]).not.toContain('都能选到')
+  })
+
+  it('没到上限、但有提交找不到而跳过的：同样写明', async () => {
+    records.push(...[2, 3].map((n) => record(n, `TK-${n}`, { outcome: 'failed', stable: [`${KEYS} › 甲`] })))
+    gone = ['head3']
+    const c = coach()
+    await c.addMiss(miss(records[0]))
+    await c.next(signal)
+    expect((await c.view()).changes[0]).toMatchObject({ replayed: 2, unreplayed: 1 })
+    expect(told[0]).toContain('回放了 2 个历史问题，还有 1 个没回放')
+    expect(told[0]).not.toContain('都能选到')
   })
 
   it('没有可复用的规律、太长、已经有了：不改', async () => {
