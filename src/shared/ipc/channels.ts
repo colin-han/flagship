@@ -23,6 +23,7 @@ export const IPC = {
   coordinatorView: 'flagship:coordinatorView',
   coordinatorSend: 'flagship:coordinatorSend',
   coordinatorRetry: 'flagship:coordinatorRetry',
+  coordinatorMarkRead: 'flagship:coordinatorMarkRead',
   coordinatorStop: 'flagship:coordinatorStop',
   coordinatorOpenRef: 'flagship:coordinatorOpenRef',
   coordinatorMemory: 'flagship:coordinatorMemory',

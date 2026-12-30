@@ -304,6 +304,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.coordinatorSend, (_e, id: unknown, text: unknown) => c.coordinator.send(parse(z.string().uuid(), id, 'id'), parse(z.string().min(1).max(100_000), text, 'text')))
   handle(IPC.coordinatorRetry, (_e, id: unknown) => c.coordinator.retry(parse(z.string().uuid(), id, 'id')))
   handle(IPC.coordinatorStop, () => c.coordinator.stop())
+  handle(IPC.coordinatorMarkRead, () => c.coordinator.markRead())
   handle(IPC.coordinatorOpenRef, (_e, slug: unknown, ref: unknown) => c.coordinator.openRef(slugArg(slug), parse(z.string().regex(/^(TK|D|P|S)-\d+$/), ref, 'ref')))
   handle(IPC.coordinatorMemory, () => c.coordinator.getMemory())
   handle(IPC.coordinatorSaveMemory, (_e, content: unknown, version: unknown) => c.coordinator.saveMemory(parse(z.string().max(100_000), content, 'content'), parse(z.string().min(1).max(64), version, 'version')))

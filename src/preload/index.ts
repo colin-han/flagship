@@ -33,6 +33,7 @@ const api: FlagshipApi = {
   coordinatorView: () => ipcRenderer.invoke(IPC.coordinatorView),
   coordinatorSend: (id, text) => ipcRenderer.invoke(IPC.coordinatorSend, id, text),
   coordinatorRetry: (id) => ipcRenderer.invoke(IPC.coordinatorRetry, id),
+  coordinatorMarkRead: () => ipcRenderer.invoke(IPC.coordinatorMarkRead),
   coordinatorStop: () => ipcRenderer.invoke(IPC.coordinatorStop),
   coordinatorOpenRef: (slug, ref) => ipcRenderer.invoke(IPC.coordinatorOpenRef, slug, ref),
   coordinatorMemory: () => ipcRenderer.invoke(IPC.coordinatorMemory),
