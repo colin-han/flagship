@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
@@ -18,6 +18,10 @@ test.beforeAll(async () => {
   writeFileSync(
     join(discussions, 'D-1-seed.md'),
     ['---', 'id: "D-1"', 'title: "要不要加深色主题"', 'status: "needs-user"', 'createdBy: "kappa-architect"', 'subscribers: ["kappa-architect"]', 'linkedDocs: []', 'createdAt: "2026-12-01T01:00:00.000Z"', 'updatedAt: "2026-12-01T02:00:00.000Z"', '---', '', '问题：要不要加深色主题', '', '## 讨论记录', '', '### 2026-12-01 10:00 · kappa-architect', '', '请回答'].join('\n')
+  )
+  writeFileSync(
+    join(discussions, 'D-2-seed.md'),
+    ['---', 'id: "D-2"', 'title: "默认端口用哪个"', 'status: "needs-user"', 'createdBy: "kappa-architect"', 'subscribers: ["kappa-architect"]', 'linkedDocs: []', 'createdAt: "2026-12-01T01:00:00.000Z"', 'updatedAt: "2026-12-01T03:00:00.000Z"', '---', '', '问题：默认端口用哪个', '', '## 讨论记录', '', '### 2026-12-01 10:00 · kappa-architect', '', '请回答'].join('\n')
   )
   writeFileSync(
     join(dir, 'TK-1-seed.md'),
@@ -245,41 +249,125 @@ test('关掉开关：入口和面板都消失，重新打开后对话还在', as
   await expect(main.getByTestId('coordinator-msg-user').first()).toContainText('/tool task_get')
 })
 
-test('焦点移走自动关闭：⌘D、⌘P 选中结果关闭；⌘P 只打开再取消不关', async () => {
+test('焦点移走自动关闭：⌘D、⌘←/⌘→、⌘P、⌘W 关；输入框里的 ⌘←/⌘→ 与 ⇧⌘↓、程序自动打开的详情不关', async () => {
   const main = app.window
   const float = main.getByTestId('coordinator-float')
   const input = main.getByTestId('coordinator-input')
-  // 前一个用例可能已经打开着：先收起，再开并聚焦
-  if (await float.isVisible()) await main.keyboard.press('Meta+Shift+KeyE')
-  await main.keyboard.press('Meta+Shift+KeyE')
-  await expect(input).toBeFocused()
+  const drawer = main.getByTestId('detail-drawer')
+  const floatOpen = async (): Promise<void> => {
+    if (!(await float.isVisible())) await main.keyboard.press('Meta+Shift+KeyE')
+    await expect(float).toBeVisible()
+  }
+  const reset = async (): Promise<void> => {
+    await main.keyboard.press('Meta+KeyE')
+    await expect(drawer).toBeHidden()
+  }
+  await reset()
 
-  // 只打开再取消 ⌘P：浮动窗口不关
+  // ⌘D 打开等你回答的讨论（两个之一，按顺序）：浮动窗口关闭
+  await floatOpen()
+  await input.focus()
+  await main.keyboard.press('Meta+KeyD')
+  await expect(float).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toContainText(/要不要加深色主题|默认端口用哪个/)
+  await reset()
+
+  // 建立历史：先开 D-1，再开 TK-1（程序自动打开，都不关）
+  await pushOpenDetail('D-1')
+  await expect(drawer).toContainText('要不要加深色主题')
+  await pushOpenDetail('TK-1')
+  await expect(drawer).toContainText('导出报表')
+
+  // 输入框里的 ⌘← 仍是移动光标：不切换、不关
+  await floatOpen()
+  await input.focus()
+  await main.keyboard.press('Meta+ArrowLeft')
+  await expect(float).toBeVisible()
+  await expect(drawer).toContainText('导出报表')
+
+  // ⌘← 真的切换了内容（回到 D-1）：关
+  await focusDrawer(drawer)
+  await main.keyboard.press('Meta+ArrowLeft')
+  await expect(drawer).toContainText('要不要加深色主题')
+  await expect(float).toBeHidden()
+
+  // 没有更前的内容时 ⌘← 不切换，不关
+  await floatOpen()
+  await focusDrawer(drawer)
+  await main.keyboard.press('Meta+ArrowLeft')
+  await expect(drawer).toContainText('要不要加深色主题')
+  await expect(float).toBeVisible()
+
+  // 输入框里的 ⌘→ 仍是移动光标：不切换、不关
+  await input.focus()
+  await main.keyboard.press('Meta+ArrowRight')
+  await expect(drawer).toContainText('要不要加深色主题')
+  await expect(float).toBeVisible()
+  await main.keyboard.press('Meta+Shift+KeyE')
+  await expect(float).toBeHidden()
+
+  // ⇧⌘↓ 在详情里切到下一个问题：焦点在输入框里，浮动窗口不关
+  await pushOpenDetail('D-1')
+  await floatOpen()
+  await input.focus()
+  await main.keyboard.press('Meta+Shift+ArrowDown')
+  await expect(drawer).toContainText('默认端口用哪个')
+  await expect(float).toBeVisible()
+  await main.keyboard.press('Meta+Shift+KeyE')
+  await expect(float).toBeHidden()
+
+  // ⌘P 只打开再取消：不关
+  await floatOpen()
   await pressCmdP()
   await expect(main.getByTestId('search-palette')).toBeVisible()
   await main.keyboard.press('Escape')
   await expect(main.getByTestId('search-palette')).toHaveCount(0)
   await expect(float).toBeVisible()
-
-  // ⌘D：打开等你回答的讨论，浮动窗口关闭
-  await input.focus()
-  await main.keyboard.press('Meta+KeyD')
-  await expect(float).toBeHidden()
-  await expect(main.getByTestId('detail-drawer')).toBeVisible()
-  await expect(main.getByTestId('detail-drawer')).toContainText('要不要加深色主题')
-  await main.keyboard.press('Escape')
-  await expect(main.getByTestId('detail-drawer')).toBeHidden()
-
-  // ⌘P 选中结果（任务）打开详情，浮动窗口关闭
   await main.keyboard.press('Meta+Shift+KeyE')
-  await expect(input).toBeFocused()
+  await expect(float).toBeHidden()
+
+  // ⌘P 选中结果：打开详情，浮动窗口关闭
+  await floatOpen()
   await pressCmdP()
   await main.keyboard.type('TK-1')
   await main.keyboard.press('Enter')
   await expect(float).toBeHidden()
-  await expect(main.getByTestId('detail-drawer')).toBeVisible()
+  await expect(drawer).toBeVisible()
+
+  // ⌘W 在详情面板内：关面板，焦点回主入口，浮动窗口关闭
+  await pushOpenDetail('TK-1')
+  await expect(drawer).toBeVisible()
+  await floatOpen()
+  await focusDrawer(drawer)
+  await pushCloseWindowRequest()
+  await expect(drawer).toBeHidden()
+  await expect(float).toBeHidden()
   await page_screenshot(main, '210-coordinator-focus-leaves')
 })
+
+/** 把焦点放到详情面板本身（非输入框），⌘←/⌘→ 与 ⌘W 才按详情面板处理 */
+async function focusDrawer(drawer: Locator): Promise<void> {
+  await drawer.evaluate((el) => {
+    const node = el as HTMLElement
+    node.tabIndex = -1
+    node.focus()
+  })
+}
+
+/** 程序自动打开详情（系统通知 / 待打开详情一类，不是用户操作）：浮动窗口不动 */
+async function pushOpenDetail(ref: string): Promise<void> {
+  await app.electronApp.evaluate(({ BrowserWindow }, r) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('flagship:push:openDetail', r)
+  }, ref)
+}
+
+/** ⌘W 由主进程拦截后推送 closeWindowRequest；焦点在详情面板内时渲染进程只关面板 */
+async function pushCloseWindowRequest(): Promise<void> {
+  await app.electronApp.evaluate(({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('flagship:push:closeWindowRequest')
+  })
+}
 
 /** ⌘P 由主进程 before-input-event 拦截（Playwright 合成按键触发不了），这里直接推送 openSearch，同 global-search.spec */
 async function pressCmdP(): Promise<void> {

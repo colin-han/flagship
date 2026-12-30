@@ -589,7 +589,10 @@ export const useStore = create<UiState>((set, get) => {
         // ⌘W（TK-341）：焦点在详情面板内 → 取消钉住并关闭面板、窗口不关；否则让主进程关窗口
         api.onCloseWindowRequest(() => {
           const inDrawer = get().detailRef !== null && isFocusInDrawer(document.activeElement)
-          if (inDrawer) get().closeDetailRestoringFocus()
+          if (inDrawer) {
+            get().closeDetailRestoringFocus()
+            focusLeaves() // 焦点回到主入口（TK-650）
+          }
           void api.windowCloseReply(inDrawer)
         }),
         api.onReleaseStatus((releaseState) => set({ releaseState })),

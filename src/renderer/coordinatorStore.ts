@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { answerIdOf, DEFAULT_COORDINATOR_SLOT, type CoordinatorView } from '@shared/coordinator'
 import type { ModelSlot } from '@shared/modelProfiles'
 import { isCoordinatorKey } from './shortcuts'
-import { focusLeaves, setFocusLeaveHandler } from './focusLeave'
+import { setFocusLeaveHandler } from './focusLeave'
 import { useStore } from './store'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -208,8 +208,7 @@ export const useCoordinator = create<CoordinatorUiState>((set, get) => {
       run(window.flagship.coordinatorStop(), '停止失败')
     },
     openRef(slug, ref) {
-      // 点回答里的编号跳到详情：焦点移走，浮动窗口关闭（TK-650）
-      focusLeaves()
+      // 跳转成功后主进程广播 opened，本窗口的项目一致时由上面的 opened 处理关闭；失败留在窗口里显示原因（TK-650）
       run(window.flagship.coordinatorOpenRef(slug, ref), '打不开')
     },
     setSlot(slot) {
