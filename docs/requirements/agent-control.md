@@ -10,11 +10,11 @@
 
 | 规则 | 内容 |
 |---|---|
-| 谁能写 | **只有 architect**（R1 / R2 写入类工具）。其他会话调用写入类工具时直接拒绝，提示「仅 architect 可用」 |
+| 谁能写 | **只有 Architect**（R1 / R2 写入类工具）。其他会话调用写入类工具时直接拒绝，提示「仅 Architect 可用」 |
 | 谁能读 | 所有会话都能用 R0 只读工具 |
 | 作用范围 | **只能改调用者所在的项目**；唯一的例外是创建新项目。传入其他项目会被直接拒绝，不进入确认 |
 
-推论：新项目创建后属于另一个项目，architect 无法再修改它。因此 `flagship_project_create` 必须一次带齐初始配置（仓库、主工作分支、会话与模型 Profile、图标、Artifact 目录等），在同一次确认里展示。
+推论：新项目创建后属于另一个项目，Architect 无法再修改它。因此 `flagship_project_create` 必须一次带齐初始配置（仓库、主工作分支、会话与模型 Profile、图标、Artifact 目录等），在同一次确认里展示。
 
 ## 3. 风险分级与工具清单
 
@@ -52,7 +52,7 @@
 - 读取任何密钥明文；
 - 删除项目数据，以及删除 worktree 和分支；
 - 向其他会话的终端写入；
-- 发布、安装更新（发布仍由 architect 执行 `release.sh`）。
+- 发布、安装更新（发布仍由 Architect 执行 `release.sh`）。
 
 ## 4. 确认协议
 
@@ -124,7 +124,7 @@ sequenceDiagram
   - 授权时记下会话本次运行的标识（后台会话 id，没有时用进程号），会话重启后标识变化，授权即失效。
   - 设置 →「会话」→「agent 免确认授权」里可以查看和撤销。
 - **调用方校验**：在 MCP 工具层完成。
-  - 写入类工具只允许 architect 调用。
+  - 写入类工具只允许 Architect 调用。
   - `project` 参数可选，缺省为本项目；传入其他项目时直接拒绝。
   - 参数先按界面入口的同一套规则预校验（显示名唯一、context 上限、只有 worker 能禁用等），不合法的直接报错，不进入确认。
 - **示范工具 `flagship_session_update`（R1）**：可改显示名、context 上限、禁用 / 启用（可带 `until`）。写入复用界面入口：`updateSessionOnCtx` / `setDisabled`。
@@ -135,7 +135,7 @@ sequenceDiagram
 - **工具与级别**（都基于同一框架：生成改动 → 待确认 → 用户允许 → 核对改前值 → 执行，失败回滚）：
   - R1：`flagship_session_update`（补齐 model / modelProvider / profileSlot / tier；禁用的自动恢复时间 `until` 早已支持）、`flagship_project_update`（名称、目标、发布分支、图标、主题色、附加提示词、空闲休眠、Profile 引用、Artifact 目录）、`flagship_worker_add`。
   - R2：`flagship_project_update` 里带 `worktreeSetup` 或 `mergeChecks`（整个请求升为 R2，该项标红；TK-421 加入 `mergeChecks`）、`flagship_project_create`、`flagship_app_settings_update`、`flagship_model_upsert`、`flagship_secret_set`、`flagship_worker_remove`、`flagship_project_close`、`flagship_project_archive`、`flagship_sessions_restart_all`。R2 勾选「免确认」无效。
-- **实现位置**：`src/main/agentControl/{projectUpdate,settingsTools,miscTools}.ts` 生成改动与执行器；`src/main/mcp/agentTools.ts` 注册工具（zod 校验、只允许 architect、`project` 参数只能是本项目，`flagship_project_create` 除外）；`src/main/controller/agentControlOps.ts` 的 `buildAgentWriteDeps` 把执行器接到界面已有的实现（`updateProjectSettingsOnCtx`、`addWorkerOnCtx`、`removeWorkerOnCtx`、`updateSettings`、`setEnvSecret`、`restartSessionsOf`、项目生命周期），没有另写业务逻辑。
+- **实现位置**：`src/main/agentControl/{projectUpdate,settingsTools,miscTools}.ts` 生成改动与执行器；`src/main/mcp/agentTools.ts` 注册工具（zod 校验、只允许 Architect、`project` 参数只能是本项目，`flagship_project_create` 除外）；`src/main/controller/agentControlOps.ts` 的 `buildAgentWriteDeps` 把执行器接到界面已有的实现（`updateProjectSettingsOnCtx`、`addWorkerOnCtx`、`removeWorkerOnCtx`、`updateSettings`、`setEnvSecret`、`restartSessionsOf`、项目生命周期），没有另写业务逻辑。
 - **改动的表示**：
   - 应用设置的一个顶层键、或 `键:子键`（如 `modelProviders:glm`）是一项改动，`null` = 恢复默认 / 删除；可改的键见 `settingsTools.ts` 的 `APP_SETTING_SCHEMAS`（claudePath、MCP 端口、内部状态不开放，模型相关走 `flagship_model_upsert`）。
   - Provider 的 base URL 变化时该项带 `warn`，弹窗里红色标出，字段名里写明新旧 URL。

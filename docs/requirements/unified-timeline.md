@@ -390,7 +390,7 @@ TK-555 和 TK-558 正在改同一批代码，**等它们合并后再开始**。
 
 ## 13. 接着上一条说的独立消息（TK-609）
 
-用户直接接着打字追问（不点「回复」）时，由 architect 标记，app 归进上一条所在的会话组。
+用户直接接着打字追问（不点「回复」）时，由 Architect 标记，app 归进上一条所在的会话组。
 
 - **标记**：`message_to_user`、`question_to_user`、`discussion_create`、`discussion_reply`、`task_create`、`task_comment`、`research_start`、`quick_change_start`、`quick_change_submit` 带可选参数 `followUp`。`true` = 这条用户消息接着上一条说，`false` = 撤销，不传 = 不改。必须同时传 `inputSeq`，否则调用被拒绝。「先回一句」（`ack=true`）时就可以传。
 - **上一条由 app 确定**（`src/shared/followUp.ts`）：同一项目里紧挨在它之前的一条主入口独立消息（`user_input`，不带 `targetRef`）。话题回复、任务留言、答题、发到某个对象的、已移到别的项目的都跳过；没有上一条就忽略并在返回里说明。

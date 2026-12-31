@@ -22,10 +22,10 @@ stateDiagram-v2
 
 - **状态只有 4 个**：`discussing` / `needs-user` / `answered` / `settled`。「已归档」只是界面分组，不是状态。
 - **绑定文件的话题**（D-74）：正文改动先是本机草稿，`settled` 时由 app 提交一次。
-- **用户回复的投递**：app 直接发给订阅者（D-84），没有订阅者时发给 architect；停在 `answered` 超过 30 分钟会提醒。
+- **用户回复的投递**：app 直接发给订阅者（D-84），没有订阅者时发给 Architect；停在 `answered` 超过 30 分钟会提醒。
 - **与任务的关系**：
   - `waitFor.discussions` 等话题定论后自动解除挂起（同时写了「还要等的事」`reason` 的不自动开工，通知 Architect 核对；D-150 取代 D-83 q3，见 [dispatch.md](dispatch.md) §4.9.2）；
-  - 用户补充的决定由 architect 手工抄进任务，再通知 worker。
+  - 用户补充的决定由 Architect 手工抄进任务，再通知 worker。
 
 ## 2. 现状：MCP 工具
 
@@ -54,7 +54,7 @@ stateDiagram-v2
 ## 4. 发现的问题
 
 1. **没有「结论」的结构化出口**：决定散落在正文、回复和任务进展里，worker 和 reviewer 容易漏看（TK-154 的教训）。
-2. **补充决定靠 architect 手工同步**：一忘就会违背决定。
+2. **补充决定靠 Architect 手工同步**：一忘就会违背决定。
 3. **话题和任务的关联是隐式的**：从话题里看不到它产生了哪些任务。
 4. **没有「作废」状态**：过时的话题只能一直挂着，或者被硬标成 settled。
 5. **worker 发起提问的边界不清。**
@@ -65,7 +65,7 @@ stateDiagram-v2
 
 - **A. 结论区**：正文末尾固定一段 `## 结论`；`settled` 时 app 校验这段不为空，并把结论附到关联的任务上。→ **TK-468**
 - **B. 话题 ↔ 任务双向关联**：任务新增 `discussions=[D-n]` 字段。用户在关联话题里回复时，app 自动在未收尾的任务上追加记录，并通知负责人。话题详情和任务详情都显示对方。→ **TK-468**
-- **C. 新增 `closed`（作废）状态**：必须填写原因，和 `settled` 区分开。挂起等待它的任务不会自动解除，而是通知 architect。needs-user 超过 7 天提醒 architect。→ **TK-469**
+- **C. 新增 `closed`（作废）状态**：必须填写原因，和 `settled` 区分开。挂起等待它的任务不会自动解除，而是通知 Architect。needs-user 超过 7 天提醒 Architect。→ **TK-469**
 - **D. 提问来源收口**：暂不做。
 - ~~E. 话题分级~~：已拆到 **D-98**。
 

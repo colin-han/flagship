@@ -30,7 +30,7 @@ flowchart LR
 | @ 文件 | 在主入口 @ 文件的相对路径，可以新建绑定该文件的话题，用户输入的内容是第一条评论 |
 | Artifact | 和话题入库一起做，一次切换过去 |
 
-**哪些话题不入库**：一次性的确认与拍板、故障排查、阶段是否结束。它们产生的长期结论照旧由 architect 写进 `docs/requirements/`。
+**哪些话题不入库**：一次性的确认与拍板、故障排查、阶段是否结束。它们产生的长期结论照旧由 Architect 写进 `docs/requirements/`。
 
 ## 2. 绑定
 
@@ -130,8 +130,8 @@ flowchart LR
 | 情况 | 结果 |
 |---|---|
 | 文件已绑定话题 D-n | 用户的话作为回复追加到 D-n；已定论的重新打开；按「用户回复了 D-n」通知订阅者 |
-| 文件没有绑定话题 | 新建话题：标题取文档标题（md 第一个一级标题 / html `<title>` / 文件名去扩展名），绑定该文件，用户的话是第一条评论，状态 `discussing`，订阅者为 architect；通知 architect |
-| 文件不存在（新建文档） | 同上，正文为空，由 architect 起草 |
+| 文件没有绑定话题 | 新建话题：标题取文档标题（md 第一个一级标题 / html `<title>` / 文件名去扩展名），绑定该文件，用户的话是第一条评论，状态 `discussing`，订阅者为 Architect；通知 Architect |
+| 文件不存在（新建文档） | 同上，正文为空，由 Architect 起草 |
 
 - 一条消息里 @ 了多个文件时，每个文件各处理一次，评论内容相同。
 
@@ -140,17 +140,17 @@ flowchart LR
 | 工具 | 变化 |
 |---|---|
 | `discussion_create(…, repoPath?)` | 新增可选 `repoPath`，规则见 §2.3 |
-| `discussion_bind(id, repoPath \| null)` | 新增：绑定、改路径、解除。architect / worker / Monitor 可用 |
+| `discussion_bind(id, repoPath \| null)` | 新增：绑定、改路径、解除。Architect / worker / Monitor 可用 |
 | `discussion_update_topic(…, discardDraft?)` | 已绑定的话题：内容成为草稿，不进仓库；返回里注明「草稿，定论时入库」 |
 | `discussion_reply(id, …, status="settled")` | 有草稿时先入库；失败则返回错误、状态不变 |
 | `discussion_get(id)` | 显示绑定路径、是否草稿、文件是否已有更新 / 已不在；没有草稿时正文取文件内容；旧的 text 正文给原文全文（§10） |
 | `discussion_list(status?, bound?)` | 新增 `bound=true` 只列已绑定的话题，输出里带路径 |
 | `artifact_*` | 全部取消，见 §7 |
 
-提示词（公共规则与 architect）：
+提示词（公共规则与 Architect）：
 
 - 说明什么样的话题要绑定文件（正文本身是文档），以及草稿、定论提交、冲突退回的规则；
-- 「关于 Artifact」一节改为「关于文档话题」：用户 @ 文件或在已绑定话题里发言时，architect 读话题、改正文（小改直接改，大改拆任务让 worker 在任务分支上改文件）、需要时提问，方案稳定后定论入库；
+- 「关于 Artifact」一节改为「关于文档话题」：用户 @ 文件或在已绑定话题里发言时，Architect 读话题、改正文（小改直接改，大改拆任务让 worker 在任务分支上改文件）、需要时提问，方案稳定后定论入库；
 - 话题的长期结论仍写进 `docs/requirements/`，不因为有了绑定而省略。
 
 ## 6. 界面
@@ -174,7 +174,7 @@ flowchart LR
 2. 对**有讨论记录或被 Pin 的**文档，各新建一个话题：
    - 标题取文档标题，`repoPath` = `<artifactDir>/<主文件>`，没有草稿；
    - 仓库里 `.discussion.json` 的记录与数据目录 `artifacts/state.json` 里未入库的记录，按原来的时间与发言人导入为回复；
-   - 状态 `settled`；原来被 Pin 的保持 Pin；订阅者为 architect。
+   - 状态 `settled`；原来被 Pin 的保持 Pin；订阅者为 Architect。
 3. 没有讨论记录也没被 Pin 的文档：文件留在仓库，不建话题。
 4. 在主工作分支上用一个提交删除全部 `.discussion.json`（`chore: Artifact 话题迁移为文档话题`）。回复不入库。
 5. `artifacts/state.json` 改名留档，项目配置里的 `artifactDir` 保留一个版本后移除。

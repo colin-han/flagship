@@ -15,7 +15,7 @@ flowchart LR
 
 | 部分 | 写什么 | 谁来写 |
 |---|---|---|
-| **正文**（原「问题陈述」） | 这件事是什么、当前的方案或结论。**任何时候只看正文就能知道当前状态** | 只有 agent（architect / worker / Monitor）能改；用户在回复里提意见 |
+| **正文**（原「问题陈述」） | 这件事是什么、当前的方案或结论。**任何时候只看正文就能知道当前状态** | 只有 agent（Architect / worker / Monitor）能改；用户在回复里提意见 |
 | **提问评论** | 需要用户确认的结构化选择题，附建议答案 | agent |
 | **普通回复** | 来回对话 | 用户与 agent |
 
@@ -48,7 +48,7 @@ flowchart LR
 
 ### 2.3 agent 的义务：正文始终保持最新
 
-写进公共提示词与 architect 提示词：
+写进公共提示词与 Architect 提示词：
 
 - 新建话题时，正文只写核心内容，不夹带待回答的选择题；
 - 用户回答了提问、方案或结论发生变化后，**在同一轮里**更新正文，再做别的事；
@@ -82,8 +82,8 @@ flowchart LR
   - 关闭必须写原因：`discussion_reply(id, body=原因, status="closed")`，body 不能为空；界面里在详情「⋯」菜单选「已关闭」后填原因。
   - 关闭不检查结论，也不提交绑定文件的草稿（草稿留在本机）。任何状态都可以关闭；关闭后传别的 `status` 可重新打开；用户在已关闭的话题里回复，自动重新打开为 `answered` 并照常投递。
   - 界面：归入右栏「已归档」组（立即归档，不等 20 分钟），带灰色「已关闭」标签；筛选、搜索、概览都识别该状态。
-  - 挂起任务：`waitFor.discussions` 里的话题被关闭**不会**自动解除任务；app 给任务追加备注「D-n 已关闭（原因）」并通知 architect 决定（改条件 / 解除 / 取消）。
-  - needs-user 超时：话题停在等待回答超过 7 天（设置页「任务与巡检」可调，默认 10080 分钟），app 提醒 architect 一次（催问或关闭）；用户回复后重新计时。
+  - 挂起任务：`waitFor.discussions` 里的话题被关闭**不会**自动解除任务；app 给任务追加备注「D-n 已关闭（原因）」并通知 Architect 决定（改条件 / 解除 / 取消）。
+  - needs-user 超时：话题停在等待回答超过 7 天（设置页「任务与巡检」可调，默认 10080 分钟），app 提醒 Architect 一次（催问或关闭）；用户回复后重新计时。
 
 ```mermaid
 stateDiagram-v2
@@ -108,17 +108,17 @@ stateDiagram-v2
 以前用户在话题里的回复先注入 triage，再由 triage 用 SendMessage 转给订阅者（纯机械中转，多一跳、多一次模型调用）。现在由 app 直接投递：
 
 - **触发**：用户回复话题（含提问表单作答、`needs-user → answered`、主入口 @ 文件产生的回复）。
-- **收件人**：话题的订阅者里真实存在的会话。用户、app 事件 actor（含历史名 `flagship`）、已不存在的会话名跳过；triage 不处理话题，也不收（即使它订阅了）。**没有任何可用的订阅者时回退为 architect**。
+- **收件人**：话题的订阅者里真实存在的会话。用户、app 事件 actor（含历史名 `flagship`）、已不存在的会话名跳过；triage 不处理话题，也不收（即使它订阅了）。**没有任何可用的订阅者时回退为 Architect**。
 - **内容**：`[flagship-event] 用户回复了 D-n《标题》。回复内容：` + 回复全文（表单作答是组装好的逐题答案）。订阅者休眠先唤醒；同一话题连续回复各发一条。triage 不再收到这类事件。
 - **投递时机（D-132，TK-582）**：用户的回复按用户消息处理——收件会话忙碌时也立即写出；还没写出（终端未就绪、限额等）的落盘，app 重启后恢复投递，写出后删除。例外：会话刚冷启动（启动中 / 休眠 → 忙碌）、还在处理启动提示时先排队，等它空闲或满 20 秒再写，否则写入会被吞掉（与直接发给会话的用户消息一致）。只有用户回复如此：「已回答」提醒、超期提醒等其他 app 事件仍排队到空闲再写。
-- **「已回答」超时提醒**：话题停在 `answered` 超过阈值（默认 30 分钟，以 `updatedAt` 为准）时，同样直接发给订阅者（回退 architect），提醒处理并更新状态（没有后续问题改 `settled`，还需用户回答用 `needs-user`，需会话间继续讨论用 `discussing`）；不改状态、每轮只提醒一次。
+- **「已回答」超时提醒**：话题停在 `answered` 超过阈值（默认 30 分钟，以 `updatedAt` 为准）时，同样直接发给订阅者（回退 Architect），提醒处理并更新状态（没有后续问题改 `settled`，还需用户回答用 `needs-user`，需会话间继续讨论用 `discussing`）；不改状态、每轮只提醒一次。
 - **skill 请求的注入格式**：用户在主入口输入 `/名字 参数`（skill 请求）时，注入 triage 的整条消息是 `[input #n]（可带 [to: …] 等标记）` + 换行 + 用户原文，`/名字` 在**第二行行首**，不再带 `› ` 前缀（原先正文以 `/` 或 `!` 开头会被加 `› `，导致 triage 识别不出）；整条注入以 `[` 开头，不会被终端当作斜杠命令。triage 按「正文第一行以 `/名字` 开头」识别并转交，转给目标会话时写成 `用户消息：/名字 参数`。没有 `[input #n]` 头的 app 通知（`notice`）仍保留 `› ` 防护。
 
 实现：`src/main/project/discussionNotice.ts`（收件人与文案）、`InjectionService.notifyDiscussionReplied / remindDiscussionAnswered`（`src/main/controller/injection.ts`）。
 
 ### 3.5 结论区与话题 ↔ 任务关联（D-95 A + B，TK-468）
 
-背景见 [discussion-lifecycle.md](discussion-lifecycle.md) §4–§5：决定散落在正文、回复和任务进展里，用户补充靠 architect 手抄，一忘就违背决定。
+背景见 [discussion-lifecycle.md](discussion-lifecycle.md) §4–§5：决定散落在正文、回复和任务进展里，用户补充靠 Architect 手抄，一忘就违背决定。
 
 **结论区（A）**
 
@@ -149,7 +149,7 @@ stateDiagram-v2
 - 有负责人的任务：app 先唤醒负责人（休眠时），再投递一条短消息（带任务号与话题号，请它 `task_get` 核对），沿用注入队列（忙碌时排队）。
 - review 中的任务另外提醒 reviewer：合并前核对这条新进展。
 - 同步失败只记日志，不影响回复与定论本身。
-- architect 不再手抄用户补充；用户补充改变了任务范围时，仍要 `task_update` 改任务正文。
+- Architect 不再手抄用户补充；用户补充改变了任务范围时，仍要 `task_update` 改任务正文。
 
 实现：`src/shared/discussionLinks.ts`（关联判定、结论段解析、同步文案）、`src/main/project/discussionTaskSync.ts`（同步与通知）、`BoardStore.afterSettle`（定论钩子）、`InjectionService.notifyDiscussionReplied`（回复触发）。
 
@@ -215,5 +215,5 @@ stateDiagram-v2
 
 ## 6. 任务拆分
 
-1. 后端 + MCP 工具 + 提示词：html 正文存储、`discussion_update_topic`、版本、提问评论的创建与「是否已回答」判定、`needs-user` 判定、`question_to_user` / `discussion_create` 改造、公共与 architect 提示词规则（2 级）。
+1. 后端 + MCP 工具 + 提示词：html 正文存储、`discussion_update_topic`、版本、提问评论的创建与「是否已回答」判定、`needs-user` 判定、`question_to_user` / `discussion_create` 改造、公共与 Architect 提示词规则（2 级）。
 2. 界面：html 正文渲染与版本对比、提问评论收起与摘要、列表「待回答 N 题」、e2e（3 级，依赖 1）。

@@ -36,7 +36,7 @@
 
 ## 3. 任务：声明难度级别 level
 
-建任务时**必须填写** `level`（1–5，**1 最难、5 最简单**；architect、task-manager、health-monitor 和计划任务模板都要填）。`level` **取代**原来的复杂度 `complexity` 与确定性 `clarity`（D-32）：
+建任务时**必须填写** `level`（1–5，**1 最难、5 最简单**；Architect、task-manager、health-monitor 和计划任务模板都要填）。`level` **取代**原来的复杂度 `complexity` 与确定性 `clarity`（D-32）：
 
 | level | 含义（参考） | 谁来做 |
 |---|---|---|
@@ -101,14 +101,14 @@ worker 开工后如果发现任务比声明的难，调用 `task_escalate(id, re
 
 等互斥资源的任务由单独一步处理：每轮先按跨项目的队列找出此刻能派出去的任务，授予与派单一起完成，再做各项目的普通派单。这类任务原负责人空闲仍优先，正忙则直接派给其他够格的 worker，不等 15 分钟。
 
-### 4.2.1 architect 自己执行的任务（D-79，TK-418）
+### 4.2.1 Architect 自己执行的任务（D-79，TK-418）
 
-architect 自己要执行的事（发布、文档、配置类）不该被派给 worker。`task_create` 的 `selfAssign: true`（**只允许 architect 传**，其他角色传了报错）：
+Architect 自己要执行的事（发布、文档、配置类）不该被派给 worker。`task_create` 的 `selfAssign: true`（**只允许 Architect 传**，其他角色传了报错）：
 
-- 任务创建后直接是 `in_progress`、负责人是 architect，并在同一次调用里接受任务（返回分支名）——等价于建完立即 `task_claim`，中间没有派单窗口；任务带 `selfAssigned` 标记，没有 `dispatchedAt`，不会被「2 分钟未确认」收回；
+- 任务创建后直接是 `in_progress`、负责人是 Architect，并在同一次调用里接受任务（返回分支名）——等价于建完立即 `task_claim`，中间没有派单窗口；任务带 `selfAssigned` 标记，没有 `dispatchedAt`，不会被「2 分钟未确认」收回；
 - 派单引擎只看 `todo` 任务，并显式跳过带 `selfAssigned` 的任务（`pendingTasks`）；
 - 任务一旦被释放 / 挂起 / 收回回到 `todo`，标记随负责人一起清除，之后按普通任务派单；
-- 任务详情显示「architect 执行」标签，`task_list` / `task_get` 文字里也有标注。
+- 任务详情显示「Architect 执行」标签，`task_list` / `task_get` 文字里也有标注。
 
 ### 4.3 谁来挑：每个档位有自己的挑选顺序
 
@@ -152,7 +152,7 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 - **打开项目时 worker 不启动**，全部处于休眠状态（所有 worker，包括已有项目的当前项目，也照此执行）；
 - 派单时才唤醒被选中的那个 worker；
 - 新建项目默认建 1 个 H、2 个 M、2 个 L（W-L-2 与 W-L-1 同为 L 档、绑定 worker-low 槽位），建好后也不拉起；
-- 其他会话（architect、task-manager、triage、reviewer）的启动规则不变。
+- 其他会话（Architect、task-manager、triage、reviewer）的启动规则不变。
 
 ### 4.6 派单与收回
 
@@ -200,18 +200,18 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 派出去的任务不能无声停摆。watchdog 每轮检查**执行中**（`in_progress` / `rejected`）的任务：
 
 - **条件**：负责人会话处于闲置（idle）或休眠（dormant）已持续 ≥ **15 分钟**（`IDLE_NUDGE_MS`，扣除系统休眠）；这段时间任务没有更新（`updatedAt` 没变）；没有待投递给该会话的注入；所属账号不在额度限制期。负责人忙碌、任务有更新、任务不再是执行中，都会清零重新计时。
-- **第一次（催办）**：休眠则先唤醒，然后注入 `[flagship-event] 你名下 TK-n（执行中）已闲置 N 分钟……`，说明三种出路——等某件事 → `blocked + waitFor`；等某个时间 → `todo + notBefore`；做不下去 → `task_escalate` 或联系 architect。写时间线事件 `task_nudged`。
-- **第二次（升级）**：催办后又过 ≥ **30 分钟**（`IDLE_ESCALATE_MS`）仍无变化，向 architect 注入 `[flagship-event] TK-n《…》停摆……`（任务号、负责人、最后一条进展摘要），并写 `task_stall_escalated` 事件（时间线显示为警示「⚠ 任务停摆」）。同一任务同一轮停摆只升级一次，任务有更新后计数清零。
-- 配套的提示词规则：worker 结束本轮前自查（要等别人 / 环境 / 用户的先 `blocked + waitFor`）；architect 对「全局暂停某类操作」把受影响任务改成 `blocked`；task-manager 走查把「执行中但负责人闲置」列入检查项。
+- **第一次（催办）**：休眠则先唤醒，然后注入 `[flagship-event] 你名下 TK-n（执行中）已闲置 N 分钟……`，说明三种出路——等某件事 → `blocked + waitFor`；等某个时间 → `todo + notBefore`；做不下去 → `task_escalate` 或联系 Architect。写时间线事件 `task_nudged`。
+- **第二次（升级）**：催办后又过 ≥ **30 分钟**（`IDLE_ESCALATE_MS`）仍无变化，向 Architect 注入 `[flagship-event] TK-n《…》停摆……`（任务号、负责人、最后一条进展摘要），并写 `task_stall_escalated` 事件（时间线显示为警示「⚠ 任务停摆」）。同一任务同一轮停摆只升级一次，任务有更新后计数清零。
+- 配套的提示词规则：worker 结束本轮前自查（要等别人 / 环境 / 用户的先 `blocked + waitFor`）；Architect 对「全局暂停某类操作」把受影响任务改成 `blocked`；task-manager 走查把「执行中但负责人闲置」列入检查项。
 
-### 4.9.1 挂起等 architect（TK-563）
+### 4.9.1 挂起等 Architect（TK-563）
 
-只带自由文本 `reason` 的挂起不会自动解除，也不在闲置巡检范围内。worker 用 `task_update` 把任务挂起且带 `reason` 时（architect、task-manager、用户、app 设置的不算；是否带 `reason` 是唯一依据，不识别措辞）：
+只带自由文本 `reason` 的挂起不会自动解除，也不在闲置巡检范围内。worker 用 `task_update` 把任务挂起且带 `reason` 时（Architect、task-manager、用户、app 设置的不算；是否带 `reason` 是唯一依据，不识别措辞）：
 
-- **通知**：app 立即向 architect 注入事件（任务号、挂起人、原因、最新进展摘要），休眠时先唤醒；走落盘的注入队列。
-- **不休眠**：architect 处理之前项目不自动休眠。
-- **处理**：architect 对该任务做过任意一次 `task_update`，或任务不再挂起 / 挂起原因被改。处理过就不再跟踪，之后即使仍挂起也照常休眠。
-- **兜底**：通知送达后累计 15 分钟仍未处理，再提醒 architect 一次；提醒后再累计 30 分钟，向用户发一次系统通知。系统休眠、architect 忙碌或等待应答、账号额度用完的时间不计。提醒随巡检执行，巡检关闭时只有首次通知和不休眠。
+- **通知**：app 立即向 Architect 注入事件（任务号、挂起人、原因、最新进展摘要），休眠时先唤醒；走落盘的注入队列。
+- **不休眠**：Architect 处理之前项目不自动休眠。
+- **处理**：Architect 对该任务做过任意一次 `task_update`，或任务不再挂起 / 挂起原因被改。处理过就不再跟踪，之后即使仍挂起也照常休眠。
+- **兜底**：通知送达后累计 15 分钟仍未处理，再提醒 Architect 一次；提醒后再累计 30 分钟，向用户发一次系统通知。系统休眠、Architect 忙碌或等待应答、账号额度用完的时间不计。提醒随巡检执行，巡检关闭时只有首次通知和不休眠。
 - 跟踪状态在项目数据目录的 `architect-waits.json`，app 重启后继续，已送达的不重发。
 
 ### 4.9.2 说明与还要等的事（D-150，取代 D-83 q3）
@@ -241,7 +241,7 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 - **设置与切换**：设置页「任务」分区的「运行模式」下拉（三选一），左栏底部也有同一个下拉，两处同步、重启后保持（存 `settings.json` 的 `runMode`：`default` / `poor` / `efficiency`，缺省 = `default`）。agent 操控的应用设置白名单里也有 `runMode`。
 - **生效时机**：切换后立即重跑一轮派单，按新规则生效；**已经派出或执行中的任务不收回**；任务释放回 todo 时按新规则重新派。时间线记一条事件「运行模式：A → B（H … / M … / L …）」。
 - **不变的部分**：档位内的挑选顺序（H 先 1 级、L 先 5 级、M 只看优先级）、便宜档位优先（TK-263）、亲和、并发上限都不变；`task_escalate` 只改任务级别，谁能接手由当前模式决定。
-- **文案动态生成**：`worker_list` 开头写当前模式与各 worker 的可做级别；任务详情 / 右栏徽标 tooltip / 左栏 worker 标签 / 会话表单 / 等待原因（「需要 H 或 M 档」）都按当前模式算；`task_create` 等工具的说明列出三种模式的对照表，报错时带当前模式。公共 / architect 提示词不再写死级别范围，改为对照表 +「以 `worker_list` 为准」；worker 提示词（D-80）不再带档位表，只说「按难度级别派单，以 `worker_list` 为准」。
+- **文案动态生成**：`worker_list` 开头写当前模式与各 worker 的可做级别；任务详情 / 右栏徽标 tooltip / 左栏 worker 标签 / 会话表单 / 等待原因（「需要 H 或 M 档」）都按当前模式算；`task_create` 等工具的说明列出三种模式的对照表，报错时带当前模式。公共 / Architect 提示词不再写死级别范围，改为对照表 +「以 `worker_list` 为准」；worker 提示词（D-80）不再带档位表，只说「按难度级别派单，以 `worker_list` 为准」。
 - 实现：`src/shared/dispatchRules.ts` 的 `RunMode` / `MODE_TIER_LEVELS` / `canDo(tier, level, mode)` / `tiersFor` / `planDispatch({ mode })`。
 
 ## 5. 保留不变的规则
@@ -269,7 +269,7 @@ architect 自己要执行的事（发布、文档、配置类）不该被派给 
 
 ## 7. 角色分工的变化
 
-- **architect / task-manager / health-monitor**：建任务时填写 `level`（1–5）；用户直接提出、想马上看到效果的任务直接定为 P0；不再指定执行者，也不再有 `expedite`。
+- **Architect / task-manager / health-monitor**：建任务时填写 `level`（1–5）；用户直接提出、想马上看到效果的任务直接定为 P0；不再指定执行者，也不再有 `expedite`。
 - **task-manager**：不再派单；在用户明确指示时可以修改任务的 `level` 和优先级。
 - **worker**：不再自己挑任务；收到派单后 `task_claim` 确认；发现任务比声明的难时调用 `task_escalate`（把 `level` 调小）。
 - **用户**：可以在任务详情里修改 `level`，在 worker 配置里修改档位（H / M / L）。

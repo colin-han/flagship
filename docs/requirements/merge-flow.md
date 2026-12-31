@@ -22,7 +22,7 @@ reviewer 休眠则先唤醒。注入 key 为 `merge-request:TK-n`，同一任务
 - 已合并：`TK-n《标题》已合并（提交 <短 sha>）`，附 reviewer 的非阻塞意见（如有）；
 - 被打回：`TK-n《标题》合并被打回（原因 conflict / checks_failed / other；冲突文件；说明；checkOutput 末尾 600 字符）`，完整内容在 `task_get`。原因是 `checks_failed` 时，末尾附上次完整检查通过之后合入的直改（D-122），提示负责人先看是不是它们引起的；只跑了某个分档的合并不算完整检查。
 
-负责人取任务的 `assignee`（合并后仍保留），缺失时用 `lastAssignee`。architect 自己执行的任务（`selfAssign`，TK-418）负责人就是 architect，结果自然发给 architect。key 带触发事件序号，每次结果各发一条。
+负责人取任务的 `assignee`（合并后仍保留），缺失时用 `lastAssignee`。Architect 自己执行的任务（`selfAssign`，TK-418）负责人就是 Architect，结果自然发给 Architect。key 带触发事件序号，每次结果各发一条。
 
 ### reviewer 在合并目录里合并，app 快进主工作分支（TK-514）
 
@@ -72,7 +72,7 @@ sequenceDiagram
 - **merge_defer**（TK-422，旧流程）：reviewer 直接在主工作目录合并时调用 `merge_defer(taskId, reason, detail?)`（仅 reviewer，任务必须处于 `review`），任务保持 `review`，进展里追加「合并暂缓：…」；条件解除后 app 向 reviewer 注入 `[flagship-event] 合并暂缓的原因已解除，可以继续合并：TK-a、TK-b …`（同一轮解除的合成一条，休眠则先唤醒）。新流程不需要它；已在等快进的任务再被 `merge_defer` 不会覆盖待快进的提交。
 - 本机计算资源被独占（TK-492）时 app 直接把合并请求记为暂缓（`resource`），资源回到共享后通知 reviewer。
 - 暂缓记录只在内存里：app 重启后 reviewer 被唤醒时会从 `task_list` 重新处理 `review` 任务（停在合并临时分支上、进展里有「快进暂缓」的，重新 `merge_result` 带同一个 commit 即可）；任务已离开 `review` 的记录自动丢弃。
-- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并状态照旧显示在左栏。
+- 主工作目录不干净（`dirty`）连续超过 **30 分钟**，app 通知 Architect（只通知一次，目录恢复后重新计时）。巡检的「主工作目录不干净」告警看真正的主工作目录（检出主工作分支的目录），合并目录的合并状态照旧显示在左栏。
 
 ### 合并前验证
 

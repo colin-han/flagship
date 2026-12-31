@@ -115,7 +115,7 @@ sequenceDiagram
 |---|---|---|
 | `resource_acquire(taskId, resource)` | 任务负责人 | 返回“已拿到”或“已挂起并排队” |
 | `resource_release(taskId, resource)` | 任务负责人 | 释放 |
-| `task_create` / `task_update` 的 `resources` | architect / task-manager | 声明开工前就要 |
+| `task_create` / `task_update` 的 `resources` | Architect / task-manager | 声明开工前就要 |
 | `resource_list()` | 所有角色 | 增加互斥资源的使用者与队列 |
 
 - 资源定义增加类型 `mutex`，沿用本机级的 `resources.json` 与 `resource-locks.json`；app 重启后占用和队列都保留。

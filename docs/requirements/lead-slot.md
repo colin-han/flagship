@@ -83,7 +83,7 @@ flowchart LR
 
 ### 实现说明（TK-555）
 
-**开关**：项目设置 → 会话与休眠 → 「消息直达 Architect」，存 `ProjectConfig.directToArchitect`。不写进仓库的可移植设置文件。没有 architect 会话的项目不能打开。开关与它停用的角色登记在 `src/shared/roleSwitches.ts`，收尾、停止、恢复由 `RoleSwitchService` 统一处理，「app 自动合并」只需再登记一项并实现自己的收尾步骤。
+**开关**：项目设置 → 会话与休眠 → 「消息直达 Architect」，存 `ProjectConfig.directToArchitect`。不写进仓库的可移植设置文件。没有 Architect 会话的项目不能打开。开关与它停用的角色登记在 `src/shared/roleSwitches.ts`，收尾、停止、恢复由 `RoleSwitchService` 统一处理，「app 自动合并」只需再登记一项并实现自己的收尾步骤。
 
 **打开时**
 
@@ -127,7 +127,7 @@ flowchart LR
 
 **与已有规则的关系**：「只读的简单问题直接答」「建任务一律回报」保持不变，两种开关状态下都在。公共规则里「发出请求后直接结束本轮」针对的是等结果的请求，「先回一句」只是在继续工作前发一条消息，不冲突。
 
-**提示词体积**：去掉与当前开关无关的段落后，最大组合为 17906 字节。守卫上限从 16800 放宽到 18000（`tests/main/project/prompts.test.ts` 的 architect 体积守卫）。这是一次预算决定，请 Architect 确认；若要保持 16.8KB，需要先从别的规则里压掉约 1.1KB。
+**提示词体积**：去掉与当前开关无关的段落后，最大组合为 17906 字节。守卫上限从 16800 放宽到 18000（`tests/main/project/prompts.test.ts` 的 Architect 体积守卫）。这是一次预算决定，请 Architect 确认；若要保持 16.8KB，需要先从别的规则里压掉约 1.1KB。
 
 **统计**（响应时间、助手使用次数）由另一个任务补。
 
@@ -219,7 +219,7 @@ flowchart TD
 
 **巡检**：不再看 reviewer 会话，改看 app 的合并状态：一步停留过久、任务停在待合并的原因（停下要重试的，和等设置、处理好后自动继续的分开说）。主工作目录不干净照旧提醒。
 
-**提示词**：除了成段的 `switch-on` / `switch-off`，句子里可以写 `<!--on:appMerge-->打开时<!--off-->关闭时<!--/-->`。打开后 worker、architect、triage 的提示词不再提到 reviewer。
+**提示词**：除了成段的 `switch-on` / `switch-off`，句子里可以写 `<!--on:appMerge-->打开时<!--off-->关闭时<!--/-->`。打开后 worker、Architect、triage 的提示词不再提到 reviewer。
 
 **成本**：合并审查的用量记在对应任务名下，归类仍是 reviewer。
 

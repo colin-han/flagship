@@ -17,7 +17,7 @@ Flagship 是一个 macOS 桌面应用：把多个 [Claude Code](https://docs.cla
 | 角色 | 职责 |
 |---|---|
 | **triage** | 分诊用户输入和 app 事件，转给合适的会话；自己不做实质工作 |
-| **architect** | 需求讨论、维护需求文档、架构决策、拆解任务 |
+| **Architect** | 需求讨论、维护需求文档、架构决策、拆解任务 |
 | **worker** | 在自己的 git worktree 中、在任务分支上实现任务；按档位分 H / M / L，按任务难度派单 |
 | **reviewer** | 在主工作目录把任务分支合并进主工作分支，合并前跑完整检查，不通过就打回 |
 | **task-manager** | 处理看板上的简单管理指令（调优先级、改标题、取消等），可直接建指令明确的小任务 |
@@ -50,8 +50,8 @@ flowchart LR
 - **模型 Profile 与 Model Provider**：全局定义 Provider（官方 Claude、第三方兼容端点、代理等）和 Profile 槽位，项目只需引用一个 Profile。支持按网络环境自动切换 Profile。
 - **状态窗口**：解析各会话的 transcript，按项目 / agent / 任务统计 token 用量与等效金额，并显示实时消耗曲线。
 - **自更新**：发布分支前进后自动构建、安装并重启，不影响正在运行的会话。
-- **agent 操控 Flagship**：architect 可以经 MCP 修改项目配置、会话、worker 等。每一次修改都先进入待确认队列，由你批准后才执行。
-- **跨项目沟通**：不同项目的 architect 之间可以提问或请求建任务，由 app 中转。
+- **agent 操控 Flagship**：Architect 可以经 MCP 修改项目配置、会话、worker 等。每一次修改都先进入待确认队列，由你批准后才执行。
+- **跨项目沟通**：不同项目的 Architect 之间可以提问或请求建任务，由 app 中转。
 
 ## 环境要求
 

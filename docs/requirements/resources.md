@@ -52,7 +52,7 @@
 **不需要 S 锁**，独占期间照常工作的有：
 
 - Monitor 的 watch 脚本、计划任务（scheduler）的触发（D-106 用户决定）；
-- architect、triage、task-manager 的对话，以及读写看板、回答用户。
+- Architect、triage、task-manager 的对话，以及读写看板、回答用户。
 
 注意：计划任务触发后如果**建了任务或派了单**，这些任务照常走派单，受锁约束。不受约束的只是「触发」这个动作本身。
 
@@ -109,11 +109,11 @@ stateDiagram-v2
   approved --> cancelled: 申请方撤回 / 用户取消
 ```
 
-- **提交**：architect 对自己项目的任务调用 `task_update(id, resources=[{resource:'local:compute', mode:'exclusive'}], note=理由)`，或使用新增的 `resource_request(tasks=[TK-a, TK-b], reason)`，后者可以一次按顺序提交多个任务。
-  - 其他项目要申请时，由它自己的 architect 在它自己的项目里提交，**不需要我方代劳**。
+- **提交**：Architect 对自己项目的任务调用 `task_update(id, resources=[{resource:'local:compute', mode:'exclusive'}], note=理由)`，或使用新增的 `resource_request(tasks=[TK-a, TK-b], reason)`，后者可以一次按顺序提交多个任务。
+  - 其他项目要申请时，由它自己的 Architect 在它自己的项目里提交，**不需要我方代劳**。
 - **批准**：app 弹出确认卡，内容包括：申请项目、任务列表（按顺序）、理由，以及会受影响的项目和正在执行的任务数。用户可以选「允许」「拒绝」，或「允许，但从明晚开始」。
   - 批准不受「30 分钟免确认」影响，每次都要确认。
-- **过了开始时间还没批**（D-105 r3）：申请继续等待。当晚批准就当晚排队；当晚没批，就顺延到下一个可独占期，并在可独占期结束时通知申请方的 architect。
+- **过了开始时间还没批**（D-105 r3）：申请继续等待。当晚批准就当晚排队；当晚没批，就顺延到下一个可独占期，并在可独占期结束时通知申请方的 Architect。
 - **队列**：已批准的申请按**批准时间**排队，同一批申请内按 `order` 排。同一时刻最多一个 X 锁。
 
 ## 6. 调度
@@ -142,7 +142,7 @@ stateDiagram-v2
 |---|---|
 | `todo` / `in_progress` / `rejected` / `review` | 照常 |
 | `blocked`，且**只是在等这个申请**：`waitFor.resources` 含该 XR 编号；或没有话题、依赖已满足、自由文本原因里引用了该 XR 编号（旧任务）；或原因是资源让出 / 可独占期结束 | 照常；**授锁时自动解除挂起**（回到 todo，优先派回原负责人），进展记「独占已授权（XR-n，至 HH:MM），自动解除挂起」 |
-| `blocked`，因别的原因（等话题、依赖未满足、其他原因） | **跳过这条申请**：不进入让出中，申请留在队列；每个可独占期通知申请方 architect 一次（「XR-n 对应的任务仍处于挂起（原因…），本晚未执行」）；顺位靠后且能执行的申请照常让出 |
+| `blocked`，因别的原因（等话题、依赖未满足、其他原因） | **跳过这条申请**：不进入让出中，申请留在队列；每个可独占期通知申请方 Architect 一次（「XR-n 对应的任务仍处于挂起（原因…），本晚未执行」）；顺位靠后且能执行的申请照常让出 |
 | `done` / `cancelled` / `merged` / `released` | 申请收尾（任务 `cancelled` → `cancelled`，其余 → `done`），不让出 |
 
 任务同时需要互斥资源时，还要互斥资源取得到才算能执行；授锁后互斥资源不可用则申请退回队列（`mutex-resources.md` §4.6，TK-592）。
@@ -226,9 +226,9 @@ stateDiagram-v2
 |---|---|---|
 | `resource_list()` | 所有角色 | 资源、当前锁状态、队列；互斥资源的使用者与队列 |
 | `resource_acquire(taskId, resource)` / `resource_release(taskId, resource)` | 任务负责人 | 申请 / 释放互斥资源（`mutex-resources.md`） |
-| `resource_request(tasks, reason)` | architect | 为本项目任务提交独占申请（触发确认卡） |
-| `resource_cancel(requestId)` | architect | 撤回本项目的申请 |
-| `task_update(resources=…)` | architect / task-manager | 修改任务的资源声明；改成独占同样触发申请 |
+| `resource_request(tasks, reason)` | Architect | 为本项目任务提交独占申请（触发确认卡） |
+| `resource_cancel(requestId)` | Architect | 撤回本项目的申请 |
+| `task_update(resources=…)` | Architect / task-manager | 修改任务的资源声明；改成独占同样触发申请 |
 
 ## 9. 不在本期范围
 - 多 host、跨机同步（数据模型已预留）。

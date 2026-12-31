@@ -256,7 +256,7 @@ flowchart LR
 ### 9.2 对 M1（TK-505）的影响
 
 - **提问接管**：answerer 前置注册；把 timed 模式写进插件的 bundle patch（覆盖各个 agent preset 里 `tool-ask-user` 的配置），否则拿不到 `callId`，也就没法做迟到回复。用户在话题里回答时：等待窗口内的直接 `resolve`，窗口外的调 `userQuestions.answer`。
-- **tab ↔ host 通道**：需要 architect 选定，候选有三个：
+- **tab ↔ host 通道**：需要 Architect 选定，候选有三个：
   1. 本次用的 command 通道：最简单，但会污染会话记录；
   2. 插件自己在 `ctx.webServer.register` 上注册 HTTP 路由：不进会话记录，要自己处理鉴权（本次没验证）；
   3. 内置的 `session/prompt` Remote（`queue` / `steer`）：只能送消息进会话，读写插件数据还得靠前两种（本次没验证）。
@@ -312,7 +312,7 @@ sequenceDiagram
 |---|---|---|
 | §5「提问进入当前任务关联的话题」 | 按顺序选：题目里提到的未收尾 `D-n` → 会话最近用话题工具操作过的未收尾话题 → 新建「确认」话题 | M1 还没有项目任务（M2）；「最近操作过」由插件按会话记录（`focus` 表） |
 | §5 quick「确认 / 讨论 / 文档三类」 | 只有「确认」与「讨论」 | 「文档」类来自绑定仓库文件，属于 Flagship 专属参数，按任务要求去掉；html 正文、附图同样去掉 |
-| §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
+| §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；Architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
 | §4 事件监听含 `workspace/session-activity` | 不用；会话 → workspace 遍历 `workspaceRegistry.list()` 的 `record.sessionIds` | 只需要按会话查 workspace，§9 已验证这种做法 |
 | §9.2「把 timed 模式写进插件的 bundle patch」 | 插件不改 DSH 配置；README 写明怎样用 patch 打开 timed，不打开时退回阻塞版（只有窗口内作答能送回） | timed 配置嵌在 agent preset 的 `config.plugins` 里，只能整块替换 preset；插件替用户改 preset 会覆盖用户自己的 preset 配置，风险大于收益 |
 | — | 新增：用户在话题里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 话题] …`（`followup`） | 对应 Flagship「订阅者收到话题回复」的语义；已经直接收到答案的提问会话不重复通知 |

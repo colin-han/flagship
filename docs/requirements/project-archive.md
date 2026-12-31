@@ -4,7 +4,7 @@
 
 归档项目时尽量释放磁盘空间，同时**不丢失无法恢复的数据**；以后恢复（unarchive）时，项目回到归档那一刻的状态（含各 worktree 的未提交改动，见 §2 q1）。
 
-有 architect 的项目在归档前先由 architect 与用户沟通「要打包的内容」和「要删除清理的内容」，话题定论后才弹确认框（§11，用户 12-18，#22339）。
+有 Architect 的项目在归档前先由 Architect 与用户沟通「要打包的内容」和「要删除清理的内容」，话题定论后才弹确认框（§11，用户 12-18，#22339）。
 
 TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归档完全取代旧归档**（D-69 q5），界面上的「归档 / 取消归档」入口和 `flagship_project_archive`（R2）工具都改走本流程。
 
@@ -152,7 +152,7 @@ flowchart TD
 
 ## 11. 归档前沟通：打包 / 清理清单（用户 12-18，#22339）
 
-归档时要和该项目的 architect 沟通，把项目运行过程中的数据（日志等）一起打包备份：
+归档时要和该项目的 Architect 沟通，把项目运行过程中的数据（日志等）一起打包备份：
 
 1. 在该项目的主入口建一个话题，和用户确认「要打包的内容」和「要删除清理的内容」；
 2. 话题定论后，再弹出确认框；
@@ -182,9 +182,9 @@ flowchart TD
 
 ### 11.2 话题
 
-由 app 在**该项目**的看板上建（`needs-user`、置顶），订阅该项目的 architect，并给它注入 `[flagship-event] 归档请求 AR-n`。正文包括预检结果（预计释放、压缩包位置）、默认打包清单（数据目录、各 worktree 的未提交改动）、默认清理清单（全部 worktree）和可以调整的范围。architect 的步骤见 `guide(archive)`。
+由 app 在**该项目**的看板上建（`needs-user`、置顶），订阅该项目的 Architect，并给它注入 `[flagship-event] 归档请求 AR-n`。正文包括预检结果（预计释放、压缩包位置）、默认打包清单（数据目录、各 worktree 的未提交改动）、默认清理清单（全部 worktree）和可以调整的范围。Architect 的步骤见 `guide(archive)`。
 
-### 11.3 `archive_plan_set(requestId, include[], cleanup[])`（仅 architect）
+### 11.3 `archive_plan_set(requestId, include[], cleanup[])`（仅 Architect）
 
 每项 `{ path, reason }`（绝对路径；相对路径按主仓库解析，`~/` 按 home）。app 按白名单校验（`src/main/git/archivePlan.ts`，按真实路径判断，符号链接不能带出白名单），任一项不合格整份拒绝并列出原因：
 
@@ -193,7 +193,7 @@ flowchart TD
 | 打包（include） | 项目仓库与各 worktree 内的任意路径（含被忽略的日志、`test-results/` 等）；本项目各会话的 Claude Code 会话记录目录（`~/.claude/projects/<编码>`） | `.git`、仓库外的其他路径、不存在的路径 |
 | 清理（cleanup） | 仓库 / worktree 内**被 .gitignore 忽略**且不含已跟踪文件的路径；本项目的会话记录（**必须同时在打包清单里**） | 已跟踪文件、`.git`、主仓库目录本身、worktree 根目录（默认就删）、仓库外路径 |
 
-可以重复提交（以最后一次为准）。话题定论时有清单 → 进入待确认并弹框；话题定论了却没提交清单 → 不弹框，提醒 architect 补交；先定论后提交 → 提交时立即弹框。
+可以重复提交（以最后一次为准）。话题定论时有清单 → 进入待确认并弹框；话题定论了却没提交清单 → 不弹框，提醒 Architect 补交；先定论后提交 → 提交时立即弹框。
 
 ### 11.4 确认框
 
@@ -213,9 +213,9 @@ flowchart TD
 - 请求存储：`src/main/project/archiveRequestStore.ts`；流程：`src/main/controller/archiveRequests.ts`（`ArchiveRequestService`，话题定论 / 关闭由 `contextFactory` 的 `afterSettle` / `onDiscussionClosed` 转给它）；
 - 白名单：`src/main/git/archivePlan.ts`；打包 / 恢复：`src/main/git/projectArchive.ts`；
 - IPC：`archiveRequestStart` / `archiveRequestCancel` / `archivePlanView` / `archiveRequestConfirm` / `listArchiveRequests` / `takeArchiveConfirm`，推送 `archiveRequests`（进行中的请求）与 `archiveConfirm`（弹确认框）；
-- 界面：`ArchiveDialog`（沟通中视图 / 清单确认框 / 无 architect 时的原流程）、`ArchiveRequestBadge`（总览徽标与侧栏提示）；
-- `flagship_project_archive`（agent）：有 architect 的项目同样只发起归档请求，确认弹窗里写明「不会立即归档」；
-- 项目已关闭时发起归档，app 以后台方式启动该项目（整个团队，与「在后台恢复」相同），以便 architect 参与话题。
+- 界面：`ArchiveDialog`（沟通中视图 / 清单确认框 / 无 Architect 时的原流程）、`ArchiveRequestBadge`（总览徽标与侧栏提示）；
+- `flagship_project_archive`（agent）：有 Architect 的项目同样只发起归档请求，确认弹窗里写明「不会立即归档」；
+- 项目已关闭时发起归档，app 以后台方式启动该项目（整个团队，与「在后台恢复」相同），以便 Architect 参与话题。
 
 ## 12. 子仓库检查（TK-665 / D-145 第 4 节）
 
@@ -248,6 +248,6 @@ flowchart TD
 - 归档清单已完整打包的内容不算会丢，不要求确认，也不记入 `discardedNested`：提交和 stash 要整个仓库数据都在打包清单里（借用别处对象库的仓库不算）；未提交的改动按文件算，删掉的文件、与工作区不同的暂存内容要整个仓库打包才算。只打包了一部分的仍要确认，列出没打包的文件和已打包的数量。已打包的内容在打包期间又改了，同样停下。
 - 删除项目时还有没确认的项就不删；个别目录在删除前一刻变了的跳过并说明原因。
 - 归档时确认的项记进 `manifest.json` 与 `archive.json` 的 `discardedNested`。
-- `flagship_project_archive`（agent 直接归档）遇到这类内容时拒绝提交，由用户在界面上归档；有 architect 的项目在归档确认框里逐项确认。
+- `flagship_project_archive`（agent 直接归档）遇到这类内容时拒绝提交，由用户在界面上归档；有 Architect 的项目在归档确认框里逐项确认。
 
 代码：`src/main/git/nestedRisk.ts`（检查），`src/shared/nestedRisk.ts`（类型与文案），`src/renderer/components/NestedRisks.tsx`（逐项确认）。

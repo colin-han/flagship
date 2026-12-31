@@ -6,7 +6,7 @@
 
 每个项目可以配置一个 **Artifact 目录**。在 Flagship 里提到 artifact，指的就是这个目录下的一个文档。
 
-用户可以在右栏浏览、搜索、Pin 文档，在详情面板预览（md / html），并就文档提问或要求修改。处理由 architect 负责。修改直接提交到主工作分支，不走任务分支和合并请求。
+用户可以在右栏浏览、搜索、Pin 文档，在详情面板预览（md / html），并就文档提问或要求修改。处理由 Architect 负责。修改直接提交到主工作分支，不走任务分支和合并请求。
 
 ## 配置
 
@@ -107,13 +107,13 @@ agent 不直接修改主工作目录。写入、改名、入库都由 app 在主
 - 话题文件里的 `doc` 字段同步更新。暂存话题和 Pin 改用新 id。最后提交，提交信息为 `docs(artifact): 改名 <旧 id> → <新 id>`。
 - 移动后按识别规则重新确定 id。例如把 `a.md` 移进一个新文件夹 `sub/`，`sub` 里只有它，于是成为文件夹文档 `sub`。
 
-## 交给 architect
+## 交给 Architect
 
 - 用户在文档面板发言（IPC `artifactSend`），或在主入口 `@文档`（界面调用同一个接口）时：
   1. 这条发言记入该文档的暂存话题；
-  2. 主入口时间线记一条 `user_input`，`targetRef` 为 `artifact:<id>`，收件人为 architect；
-  3. 消息经 triage 原样转给 architect，首行是 `[关于 artifact <id>]`。机制同 `@阶段`，triage 不分诊。
-- architect 的处理方式（`resources/prompts/architect.md`「关于 Artifact」）：
+  2. 主入口时间线记一条 `user_input`，`targetRef` 为 `artifact:<id>`，收件人为 Architect；
+  3. 消息经 triage 原样转给 Architect，首行是 `[关于 artifact <id>]`。机制同 `@阶段`，triage 不分诊。
+- Architect 的处理方式（`resources/prompts/architect.md`「关于 Artifact」）：
   - 先用 `artifact_get` 读取；
   - 回答用 `artifact_reply`；
   - 小改动用 `artifact_write` 直接改；
@@ -132,9 +132,9 @@ agent 不直接修改主工作目录。写入、改名、入库都由 app 在主
 |---|---|---|
 | `artifact_list(query?)` | 所有角色 | 列表；带 query 时按标题与内容搜索 |
 | `artifact_get(doc)` | 所有角色 | 主文件全文 + 话题历史（含未入库的） |
-| `artifact_reply(doc, body, task?)` | architect / 授权 worker | 回答，写入暂存话题 |
-| `artifact_write(doc, files:[{path, content}], summary, task?)` | architect / 授权 worker | 写入或新建文档并提交。`doc` 为已有文档 id 时，它的暂存话题在同一提交入库；为不存在的路径时视为新建 |
-| `artifact_rename(doc, newPath, task?)` | architect / 授权 worker | 改名或移动，并提交 |
+| `artifact_reply(doc, body, task?)` | Architect / 授权 worker | 回答，写入暂存话题 |
+| `artifact_write(doc, files:[{path, content}], summary, task?)` | Architect / 授权 worker | 写入或新建文档并提交。`doc` 为已有文档 id 时，它的暂存话题在同一提交入库；为不存在的路径时视为新建 |
+| `artifact_rename(doc, newPath, task?)` | Architect / 授权 worker | 改名或移动，并提交 |
 
 ## 给界面的 IPC（TK-340 使用）
 
@@ -143,7 +143,7 @@ agent 不直接修改主工作目录。写入、改名、入库都由 app 在主
 | `artifactList()` | 列表：标题、路径、类型、mtime、是否 Pin、未入库的话题条数。未配置 Artifact 目录时返回 `null` |
 | `artifactSearch(query)` | 搜索，返回命中字段与内容片段（列表搜索框、⌘P「文档」分组） |
 | `artifactGet(id)` | 读取内容与话题历史 |
-| `artifactSend(id, text, attachments?)` | 发言，并交给 architect |
+| `artifactSend(id, text, attachments?)` | 发言，并交给 Architect |
 | `artifactPin(id, pinned)` | Pin / 取消 Pin |
 | `artifactRename(id, newPath)` | 改名，返回新 id |
 | `artifactPreviewUrl(id)` | 主文件的预览地址 |

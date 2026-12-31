@@ -1,6 +1,6 @@
 # 左栏「正在做什么」（本机看板 D-118 / TK-540）
 
-左栏每个成员（architect、worker、triage、reviewer、task-manager、Monitor）忙碌时，名字下面显示它此刻在做什么：最多两行，放不下在第二行末尾显示省略号，悬停看完整文字与更新时间；不忙就消失，没有内容时不占位。
+左栏每个成员（Architect、worker、triage、reviewer、task-manager、Monitor）忙碌时，名字下面显示它此刻在做什么：最多两行，放不下在第二行末尾显示省略号，悬停看完整文字与更新时间；不忙就消失，没有内容时不占位。
 
 ## 素材（只发这些）
 

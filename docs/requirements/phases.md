@@ -24,7 +24,7 @@
 | `status` | `planned`（未来）/ `active`（进行中）/ `done`（完成）/ `archived` |
 | `targetDate` | 可选，目标日期 |
 | `startedAt` / `doneAt` | 开始 / 完成时间 |
-| `summary` | 阶段小结（完成后由 architect 填写） |
+| `summary` | 阶段小结（完成后由 Architect 填写） |
 
 **同一时间最多只有一个 `active` 阶段。**
 
@@ -67,15 +67,15 @@
 
 ## 6. 角色分工
 
-- **architect**：
+- **Architect**：
   - 拆解需求时给计划内任务指定阶段；日常小修复不指定；
   - 维护各阶段的目标和退出标准；
   - 阶段完成后写小结（计划内 / 计划外），并同步到 `roadmap.md` 留作历史；
   - 把遗留任务移到下一阶段。
 - **task-manager**：派单时遵守阶段规则；可以按用户的明确指令移动任务所属阶段。
 - **worker**：不接受未来阶段的任务（P0 除外）。
-- **用户**：可以在界面上新建、编辑、排序、开始、完成阶段，也可以在主入口让 architect 来规划。
-- MCP 工具：`phase_create` / `phase_list` / `phase_get` / `phase_update`；`task_create` / `task_update` 增加 `phase` 参数。architect、task-manager 可以写，其他角色只读。
+- **用户**：可以在界面上新建、编辑、排序、开始、完成阶段，也可以在主入口让 Architect 来规划。
+- MCP 工具：`phase_create` / `phase_list` / `phase_get` / `phase_update`；`task_create` / `task_update` 增加 `phase` 参数。Architect、task-manager 可以写，其他角色只读。
 
 ## 7. 界面
 
@@ -95,7 +95,7 @@
 ## 8. 与 roadmap.md 的关系
 
 - 阶段数据以看板为准；
-- 阶段切换时，architect 把阶段小结写进 [roadmap.md](roadmap.md) 留作历史；
+- 阶段切换时，Architect 把阶段小结写进 [roadmap.md](roadmap.md) 留作历史；
 - 两者不做双向自动同步。
 
-功能发布后，architect 把现有的未完成任务和 roadmap.md 中的待办整理成一版分期方案，交给用户确认。
+功能发布后，Architect 把现有的未完成任务和 roadmap.md 中的待办整理成一版分期方案，交给用户确认。

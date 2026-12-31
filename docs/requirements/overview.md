@@ -33,12 +33,12 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
   - 脚本在主工作目录里运行时带 `FLAGSHIP_INTEGRATION=1`。
   - 项目有子仓库时，app 在脚本执行前把主工作目录里缺的子仓库以游离状态建好，之后跟随工作分支更新（只更新自己建的）。
 - 可选 **release branch**（发布分支，TK-66）：在新项目表单 / 项目设置中选择；留空表示与主工作分支相同。设置后任务多出"待发布"阶段，右栏 Git 页显示主工作分支与它的差异；flagship 自身为 `main`，自动更新以它为准。
-- **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
+- **新建项目只选一个模型 Profile**（TK-298）：表单不再逐个选会话模型，所有会话绑定 Profile 的对应槽位（Architect → plan，worker-1 → worker-high …），显示名自动生成；细则见 [model-profiles.md](model-profiles.md)。在已打开项目的窗口点「＋ 新项目」会新开窗口进入表单（TK-299）。
 - **新建项目选各档 worker 数量**（TK-619，临时功能，见 [lead-slot.md](lead-slot.md) §7）：表单和建项目助手的预览里有 H / M / L 三个数量（各 0–5，默认 1 / 2 / 2，可以全部为 0）。一个都没有，或按当前运行模式有些级别没人能做时给出提示，不阻止创建。建好后可以随时增删 worker。
 - **路径写法**（TK-595）：新建项目的仓库路径和 worktree 根目录支持开头的 `~`、`$NAME` / `${NAME}`（取用户登录 shell 的环境变量）、终端里复制来的反斜杠转义和整段引号；只做文字替换，不执行命令、不支持默认值写法与通配符。输入框保留原文，下方显示解析结果或原因；项目配置里只存解析后的绝对路径。磁盘上存在与原文完全相同的绝对路径时按原文用。
 - 可选 **合并检查**（`mergeChecks`，D-81 / TK-421）：命令列表 + 分档，写进 reviewer / worker 提示词；在新项目表单与项目设置中编辑，没设置时 reviewer 回退读仓库 `CLAUDE.md`。细则见 [merge-checks.md](merge-checks.md)。
 - 可选 **项目级附加提示词**（`extraPrompts`）：按通用 / worker / 角色追加项目专属约定，优先于内置通用规则，但不能覆盖 git 纪律中的禁止项（TK-44）。
-- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在仓库目录的 `.claude/worktrees/` 下建游离 worktree，会弄脏仓库目录；仓库目录同时是主工作目录时（检出的就是主工作分支），还会卡住合并。所有 Flagship 拉起的会话（worker / architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
+- **禁止 EnterWorktree / ExitWorktree（TK-324）**：Claude Code 后台会话的系统提示要求改代码前先 `EnterWorktree` 隔离，但该工具固定在仓库目录的 `.claude/worktrees/` 下建游离 worktree，会弄脏仓库目录；仓库目录同时是主工作目录时（检出的就是主工作分支），还会卡住合并。所有 Flagship 拉起的会话（worker / Architect / triage / reviewer / task-manager / Monitor）的 `--settings` 都带 `permissions.deny: ["EnterWorktree", "ExitWorktree"]`（实测 bypassPermissions 下 deny 生效，工具直接从会话工具列表移除，且与用户级 settings 取并集），公共提示词「git 纪律」同样明令禁止：Flagship 分配的 worktree 就是隔离。
 
 ### 3.1.1 agent 生命周期（2026-11-13 用户定，TK-46；2026-11-25 D-57 修订，TK-303）
 
@@ -78,14 +78,14 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | **workers** | Claude Code 会话 | 主要的任务执行 agent。项目可配置 worker 数量、每个 worker 的模型与职责。每个 worker 有自己的 git worktree，在其中调研、改代码。改代码时每个 task 建新分支，完成后请求 reviewer 合并回**主工作分支** |
 | **worker manager** | Claude Code 会话 | 掌握 worker 的创建、删除、配置调整能力。triage 收到调整 worker 的指令时转发给它 |
 | **reviewer** | Claude Code 会话 | worker 请求合并时，检查分支的实现质量，并检查实现是否与 discussion 中已敲定的策略相悖 |
-| **task-manager** | Claude Code 会话（廉价模型，如 haiku） | 处理任务看板上的简单管理指令：调整优先级、改标题、取消任务、追加说明、查询并汇报任务状态；需要设计判断的转给 architect（TK-11） |
+| **task-manager** | Claude Code 会话（廉价模型，如 haiku） | 处理任务看板上的简单管理指令：调整优先级、改标题、取消任务、追加说明、查询并汇报任务状态；需要设计判断的转给 Architect（TK-11） |
 
 项目设置打开「消息直达 Architect」（默认关闭，TK-555）后，triage 与 task-manager 停用并隐藏：用户消息由 app 直接送给 Architect 或被 @ / 被回复的会话，看板管理由 Architect 处理。本文其他地方写到这两个角色的，都指开关关闭时；打开后的行为见 [lead-slot.md](lead-slot.md) §4。
 
 会话分为两组（TK-10）：
 
 - **infra 组**：triage、reviewer、task-manager、worker manager 等基础设施会话。左栏默认折叠，折叠时仍显示异常标记。
-- **团队组**（原 worker 组，D-92 改名；内部角色组仍叫 worker）：architect 与 worker-N 等执行实质工作的会话，architect 排在第一位、不单独成组。infra 组头带副标题「分诊 · 合并 · 看板管理」，折叠后也看得出里面有谁。
+- **团队组**（原 worker 组，D-92 改名；内部角色组仍叫 worker）：Architect 与 worker-N 等执行实质工作的会话，Architect 排在第一位、不单独成组。infra 组头带副标题「分诊 · 合并 · 看板管理」，折叠后也看得出里面有谁。
 - **术语 tooltip（TK-454）**：左栏 `W-n`、档位标签、「（配置）」，右栏任务的状态 / 优先级 / `L1–5`、阶段与「随时」组头都有悬停解释，文案统一来自 `src/shared/glossary.ts`（帮助面板读同一份数据）；任务组头「？」展开状态流转图例；话题详情的状态是只读徽标，修改经「⋯」菜单，发起 / 参与 / 关联文档默认折叠。任务状态文案统一为 待派单 / 等待中 / 执行中 / 待合并 / 待发布 / 已完成（原 待接受 / 待审查 已废弃）。
 - **Monitor 组**（TK-120）：监视型会话，见 3.2.5。
 - **计划任务组**（TK-111）：计划任务（不是会话），见 3.2.4。
@@ -94,9 +94,9 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 **会话生命周期补充**：
 
-- **任务边界重启**（TK-107）：配置或版本落后的 worker（含 architect）不在任务中途重启，等名下没有进行中的任务时再重启；待重启期间不派新任务。infra 会话仍是空闲即重启，但 reviewer 合并进行中不重启。
+- **任务边界重启**（TK-107）：配置或版本落后的 worker（含 Architect）不在任务中途重启，等名下没有进行中的任务时再重启；待重启期间不派新任务。infra 会话仍是空闲即重启，但 reviewer 合并进行中不重启。
 - **休眠与自动唤醒**（TK-125）：Claude Code 守护进程会回收空闲约 60 分钟的 bg 会话。app 把这种消失识别为 **dormant（休眠）**：左栏灰色显示，不算异常、不告警。有消息要投递、要派单、要请求合并、计划任务或 Monitor 要找它时，先用 `--resume` 唤醒再处理；唤醒失败才告警。限制：agent 之间直接 SendMessage 给休眠会话，app 无法拦截。
-- **开始输入预唤醒**（TK-295）：主入口输入框、话题回复框的草稿从空变为非空（含粘贴）时，renderer 通过 IPC `userTyping` 通知主进程，主进程预唤醒该项目休眠中的 triage / architect / task-manager（同项目 2 分钟内只触发一次；已运行、被临时禁用、额度限制中的会话不处理；失败只写日志）。时间线记一条「用户开始输入，预唤醒 …」，日志记录各会话唤醒到就绪的耗时。预唤醒的会话在启动 / 忙碌阶段不计入休眠判定的「有活」（预唤醒后 3 分钟内忽略其 starting / busy 状态），不延长空闲计时；用户一直不发送则按原规则重新休眠。
+- **开始输入预唤醒**（TK-295）：主入口输入框、话题回复框的草稿从空变为非空（含粘贴）时，renderer 通过 IPC `userTyping` 通知主进程，主进程预唤醒该项目休眠中的 triage / Architect / task-manager（同项目 2 分钟内只触发一次；已运行、被临时禁用、额度限制中的会话不处理；失败只写日志）。时间线记一条「用户开始输入，预唤醒 …」，日志记录各会话唤醒到就绪的耗时。预唤醒的会话在启动 / 忙碌阶段不计入休眠判定的「有活」（预唤醒后 3 分钟内忽略其 starting / busy 状态），不延长空闲计时；用户一直不发送则按原规则重新休眠。
 - **终端按需连接**（TK-116）：只为正在看或最近看过的会话保留 `claude attach`（设置 `terminalAttach { idleMin 默认 5, maxResident 默认 3 }`），省内存约 1.3GB。代价：没打开、也没被派活的空闲会话，登录失效要等下次投递或查看时才发现。
 - **triage 限额时输入排队**（TK-296）：triage 所属账号处于额度限制时，用户在主入口的输入进入待投递队列并落盘（app 重启不丢），额度恢复后按先后补送；排队期间用户气泡显示「排队中」提示，不算未送达。
 - **“可能卡住”超时升级**（TK-537 / D-116）：巡检发现会话忙碌且无输出时仍照旧记时间线、左栏标记；无输出超过 **60 分钟**通知该项目的 task-manager 一次（休眠则唤醒；写明会话显示名、任务号、无输出时长与长时间运行的命令），超过 **3 小时**仍未恢复再通知用户一次（系统通知 + 时间线需处理级别）。同一轮卡住每级只发一次，有新输出或不再忙碌后清零；系统休眠、账号限额、等待网络确认的时间不计。只提醒，不自动结束任何进程。
@@ -118,10 +118,10 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | done | 已完成 | 无分支任务（发布、导入等），从未进入 review（TK-35） |
 | todo / blocked，还有条件没满足 | 等待中 | 依赖、话题、写明的原因、时间（某个时间之后 / 每天某时段）、阶段、资源、额度任一没满足（D-150，见 [dispatch.md](dispatch.md) §4.8）；后面写明在等什么，要用户处理的排最前、颜色醒目 |
 | todo（释放后带 `notBefore`） | 等待中，到点变待派单 | **释放**：in_progress / rejected → todo，必须附原因；保留分支，记原负责人（派单时优先派回，最多等 15 分钟），可设 `notBefore`（此前派单不派；用户点「现在就做」即直接清除，并在进展写明）；再次派单确认沿用原分支；不计入"同时多个进行中"（TK-88） |
-| 等到某时间 · 每天某时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / architect 可设。窗口外不派单（todo 进入窗口时触发一次派单）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。用户点「现在就做」时只跳过这一次等待（TK-613）：时段设置保留，记 `schedule.skipUntil` = 下一个窗口开始时间（按任务时区），在那之前派单与窗口结束通知都视为在时段内；过期自然失效，重新设置时段即去掉。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 显示「等待中 · 到今天 18:00（每天时段 …）」 |
+| 等到某时间 · 每天某时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / Architect 可设。窗口外不派单（todo 进入窗口时触发一次派单）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。用户点「现在就做」时只跳过这一次等待（TK-613）：时段设置保留，记 `schedule.skipUntil` = 下一个窗口开始时间（按任务时区），在那之前派单与窗口结束通知都视为在时段内；过期自然失效，重新设置时段即去掉。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 显示「等待中 · 到今天 18:00（每天时段 …）」 |
 | cancelled | 已取消 | |
 
-**任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 architect 会话时退回「待接受任务后送达」，接受任务时在 `task_claim` 返回里提示。已送达 architect 的留言不再在接受任务时提示，接受任务的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
+**任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 Architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 Architect 会话时退回「待接受任务后送达」，接受任务时在 `task_claim` 返回里提示。已送达 Architect 的留言不再在接受任务时提示，接受任务的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
 
 **话题**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
 
@@ -142,7 +142,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 **话题的已读与修改记录**：
 
 - **已读 / 未读**（TK-306）：主进程持久化每个话题「已读到的最新 agent 消息序号」；右栏组头数字只计未读，卡片带未读标记；详情抽屉打开且窗口可见时自动标为已读，右键菜单可手动标为已读 / 未读。
-- **正文（原问题陈述）的修改记录**（TK-131，TK-297 改版，D-73 / TK-382 增强）：architect / worker / Monitor 用 `discussion_update_topic`（旧名 `discussion_edit_question` 为别名）更新正文时须附原因，旧版本保留（html 正文连同整个 `topic/` 目录），自动追加「已更新正文（v<n>）」留言；正文可以是 md 或 html，已定论的话题也可更新；结构化选择题不再放进正文，而是另起「提问评论」，是否已回答按其后有无指向它的用户答复判定，有未回答的提问评论时话题为 `needs-user`。
+- **正文（原问题陈述）的修改记录**（TK-131，TK-297 改版，D-73 / TK-382 增强）：Architect / worker / Monitor 用 `discussion_update_topic`（旧名 `discussion_edit_question` 为别名）更新正文时须附原因，旧版本保留（html 正文连同整个 `topic/` 目录），自动追加「已更新正文（v<n>）」留言；正文可以是 md 或 html，已定论的话题也可更新；结构化选择题不再放进正文，而是另起「提问评论」，是否已回答按其后有无指向它的用户答复判定，有未回答的提问评论时话题为 `needs-user`。
 - **正文的改动标记与对比基准**（本机看板 TK-570）：详情里始终显示当前版本，与所选基准比较后在左侧标出改动——新增绿色条、修改蓝色条、删除处红色小三角。markdown 按段落、标题、列表项、表格行、引用标，代码块逐行，mermaid 整张；文本文件正文按行。表单的隐藏标记不参与比较。悬停弹出修改前后对比，点击固定，Esc 或点别处关闭。
   - 正文右上角的选择框（如「对比 v6」，点版本号也能打开）里是倒序的修改记录（版本、时间、修改人、原因、来源）：选一项以该版本为基准，「看全文」查看旧版本（有提示，可一键返回），「不比较」隐藏标记。默认比较上一个版本；选择按话题记住、只在本次运行内有效，正文有新版本时回到默认（「不比较」保持）。记录里「更新了正文」的「查看改动」把基准设为那次修改之前的版本。
   - html 正文没有行标记，选基准后左右并排对比；两个版本格式不同时也并排对比。
@@ -151,17 +151,17 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.2.2 协作约定
 
-- **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；architect 建任务后不直接派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：app 按档位与复杂度 / 确定性派单，taskFilter 与指定执行者废弃。**
+- **派单**由 task-manager 负责：用 MCP `worker_list()` 实时查询闲置 worker，按 taskFilter 匹配；Architect 建任务后不直接派单（TK-58）。**已被 [dispatch.md](dispatch.md)（D-32）取代：app 按档位与复杂度 / 确定性派单，taskFilter 与指定执行者废弃。**
 - **低频长流程按需读取：`guide(topic?)`（D-83 q2，TK-429）**：所有角色可调的 MCP 工具。不传 `topic` 列出全部 topic 与首行一句话说明；传 `topic` 读取 `resources/prompts/guides/<topic>.md`，按调用者角色做与模板相同的占位符替换（`{{mainBranch}}` 等）；topic 不存在时报错并列出可用 topic。模板里只留指针（「详见 guide(<topic>)」）和关键禁令。guides 目录用 `import.meta.glob(?raw)` 在构建时打进主进程包（与角色模板同一机制，不依赖运行时文件路径，无需额外的 electron-builder 资源配置）；`guides/README.md` 是写法示例（topic 内容由各角色提示词改版任务从模板迁入）。
 - **协作对象实时查询**：提示词不内嵌团队名单，需要联系其他会话时先调用 `agent_list()`（TK-64）。名单变化不会让提示词版本落后；提示词因规则或配置变化落后时，会话在空闲时自动重启（TK-65）。
 - 用户需要回答的问题一律走 `question_to_user` / 话题，知会用 `message_to_user`（TK-30）。
 - **分诊纠错**（TK-300）：triage 分清「看板查询」（任务 / 话题状态之类的问询）与「业务问题」，后者不自己回答；收件人（task-manager、worker、Monitor 等）发现消息转错了，用 `input_handoff` 把用户原文直接转交给更合适的会话，app 在时间线给原消息补转发角标，并把纠错经验注入回 triage，由它判断是否记入 memory。被转交的消息不要再转发。
-- **执行中任务的催办与升级**（TK-308）：负责人闲置或休眠 ≥ 15 分钟且任务无更新时先催办（唤醒并注入「闲置 N 分钟」提示），再过 30 分钟仍无变化就升级通知 architect；细则见 [dispatch.md](dispatch.md) 4.9。
+- **执行中任务的催办与升级**（TK-308）：负责人闲置或休眠 ≥ 15 分钟且任务无更新时先催办（唤醒并注入「闲置 N 分钟」提示），再过 30 分钟仍无变化就升级通知 Architect；细则见 [dispatch.md](dispatch.md) 4.9。
 - **任务依赖**（TK-127，2026-11-17 用户定）：
   - 依赖写在结构化字段 `dependsOn`（任务号列表）里，系统会校验引用的任务是否存在、有没有自依赖或循环；
   - 有依赖的任务在依赖全部满足（merged / released / done）后才会被 app 派单（D-32），服务端强制；依赖未满足的任务不派、不可接受；
-  - 依赖被取消或出现循环时，task-manager 上报 architect 裁决。
-- **发布授权**：发布默认由用户手动执行（D-9）。用户明确说"某任务完成后发布"时，architect 建发布任务并在合并后运行 `release.sh`；发布前须确认使用的是 develop 上最新的脚本。
+  - 依赖被取消或出现循环时，task-manager 上报 Architect 裁决。
+- **发布授权**：发布默认由用户手动执行（D-9）。用户明确说"某任务完成后发布"时，Architect 建发布任务并在合并后运行 `release.sh`；发布前须确认使用的是 develop 上最新的脚本。
 - **代码签名**（TK-117，详见 `docs/signing.md`）：固定签名身份，macOS 隐私授权（网络卷等）跨版本保持。身份选择顺序（TK-261）：`FLAGSHIP_SIGN_IDENTITY` → 钥匙串里有效的 Apple Development 身份（带 Team ID，钥匙串分区固定，更新后不再反复弹密码）→ 自签名 `Flagship Local Signing`（需运行一次 `scripts/setup-signing.sh`）→ ad-hoc 并警告。
 
 ### 3.2.4 计划任务（TK-110、TK-111、TK-119）
@@ -169,7 +169,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - 用户或 agent 要"定期做某事"时建计划任务，编号 `S-n`，用 5 段 cron 加可选时区（IANA）描述触发规则。存于 `<dataDir>/projects/<slug>/schedulers/`。为与任务的每天时段字段 `schedule` 区分，统一称计划任务。
 - 到点按模板新建一个普通任务（标题附时间，`createdBy = scheduler:S-n`），由 app 按规则派单（D-32）。
 - `skipIfOpen`（默认开）：上次生成的任务还没结束就跳过本次。app 关闭期间错过的触发，启动时最多补跑一次。
-- MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 architect。
+- MCP：`scheduler_create / list / get / update / run_now / delete`（delete 是归档）。triage 把"每天 / 每周…做某事"转给 task-manager（指令明确时）或 Architect。
 - 界面：左栏计划任务分组；详情顶部是摘要卡（规则、状态、下次触发、操作），下面是设置、任务模板，以及合并后的「创建的任务 / 运行记录」列表（TK-309）。Monitor 与计划任务的设置页概览都显示由它创建的任务（TK-304）。
 
 ### 3.2.5 Monitor（TK-120、TK-121、TK-124，D-10、D-11）
@@ -188,8 +188,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 - **审批**：
   - agent 创建的 Monitor 须用户在界面批准后才运行；用户在界面亲自新建的直接运行。
   - **脚本内容一旦变更（含回退到历史版本），批准即失效、脚本停止，须用户重新批准**（D-11 选 1，TK-124）；只改处理要求或节流参数直接生效。
-- architect 与 worker 可用 `monitor_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
-- architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 Monitor。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
+- Architect 与 worker 可用 `monitor_create / list / get / update / delete` 调整；每次改动都写 history 并在时间线留痕。
+- Architect 遇到"持续盯着某日志或状态、出现某情况就处理"的需求时，设计成 Monitor。脚本必须轻量：优先 `tail -F` 或事件订阅，轮询间隔不低于 30 秒。
 - 左栏 Monitor 的状态文案为「监听中 / 处理中 / 未运行」（TK-316）。
 
 ### 3.2.6 设置与密钥（D-31，TK-198）
@@ -202,7 +202,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.2.3 状态窗口（TK-72、TK-73，D-6）
 
-独立于项目的窗口，按项目 / agent / 任务查看消耗（左栏 context 占用的上限：官方模型 opus / sonnet / haiku 默认 1M，第三方模型带 `[1m]` 才按 1M，否则 200k，可在设置中覆盖，TK-92），含每日消耗曲线（总计及各模块：triage、architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，architect 未归属到任务的部分计入"需求与架构"。
+独立于项目的窗口，按项目 / agent / 任务查看消耗（左栏 context 占用的上限：官方模型 opus / sonnet / haiku 默认 1M，第三方模型带 `[1m]` 才按 1M，否则 200k，可在设置中覆盖，TK-92），含每日消耗曲线（总计及各模块：triage、Architect、worker、reviewer、task-manager）。金额按 API 等价价格估算（价格表可在设置中修改），只读取 transcript 中的 token 用量、模型与时间，不读消息正文、不上传数据。任务归集按执行时间窗口；infra 会话计入"调度开销"，Architect 未归属到任务的部分计入"需求与架构"。
 
 **状态窗口是过渡窗口（用户 2026-11-27 要求，TK-318，复用总览的 TK-312 机制）**：状态窗口加载完成后，任一项目窗口获得焦点（用户点击项目窗口、⌃数字 / 菜单切换、新开项目窗口）即自动关闭状态窗口，不弹确认；关闭时照常取消成本订阅。加载完成前的焦点事件（例如从项目窗口打开状态窗口时）不关闭；焦点切到总览、其他 app、系统对话框时不关闭。
 
@@ -231,7 +231,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | **发布**（`release.sh` 及 `update/release.ts`、`controller/releaseGit.ts` 的发布部分） | 例外，维持现状（发布脚本自己管理 `main` / `develop` 的快进） |
 | **项目创建 / 预检 / 新建项目助手** | 例外：项目还不存在、主工作目录还没建，只能在用户指定的仓库目录操作。但预检**补全的提交落在主工作分支上**：仓库目录检出的不是主工作分支时，补全在主工作目录进行（见下） |
 | **自动更新** | 更新脚本从主工作目录读；新版本判定、发布验证标记等只走 git 对象 |
-| **项目归档** | 归档、恢复只做仓库级操作（`worktree list / remove / add / prune`、保护 ref），未提交改动的保存与放回只在各 worktree（含主工作目录）里进行。归档前沟通的清单（`docs/requirements/project-archive.md` §11）是例外：打包 / 清理 / 放回只针对 architect 提交、用户在确认框里按真实路径逐项确认的路径，仓库目录是白名单区域之一 |
+| **项目归档** | 归档、恢复只做仓库级操作（`worktree list / remove / add / prune`、保护 ref），未提交改动的保存与放回只在各 worktree（含主工作目录）里进行。归档前沟通的清单（`docs/requirements/project-archive.md` §11）是例外：打包 / 清理 / 放回只针对 Architect 提交、用户在确认框里按真实路径逐项确认的路径，仓库目录是白名单区域之一 |
 
 **防回归**：`tests/helpers/repoPathRegistry.ts` 是「仓库目录使用登记表」，`tests/main/repoPathGuard.test.ts` 用 TypeScript 语法解析数出 `src/main`、`src/preload`、`src/renderer` 每个文件里名为 `repoPath` 的标识符个数（注释与字符串不算），与登记表逐一比对——文件没登记、或多一处少一处都失败，失败信息写明哪个文件多了 / 少了几处。新增一处 `repoPath` 时：读写工作区的改用主工作目录；其余（只走 git 对象、路径字符串、话题的绑定路径、发布或项目创建的例外）在登记表里登记并写明理由。`CLAUDE.md`「约定」里也有这条规则。
 
@@ -267,8 +267,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ### 3.3 项目初始化时创建的实体
 
-- **architect**：第一个 worker，关注架构决策与任务拆解；项目早期的需求讨论主要由它完成。
-- **requirement**：第一个话题，用于澄清项目主要需求，是贯穿整个项目周期的需求主话题（界面上和其他话题一样会归档，需要常驻时可 Pin）。它关联主工作分支中的一组需求文档；用户与 architect 讨论需求/架构时，architect 持续维护这些文档。
+- **Architect**：第一个 worker，关注架构决策与任务拆解；项目早期的需求讨论主要由它完成。
+- **requirement**：第一个话题，用于澄清项目主要需求，是贯穿整个项目周期的需求主话题（界面上和其他话题一样会归档，需要常驻时可 Pin）。它关联主工作分支中的一组需求文档；用户与 Architect 讨论需求/架构时，Architect 持续维护这些文档。
 
 ## 4. 界面
 
@@ -309,8 +309,8 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ## 5. 协作流程（目标形态）
 
-1. 用户在主入口输入 → triage 分诊 → 转发给 architect / worker / worker manager 等（打开「消息直达 Architect」后由 app 直接送达）。
-2. architect 与用户讨论需求，维护 requirement 文档，拆解任务写入 task list。
+1. 用户在主入口输入 → triage 分诊 → 转发给 Architect / worker / worker manager 等（打开「消息直达 Architect」后由 app 直接送达）。
+2. Architect 与用户讨论需求，维护 requirement 文档，拆解任务写入 task list。
 3. 空闲 worker 接受任务，在自己的 worktree 中为任务建分支并实施。
 4. worker 完成后请求合并；reviewer 检查质量与策略一致性，通过则合并入主工作分支，否则打回。
 5. 任何组件遇到需要人确认的问题，在 discussion list 建话题；用户在主入口或详情面板回复，订阅者收到通知。
@@ -318,7 +318,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 
 ## 6. 版本规划
 
-- **MVP0**：能在 app 中创建 flagship 项目（即本项目自身），并用它驱动后续开发。闭环：与 architect 讨论需求 → 拆任务 → worker 实施 → 最简 reviewer 合并（无冲突直接合并，有冲突打回 worker）。详见 MVP0 设计文档。
+- **MVP0**：能在 app 中创建 flagship 项目（即本项目自身），并用它驱动后续开发。闭环：与 Architect 讨论需求 → 拆任务 → worker 实施 → 最简 reviewer 合并（无冲突直接合并，有冲突打回 worker）。详见 MVP0 设计文档。
 - **后续**（待排序）：watchdog、worker manager、reviewer 质量/策略审查、多项目体验打磨、多平台。
 - MVP0 之后的完善方向、优先级与待澄清问题见 [roadmap.md](roadmap.md)。
 
