@@ -91,9 +91,8 @@ async function boot(): Promise<void> {
       host: { broadcast: () => undefined },
       mutexCheck: async () => check()
     },
-    injectorFor: (_ctx: unknown, name: string) => ({ enqueueOnce: (_key: string, text: string) => void told.push({ name, text }) }),
+    deliver: (_ctx: unknown, name: string, _key: string, text: string) => void told.push({ name, text }),
     notifyAssigned: () => undefined,
-    wakeSession: () => true,
     reportWatchdog: (r: (typeof alerts)[number]) => void alerts.push(r),
     terminals: { writeOrQueue: () => undefined },
     notifier: { notify: (_slug: string, c: { title: string }) => void notices.push(c.title) },

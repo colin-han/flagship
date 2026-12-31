@@ -21,8 +21,8 @@ beforeEach(async () => {
   blocked = undefined
   asked = []
   injected = []
-  const injectorFor = (_c: unknown, to: string): { enqueueOnce: (key: string, text: string) => void } => ({ enqueueOnce: (key, text) => void injected.push({ to, key, text }) })
-  svc = new TaskCycleService({ contexts: new Map([['p', ctx]]), injectorFor } as unknown as TaskCycleServiceHost)
+  const deliver = (_c: unknown, to: string, key: string, text: string): void => void injected.push({ to, key, text })
+  svc = new TaskCycleService({ contexts: new Map([['p', ctx]]), deliver } as unknown as TaskCycleServiceHost)
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })

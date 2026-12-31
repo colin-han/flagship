@@ -8,9 +8,10 @@ import { taskOfReviewBranch } from '../git/reviewLanding'
 import { mergeRequestMessage } from '../project/mergeNotice'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** RoleSwitchService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type RoleSwitchServiceHost = Pick<AppController, 'contexts' | 'injectorFor' | 'overview' | 'pushProject' | 'userInput' | 'wakeSession' | 'checkDispatch'>
+export type RoleSwitchServiceHost = Pick<AppController, 'contexts' | 'deliver' | 'injectorFor' | 'overview' | 'pushProject' | 'userInput' | 'wakeSession' | 'checkDispatch'>
 
 /** 会话空闲满这么久才算手上没活（SendMessage 送达、回合之间有短暂空闲）。 */
 export const RETIRE_IDLE_MS = 30_000
@@ -191,7 +192,7 @@ const INLINE_MEMORY_MAX = 4000
 export function directModeNotice(memories: ReadonlyArray<{ role: string; content: string; file: string }>): string {
   const kept = memories.filter((m) => m.content.trim() !== '')
   const lines = [
-    '[flagship-event] 用户打开了「消息直达 Architect」：triage 与 task-manager 停用，用户消息由 app 直接送给你（首行 [input #n]，回应时传 inputSeq=n）。',
+    `${FLAGSHIP_EVENT} 用户打开了「消息直达 Architect」：triage 与 task-manager 停用，用户消息由 app 直接送给你（首行 [input #n]，回应时传 inputSeq=n）。`,
     '看板操作、重启会话、指令明确的小任务与计划任务、任务状态的查询改由你处理，做法见 guide(board)；疑似僵尸任务、会话可能卡住、依赖问题由 app 直接通知你。',
     '你的提示词会在空闲时自动重启后更新，在那之前以本条为准。'
   ]
@@ -210,8 +211,7 @@ export function directToArchitectHooks(h: () => RoleSwitchServiceHost): RoleSwit
     onEnabled: async (ctx) => {
       const architect = ctx.sessionNames['architect']
       const memories = await Promise.all(ROLE_SWITCHES.directToArchitect.roles.map(async (role) => ({ role, content: (await ctx.memory.read(role)).content, file: ctx.memory.pathOf(role) })))
-      h().wakeSession(ctx, architect)
-      h().injectorFor(ctx, architect).enqueueOnce(`direct-on:${Date.now()}`, directModeNotice(memories), { durable: true })
+      h().deliver(ctx, architect, `direct-on:${Date.now()}`, directModeNotice(memories), 'notice')
     },
     drained: async (ctx, role) => {
       if (role === 'triage') return h().userInput.drainTriage(ctx)
@@ -233,8 +233,7 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
   for (const key of inj.keys()) {
     const q = inj.cancel(key)
     if (!q || key === 'task-review' || key === 'memory-updated') continue
-    h.wakeSession(ctx, architect)
-    h.injectorFor(ctx, architect).enqueueOnce(q.key, q.text, { durable: true })
+    h.deliver(ctx, architect, q.key, q.text, 'notice')
   }
 }
 
@@ -245,7 +244,7 @@ export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<Sessi
 export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
 
 export const APP_MERGE_ON_NOTICE =
-  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。'
+  `${FLAGSHIP_EVENT} 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。`
 
 /** 「app 自动合并」的专属步骤（TK-557）。 */
 export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
@@ -267,7 +266,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)
-      if (reviewerAlive(ctx)) h().injectorFor(ctx, ctx.sessionNames['reviewer']).enqueueOnce(`app-merge-on:${Date.now()}`, APP_MERGE_ON_NOTICE)
+      if (reviewerAlive(ctx)) h().deliver(ctx, ctx.sessionNames['reviewer'], `app-merge-on:${Date.now()}`, APP_MERGE_ON_NOTICE, 'notice')
       ctx.appMerge.kick()
     },
     drained: async (ctx) => {
@@ -286,7 +285,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
       await ctx.appMerge.stopped()
       const reviewer = ctx.sessionNames['reviewer']
       if (reviewer === undefined || ctx.cfg.appMerge) return
-      for (const t of await ctx.board.listTasks('review')) h().injectorFor(ctx, reviewer).enqueueOnce(`merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'))
+      for (const t of await ctx.board.listTasks('review')) h().deliver(ctx, reviewer, `merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'), 'notice')
     }
   }
 }
