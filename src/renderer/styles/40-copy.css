@@ -14,3 +14,7 @@
 .mermaid-actions { display: flex; gap: 12px; align-items: center; }
 .mermaid-actions .copy-btn { opacity: 1; }
 .mermaid-failed .code-block { width: 100%; }
+
+/* 复制图片（TK-738）：放大预览里的菜单要在遮罩（z-index 10001）之上 */
+.over-lightbox .context-menu { z-index: 10002; }
+.diagram-copied { position: fixed; z-index: 10003; transform: translate(8px, -50%); padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); font-size: 12px; pointer-events: none; }

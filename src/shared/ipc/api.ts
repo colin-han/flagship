@@ -396,6 +396,8 @@ export interface FlagshipApi {
   applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
   /** 「知道了」（本机看板 TK-27）：标记某个问题（issueKey）已知晓，之后它的重复报告不再标红，直到问题解除后再次出现 */
   acknowledgeIssue(issueKey: string): Promise<void>
+  /** 把一张 PNG 写进剪贴板（TK-738） */
+  copyImage(png: Uint8Array): Promise<void>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
