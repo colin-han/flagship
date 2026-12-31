@@ -17,23 +17,29 @@ export function SubReposEditor({ value, mainBranch, blocked, disabled, onChange 
       alive = false
     }
   }, [])
-  const [checks, setChecks] = useState<Record<string, SubRepoRegistrationCheck>>({})
-  // 按表单当前的登记与工作分支核对（含没保存的改动）；输入时防抖，结果只写不改
-  const listKey = JSON.stringify(value.map((v) => ({ path: v.path, branch: v.branch.trim() })))
+  // 核对范围：已登记的按表单里的工作分支（含没保存的改动）；扫描到还没勾选的按主工作分支（TK-704）
+  const checkList = [
+    ...value.map((v) => ({ path: v.path, branch: v.branch.trim() })),
+    ...(found ?? []).filter((f) => !value.some((v) => v.path === f.path)).map((f) => ({ path: f.path, branch: '' }))
+  ]
+  const listKey = JSON.stringify(checkList)
+  // 结果记着它对应的 key：表单改了就不显示旧结论，直到新结果回来（不闪现上一个分支的问题）
+  const [checks, setChecks] = useState<{ key: string; byPath: Record<string, SubRepoRegistrationCheck> }>()
   useEffect(() => {
     const list = JSON.parse(listKey) as { path: string; branch: string }[]
     let alive = true
     const t = setTimeout(() => {
       window.flagship
         .subReposCheck(list.map((v) => ({ path: v.path, ...(v.branch ? { branch: v.branch } : {}) })))
-        .then((l) => alive && setChecks(Object.fromEntries(l.map((c) => [c.path, c]))))
-        .catch((e: unknown) => alive && setChecks(Object.fromEntries(list.map((v) => [v.path, { path: v.path, problems: [], unknown: `查不了：${errMsg(e)}` }]))))
+        .then((l) => alive && setChecks({ key: listKey, byPath: Object.fromEntries(l.map((c) => [c.path, c])) }))
+        .catch((e: unknown) => alive && setChecks({ key: listKey, byPath: Object.fromEntries(list.map((v) => [v.path, { path: v.path, problems: [], unknown: `查不了：${errMsg(e)}` }])) }))
     }, 300)
     return () => {
       alive = false
       clearTimeout(t)
     }
   }, [listKey])
+  const byPath = checks?.key === listKey ? checks.byPath : {}
   const rows = subRepoRows(value, found)
   const missing = unregisteredSubRepos(found ?? [], value)
   return (
@@ -64,13 +70,13 @@ export function SubReposEditor({ value, mainBranch, blocked, disabled, onChange 
           ) : null}
           <span className="hint sub-repo-where">{found === undefined ? '' : r.foundIn.length > 0 ? `在 ${r.foundIn.join('、')}` : '各目录里都没有找到'}</span>
         </div>
-        {r.registered && checks[r.path] !== undefined && (checks[r.path].problems.length > 0 || checks[r.path].unknown !== undefined) ? (
-          <div className={`hint sub-repo-check${checks[r.path].problems.length > 0 ? ' warn' : ''}`} data-testid="sub-repo-check">
-            {checks[r.path].problems.map((p) => (
+        {byPath[r.path] !== undefined && (byPath[r.path].problems.length > 0 || byPath[r.path].unknown !== undefined) ? (
+          <div className={`hint sub-repo-check${byPath[r.path].problems.length > 0 ? ' warn' : ''}`} data-testid="sub-repo-check">
+            {byPath[r.path].problems.map((p) => (
               <div key={p}>{p}</div>
             ))}
-            {checks[r.path].problems.length > 0 ? <div>登记后，worker 请求合并会被拒绝。</div> : null}
-            {checks[r.path].unknown !== undefined ? <div>{checks[r.path].unknown}</div> : null}
+            {byPath[r.path].problems.length > 0 ? <div>登记后，worker 请求合并会被拒绝。</div> : null}
+            {byPath[r.path].unknown !== undefined ? <div>{byPath[r.path].unknown}</div> : null}
           </div>
         ) : null}
         </Fragment>

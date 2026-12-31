@@ -66,7 +66,7 @@ const stub = (over: Partial<Stub> = {}): Stub => ({
 })
 
 describe('登记子仓库前的核对（TK-702）', () => {
-  it('共用仓库有工作分支、各 worker 目录都有仓库：没有问题', async () => {
+  it('共用仓库有工作分支、worker-2 目录缺仓库：只提示缺的那个 worker', async () => {
     await setup()
     const git = stubGit(stub())
     const r = await registrationCheck(git, places, workers(), { path: REPO }, 'main')

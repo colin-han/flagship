@@ -40,6 +40,7 @@ export async function mounted(git: GitResultFn, root: string, rel: string): Prom
   if (r.code !== 0 || !top || !common) {
     const err = r.stderr.trim()
     // 目录不在任何仓库里：不是查询失败，而是没有这个仓库
+    // 英文报错依赖 git 的语言环境：真实的 git 运行器固定 LC_ALL=C（artifactGit.ts 的 realGit），这里不另设（TK-704）
     if (/not a git repository/i.test(err)) return { problem: `读不了 git 信息：${err}`, notRepo: true }
     return { problem: `读不了 git 信息：${err || '没有输出'}`, unknown: true }
   }
