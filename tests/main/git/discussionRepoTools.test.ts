@@ -14,7 +14,7 @@ import type { ProjectConfig } from '../../../src/shared/types'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
 
-/** 讨论绑定仓库文件的 MCP 工具（D-74 §5）：真实 git 仓库 + 真实 MCP 往返。 */
+/** 话题绑定仓库文件的 MCP 工具（D-74 §5）：真实 git 仓库 + 真实 MCP 往返。 */
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -57,7 +57,7 @@ async function setup() {
   const port = await freePort()
   const server = await startMcpServer({
     port,
-    // 只用到讨论相关的工具：其余依赖不提供
+    // 只用到话题相关的工具：其余依赖不提供
     resolve: (_p, session) => ({ project, session, sessionNames: { architect: 'p-architect', triage: 'p-triage' }, board, events, repoDocs, currentSlug: 'p', attachmentsDir: join(r.dataDir, 'attachments') }) as unknown as ToolContext
   })
   cleanups.push(() => server.close())
@@ -80,7 +80,7 @@ async function setup() {
   return { ...r, board, connect, commit, subjects: (): string[] => r.git('log', '--format=%s').trim().split('\n') }
 }
 
-describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
+describe('话题绑定仓库文件的 MCP 工具（D-74）', () => {
   it(
     'discussion_bind / discussion_get / discussion_list(bound) / discussion_update_topic / 定论入库与冲突',
     async () => {
@@ -90,22 +90,22 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       const triage = await t.connect('p-triage')
       expect((await arch('discussion_create', { title: '计划', body: '', needsUser: false })).text).toContain('D-1')
       const bound = await arch('discussion_bind', { id: 'D-1', repoPath: 'docs/plan.md' })
-      expect(bound.text).toContain('主题显示文件内容')
+      expect(bound.text).toContain('正文显示文件内容')
       // triage 不能绑定
       expect(await triage('discussion_bind', { id: 'D-1', repoPath: null })).toMatchObject({ isError: true })
 
       let got = await arch('discussion_get', { id: 'D-1' })
-      expect(got.text).toContain('绑定文件：docs/plan.md（主题跟随仓库文件）')
+      expect(got.text).toContain('绑定文件：docs/plan.md（正文跟随仓库文件）')
       expect(got.text).toContain('第一版')
       // 文件被别的提交改了：读取前先同步，不用等轮询
       await t.commit({ 'docs/plan.md': '# 计划\n第二版' })
       got = await triage('discussion_get', { id: 'D-1' })
       expect(got.text).toContain('第二版')
 
-      // 同一文件不能绑第二个讨论：创建时带 repoPath 直接拒绝，不留下半成品讨论
+      // 同一文件不能绑第二个话题：创建时带 repoPath 直接拒绝，不留下半成品话题
       const dup = await arch('discussion_create', { title: '重复', body: 'x', needsUser: false, repoPath: 'docs/plan.md' })
       expect(dup).toMatchObject({ isError: true })
-      expect(dup.text).toContain('已绑定讨论 D-1')
+      expect(dup.text).toContain('已绑定话题 D-1')
       expect(await t.board.listDiscussions()).toHaveLength(1)
       // 创建时绑定一个还不存在的文件：body 成为草稿
       const created = await arch('discussion_create', { title: '新文档', body: '# 新文档', needsUser: false, repoPath: 'docs/new.md' })
@@ -113,7 +113,7 @@ describe('讨论绑定仓库文件的 MCP 工具（D-74）', () => {
       expect(created.text).toContain('文件还不存在')
       await arch('discussion_create', { title: '普通讨论', body: '不绑定', needsUser: false })
       const list = await arch('discussion_list', { bound: true })
-      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] [文档] 计划 — 绑定文件：docs/plan.md（主题跟随仓库文件）', '- D-2 [discussing] [文档] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
+      expect(list.text.split('\n')).toEqual(['- D-1 [discussing] [文档] 计划 — 绑定文件：docs/plan.md（正文跟随仓库文件）', '- D-2 [discussing] [文档] 新文档 — 绑定文件：docs/new.md（草稿，未入库）'])
 
       const before = t.subjects()
       const upd = await arch('discussion_update_topic', { id: 'D-1', reason: '按意见改', content: '# 计划\n第三版\n\n## 结论\n按第三版执行' })

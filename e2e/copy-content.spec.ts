@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 一键复制（TK-569）：代码块、mermaid、时间线消息、讨论主题与回复。
+ * 一键复制（TK-569）：代码块、mermaid、时间线消息、话题正文与回复。
  * 剪贴板接口换成页面内的记录器，不读写系统剪贴板。
  */
 
@@ -120,11 +120,11 @@ test('时间线：消息、代码块、mermaid 各自复制原文；状态事件
   await shoot('99-copy-timeline')
 })
 
-test('讨论详情：主题和回复各自复制，折叠状态不变', async () => {
+test('话题详情：正文和回复各自复制，折叠状态不变', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '复制播种讨论' }).click()
   const log = window.locator('[data-testid="discussion-log"]')
-  expect(await copyBy(log.getByRole('button', { name: '复制主题' }))).toBe(TOPIC)
+  expect(await copyBy(log.getByRole('button', { name: '复制正文' }))).toBe(TOPIC)
   expect(await copyBy(log.getByRole('button', { name: '复制代码' }).first())).toBe('ls -la')
 
   const card = log.locator('[data-entry-index="0"]')
@@ -150,10 +150,10 @@ test('讨论详情：主题和回复各自复制，折叠状态不变', async ()
   await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
 })
 
-test('网页主题：复制页面上的文字，iframe 权限不变', async () => {
+test('网页正文：复制页面上的文字，iframe 权限不变', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '网页主题播种讨论' }).click()
   const box = window.locator('[data-testid="topic-box"]')
-  expect(await copyBy(box.getByRole('button', { name: '复制主题' }))).toBe('页面标题\n正文内容')
+  expect(await copyBy(box.getByRole('button', { name: '复制正文' }))).toBe('页面标题\n正文内容')
   await expect(box.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts')
 })

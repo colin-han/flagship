@@ -80,7 +80,7 @@ export interface RepoBranchRequest {
 export interface CreateProjectOptions {
   /** 主工作分支不存在且用户已确认时，从该分支创建。 */
   createMainBranchFrom?: string
-  /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批讨论 / 任务，成功后结束助手会话 */
+  /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批话题 / 任务，成功后结束助手会话 */
   setupAssistantId?: string
   /** 主仓库用哪个远端；不设 = 配置里的，再不设 = origin */
   remote?: string
@@ -88,6 +88,8 @@ export interface CreateProjectOptions {
   lastFetch?: string[]
   /** 创建页上的子仓库列表（手工添加的和各自的设置）；自动找到的不传也会带上 */
   subRepos?: import('../subRepos').SubRepoConfig[]
+  /** 打开了哪些检查：没配置好的创建后交给 Architect，合并检查配置好之前任务不能合并；不传 = 不配置 */
+  checkSwitches?: import('../checkSetup').CheckItem[]
 }
 export type CreateProjectResult =
   | { ok: true }

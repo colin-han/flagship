@@ -51,12 +51,20 @@ describe('任务留言', () => {
     expect(unhandledUserComments((await board.getTask('TK-1')).comments)).toHaveLength(0)
   })
 
-  it('认领前的待送达留言在认领时改为随认领送达', async () => {
+  it('接受前的待送达留言在接受时改为随接受送达', async () => {
     await board.addComment('TK-1', USER_AUTHOR, 'q', { delivery: DELIVERY_PENDING })
     await board.dispatchTask('TK-1', 'w1')
     await board.claimTask('TK-1', 'w1', 'task/TK-1-t')
     await board.markCommentsDelivered('TK-1', 'w1')
-    expect((await board.getTask('TK-1')).comments?.[0]?.delivery).toBe('已随认领送达 w1')
+    expect((await board.getTask('TK-1')).comments?.[0]?.delivery).toBe('已在接受任务时送达 w1')
+  })
+
+  it('改名前写下的「待认领后送达」留言同样在接受时改为随接受送达', async () => {
+    await board.addComment('TK-1', USER_AUTHOR, 'q', { delivery: '待认领后送达' })
+    await board.dispatchTask('TK-1', 'w1')
+    await board.claimTask('TK-1', 'w1', 'task/TK-1-t')
+    await board.markCommentsDelivered('TK-1', 'w1')
+    expect((await board.getTask('TK-1')).comments?.[0]?.delivery).toBe('已在接受任务时送达 w1')
   })
 
   it('留言按状态开闭：review 起关闭，打回后重新开放', async () => {

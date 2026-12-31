@@ -5,7 +5,7 @@ import { parseTaskLog } from './zombieTasks'
 import { asArray, readDataFile } from '../store/dataFile'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
-/** 通知送达后这么久还没处理，再提醒 architect 一次（TK-563）。 */
+/** 通知送达后这么久还没处理，再提醒 Architect 一次（TK-563）。 */
 export const REMIND_MS = 15 * 60_000
 /** 提醒之后再过这么久还没处理，通知用户一次。 */
 export const ESCALATE_MS = 30 * 60_000
@@ -21,14 +21,14 @@ interface Wait {
   /** 挂起时间，同时用于区分同一任务的不同次挂起 */
   since: number
   delivered?: boolean
-  /** 送达（或提醒）后累计的等待时长：不含系统休眠、architect 忙碌与额度用完 */
+  /** 送达（或提醒）后累计的等待时长：不含系统休眠、Architect 忙碌与额度用完 */
   waitedMs: number
   reminded?: boolean
   escalated?: boolean
 }
 
 export interface ArchitectWaitDeps {
-  /** 投递给 architect（休眠先唤醒）；注入队列按 key 去重 */
+  /** 投递给 Architect（休眠先唤醒）；注入队列按 key 去重 */
   send: (key: string, text: string) => void
   /** 撤回还没写出的投递 */
   cancel: (key: string) => void
@@ -62,8 +62,8 @@ function remindMessage(w: Wait, t: Task): string {
 }
 
 /**
- * 负责人带自由文本原因挂起的任务（TK-563）：app 通知 architect，处理之前项目不休眠，超时提醒。
- * 状态落在 `<项目目录>/architect-waits.json`，重启后继续跟踪。
+ * 负责人带自由文本原因挂起的任务（TK-563）：app 通知 Architect，处理之前项目不休眠，超时提醒。
+ * 状态落在 `<项目数据目录>/architect-waits.json`，重启后继续跟踪。
  */
 export class ArchitectWaits {
   private readonly file: string
@@ -116,7 +116,7 @@ export class ArchitectWaits {
     this.deps.send(noticeKey(w), noticeMessage(w, t))
   }
 
-  /** app 请 architect 核对挂起原因（D-150）；之后的提醒与不休眠和上面一样。 */
+  /** app 请 Architect 核对挂起原因（D-150）；之后的提醒与不休眠和上面一样。 */
   async review(t: Task, why: 'satisfied' | 'stale'): Promise<void> {
     const reason = t.blockedOn?.reason
     if (!reason) return
@@ -125,13 +125,13 @@ export class ArchitectWaits {
     this.deps.send(noticeKey(w), noticeMessage(w, t))
   }
 
-  /** 这个任务已经通知过 architect、还在提醒流程里：不要再发一条 */
+  /** 这个任务已经通知过 Architect、还在提醒流程里：不要再发一条 */
   async open(taskId: string): Promise<boolean> {
     await this.chain
     return (await this.read()).some((w) => w.task === taskId && !w.escalated)
   }
 
-  /** architect 更新过任务，或任务已不再挂起。 */
+  /** Architect 更新过任务，或任务已不再挂起。 */
   async handled(taskId: string): Promise<void> {
     await this.mutate((list) =>
       list.filter((w) => {
@@ -148,7 +148,7 @@ export class ArchitectWaits {
     await this.mutate((list) => list.map((w) => (noticeKey(w) === key ? { ...w, delivered: true } : w)))
   }
 
-  /** 还在等 architect 处理的任务号。 */
+  /** 还在等 Architect 处理的任务号。 */
   async pendingIds(tasks: readonly Task[]): Promise<string[]> {
     await this.chain
     const byId = new Map(tasks.map((t) => [t.id, t]))

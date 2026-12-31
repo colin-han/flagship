@@ -738,7 +738,7 @@ if (settings) {
       c.startCost()
       c.coordinator.settingsChanged() // 上次退出时没答完的消息接着处理
       c.smartNetwork.start() // 智能 Profile（TK-333）：有项目引用时才检测网络
-      // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 调度（休眠期间它们都暂停了）。
+      // 系统休眠恢复后：记一条时间线事件并立即触发一次巡检 / 派单（休眠期间它们都暂停了）。
       let suspendedAt: number | undefined
       powerMonitor.on('suspend', () => {
         suspendedAt = Date.now()

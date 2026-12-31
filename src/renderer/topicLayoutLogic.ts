@@ -1,7 +1,7 @@
 import { clampTopicHeight, TOPIC_HEIGHT_MESSAGE } from '@shared/discussionTopic'
 
 /**
- * html 主题布局的纯逻辑（D-73，TK-383）：高度上报消息的解析、固定 16:9 的尺寸计算、分隔条比例的记忆。
+ * html 正文布局的纯逻辑（D-73，TK-383）：高度上报消息的解析、固定 16:9 的尺寸计算、分隔条比例的记忆。
  */
 
 /** 固定布局默认最多占详情面板高度的比例；分隔条可拖到 [MIN, MAX]。 */
@@ -49,7 +49,7 @@ export function fixedFrameSize(panelWidth: number, panelHeight: number, maxRatio
 /** 分隔条拖动：起点比例 + 鼠标位移 / 面板高度 → 新比例（受上下限约束）。 */
 export const dragRatio = (startRatio: number, deltaY: number, panelHeight: number): number => (panelHeight > 0 ? clampFixedRatio(startRatio + deltaY / panelHeight) : startRatio)
 
-/** 分隔条比例按讨论记住（界面本地，不写进讨论文件）：内存 + localStorage（不可用时只用内存）。 */
+/** 分隔条比例按话题记住（界面本地，不写进话题文件）：内存 + localStorage（不可用时只用内存）。 */
 const memory = new Map<string, number>()
 const storageKey = (slug: string, id: string): string => `flagship:topicRatio:${slug}:${id}`
 

@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论组头右上角的「收藏」入口（TK-474）：Pin 的讨论最后活动满 24 小时折入收藏；
+ * 话题组头右上角的「收藏」入口（TK-474）：Pin 的话题最后活动满 24 小时折入收藏；
  * 入口点开列出，可打开详情或取消 Pin；取消 Pin 后回到普通规则。
  */
 
@@ -47,7 +47,7 @@ function seedDiscussion(id: string, title: string, status: string, updatedAt: st
   writeFileSync(join(dir, `${id}-seed.md`), doc(meta, `问题：${title}\n\n## 讨论记录\n\n### 2026-12-01 10:00 · ${SLUG}-architect\n\n请回答`))
 }
 
-test('创建项目 Favs：Pin 的讨论久未更新折入收藏，入口列出并可取消 Pin', async () => {
+test('创建项目 Favs：Pin 的话题久未更新折入收藏，入口列出并可取消 Pin', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Favs', repoPath: app.env.repoPath })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Favs')

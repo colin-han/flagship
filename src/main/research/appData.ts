@@ -1,5 +1,5 @@
 /**
- * 调研助手能查的 app 数据：任务、讨论、时间线、日志、用量、执行统计。都限定当前项目，给出去之前打码。
+ * 调研助手能查的 app 数据：任务、话题、时间线、日志、用量、执行统计。都限定当前项目，给出去之前打码。
  * 脚本不能直接读 app 数据目录，要统计时由 app 把副本导出到本次调研的临时目录。
  */
 import { lstat, open, readdir, writeFile } from 'node:fs/promises'
@@ -19,7 +19,7 @@ const LOG_READ_BYTES = 4 * 1024 * 1024
 const EXPORT_HELP: Record<ExportKind, string> = {
   timeline: '每行一条：seq、ts、actor、kind、ref、inputSeq、ack、text（kind=user_input 是用户的消息）',
   tasks: '每行一个任务：id、title、status、priority、level、assignee、createdAt、updatedAt、body（含进展记录）等',
-  discussions: '每行一个讨论：id、title、status、createdAt、updatedAt、body（主题与讨论记录）等',
+  discussions: '每行一个话题：id、title、status、createdAt、updatedAt、body（正文与讨论记录）等',
   usage: '每行一分钟、一个会话、一个模型的用量：minute、agent、model、input、output、cacheRead、cacheWrite、messages（最近 30 天）',
   runs: '每行一条执行记录：type=busy 是会话状态变化（at 毫秒时间戳），type=delivery 是消息送达',
   commits: '每行一个提交：hash、date、author、subject、files（[增加行数, 删除行数, 路径]）；最近 2000 个'

@@ -34,11 +34,11 @@ export interface PromptVars {
   monitorRoles?: string[]
   /** 项目级附加提示词（common / worker / 角色名 → markdown） */
   extraPrompts?: ExtraPrompts
-  /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
+  /** 合并检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
   mergeChecks?: MergeChecks
   /** 子仓库：只渲染进 reviewer / worker 提示词 */
   subRepos?: SubRepoConfig[]
-  /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
+  /** role → 对外标识（D-56）：Architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
   /** 角色 → memory 全文（附在提示词末尾的"你的 memory"一节；缺省视为空） */
   memories?: Record<string, string>
@@ -93,7 +93,7 @@ const SECTION_CLOSE_RE = /^<!--\s*\/(roles|not-roles)\s*-->$/
 /**
  * 条件段落（D-82 q3）：模板里单独成行的 `<!-- roles: a,b -->` … `<!-- /roles -->` 只对列出的角色模板保留，
  * `<!-- not-roles: a -->` … `<!-- /not-roles -->` 对列出的角色去掉；标记行本身一律去掉。
- * 角色名是模板种类（triage / architect / worker / monitor / reviewer / task-manager），不是会话名。
+ * 角色名是模板种类（triage / Architect / worker / monitor / reviewer / task-manager），不是会话名。
  * 嵌套、未闭合、多余的闭合标记、不认识的角色名都抛错。
  */
 export function applyRoleSections(text: string, kind: Template): string {
@@ -217,7 +217,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const tpl = applyRoleSections(applySwitchSections(`${commonTpl.trimEnd()}\n\n${TEMPLATES[tplName].trim()}\n`, vars.switches), tplName)
   const out = fillPlaceholders(tpl, role, vars)
   const instr = tplName === 'monitor' ? monitorDirSection(vars.monitorDirs?.[role]) + monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
-  // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
+  // 合并检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
   const subRepos = tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, vars.mainBranch)) : ''
   return `${out}${instr}${checks}${subRepos}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
@@ -258,7 +258,7 @@ export function projectSection(role: string, vars: Pick<PromptVars, 'extraPrompt
 /** 提示词末尾的"你的 memory"：让该角色的持久性指令进入系统上下文（用户内容里的 `{{` 会被打散）。 */
 function memorySection(role: string, content: string): string {
   const body = content.trim() === '' ? '（目前为空）' : neutralize(content.trimEnd())
-  return `\n## 你的 memory\n\n这是你（角色 \`${role}\`）的专属记忆文件，记录用户和其他会话给过你的**持久性指令与偏好**、被纠正过的做法、项目约定。**行动前以它为准**；有新的持久性指令时用 \`memory_append\` 记下，过时或冲突的条目用 \`memory_update\` 整理。\n\n${body}\n`
+  return `\n## 你的 memory\n\n这是你（角色 \`${role}\`）的专属 memory 文件，记录用户和其他会话给过你的**持久性指令与偏好**、被纠正过的做法、项目约定。**行动前以它为准**；有新的持久性指令时用 \`memory_append\` 记下，过时或冲突的条目用 \`memory_update\` 整理。\n\n${body}\n`
 }
 
 /** Monitor 非首次启动、模型 / Model Provider 未变时的初始提示（D-82 q1：不自检）。 */
@@ -272,7 +272,7 @@ export const TRIAGE_RESUME_PROMPT =
 /**
  * 会话启动时作为首条消息传给 claude 的初始提示（不得以 / 或 ! 开头）。
  * 恢复（--resume）时不再重发初始任务，只要求重新自检并继续。
- * 只按固定角色名判断（triage / architect），自定义名称的 worker 等其余角色一律走通用分支，不会因缺少模板而抛错。
+ * 只按固定角色名判断（triage / Architect），自定义名称的 worker 等其余角色一律走通用分支，不会因缺少模板而抛错。
  */
 export function initialPromptFor(role: string, opts: { resumed: boolean; selfCheck?: boolean; monitor?: boolean } = { resumed: false }): string {
   if (opts.monitor === true && opts.selfCheck === false) return MONITOR_NO_CHECK_PROMPT

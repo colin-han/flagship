@@ -6,7 +6,7 @@ import type { Task } from '../shared/types'
  * 有未完成任务时阻止系统空闲休眠（TK-98）。
  *
  * Claude Code 在执行一轮时自己会运行 caffeinate，但轮次之间（任务未完成、会话都在 idle：等 review、等派单、等 notBefore）
- * 没有任何断言，系统会按空闲设置休眠，flagship 的轮询、watchdog、调度与自动更新随之全部暂停。
+ * 没有任何断言，系统会按空闲设置休眠，flagship 的轮询、watchdog、派单与自动更新随之全部暂停。
  * 这里用 powerSaveBlocker（prevent-app-suspension = PreventUserIdleSystemSleep，不阻止显示器休眠）补上这个缺口。
  * 注意：普通电源断言无法阻止合盖休眠（接电源 + 外接显示器的 clamshell 模式除外），界面上会提示。
  */

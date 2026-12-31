@@ -219,7 +219,7 @@ function FileBlock({ file, review, layout, open }: { file: ReviewFile; review: R
   )
 }
 
-/** 审查讨论的改动区：合入到哪里、版本、检查结果、按组列出的 diff 与按行意见。open = 审查还没结束，可以写意见。 */
+/** 审查话题的改动区：合入到哪里、版本、检查结果、按组列出的 diff 与按行意见。open = 审查还没结束，可以写意见。 */
 export function ReviewPanel({ review, open }: { review: ReviewState; open: boolean }): React.JSX.Element {
   const [layout, setLayout] = useState<ReviewLayout>(() => loadReviewLayout(localStorage))
   const { view } = review

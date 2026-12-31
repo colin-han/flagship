@@ -37,7 +37,7 @@ describe('卡片显示条件', () => {
     expect(hasUserInput([{ kind: 'message_to_user' }])).toBe(false)
   })
 
-  it('Roadmap 空态卡片：没有阶段且没关闭才显示', () => {
+  it('路线图 空态卡片：没有阶段且没关闭才显示', () => {
     expect(showRoadmapCard(0, false)).toBe(true)
     expect(showRoadmapCard(1, false)).toBe(false)
     expect(showRoadmapCard(0, true)).toBe(false)

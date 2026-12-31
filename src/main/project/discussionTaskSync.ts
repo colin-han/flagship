@@ -5,11 +5,11 @@ import { conclusionOfHtml, isOpenTask, markdownConclusion, replySyncNote, settle
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
- * 讨论 → 任务的自动同步（D-95 A + B，TK-468）：
- * - 用户在讨论里回复（含表单作答）：关联的未收尾任务各追加一条「用户在 D-n 回复：…」；
- * - 讨论定论（进入 settled）：追加「D-n 已定论，结论：…」。
+ * 话题 → 任务的自动同步（D-95 A + B，TK-468）：
+ * - 用户在话题里回复（含表单作答）：关联的未收尾任务各追加一条「用户在 D-n 回复：…」；
+ * - 话题定论（进入 settled）：追加「D-n 已定论，结论：…」。
  * 有负责人的任务由 app 通知负责人（休眠先唤醒，忙碌时排队）；review 中的任务另外提醒 reviewer 合并前核对。
- * 取代 architect 手工抄写用户补充（TK-154 的教训）。
+ * 取代 Architect 手工抄写用户补充（TK-154 的教训）。
  */
 export interface DiscussionTaskSyncDeps {
   board: {
@@ -26,8 +26,8 @@ export interface DiscussionTaskSyncDeps {
 }
 
 /**
- * 讨论当前主题里的结论段：md 取 `## 结论` 段；html 读主文件取 `<h2>结论</h2>` 之后的文字。没有或为空返回 undefined。
- * text 主题（本机看板 D-7 / TK-36）没有结论段（主题是文件原文，定论不要求 `## 结论`）：恒为 undefined，定论那条回复就是结论（见 textConclusion）。
+ * 话题当前正文里的结论段：md 取 `## 结论` 段；html 读主文件取 `<h2>结论</h2>` 之后的文字。没有或为空返回 undefined。
+ * text 正文（本机看板 D-7 / TK-36）没有结论段（正文是文件原文，定论不要求 `## 结论`）：恒为 undefined，定论那条回复就是结论（见 textConclusion）。
  */
 export async function discussionConclusion(
   board: { topicInfo(id: string): Promise<{ dir: string; main: string } | undefined> },
@@ -43,7 +43,7 @@ export async function discussionConclusion(
 
 export type SyncKind = 'reply' | 'settled'
 
-/** text 主题的讨论定论（本机看板 D-7）：主题里没有结论段，结论就是定论那条回复；只改状态定论（没有回复）时为 undefined。 */
+/** text 正文的话题定论（本机看板 D-7）：正文里没有结论段，结论就是定论那条回复；只改状态定论（没有回复）时为 undefined。 */
 export function textConclusion(d: Pick<Discussion, 'topicFormat'>, reply: string): string | undefined {
   if (d.topicFormat !== 'text') return undefined
   const text = reply.trim()
@@ -66,14 +66,14 @@ export const reviewerSyncMessage = (kind: SyncKind, d: Pick<Discussion, 'id' | '
 export class DiscussionTaskSync {
   constructor(private readonly deps: DiscussionTaskSyncDeps) {}
 
-  /** 用户回复了讨论（body 是回复原文；表单作答为组装好的逐题答案）。返回同步到的任务号。 */
+  /** 用户回复了话题（body 是回复原文；表单作答为组装好的逐题答案）。返回同步到的任务号。 */
   onUserReply(d: Pick<Discussion, 'id' | 'title'>, body: string): Promise<string[]> {
     return this.sync('reply', d, replySyncNote(d, body))
   }
 
-  /** 讨论进入 settled：conclusion 为主题里的结论段（没有则 undefined）。返回同步到的任务号。 */
+  /** 话题进入 settled：conclusion 为正文里的结论段（没有则 undefined）。返回同步到的任务号。 */
   onSettled(d: Pick<Discussion, 'id' | 'title' | 'topicFormat'>, conclusion: string | undefined): Promise<string[]> {
-    const note = conclusion ? settledSyncNote(d, conclusion) : d.topicFormat === 'text' ? `${d.id} 已定论（文本主题不带「结论」段，详见讨论记录）` : settledSyncNote(d, undefined)
+    const note = conclusion ? settledSyncNote(d, conclusion) : d.topicFormat === 'text' ? `${d.id} 已定论（文本正文不带「结论」段，详见讨论记录）` : settledSyncNote(d, undefined)
     return this.sync('settled', d, note)
   }
 
@@ -84,7 +84,7 @@ export class DiscussionTaskSync {
       try {
         await this.deps.board.updateTask(t.id, this.deps.appActor, { note })
       } catch (e) {
-        this.deps.log(`[讨论同步] ${d.id} → ${t.id} 写进展记录失败：${e instanceof Error ? e.message : String(e)}`)
+        this.deps.log(`[话题同步] ${d.id} → ${t.id} 写进展记录失败：${e instanceof Error ? e.message : String(e)}`)
         continue
       }
       done.push(t.id)
@@ -92,7 +92,7 @@ export class DiscussionTaskSync {
       const reviewer = t.status === 'review' ? this.deps.reviewer() : undefined
       if (reviewer && reviewer !== t.assignee) this.notify(reviewer, nextKey(kind, d.id, `${t.id}-review`), reviewerSyncMessage(kind, d, t.id))
     }
-    if (done.length > 0) this.deps.log(`[讨论同步] ${d.id}（${kind === 'reply' ? '用户回复' : '定论'}）→ ${done.join('、')}`)
+    if (done.length > 0) this.deps.log(`[话题同步] ${d.id}（${kind === 'reply' ? '用户回复' : '定论'}）→ ${done.join('、')}`)
     return done
   }
 

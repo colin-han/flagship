@@ -86,6 +86,7 @@ import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import type { BranchPushView } from '../shared/branchPush'
+import type { CheckAction, CheckKey, CheckSetupView } from '../shared/checkSetup'
 import type { TaskVerifyView } from '../shared/verify'
 import type { VerifyScoreView } from '../shared/verifyReview'
 import { mountBeforeSetup } from './git/subRepoMounts'
@@ -256,7 +257,7 @@ export class AppController {
       getProject: (slug) => this.store.get(slug),
       projectHandle: async (slug, opts) => {
         let ctx = this.contexts.get(slug)
-        // 项目已关闭：在后台拉起（architect 要参与讨论）
+        // 项目已关闭：在后台拉起（Architect 要参与讨论）
         if (!ctx?.activated && opts?.start) {
           await this.lifecycle.startInBackground(slug)
           ctx = this.contexts.get(slug)
@@ -305,7 +306,7 @@ export class AppController {
       close: async (slug) => {
         const ctx = this.contexts.get(slug)
         if (!ctx) return
-        const text = `项目 ${ctx.cfg.name} 在后台已无任务、scheduler、Monitor，已自动关闭`
+        const text = `项目 ${ctx.cfg.name} 在后台已无任务、计划任务、Monitor，已自动关闭`
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text })
         console.log(`[项目] ${text}`)
         await this.lifecycle.stopProjectAndClose(undefined, slug)
@@ -314,7 +315,7 @@ export class AppController {
       clearTimer: deps.backgroundIdleClock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
       ...(deps.backgroundIdleClock?.graceMs !== undefined ? { graceMs: deps.backgroundIdleClock.graceMs } : {})
     })
-    // 总览的“状态变化”通知覆盖任务 / scheduler / Monitor / 会话 / 窗口开关：不新增轮询
+    // 总览的“状态变化”通知覆盖任务 / 计划任务 / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
     this.integrationDirty = new IntegrationDirtyOps(this)
     this.integrationSetup = new IntegrationSetupOps(this)
@@ -504,7 +505,7 @@ export class AppController {
       branchCommitAt: (slug, branch) => this.patrol.branchCommitAt(slug, branch),
       notifyTaskManager: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
-        // 打开「消息直达 Architect」后由 architect 处理（TK-555）
+        // 打开「消息直达 Architect」后由 Architect 处理（TK-555）
         const to = ctx?.sessionNames[switchOn(ctx.cfg, 'directToArchitect') ? 'architect' : 'task-manager']
         if (ctx && to) this.injection.deliver(ctx, to, key, text, 'reminder')
       },
@@ -819,7 +820,7 @@ export class AppController {
         // 不记录暂缓、直接返回引导文字，让 reviewer 按新流程重做。
         const reviewerCwd = ctx.cfg.sessions.find((s) => s.role === 'reviewer')?.cwd
         if (reviewerCwd === 'worktree') {
-          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要主工作目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并前检查、提交，主工作分支由 app 快进。`
+          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要主工作目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并检查、提交，主工作分支由 app 快进。`
         }
         ctx.mergeDefer.defer(taskId, reason, detail)
         return undefined
@@ -834,7 +835,7 @@ export class AppController {
       },
       phaseBlock: (id) => ctx.fullTest.phaseBlock(id),
       architectWaits: ctx.architectWaits,
-      // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
+      // 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的话题时，负责人要先在里面回复过
       discussionGate: (taskId, action) => {
         const sync = ctx.taskDiscussionSync
         if (!sync) return Promise.resolve()
@@ -892,6 +893,7 @@ export class AppController {
       ctx.appMerge.stop()
       ctx.branchPush.stop()
       ctx.fullTest.stop()
+      ctx.checkSetup.stop()
       ctx.research.stop()
       ctx.quick.stop()
     }
@@ -1061,7 +1063,7 @@ export class AppController {
   reportWatchdog(...a: Parameters<PatrolService['reportWatchdog']>): ReturnType<PatrolService['reportWatchdog']> { return this.patrol.reportWatchdog(...a) }
   startTaskReviews(...a: Parameters<TaskCycleService['startTaskReviews']>): ReturnType<TaskCycleService['startTaskReviews']> { return this.taskCycle.startTaskReviews(...a) }
   checkSchedules(...a: Parameters<TaskCycleService['checkSchedules']>): ReturnType<TaskCycleService['checkSchedules']> { return this.taskCycle.checkSchedules(...a) }
-  /** 定期作废超过 10 分钟没被接收的跨项目话题（TK-361） */
+  /** 定期作废超过 10 分钟没被接收的跨项目消息（TK-361） */
   startCrossProject(): void {
     this.crossProjectTimer ??= setInterval(() => {
       void this.crossProject.sweep().catch((e: unknown) => console.error('[跨项目] 超时检查失败：', errMsg(e)))
@@ -1127,6 +1129,10 @@ export class AppController {
   subRepoConvert(windowId: WindowId, path: string, role: string): Promise<void> { return this.requireBound(windowId).subRepos.convertClone(path, role) }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   branchPushView(windowId: WindowId): BranchPushView | null { return this.contextOf(windowId)?.branchPush.view() ?? null }
+  async checkSetupView(windowId: WindowId): Promise<CheckSetupView | null> { return (await this.contextOf(windowId)?.checkSetup.view()) ?? null }
+  checkSetupSwitch(windowId: WindowId, key: CheckKey, on: boolean, opts?: { appMerge?: boolean }): Promise<void> { return this.requireBound(windowId).checkSetup.setSwitch(key, on, opts) }
+  checkSetupConfigure(windowId: WindowId, key: CheckKey, ask?: string): Promise<void> { return this.requireBound(windowId).checkSetup.configure(key, ask) }
+  checkSetupAct(windowId: WindowId, key: CheckKey, action: CheckAction): Promise<void> { return this.requireBound(windowId).checkSetup.act(key, action) }
   branchPushRetry(windowId: WindowId): Promise<void> { return this.requireBound(windowId).branchPush.retry() }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
@@ -1207,7 +1213,7 @@ export class AppController {
   listDiscussions(...a: Parameters<SessionIoService['listDiscussions']>): ReturnType<SessionIoService['listDiscussions']> { return this.sessionIo.listDiscussions(...a) }
   discussionTopicInfo(...a: Parameters<SessionIoService['discussionTopicInfo']>): ReturnType<SessionIoService['discussionTopicInfo']> { return this.sessionIo.discussionTopicInfo(...a) }
   discussionTopicHtml(...a: Parameters<SessionIoService['discussionTopicHtml']>): ReturnType<SessionIoService['discussionTopicHtml']> { return this.sessionIo.discussionTopicHtml(...a) }
-  /** 预览协议：讨论 html 主题的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
+  /** 预览协议：话题 html 正文的资源目录（docId = `discussion:D-n` 当前版本、`discussion:D-n@v<k>` 历史版本）；不存在返回 undefined */
   discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> { return this.sessionIo.discussionTopicBaseDir(slug, docId) }
   discussionBind(...a: Parameters<SessionIoService['discussionBind']>): ReturnType<SessionIoService['discussionBind']> { return this.sessionIo.discussionBind(...a) }
   discussionDiscardDraft(...a: Parameters<SessionIoService['discussionDiscardDraft']>): ReturnType<SessionIoService['discussionDiscardDraft']> { return this.sessionIo.discussionDiscardDraft(...a) }

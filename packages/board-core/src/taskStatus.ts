@@ -32,7 +32,7 @@ export const hasUnfinishedWork = (t: Status): boolean => IN_HAND.has(t.status)
 export const isTaskPending = (t: Status): boolean => PENDING.has(t.status)
 /** 没在进行：待派单或挂起。 */
 export const isTaskUnstarted = (t: Status): boolean => UNSTARTED.has(t.status)
-/** 还没提交合并、也没挂起：待派单 / 执行中 / 被打回。 */
+/** 还没请求合并、也没挂起：待派单 / 执行中 / 被打回。 */
 export const isTaskUnsubmitted = (t: Status): boolean => UNSUBMITTED.has(t.status)
 
 /** 状态名称。`merged` 的任务本身要按发布分支显示，用 taskStatusName；这里的「已合并」只用于讲状态变化。 */

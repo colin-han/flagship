@@ -78,6 +78,7 @@ export class HibernateService {
     if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
     if (ctx.research.working) busyOperations.push('调研助手正在查')
     if (ctx.appMerge.working) busyOperations.push('app 正在合并')
+    if (ctx.checkSetup.working) busyOperations.push('合并检查正在试跑')
     if (ctx.fullTest.working) busyOperations.push('全量测试正在运行')
     if (sessions.some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
     const discussions = await ctx.board.listDiscussions('answered')
@@ -131,7 +132,7 @@ export class HibernateService {
   }
 
   /**
-   * 用户在主入口 / 讨论回复框开始输入（窗口 → 项目）：预唤醒休眠中的 triage / architect / task-manager（TK-295）。
+   * 用户在主入口 / 话题回复框开始输入（窗口 → 项目）：预唤醒休眠中的 triage / Architect / task-manager（TK-295）。
    * 同项目 2 分钟内只触发一次；已在运行、被临时禁用、因额度限制挂起的会话不处理；失败只写日志。
    * 返回被唤醒的会话名。
    */

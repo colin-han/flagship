@@ -22,15 +22,15 @@ export interface OverviewBackgroundRun {
   sessions: Array<{ name: string; label: string; status: SessionRuntime['status'] }>
   /** 运行中的 Monitor（脚本在跑：starting / running / backoff） */
   monitors: Array<{ name: string; label: string; state: MonitorView['status']['state'] }>
-  /** 启用的 scheduler（附下次触发时间） */
+  /** 启用的计划任务（附下次触发时间） */
   schedulers: Array<{ id: string; name: string; title: string; nextRunAt?: string }>
   /** 执行中（in_progress / review / rejected）的任务数 */
   activeTasks: number
-  /** 等你回答且未读的讨论数（needs-user 且 isDiscussionUnread，TK-395） */
+  /** 等你回答且未读的话题数（needs-user 且 isDiscussionUnread，TK-395） */
   unreadQuestions: number
 }
 
-/** 项目卡片里「Monitor 与计划任务」分组的数据（TK-395）：运行中的 Monitor 与启用中的 scheduler，口径同后台摘要。 */
+/** 项目卡片里「Monitor 与计划任务」分组的数据（TK-395）：运行中的 Monitor 与启用中的计划任务，口径同后台摘要。 */
 export interface OverviewJobs {
   monitors: OverviewBackgroundRun['monitors']
   schedulers: OverviewBackgroundRun['schedulers']
@@ -84,7 +84,7 @@ export interface OverviewMonitor {
   problem: string
 }
 
-/** 总览里的 Roadmap 阶段节点（TK-258）：由 phaseProgress 计算；已收尾 = merged / released / done / cancelled。 */
+/** 总览里的 路线图 阶段节点（TK-258）：由 phaseProgress 计算；已收尾 = merged / released / done / cancelled。 */
 export interface OverviewRoadmapPhase {
   id: string
   title: string
@@ -99,7 +99,7 @@ export interface OverviewProject {
   slug: string
   name: string
   state: OverviewProjectState
-  /** 等你回答：needs-user 的讨论 */
+  /** 等你回答：needs-user 的话题 */
   needsUser: OverviewDiscussion[]
   /** 执行中：in_progress / review / rejected 的任务 */
   active: OverviewTask[]
@@ -113,11 +113,11 @@ export interface OverviewProject {
   monitors: OverviewMonitor[]
   /** 会话名 → 对外标签 `W-n（显示名）`（只含带编号的会话，D-56）；界面按它显示负责人 / 会话 */
   labels?: Record<string, string>
-  /** Roadmap 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
+  /** 路线图 阶段（按 sortPhases 排序，不含 archived）；没有阶段为空数组 */
   roadmap: OverviewRoadmapPhase[]
   /** 后台运行时（state = background）还在跑的东西 */
   backgroundRun?: OverviewBackgroundRun
-  /** 运行中 / 后台运行时：在跑的 Monitor 与启用的 scheduler（卡片分组用）；其他状态不带 */
+  /** 运行中 / 后台运行时：在跑的 Monitor 与启用的计划任务（卡片分组用）；其他状态不带 */
   jobs?: OverviewJobs
 }
 
@@ -169,7 +169,7 @@ export interface OverviewInput {
   monitors: readonly MonitorView[]
   /** 路线图阶段（含 archived，这里过滤）；缺省视为没有 */
   phases?: readonly Phase[]
-  /** 讨论已读状态（TK-306）：用于统计等你回答且未读的讨论；缺省视为都没读过 */
+  /** 话题已读状态（TK-306）：用于统计等你回答且未读的话题；缺省视为都没读过 */
   discussionReads?: Readonly<DiscussionReads>
   /** 派单引擎的原因：任务号 → 原因 */
   waits: Readonly<Record<string, DispatchWait>>
@@ -208,12 +208,12 @@ export function liveMonitorsOf(monitors: readonly MonitorView[]): OverviewBackgr
   return monitors.filter((m) => !m.config.archived && m.config.enabled && MONITOR_LIVE.has(m.status.state)).map((m) => ({ name: m.name, label: m.label, state: m.status.state }))
 }
 
-/** 启用中的 scheduler（已归档、已停用的不计），附下次触发时间。 */
+/** 启用中的计划任务（已归档、已停用的不计），附下次触发时间。 */
 export function enabledSchedulersOf(schedulers: readonly Scheduler[]): OverviewBackgroundRun['schedulers'] {
   return schedulers.filter((x) => x.enabled && !x.archived).map((x) => ({ id: x.id, name: x.name, title: x.title, ...(x.nextRunAt ? { nextRunAt: x.nextRunAt } : {}) }))
 }
 
-/** 后台运行的项目里还在跑的东西：运行中的会话（不含休眠 / 离线）、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
+/** 后台运行的项目里还在跑的东西：运行中的会话（不含休眠 / 离线）、脚本在跑的 Monitor、启用的计划任务、执行中的任务数。 */
 export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks' | 'discussions' | 'discussionReads'>): OverviewBackgroundRun {
   return {
     sessions: i.sessions.filter((s) => isRunningStatus(s.status) || s.status === 'failed').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
@@ -244,8 +244,8 @@ export interface BackgroundSummary {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 /**
- * 后台运行项目的一行摘要：TK 执行中任务、W 运行中的 worker 会话（含 architect，即带 W-n 编号的会话）、M 在跑的 Monitor、
- * S 启用的 scheduler、D 等你回答且未读的讨论（needs-user 且未读）；计数为 0 的项省略。
+ * 后台运行项目的一行摘要：TK 执行中任务、W 运行中的 worker 会话（含 Architect，即带 W-n 编号的会话）、M 在跑的 Monitor、
+ * S 启用的计划任务、D 等你回答且未读的话题（needs-user 且未读）；计数为 0 的项省略。
  */
 export function backgroundSummary(p: Pick<OverviewProject, 'name' | 'backgroundRun'>): BackgroundSummary {
   const run = p.backgroundRun

@@ -47,6 +47,7 @@ test('创建项目后：引用所选 Profile，会话按角色绑定槽位，显
   const page = app.window
   await page.locator('input[placeholder="例如 Flagship"]').fill('Sigma')
   await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
+  await page.getByTestId('new-check-merge').uncheck()
   await page.getByRole('button', { name: '创建项目' }).click()
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Sigma')

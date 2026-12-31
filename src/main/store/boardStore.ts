@@ -15,7 +15,7 @@ import type {
   TaskStatus
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
-import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
+import { commentClosedReason, isDeliveryPending } from '../../shared/comments'
 import { setTaskStatus, unassign } from './taskStatus'
 import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort, isTaskClosed, hasUnfinishedWork, isTaskFinished, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
@@ -35,10 +35,10 @@ import { parseDoc, serializeDoc } from './markdownDoc'
 /** 去掉负责人（释放 / 挂起 / 收回 / 升档）：记下原负责人与时间（派单亲和），清除派单标记。 */
 type DiscussionMeta = Omit<Discussion, 'body'>
 
-/** 修改主题的入参：md / text 传 content，html 传 files（校验后变成 loaded）。 */
+/** 修改正文的入参：md / text 传 content，html 传 files（校验后变成 loaded）。 */
 export type TopicUpdateInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] } | { format: 'html'; loaded: readonly TopicFile[] }
 
-/** 当前主题：md 全文 / html 目录 / text 目录与原文。 */
+/** 当前正文：md 全文 / html 目录 / text 目录与原文。 */
 export type CurrentTopic = { format: 'md'; content: string } | { format: 'html'; dir: string } | { format: 'text'; dir: string; content: string }
 type TaskMeta = Omit<Task, 'body'>
 /** D-40 之前的任务字段（读取时换算成 level 后丢弃）。 */
@@ -72,11 +72,11 @@ export { ALLOWED_TRANSITIONS, InvalidTransitionError, normalizeTargetDate, parse
 const withPending = withPendingQuestions
 
 /**
- * 看板：讨论、任务、阶段的主题 / 正文 / 状态存 markdown 文件；讨论记录、任务留言和事件存时间线数据库（TK-559）。
+ * 看板：话题、任务、阶段的正文 / 状态存 markdown 文件；讨论记录、任务留言和事件存时间线数据库（TK-559）。
  * 两边用 EventLog.commit 一起写：都生效或都不生效。还没迁移的项目全部存文件：先原子写实体文件，再追加事件，
  * 追加失败向调用方抛出（实体已落盘，事件缺失属于可见错误而非静默）。
  */
-/** 用户在主入口点选讨论或任务后发的话：正文与图片按主入口的写法保存。 */
+/** 用户在主入口点选话题或任务后发的话：正文与图片按主入口的写法保存。 */
 export interface MainInput {
   text: string
   attachments?: Attachment[]
@@ -98,19 +98,19 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   private readonly readsFile: string
 
   /**
-   * 定论前的关卡（D-74 §3.3）：讨论要进入 settled 之前调用（在看板锁之外，可能等待主工作目录的写入锁）；
-   * 绑定了仓库文件且有草稿时由它先入库，抛错则讨论不进入 settled、回复也不写入。
+   * 定论前的关卡（D-74 §3.3）：话题要进入 settled 之前调用（在看板锁之外，可能等待主工作目录的写入锁）；
+   * 绑定了仓库文件且有草稿时由它先入库，抛错则话题不进入 settled、回复也不写入。
    */
   beforeSettle?: (id: string, actor: string) => Promise<void>
   /**
-   * 定论之后（D-95 A，TK-468）：讨论从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
+   * 定论之后（D-95 A，TK-468）：话题从别的状态进入 settled 后调用（锁外），用来把结论同步到关联的未收尾任务。
    * 失败只记日志，不影响定论本身。
    */
   afterSettle?: (d: Discussion, actor: string, reply: string) => Promise<void>
 
   /**
-   * 讨论被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个讨论的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
-   * 由它通知 architect 决定怎么处理；抛错不影响关闭本身。
+   * 话题被关闭（closed，D-95 / TK-469）之后调用：taskIds = 正在等这个话题的挂起任务（已追加「D-n 已关闭」备注、不会自动解除）。
+   * 由它通知 Architect 决定怎么处理；抛错不影响关闭本身。
    */
   onDiscussionClosed?: (info: { id: string; reason: string; actor: string; taskIds: string[] }) => Promise<void>
 
@@ -160,7 +160,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return Math.max(await this.nextNumber(this.discussionsDir, 'D'), (await this.reservedDiscussion()) + 1)
   }
 
-  /** 预留一个讨论编号（直改，D-122）：提交说明里要先写上编号，讨论在检查通过后才建。没用上的编号不回收。 */
+  /** 预留一个话题编号（直改，D-122）：提交说明里要先写上编号，话题在检查通过后才建。没用上的编号不回收。 */
   async reserveDiscussionId(): Promise<string> {
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
@@ -176,25 +176,25 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return name === undefined ? undefined : join(dir, name)
   }
 
-  // ---------- 讨论 ----------
+  // ---------- 话题 ----------
 
   private async readDiscussion(id: string): Promise<{ path: string; doc: Discussion }> {
     const path = await this.findFile(this.discussionsDir, 'D', id)
-    if (path === undefined) throw new Error(`讨论 ${id} 不存在`)
+    if (path === undefined) throw new Error(`话题 ${id} 不存在`)
     const { meta, body } = parseDoc<DiscussionMeta>(await readFile(path, 'utf8'))
     return { path, doc: withPending({ ...meta, body: this.withLog(body, this.events.timeline()?.discussionLogs(id).get(id)) }) }
   }
 
   /**
-   * 文件里的正文 + 数据库里的讨论记录 = 完整正文，与以前全部存在文件里时逐字相同（TK-559）。
-   * 数据库里没有这个讨论的记录时用文件里的：没有启用数据库，或文件是从外面放进来的（下次写入时收进数据库）。
+   * 文件里的内容 + 数据库里的讨论记录 = 话题全文，与以前全部存在文件里时逐字相同（TK-559）。
+   * 数据库里没有这个话题的记录时用文件里的：没有启用数据库，或文件是从外面放进来的（下次写入时收进数据库）。
    */
   private withLog(body: string, entries: SplitLog['entries'] | undefined): string {
     return entries && entries.length > 0 ? joinLog(logBase(body), entries) : body
   }
 
   /**
-   * 保存讨论，连同相应的事件一起提交，返回这些事件。log.added 是这次新增的讨论记录（d.body 已经包含它们），log.prior 是加上它们之前的正文；
+   * 保存话题，连同相应的事件一起提交，返回这些事件。log.added 是这次新增的讨论记录（d.body 已经包含它们），log.prior 是加上它们之前的全文；
    * merge = 第一条新增记录与第一条事件是同一件事，合成一条；它是用户输入时，补上自己是第几条记录。
    */
   private async saveDiscussion(
@@ -224,7 +224,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return this.events.commit([...records, ...rest], { path, content: serializeDoc(stripUndefined(meta), base) })
   }
 
-  /** 从外面放进来的讨论、任务文件：里面的讨论记录 / 留言还不在数据库里，时间线读不到，先收进来。 */
+  /** 从外面放进来的话题、任务文件：里面的讨论记录 / 留言还不在数据库里，时间线读不到，先收进来。 */
   async adoptRecords(id: string): Promise<void> {
     const db = this.events.timeline()
     if (!db || db.recordCount(id) > 0) return
@@ -246,9 +246,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     needsUser: boolean
     createdBy: string
     linkedDocs?: string[]
-    /** 提问评论（D-73）：已渲染好的表单正文，作为创建者的第一条留言写入讨论记录（主题里不放表单） */
+    /** 提问评论（D-73）：已渲染好的表单正文，作为创建者的第一条留言写入讨论记录（话题正文里不放表单） */
     questionEntry?: string
-    /** 订阅者（缺省 = 创建者）：用户 @ 文件新建的讨论、Artifact 迁移来的讨论订阅者是 architect（D-74） */
+    /** 订阅者（缺省 = 创建者）：用户 @ 文件新建的话题、Artifact 迁移来的话题订阅者是 Architect（D-74） */
     subscribers?: string[]
     /** 预置的讨论记录（按给定时间与发言人写入；用户 @ 文件时的第一条评论、Artifact 迁移导入的记录） */
     entries?: ReadonlyArray<{ at: string; author: string; body: string }>
@@ -256,14 +256,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     input?: MainInput
     /** 写成后回调，input 那一条的编号 */
     onSaved?: (seq: number) => void
-    /** 初始状态（缺省按 needsUser）：迁移来的讨论直接是 settled */
+    /** 初始状态（缺省按 needsUser）：迁移来的话题直接是 settled */
     status?: DiscussionStatus
     pinned?: boolean
     /** 「确认」类（D-98）：一次性确认；app 自己发起的确认一律 true */
     quick?: boolean
     /** 「审查」类（D-122） */
     review?: boolean
-    /** 拿到编号后、讨论文件写入前调用：先把附属数据写好，讨论一出现就是完整的；抛错则不建讨论 */
+    /** 拿到编号后、话题文件写入前调用：先把附属数据写好，话题一出现就是完整的；抛错则不建话题 */
     prepare?: (id: string) => Promise<void>
     /** 用 reserveDiscussionId 预留的编号；缺省取下一个 */
     id?: string
@@ -273,7 +273,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     await mkdir(this.discussionsDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const id = input.id ?? `D-${await this.nextDiscussion()}`
-      if (input.id !== undefined && (await this.findFile(this.discussionsDir, 'D', id)) !== undefined) throw new Error(`讨论 ${id} 已经存在`)
+      if (input.id !== undefined && (await this.findFile(this.discussionsDir, 'D', id)) !== undefined) throw new Error(`话题 ${id} 已经存在`)
       const now = new Date().toISOString()
       const prior = `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n`
       const added = [...(input.entries ?? []), ...(input.questionEntry ? [{ at: now, author: input.createdBy, body: input.questionEntry }] : [])].map((e) => ({ at: formatMinute(new Date(e.at)), ts: new Date(e.at).toISOString(), author: e.author, body: e.body.trimEnd() }))
@@ -282,7 +282,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         title: input.title,
         status: input.status ?? (input.needsUser ? 'needs-user' : 'discussing'),
         createdBy: input.createdBy,
-        // app 自己建的讨论（阶段完成、需求讨论等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
+        // app 自己建的话题（阶段完成、需求话题等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
         subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),
@@ -299,7 +299,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         ref: id,
         action: { type: 'discussion_create', title: input.title, ...(input.review ? { review: true } : {}) },
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
-        text: `创建${input.review ? '审查' : '讨论'}：${input.title}`
+        text: `创建${input.review ? '审查' : '话题'}：${input.title}`
       }], { prior, added, ...(input.input ? { merge: true } : {}) })
       input.onSaved?.((saved[0] as FlagshipEvent).seq)
       return withPending(d)
@@ -320,24 +320,24 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return d
   }
 
-  /** 审查讨论的定论只能来自合入（D-122）：会话或用户直接改成 settled 会让没合入的改动看起来已合入；合入后也不能再改回去。 */
+  /** 审查话题的定论只能来自合入（D-122）：会话或用户直接改成 settled 会让没合入的改动看起来已合入；合入后也不能再改回去。 */
   private async assertReviewStatus(id: string, status: DiscussionStatus): Promise<void> {
     const d = await this.getDiscussion(id)
     if (!d.review || d.status === status) return
-    if (status === 'settled') throw new Error(`${id} 是审查讨论：只有用户点「合入」、改动合入后才由 app 定论，不能直接定论；不再需要这个改动时用 closed 并写明原因`)
+    if (status === 'settled') throw new Error(`${id} 是审查话题：只有用户点「合入」、改动合入后才由 app 定论，不能直接定论；不再需要这个改动时用 closed 并写明原因`)
     if (d.status === 'settled') throw new Error(`${id} 的改动已经合入，不能再改状态；还要修改请另开一个审查`)
   }
 
-  /** reply = 定论那条回复的正文（text 主题没有结论段，本机看板 D-7：结论就是它）；只改状态定论时为空串。 */
+  /** reply = 定论那条回复的正文（text 正文没有结论段，本机看板 D-7：结论就是它）；只改状态定论时为空串。 */
   private async runAfterSettle(d: Discussion, actor: string, reply: string): Promise<void> {
     try {
       await this.afterSettle?.(d, actor, reply)
     } catch (e) {
-      console.error(`[讨论定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
+      console.error(`[话题定论] ${d.id} 同步结论到关联任务失败：`, e instanceof Error ? e.message : String(e))
     }
   }
 
-  /** 讨论刚被关闭：给等它的挂起任务追加备注（不解除），再通知 architect。 */
+  /** 话题刚被关闭：给等它的挂起任务追加备注（不解除），再通知 Architect。 */
   private async afterClosed(id: string, actor: string, reason: string): Promise<void> {
     const taskIds = await withLock(this.lockFile, async () => {
       const ids: string[] = []
@@ -345,9 +345,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         if (!t.blockedOn?.discussions?.includes(id)) continue
         const { path, doc } = await this.readTask(t.id)
         const now = new Date()
-        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${id} 已关闭（${reason}），任务仍保持挂起，请 architect 决定改条件、解除或取消\n`
+        doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${id} 已关闭（${reason}），任务仍保持挂起，请 Architect 决定改条件、解除或取消\n`
         doc.updatedAt = now.toISOString()
-        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的讨论 ${id} 已关闭` }])
+        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: t.id, text: `任务 ${t.id} 等待的话题 ${id} 已关闭` }])
         ids.push(t.id)
       }
       return ids
@@ -364,7 +364,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   ): Promise<Discussion> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
-      // 同一张表单在主时间线和讨论里都能作答：先到的算数（§4）
+      // 同一张表单在主时间线和话题里都能作答：先到的算数（§4）
       const form = author === USER_AUTHOR ? parseAnswer(body)?.form : undefined
       if (form !== undefined && answeredForms(parseDiscussionBody(doc.body)?.entries ?? []).has(form)) throw new Error('这组题目已经回答过了，没有重复提交；要补充请直接回复')
       const now = new Date()
@@ -377,9 +377,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
-      const events: NewEvent[] = [opts.input ? inputEvent(id, opts.input) : { actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, action: { type: 'discussion_reply' }, ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}), ...(opts.ack ? { ack: true } : {}) }]
-      if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
-      if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}`, action: { type: 'discussion_status', to: doc.status } })
+      const events: NewEvent[] = [opts.input ? inputEvent(id, opts.input) : { actor: author, kind: 'discussion_replied', ref: id, text: `回复话题 ${id}`, action: { type: 'discussion_reply' }, ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}), ...(opts.ack ? { ack: true } : {}) }]
+      if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `话题 ${id}${upgradeNote}` })
+      if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `话题 ${id} 状态变为 ${status}`, action: { type: 'discussion_status', to: doc.status } })
       // 第一条事件就是这条回复本身
       const saved = await this.saveDiscussion(path, doc, events, { prior, added: [{ at: formatMinute(now), author, body: body.trimEnd() }], merge: true })
       opts.onSaved?.((saved[0] as FlagshipEvent).seq)
@@ -391,13 +391,13 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return join(this.discussionsDir, 'history', id)
   }
 
-  /** html / text 主题的当前目录：`discussions/D-n/topic/`（html：主文件 + 资源；text：只有 index.txt）。 */
+  /** html / text 正文的当前目录：`discussions/D-n/topic/`（html：主文件 + 资源；text：只有 index.txt）。 */
   topicDir(id: string): string {
     return join(this.discussionsDir, id, 'topic')
   }
 
   /**
-   * html 主题的主文件与布局：version 缺省 = 当前版本（主题不是 html 返回 undefined——md 与 text 主题都一样）；给了历史版本号则读该版本的 topic 副本
+   * html 正文的主文件与布局：version 缺省 = 当前版本（正文不是 html 返回 undefined——md 与 text 正文都一样）；给了历史版本号则读该版本的 topic 副本
    * （不是 html 或没有副本返回 undefined，所以 text 版本的副本不会被当成 html）。返回里的 dir 是资源目录；url 由调用方（知道项目 slug）拼。
    */
   async topicInfo(id: string, version?: number): Promise<{ dir: string; main: string; layout: DiscussionTopicInfo['layout']; version: number } | undefined> {
@@ -411,7 +411,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return m ? { dir, main: m.main, layout: topicLayoutOf(m.main), version: isCurrent ? current : (version as number) } : undefined
   }
 
-  /** 历史版本里 html 主题的目录（`history/D-n/v<k>-<时间戳>.topic/`）；找不到返回 undefined。 */
+  /** 历史版本里 html 正文的目录（`history/D-n/v<k>-<时间戳>.topic/`）；找不到返回 undefined。 */
   async topicVersionDir(id: string, version: number): Promise<string | undefined> {
     const dir = this.questionHistoryDir(id)
     const names = await readdir(dir).catch(() => [] as string[])
@@ -420,12 +420,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * 修改讨论的主题（D-73，原 editQuestion，TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
-   * 同一次写入里以 author 的身份追加一条「已更新主题（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
-   * - md：`content` 是新的主题全文；
-   * - html：`files` 是完整的 topic 目录内容（须含 index.html，整体替换旧目录）；正文主题位置写自动摘要，frontmatter 记 `topicFormat: html`；
-   * - md 与 html 可互相切换；旧的 text 主题（D-151 起不能再写入）被改掉时，整个 topic 目录一起存进历史；
-   * - reason 必填；已定论（settled）的讨论也允许更新（用来写最终结论）。
+   * 修改话题的正文（D-73，原 editQuestion，TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
+   * 同一次写入里以 author 的身份追加一条「已更新正文（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
+   * - md：`content` 是新的正文全文；
+   * - html：`files` 是完整的 topic 目录内容（须含 index.html，整体替换旧目录）；文件里正文部分写自动摘要，frontmatter 记 `topicFormat: html`；
+   * - md 与 html 可互相切换；旧的 text 正文（D-151 起不能再写入）被改掉时，整个 topic 目录一起存进历史；
+   * - reason 必填；已定论（settled）的话题也允许更新（用来写最终结论）。
    */
   async updateTopic(
     id: string,
@@ -433,25 +433,25 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     input: TopicUpdateInput,
     reason: string,
     opts: {
-      /** 这个版本的来源（D-74）：记在讨论上，被替换时随旧版本存进历史 */
+      /** 这个版本的来源（D-74）：记在话题上，被替换时随旧版本存进历史 */
       source?: TopicSource
-      /** 不追加「已更新主题」留言、不写事件（主题随仓库文件更新时用：不发通知） */
+      /** 不追加「已更新正文」留言、不写事件（正文随仓库文件更新时用：不发通知） */
       silent?: boolean
-      /** 允许空的 md 主题（仓库里的文件是空的） */
+      /** 允许空的 md 正文（仓库里的文件是空的） */
       allowEmpty?: boolean
-      /** 同一次写入里顺带修改讨论的其他字段（绑定状态等）；抛错则整次更新作废 */
+      /** 同一次写入里顺带修改话题的其他字段（绑定状态等）；抛错则整次更新作废 */
       patch?: (doc: Discussion) => void
     } = {}
   ): Promise<Discussion> {
     if (!reason.trim()) throw new Error('必须附修改原因 reason（说明改了什么、为什么）')
-    if (input.format !== 'md' && input.format !== 'html') throw new Error('主题格式只支持 md / html')
-    if (input.format === 'md' && !opts.allowEmpty && !input.content.trim()) throw new Error('主题不能为空')
-    // 先校验并读入文件（不涉及任何落盘），失败时讨论一字不改
+    if (input.format !== 'md' && input.format !== 'html') throw new Error('正文格式只支持 md / html')
+    if (input.format === 'md' && !opts.allowEmpty && !input.content.trim()) throw new Error('正文不能为空')
+    // 先校验并读入文件（不涉及任何落盘），失败时话题一字不改
     const files = input.format === 'html' ? ('loaded' in input ? input.loaded : await loadTopicFiles(input.files)) : undefined
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readDiscussion(id)
       const parts = splitDiscussionBody(doc.body)
-      if (!parts) throw new Error(`讨论 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改主题`)
+      if (!parts) throw new Error(`话题 ${id} 的内容格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改正文`)
       const prevFormat = doc.topicFormat ?? 'md'
       let next: string
       if (files) {
@@ -459,14 +459,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         next = topicSummary((files.find((f) => f.path === main) as { data: Buffer }).data.toString('utf8'))
       } else {
         next = input.format === 'md' ? input.content.replace(/\r\n/g, '\n').trim() : ''
-        if (prevFormat === 'md' && next === parts.question) throw new Error('新的主题与当前内容相同，没有修改')
-        // md 主题里不能有会被当成「讨论记录」起点的内容（如未闭合的代码块、单独一行的同名标题），否则正文无法再切分
-        if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`主题内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为讨论主题`)
+        if (prevFormat === 'md' && next === parts.question) throw new Error('新的正文与当前内容相同，没有修改')
+        // md 正文里不能有会被当成「讨论记录」起点的内容（如未闭合的代码块、单独一行的同名标题），否则全文无法再切分
+        if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
       }
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = new Date()
-      // 先保存旧版本（失败则不改讨论）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html / 旧的 text 为摘要），它们另存整个 topic 目录
+      // 先保存旧版本（失败则不改话题）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html / 旧的 text 为摘要），它们另存整个 topic 目录
       const hist = this.questionHistoryDir(id)
       await mkdir(hist, { recursive: true })
       const stamp = now.toISOString().replace(/[-:.]/g, '')
@@ -493,19 +493,19 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       else delete doc.topicSource
       opts.patch?.(doc)
       if (opts.silent) await this.saveDiscussion(path, doc)
-      else await this.saveDiscussion(path, doc, [{ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` }], { prior, added: [note], merge: true })
+      else await this.saveDiscussion(path, doc, [{ actor: author, kind: 'discussion_replied', ref: id, text: `更新话题 ${id} 的正文（v${version}）：${reason.trim()}` }], { prior, added: [note], merge: true })
       return withPending(doc)
     })
   }
 
-  /** 旧名：修改问题陈述 = 更新 md 主题（discussion_edit_question 别名）。 */
+  /** 旧名：修改话题正文 = 更新 md 正文（discussion_edit_question 别名）。 */
   editQuestion(id: string, author: string, question: string, reason: string): Promise<Discussion> {
     return this.updateTopic(id, author, { format: 'md', content: question }, reason)
   }
 
-  /** 主题的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
+  /** 正文的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
   async questionHistory(id: string): Promise<QuestionVersion[]> {
-    await this.readDiscussion(id) // 讨论不存在时报错
+    await this.readDiscussion(id) // 话题不存在时报错
     let names: string[]
     try {
       names = await readdir(this.questionHistoryDir(id))
@@ -530,7 +530,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   async setDiscussionStatus(id: string, actor: string, status: DiscussionStatus): Promise<Discussion> {
-    if (status === 'closed') throw new Error('关闭讨论必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
+    if (status === 'closed') throw new Error('关闭话题必须填写原因：请用 replyDiscussion(status="closed") 并在正文里写原因')
     await this.assertReviewStatus(id, status)
     const wasSettled = status === 'settled' ? (await this.getDiscussion(id)).status === 'settled' : true
     if (status === 'settled') await this.beforeSettle?.(id, actor)
@@ -549,7 +549,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor,
         kind: 'discussion_status',
         ref: id,
-        text: `讨论 ${id} 状态变为 ${status}`,
+        text: `话题 ${id} 状态变为 ${status}`,
         action: { type: 'discussion_status', to: status }
       }])
       return doc
@@ -557,7 +557,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * Pin / 取消 Pin（持久化在讨论 frontmatter，所有窗口一致）。加锁 + 原子写；不改 updatedAt（Pin 不是讨论内容的变化）；
+   * Pin / 取消 Pin（持久化在话题 frontmatter，所有窗口一致）。加锁 + 原子写；不改 updatedAt（Pin 不是话题内容的变化）；
    * 状态没有变化时不写文件也不写事件。只由用户界面调用，没有对应的 MCP 工具。
    */
   async setDiscussionPinned(id: string, actor: string, pinned: boolean): Promise<Discussion> {
@@ -566,13 +566,13 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if ((doc.pinned ?? false) === pinned) return doc
       if (pinned) doc.pinned = true
       else delete doc.pinned
-      await this.saveDiscussion(path, doc, [{ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}`, action: { type: 'discussion_pin', pinned } }])
+      await this.saveDiscussion(path, doc, [{ actor, kind: 'discussion_pin', ref: id, text: `话题 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}`, action: { type: 'discussion_pin', pinned } }])
       return doc
     })
   }
 
   /**
-   * 在看板锁内修改讨论的字段（D-74：绑定状态 repoPath / repoDraft / repoBase / repoSeen 等）。
+   * 在看板锁内修改话题的字段（D-74：绑定状态 repoPath / repoDraft / repoBase / repoSeen 等）。
    * 不追加留言、不写事件；fn 抛错则不落盘；touch = 同时更新 updatedAt。
    */
   async patchDiscussion(id: string, fn: (doc: Discussion) => void, opts: { touch?: boolean } = {}): Promise<Discussion> {
@@ -585,7 +585,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 当前主题：md 返回全文；html 返回 topic 目录（内容由调用方读取）；text（旧数据，只读，D-151）返回 topic 目录与原文全文。 */
+  /** 当前正文：md 返回全文；html 返回 topic 目录（内容由调用方读取）；text（旧数据，只读，D-151）返回 topic 目录与原文全文。 */
   async currentTopic(id: string): Promise<CurrentTopic> {
     const d = await this.getDiscussion(id)
     if (d.topicFormat === 'html') return { format: 'html', dir: this.topicDir(id) }
@@ -594,8 +594,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * 旧的 text 主题的原文（只读，D-151 起不能再写入）：version 缺省 = 当前版本；给了历史版本号则读该版本在 history 里的 topic 副本。
-   * 该版本不是 text 格式、或副本 / 主文件不存在返回 undefined（讨论不存在时报错）。
+   * 旧的 text 正文的原文（只读，D-151 起不能再写入）：version 缺省 = 当前版本；给了历史版本号则读该版本在 history 里的 topic 副本。
+   * 该版本不是 text 格式、或副本 / 主文件不存在返回 undefined（话题不存在时报错）。
    */
   async textTopic(id: string, version?: number): Promise<string | undefined> {
     const d = await this.getDiscussion(id)
@@ -620,9 +620,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return (await this.readDiscussion(id)).doc
   }
 
-  // ---------- 讨论已读状态（TK-306） ----------
+  // ---------- 话题已读状态（TK-306） ----------
 
-  /** 读已读状态；文件不存在或损坏（首次启用）时按迁移规则初始化并落盘：现有讨论除 needs-user 外都视为已读。须在锁内调用。 */
+  /** 读已读状态；文件不存在或损坏（首次启用）时按迁移规则初始化并落盘：现有话题除 needs-user 外都视为已读。须在锁内调用。 */
   private async loadReads(): Promise<DiscussionReads> {
     const text = await readFile(this.readsFile, 'utf8').catch(() => undefined)
     const parsed = text === undefined ? null : parseReadsFile(text)
@@ -681,7 +681,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       .sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   }
 
-  // ---------- 阶段（Roadmap，P-n，TK-182） ----------
+  // ---------- 阶段（路线图，P-n，TK-182） ----------
 
   private async readPhase(id: string): Promise<{ path: string; doc: Phase }> {
     const path = await this.findFile(this.phasesDir, 'P', id)
@@ -823,7 +823,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         if (patch.status === 'active') {
           doc.startedAt ??= now.toISOString()
           delete doc.completionNotifiedAt
-          // 接续一个"完成后自动进入下一阶段"且已通知 architect 核对的已完成阶段：记一笔 autoAdvance，并消耗该标记（避免之后手动开始被误记）
+          // 接续一个"完成后自动进入下一阶段"且已通知 Architect 核对的已完成阶段：记一笔 autoAdvance，并消耗该标记（避免之后手动开始被误记）
           const prev = (await this.listPhases()).find((x) => x.id !== id && x.status === 'done' && x.autoAdvance === true && x.completionNotifiedAt !== undefined)
           if (prev) {
             trace.push(`自动进入（autoAdvance，接续 ${prev.id}）`)
@@ -901,13 +901,13 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     dependsOn?: string[]
     /** 所属阶段（TK-182），可选；不指定 = "随时"通道 */
     phase?: string
-    /** architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
+    /** Architect 自己执行（D-79）：创建即 in_progress、负责人为 createdBy，不经过派单 */
     selfAssign?: boolean
     /** 全量测试建的修复任务（仅 app 创建） */
     testFix?: TestFixInfo
     /** 回应的用户输入 seq（D-96 M3） */
     inputSeq?: number
-    /** 关联的讨论（D-95 B，TK-468）：D-n 列表，必须存在 */
+    /** 关联的话题（D-95 B，TK-468）：D-n 列表，必须存在 */
     discussions?: string[]
     /** 资源声明（TK-544）：开工前就要的互斥资源 */
     resources?: TaskResourceClaim[]
@@ -915,7 +915,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     parentId?: string
     /** 传了（true / false 都算）就是父任务：true = 尝试性，合回前必须由用户确认 */
     tentative?: boolean
-    /** 已经有改动的分支（直改转为任务，D-122）：拿到任务号后、任务写入前调用，返回分支名；执行者沿用它 */
+    /** 已经有改动的分支（直改转为任务，D-122）：拿到任务号后、任务写入前调用，返回分支名；worker 沿用它 */
     branchFor?: (id: string) => Promise<string>
   }): Promise<Task> {
     await mkdir(this.tasksDir, { recursive: true })
@@ -954,14 +954,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         ...(resources.length > 0 ? { resources } : {}),
         createdAt: now,
         updatedAt: now,
-        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：architect 自己执行（selfAssign），不进派单\n` : ''}`
+        body: `${input.body.trimEnd()}\n\n${TASK_LOG_HEADING}\n${input.selfAssign ? `\n- ${formatMinute(new Date(now))} · ${input.createdBy}：Architect 自己执行（selfAssign），不进派单\n` : ''}`
       }
       await this.saveTask(join(this.tasksDir, `${id}-${slugify(input.title)}.md`), t, [{
         actor: input.createdBy,
         kind: 'task_created',
         ref: id,
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
-        text: `创建任务：${input.title}${input.selfAssign ? '（architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（每天时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联讨论 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}父任务）` : ''}`
+        text: `创建任务：${input.title}${input.selfAssign ? '（Architect 自己执行）' : ''}${input.level !== undefined ? `（${levelText(t)}）` : ''}${t.schedule ? `（每天时段 ${formatWindow(t.schedule)}）` : ''}${deps.length > 0 ? `（依赖 ${deps.join(', ')}）` : ''}${phase ? `（阶段 ${phase}）` : ''}${discussions.length > 0 ? `（关联话题 ${discussions.join(', ')}）` : ''}${parentId !== undefined ? `（${parentId} 的子任务）` : ''}${t.main ? `（${t.main.tentative ? '尝试性' : ''}父任务）` : ''}`
       }])
       if (parentId !== undefined) await this.subtaskAdded(parentId, id, input.createdBy)
       return t
@@ -1020,7 +1020,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const { path, doc } = await this.readTask(id)
       if (doc.status !== 'in_progress' || doc.assignee !== session) {
         const why = doc.status === 'todo' ? '尚未派单' : doc.assignee && doc.assignee !== session ? `已派给 ${doc.assignee}` : `状态是 ${doc.status}`
-        throw new Error(`${id} 不是派给你的（${why}）：任务由 app 按规则派单，worker 不能自己认领；收到「已派给你」通知后再 task_claim 确认`)
+        throw new Error(`${id} 不是派给你的（${why}）：任务由 app 按规则派单，worker 不能自己挑任务接；收到「已派给你」通知后再 task_claim 确认`)
       }
       const now = new Date()
       const resumed = doc.branch !== undefined
@@ -1038,7 +1038,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 把 todo 任务派给 worker（D-32，app 代认领）：进入 in_progress、负责人设为该 worker、记 dispatchedAt；worker 用 task_claim 确认。 */
+  /** 把 todo 任务派给 worker（D-32，app 代为接下）：进入 in_progress、负责人设为该 worker、记 dispatchedAt；worker 用 task_claim 确认。 */
   async dispatchTask(id: string, worker: string, note?: string): Promise<Task> {
     return withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
@@ -1106,7 +1106,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   /**
    * 派单规则的一次性迁移，幂等（没有旧数据就什么都不做），返回处理的任务数：
-   * - D-32：清空历史任务上的 `worker`（指定执行者）并在进展记录注明；`claimed` 状态迁成 in_progress；
+   * - D-32：清空历史任务上的 `worker`（指定 worker）并在进展记录注明；`claimed` 状态迁成 in_progress；
    * - D-40：complexity / clarity 换算成 level 后删除；仍未结束且 expedite 的任务升为 P0（进展记录注明“D-40：用户在等 → P0”）。
    */
   async migrateDispatch(): Promise<number> {
@@ -1125,7 +1125,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         const lines: string[] = []
         const raw = { ...meta } as TaskMeta & LegacyDispatchMeta & { worker?: string; status: string }
         if (hasWorker) {
-          lines.push(`D-32 废弃指定执行者（原 ${raw.worker}），已清空`)
+          lines.push(`D-32 废弃指定 worker（原 ${raw.worker}），已清空`)
           delete raw.worker
         }
         if (claimed) {
@@ -1161,7 +1161,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       title?: string
       /** 难度级别（D-40） */
       level?: TaskLevel
-      /** 释放（in_progress / rejected → todo）时的最早调度时间（ISO） */
+      /** 释放（in_progress / rejected → todo）时的最早派单时间（ISO） */
       notBefore?: string
       /** 每天时段（TK-103）：设置；null 清除；不传不变 */
       schedule?: TaskSchedule | null
@@ -1171,14 +1171,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       dependsOn?: string[]
       /** 所属阶段（TK-182）：P-n；空字符串清除（= "随时"通道）；不传不变 */
       phase?: string
-      /** 挂起（status=blocked）时等待的讨论与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
+      /** 挂起（status=blocked）时等待的话题与原因；任务已是 blocked 时可单独传来整体替换（TK-159） */
       waitFor?: { discussions?: string[]; resources?: string[]; reason?: string; note?: string }
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
       /** 请求合并时记下的子仓库改动：整体替换（同时清掉旧数据里的放行理由）；null 清除 */
       subRepoChanges?: SubRepoChange[] | null
-      /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
+      /** 关联的话题（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
       discussions?: string[]
       /** 把还没开工的普通任务改成这个父任务的子任务 */
       parentId?: string
@@ -1197,11 +1197,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         assertTransition(doc, patch.status)
         if (doc.main) {
           if (patch.status === 'review' && !readyToVerify(id, await this.listTasks())) throw new Error(`父任务 ${id} 还有没完成的子任务，不能请求合并`)
-          if (patch.status === 'merged' && needsConfirm(doc)) throw new Error(`${id} 是尝试性的父任务，要等用户在确认讨论里选「合回」，不能直接合回主工作分支`)
+          if (patch.status === 'merged' && needsConfirm(doc)) throw new Error(`${id} 是尝试性的父任务，要等用户在确认话题里选「合回」，不能直接合回主工作分支`)
           if (patch.status === 'done') throw new Error(`${id} 是父任务：验收通过后用 merge_request 合回主工作分支，不能直接标为已完成`)
         }
         if (patch.status === 'blocked') {
-          // 挂起（TK-159）：保留分支与指定执行者、清空负责人；条件至少一项（前置任务 / 讨论 / 原因）
+          // 挂起（TK-159）：保留分支与指定 worker、清空负责人；条件至少一项（前置任务 / 话题 / 原因）
           const wf = await this.normalizeWaitFor(patch.waitFor)
           const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks(), doc.parentId) : (doc.dependsOn ?? [])
           assertBlockedCondition(id, deps, wf)
@@ -1212,7 +1212,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(new Date())} · ${actor}：挂起时的说明：${doc.blockedOn.note}\n`
         }
         if (patch.status === 'todo' && from !== 'blocked') {
-          // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
+          // 释放（暂停）：必须附原因；保留 branch 与指定 worker，清空负责人（TK-88）。
           const reason = requireReleaseReason(id, patch.note)
           const nb = parseNotBefore(patch.notBefore) // 空字符串 = 不设
           doc.pausedReason = reason
@@ -1322,7 +1322,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         if (JSON.stringify(next) !== JSON.stringify(fromDiscussions)) {
           if (next.length > 0) doc.discussions = next
           else delete doc.discussions
-          trace.push(`关联讨论 ${fromDiscussions.join(', ') || '无'} → ${next.join(', ') || '无'}`)
+          trace.push(`关联话题 ${fromDiscussions.join(', ') || '无'} → ${next.join(', ') || '无'}`)
         }
       }
       if (patch.phase !== undefined) {
@@ -1352,7 +1352,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (patch.dependsOn !== undefined && trace.some((l) => l.startsWith('依赖 '))) parts.push('修改依赖')
       if (patch.note !== undefined) parts.push('追加进展')
       if (patch.conflicts !== undefined) parts.push('更新冲突文件')
-      if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联讨论')
+      if (JSON.stringify(doc.discussions ?? []) !== JSON.stringify(fromDiscussions)) parts.push('修改关联话题')
       if (patch.tentative !== undefined) parts.push(`${doc.main?.tentative ? '尝试性' : '普通'}父任务`)
       if (addedTo !== undefined) parts.push(`改成 ${addedTo} 的子任务`)
       await this.saveTask(path, doc, [{
@@ -1400,7 +1400,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * 追加一条留言（TK-130）：提交合并（review）及之后的状态拒绝，被打回（rejected）重新开放。
+   * 追加一条留言（TK-130）：请求合并（review）及之后的状态拒绝，被打回（rejected）重新开放。
    * replyTo 必须是已有的用户留言序号（回复即视为该条已处理）；只给了 inputSeq、且它就是这里的一条用户留言时，等同于回复那条。
    * 写 task_commented 事件（界面据此刷新）；input = 用户在主入口发的，这条留言同时就是主入口的那条输入。返回的 seq 是它的编号。
    */
@@ -1454,14 +1454,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  /** 认领时：把"待认领后送达"的留言标为已随认领送达。 */
+  /** 接受任务时：把待送达（isDeliveryPending）的留言标为已在接受任务时送达。 */
   async markCommentsDelivered(id: string, to: string): Promise<void> {
     await withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
       let changed = false
       for (const c of doc.comments ?? []) {
-        if (c.author === USER_AUTHOR && c.delivery === DELIVERY_PENDING) {
-          c.delivery = `已随认领送达 ${to}`
+        if (c.author === USER_AUTHOR && isDeliveryPending(c.delivery)) {
+          c.delivery = `已在接受任务时送达 ${to}`
           changed = true
         }
       }
@@ -1513,18 +1513,18 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return id
   }
 
-  /** 校验并规范化关联讨论（TK-468）：格式 D-n、必须存在、去重。 */
+  /** 校验并规范化关联话题（TK-468）：格式 D-n、必须存在、去重。 */
   private async validateDiscussions(raw: readonly string[]): Promise<string[]> {
     if (raw.every((r) => r.trim() === '')) return []
     return normalizeDiscussionIds(raw, new Set((await this.listDiscussions()).map((d) => d.id)))
   }
 
-  /** 规范化 waitFor：去重、校验讨论存在；reason、note 去首尾空白。 */
+  /** 规范化 waitFor：去重、校验话题存在；reason、note 去首尾空白。 */
   private async normalizeWaitFor(wf: { discussions?: string[]; resources?: string[]; reason?: string; note?: string } | undefined): Promise<{ discussions?: string[]; resources?: string[]; reason?: string; note?: string }> {
     const discussions = [...new Set((wf?.discussions ?? []).map((d) => d.trim()).filter(Boolean))]
     if (discussions.length > 0) {
       const known = new Set((await this.listDiscussions()).map((d) => d.id))
-      for (const d of discussions) if (!known.has(d)) throw new Error(`关联的讨论 ${d} 不存在`)
+      for (const d of discussions) if (!known.has(d)) throw new Error(`关联的话题 ${d} 不存在`)
     }
     const resources = [...new Set((wf?.resources ?? []).map((r) => r.trim()).filter(Boolean))]
     for (const r of resources) if (!/^(XR|MX|CD)-\d+$/.test(r)) throw new Error(`waitFor.resources 应为独占申请编号 XR-n、互斥资源编号 MX-n 或条件资源编号 CD-n：${r}`)
@@ -1533,7 +1533,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     return { ...(note ? { note } : {}), ...(discussions.length > 0 ? { discussions } : {}), ...(resources.length > 0 ? { resources } : {}), ...(reason ? { reason } : {}) }
   }
 
-  /** 任务 / 讨论变更后统一对账；返回最新的任务（对账可能刚刚把它挂起或解除）。 */
+  /** 任务 / 话题变更后统一对账；返回最新的任务（对账可能刚刚把它挂起或解除）。 */
   private async afterChange(t: Task): Promise<Task> {
     const changed = await this.reconcileBlocked()
     return changed.includes(t.id) ? this.getTask(t.id) : t
@@ -1550,8 +1550,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /**
-   * 自动挂起与解除（TK-159）：todo 且依赖未完成 → blocked；blocked 且依赖已合并 / 完成、关联讨论已定论 → todo。
-   * 在任务 / 讨论变更的钩子里调用，app 启动时再全量检查一次。返回状态发生变化的任务号。
+   * 自动挂起与解除（TK-159）：todo 且依赖未完成 → blocked；blocked 且依赖已合并 / 完成、关联话题已定论 → todo。
+   * 在任务 / 话题变更的钩子里调用，app 启动时再全量检查一次。返回状态发生变化的任务号。
    */
   async reconcileBlocked(actor = 'flagship'): Promise<string[]> {
     return withLock(this.lockFile, async () => {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { UserInputService, type UserInputServiceHost } from '../../../src/main/controller/userInput'
 import type { FlagshipEvent, ProjectConfig } from '../../../src/shared/types'
 
-/** 文件预览下的输入分流（TK-488 / D-7）：已绑定 → 续写原讨论；md / html → 新建并绑定；其他文件（代码、图片，D-151）→ 新建普通讨论；含不可见字符 / 超过 1MB → 拒绝。 */
+/** 文件预览下的输入分流（TK-488 / D-7）：已绑定 → 续写原话题；md / html → 新建并绑定；其他文件（代码、图片，D-151）→ 新建普通话题；含不可见字符 / 超过 1MB → 拒绝。 */
 
 let dir: string
 let repo: string
@@ -79,21 +79,21 @@ function makeRig(existingBound: boolean, direct = false): Rig {
 }
 
 describe('打开「消息直达 Architect」（TK-555）', () => {
-  it('文档 / 图片预览里的输入直接送给 architect，标记与原文不变，不经 triage', async () => {
+  it('文档 / 图片预览里的输入直接送给 Architect，标记与原文不变，不经 triage', async () => {
     const rig = makeRig(false, true)
     await rig.svc.sendToFilePreview(1, 'docs/a.md', undefined, '帮我看看')
     await rig.svc.sendToFilePreview(1, 'logo.png', undefined, '换个颜色')
     expect(rig.bridge).toEqual([])
     expect(rig.injected.map((i) => i.session)).toEqual(['demo-architect', 'demo-architect'])
-    expect(rig.injected[0].text).toContain('用户消息：[关于文档 docs/a.md，讨论 D-9]')
+    expect(rig.injected[0].text).toContain('用户消息：[关于文档 docs/a.md，话题 D-9]')
     expect(rig.injected[0].text).toMatch(/\n帮我看看$/)
-    expect(rig.injected[1].text).toContain('用户消息：[关于文件 logo.png，讨论 D-7]')
+    expect(rig.injected[1].text).toContain('用户消息：[关于文件 logo.png，话题 D-7]')
     expect(rig.injected[1].text).toMatch(/\n换个颜色$/)
   })
 })
 
 describe('sendToFilePreview', () => {
-  it('md 文件已绑定讨论：作为该讨论的回复，不新建讨论', async () => {
+  it('md 文件已绑定话题：作为该话题的回复，不新建话题', async () => {
     const rig = makeRig(true)
     expect(await rig.svc.sendToFilePreview(1, 'docs/a.md', undefined, '这段需要改')).toBe('D-3')
     expect(rig.openForFile).toEqual([{ path: 'docs/a.md', comment: '这段需要改', subscriber: 'demo-architect' }])
@@ -102,16 +102,16 @@ describe('sendToFilePreview', () => {
     expect(rig.events.find((e) => e.kind === 'user_input')).toMatchObject({ targetRef: 'D-3' })
   })
 
-  it('md 文件没有绑定：新建并绑定（走 @ 文件的现有路径），消息交 architect', async () => {
+  it('md 文件没有绑定：新建并绑定（走 @ 文件的现有路径），消息交 Architect', async () => {
     const rig = makeRig(false)
     expect(await rig.svc.sendToFilePreview(1, 'docs/a.md', undefined, '帮我看看')).toBe('D-9')
     expect(rig.replies).toHaveLength(0)
     expect(rig.events.find((e) => e.kind === 'user_input')).toMatchObject({ targetRef: 'D-9', mentions: ['demo-architect'] })
-    expect(rig.bridge[0]).toContain('[关于文档 docs/a.md，讨论 D-9]')
+    expect(rig.bridge[0]).toContain('[关于文档 docs/a.md，话题 D-9]')
     expect(rig.woken).toEqual(['demo-architect'])
   })
 
-  it('代码文件（D-151 不能绑定）：新建普通讨论，正文带路径与行号', async () => {
+  it('代码文件（D-151 不能绑定）：新建普通话题，正文带路径与行号', async () => {
     const rig = makeRig(false)
     expect(await rig.svc.sendToFilePreview(1, 'src.ts', 12, '这里为什么这样写？')).toBe('D-7')
     expect(rig.openForFile).toHaveLength(0)
@@ -120,7 +120,7 @@ describe('sendToFilePreview', () => {
     expect(rig.bridge[0]).toContain('[关于文件 src.ts')
   })
 
-  it('图片（不能绑定）：新建普通讨论，主题引用路径与行号，用户的话是第一条留言；标题用较短的第一行', async () => {
+  it('图片（不能绑定）：新建普通话题，正文引用路径与行号，用户的话是第一条留言；标题用较短的第一行', async () => {
     const rig = makeRig(false)
     expect(await rig.svc.sendToFilePreview(1, 'logo.png', undefined, '这里为什么这样写？\n详细说明')).toBe('D-7')
     expect(rig.openForFile).toHaveLength(0)
@@ -132,7 +132,7 @@ describe('sendToFilePreview', () => {
     expect(c.createdBy).toBe('user')
     expect(c.entries[0]).toMatchObject({ author: 'user', body: '这里为什么这样写？\n详细说明' })
     expect(rig.events.find((e) => e.kind === 'user_input')).toMatchObject({ targetRef: 'D-7', mentions: ['demo-architect'] })
-    expect(rig.bridge[0]).toContain('[关于文件 logo.png，讨论 D-7]')
+    expect(rig.bridge[0]).toContain('[关于文件 logo.png，话题 D-7]')
     expect(rig.woken).toEqual(['demo-architect'])
   })
 
@@ -142,17 +142,17 @@ describe('sendToFilePreview', () => {
     expect((rig.created[0] as { title: string }).title).toBe('关于 logo.png')
   })
 
-  it('含不可见字符的文件、超过 1MB 的文本文件（含 md）：不能转为讨论，拒绝且不新建任何东西', async () => {
+  it('含不可见字符的文件、超过 1MB 的文本文件（含 md）：不能转为话题，拒绝且不新建任何东西', async () => {
     const rig = makeRig(false)
     await writeFile(join(repo, 'bin.ts'), 'export const a = 1\n\0\u0002')
-    await expect(rig.svc.sendToFilePreview(1, 'bin.ts', undefined, 'x')).rejects.toThrow('该文件不能转为讨论：文件含不可见字符（含 NUL 字符（二进制文件））')
+    await expect(rig.svc.sendToFilePreview(1, 'bin.ts', undefined, 'x')).rejects.toThrow('该文件不能转为话题：文件含不可见字符（含 NUL 字符（二进制文件））')
     await writeFile(join(repo, 'bad.md'), Buffer.from([0x23, 0x20, 0x41, 0xc3, 0x28]))
-    await expect(rig.svc.sendToFilePreview(1, 'bad.md', undefined, 'x')).rejects.toThrow('该文件不能转为讨论：文件含不可见字符（不是合法的 UTF-8 文本）')
+    await expect(rig.svc.sendToFilePreview(1, 'bad.md', undefined, 'x')).rejects.toThrow('该文件不能转为话题：文件含不可见字符（不是合法的 UTF-8 文本）')
     await writeFile(join(repo, 'big.ts'), 'a'.repeat(1024 * 1024 + 1))
-    await expect(rig.svc.sendToFilePreview(1, 'big.ts', undefined, 'x')).rejects.toThrow('该文件不能转为讨论：文件 1 MB，超过文本预览上限 1 MB')
+    await expect(rig.svc.sendToFilePreview(1, 'big.ts', undefined, 'x')).rejects.toThrow('该文件不能转为话题：文件 1 MB，超过文本预览上限 1 MB')
     await writeFile(join(repo, 'big.md'), 'a'.repeat(1024 * 1024 + 1))
-    await expect(rig.svc.sendToFilePreview(1, 'big.md', undefined, 'x')).rejects.toThrow('该文件不能转为讨论')
-    // 超过 1MB 的图片不算文本：不能绑定，但照旧可以新建引用它的普通讨论
+    await expect(rig.svc.sendToFilePreview(1, 'big.md', undefined, 'x')).rejects.toThrow('该文件不能转为话题')
+    // 超过 1MB 的图片不算文本：不能绑定，但照旧可以新建引用它的普通话题
     await writeFile(join(repo, 'big.png'), Buffer.alloc(1024 * 1024 + 1, 1))
     expect(await rig.svc.sendToFilePreview(1, 'big.png', undefined, 'x')).toBe('D-7')
     expect(rig.created).toHaveLength(1)

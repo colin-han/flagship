@@ -138,7 +138,7 @@ export function EventRow(p: RowProps): React.JSX.Element {
   return p.event.topicUpdate ? <TopicUpdateRow event={p.event} now={p.state?.now} /> : <Row {...p} />
 }
 
-/** 自动生成的「更新了主题」：说明默认单行截断，悬停看全文，点击展开（TK-483） */
+/** 自动生成的「更新了正文」：说明默认单行截断，悬停看全文，点击展开（TK-483） */
 function TopicUpdateRow({ event, now }: { event: TimelineEntry; now?: number }): React.JSX.Element {
   const view = useTimelineView()
   const [expanded, setExpanded] = useState(false)
@@ -152,7 +152,7 @@ function TopicUpdateRow({ event, now }: { event: TimelineEntry; now?: number }):
     <div className={`topic-update${view.highlight === event.seq ? ' reply-highlight' : ''}`} id={`${view.idPrefix}${event.seq}`} data-row={event.seq} data-seq={event.seq} data-testid="question-edit-note" data-author={event.actor}>
       <span aria-hidden>✎</span>
       <span className={`topic-update-text${expanded ? ' expanded' : ''}`} role="button" tabIndex={0} aria-expanded={expanded} title={expanded ? undefined : reason} onClick={toggle} onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), toggle())}>
-        <Who name={event.actor} plain /> 更新了主题：{reason}
+        <Who name={event.actor} plain /> 更新了正文：{reason}
       </span>
       <time className="event-time" title={new Date(event.ts).toLocaleString('zh-CN', { hour12: false })}>{formatEventTime(event.ts, now)}</time>
       {view.onRevision && version !== undefined ? (
@@ -187,7 +187,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
   const fromUser = event.kind === 'user_input'
   const isMessage = event.message === true || event.kind === 'question_to_user'
   const card = event.kind === 'question_to_user' || event.kind === 'agent_request' || (event.kind === 'cross_project' && event.ref?.startsWith('X-') === true)
-  // 只有讨论 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。消息属于哪些对象由角落的标签显示。
+  // 只有话题 / 任务编号与已知会话名可点开详情；其余引用显示为纯文本。消息属于哪些对象由角落的标签显示。
   const target = event.ref && !isMessage ? eventRefTarget(event.ref, sessions.map((s) => s.name), monitors.map((m) => m.name)) : null
   const ownNo = event.objects?.find((o) => o.object === view.scope)?.no
   const inScope = view.scope !== undefined
@@ -302,14 +302,14 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
           ) : event.ref && !isMessage && event.ref !== view.scope ? (
             <span className="event-ref-text">{event.ref}</span>
           ) : null}
-          {/* 「已由 TK-n 跟踪」弱标记（本机看板 TK-28）：可点开任务 / 讨论 */}
+          {/* 「已由 TK-n 跟踪」弱标记（本机看板 TK-28）：可点开任务 / 话题 */}
           {(event.trackedBy ?? []).map((id) => (
             <button key={id} type="button" className="route-badge tracked-by" data-testid="tracked-by" title={`${id} 在处理这个问题，点击打开`} onClick={() => openDetail(id)}>
               已由 {id} 跟踪
             </button>
           ))}
           {isMessage ? <ObjectTags objects={cornerObjects(event, view.scope)} seq={event.seq} /> : null}
-          {fromUser && event.targetRef === 'Roadmap' ? <span className="route-badge target-badge">→ Roadmap</span> : null}
+          {fromUser && event.targetRef === 'Roadmap' ? <span className="route-badge target-badge">→ 路线图</span> : null}
           {fromUser && movedTo === undefined ? <RouteBadges seq={event.seq} mentions={event.mentions} configTargets={event.configTargets} routes={routes} pending={state.pending === true} undelivered={state.undelivered === true} /> : null}
         </span>
       </div>

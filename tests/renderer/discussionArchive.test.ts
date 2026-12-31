@@ -32,7 +32,7 @@ describe('归档判定', () => {
     expect(isArchived(disc('D-5', 'closed'), new Map(), T0)).toBe(true)
     expect(isArchived({ ...disc('D-5', 'closed'), pinned: true }, new Map(), T0)).toBe(false)
   })
-  it('D-1 与其他讨论一视同仁：已定论满 20 分钟归档，不足不归档，状态变回非定论后回到活跃区', () => {
+  it('D-1 与其他话题一视同仁：已定论满 20 分钟归档，不足不归档，状态变回非定论后回到活跃区', () => {
     const d1Times = settledTimes([ev('D-1', 'settled', T0)])
     expect(isArchived(disc('D-1', 'settled'), d1Times, T0 + ARCHIVE_AFTER_MS - 1)).toBe(false)
     expect(isArchived(disc('D-1', 'settled'), d1Times, T0 + ARCHIVE_AFTER_MS)).toBe(true)
@@ -74,12 +74,12 @@ describe('splitDiscussions', () => {
   })
 })
 
-describe('收藏（TK-474）：Pin 的讨论久未更新折入收藏', () => {
+describe('收藏（TK-474）：Pin 的话题久未更新折入收藏', () => {
   const pin = (d: Discussion): Discussion => ({ ...d, pinned: true })
   const H = 3600_000
   const events = [ev('D-1', 'settled', T0)]
 
-  it('被 Pin 的讨论最后活动满 24 小时才进入收藏（差 1 毫秒不进）', () => {
+  it('被 Pin 的话题最后活动满 24 小时才进入收藏（差 1 毫秒不进）', () => {
     const d = pin(disc('D-1', 'discussing', iso(T0)))
     expect(isFavorite(d, T0 + FAVORITE_AFTER_MS - 1)).toBe(false)
     expect(isFavorite(d, T0 + FAVORITE_AFTER_MS)).toBe(true)
@@ -95,7 +95,7 @@ describe('收藏（TK-474）：Pin 的讨论久未更新折入收藏', () => {
     expect(isFavorite(fresh, T0 + 23 * H + FAVORITE_AFTER_MS)).toBe(true)
   })
 
-  it('等待回答（needs-user）的 Pin 讨论永远不进收藏，始终留在置顶区（即使久未更新）', () => {
+  it('等待回答（needs-user）的 Pin 话题永远不进收藏，始终留在置顶区（即使久未更新）', () => {
     const now = T0 + 480 * H
     const asking = pin(disc('D-1', 'needs-user', iso(T0)))
     expect(isFavorite(asking, now)).toBe(false)
@@ -104,7 +104,7 @@ describe('收藏（TK-474）：Pin 的讨论久未更新折入收藏', () => {
     expect(r.active.map((d) => d.id)).toEqual(['D-1'])
   })
 
-  it('收藏的讨论不进活跃区也不进已归档；多个收藏按最后活动倒序', () => {
+  it('收藏的话题不进活跃区也不进已归档；多个收藏按最后活动倒序', () => {
     const now = T0 + 72 * H
     const ds = [pin(disc('D-1', 'settled', iso(T0))), pin(disc('D-2', 'discussing', iso(T0 + H))), disc('D-3', 'discussing', iso(T0))]
     const r = splitDiscussions(ds, events, now)
@@ -122,7 +122,7 @@ describe('收藏（TK-474）：Pin 的讨论久未更新折入收藏', () => {
     expect(r.archived.map((d) => d.id)).toEqual(['D-1'])
   })
 
-  it('不 Pin 的讨论不受影响：久未更新也留在活跃区', () => {
+  it('不 Pin 的话题不受影响：久未更新也留在活跃区', () => {
     const d = disc('D-1', 'discussing', iso(T0))
     expect(isFavorite(d, T0 + 48 * H)).toBe(false)
     expect(splitDiscussions([d], events, T0 + 48 * H).active.map((x) => x.id)).toEqual(['D-1'])
@@ -154,7 +154,7 @@ describe('Pin（TK-91）', () => {
     expect(r.archived.map((d) => d.id)).toEqual(['D-3'])
   })
 
-  it('Pin 的讨论从归档组回到活跃区；取消 Pin 后按普通规则归档', () => {
+  it('Pin 的话题从归档组回到活跃区；取消 Pin 后按普通规则归档', () => {
     const settled = [disc('D-1', 'settled'), disc('D-2', 'settled')]
     expect(splitDiscussions(settled, events2, now).archived.map((d) => d.id)).toEqual(['D-2', 'D-1'])
     const withPin = [pin(settled[0]), settled[1]]
@@ -163,7 +163,7 @@ describe('Pin（TK-91）', () => {
     expect(r.archived.map((d) => d.id)).toEqual(['D-2'])
   })
 
-  it('时间线摘要把 Pin 事件并入讨论段', () => {
+  it('时间线摘要把 Pin 事件并入话题段', () => {
     const e = (seq: number, kind: FlagshipEvent['kind'], text: string): FlagshipEvent => ({ seq, ts: iso(T0 + seq), actor: 'user', kind, ref: 'D-1', text })
     const groups = groupTimeline([e(1, 'discussion_pin', '讨论 D-1 已 Pin'), e(2, 'discussion_pin', '讨论 D-1 已取消 Pin')])
     const summary = groups.flatMap((g) => (g.type === 'group' ? g.summary.segments : [])).join(' ')
@@ -217,7 +217,7 @@ describe('上一个问题（TK-287，与下一个对称）', () => {
     expect(prevQuestionId(list, 'D-2')).toBe('D-4')
     expect(prevQuestionId([...list, disc('D-5', 'settled')], 'D-5')).toBe('D-4')
   })
-  it('与下一个互逆：上一个再下一个回到原讨论', () => {
+  it('与下一个互逆：上一个再下一个回到原话题', () => {
     const p = prevQuestionId(list, 'D-3')
     expect(p).toBeDefined()
     expect(nextQuestionId(list, p ?? '')).toBe('D-3')
@@ -241,7 +241,7 @@ describe('快捷键 Cmd+Shift+↑', () => {
 })
 
 
-describe('讨论分级的归档与筛选（D-98）', () => {
+describe('话题分级的归档与筛选（D-98）', () => {
   const quick = { ...disc('D-q', 'settled'), quick: true }
   const doc = { ...disc('D-d', 'settled'), repoPath: 'docs/a.md' }
   const plain = disc('D-p', 'settled')
@@ -254,7 +254,7 @@ describe('讨论分级的归档与筛选（D-98）', () => {
     expect(isArchived({ ...quick, status: 'needs-user' }, times, T0 + 1e9)).toBe(false)
     expect(isArchived({ ...quick, pinned: true }, times, T0 + 1e9)).toBe(false)
   })
-  it('筛选：默认只显示文档 + 讨论，确认收起；可选全部 / 单类', () => {
+  it('筛选：默认只显示文档 + 话题，确认收起；可选全部 / 单类', () => {
     const all = [quick, doc, plain]
     expect(filterArchived(all, undefined).map((d) => d.id)).toEqual(['D-d', 'D-p'])
     expect(filterArchived(all, 'all')).toHaveLength(3)

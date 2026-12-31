@@ -160,7 +160,7 @@ describe('TK-134 贴右栏弹出', () => {
 })
 
 describe('shouldCloseDrawerOnMainFocus（TK-196）', () => {
-  it('面板开着（任意详情引用：讨论 / 任务 / monitor / scheduler / Roadmap）时关闭', () => {
+  it('面板开着（任意详情引用：话题 / 任务 / monitor / 计划任务 / 路线图）时关闭', () => {
     for (const ref of ['D-1', 'TK-2', 'S-3', 'monitor:health-monitor', 'roadmap', 'git:remote']) expect(shouldCloseDrawerOnMainFocus(ref)).toBe(true)
   })
   it('面板没开：什么都不做', () => {
@@ -220,7 +220,7 @@ describe('详情面板标题栏快捷键与 Pin 目标（TK-354）', () => {
     expect(isSplitToggleKey(mods({ metaKey: true, code: 'Backslash' }), true)).toBe(false)
   })
 
-  it('Pin 目标：讨论有 Pin；其余面板、找不到条目时为 null', () => {
+  it('Pin 目标：话题有 Pin；其余面板、找不到条目时为 null', () => {
     const discussions = [{ id: 'D-7', pinned: true }, { id: 'D-8' }]
     expect(detailPinTarget('D-7', discussions)).toEqual({ id: 'D-7', pinned: true })
     expect(detailPinTarget('D-8', discussions)).toEqual({ id: 'D-8', pinned: false })
@@ -230,14 +230,14 @@ describe('详情面板标题栏快捷键与 Pin 目标（TK-354）', () => {
   })
 })
 
-describe('讨论详情标题（TK-396）', () => {
+describe('话题详情标题（TK-396）', () => {
   it('标题里已带 D-n 前缀时只显示一次', () => {
     expect(discussionPanelTitle({ id: 'D-50', title: 'D-50 Cube 查询优化' })).toBe('D-50 Cube 查询优化')
     expect(discussionPanelTitle({ id: 'D-50', title: 'D-50：Cube 查询优化' })).toBe('D-50 Cube 查询优化')
   })
   it('标题不带前缀、或只与 id 形似时原样保留', () => {
     expect(discussionPanelTitle({ id: 'D-5', title: 'Cube 查询优化' })).toBe('D-5 Cube 查询优化')
-    expect(discussionPanelTitle({ id: 'D-5', title: 'D-50 另一个讨论' })).toBe('D-5 D-50 另一个讨论')
+    expect(discussionPanelTitle({ id: 'D-5', title: 'D-50 另一个话题' })).toBe('D-5 D-50 另一个话题')
   })
   it('标题只有 D-n 时不留空', () => {
     expect(discussionPanelTitle({ id: 'D-7', title: 'D-7' })).toBe('D-7 D-7')

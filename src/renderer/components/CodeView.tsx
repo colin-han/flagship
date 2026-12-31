@@ -3,7 +3,7 @@ import { TEXT_PREVIEW_MAX_LINES, truncateLines } from '../filePreviewLogic'
 import { requestHighlight, type CodeToken } from '../codeHighlightClient'
 
 /**
- * 带行号的只读代码视图（TK-488 文件预览 / 旧的 text 主题共用）：超过 5000 行先渲染前 5000 行，给「显示全部」。
+ * 带行号的只读代码视图（TK-488 文件预览 / 旧的 text 正文共用）：超过 5000 行先渲染前 5000 行，给「显示全部」。
  * 语法着色（TK-38）：`language`（来自 codeLanguageOf）非空时在 Web Worker 里着色，纯文本先行、token 就绪后换上；
  * 认不出的语言不着色（纯文本，不报错）。行号、指定行高亮、复制纯文本、分段渲染行为都不变。
  */

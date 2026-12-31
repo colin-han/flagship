@@ -1,4 +1,4 @@
-/** 「审查」讨论界面的纯逻辑（docs/requirements/quick-change.md §3），便于单测。 */
+/** 「审查」话题界面的纯逻辑（docs/requirements/quick-change.md §3），便于单测。 */
 import type { Range } from '@shared/review/lineDiff'
 import type { ReviewCheckRun, ReviewDraft, ReviewFile, ReviewFileInfo, ReviewPlacement, ReviewSide, ReviewThread, ReviewVersion, ReviewView } from '@shared/review/types'
 import { testsToRun } from '@shared/review/quickChange'

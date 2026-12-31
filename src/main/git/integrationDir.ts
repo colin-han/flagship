@@ -6,7 +6,7 @@ import type { ProjectConfig } from '../../shared/types'
 /**
  * 主工作目录（TK-47）：**检出主工作分支的目录**。全 app 只有这一处定义，需要「按主工作分支读写文件」的功能都经由它拿目录：
  * 会话的 `integration` 工作目录（resolveSessionCwd）、主工作目录脏检查（IntegrationDirtyOps）、巡检用的 `ctx.integrationDir`（reviewHousekeeping）、
- * 文件树 / 文件预览 / 文件引用（SessionIoService）、讨论入库（RepoDocService）。
+ * 文件树 / 文件预览 / 文件引用（SessionIoService）、话题入库（RepoDocService）。
  *
  * 规则：主工作分支已经检出在某个 worktree 里 → 那个目录；没有 → `<worktreeRoot>/integration`（项目刚建、worktree 还没创建时是它应该在的位置）。
  * 每次调用都重新解析（一个 `git worktree list`），不做缓存：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。

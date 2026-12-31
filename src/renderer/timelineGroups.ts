@@ -267,7 +267,7 @@ export function foldedNotices(events: readonly FlagshipEvent[]): Set<number> {
   return folded
 }
 
-/** 折叠组的一行摘要：条数、时间范围由调用方展示；这里聚合任务 / 讨论 / 合并 / 会话 / 错误要点。 */
+/** 折叠组的一行摘要：条数、时间范围由调用方展示；这里聚合任务 / 话题 / 合并 / 会话 / 错误要点。 */
 export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<number, EventLevelInfo> = classifyEvents(events)): GroupSummary {
   const tasks = new Map<string, string | undefined>()
   const discussions = new Map<string, { created: boolean; replies: number; status?: string; pin?: string }>()
@@ -348,7 +348,7 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
       const bits = [d.created ? '新建' : '', d.replies > 0 ? `回复 ×${d.replies}` : '', d.status ? `→ ${d.status}` : '', d.pin ?? ''].filter(Boolean)
       return bits.length > 0 ? `${id} ${bits.join(' ')}` : id
     })
-    segments.push(`讨论 ${listCapped(parts)}`)
+    segments.push(`话题 ${listCapped(parts)}`)
   }
   if (merged > 0 || rejected > 0) {
     segments.push(`合并 ${[merged > 0 ? `${merged} 成功` : '', rejected > 0 ? `${rejected} 打回` : ''].filter(Boolean).join(' / ')}`)

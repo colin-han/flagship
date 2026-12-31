@@ -24,7 +24,7 @@ beforeEach(async () => {
     enqueue: (n, key, text) => void calls.push(`send ${n} ${key.split(':').slice(0, 4).join(':')} ${text}`),
     log: () => undefined
   })
-  // 与 contextFactory 相同：text 主题（D-7）没有结论段，定论那条回复就是结论
+  // 与 contextFactory 相同：text 正文（D-7）没有结论段，定论那条回复就是结论
   board.afterSettle = async (d, _actor, reply) => {
     await sync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
   }
@@ -50,7 +50,7 @@ async function taskIn(status: TaskStatus, assignee?: string): Promise<Task> {
 
 const lastNote = async (id: string): Promise<string> => (await board.getTask(id)).body.trimEnd().split('\n- ').at(-1) ?? ''
 
-describe('讨论 → 任务同步（D-95，TK-468）', () => {
+describe('话题 → 任务同步（D-95，TK-468）', () => {
   it('用户回复：只同步到关联的未收尾任务（todo / in_progress / review / rejected / blocked），已合并 / 取消的不动；没关联的不动', async () => {
     await board.createDiscussion({ title: '方案', body: '主题', needsUser: false, createdBy: 'p-architect' })
     const todo = await taskIn('todo')
@@ -71,7 +71,7 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect((await board.getTask(other.id)).body).not.toContain('用户在 D-1 回复')
   })
 
-  it('通知：投递给有负责人的（带任务号与讨论号）；review 中的负责人与 reviewer 都通知；没负责人的只记进展', async () => {
+  it('通知：投递给有负责人的（带任务号与话题号）；review 中的负责人与 reviewer 都通知；没负责人的只记进展', async () => {
     await board.createDiscussion({ title: '方案', body: '主题', needsUser: false, createdBy: 'p-architect' })
     const doing = await taskIn('in_progress', 'w1')
     const review = await taskIn('review', 'w2')
@@ -86,7 +86,7 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect(sends[2]).toContain(`${review.id} 正在 review`)
   })
 
-  it('定论：md 主题的结论段追加到关联任务并通知负责人；只在进入 settled 时触发一次', async () => {
+  it('定论：md 正文的结论段追加到关联任务并通知负责人；只在进入 settled 时触发一次', async () => {
     await board.createDiscussion({ title: '方案', body: '背景\n\n## 结论\n\n- 采用 A\n- 不做 C\n\n## 附录\n略', needsUser: false, createdBy: 'p-architect' })
     const doing = await taskIn('in_progress', 'w1')
     await board.replyDiscussion('D-1', 'p-architect', '定论', 'settled')
@@ -102,18 +102,18 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect(calls.filter((c) => c.startsWith('send'))).toHaveLength(1)
   })
 
-  it('定论：没有结论段时记一条提示；html 主题读主文件里的 <h2>结论</h2>', async () => {
+  it('定论：没有结论段时记一条提示；html 正文读主文件里的 <h2>结论</h2>', async () => {
     await board.createDiscussion({ title: '无结论', body: '只有背景', needsUser: false, createdBy: 'p-architect' })
     const t = await taskIn('todo')
     await board.setDiscussionStatus('D-1', 'user', 'settled')
-    expect(await lastNote(t.id)).toContain('D-1 已定论（主题里没有「结论」段')
+    expect(await lastNote(t.id)).toContain('D-1 已定论（正文里没有「结论」段')
 
     const d2 = await board.createDiscussion({ title: 'html', body: '摘要', needsUser: false, createdBy: 'p-architect' })
     await board.updateTopic(d2.id, 'p-architect', { format: 'html', files: [{ path: 'index.html', content: '<h1>标题</h1><p>正文</p><h2>结论</h2><ul><li>做 A</li><li>不做 B</li></ul>' }] }, '改 html')
     expect(await discussionConclusion(board, await board.getDiscussion(d2.id))).toBe('- 做 A\n- 不做 B')
   })
 
-  it('旧的 text 主题定论：不要求结论段，定论那条回复作为结论记进关联任务；只改状态定论时记一条提示', async () => {
+  it('旧的 text 正文定论：不要求结论段，定论那条回复作为结论记进关联任务；只改状态定论时记一条提示', async () => {
     const d = await board.createDiscussion({ title: '代码', body: '', needsUser: false, createdBy: 'p-architect' })
     await seedTextTopic(board, d.id, 'export const a = 1\n')
     expect(await discussionConclusion(board, await board.getDiscussion(d.id))).toBeUndefined()
@@ -129,6 +129,6 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     await seedTextTopic(board, d2.id, 'x')
     const t2 = await board.createTask({ title: '关联 2', body: 'b', priority: 'P1', createdBy: 'p-architect', discussions: [d2.id] })
     await board.setDiscussionStatus(d2.id, 'user', 'settled')
-    expect(await lastNote(t2.id)).toContain('已定论（文本主题不带「结论」段，详见讨论记录）')
+    expect(await lastNote(t2.id)).toContain('已定论（文本正文不带「结论」段，详见讨论记录）')
   })
 })

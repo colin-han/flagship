@@ -219,7 +219,7 @@ describe('活动总结记账（TK-540）', () => {
   })
 })
 
-describe('一次性审查记账（TK-556）', () => {
+describe('合并审查记账（TK-556）', () => {
   it('单独记在「审查」名下，与活动总结分开', async () => {
     const dir = join(root, 'data', 'projects', 'p')
     await appendActivityUsage(reviewUsageFile(dir), { t: iso(1), model: 'claude-sonnet-4-5', inputTokens: 1_000_000, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 })
@@ -232,7 +232,7 @@ describe('一次性审查记账（TK-556）', () => {
 })
 
 describe('调研助手记账', () => {
-  it('单独记在「调研」名下；知道来源的记到那个讨论或任务上，不按时间推断', async () => {
+  it('单独记在「调研」名下；知道来源的记到那个话题或任务上，不按时间推断', async () => {
     const dir = join(root, 'data', 'projects', 'p')
     const entry = { t: iso(1), model: 'claude-sonnet-4-5', inputTokens: 1_000_000, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 }
     await appendActivityUsage(researchUsageFile(dir), { ...entry, ref: 'D-7' })

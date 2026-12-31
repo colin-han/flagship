@@ -7,7 +7,7 @@ import { screenshotPath } from './helpers/env'
 /**
  * 建项目助手（D-96 场景一，TK-472 / TK-478）：「＋ 新项目」默认进入助手 → 选仓库 → 聊天框立即显示开场介绍与示例
  * → 助手（stub，stream-json）经 setup_* MCP 工具写预览并回复 → 用户发消息 / 在预览里改一条任务
- * → 在对话里说「创建项目」，助手调 setup_create → 切到新项目，看板有 D-1（需求初稿）与首批讨论 / 任务，助手会话文件已清理。
+ * → 在对话里说「创建项目」，助手调 setup_create → 切到新项目，看板有 D-1（需求初稿）与首批话题 / 任务，助手会话文件已清理。
  * claude 是 stub（e2e/helpers/stubChat.mjs）：按助手的 MCP 配置真实调用 setup_* 工具，走的是同一条服务端路径。
  */
 
@@ -26,7 +26,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对话里创建项目，看板有首批讨论与任务', async () => {
+test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对话里创建项目，看板有首批话题与任务', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   const assistant = page.getByTestId('setup-assistant')
@@ -98,7 +98,7 @@ test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对�
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Chat Demo')
 
-  // 看板：D-1 是需求初稿，D-2 是首批讨论；任务是用户改过的那一条
+  // 看板：D-1 是需求初稿，D-2 是首批话题；任务是用户改过的那一条
   const board = await page.evaluate(async () => {
     const api = (globalThis as unknown as { flagship: { listDiscussions(): Promise<{ id: string; title: string; body: string }[]>; listTasks(): Promise<{ id: string; title: string; priority: string; level?: number; status: string }[]> } }).flagship
     return { discussions: await api.listDiscussions(), tasks: await api.listTasks() }
@@ -117,7 +117,7 @@ test('建项目助手：开场介绍 → 聊天 → 改一条任务 → 在对�
   await expect.poll(() => existsSync(join(app.env.dataDir, 'setup', id))).toBe(false)
   await page.screenshot({ path: screenshotPath('152-setup-assistant-created'), fullPage: true })
 
-  // 创建对话留档（TK-520）：项目目录里有 setup-chat.json（只含可见文本与工具名）；主入口时间线最顶部有折叠的「项目创建对话」卡片
+  // 创建对话留档（TK-520）：项目数据目录里有 setup-chat.json（只含可见文本与工具名）；主入口时间线最顶部有折叠的「项目创建对话」卡片
   const chatFile = join(app.env.dataDir, 'projects', 'chat-demo', 'setup-chat.json')
   await expect.poll(() => existsSync(chatFile)).toBe(true) // 创建流程收尾时才写（窗口切到新项目之后）
   const saved = JSON.parse(readFileSync(chatFile, 'utf8')) as { slug: string; messages: { role: string; text: string }[] }

@@ -70,9 +70,9 @@ describe('renderPrompt', () => {
     // flagship 专属的 e2e 细则不再写进 reviewer 模板（D-81，TK-423）：在仓库 CLAUDE.md 与项目设置里
     expect(reviewer).not.toContain('e2e')
     expect(reviewer).not.toContain('E2E_HEADED')
-    // worker 不再带 flagship 专属的 e2e 细则（D-80，TK-420）：只要求按仓库 CLAUDE.md 和项目声明跑合并前检查并附证据
+    // worker 不再带 flagship 专属的 e2e 细则（D-80，TK-420）：只要求按仓库 CLAUDE.md 和项目声明跑合并检查并附证据
     const worker = renderPrompt('worker-1', vars)
-    expect(worker).toContain('按仓库 `CLAUDE.md` 和项目声明跑合并前检查')
+    expect(worker).toContain('按仓库 `CLAUDE.md` 和项目声明跑合并检查')
     for (const bad of ['e2e', 'src/renderer', '截图路径', 'E2E_HEADED']) expect(worker).not.toContain(bad)
   })
 
@@ -152,37 +152,37 @@ describe('renderPrompt', () => {
   })
 })
 
-describe('合并前检查注入（TK-421 / D-81）', () => {
+describe('合并检查注入（TK-421 / D-81）', () => {
   const mergeChecks = { commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: ['yarn lint'] }], notes: '改界面时跑 e2e' }
 
   it('设置了 mergeChecks：reviewer 与 worker 出现命令、分档与说明，其余角色没有', () => {
     const v = { ...vars, mergeChecks }
     for (const role of ['reviewer', 'worker-1']) {
       const out = renderPrompt(role, v)
-      expect(out, role).toContain('## 合并前检查（项目设置）')
+      expect(out, role).toContain('## 合并检查（项目设置）')
       expect(out, role).toContain('yarn lint\nyarn test')
       expect(out, role).toContain('分档「docs-only」')
       expect(out, role).toContain('`docs/**`')
       expect(out, role).toContain('改界面时跑 e2e')
-      expect(out, role).not.toContain('**未声明**合并前检查')
+      expect(out, role).not.toContain('**未声明**合并检查')
     }
     expect(renderPrompt('reviewer', v)).toContain('以本节为准')
     expect(renderPrompt('worker-1', v)).toContain('提交 `merge_request` 之前')
-    for (const role of ['triage', 'architect']) expect(renderPrompt(role, v), role).not.toContain('## 合并前检查（项目设置）')
+    for (const role of ['triage', 'architect']) expect(renderPrompt(role, v), role).not.toContain('## 合并检查（项目设置）')
   })
 
   it('没设置：reviewer 与 worker 出现回退说明', () => {
     const reviewer = renderPrompt('reviewer', vars)
-    expect(reviewer).toContain('## 合并前检查（项目设置）')
-    expect(reviewer).toContain('**未声明**合并前检查')
+    expect(reviewer).toContain('## 合并检查（项目设置）')
+    expect(reviewer).toContain('**未声明**合并检查')
     expect(reviewer).toContain('只做合并、不跑检查')
-    expect(renderPrompt('worker-2', vars)).toContain('**未声明**合并前检查')
+    expect(renderPrompt('worker-2', vars)).toContain('**未声明**合并检查')
   })
 
   it('位于角色模板之后、本项目约定与 memory 之前；用户内容里的 {{ 被打散', () => {
     const out = renderPrompt('reviewer', { ...vars, mergeChecks: { commands: ['echo {{x}}'] }, extraPrompts: { reviewer: '约定' } })
     expect(out).not.toContain('{{')
-    const at = out.indexOf('## 合并前检查（项目设置）')
+    const at = out.indexOf('## 合并检查（项目设置）')
     expect(at).toBeGreaterThan(out.indexOf('session_hello'))
     expect(at).toBeLessThan(out.indexOf('\n## 本项目约定（优先于上文的通用规则）'))
     expect(at).toBeLessThan(out.lastIndexOf('\n## 你的 memory\n'))
@@ -196,7 +196,7 @@ describe('合并前检查注入（TK-421 / D-81）', () => {
 })
 
 describe('计划任务（scheduler）提示词（TK-110）', () => {
-  it('task-manager 与 architect 说明 scheduler_create 并要求创建后告知用户 S-n、cron 含义与下次触发时间', () => {
+  it('task-manager 与 Architect 说明 scheduler_create 并要求创建后告知用户 S-n、cron 含义与下次触发时间', () => {
     expect(renderPrompt('architect', vars)).toContain('guide(monitor-scheduler)')
     for (const out of [
       renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }),
@@ -209,29 +209,29 @@ describe('计划任务（scheduler）提示词（TK-110）', () => {
   })
 })
 
-describe('讨论入库提示词（TK-390 / D-74）', () => {
-  it('公共规则：绑定仓库文件的讨论（何时绑定、草稿、定论入库、冲突退回）与工具表；artifact_* 工具不再出现在工具表里', () => {
+describe('话题入库提示词（TK-390 / D-74）', () => {
+  it('公共规则：绑定仓库文件的话题（何时绑定、草稿、定论入库、冲突退回）与工具表；artifact_* 工具不再出现在工具表里', () => {
     const out = renderPrompt('architect', vars)
-    expect(out).toContain('文档型讨论绑定仓库文件')
-    expect(out).toContain('主题本身是一份文档')
+    expect(out).toContain('文档型话题绑定仓库文件')
+    expect(out).toContain('正文本身是一份文档')
     expect(out).toContain('`repoPath`')
     expect(out).toContain('草稿只存本机')
     expect(out).toContain('`settled` 时 app 提交入库')
     expect(out).toContain('入库冲突按错误提示的步骤合并重试')
     expect(out).toContain('长期结论仍写进需求文档')
-    expect(out).not.toContain('## 绑定仓库文件的讨论（D-74）')
+    expect(out).not.toContain('## 绑定仓库文件的话题（D-74）')
     // worker / Monitor 只留几行；common 不再带绑定细则
     expect(renderPrompt('worker-1', vars)).toContain('绑定仓库里的一个文件')
-    expect(renderPrompt('worker-1', vars)).not.toContain('## 绑定仓库文件的讨论（D-74）')
+    expect(renderPrompt('worker-1', vars)).not.toContain('## 绑定仓库文件的话题（D-74）')
     for (const role of ['architect', 'worker-1', 'reviewer', 'triage']) {
       for (const tool of ['artifact_list', 'artifact_get', 'artifact_reply', 'artifact_write', 'artifact_rename']) expect(renderPrompt(role, vars), `${role} ${tool}`).not.toContain(tool)
     }
   })
 
-  it('architect「关于文档讨论」取代「关于 Artifact」；worker 不再有代写 Artifact 的通道；reviewer 认 docs(discussion) 提交', () => {
+  it('Architect「关于文档话题」取代「关于 Artifact」；worker 不再有代写 Artifact 的通道；reviewer 认 docs(discussion) 提交', () => {
     const architect = renderPrompt('architect', vars)
     expect(architect).not.toContain('## 关于 Artifact')
-    expect(architect).toContain('[关于文档 <路径>，讨论 D-n]')
+    expect(architect).toContain('[关于文档 <路径>，话题 D-n]')
     expect(architect).toContain('方案稳定后 `settled` 入库')
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('修改文档的任务')
@@ -243,29 +243,29 @@ describe('讨论入库提示词（TK-390 / D-74）', () => {
   })
 })
 
-describe('讨论主题与提问评论提示词（TK-131 / D-73）', () => {
-  it('architect 模板列出 discussion_update_topic，不再带旧别名 discussion_edit_question；新建讨论主题只写核心内容、选择题放 questions', () => {
+describe('话题正文与提问评论提示词（TK-131 / D-73）', () => {
+  it('Architect 模板列出 discussion_update_topic，不再带旧别名 discussion_edit_question；新建话题正文只写核心内容、选择题放 questions', () => {
     const out = renderPrompt('architect', vars)
     expect(out).toContain('discussion_update_topic')
     expect(out).toContain('选择题放 `questions`')
     expect(out).toContain('同一轮先')
-    expect(out).toContain('`settled` 前主题必须是最终结论')
+    expect(out).toContain('`settled` 前正文必须是最终结论')
     for (const role of ['architect', 'worker-1', 'reviewer', 'triage']) expect(renderPrompt(role, vars), role).not.toContain('discussion_edit_question')
   })
 
-  it('architect / worker 被要求保持主题最新并写清依据，不得改原意', () => {
+  it('Architect / worker 被要求保持正文最新并写清依据，不得改原意', () => {
     const arch = renderPrompt('architect', vars)
-    expect(arch).toContain('主题始终保持最新')
-    expect(arch).toContain('`settled` 前主题必须是最终结论')
+    expect(arch).toContain('正文始终保持最新')
+    expect(arch).toContain('`settled` 前正文必须是最终结论')
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('discussion_update_topic')
     expect(worker).toContain('已有留言不能修改')
-    expect(worker).toContain('不要只在后面追加留言让主题过时')
+    expect(worker).toContain('不要只在后面追加留言让正文过时')
   })
 })
 
 describe('任务依赖提示词（TK-127）', () => {
-  it('worker 只确认 app 派来的任务；task-manager 维护 dependsOn；architect 用 dependsOn 写依赖，依赖未满足不派单', () => {
+  it('worker 只确认 app 派来的任务；task-manager 维护 dependsOn；Architect 用 dependsOn 写依赖，依赖未满足不派单', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('app 按规则派单')
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
@@ -290,10 +290,10 @@ describe('任务停摆防护的提示词（TK-308）', () => {
     const common = renderPrompt('worker-1', vars)
     expect(common).toContain('对用户说话时写显示名，不写编号')
     expect(common).toContain('会话之间、工具参数里仍可用编号')
-    expect(common).not.toContain('提到 worker / Monitor / scheduler 时写编号')
+    expect(common).not.toContain('提到 worker / Monitor / 计划任务时写编号')
   })
 
-  it('worker / common：结束本轮前自查；architect：全局暂停改 blocked；task-manager：走查看闲置负责人', () => {
+  it('worker / common：结束本轮前自查；Architect：全局暂停改 blocked；task-manager：走查看闲置负责人', () => {
     const worker = renderPrompt('worker-1', vars)
     expect(worker).toContain('结束本轮前自查')
     expect(worker).toContain('status="blocked"')
@@ -318,7 +318,7 @@ describe('主入口 /skill 请求的分诊与执行（TK-338 / D-63）', () => {
 
 
 describe('调整 Monitor / scheduler 的提示词（TK-149）', () => {
-  it('architect 说明阶段自动进入（逐条核对、达标才切、未达标补任务或问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
+  it('Architect 说明阶段自动进入（逐条核对、达标才切、未达标补任务或问用户）与 [关于 Roadmap] 消息的处理（TK-233）', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('autoAdvance')
     expect(arch).toContain('guide(phase-autoadvance)')
@@ -331,7 +331,7 @@ describe('调整 Monitor / scheduler 的提示词（TK-149）', () => {
     expect(arch).toContain('archived')
   })
 
-  it('architect 收到 [调整 monitor/scheduler] 先读现状再 update 并说明', () => {
+  it('Architect 收到 [调整 monitor/scheduler] 先读现状再 update 并说明', () => {
     const arch = renderPrompt('architect', vars)
     expect(arch).toContain('[调整 Monitor <名>]')
     expect(arch).toContain('scheduler_get')
@@ -343,12 +343,12 @@ describe('调整 Monitor / scheduler 的提示词（TK-149）', () => {
 describe('monitor 提示词（TK-120）', () => {
   const wVars = { ...vars, sessionNames: { ...sessionNames, mon: 'flagship-mon' }, modelProviders: { ...modelProviders, mon: 'claude-official' }, monitorRoles: ['mon'] }
 
-  it('monitor 角色渲染 monitor.md：只处理注入的监视批次，不认领任务、不改代码，需要修复时先查重再 task_create', () => {
+  it('monitor 角色渲染 monitor.md：只处理注入的监视批次，不接受任务、不改代码，需要修复时先查重再 task_create', () => {
     const out = renderPrompt('mon', wVars)
     expect(out).toContain('# 角色：Monitor')
     expect(out).toContain('flagship-mon')
     expect(out).toContain('[M-n（显示名）] 批次 #<n>')
-    expect(out).toContain('不认领任务')
+    expect(out).toContain('不接受任务')
     expect(out).toContain('task_list')
     expect(out).toContain('task_create')
     expect(out).toContain('message_to_user')
@@ -356,7 +356,7 @@ describe('monitor 提示词（TK-120）', () => {
     expect(out).not.toContain('## 领任务')
   })
 
-  it('公共规则工具表含 monitor_*；architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准', () => {
+  it('公共规则工具表含 monitor_*；Architect 说明脚本必须轻量、禁止高频轮询、新建后待用户批准', () => {
     const common = renderPrompt('architect', vars) + guide('monitor-scheduler')
     for (const t of ['monitor_create', 'monitor_list', 'monitor_get', 'monitor_update', 'monitor_delete']) expect(common).toContain(t)
     expect(common).toContain('禁止高频轮询')
@@ -411,7 +411,7 @@ describe('collaboration rules in prompts (R20)', () => {
     const out = renderPrompt('reviewer', vars)
     expect(out).toContain('20 分钟超时')
     expect(out).toContain('超时按失败处理')
-    expect(out).toContain('合并前检查（项目设置）')
+    expect(out).toContain('合并检查（项目设置）')
   })
 
   it('reviewer drains the review backlog and announces 合并暂缓', () => {
@@ -441,7 +441,7 @@ describe('collaboration rules in prompts (R20)', () => {
 })
 
 describe('恢复工作 (A4)', () => {
-  it('worker 与 architect 被要求恢复自己的任务', () => {
+  it('worker 与 Architect 被要求恢复自己的任务', () => {
     for (const role of ['worker-1', 'worker-2', 'architect']) {
       const out = renderPrompt(role, vars)
       expect(out).not.toContain('{{')
@@ -459,16 +459,16 @@ describe('恢复工作 (A4)', () => {
     expect(out).toContain('不要**重新 `git switch -c` 切分支')
   })
 
-  it('architect 恢复时检查待处理讨论', () => {
+  it('Architect 恢复时检查待处理话题', () => {
     const out = renderPrompt('architect', vars)
     expect(out).toContain('discussion_list(status="needs-user")')
     expect(out).toContain('discussion_list(status="discussing")')
   })
 
-  it('triage 与 reviewer 明确不认领、不恢复任务', () => {
+  it('triage 与 reviewer 明确不接受任务、不恢复任务', () => {
     for (const role of ['triage', 'reviewer']) {
       const out = renderPrompt(role, vars)
-      expect(out).toContain('不认领任务')
+      expect(out).toContain('不接受任务')
       expect(out).not.toContain('恢复时的额外检查')
       expect(out).not.toContain('继续进行中的任务')
     }
@@ -524,16 +524,16 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
     expect(out).not.toContain('记入 memory')
     expect(out).toContain('由 app 催办升级，不用管')
     expect(out).not.toContain('**执行中但负责人闲置**')
-    expect(out).toContain('SendMessage architect，列清单')
+    expect(out).toContain('SendMessage Architect，列清单')
     expect(out).toContain('原文摘录')
     expect(out).toContain('建议选项')
-    expect(out).toContain('走查发现与 TK-x 冲突，已提交 architect 裁决')
+    expect(out).toContain('走查发现与 TK-x 冲突，已提交 Architect 裁决')
     expect(out).toContain('你不改任务内容、不取消、不调优先级')
     expect(out).toContain('有就跳过')
     expect(out).toContain('**静默**，不发任何消息')
   })
 
-  it('architect：收到冲突报告后裁决（改说明/依赖/优先级/取消重复），需用户决定的问用户，结果记入相关任务', () => {
+  it('Architect：收到冲突报告后裁决（改说明/依赖/优先级/取消重复），需用户决定的问用户，结果记入相关任务', () => {
     const out = renderPrompt('architect', vars)
     expect(out).toContain('task-manager 的冲突上报')
     expect(out).toContain('取消重复')
@@ -549,7 +549,7 @@ describe('例行走查与冲突裁决 (TK-33)', () => {
 describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
   const tmVars = { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
 
-  it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 architect、不指定执行者、抄送与告知', () => {
+  it('task-manager：直接建任务的判别标准、三节任务正文、需要判断就停下转 Architect、不指定 worker、抄送与告知', () => {
     const out = renderPrompt('task-manager', tmVars)
     expect(out).not.toContain('{{')
     expect(out).toContain('## 直接建小任务')
@@ -559,16 +559,16 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
     expect(out).toContain('引用用户原话')
     expect(out).toContain('只写用户说了的，不做设计决定')
     expect(out).toContain('写的过程中发现需要判断就停下')
-    expect(out).toContain('## 转给 architect')
-    expect(out).toContain('SendMessage 原样转 architect')
-    expect(out).toContain('不通知 worker、不指定执行者')
-    expect(out).toContain('SendMessage architect 抄送一行（任务号 + 标题）')
+    expect(out).toContain('## 转给 Architect')
+    expect(out).toContain('SendMessage 原样转 Architect')
+    expect(out).toContain('不通知 worker、不指定 worker')
+    expect(out).toContain('SendMessage Architect 抄送一行（任务号 + 标题）')
     expect(out).toContain('`message_to_user` 告诉用户任务号')
     expect(out).not.toContain('`task_create` 不是你的活')
     expect(out).toContain('拆分 / 合并任务')
   })
 
-  it('architect：收到 task-manager 抄送时复核，不重复建任务；公共规则说明 task-manager 只在小任务时建', () => {
+  it('Architect：收到 task-manager 抄送时复核，不重复建任务；公共规则说明 task-manager 只在小任务时建', () => {
     const out = renderPrompt('architect', vars)
     expect(out).toContain('task-manager 抄送的小任务')
     expect(out).toContain('复核')
@@ -585,7 +585,7 @@ describe('指令明确的小任务由 task-manager 直接建 (TK-56)', () => {
   })
 })
 
-describe('认领即开工 (TK-48) / 派单确认 (D-32)', () => {
+describe('接受即开工 (TK-48) / 派单确认 (D-32)', () => {
   it('worker：被派单后任务已是 in_progress，task_claim 只是确认，不再要求单独 task_update(in_progress)', () => {
     const out = renderPrompt('worker-1', vars)
     expect(out).toContain('派单后任务**已经是 `in_progress`（执行中）**，`task_claim` 只是确认接受')
@@ -622,7 +622,7 @@ describe('message_to_user / question_to_user (TK-30)', () => {
   })
 
   it('reviewer 在自己的 worktree 合并、锁不挡合并（快进暂缓由 app 处理）；task-manager 含糊指令用 question_to_user 问清楚', () => {
-    // TK-514：合并在 reviewer 自己的 worktree 的临时分支上进行，锁 / 主工作目录只影响 app 的快进，reviewer 不再用 merge_defer
+    // TK-514：合并在 reviewer 自己的 worktree 的合并临时分支上进行，锁 / 主工作目录只影响 app 的快进，reviewer 不再用 merge_defer
     const rv = renderPrompt('reviewer', vars)
     expect(rv).toContain('不用 `merge_defer`')
     expect(rv).toContain('commit=$(git rev-parse HEAD)')
@@ -649,7 +649,7 @@ describe('自定义名 worker（D-32：没有专长与取任务范围）', () =>
     expect(out).toContain('app 按规则派单')
   })
 
-  it('architect 提示词不含 worker 的会话名（经 agent_list 现查）', () => {
+  it('Architect 提示词不含 worker 的会话名（经 agent_list 现查）', () => {
     expect(renderPrompt('architect', customVars)).not.toContain('flagship-ui-worker')
   })
 
@@ -660,11 +660,11 @@ describe('自定义名 worker（D-32：没有专长与取任务范围）', () =>
 })
 
 describe('任务派单 (D-32 / D-40)', () => {
-  it('通用工具表：task_create 必填 level，不能指定执行者；task_claim 只确认派给自己的任务', () => {
+  it('通用工具表：task_create 必填 level，不能指定 worker；task_claim 只确认派给自己的任务', () => {
     const out = renderPrompt('worker-1', vars)
     expect(out).toContain('task_create(title, body, priority, level, phase?)')
     expect(out).toContain('`level`（1–5，1 最难）必填')
-    // 选级说明与用户在等 → P0（level 表在 architect 模板里，不在 common）
+    // 选级说明与用户在等 → P0（level 表在 Architect 模板里，不在 common）
     const arch = renderPrompt('architect', vars)
     for (const l of ['1 = 跨模块、需要设计、有不确定性', '2 = 中等改动且需要判断', '3 = 中等改动、做法明确', '4 = 小改动但需要判断', '5 = 小改动、做法明确']) expect(arch).toContain(l)
     expect(arch).toContain('**用户在等的改动直接定为 P0**')
@@ -674,7 +674,7 @@ describe('任务派单 (D-32 / D-40)', () => {
     expect(out).toContain('确认接受 app 派给你的任务')
   })
 
-  it('worker 只确认派给自己的任务；architect 声明级别且不通知 worker；task-manager 不派单', () => {
+  it('worker 只确认派给自己的任务；Architect 声明级别且不通知 worker；task-manager 不派单', () => {
     expect(renderPrompt('worker-1', vars)).toContain('`task_claim` 只接受派给你的任务')
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('声明难度级别（D-40）')
@@ -691,7 +691,7 @@ describe('task-manager (TK-11)', () => {
   const withTm = { ...sessionNames, 'task-manager': 'flagship-task-manager' }
   const tmVars = { ...vars, sessionNames: withTm, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } }
 
-  it('渲染 task-manager 提示词：职责、不做的事、转 architect', () => {
+  it('渲染 task-manager 提示词：职责、不做的事、转 Architect', () => {
     const out = renderPrompt('task-manager', tmVars)
     expect(out).not.toContain('{{')
     expect(out).toContain('# 角色：task-manager')
@@ -699,12 +699,12 @@ describe('task-manager (TK-11)', () => {
     for (const s of ['priority=', 'title', 'status="cancelled"', 'message_to_user', 'question_to_user', 'SendMessage']) expect(out).toContain(s)
     expect(out).toContain('直接建指令明确的小任务')
     expect(out).toContain('不做 git 操作')
-    expect(out).toContain('## 转给 architect')
+    expect(out).toContain('## 转给 Architect')
     expect(out).toContain('input_handoff(inputSeq=n, to=architect')
     // 自己没有任务：恢复步骤为空
-    expect(out).toContain('不认领、不实现')
+    expect(out).toContain('不接受、不实现')
     expect(out).toContain('## 恢复工作')
-    expect(out).toContain('你不认领任务，没有进行中的任务需要恢复')
+    expect(out).toContain('你不接受任务，没有进行中的任务需要恢复')
     // 回复用户只用 message_to_user；每天时段 schedule；不再含档位表
     expect(out).toContain('回复用户**只用 `message_to_user`**')
     expect(out).toContain('schedule={window:"HH:MM-HH:MM", tz?}')
@@ -717,7 +717,7 @@ describe('worker 改版（D-80，TK-420）', () => {
   const w = renderPrompt('worker-1', vars)
   // 模板原文（不含 common）：体积与残留词都按 worker.md 本身判断
   const raw = readFileSync(join(__dirname, '../../../resources/prompts/worker.md'), 'utf8')
-  it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加讨论回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
+  it('worker.md 体积守卫（D-80 改版到 7.3KB，TK-63 增加话题回贴结论规则后放宽到 8KB）；没有 flagship 专属 e2e 细则、Artifact、级别档位表、不 push', () => {
     // 按项目开关取舍后的两种结果都要在上限内（TK-555）
     for (const on of [[], ['directToArchitect'], ['appMerge'], ['directToArchitect', 'appMerge'], ['directToArchitect', 'research'], ['directToArchitect', 'appMerge', 'research']] as const) expect(Buffer.byteLength(applySwitchSections(raw, on))).toBeLessThan(8000)
     for (const bad of ['e2e', 'src/renderer', 'Artifact', '档位', '不 push', '路线图阶段']) expect(raw).not.toContain(bad)
@@ -967,7 +967,7 @@ describe('重启会话的提示词 (TK-61)', () => {
 })
 
 describe('暂停任务必须释放（TK-146）', () => {
-  it('architect / task-manager / worker 都写明禁止"暂停但保持 in_progress"，并要求 status=todo + notBefore', () => {
+  it('Architect / task-manager / worker 都写明禁止"暂停但保持 in_progress"，并要求 status=todo + notBefore', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
       expect(out).toContain('暂停但保持 in_progress')
@@ -978,14 +978,14 @@ describe('暂停任务必须释放（TK-146）', () => {
 })
 
 describe('任务挂起 blocked 提示词（TK-159）', () => {
-  it('architect / task-manager / worker 都说明 blocked + waitFor；task-manager 不派挂起任务；worker 等外部决定时挂起自己的任务', () => {
+  it('Architect / task-manager / worker 都说明 blocked + waitFor；task-manager 不派挂起任务；worker 等外部决定时挂起自己的任务', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     for (const out of [renderPrompt('architect', vars), renderPrompt('worker-1', vars), tm]) {
       expect(out).toContain('status="blocked"')
       expect(out).toContain('waitFor')
     }
     expect(tm).toContain('不派单')
-    expect(renderPrompt('worker-1', vars)).toContain('等某件事（前置任务、讨论定论、环境恢复）')
+    expect(renderPrompt('worker-1', vars)).toContain('等某件事（前置任务、话题定论、环境恢复）')
     expect(renderPrompt('architect', vars)).toContain('要等某件事用挂起')
   })
 })
@@ -1001,25 +1001,25 @@ describe('违背用户决定才打回、提交前核对最新补充（TK-160）'
     expect(out).toContain('<文件:行号>')
     expect(out).toContain('**4b 核对用户决定**')
   })
-  it('worker：merge_request 前重读进展记录与关联讨论并逐条核对', () => {
+  it('worker：merge_request 前重读进展记录与关联话题并逐条核对', () => {
     const out = renderPrompt('worker-1', vars)
     expect(out).toContain('提交前核对用户决定与最新补充')
     expect(out).toContain('读完**整个进展记录**')
     expect(out).toContain('`discussion_get`')
     expect(out).toContain('逐条核对实现是否符合这些补充与结论')
   })
-  it('architect：用户补充由 app 从关联讨论自动同步（D-95 / TK-468），不再手抄；范围变化仍要改正文', () => {
+  it('Architect：用户补充由 app 从关联话题自动同步（D-95 / TK-468），不再手抄；范围变化仍要改正文', () => {
     const out = renderPrompt('architect', vars)
     expect(out).toContain('`用户在 D-n 回复：<原话>`')
     expect(out).toContain('**不用手抄**')
     expect(out).toContain('`task_update` 改任务正文')
-    expect(out).toContain('discussions=[来源讨论 D-n]')
+    expect(out).toContain('discussions=[来源话题 D-n]')
     expect(out).toContain('非空的 `## 结论`')
   })
 })
 
 describe('路线图阶段 phase 提示词（TK-182）', () => {
-  it('architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker 不再说明阶段', () => {
+  it('Architect：拆解时归阶段、收尾写总结并同步 roadmap；task-manager：planned 阶段不派（P0 例外）；worker 不再说明阶段', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('phase_create')
@@ -1046,7 +1046,7 @@ describe('路线图阶段 phase 提示词（TK-182）', () => {
     expect(architect).not.toContain('宁可多问')
   })
 
-  it('建阶段时已有任务必须归属：architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {
+  it('建阶段时已有任务必须归属：Architect / task-manager 提示词与 common 的 tasks 参数（TK-231）', () => {
     const tm = renderPrompt('task-manager', { ...vars, sessionNames: { ...sessionNames, 'task-manager': 'flagship-task-manager' }, modelProviders: { ...modelProviders, 'task-manager': 'claude-official' } })
     const architect = renderPrompt('architect', vars)
     expect(architect).toContain('tasks=[')
@@ -1199,12 +1199,12 @@ describe('triage 提示词（D-84 / TK-427）', () => {
     expect(raw).toContain('2 分钟内没有转发记录')
   })
 
-  it('转发保留 [input #n]、[to: …] 只路由；标记与 /skill 原样保留；不再有讨论回复中转', () => {
+  it('转发保留 [input #n]、[to: …] 只路由；标记与 /skill 原样保留；不再有话题回复中转', () => {
     expect(raw).toContain('首行**原样保留 `[input #n]`**')
     expect(raw).toContain('**只**转给列出的会话')
     expect(raw).toContain('[回复 #seq')
     expect(raw).toContain('[关于阶段 P-n]')
-    expect(raw).toContain('[关于文档 <路径>，讨论 D-n]')
+    expect(raw).toContain('[关于文档 <路径>，话题 D-n]')
     expect(raw).toContain('[调整 Monitor <名>]')
     expect(raw).toContain('`/名字 参数`')
     expect(raw).toContain('你不执行 skill')
@@ -1213,11 +1213,11 @@ describe('triage 提示词（D-84 / TK-427）', () => {
     expect(raw).not.toContain('input_move')
   })
 
-  it('路由判定表：任务看板对象 → task-manager（含小改动与重启），其余与拿不准 → architect；不改投', () => {
+  it('路由判定表：任务看板对象 → task-manager（含小改动与重启），其余与拿不准 → Architect；不改投', () => {
     expect(raw).toContain('用户问的 / 要改的对象在任务看板上吗')
-    expect(raw).toContain('task-manager（没有时给 architect）')
+    expect(raw).toContain('task-manager（没有时给 Architect）')
     expect(raw).toContain('白名单')
-    expect(raw).toContain('排除项，一律 architect')
+    expect(raw).toContain('排除项，一律 Architect')
     expect(raw).toContain('git 推送、合并、发布')
     expect(raw).toContain('改 `.gitignore`')
     expect(raw).toContain('重启会话')
@@ -1226,7 +1226,7 @@ describe('triage 提示词（D-84 / TK-427）', () => {
     expect(raw).toContain('不改投')
   })
 
-  it('铁律补充（D-113）：[to:] 不抄送、元指令转 architect、重发照转、route_note 不给自己记', () => {
+  it('铁律补充（D-113）：[to:] 不抄送、元指令转 Architect、重发照转、route_note 不给自己记', () => {
     expect(raw).toContain('原话里有「建任务」之类也不抄送 task-manager')
     expect(raw).toContain('关于 Flagship 自身、关于 triage 规则的指令同样要转发')
     expect(raw).toContain('你不执行，也不自己 `memory_append`')
@@ -1242,11 +1242,11 @@ describe('triage 提示词（D-84 / TK-427）', () => {
     expect(raw).toContain('不要再转发')
   })
 
-  it('其他模板对 [input #n] 的说法一致：worker 转交时首行带编号；common 不再说 triage 转讨论回复', () => {
+  it('其他模板对 [input #n] 的说法一致：worker 转交时首行带编号；common 不再说 triage 转话题回复', () => {
         expect(renderPrompt('worker-1', vars)).toContain('input_handoff')
     expect(renderPrompt('architect', vars)).not.toContain('首行带 `[关于')
-    expect(renderPrompt('worker-1', vars)).not.toContain('由 triage 转给讨论的订阅者')
-    expect(renderPrompt('worker-1', vars)).toContain('由 app 直接投递给讨论的订阅者')
+    expect(renderPrompt('worker-1', vars)).not.toContain('由 triage 转给话题的订阅者')
+    expect(renderPrompt('worker-1', vars)).toContain('由 app 直接投递给话题的订阅者')
     expect(renderPrompt('task-manager', tmVars)).toContain('input_handoff')
   })
 })
@@ -1269,7 +1269,7 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(c).toBeGreaterThan(b)
   })
 
-  it('偶发失败只重跑 1 次、记用例名并请 architect 建任务；钩子拦下先 abort 再按 other 打回、不绕过', () => {
+  it('偶发失败只重跑 1 次、记用例名并请 Architect 建任务；钩子拦下先 abort 再按 other 打回、不绕过', () => {
     expect(raw).toContain('同一条命令只许重跑 1 次')
     expect(raw).toContain('偶发的用例名')
     expect(raw).toContain('重跑仍失败就按失败处理')
@@ -1278,15 +1278,15 @@ describe('reviewer 提示词（D-81 / TK-423）', () => {
     expect(raw).toContain('请它修规则')
   })
 
-  it('需求一致性意见只在关联讨论或改了需求文件时给；允许项目约定的合并后步骤；临时分支 + app 快进（TK-514）', () => {
-    expect(raw).toContain('只在任务关联了讨论')
+  it('需求一致性意见只在关联话题或改了需求文件时给；允许项目约定的合并后步骤；合并临时分支 + app 快进（TK-514）', () => {
+    expect(raw).toContain('只在任务关联了话题')
     expect(raw).toContain('其余任务跳过')
     expect(raw).toContain('合并后的步骤')
     expect(raw).toContain('git switch -c review/<id>-')
     expect(raw).toContain('**不检出 `{{mainBranch}}`**')
     expect(raw).toContain('git branch -D review/<id>-')
     const landing = guide('review-landing')
-    for (const s of ['主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证', 'git merge --no-edit {{mainBranch}}', '只跑文档档', '不用再调用 merge_result', '绝不推送']) expect(landing, s).toContain(s)
+    for (const s of ['主工作分支已前进，请在合并临时分支上合入最新主工作分支后重新验证', 'git merge --no-edit {{mainBranch}}', '只跑文档档', '不用再调用 merge_result', '绝不推送']) expect(landing, s).toContain(s)
   })
 })
 
@@ -1295,7 +1295,7 @@ describe('app 自动合并（TK-557）', () => {
   const names = Object.fromEntries(cfg.sessions.map((s) => [s.role, `demo-${s.role}`]))
   const render = (role: string, over: Partial<ProjectConfig>): string => renderPrompt(role, promptVarsFor({ ...cfg, ...over }, names))
 
-  it('打开后 worker / architect / triage 的提示词不再提到 reviewer，关闭时照旧', () => {
+  it('打开后 worker / Architect / triage 的提示词不再提到 reviewer，关闭时照旧', () => {
     for (const role of ['worker-1', 'architect', 'triage']) {
       expect(render(role, {})).toContain('reviewer')
       expect(render(role, { appMerge: true })).not.toContain('reviewer')

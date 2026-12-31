@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, launchApp, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
+import { attachFailureScreenshots, closeApp, launchApp, openChecksAdvanced, openNewProjectAdvanced, type AppInstance, ensureManualNewProjectForm } from './helpers/app'
+import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 
 /**
- * 合并前检查（TK-421 / D-81 q1）：新建项目表单里可选填写，项目设置「合并检查」分区可读回、修改、清空；
+ * 合并检查（TK-421 / D-81 q1）：新建项目表单里可选填写，项目设置「合并检查」分区可读回、修改、清空；
  * 保存后写进 project.json，并渲染进 reviewer 提示词。
+ * 开关（TK-723）：打开后由 Architect 提交命令，用户在确认卡上允许、app 试跑通过才写进设置。
  */
 
 let app: AppInstance
@@ -32,11 +34,15 @@ const projectFile = (): string => join(app.env.dataDir, 'projects', 'mu', 'proje
 const readCfg = (): Saved => JSON.parse(readFileSync(projectFile(), 'utf8')) as Saved
 const reviewerPrompt = (): string => readFileSync(join(app.env.dataDir, 'projects', 'mu', 'prompts', 'reviewer.md'), 'utf8')
 
-test('新建项目：填写合并前检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
+test('新建项目：填写合并检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   await ensureManualNewProjectForm(page)
   const form = page.locator('form.new-project')
+  await expect(form.getByTestId('new-check-merge')).toBeChecked()
+  await expect(form.getByTestId('new-check-verify')).not.toBeChecked()
+  await form.getByTestId('new-project-checks').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('723-new-project-switches') })
   await openNewProjectAdvanced(form)
   const step = form.locator('[data-testid="new-project-merge-checks"]')
   await step.locator('summary').click()
@@ -55,7 +61,7 @@ test('新建项目：填写合并前检查（含一个分档）后创建，写�
 
   expect(readCfg().mergeChecks).toEqual({ commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: ['yarn lint'] }] })
   const prompt = reviewerPrompt()
-  expect(prompt).toContain('## 合并前检查（项目设置）')
+  expect(prompt).toContain('## 合并检查（项目设置）')
   expect(prompt).toContain('yarn lint\nyarn test')
   expect(prompt).toContain('分档「docs-only」')
 })
@@ -66,6 +72,9 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
+  await expect(form.getByTestId('check-merge-status')).toHaveText('已打开：lint、测试')
+  await expect(form.getByTestId('merge-checks-advanced')).not.toHaveAttribute('open')
+  await openChecksAdvanced(form)
   const editor = form.locator('[data-testid="merge-checks-editor"]')
   const commands = editor.locator('[data-testid="merge-checks-commands"]')
   await expect(commands).toHaveValue('yarn lint\nyarn test')
@@ -133,5 +142,62 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await bar.getByRole('button', { name: '保存' }).click()
   await expect(bar).toContainText('✓ 已保存')
   await expect.poll(() => readCfg().mergeChecks).toBeUndefined()
-  await expect.poll(() => reviewerPrompt()).toContain('**未声明**合并前检查')
+  await expect.poll(() => reviewerPrompt()).toContain('**未声明**合并检查')
+})
+
+test('打开开关：Architect 提交，用户允许后试跑；没跑起来保持关闭，改好后才生效', async () => {
+  const page = app.window
+  const form = page.locator('form.project-settings')
+  const row = form.getByTestId('check-merge')
+  const status = form.getByTestId('check-merge-status')
+  const dialog = page.getByTestId('agent-confirm')
+  const shot = async (name: string): Promise<void> => {
+    await form.getByTestId('check-setup').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: screenshotPath(name), animations: 'disabled' })
+  }
+  const submit = (command: string, summary: string): Promise<string> => architectCall(app, 'mu', 'flagship_project_update', { mergeChecks: { commands: [command] }, summary, reason: '用户打开了合并检查' })
+
+  await form.getByTestId('merge-checks-advanced').locator('> summary').click()
+  await expect(status).toHaveText('未配置')
+  await shot('723-settings-off')
+
+  await form.getByTestId('check-merge-switch').click()
+  await expect(row).toHaveAttribute('data-stage', 'configuring')
+  await expect(status).toHaveText('Architect 正在配置')
+  await shot('723-settings-configuring')
+
+  // 没写给用户看的说明：拒绝提交
+  await expect(architectCall(app, 'mu', 'flagship_project_update', { mergeChecks: { commands: ['true'] }, reason: 'r' })).rejects.toThrow('summary')
+
+  await submit('no-such-tool check', '每次合并前检查代码格式，大约十秒；没通过就退回。')
+  await expect(dialog.getByTestId('agent-summary')).toHaveText('每次合并前检查代码格式，大约十秒；没通过就退回。')
+  await expect(dialog.getByTestId('agent-commands')).not.toHaveAttribute('open')
+  await expect(row).toHaveAttribute('data-stage', 'confirming')
+  await page.screenshot({ path: screenshotPath('723-confirm-card'), animations: 'disabled' })
+  await dialog.getByTestId('agent-approve').click()
+  await expect(row).toHaveAttribute('data-stage', 'failed', { timeout: 60_000 })
+  await expect(status).toContainText('没有配置成')
+  expect(readCfg().mergeChecks).toBeUndefined()
+  await shot('723-settings-failed')
+
+  const hold = join(app.env.dataDir, 'hold-trial')
+  writeFileSync(hold, '')
+  await submit(`while [ -f "${hold}" ]; do sleep 0.1; done; echo lint`, '每次合并前检查代码格式，大约十秒；没通过就退回。')
+  await dialog.getByTestId('agent-approve').click()
+  await expect(row).toHaveAttribute('data-stage', 'trial', { timeout: 60_000 })
+  await expect(status).toContainText('试跑中（1/1）')
+  expect(readCfg().mergeChecks).toBeUndefined()
+  await shot('723-settings-trial')
+  rmSync(hold)
+  await expect(row).toHaveAttribute('data-stage', 'on', { timeout: 60_000 })
+  await expect(status).toHaveText('已打开：lint')
+  expect(readCfg().mergeChecks?.commands).toHaveLength(1)
+  await shot('723-settings-on')
+
+  // 关掉再打开：命令还留着，马上恢复，不用再配置
+  await form.getByTestId('check-merge-switch').click()
+  await expect(status).toHaveText('已关闭，命令还留着')
+  await expect.poll(() => readCfg().mergeChecks).toBeUndefined()
+  await form.getByTestId('check-merge-switch').click()
+  await expect(row).toHaveAttribute('data-stage', 'on')
 })

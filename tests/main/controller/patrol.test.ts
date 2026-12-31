@@ -50,7 +50,7 @@ function setup(repos: Record<string, RepoState>, registered?: Array<{ path: stri
     }
   }
   const host = {
-    // 主工作目录（嵌套子仓库到这里的工作区里找，本机看板 TK-48）：这里的假项目两个目录是同一个
+    // 主工作目录（子仓库到这里的工作区里找，本机看板 TK-48）：这里的假项目两个目录是同一个
     contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', ...(registered ? { subRepos: registered === 'throw' ? [{ path: 'libs/core' }] : registered.map((r) => ({ path: r.path })) } : {}) },
       subRepos: { repoDirs: () => (registered === 'throw' || !registered ? Promise.reject(new Error('boom')) : Promise.resolve(registered.map((r) => ({ ...r, branch: 'main' })))) }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
     deps: { update: { git }, gitDeps },
@@ -108,7 +108,7 @@ describe('PatrolService.branchExists / commitMerged（TK-202）', () => {
     expect(await p.branchExists('nope', 'task/TK-1-item')).toBe(false)
   })
 
-  it('commitMerged：提交在主分支里 true；存在但不在 false；仓库里没有这个提交 undefined', async () => {
+  it('commitMerged：提交在主工作分支里 true；存在但不在 false；仓库里没有这个提交 undefined', async () => {
     const p = setup({ [ROOT]: { branches: {}, commits: { aaa: 'merged', bbb: 'unmerged' } } })
     expect(await p.commitMerged('p', 'aaa')).toBe(true)
     expect(await p.commitMerged('p', 'bbb')).toBe(false)

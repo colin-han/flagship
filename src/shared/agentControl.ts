@@ -73,6 +73,10 @@ export interface AgentRequest {
   ops: AgentOp[]
   /** 调用者给的理由（必填） */
   reason: string
+  /** 给用户看的一两句说明：命令看不懂也知道要做什么（改检查命令时必填） */
+  summary?: string
+  /** 用户允许后还没有全部生效，正在试跑：说明这一点 */
+  held?: string
   status: AgentRequestStatus
   /** ISO 时间 */
   createdAt: string
@@ -148,7 +152,7 @@ export function agentResultMessage(r: AgentRequest): string {
   const head = `${FLAGSHIP_EVENT} ${r.id}（${r.tool}）`
   switch (r.status) {
     case 'approved':
-      return `${head} ${r.decidedBy === 'grant' ? `已执行（免确认：沿用 ${r.viaGrant ?? ''} 的授权）` : '已允许并执行'}${r.note ? `；用户备注：${r.note}` : ''}。${r.result ?? ''}`
+      return `${head} ${r.decidedBy === 'grant' ? `已执行（免确认：沿用 ${r.viaGrant ?? ''} 的授权）` : r.held ? '用户已允许' : '已允许并执行'}${r.note ? `；用户备注：${r.note}` : ''}。${r.result ?? ''}`
     case 'rejected':
       return `${head} 已被用户拒绝${r.note ? `，备注：${r.note}` : '（无备注）'}。没有做任何改动；如仍需要，请先与用户沟通。`
     case 'stale':

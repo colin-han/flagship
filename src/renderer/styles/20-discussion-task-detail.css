@@ -1,4 +1,4 @@
-/* 讨论主题（D-73，TK-383）：html 主题布局、版本标签、提问评论收起 / 待回答高亮 */
+/* 话题正文（D-73，TK-383）：html 正文布局、版本标签、提问评论收起 / 待回答高亮 */
 .topic-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-left: 3px solid var(--yellow); border-radius: 6px; background: var(--bg-panel); overflow: hidden; }
 .topic-pinned { flex: none; margin: 8px 12px 0; }
 .topic-flow { margin-bottom: 10px; }
@@ -24,7 +24,7 @@
 .topic-box:fullscreen .topic-fixed-wrap { height: auto !important; }
 .topic-drag-shield { position: fixed; inset: 0; z-index: 1000; cursor: row-resize; }
 
-/* 讨论入库（D-74）：讨论详情的绑定状态条 */
+/* 话题入库（D-74）：话题详情的绑定状态条 */
 .repo-bar { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border, #2a2f3a); font-size: 12px; }
 .repo-bar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .repo-pending { flex: 1 1 12em; min-width: 0; text-align: left; padding: 3px 8px; border: 1px solid var(--yellow); border-radius: 6px; background: color-mix(in srgb, var(--yellow) 18%, var(--bg-panel)); color: var(--text); font-size: 12px; cursor: pointer; }
@@ -63,7 +63,7 @@ a.ref-link { color: var(--accent); cursor: pointer; text-decoration: underline d
 a.ref-link:hover { background: var(--bg-active); }
 
 
-/* 讨论 ↔ 任务关联与结论区（D-95，TK-468） */
+/* 话题 ↔ 任务关联与结论区（D-95，TK-468） */
 .discussion-linked-tasks { margin: 0 0 8px; font-size: 12px; }
 .discussion-linked-tasks .field-label { width: auto; }
 .discussion-linked-tasks ul { list-style: none; margin: 2px 0 0; padding: 0; }

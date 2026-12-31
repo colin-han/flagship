@@ -26,7 +26,7 @@ export function directMessage(seq: number, text: string, o: { replyTo?: ReplyTo;
 }
 
 /**
- * 从排给 triage 的正文里取回发送时加的对象标记（`[关于文件 …，讨论 D-n]` 等）：时间线事件只存了用户原文，
+ * 从排给 triage 的正文里取回发送时加的对象标记（`[关于文件 …，话题 D-n]` 等）：时间线事件只存了用户原文，
  * 而标记里的行号范围无法从别处还原。原文本来就以它开头时不算。
  */
 export function targetMarkOf(queued: string, original: string): string | undefined {

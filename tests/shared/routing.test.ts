@@ -54,7 +54,7 @@ describe('findUndelivered', () => {
     expect(findUndelivered(events, T0 + UNDELIVERED_WINDOW_MS + MIN)).toEqual([])
   })
 
-  it('带 ref（讨论转发）的 routed 不能证明输入已转发', () => {
+  it('带 ref（话题转发）的 routed 不能证明输入已转发', () => {
     reset()
     const events = [ev('user_input', 0), ev('routed', MIN, { ref: 'D-1', text: '→ p-a: 讨论回复' })]
     expect(findUndelivered(events, T0 + 5 * MIN).map((e) => e.seq)).toEqual([1])
@@ -126,7 +126,7 @@ describe('routeBadges（@ 指名角标，TK-55）', () => {
   })
 })
 
-describe('findUndelivered：直接投递到讨论 / 任务的消息（TK-230）', () => {
+describe('findUndelivered：直接投递到话题 / 任务的消息（TK-230）', () => {
   it('带 targetRef 且没有 mentions 的消息不经 triage，不告警；阶段消息（mentions=architect）照常检测', () => {
     reset()
     const events = [ev('user_input', 0, { targetRef: 'D-3' }), ev('user_input', 0, { targetRef: 'P-2', mentions: ['p-architect'] })]
@@ -159,7 +159,7 @@ describe('findTriageUnforwarded（TK-518）', () => {
     expect(run(base(), { now: T0 + 10 * MIN, idleSince: T0, writtenAt: () => undefined })).toEqual([])
   })
 
-  it('已有 routed / 用 inputSeq 回复用户 / 建讨论 / 移走 → 算已处理；重发与告警不算', () => {
+  it('已有 routed / 用 inputSeq 回复用户 / 建话题 / 移走 → 算已处理；重发与告警不算', () => {
     for (const kind of ['routed', 'message_to_user', 'question_to_user', 'discussion_created', 'task_created', 'input_moved'] as const) {
       const events = base()
       events.push(ev(kind, 5_000, { inputSeq: 1 }))
@@ -176,7 +176,7 @@ describe('findTriageUnforwarded（TK-518）', () => {
     expect(run(events, { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
   })
 
-  it('@ 指名 / 调整对象 / 直接投递到讨论或任务的输入不兜底；超出窗口的历史输入不兜底', () => {
+  it('@ 指名 / 调整对象 / 直接投递到话题或任务的输入不兜底；超出窗口的历史输入不兜底', () => {
     expect(run(base({ mentions: ['alpha-worker-1'] }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
     expect(run(base({ configTargets: [{ kind: 'monitor', name: 'm' }] }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])
     expect(run(base({ targetRef: 'D-1' }), { now: T0 + 10 * MIN, idleSince: T0 })).toEqual([])

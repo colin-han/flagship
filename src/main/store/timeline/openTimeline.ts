@@ -32,7 +32,7 @@ export async function openTimeline(dir: string, onProgress: (text: string) => vo
     if (r) {
       notes.push({ text: describe(r), problem: false })
       if (r.unreadable > 0) notes.push({ text: `事件日志里有 ${r.unreadable} 行无法解析，内容原样保留在消息数据库和备份里，时间线上看不到`, problem: true })
-      if (r.skippedFiles.length > 0) notes.push({ text: `${r.skippedFiles.length} 个讨论或任务文件读不出来，没有改动：${r.skippedFiles.slice(0, 5).join('、')}`, problem: true })
+      if (r.skippedFiles.length > 0) notes.push({ text: `${r.skippedFiles.length} 个话题或任务文件读不出来，没有改动：${r.skippedFiles.slice(0, 5).join('、')}`, problem: true })
     }
   } catch (e) {
     if (!(e instanceof MigrationError)) throw e

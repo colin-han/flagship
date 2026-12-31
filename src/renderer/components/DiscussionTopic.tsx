@@ -22,19 +22,19 @@ interface Props {
   id: string
   body: string
   questionVersion?: number
-  /** html 主题（D-73）：主题由 topicSlot / 钉在顶部的组件渲染，这里不再画「主题」卡片 */
+  /** html 正文（D-73）：正文由 topicSlot / 钉在顶部的组件渲染，这里不再画「正文」卡片 */
   htmlTopic?: boolean
-  /** 讨论记录之前插入的内容（流式 html 主题块与历史面板） */
+  /** 讨论记录之前插入的内容（流式 html 正文块与历史面板） */
   topicSlot?: React.ReactNode
-  /** 主题与讨论记录之间的内容（审查讨论的改动区） */
+  /** 正文与讨论记录之间的内容（审查话题的改动区） */
   afterTopic?: React.ReactNode
-  /** 当前主题版本的来源（D-74，绑定仓库文件的讨论）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
+  /** 当前正文版本的来源（D-74，绑定仓库文件的话题）：版本列表里标出来自仓库提交 / 草稿 / 已入库 */
   topicSource?: TopicSource
-  /** html / 文本主题下点「查看改动」：主题不在本组件里渲染，由详情面板处理 */
+  /** html / 文本正文下点「查看改动」：正文不在本组件里渲染，由详情面板处理 */
   onShowChange?(baseline: number): void
 }
 
-/** 讨论的主题：正文、版本与改动对比，以及主题里的选择题。讨论记录见 timeline/DetailTimeline。 */
+/** 话题的正文：正文、版本与改动对比，以及正文里的选择题。讨论记录见 timeline/DetailTimeline。 */
 export const DiscussionTopic = forwardRef<TopicHandle, Props>(function DiscussionTopic({
   id,
   body,
@@ -46,12 +46,12 @@ export const DiscussionTopic = forwardRef<TopicHandle, Props>(function Discussio
   onShowChange
 }, ref) {
   const parsed = parseDiscussionBody(body)
-  // 主题的版本、对比基准（TK-131 / TK-297 / TK-570）
+  // 正文的版本、对比基准（TK-131 / TK-297 / TK-570）
   const d = useStore((st) => st.discussions.find((x) => x.id === id))
   const topic = useTopicVersions(id, questionVersion, 'md', parsed?.question ?? '', topicSource)
   const [jump, setJump] = useState(0)
   const questionRef = useRef<HTMLElement>(null)
-  const shownOf = (question: string): string => stripForm(question) || '（无问题陈述）'
+  const shownOf = (question: string): string => stripForm(question) || '（无正文）'
   const shown = shownOf(parsed?.question ?? '')
   const before = topic.baseline !== null && topic.formatOf(topic.baseline) === 'md' ? topic.history.find((h) => h.version === topic.baseline)?.question : undefined
   const changes = useMemo(() => (htmlTopic || before === undefined ? undefined : topicChanges(shownOf(before), shown)), [htmlTopic, before, shown])
@@ -86,19 +86,19 @@ export const DiscussionTopic = forwardRef<TopicHandle, Props>(function Discussio
       >
       <section ref={questionRef} className="dcard dcard-question" data-testid="question-card">
         <header className="dcard-head">
-          <span className="dcard-author">主题</span>
+          <span className="dcard-author">正文</span>
           <button type="button" className="topic-version" data-testid="topic-version" disabled={questionVersion <= 1} title={questionVersion > 1 ? '查看历史版本与对比' : '还没有历史版本'} aria-expanded={topic.menuOpen} onClick={() => topic.setMenuOpen(true)}>
             v{questionVersion}
           </button>
           {latest ? <time className="dcard-time" title={latest.editedAt}>{shortTime(latest.editedAt)}</time> : null}
           <span className="topic-spacer" />
           {d ? <TopicBaselineSelect d={d} topic={topic} /> : null}
-          {d ? <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? questionVersion} currentMd={parsed.question} label="复制主题" /> : null}
+          {d ? <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? questionVersion} currentMd={parsed.question} label="复制正文" /> : null}
         </header>
         {questionVersion > 1 ? (
           <div className="qedited" data-testid="question-edited">
             <span className="qedited-text">
-              主题已更新 {questionVersion - 1} 次
+              正文已更新 {questionVersion - 1} 次
               {latest ? (
                 <>
                   {' · 最近：'}

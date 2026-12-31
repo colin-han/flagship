@@ -5,7 +5,7 @@ const execFileAsync = promisify(execFile)
 
 /**
  * e2e 与 app 进程共享同一个仓库，两边都可能随时跑 git：测试进程的 git 偶发撞上 app 正持有的 `.git/index.lock`
- * （压力段 #13 / #14 见过：worktree add、commit 偶发失败，单独重跑必过）。这类瞬时冲突按 stderr 特征识别，
+ * （全量测试 #13 / #14 见过：worktree add、commit 偶发失败，单独重跑必过）。这类瞬时冲突按 stderr 特征识别，
  * 短间隔自动重试吸收掉；其余失败（真正的断言场景，如「文件不存在」）立即抛出，不掩盖。
  */
 

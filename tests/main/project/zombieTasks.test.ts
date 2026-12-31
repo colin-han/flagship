@@ -21,7 +21,7 @@ const run = (tasks: Task[], over: { commit?: Record<string, number>; status?: st
   })
 
 describe('parseTaskLog', () => {
-  it('解析本地时间、执行者与内容，忽略其他行', () => {
+  it('解析本地时间、worker 与内容，忽略其他行', () => {
     const body = `## 背景\n\n## 进展记录\n- 2026-11-18 17:44 · p-worker-1：认领并开始执行\n随便一行\n- 2026-11-18 18:01 · p-watchdog：疑似：带冒号`
     const log = parseTaskLog(body)
     expect(log).toHaveLength(2)

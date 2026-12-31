@@ -191,7 +191,7 @@ export class Verifier {
 
   /** 待合并的任务现在能不能合；head = 任务分支的提交。 */
   gate(t: Pick<Task, 'id' | 'syncFix'>, head: string | undefined): VerifyGate {
-    // 只解决主线冲突的，按同步的检查来
+    // 只解决主工作分支冲突的，按同步的检查来
     if (!this.on || head === undefined || t.syncFix) return 'normal'
     const m = this.state.marks[t.id]
     return m?.head === head ? m.gate : 'pending'
@@ -419,7 +419,7 @@ export class Verifier {
     ].join('。')
     const lastRejection = { reason: 'checks_failed' as const, note, at: new Date(this.d.now()).toISOString(), checkOutput: truncateCheckOutput(f.stable.map((x) => `$ ${x.command}\n${x.output}`).join('\n\n')) }
     await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts: [], lastRejection, note })
-    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：无`, action: { type: 'merge', result: 'rejected' } })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被打回，冲突文件：无`, action: { type: 'merge', result: 'rejected' } })
   }
 
   /** 没验证成：按完整的合并检查合并，并告诉用户。 */

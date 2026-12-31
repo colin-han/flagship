@@ -5,7 +5,7 @@ import type { BoardEventInput, StoragePort } from './storage'
 
 const at = '2026-01-01T00:00:00.000Z'
 const sample = {
-  discussion: (id: string): Discussion => ({ id, title: `讨论 ${id}`, status: 'discussing', createdBy: 'user', subscribers: [], linkedDocs: [], createdAt: at, updatedAt: at, body: '主题\n\n## 讨论记录\n' }),
+  discussion: (id: string): Discussion => ({ id, title: `话题 ${id}`, status: 'discussing', createdBy: 'user', subscribers: [], linkedDocs: [], createdAt: at, updatedAt: at, body: '正文\n\n## 讨论记录\n' }),
   task: (id: string): BoardTask => ({ id, title: `任务 ${id}`, status: 'todo', priority: 'P1', createdBy: 'user', createdAt: at, updatedAt: at, body: '## 背景\n\n## 进展记录\n' }),
   phase: (id: string, order: number): Phase => ({ id, title: `阶段 ${id}`, status: 'planned', order, createdAt: at, updatedAt: at, goal: '目标' })
 }

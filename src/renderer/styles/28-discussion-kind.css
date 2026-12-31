@@ -1,4 +1,4 @@
-/* 讨论分级（D-98）：类别小标签与已归档区的类别筛选 */
+/* 话题分级（D-98）：类别小标签与已归档区的类别筛选 */
 .tag-kind { background: transparent; border: 1px solid var(--border, #4a4a4a); opacity: 0.85; }
 .tag-kind-doc { color: var(--accent, #6aa7ff); border-color: currentColor; }
 .tag-kind-quick { color: var(--muted, #9a9a9a); border-color: currentColor; }

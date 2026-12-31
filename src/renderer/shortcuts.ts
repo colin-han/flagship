@@ -13,7 +13,7 @@ import { monitorRef } from './components/labels'
 /** 快捷键编号只用 1~9，超出的条目没有快捷键。 */
 export const MAX_SHORTCUT_NUMBER = 9
 
-/** monitor / scheduler 的快捷键修饰键（D-18 待用户定论：⌥⌘ / ⌃⌘ / ⇧⌘）；改这里与 {@link AUX_PREFIX} 即可。 */
+/** Monitor / 计划任务的快捷键修饰键（D-18 待用户定论：⌥⌘ / ⌃⌘ / ⇧⌘）；改这里与 {@link AUX_PREFIX} 即可。 */
 export const AUX_MOD: 'alt' | 'ctrl' | 'shift' = 'alt'
 /** 与 {@link AUX_MOD} 对应的提示前缀（⌃⌥⇧⌘ 顺序）。 */
 export const AUX_PREFIX = '⌥⌘'
@@ -22,14 +22,14 @@ export const AUX_PREFIX = '⌥⌘'
 
 export interface ShortcutTarget {
   ref: string
-  /** 打开后聚焦输入框（讨论回复框 / 任务留言框）；留言已关闭的任务为 false。 */
+  /** 打开后聚焦输入框（话题回复框 / 任务留言框）；留言已关闭的任务为 false。 */
   focus: boolean
 }
 
-/** 编号用的任务状态：进行中 / 已打回 / 待审查 / 待认领（不含待发布、已完成；D-18：review 也算）。 */
+/** 编号用的任务状态：进行中 / 已打回 / 待审查 / 待派单（不含待发布、已完成；D-18：review 也算）。 */
 
 /**
- * ⌘数字的编号目标：右栏"讨论"区的活跃讨论（Pin 在前，不含已归档）在前，其后是进行中 / 待认领的任务（按右栏顺序），
+ * ⌘数字的编号目标：右栏"话题"区的活跃话题（Pin 在前，不含已归档）在前，其后是进行中 / 待派单的任务（按右栏顺序），
  * 共取前 9 个；有阶段时任务顺序与右栏一致（随时 → 当前阶段 → 未来阶段，TK-194）。不修改入参。
  */
 export function primaryTargets(discussions: readonly Discussion[], events: readonly FlagshipEvent[], tasks: readonly Task[], now: number, hasRelease: boolean, phases: readonly Phase[] = [], expanded: (main: Task) => boolean = () => true, waitOf: WaitOf = noWait): ShortcutTarget[] {
@@ -44,7 +44,7 @@ export function primaryTargets(discussions: readonly Discussion[], events: reado
   return out.slice(0, MAX_SHORTCUT_NUMBER)
 }
 
-/** ⌥⌘数字的编号目标：未归档的 Monitor 在前、scheduler 在后（与左栏顺序一致），前 9 个；只打开详情，不聚焦。 */
+/** ⌥⌘数字的编号目标：未归档的 Monitor 在前、计划任务在后（与左栏顺序一致），前 9 个；只打开详情，不聚焦。 */
 export function auxTargets(monitors: readonly MonitorView[], schedulers: readonly Scheduler[]): ShortcutTarget[] {
   const out: ShortcutTarget[] = [...visibleMonitors(monitors).map((w) => ({ ref: monitorRef(w.name), focus: false })), ...visibleSchedulers(schedulers).map((s) => ({ ref: s.id, focus: false }))]
   return out.slice(0, MAX_SHORTCUT_NUMBER)
@@ -85,7 +85,7 @@ export function shortcutAction(e: KeyLike, isMac: boolean): ShortcutAction | nul
 }
 
 /**
- * ⌃数字（TK-180）：切换到第 n 个已启动的项目。只在 mac 上启用（非 mac 的 Ctrl 是主修饰键，Ctrl+数字已用于打开讨论 / 任务）；
+ * ⌃数字（TK-180）：切换到第 n 个已启动的项目。只在 mac 上启用（非 mac 的 Ctrl 是主修饰键，Ctrl+数字已用于打开话题 / 任务）；
  * 必须只按了 ⌃（⌘ / ⌥ / ⇧ 同时按下的组合不算），不影响 ⌘数字与 ⌥⌘数字。用 `code` 判断。
  */
 export function projectSwitchIndex(e: KeyLike, isMac: boolean): number | null {
@@ -94,7 +94,7 @@ export function projectSwitchIndex(e: KeyLike, isMac: boolean): number | null {
   return m ? Number(m[1]) : null
 }
 
-/** ⇧⌘M（TK-183）：打开 / 关闭 Roadmap 面板。主修饰键 + Shift，不带 ⌥ / ⌃。 */
+/** ⇧⌘M（TK-183）：打开 / 关闭路线图面板。主修饰键 + Shift，不带 ⌥ / ⌃。 */
 export function isCoordinatorKey(e: KeyLike, isMac: boolean): boolean {
   return (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyE'
 }

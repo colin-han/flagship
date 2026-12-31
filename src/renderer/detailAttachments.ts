@@ -2,7 +2,7 @@ import { attachmentMarkdown } from '@shared/attachments'
 import { syncAttachments } from './composerLogic'
 import type { DraftImage } from './mainDraft'
 
-/** 讨论回复框 / 任务留言框的待发送图片（TK-168）：图片列表与本条消息已发出的最大编号。 */
+/** 话题回复框 / 任务留言框的待发送图片（TK-168）：图片列表与本条消息已发出的最大编号。 */
 export interface DetailImages {
   images: DraftImage[]
   /** 本条消息内已发出的最大图片编号（只增不减，删掉 #1 后新图是 #3） */

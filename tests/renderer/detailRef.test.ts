@@ -22,7 +22,7 @@ describe('detailKindOf', () => {
     expect(detailKindOf('TK-2')).toBe('task')
     expect(detailKindOf('session:x')).toBe('session')
     expect(detailKindOf('sessions')).toBe('unknown')
-    // 阶段引用（TK-258）：在 Roadmap 面板里选中该阶段
+    // 阶段引用（TK-258）：在 路线图 面板里选中该阶段
     expect(detailKindOf('roadmap')).toBe('roadmap')
     expect(detailKindOf('P-2')).toBe('roadmap')
     expect(detailKindOf('P-')).toBe('unknown')

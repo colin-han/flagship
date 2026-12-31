@@ -31,7 +31,7 @@ export interface ReviewState {
   reset(): void
 }
 
-/** 审查讨论的内容与意见草稿：草稿边写边存到主进程，关窗口、重启 app 后都在。不是审查讨论时什么都不做。 */
+/** 审查话题的内容与意见草稿：草稿边写边存到主进程，关窗口、重启 app 后都在。不是审查话题时什么都不做。 */
 export function useReview(d: Discussion): ReviewState {
   const enabled = d.review === true
   const boardRev = useStore((s) => s.boardRev)

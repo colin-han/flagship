@@ -20,7 +20,7 @@ const task = (over: Partial<Task> = {}): Task => ({
   ...over
 })
 
-describe('挂起等 architect 的跟踪（TK-563）', () => {
+describe('挂起等 Architect 的跟踪（TK-563）', () => {
   let dir: string
   let sent: Array<{ key: string; text: string }>
   let cancelled: string[]
@@ -49,14 +49,14 @@ describe('挂起等 architect 的跟踪（TK-563）', () => {
     expect(await w.pendingIds([task()])).toEqual(['TK-1'])
   })
 
-  it('只等讨论 / 依赖 / 互斥资源（没有原因）：不通知', async () => {
+  it('只等话题 / 依赖 / 互斥资源（没有原因）：不通知', async () => {
     const w = make()
     for (const blockedOn of [undefined, { discussions: ['D-1'] }, { resources: ['MX-1'] }]) await w.raise(task({ blockedOn }), 'W-1')
     expect(sent).toEqual([])
     expect(await w.pendingIds([task()])).toEqual([])
   })
 
-  it('两级提醒各只发一次：送达后 15 分钟提醒 architect，再过 30 分钟通知用户', async () => {
+  it('两级提醒各只发一次：送达后 15 分钟提醒 Architect，再过 30 分钟通知用户', async () => {
     const w = make()
     await raised(w)
     expect((await w.advance([task()], REMIND_MS - MIN)).escalate).toEqual([])

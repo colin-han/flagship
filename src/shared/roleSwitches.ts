@@ -9,8 +9,8 @@ export const ROLE_SWITCHES = {
   directToArchitect: { label: '消息直达 Architect', roles: ['triage', 'task-manager'] },
   /** app 自动合并（TK-557）：停用 reviewer，由 app 自己执行合并与检查 */
   appMerge: { label: 'app 自动合并', roles: ['reviewer'] },
-  /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）：不停用角色；要先打开「消息直达 Architect」 */
-  research: { label: '调研交给只读临时 agent', roles: [] }
+  /** 调研交给调研助手（docs/requirements/readonly-agents.md）：不停用角色；要先打开「消息直达 Architect」 */
+  research: { label: '调研交给调研助手', roles: [] }
 } as const satisfies Record<string, { label: string; roles: readonly string[] }>
 
 export type RoleSwitchKey = keyof typeof ROLE_SWITCHES

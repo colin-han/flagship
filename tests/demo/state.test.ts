@@ -27,7 +27,7 @@ describe('「幕-步」编号', () => {
 })
 
 describe('frameAt', () => {
-  it('表单与答复按 app 的格式写进讨论正文', () => {
+  it('表单与答复按 app 的格式写进话题正文', () => {
     const asked = frameAt(script, 4, 1).world.discussions.find((d) => d.id === 'D-2')
     expect(asked?.pendingQuestions).toBe(2)
     const answered = frameAt(script, 4).world.discussions.find((d) => d.id === 'D-2')
@@ -51,7 +51,7 @@ describe('checkScript 拦下写错的剧本', () => {
     ['倒叙的步里，第一拍之后仍不能倒流', { ...oneStep([]), acts: [{ title: 'a', steps: [{ title: 's', narration: '', flashback: true, beats: [{ at: '2026-01-05T08:00:00+08:00' }, { at: '2026-01-05T07:00:00+08:00' }] }] }] }, /早于/],
     ['时间没写时区', oneStep([{ at: '2026-01-05T10:00:00' }]), /时区/],
     ['没有项目却显示项目界面', oneStep([{ ui: { view: 'project' } }]), /还没有项目/],
-    ['回复不存在的讨论', oneStep([{ changes: [{ op: 'reply', id: 'D-9', author: 'user', body: 'x' }] }]), /1-1「s」：还没有讨论 D-9/],
+    ['回复不存在的话题', oneStep([{ changes: [{ op: 'reply', id: 'D-9', author: 'user', body: 'x' }] }]), /1-1「s」：还没有讨论 D-9/],
     ['空步骤', oneStep([]), /没有任何一拍/]
   ])('%s', (_name, bad, message) => expect(() => checkScript(bad)).toThrow(message))
 })

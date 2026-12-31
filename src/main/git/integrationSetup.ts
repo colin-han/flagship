@@ -16,6 +16,7 @@ import type { SetupResult } from './worktreeSetup'
  * - 同一目录同时只跑一个，重复调用拿到同一个结果。
  */
 
+/** 固定文件名，记录主工作目录的初始化结果。 */
 const RECORD_FILE = 'integration-setup.json'
 /** 失败时随状态给出的日志末尾：够看清原因即可 */
 const LOG_TAIL_LINES = 15

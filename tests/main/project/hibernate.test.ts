@@ -62,7 +62,7 @@ describe('hibernateBlockers：每个条件都能否决休眠', () => {
   it('发布 / 更新 / 登录进行中 → 阻止', () => {
     expect(hibernateBlockers(base({ busyOperations: ['正在发布'] }))).toEqual(['正在发布'])
   })
-  it('有已回答待处理的讨论 → 阻止', () => {
+  it('有已回答待处理的话题 → 阻止', () => {
     expect(hibernateBlockers(base({ answeredDiscussions: 2 })).join()).toContain('2 个')
   })
 })

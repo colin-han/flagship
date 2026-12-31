@@ -9,7 +9,7 @@ import { ProjectIconView } from './ProjectIconView'
 
 /**
  * 跨项目卡片（D-68 / TK-362）：时间线上显示 X-n 的对方项目、类型、状态与最新一条摘要；展开看完整往返记录。
- * 「对本项目 architect 说」只把 `@architect X-n` 填进主入口输入框，仍走正常的用户输入，不另开通道。
+ * 「对本项目 Architect 说」只把 `@architect X-n` 填进主入口输入框，仍走正常的用户输入，不另开通道。
  */
 
 const KIND_TEXT = { question: '问答', request: '请求' } as const
@@ -47,7 +47,7 @@ export function CrossProjectCard({ event }: { event: FlagshipEvent }): React.JSX
           setThread(all.find((t) => t.id === id) ?? null)
           setError(null)
         })
-        .catch((e: unknown) => setError(`读取跨项目话题失败：${errMsg(e)}`)),
+        .catch((e: unknown) => setError(`读取跨项目消息失败：${errMsg(e)}`)),
     [slug, id]
   )
 
@@ -62,7 +62,7 @@ export function CrossProjectCard({ event }: { event: FlagshipEvent }): React.JSX
         setError(null)
       })
       .catch((e: unknown) => {
-        if (alive) setError(`读取跨项目话题失败：${errMsg(e)}`)
+        if (alive) setError(`读取跨项目消息失败：${errMsg(e)}`)
       })
     return () => {
       alive = false
@@ -110,7 +110,7 @@ export function CrossProjectCard({ event }: { event: FlagshipEvent }): React.JSX
         </button>
         {status === 'active' && architect ? (
           <button type="button" className="btn small" onClick={say} data-testid="cross-card-say">
-            对本项目 architect 说
+            对本项目 Architect 说
           </button>
         ) : null}
       </div>

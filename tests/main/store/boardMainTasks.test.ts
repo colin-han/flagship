@@ -65,7 +65,7 @@ describe('建立', () => {
     await expect(board.updateTask(c.id, 'architect', { parentId: m.id })).rejects.toThrow('外面的任务不能依赖子任务')
   })
 
-  it('尝试性：architect 只能改成尝试性，改回普通只有用户可以', async () => {
+  it('尝试性：Architect 只能改成尝试性，改回普通只有用户可以', async () => {
     const m = await mk({ tentative: false })
     await board.updateTask(m.id, 'architect', { tentative: true })
     await expect(board.updateTask(m.id, 'architect', { tentative: false })).rejects.toThrow('只有用户')
@@ -88,7 +88,7 @@ describe('状态', () => {
     await land((await mk({ parentId: m.id })).id)
     await start(m.id)
     await board.updateTask(m.id, 'w', { status: 'review' })
-    for (const who of ['architect', 'flagship', 'user']) await expect(board.updateTask(m.id, who, { status: 'merged' })).rejects.toThrow('确认讨论')
+    for (const who of ['architect', 'flagship', 'user']) await expect(board.updateTask(m.id, who, { status: 'merged' })).rejects.toThrow('确认话题')
   })
 
   it('取消父任务：没做完的子任务一起取消并通知负责人，已合入的不动，分支保留', async () => {

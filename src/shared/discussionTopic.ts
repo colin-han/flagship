@@ -2,7 +2,7 @@
 export { TOPIC_MAIN_FILES, TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE, topicLayoutOf, type TopicLayout } from '@flagship/board-core'
 import type { TopicLayout } from '@flagship/board-core'
 
-/** 下发给界面的 html 主题信息。 */
+/** 下发给界面的 html 正文信息。 */
 export interface DiscussionTopicInfo {
   /** 预览地址（flagship-artifact://…/<主文件>）：放进沙箱 iframe（sandbox="allow-scripts"，不给 same-origin） */
   url: string

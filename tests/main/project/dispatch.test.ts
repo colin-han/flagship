@@ -51,7 +51,7 @@ describe('pendingTasks：可派任务与排序（D-40）', () => {
     ]
     expect(pendingTasks(tasks, now).map((t) => t.id)).toEqual(['TK-5'])
   })
-  it('architect 自己执行的任务（selfAssigned，D-79）不进派单；标记被清除后按普通任务派', () => {
+  it('Architect 自己执行的任务（selfAssigned，D-79）不进派单；标记被清除后按普通任务派', () => {
     expect(pendingTasks([task('TK-1', { selfAssigned: true }), task('TK-2')], now).map((t) => t.id)).toEqual(['TK-2'])
     expect(pendingTasks([task('TK-1')], now).map((t) => t.id)).toEqual(['TK-1'])
   })

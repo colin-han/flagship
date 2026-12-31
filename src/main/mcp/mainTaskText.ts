@@ -14,7 +14,7 @@ const progressOf = (t: Task, all: readonly Task[]): string => {
 export function mainTag(t: Task, all: readonly Task[]): string {
   const step = mainStepOf(t, all)
   if (step) return `（${kindOf(t)}，${progressOf(t, all)}，${MAIN_STEP_LABEL[step]}）`
-  return t.parentId ? `（${t.parentId} 的子任务${t.syncFix ? '，先解决主线冲突' : ''}）` : ''
+  return t.parentId ? `（${t.parentId} 的子任务${t.syncFix ? '，先解决主工作分支冲突' : ''}）` : ''
 }
 
 /** task_get 里的层级说明。 */
@@ -23,7 +23,7 @@ export function mainTaskLines(t: Task, all: readonly Task[]): string[] {
   if (step) {
     const out = [`类型：${kindOf(t)}（${MAIN_STEP_LABEL[step]}，${progressOf(t, all)}）`]
     for (const x of subtasksOf(t.id, all)) out.push(`- 子任务 ${x.id} [${x.status}] ${x.title}`)
-    if (t.main?.confirm) out.push(`确认讨论：${t.main.confirm}（等用户选择合回 / 还要改 / 放弃）`)
+    if (t.main?.confirm) out.push(`确认话题：${t.main.confirm}（等用户选择合回 / 还要改 / 放弃）`)
     if (t.main?.sync) out.push(`主工作分支没能自动同步：${problemText(t.main.sync)}`)
     return out
   }

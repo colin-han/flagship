@@ -53,7 +53,7 @@ export interface MessageMenuInput {
 
 const REF_RE = /\b(?:TK|D|P)-\d+\b/g
 
-/** 消息里引用的任务 / 讨论 / 阶段编号：事件自带的 ref 优先，其次正文里按出现顺序，去重，最多 MAX_REF_ITEMS 个。 */
+/** 消息里引用的任务 / 话题 / 阶段编号：事件自带的 ref 优先，其次正文里按出现顺序，去重，最多 MAX_REF_ITEMS 个。 */
 export function messageRefs(event: Pick<FlagshipEvent, 'text' | 'ref'>): string[] {
   const out: string[] = []
   const add = (r: string): void => {
@@ -88,7 +88,7 @@ export function markdownToPlainText(md: string): string {
  * 时间线消息右键菜单的条目（TK-301）：只汇集已有功能。
  * 所有消息：拷贝文字、拷贝为 Markdown、回复（可回复的类型）；
  * 用户消息：移到其他项目…（TK-137）、重新发送（未送达，TK-31）；
- * 引用了任务 / 讨论 / 阶段：每个引用一项打开详情（最多 3 项）；
+ * 引用了任务 / 话题 / 阶段：每个引用一项打开详情（最多 3 项）；
  * 发送者是本项目会话：打开该会话；
  * 带 issueKey 的 error / notice：知道了，以后不提醒（本机看板 TK-28）。
  */

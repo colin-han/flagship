@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CONDITION_HINT_MAX, conditionHintLines, type ConditionView } from '../../src/shared/conditionResources'
 
-/** 建任务 / 认领时的条件资源提醒（TK-597） */
+/** 建任务 / 接受任务时的条件资源提醒（TK-597） */
 const cond = (n: number, extra: Partial<ConditionView> = {}): ConditionView => ({ id: `CD-${n}`, host: 'local', kind: 'condition', name: `网络${n}`, intervalSec: 60, script: '', status: 'available', checking: false, waiting: [], usage: '长'.repeat(300), ...extra })
 
 describe('conditionHintLines', () => {

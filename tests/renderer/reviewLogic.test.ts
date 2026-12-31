@@ -79,7 +79,7 @@ describe('检查结果', () => {
   })
 })
 
-it('审查讨论的状态说法不同，其他讨论不变', () => {
+it('审查话题的状态说法不同，其他话题不变', () => {
   expect(discussionStatusLabel({ status: 'needs-user', review: true })).toBe('等你审查')
   expect(discussionStatusLabel({ status: 'answered', review: true })).toBe('修改中')
   expect(discussionStatusLabel({ status: 'needs-user' })).toBe('等待回答')

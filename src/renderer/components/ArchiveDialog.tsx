@@ -13,8 +13,8 @@ type Loaded<T> = { state: 'loading' } | { state: 'error'; message: string } | { 
  * 项目归档 / 恢复弹窗（D-69，TK-372）：
  * - 归档：先调 archivePreview，列出 worktree（会话、分支、大小）、醒目标出会打包保存的未提交改动、预计释放空间与压缩包位置；
  *   预检失败（如目标卷空间不足）时禁用确认并说明原因；确认后按后端推送的进度显示阶段与当前项，完成后显示结果；
- * - 归档前沟通（§11）：有 architect 的项目先建归档请求与讨论（沟通中视图），清单定论后弹确认框（打包 / 清理清单、各项大小、预计压缩包与释放空间），
- *   用户确认才归档；「稍后再说」保留请求（总览 / 侧栏显示「继续归档」），「放弃归档」取消请求并关闭讨论。没有 architect 的项目走原来的预检确认；
+ * - 归档前沟通（§11）：有 Architect 的项目先建归档请求与话题（沟通中视图），清单定论后弹确认框（打包 / 清理清单、各项大小、预计压缩包与释放空间），
+ *   用户确认才归档；「稍后再说」保留请求（总览 / 侧栏显示「继续归档」），「放弃归档」取消请求并关闭话题。没有 Architect 的项目走原来的预检确认；
  * - 恢复：显示归档时间、释放空间与压缩包路径，确认后同样显示进度与结果（跳过的 worktree 及原因、保留的压缩包路径）；恢复成功后自动打开项目（TK-523）。
  */
 export function ArchiveDialog(): React.JSX.Element | null {
@@ -60,7 +60,7 @@ function ResultView({ name, lines, onDone }: { name: string; lines: string[]; on
   )
 }
 
-/** 点「归档」：先问主进程走哪条路——没有 architect 直接预检确认；有则进入归档请求（沟通中 / 待确认）。 */
+/** 点「归档」：先问主进程走哪条路——没有 Architect 直接预检确认；有则进入归档请求（沟通中 / 待确认）。 */
 function ArchiveView({ slug }: { slug: string }): React.JSX.Element {
   const close = useStore((s) => s.closeArchiveDialog)
   const name = useStore((s) => s.projects.find((p) => p.slug === slug)?.name ?? slug)
@@ -117,7 +117,7 @@ function ArchiveView({ slug }: { slug: string }): React.JSX.Element {
   return <DiscussingView slug={slug} request={live} started={started} />
 }
 
-/** 沟通中：讨论在项目看板上，定论后弹确认框；可以关闭弹窗（请求保留）或取消归档。 */
+/** 沟通中：话题在项目看板上，定论后弹确认框；可以关闭弹窗（请求保留）或取消归档。 */
 function DiscussingView({ slug, request, started }: { slug: string; request: ArchiveRequest | undefined; started: ArchiveRequest | undefined }): React.JSX.Element {
   const close = useStore((s) => s.closeArchiveDialog)
   const name = useStore((s) => s.projects.find((p) => p.slug === slug)?.name ?? slug)
@@ -143,9 +143,9 @@ function DiscussingView({ slug, request, started }: { slug: string; request: Arc
         {request ? (
           <>
             <p className="hint" data-testid="archive-request-discussing">
-              已在项目「{name}」的讨论 <strong className="mono">{disc ?? '（创建中）'}</strong>「归档准备」里请 architect 和你确认<strong>要一起打包的内容</strong>与<strong>要删除清理的内容</strong>（运行日志、测试产物、缓存、会话记录等）。
+              已在项目「{name}」的话题 <strong className="mono">{disc ?? '（创建中）'}</strong>「归档准备」里请 Architect 和你确认<strong>要一起打包的内容</strong>与<strong>要删除清理的内容</strong>（运行日志、测试产物、缓存、会话记录等）。
             </p>
-            <p className="hint">讨论定论后会弹出确认框，你确认后才开始归档。可以先关掉这个弹窗，总览和侧栏会显示「归档沟通中」。</p>
+            <p className="hint">话题定论后会弹出确认框，你确认后才开始归档。可以先关掉这个弹窗，总览和侧栏会显示「归档沟通中」。</p>
           </>
         ) : (
           <p className="hint" data-testid="archive-request-gone">
@@ -274,7 +274,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
   const groups = v ? groupWorktrees(v.preview.worktrees) : undefined
   const includeRows = v
     ? [
-        { key: 'data', what: '项目数据目录', reason: '任务、讨论、事件日志、附件、memory 等（默认）', bytes: v.preview.dataBytes },
+        { key: 'data', what: '项目数据目录', reason: '任务、话题、事件日志、附件、memory 等（默认）', bytes: v.preview.dataBytes },
         ...(groups?.dirty ?? []).map((w) => ({ key: `dirty-${w.session}`, what: `${w.label} 的未提交改动`, reason: `${w.dirtyFiles} 个文件，恢复时放回（默认）`, bytes: 0 })),
         ...v.include.map((i) => ({ key: `inc-${i.path}`, what: i.path, reason: i.reason, bytes: i.bytes, mono: true }))
       ]
@@ -290,7 +290,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
       <div className="modal archive-dialog archive-plan-dialog" role="dialog" aria-label={`确认归档项目 ${name}`} data-testid="archive-plan-dialog">
         <h3>确认归档项目 {name}</h3>
         <p className="hint">
-          清单已在讨论 <span className="mono">{v?.request.discussionId ?? ''}</span> 定论。确认后会停止项目（停止全部 agent），按清单打包，再<strong>删除清理项和各 agent 的 worktree</strong>
+          清单已在话题 <span className="mono">{v?.request.discussionId ?? ''}</span> 定论。确认后会停止项目（停止全部 agent），按清单打包，再<strong>删除清理项和各 agent 的 worktree</strong>
           。主仓库、全部分支与提交都不动；以后可以恢复，额外打包的内容会放回原路径。
         </p>
         {view.state === 'loading' ? <p className="hint" data-testid="archive-loading">正在计算各项大小…</p> : null}
@@ -341,7 +341,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
   )
 }
 
-/** 没有 architect 的项目（原流程，D-69）：预检 → 确认 → 归档。 */
+/** 没有 Architect 的项目（原流程，D-69）：预检 → 确认 → 归档。 */
 function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
   const close = useStore((s) => s.closeArchiveDialog)
   const refreshProjects = useStore((s) => s.refreshProjects)

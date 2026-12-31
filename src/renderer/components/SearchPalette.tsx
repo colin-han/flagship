@@ -171,7 +171,7 @@ function Palette({ initialTab }: { initialTab: SearchTab }): React.JSX.Element {
           ref={inputRef}
           className="search-input"
           data-testid="search-input"
-          placeholder="搜索任务 / 讨论 / agent / Monitor / scheduler / 阶段 / 设置 / 操作；输入 t3、w1 按编号，t: d: w: m: s: p: 限定类型"
+          placeholder="搜索任务 / 话题 / agent / Monitor / 计划任务 / 阶段 / 设置 / 操作；输入 t3、w1 按编号，t: d: w: m: s: p: 限定类型"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)

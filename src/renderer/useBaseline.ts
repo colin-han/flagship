@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { resolveBaseline, type BaselineChoice } from './topicDiff'
 
-/** 各讨论选过的对比基准：只在本次运行内有效；讨论详情里的几个组件共用。 */
+/** 各话题选过的对比基准：只在本次运行内有效；话题详情里的几个组件共用。 */
 const choices = new Map<string, BaselineChoice>()
 const listeners = new Set<() => void>()
 

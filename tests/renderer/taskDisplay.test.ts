@@ -30,7 +30,7 @@ describe('各处文案保持一致', () => {
     expect(stallHint(t('review'), 40 * 60_000)).toContain('待合并已 40 分钟')
   })
 
-  it('时间线分组摘要：新的认领事件直接是执行中', () => {
+  it('时间线分组摘要：新的接受任务事件直接是执行中', () => {
     const ev = (seq: number, text: string): Parameters<typeof summarizeGroup>[0][number] => ({ seq, ts: '', actor: 'a', kind: 'task_updated', ref: 'TK-9', text })
     expect(summarizeGroup([ev(1, '认领任务 TK-9 并开始执行（状态 todo → in_progress，分支 task/x）')]).segments).toContain('任务 TK-9 → 执行中')
     expect(summarizeGroup([ev(1, '更新任务 TK-9：状态 in_progress → review')]).segments).toContain('任务 TK-9 → 待合并')

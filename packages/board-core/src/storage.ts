@@ -13,7 +13,7 @@ export interface BoardEventInput {
 }
 
 /**
- * 讨论 / 任务 / 阶段 / 事件的读写。
+ * 话题 / 任务 / 阶段 / 事件的读写。
  * - list 返回按编号升序的全部条目；get 不存在时抛错（错误文案含编号）；
  * - put 按 id 新建或整体覆盖（新建时由宿主决定文件名等存储细节），不做业务校验——规则校验由调用方用核心包的函数完成；
  * - appendEvent 只追加，不修改已有事件。
@@ -47,7 +47,7 @@ export class MemoryStorage<T extends BoardTask = BoardTask, D extends Discussion
   }
   async getDiscussion(id: string): Promise<D> {
     const d = this.discussions.get(id)
-    if (!d) throw new Error(`讨论 ${id} 不存在`)
+    if (!d) throw new Error(`话题 ${id} 不存在`)
     return structuredClone(d)
   }
   async putDiscussion(d: D): Promise<void> {

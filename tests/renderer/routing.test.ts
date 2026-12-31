@@ -49,7 +49,7 @@ describe('buildRouting', () => {
     expect(r.hidden.has(3)).toBe(false)
   })
 
-  it('带 ref 的 routed（讨论回复转发）不关联输入，留在时间线里', () => {
+  it('带 ref 的 routed（话题回复转发）不关联输入，留在时间线里', () => {
     reset()
     const events = [ev('user_input', 'a'), ev('routed', '→ p-architect: D-2 回复', { ref: 'D-2' })]
     const r = buildRouting(events)
@@ -104,7 +104,7 @@ describe('shortTarget', () => {
 })
 
 describe('adjustSuffix（TK-149）', () => {
-  it('architect 角标后追加被调整的 Monitor / scheduler 名；没有则为空', () => {
+  it('Architect 角标后追加被调整的 Monitor / 计划任务 名；没有则为空', () => {
     expect(adjustSuffix([{ name: 'health-monitor' }, { name: 'daily' }])).toBe('（调整 health-monitor、daily）')
     expect(adjustSuffix([])).toBe('')
     expect(adjustSuffix(undefined)).toBe('')

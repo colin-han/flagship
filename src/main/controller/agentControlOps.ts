@@ -77,7 +77,8 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
       hasProfile,
       update: async (patch) => {
         await h.workers.updateProjectSettingsOnCtx(ctx, patch)
-      }
+      },
+      hold: ctx.checkSetup.hold
     },
     settings: {
       settings: () => h.deps.settings,
@@ -114,7 +115,7 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
       archivePreview: () => h.lifecycle.archivePreview(ctx.cfg.slug),
       archiveViaRequest: () => ctx.cfg.sessions.some((s) => s.role === 'architect'),
       setArchived: async (archived) => {
-        // 有 architect 的项目先走归档前沟通（§11）：建归档请求与讨论，定论后弹确认框；没有 architect 才直接归档
+        // 有 Architect 的项目先走归档前沟通（§11）：建归档请求与话题，定论后弹确认框；没有 Architect 才直接归档
         if (archived && (await h.archiveRequests.start(undefined, ctx.cfg.slug)).kind === 'request') return
         await h.lifecycle.setProjectArchived(undefined, ctx.cfg.slug, archived, { skipConfirm: true })
       },
@@ -157,6 +158,7 @@ export function createAgentControl(ctx: ProjectContext, h: AgentControlHost): Ag
     timeline: async (e) => {
       await ctx.events.append({ actor: e.actor, kind: e.kind, ref: e.ref, text: e.text, ...(e.action ? { action: e.action } : {}) })
     },
+    onRequest: (req) => (req.tool === PROJECT_UPDATE_TOOL ? ctx.checkSetup.onRequest(req) : Promise.resolve()),
     onChange: () => h.pushProject(ctx.cfg.slug, IPC_PUSH.agentRequestsChanged),
     // 会话本次运行的标识：后台会话 id（重启即变化），没有时退回进程号
     sessionEpoch: (session) => {

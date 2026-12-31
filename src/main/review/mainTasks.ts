@@ -11,9 +11,9 @@ import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 /**
  * 父任务与子任务（docs/requirements/subtasks.md）里由 app 做的两件事：
  * - 派单门槛：派出子任务或验收前，父任务分支必须含主工作分支的最新提交；合不进来的交给接手的 worker；
- * - 尝试性父任务的确认：建讨论问用户，只认用户自己提交的表单答案。
+ * - 尝试性父任务的确认：建话题问用户，只认用户自己提交的表单答案。
  *
- * 两件事都只看看板、讨论和 git 的当前状态，不另记进度：重启或漏了事件，下一次检查接着做。
+ * 两件事都只看看板、话题和 git 的当前状态，不另记进度：重启或漏了事件，下一次检查接着做。
  */
 
 export interface MainTasksDeps {
@@ -39,7 +39,7 @@ export interface DispatchHold {
   skip: boolean
 }
 
-/** 确认讨论里最多列这么多改动的文件。 */
+/** 确认话题里最多列这么多改动的文件。 */
 const MAX_FILES = 40
 
 const DECISION = CONFIRM_QUESTION_ID
@@ -153,7 +153,7 @@ export class MainTasks {
     }
   }
 
-  /** 不用再确认了（加了子任务、改回普通、取消）：关掉还开着的讨论。 */
+  /** 不用再确认了（加了子任务、改回普通、取消）：关掉还开着的话题。 */
   private async withdraw(t: Task, id: string): Promise<void> {
     const d = await this.d.board.getDiscussion(id)
     if (d.status !== 'settled' && d.status !== 'closed') await this.d.board.replyDiscussion(id, this.d.appActor, `${t.id} 现在不需要确认了（状态已变），需要时会重新问`, 'closed')
@@ -194,7 +194,7 @@ export class MainTasks {
     })
     if (!applied) return
     if (choice === 'land') return this.d.onConfirmed()
-    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回：${text}`, action: { type: 'merge', result: 'rejected' } })
+    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被打回：${text}`, action: { type: 'merge', result: 'rejected' } })
     this.d.notifyArchitect(
       `main-confirm:${t.id}:${discussion}`,
       choice === 'rework'
@@ -203,7 +203,7 @@ export class MainTasks {
     )
   }
 
-  /** 建确认讨论；建好还没来得及记下就重启的，按标题找回来。 */
+  /** 建确认话题；建好还没来得及记下就重启的，按标题找回来。 */
   private async ask(t: Task): Promise<string> {
     const { board, events, appActor } = this.d
     const title = confirmTitle(t)
@@ -225,7 +225,7 @@ export class MainTasks {
     return id
   }
 
-  /** 讨论被别人结束了、或 Architect 答复了用户的追问：把确认题重新贴出来。用户刚说完话时先等 Architect 答复。 */
+  /** 话题被别人结束了、或 Architect 答复了用户的追问：把确认题重新贴出来。用户刚说完话时先等 Architect 答复。 */
   private async askAgain(d: Discussion, entries: readonly DiscussionEntry[]): Promise<void> {
     const last = entries.at(-1)
     const asked = entries.findLastIndex((e) => isConfirmForm(e, this.d.appActor))

@@ -67,7 +67,7 @@ export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: Exclus
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
 export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number | null, ids: readonly string[]): string =>
-  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
+  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃合并临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
   `${ids.length > 0 ? `（${ids.join('、')} 已由 app 记为合并暂缓）` : ''}；资源回到共享后 app 会通知你继续。`
 
 export const expiryWarnMessage = (taskId: string, def: ResourceDef, until: number): string =>
@@ -248,7 +248,7 @@ export class ResourceOps {
   }
 
   /**
-   * architect 申请独占（resource_request / task_update 改为独占）：校验任务、把资源声明改为独占，再按顺序提交同一批申请。
+   * Architect 申请独占（resource_request / task_update 改为独占）：校验任务、把资源声明改为独占，再按顺序提交同一批申请。
    * 已结束的任务不能申请。
    */
   async requestFor(ctx: ProjectContext, tasks: string[], reason: string): Promise<ExclusiveRequest[]> {
@@ -310,7 +310,7 @@ export class ResourceOps {
 
   /**
    * 授锁前检查申请对应的任务能否执行（TK-509）。项目没打开 / 任务读不到时不判断（按能执行处理）。
-   * 挂起且只在等这个申请（waitFor.resources 含它，或没有讨论、依赖已满足、自由文本原因里引用了它）= 能执行（授锁时自动解除挂起）。
+   * 挂起且只在等这个申请（waitFor.resources 含它，或没有话题、依赖已满足、自由文本原因里引用了它）= 能执行（授锁时自动解除挂起）。
    */
   private async taskStates(requests: readonly ExclusiveRequest[]): Promise<RequestTaskStates> {
     const out: Record<string, RequestTaskState> = {}
@@ -381,7 +381,7 @@ export class ResourceOps {
         if (this.sessionRunning(ctx, name)) n += 1
         else this.yielders.get(slug)?.delete(name)
       }
-      n += (ctx.appMerge.active ? 1 : 0) + (ctx.appMerge.verifying ? 1 : 0) + (ctx.fullTest.working ? 1 : 0)
+      n += (ctx.appMerge.active ? 1 : 0) + (ctx.appMerge.verifying ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0)
       const reviewer = ctx.sessionNames.reviewer
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }
@@ -430,6 +430,7 @@ export class ResourceOps {
             this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin), 'reminder')
           }
           ctx.fullTest.yieldResource()
+          ctx.checkSetup.yieldResource()
           if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
           // 已交给 reviewer 的合并请求：记为合并暂缓（资源回到共享后由暂缓机制通知继续），并让 reviewer 做完手上这个就停
           const reviewIds = (await ctx.board.listTasks('review')).map((t) => t.id)
@@ -517,6 +518,7 @@ export class ResourceOps {
             await this.resumeFromLock(ctx, t, `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）`).catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
           }
           void ctx.mergeDefer.tick().catch((err: unknown) => console.error('[资源] 恢复暂缓的合并失败：', errMsg(err)))
+          void ctx.checkSetup.tick().catch((err: unknown) => console.error('[资源] 恢复试跑失败：', errMsg(err)))
           void ctx.fullTest.tick().catch((err: unknown) => console.error('[资源] 恢复全量测试失败：', errMsg(err)))
         }
         await this.h.checkDispatch()
@@ -543,8 +545,8 @@ export class ResourceOps {
   }
 }
 
-/** 挂起原因摘要（通知 architect 用） */
+/** 挂起原因摘要（通知 Architect 用） */
 function blockedDetail(t: Task): string {
   const w = waitingFor(t)
-  return [w.tasks.length ? `等任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `等讨论 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；') || '无原因'
+  return [w.tasks.length ? `等任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `等话题 ${w.discussions.join('、')}` : '', w.reason ?? ''].filter(Boolean).join('；') || '无原因'
 }

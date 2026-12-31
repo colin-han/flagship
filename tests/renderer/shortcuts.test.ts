@@ -24,7 +24,7 @@ const monitor = (name: string, o: Partial<MonitorConfig> = {}): MonitorView => (
 const sched = (id: string, archived = false): Scheduler => ({ id, name: `s-${id.slice(2)}`, title: id, enabled: true, archived, createdBy: 'triage', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', priority: 'P2' }, skipIfOpen: true, body: '' })
 
 describe('primaryTargets：⌘数字编号', () => {
-  it('讨论在前、任务在后；已归档讨论与已合并 / 已完成任务不编号；review 任务也编号', () => {
+  it('话题在前、任务在后；已归档话题与已合并 / 已完成任务不编号；review 任务也编号', () => {
     const t = primaryTargets(
       [disc('D-1', 'needs-user'), disc('D-2', 'settled', { updatedAt: '2026-02-01T10:00:00Z' }), disc('D-3', 'discussing')],
       [],
@@ -39,11 +39,11 @@ describe('primaryTargets：⌘数字编号', () => {
     expect(refs).not.toContain('TK-4')
     expect(refs).not.toContain('TK-5')
   })
-  it('置顶讨论排在最前', () => {
+  it('置顶话题排在最前', () => {
     const t = primaryTargets([disc('D-1', 'needs-user'), disc('D-2', 'discussing', { pinned: true })], [], [], NOW, false)
     expect(t.map((x) => x.ref)).toEqual(['D-2', 'D-1'])
   })
-  it('3 个讨论后 ⌘4 是第一个任务', () => {
+  it('3 个话题后 ⌘4 是第一个任务', () => {
     const t = primaryTargets([disc('D-1'), disc('D-2'), disc('D-3')], [], [task('TK-1', 'in_progress')], NOW, false)
     expect(t[3]?.ref).toBe('TK-1')
     expect(numberMap(t).get('TK-1')).toBe(4)
@@ -55,7 +55,7 @@ describe('primaryTargets：⌘数字编号', () => {
     expect(t).toHaveLength(9)
     expect(numberMap(t).has('TK-3')).toBe(false)
   })
-  it('讨论总聚焦回复框；任务只有留言开放时才聚焦（review 只打开面板）', () => {
+  it('话题总聚焦回复框；任务只有留言开放时才聚焦（review 只打开面板）', () => {
     const t = primaryTargets([disc('D-1')], [], [task('TK-1', 'in_progress'), task('TK-2', 'todo'), task('TK-3', 'review')], NOW, false)
     expect(t.find((x) => x.ref === 'TK-3')?.focus).toBe(false)
     expect(t.find((x) => x.ref === 'D-1')?.focus).toBe(true)
@@ -71,7 +71,7 @@ describe('primaryTargets：⌘数字编号', () => {
 })
 
 describe('auxTargets：⌥⌘数字编号', () => {
-  it('monitor 在前、scheduler 在后，跳过已归档，只打开详情不聚焦', () => {
+  it('monitor 在前、计划任务 在后，跳过已归档，只打开详情不聚焦', () => {
     const t = auxTargets([monitor('b'), monitor('a'), monitor('old', { archived: true })], [sched('S-2'), sched('S-1'), sched('S-3', true)])
     expect(t.map((x) => x.ref)).toEqual(['monitor:a', 'monitor:b', 'S-1', 'S-2'])
     expect(t.every((x) => !x.focus)).toBe(true)

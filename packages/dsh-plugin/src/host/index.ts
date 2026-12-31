@@ -14,7 +14,7 @@ import { DomainStorage, type BoardTables } from '../storage'
 import { BOARD_TOOLS } from '../tools'
 import type { DshAnswer, DshQuestion, PluginDiscussion, PluginEvent, TrackedQuestion } from '../types'
 
-// Flagship 讨论组件的 DSH host 插件（D-108 M1）。只做接线：存储域、模型工具、提示词段、提问接管、tab 的 HTTP 路由。
+// Flagship 话题组件的 DSH host 插件（D-108 M1）。只做接线：存储域、模型工具、提示词段、提问接管、tab 的 HTTP 路由。
 // 用到的 DSH 接口与行为见 docs/requirements/dsh-integration.md §9（TK-504 实测）。
 
 export const name = '@flagship/dsh-plugin'
@@ -127,7 +127,7 @@ export function apply(ctx: HostContext): void {
   const log = ctx.logger?.('flagship-board')
 
   const need = (): Opened => {
-    if (!opened) throw new Error('Flagship 讨论存储还没就绪')
+    if (!opened) throw new Error('Flagship 话题存储还没就绪')
     return opened
   }
   const boardFor = (workspaceId: string): WorkspaceBoard => new WorkspaceBoard(new DomainStorage(need().tables, workspaceId), mutex)
@@ -168,7 +168,7 @@ export function apply(ctx: HostContext): void {
       if (s === skip || workspaceOfSession(s)?.id !== workspaceId) continue
       try {
         const agent = await agentOf(s)
-        agent?.followup(createUserMessage({ content: [{ type: 'text', text: `[Flagship 讨论] ${text}` }], source: { kind: 'user' } }))
+        agent?.followup(createUserMessage({ content: [{ type: 'text', text: `[Flagship 话题] ${text}` }], source: { kind: 'user' } }))
       } catch (e) {
         log?.warn(`通知订阅者 ${s} 失败：`, e)
       }
@@ -226,9 +226,9 @@ export function apply(ctx: HostContext): void {
             output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
             async execute(args, exec: ToolExecution) {
               const session = exec.agent?.id
-              if (!session) throw new Error('讨论工具需要在会话里调用')
+              if (!session) throw new Error('话题工具需要在会话里调用')
               const ws = workspaceOfSession(String(session))
-              if (!ws) throw new Error('当前会话不属于任何 workspace，没有讨论区')
+              if (!ws) throw new Error('当前会话不属于任何 workspace，没有话题区')
               return tool.run({ board: boardFor(ws.id), session: String(session), touch: async (id) => {
                     await need().focus.put(String(session), { discussionId: id, at: new Date().toISOString() })
                   } }, args)
@@ -240,7 +240,7 @@ export function apply(ctx: HostContext): void {
     }
   })
 
-  // 4. 接管 ask_user_question：必须前置注册，否则浏览器卡片的转发监听器先认领（TK-504 §9.1）
+  // 4. 接管 ask_user_question：必须前置注册，否则浏览器卡片的转发监听器先接走（TK-504 §9.1）
   ctx.on(
     'user-questions/request',
     async (req, next) => {
@@ -252,7 +252,7 @@ export function apply(ctx: HostContext): void {
     { prepend: true }
   )
 
-  // 5. 用户在 DSH 原生卡片里答了迟到的提问：讨论里同步记一条
+  // 5. 用户在 DSH 原生卡片里答了迟到的提问：话题里同步记一条
   ctx.on('session/event', (_session, event) => {
     if (event?.type !== 'user/message' || event.data?.source?.kind !== 'user-question-reply') return
     const callId = event.data.source.callId

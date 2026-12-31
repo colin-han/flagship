@@ -17,7 +17,7 @@ export const DRAWER_BESIDE_MIN_CENTER = DRAWER_MIN_WIDTH + 240
 
 /**
  * 主入口输入框获得焦点时是否关闭详情面板（TK-196）：面板开着（detailRef 非空）就关；没开则不动（不触发多余更新）。
- * 只用于主入口输入框的 onFocus——讨论 / 任务详情面板内部的输入框获得焦点时不调用，不会关掉自己所在的面板。
+ * 只用于主入口输入框的 onFocus——话题 / 任务详情面板内部的输入框获得焦点时不调用，不会关掉自己所在的面板。
  */
 export const shouldCloseDrawerOnMainFocus = (detailRef: string | null, pinned = false): boolean => detailRef !== null && !pinned
 
@@ -134,7 +134,7 @@ export function splitFocusDirection(e: { key: string; metaKey: boolean; ctrlKey:
 /** 当前焦点元素是否在详情面板内（⌘W 据此决定是关面板还是关窗口）。 */
 export const isFocusInDrawer = (active: { closest(selector: string): unknown } | null): boolean => active !== null && active.closest('.drawer') !== null
 
-/** 详情面板标题栏的 Pin 目标（TK-354）：只有讨论可 Pin（已绑定仓库文件的讨论同样，D-74）；其余面板没有 Pin 功能，返回 null（不显示按钮、快捷键不生效）。 */
+/** 详情面板标题栏的 Pin 目标（TK-354）：只有话题可 Pin（已绑定仓库文件的话题同样，D-74）；其余面板没有 Pin 功能，返回 null（不显示按钮、快捷键不生效）。 */
 export type DetailPinTarget = { id: string; pinned: boolean }
 
 export function detailPinTarget(ref: string | null, discussions: readonly { id: string; pinned?: boolean }[]): DetailPinTarget | null {
@@ -151,7 +151,7 @@ export const isPinToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: 
 export const isSplitToggleKey = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; code: string }, isMac: boolean): boolean =>
   (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Backslash'
 
-/** 讨论详情标题（TK-396）：`D-n 标题`；标题里已带的 `D-n` 前缀去掉，避免显示成「D-50 D-50 …」。 */
+/** 话题详情标题（TK-396）：`D-n 标题`；标题里已带的 `D-n` 前缀去掉，避免显示成「D-50 D-50 …」。 */
 export function discussionPanelTitle(d: { id: string; title: string }): string {
   const rest = d.title.trim()
   // 前缀后必须是分隔符或结尾：D-5 不能误吃 D-50 的前缀

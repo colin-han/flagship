@@ -1,5 +1,5 @@
 /**
- * 讨论里的选择题表单（TK-223）：结构化题目 ↔ 讨论正文 markdown 的纯函数。
+ * 话题里的选择题表单（TK-223）：结构化题目 ↔ 话题正文 markdown 的纯函数。
  *
  * 一条带表单的正文 = 前文 + 可读 markdown（题干 + 编号选项，agent 用 discussion_get 读到的仍是人话）+ 隐藏注释 `<!-- flagship-form {JSON} -->`。
  * 界面靠隐藏注释渲染表单；提交时组装成普通回复，末尾附 `<!-- flagship-form-answer {JSON} -->`，其中 form 指向表单所在条目。
@@ -34,7 +34,7 @@ const READABLE_END = '<!-- /flagship-form-readable -->'
 const FORM_RE = /<!--\s*flagship-form\s+(\{[\s\S]*?\})\s*-->/
 const ANSWER_RE = /<!--\s*flagship-form-answer\s+(\{[\s\S]*?\})\s*-->/
 
-/** 表单所在位置的标识：问题陈述为 `question`，讨论记录第 i 条为 `entry-<i>`。 */
+/** 表单所在位置的标识：正文为 `question`，讨论记录第 i 条为 `entry-<i>`。 */
 export const QUESTION_FORM_KEY = 'question'
 export const entryFormKey = (index: number): string => `entry-${index}`
 
@@ -182,7 +182,7 @@ function answerText(q: FormQuestion, a: FormAnswer): string {
 }
 
 /**
- * 组装答复（普通讨论回复）：每题一行，末尾可附补充，最后是 answer 注释（含所选下标，供只读回显）。
+ * 组装答复（普通话题回复）：每题一行，末尾可附补充，最后是 answer 注释（含所选下标，供只读回显）。
  * formKey = 表单所在位置（QUESTION_FORM_KEY / entryFormKey(i)）。
  */
 export function assembleAnswer(formKey: string, questions: readonly FormQuestion[], answers: FormAnswers, note: string): string {

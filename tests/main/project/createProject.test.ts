@@ -180,7 +180,7 @@ describe('createProject', () => {
     expect(trusted).toEqual([repo])
     const got = await store.get('demo')
     expect(got).toEqual(saved(cfg))
-    // 新项目直接分配编号：architect → W-0，worker-N → W-N；显示名按模型
+    // 新项目直接分配编号：Architect → W-0，worker-N → W-N；显示名按模型
     expect(got?.sessions.filter((s) => s.workerId !== undefined).map((s) => [s.role, s.workerId, s.displayName])).toEqual([
       ['architect', 0, 'Architect'],
       ['worker-1', 1, 'W-OPUS-1'],
@@ -229,7 +229,7 @@ describe('createProject', () => {
     const cfg: ProjectConfig = { ...project(), sessions: project().sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) }
     await createProject(cfg, deps())
     expect(await git(path.join(tmp, 'wts', 'worker-1'), 'branch', '--show-current')).toBe('demo/worker-1')
-    expect(await exists(path.join(tmp, 'wts', 'architect'))).toBe(false) // architect 用主工作目录，不再有自己的 worktree
+    expect(await exists(path.join(tmp, 'wts', 'architect'))).toBe(false) // Architect 用主工作目录，不再有自己的 worktree
     expect(await git(integration, 'branch', '--show-current')).toBe('develop')
     expect(await git(integration, 'status', '--porcelain')).toBe('')
     expect(await git(integration, 'rev-list', '--count', 'main..develop')).toBe('1')
@@ -243,7 +243,7 @@ describe('createProject', () => {
   describe('TK-519 与 TK-50 叠加：主工作分支还不存在、仓库目录检出的是别的分支', () => {
     const preflightDeps: PreflightDeps = { usedBy: async () => [], claude: async () => ({ available: true }) }
     const files: PreflightFixId[] = ['gitignore', 'claudeMd']
-    /** architect 用主工作目录的配置（主工作分支 feature/y） */
+    /** Architect 用主工作目录的配置（主工作分支 feature/y） */
     const cfgOf = (): ProjectConfig => ({ ...project('feature/y'), sessions: project('feature/y').sessions.map((s) => (s.role === 'architect' ? { ...s, cwd: 'integration' as const } : s)) })
     const req = (): { repoPath: string; mainBranch: string; worktreeRoot: string } => ({ repoPath: repo, mainBranch: 'feature/y', worktreeRoot: path.join(tmp, 'wts') })
     /** 主工作目录：检出主工作分支 feature/y，里面有补全提交（相对基线 trunk 多一个提交），工作区干净；仓库目录（main）没有被动过 */
@@ -340,7 +340,7 @@ describe('createProject', () => {
       tasks: [{ title: '搭骨架', body: '## 背景\n…', priority: 'P0' as const, level: 4 as const }]
     }
 
-    it('全新项目：D-1 用需求初稿，写入首批讨论与任务；重复调用不重复写', async () => {
+    it('全新项目：D-1 用需求初稿，写入首批话题与任务；重复调用不重复写', async () => {
       await createProject(project(), deps(), { seed })
       await createProject(project(), deps(), { seed })
       const board = boardFor(project())
@@ -361,7 +361,7 @@ describe('createProject', () => {
       expect(await exists(paths.projectDir('demo'))).toBe(false)
     })
 
-    it('写首批内容中途失败：回滚项目目录，不留半截项目，之后可重试', async () => {
+    it('写首批内容中途失败：回滚项目数据目录，不留半截项目，之后可重试', async () => {
       const failing = (): CreateProjectDeps => ({
         ...deps(),
         boardFor: (cfg) => {
@@ -385,7 +385,7 @@ describe('createProject', () => {
       expect((await boardFor(project()).listTasks()).map((t) => t.title)).toEqual(['搭骨架'])
     })
 
-    it('已有项目再次创建：不写首批内容，失败也不删项目目录', async () => {
+    it('已有项目再次创建：不写首批内容，失败也不删项目数据目录', async () => {
       await createProject(project(), deps())
       await createProject(project(), deps(), { seed })
       expect((await boardFor(project()).listDiscussions()).map((d) => d.id)).toEqual(['D-1'])

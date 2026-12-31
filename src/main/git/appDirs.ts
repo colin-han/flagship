@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, VERIFY_DIR_NAME, parentDirName } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, TRIAL_DIR_NAME, VERIFY_DIR_NAME, parentDirName } from '../../shared/roles'
 import type { ProjectConfig } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
 
 /**
- * app 管理的目录（docs/requirements/domain-models.md「模型 5」）：合并目录、全量测试目录、验证目录、父任务目录。
+ * app 管理的目录（docs/requirements/domain-models.md「模型 5」）：合并目录、全量测试目录、验证目录、试跑目录、父任务目录。
  * 都是 `<worktreeRoot>` 下的 git worktree。归属登记、重名判断、列目录、建立、会不会丢东西、要不要重装依赖只在这里判断；
  * 各目录自己的做法（搬迁、清理、何时删）在 review/mergeDir.ts、fullTest/fullTestDir.ts、review/parentDirs.ts。
  *
@@ -20,6 +20,7 @@ export interface AppDirKind {
 export const MERGE_DIR: AppDirKind = { name: MERGE_DIR_NAME, label: '合并目录', file: 'merge-dir.json' }
 export const FULL_TEST_DIR: AppDirKind = { name: FULL_TEST_DIR_NAME, label: '全量测试目录', file: 'full-test-dir.json' }
 export const VERIFY_DIR: AppDirKind = { name: VERIFY_DIR_NAME, label: '合并前验证目录', file: 'verify-dir.json' }
+export const TRIAL_DIR: AppDirKind = { name: TRIAL_DIR_NAME, label: '试跑目录', file: 'check-trial-dir.json' }
 /** 父任务目录每个父任务一个，共用一个登记文件：`{ 任务号: { gone?, … } }` */
 export const PARENT_DIRS_FILE = 'parent-dirs.json'
 
@@ -51,7 +52,7 @@ function parentIds(file: string, gone: boolean): string[] {
 export function ownedAppDirs(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>, o: { gone?: boolean; groups?: readonly AppDirGroup[] } = {}): AppDir[] {
   const groups = o.groups ?? ['merge', 'test', 'parent']
   const at = (name: string): AppDir => ({ role: name, dir: join(cfg.worktreeRoot, name) })
-  const fixed = [...(groups.includes('merge') ? [MERGE_DIR] : []), ...(groups.includes('test') ? [FULL_TEST_DIR, VERIFY_DIR] : [])]
+  const fixed = [...(groups.includes('merge') ? [MERGE_DIR] : []), ...(groups.includes('test') ? [FULL_TEST_DIR, VERIFY_DIR, TRIAL_DIR] : [])]
   const out = fixed.filter((k) => !nameTaken(cfg, k.name) && existsSync(join(projectDir, k.file))).map((k) => at(k.name))
   if (groups.includes('parent')) out.push(...parentIds(join(projectDir, PARENT_DIRS_FILE), o.gone === true).map((id) => at(parentDirName(id))))
   return out

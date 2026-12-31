@@ -5,7 +5,7 @@ import type { TaskStatus } from '../src'
 const t = (id: string, status: TaskStatus, dependsOn?: string[]): { id: string; status: TaskStatus; dependsOn?: string[] } => ({ id, status, ...(dependsOn ? { dependsOn } : {}) })
 
 describe('dependencyState', () => {
-  it('merged / released / done 算满足；todo / in_progress / review 未满足；cancelled 阻塞；不存在算未满足', () => {
+  it('merged / released / done 算满足；todo / in_progress / review 未满足；cancelled 挂起；不存在算未满足', () => {
     const all = [t('TK-1', 'merged'), t('TK-2', 'released'), t('TK-3', 'done'), t('TK-4', 'in_progress'), t('TK-5', 'cancelled'), t('TK-6', 'review')]
     expect(dependencyState({ dependsOn: ['TK-1', 'TK-2', 'TK-3'] }, all)).toMatchObject({ satisfied: true, unmet: [], cancelled: [] })
     expect(dependencyState({ dependsOn: ['TK-1', 'TK-4', 'TK-6'] }, all)).toMatchObject({ satisfied: false, unmet: ['TK-4', 'TK-6'] })
@@ -14,12 +14,12 @@ describe('dependencyState', () => {
     expect(dependencyState({}, all).satisfied).toBe(true)
   })
 
-  it('label：没有依赖为 undefined；显示未满足 / 已满足 / 已阻塞', () => {
+  it('label：没有依赖为 undefined；显示未满足 / 已满足 / 已挂起', () => {
     const all = [t('TK-1', 'merged'), t('TK-2', 'todo'), t('TK-3', 'cancelled')]
     expect(dependencyLabel({}, all)).toBeUndefined()
     expect(dependencyLabel({ dependsOn: ['TK-1'] }, all)).toBe('⛓ 依赖 TK-1（已满足）')
     expect(dependencyLabel({ dependsOn: ['TK-1', 'TK-2'] }, all)).toBe('⛓ 依赖 TK-1, TK-2（未满足：等待 TK-2）')
-    expect(dependencyLabel({ dependsOn: ['TK-3'] }, all)).toContain('已阻塞：TK-3 已取消')
+    expect(dependencyLabel({ dependsOn: ['TK-3'] }, all)).toContain('已挂起：TK-3 已取消')
   })
 })
 

@@ -5,7 +5,7 @@ import { waitForMcpConfig } from './mcpConfig'
 
 /**
  * 归档前沟通（docs/requirements/project-archive.md §11）的 e2e 辅助：claude 是 stub，不会自己干活，
- * 这里用项目 architect 会话的 MCP 配置（token 与地址）直接调工具，模拟 architect 提交清单并定论——走的是同一条服务端路径。
+ * 这里用项目 Architect 会话的 MCP 配置（token 与地址）直接调工具，模拟 Architect 提交清单并定论——走的是同一条服务端路径。
  */
 
 let rpcSeq = 0
@@ -24,10 +24,10 @@ export async function sessionCall(app: AppInstance, slug: string, file: RegExp, 
   return text
 }
 
-/** 以 architect 身份调用。 */
+/** 以 Architect 身份调用。 */
 export const architectCall = (app: AppInstance, slug: string, name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, slug, /architect\.json$/, name, args)
 
-/** 等到项目有进行中的归档请求（点「归档」后），返回请求号与讨论号。 */
+/** 等到项目有进行中的归档请求（点「归档」后），返回请求号与话题号。 */
 export async function activeArchiveRequest(app: AppInstance, slug: string): Promise<{ id: string; discussionId: string }> {
   let found: { id: string; discussionId: string } | undefined
   await expect
@@ -44,7 +44,7 @@ export async function activeArchiveRequest(app: AppInstance, slug: string): Prom
   return found as { id: string; discussionId: string }
 }
 
-/** 模拟 architect：提交清单 → 主题写好结论 → 讨论定论（定论后 app 弹确认框）。 */
+/** 模拟 Architect：提交清单 → 正文写好结论 → 话题定论（定论后 app 弹确认框）。 */
 export async function settleArchivePlan(app: AppInstance, slug: string, plan: { include: Array<{ path: string; reason: string }>; cleanup: Array<{ path: string; reason: string }> } = { include: [], cleanup: [] }): Promise<{ id: string; discussionId: string }> {
   const req = await activeArchiveRequest(app, slug)
   await architectCall(app, slug, 'archive_plan_set', { requestId: req.id, ...plan })

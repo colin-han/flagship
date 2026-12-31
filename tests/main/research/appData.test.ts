@@ -36,7 +36,7 @@ beforeEach(async () => {
 })
 
 describe('app 数据', () => {
-  it('任务、讨论、时间线全文可查，密钥打码', async () => {
+  it('任务、话题、时间线全文可查，密钥打码', async () => {
     const t = await board.createTask({ title: '合成任务', body: `说明 ${SECRET}`, priority: 'P1', createdBy: 'a', level: 3 } as Parameters<BoardStore['createTask']>[0])
     const d = await board.createDiscussion({ title: '合成讨论', body: '正文', createdBy: 'a', needsUser: false })
     await events.append({ actor: 'user', kind: 'user_input', text: `导出 功能 ${SECRET}` })

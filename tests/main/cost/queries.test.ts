@@ -60,7 +60,7 @@ describe('costByTask', () => {
     expect(r.tasks[0].totals.messages).toBe(3) // worker-1 的 a、b（窗口 1–10）+ reviewer 的 c（窗口 10–14）
     expect(r.tasks[0].byAgent.map((x) => x.role).sort()).toEqual(['reviewer', 'worker-1'])
     expect(r.categories.scheduling.messages).toBe(1) // triage
-    expect(r.categories.architecture.messages).toBe(1) // architect 无任务操作
+    expect(r.categories.architecture.messages).toBe(1) // Architect 无任务操作
     expect(r.categories.unattributed.messages).toBe(1) // worker-2 无窗口
   })
 })
@@ -74,7 +74,7 @@ describe('costTimeline', () => {
     expect(t.series[0].points.reduce((a, p) => a + p.tokens, 0)).toBe(6_000_000)
   })
 
-  it('series=module：triage / architect / reviewer / worker（合计）；expandWorkers 展开', () => {
+  it('series=module：triage / Architect / reviewer / worker（合计）；expandWorkers 展开', () => {
     const q = { range: {}, groupBy: 'day' as const, series: 'module' as const }
     expect(costTimeline([project()], q).series.map((s) => s.key)).toEqual(['architect', 'reviewer', 'triage', 'worker'])
     expect(costTimeline([project()], { ...q, expandWorkers: true }).series.map((s) => s.key)).toEqual(['architect', 'reviewer', 'triage', 'worker-1', 'worker-2'])

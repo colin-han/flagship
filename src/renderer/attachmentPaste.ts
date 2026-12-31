@@ -23,7 +23,7 @@ export interface IngestResult {
 }
 
 /**
- * 粘贴 / 拖放文件的公共逻辑（主入口、讨论回复框、任务留言框共用）：
+ * 粘贴 / 拖放文件的公共逻辑（主入口、话题回复框、任务留言框共用）：
  * 从 Finder 复制的文件把绝对路径放进文本；剪贴板里的截图经 saveAttachment 存进项目附件目录，文本里放 `[Image #n]` 占位符。
  */
 export async function ingestFiles(files: readonly File[], deps: IngestDeps): Promise<IngestResult> {

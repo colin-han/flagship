@@ -10,7 +10,7 @@ import { defaultGit } from '../../../src/main/update/selfUpdate'
 import type { DirEntry } from '../../../src/shared/fileRefs'
 
 describe('parseStatusZ（TK-610）', () => {
-  it('各种状态归到一个字母；重命名跳过原路径；嵌套仓库目录不算', () => {
+  it('各种状态归到一个字母；重命名跳过原路径；子仓库目录不算', () => {
     const out = [' M a', 'A  b', '?? c', 'R  new', 'old', 'UU d', ' D e', 'AM f', '?? sub/', ''].join('\0')
     expect(parseStatusZ(out, 'p/')).toEqual([
       { path: 'p/a', kind: 'M' },

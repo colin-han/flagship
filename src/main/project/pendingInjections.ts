@@ -24,7 +24,7 @@ export interface PendingInjection {
 }
 
 /**
- * 待投递注入的落盘存储：`<项目目录>/pending-injections.json`。
+ * 待投递注入的落盘存储：`<项目数据目录>/pending-injections.json`。
  * 入队时 add、投递后 remove，写入经同一条串行链 + 文件锁 + 原子替换，app 重启后由 load 取回。
  * 读不出来（损坏 / 不存在）按空处理；写失败只上报，不影响内存队列。
  */

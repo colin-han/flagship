@@ -3,7 +3,7 @@ import { eventAction } from '../shared/eventAction'
 import { WATCHDOG_PREFIX } from './watchdog'
 import { AGENT_CONFIRM_PREFIX, AGENT_NOTIFY_REF_PREFIX } from '../shared/agentControl'
 
-/** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：讨论 D-n、任务 TK-n 或 `session:<会话名>`。 */
+/** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：话题 D-n、任务 TK-n 或 `session:<会话名>`。 */
 export interface NotificationCandidate {
   /** 去重键：同一对象的同类通知 1 分钟内只发一次 */
   key: string
@@ -15,8 +15,8 @@ export interface NotificationCandidate {
 const USER_ACTOR = 'user'
 
 /**
- * 事件 → 通知（同步可判定的三类）：讨论变为 needs-user、合并被驳回（冲突或检查失败）、会话失败 / 环境自检不一致。
- * 用户自己的操作不通知；讨论创建时是否 needs-user 事件里没有，由调用方查看板后用 {@link needsUserCandidate}。
+ * 事件 → 通知（同步可判定的三类）：话题变为 needs-user、合并被打回（冲突或检查失败）、会话失败 / 环境自检不一致。
+ * 用户自己的操作不通知；话题创建时是否 needs-user 事件里没有，由调用方查看板后用 {@link needsUserCandidate}。
  */
 export function classifyEvent(e: FlagshipEvent, projectName: string, sessionNames: ReadonlySet<string>): NotificationCandidate | undefined {
   if (e.actor === USER_ACTOR) return undefined

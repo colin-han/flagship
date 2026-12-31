@@ -28,7 +28,7 @@ const emptyForm = (): NewProjectFormValues => ({
 })
 
 describe('repoPrefillOf：设置文件 → 表单字段', () => {
-  it('只填表单里有的字段：名称、目标、发布分支、图标、初始化命令、合并前检查、模型 Profile', () => {
+  it('只填表单里有的字段：名称、目标、发布分支、图标、初始化命令、合并检查、模型 Profile', () => {
     const file = fileOf({
       name: '仓库里的项目',
       goal: '来自文件的目标',
@@ -48,7 +48,7 @@ describe('repoPrefillOf：设置文件 → 表单字段', () => {
       mergeChecks: { ...EMPTY_MERGE_CHECKS_FORM, commands: 'yarn lint\nyarn typecheck', notes: '合并前必须通过' },
       modelProfile: 'Fast'
     })
-    expect(plan.fields.map((k) => REPO_PREFILL_LABELS[k])).toEqual(['名称', '项目目标', '发布分支', '项目图标', 'worktree 初始化命令', '合并前检查', '模型 Profile'])
+    expect(plan.fields.map((k) => REPO_PREFILL_LABELS[k])).toEqual(['名称', '项目目标', '发布分支', '项目图标', 'worktree 初始化命令', '合并检查', '模型 Profile'])
     expect(plan.skipped).toEqual([])
   })
 

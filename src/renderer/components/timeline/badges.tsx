@@ -43,7 +43,7 @@ export function InputStatusLine({ status }: { status: InputStatus }): React.JSX.
   )
 }
 
-const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', processing: '只先回了一句，还没给结果，点击跳到那句话', replied: '已回复，点击跳到回应', created: '已转成讨论 / 任务，点击打开' }
+const STATUS_TITLE: Record<InputStatus['kind'], string> = { routed: '已转交，等待处理', working: '收件人正忙，还没有给出回应', busy: '消息已写进会话，收件人做完当前这一步就会读到', processing: '只先回了一句，还没给结果，点击跳到那句话', replied: '已回复，点击跳到回应', created: '已转成话题 / 任务，点击打开' }
 
 /** 当前项目是否打开了「消息直达 Architect」（TK-555）。 */
 export const useDirectMode = (): boolean => useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.directToArchitect === true)

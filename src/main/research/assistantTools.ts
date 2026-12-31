@@ -61,12 +61,12 @@ export function registerAssistantTools(server: McpServer, ctx: AssistantToolCont
 
   server.registerTool('task_list', { description: '本项目的任务，每行一个；status 如 todo / in_progress / review / merged / released', inputSchema: { status: z.string().optional() } }, ({ status }) => run(() => ctx.data.taskList(status)))
   server.registerTool('task_get', { description: '任务全文，含进展记录与留言', inputSchema: { id: z.string().regex(/^TK-\d+$/) } }, ({ id }) => run(() => ctx.data.task(id)))
-  server.registerTool('discussion_list', { description: '本项目的讨论，每行一个；status 如 needs-user / discussing / settled', inputSchema: { status: z.string().optional() } }, ({ status }) => run(() => ctx.data.discussionList(status)))
-  server.registerTool('discussion_get', { description: '讨论全文：主题与讨论记录', inputSchema: { id: z.string().regex(/^D-\d+$/) } }, ({ id }) => run(() => ctx.data.discussion(id)))
-  server.registerTool('timeline_search', { description: '搜索本项目时间线（用户与各会话的消息、任务与讨论的变化）；多个词用空格隔开，要同时出现', inputSchema: { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(200).optional().describe('缺省 50') } }, ({ query, limit }) => run(() => ctx.data.timeline(query, limit ?? 50)))
+  server.registerTool('discussion_list', { description: '本项目的话题，每行一个；status 如 needs-user / discussing / settled', inputSchema: { status: z.string().optional() } }, ({ status }) => run(() => ctx.data.discussionList(status)))
+  server.registerTool('discussion_get', { description: '话题全文：正文与讨论记录', inputSchema: { id: z.string().regex(/^D-\d+$/) } }, ({ id }) => run(() => ctx.data.discussion(id)))
+  server.registerTool('timeline_search', { description: '搜索本项目时间线（用户与各会话的消息、任务与话题的变化）；多个词用空格隔开，要同时出现', inputSchema: { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(200).optional().describe('缺省 50') } }, ({ query, limit }) => run(() => ctx.data.timeline(query, limit ?? 50)))
   server.registerTool('app_log', { description: 'app 自己的日志。不给 file 列出有哪些；给了 file 返回末尾的行，contains 只留含这段文字的', inputSchema: { file: z.string().max(200).optional(), contains: z.string().max(200).optional(), lines: z.number().int().min(1).max(1000).optional().describe('缺省 200') } }, ({ file, contains, lines }) => run(() => ctx.data.log(file, { ...(contains !== undefined ? { contains } : {}), lines: lines ?? 200 })))
 
-  server.registerTool('export_data', { description: '要用脚本统计时，先导出本项目的数据（已打码的副本，每行一个 JSON），脚本里在 $DATA 目录下。timeline 时间线、tasks 任务、discussions 讨论、usage 模型用量、runs 执行统计、commits 提交', inputSchema: { kinds: z.array(z.enum(EXPORT_KINDS)).min(1) } }, ({ kinds }) => run(() => ctx.exportData(kinds)))
+  server.registerTool('export_data', { description: '要用脚本统计时，先导出本项目的数据（已打码的副本，每行一个 JSON），脚本里在 $DATA 目录下。timeline 时间线、tasks 任务、discussions 话题、usage 模型用量、runs 执行统计、commits 提交', inputSchema: { kinds: z.array(z.enum(EXPORT_KINDS)).min(1) } }, ({ kinds }) => run(() => ctx.exportData(kinds)))
   server.registerTool(
     'run_script',
     {

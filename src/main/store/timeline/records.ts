@@ -3,7 +3,7 @@ import type { Attachment, FlagshipEvent } from '../../../shared/types'
 
 /**
  * 时间线记录（docs/requirements/unified-timeline.md §5）与旧格式之间的转换。纯函数，不碰数据库和文件。
- * 旧格式有三种：events.jsonl 的一行、讨论正文里的一条讨论记录、任务 frontmatter 里的一条留言。
+ * 旧格式有三种：events.jsonl 的一行、话题文件里的一条讨论记录、任务 frontmatter 里的一条留言。
  */
 
 export type EntryType = 'message' | 'event'
@@ -53,7 +53,7 @@ export interface Entry {
   attachments: Attachment[]
 }
 
-/** 沟通消息；其余都是进展。question_to_user 只是「有一个新讨论在等回答」，题目本身在讨论记录里。 */
+/** 沟通消息；其余都是进展。question_to_user 只是「有一个新话题在等回答」，题目本身在讨论记录里。 */
 const MESSAGE_KINDS: ReadonlySet<string> = new Set(['user_input', 'message_to_user', 'post_to_user'])
 const OBJECT_REF = /^(D|TK|S|M|P)-\d+$/
 
@@ -110,7 +110,7 @@ export function decodeEvent(r: Pick<Entry, 'seq' | 'ts' | 'kind' | 'author' | 'b
   return out as unknown as FlagshipEvent
 }
 
-/** 讨论记录或任务留言。event 是写它时一起记的那条事件（“回复讨论 D-n”“在 TK-n 留言 #k”），合成同一条。 */
+/** 讨论记录或任务留言。event 是写它时一起记的那条事件（“回复话题 D-n”“在 TK-n 留言 #k”），合成同一条。 */
 export interface LogRecord {
   object: string
   no: number
@@ -150,20 +150,20 @@ export function encodeLog(r: LogRecord, seq: number, ts: string, event?: Flagshi
   }
 }
 
-/** 答复指向的题目在讨论记录里的下标（从 0 起）；不是答复、或题目在主题里时返回 undefined。 */
+/** 答复指向的题目在讨论记录里的下标（从 0 起）；不是答复、或题目在正文里时返回 undefined。 */
 export function answeredIndex(body: string): number | undefined {
   const m = /^entry-(\d+)$/.exec(parseAnswer(body)?.form ?? '')
   return m ? Number(m[1]) : undefined
 }
 
-// ---------- 讨论正文 ----------
+// ---------- 话题全文 ----------
 
 const HEADING = '## 讨论记录'
 const ENTRY_HEAD = /^### (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) · (\S.*?)\s*$/
 const FENCE = /^\s*(```|~~~)/
 
 export interface SplitLog {
-  /** 第一条记录之前的部分（主题、`## 讨论记录` 标题），去掉了结尾空白 */
+  /** 第一条记录之前的部分（正文、`## 讨论记录` 标题），去掉了结尾空白 */
   base: string
   entries: Array<DiscussionEntry & Pick<LogData, 'raw' | 'lead'>>
 }
@@ -172,7 +172,7 @@ const headLine = (at: string, author: string): string => `### ${at} · ${author}
 const canonical = (e: DiscussionEntry): string => `${headLine(e.at, e.author)}\n\n${e.body}`
 
 /**
- * 把讨论正文切成主题部分和逐条记录。切分规则与界面用的 parseDiscussionBody 相同，但**保留原文**：
+ * 把话题全文切成正文部分和逐条记录。切分规则与界面用的 parseDiscussionBody 相同，但**保留原文**：
  * joinLog(splitLog(body)) 与 body 逐字相同。没有 `## 讨论记录` 标题或一条记录都没有时返回 undefined。
  */
 export function splitLog(body: string): SplitLog | undefined {
@@ -205,14 +205,14 @@ export function splitLog(body: string): SplitLog | undefined {
   return { base, entries }
 }
 
-/** 主题部分加逐条记录 → 讨论正文；没有记录时原样返回 base。 */
+/** 正文部分加逐条记录 → 话题全文；没有记录时原样返回 base。 */
 export function joinLog(base: string, entries: SplitLog['entries']): string {
   if (entries.length === 0) return base
   const last = entries.length - 1
   return base.trimEnd() + (entries[0]?.lead ?? '\n\n') + entries.map((e, i) => e.raw ?? (i === last ? `${canonical(e)}\n` : `${canonical(e).trimEnd()}\n\n`)).join('')
 }
 
-/** 讨论文件里第一条记录之前的部分（记录存进数据库后，文件只留这一段）。 */
+/** 话题文件里第一条记录之前的部分（记录存进数据库后，文件只留这一段）。 */
 export const logBase = (body: string): string => {
   // 平时文件里已经只有这一段，不必逐行切分
   const at = body.indexOf(HEADING)

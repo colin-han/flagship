@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 import { settleArchivePlan } from './helpers/archive'
 
 /**
- * 总览窗口的「归档」按钮（TK-521）：点项目卡片上的「归档」→ 归档请求（§11：模拟 architect 提交清单并定论）→ 清单确认框（未提交改动列在打包清单里）
+ * 总览窗口的「归档」按钮（TK-521）：点项目卡片上的「归档」→ 归档请求（§11：模拟 Architect 提交清单并定论）→ 清单确认框（未提交改动列在打包清单里）
  * → 确认 → 项目被归档（从总览消失）、worktree 目录删除；不打开 / 切换项目主窗口。
  */
 

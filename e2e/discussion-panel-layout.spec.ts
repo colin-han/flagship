@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论详情面板布局（TK-396）：去掉「上一个 / 下一个问题」按钮行（快捷键保留）；状态、发起、参与同一行；
+ * 话题详情面板布局（TK-396）：去掉「上一个 / 下一个问题」按钮行（快捷键保留）；状态、发起、参与同一行；
  * 待回答提示条与「绑定仓库文件」按钮同一行；标题里的 D-n 只出现一次。
  */
 
@@ -38,7 +38,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Theta 并播种讨论（D-1 带待回答提问、标题重复 D-n；D-2 没有待回答）', async () => {
+test('创建项目 Theta 并播种话题（D-1 带待回答提问、标题重复 D-n；D-2 没有待回答）', async () => {
   await createProjectViaUi(app.window, { name: 'Theta', repoPath: app.env.repoPath })
   const dir = join(app.env.dataDir, 'projects', 'theta', 'discussions')
   mkdirSync(dir, { recursive: true })

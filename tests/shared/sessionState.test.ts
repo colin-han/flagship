@@ -103,7 +103,7 @@ describe('会话在等用户答复时不被打断', () => {
 
   it('后台项目不空闲关闭', async () => {
     const none = { list: async () => [] }
-    const ctx = { board: { listTasks: async () => [] }, schedulers: none, monitors: none, cfg: {}, sessions: { list: () => [waiting] }, appMerge: {}, fullTest: {}, research: {} } as unknown as ProjectContext
+    const ctx = { board: { listTasks: async () => [] }, schedulers: none, monitors: none, cfg: {}, sessions: { list: () => [waiting] }, appMerge: {}, fullTest: {}, checkSetup: {}, research: {} } as unknown as ProjectContext
     expect((await inspectBackground(ctx)).busySessions).toBe(1)
   })
 })

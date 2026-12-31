@@ -57,7 +57,7 @@ export type ExplicitKind = 'mention' | 'config' | 'target' | 'reply' | 'skill'
 export const EXPLICIT_LABEL: Record<ExplicitKind, string> = {
   mention: '@ 会话',
   config: '@ Monitor / 计划任务',
-  target: '@ 讨论 / 任务 / 阶段',
+  target: '@ 话题 / 任务 / 阶段',
   reply: '回复某条消息',
   skill: 'skill 请求'
 }

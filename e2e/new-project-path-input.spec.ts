@@ -82,4 +82,14 @@ test('助手与手动表单都能用变量和 ~ 写路径，项目里存绝对�
   await submit.click()
 
   expect(await storedRepoPath('tau')).toBe(repo)
+
+  // 默认打开的「合并检查」还没配置好（TK-723）：设置页写明任务先不能合并
+  await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+  await page.getByRole('button', { name: '项目菜单' }).click()
+  await page.getByText('项目设置', { exact: true }).click()
+  const settings = page.locator('form.project-settings')
+  await settings.getByTestId('project-nav-merge').click()
+  await expect(settings.getByTestId('check-gate')).toContainText('不能合并')
+  await expect(settings.getByTestId('check-merge')).toHaveAttribute('data-stage', 'configuring')
+  await page.screenshot({ path: screenshotPath('723-new-project-gate') })
 })

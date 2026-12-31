@@ -120,13 +120,13 @@ async function startDemo(origin: number | undefined = 7): Promise<ArchiveRequest
 }
 
 describe('归档前沟通：归档请求', () => {
-  it('没有 architect 的项目退回原流程（direct），不建请求、不建讨论', async () => {
+  it('没有 Architect 的项目退回原流程（direct），不建请求、不建话题', async () => {
     expect(await svc.start(7, 'solo')).toEqual({ kind: 'direct' })
     expect(await store.list()).toEqual([])
     expect(await board.listDiscussions()).toEqual([])
   })
 
-  it('有 architect：建请求与 needs-user 讨论（主题含预检与默认清单），订阅并通知 architect；项目没运行时先拉起；再点「归档」返回同一个请求', async () => {
+  it('有 Architect：建请求与 needs-user 话题（正文含预检与默认清单），订阅并通知 Architect；项目没运行时先拉起；再点「归档」返回同一个请求', async () => {
     const req = await startDemo()
     expect(running).toBe(true)
     expect(req).toMatchObject({ id: 'AR-1', slug: 'demo', status: 'discussing', origin: 7, discussionId: 'D-1' })
@@ -142,7 +142,7 @@ describe('归档前沟通：归档请求', () => {
     expect(await board.listDiscussions()).toHaveLength(1)
   })
 
-  it('讨论定论但还没提交清单：不弹框，提醒 architect 补交；补交后立即弹框', async () => {
+  it('话题定论但还没提交清单：不弹框，提醒 Architect 补交；补交后立即弹框', async () => {
     const req = await startDemo()
     await board.replyDiscussion('D-1', 'demo-architect', '就这样', 'settled')
     await svc.onDiscussionSettled('demo', 'D-1')
@@ -211,7 +211,7 @@ describe('归档前沟通：归档请求', () => {
     expect((await store.get(req.id))?.status).toBe('confirming')
   })
 
-  it('取消：请求结束，讨论用 closed 关闭并写明原因；讨论被别人关闭时请求随之取消', async () => {
+  it('取消：请求结束，话题用 closed 关闭并写明原因；话题被别人关闭时请求随之取消', async () => {
     const req = await startDemo()
     await svc.cancel(req.id)
     expect(await store.get(req.id)).toMatchObject({ status: 'cancelled', cancelReason: '用户取消了归档' })

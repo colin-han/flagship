@@ -136,7 +136,7 @@ export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPla
 /** 设置页的核对结果（TK-702）：problems 是会让请求合并被拒的问题；unknown 是查不了的原因。 */
 export interface RegistrationCheck {
   problems: string[]
-  /** 缺这个仓库、会自动补建的 worker 目录（TK-706） */
+  /** 缺这个仓库、会自动补建的会话目录（TK-706） */
   willMount?: string[]
   /** 里面是独立克隆的会话目录 */
   clones?: Array<{ role: string; name: string }>
@@ -144,7 +144,7 @@ export interface RegistrationCheck {
 }
 
 /**
- * 核对请求合并会不会被拒（只读）：哪些 worker 目录里缺这个仓库、找不到它的本体。工作分支另由远端检查负责。
+ * 核对请求合并会不会被拒（只读）：哪些 worker 会话目录里缺这个仓库、找不到它的本体。工作分支另由远端检查负责。
  * 没有问题返回空列表；查询失败单独给出原因，不当作没问题。
  */
 export async function registrationCheck(
@@ -184,7 +184,7 @@ export async function registrationCheck(
     const fill = usable && (await planFill(git, { root: w.dir, repo, all, mainBranch, places })).state === 'fill'
     ;(fill ? willMount : missing).push(w.role)
   }
-  if (missing.length > 0) problems.push(`这些 worker 目录里缺这个仓库：${missing.join('、')}`)
+  if (missing.length > 0) problems.push(`这些 worker 会话目录里缺这个仓库：${missing.join('、')}`)
   return { problems, ...(willMount.length > 0 ? { willMount } : {}), ...(unknown.length > 0 ? { unknown: unknown.join('；') } : {}) }
 }
 
@@ -292,7 +292,7 @@ async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, re
   return { path: repo.path, branch: subRepoBranch(repo, mainBranch), commit: tip }
 }
 
-/** 查 worker 目录里列表里的每个子仓库；任何一个有问题都抛错并逐个写明。 */
+/** 查 worker 会话目录里列表里的每个子仓库；任何一个有问题都抛错并逐个写明。 */
 export async function collectSubRepoChanges(
   git: GitResultFn,
   input: { root: string; places: SubRepoPlaces; repos: readonly SubRepoConfig[]; mainBranch: string; taskBranch?: string; /** 改了它的任务现在不能合并的原因 */ blocked?: (path: string) => Promise<string | undefined> }

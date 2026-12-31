@@ -82,7 +82,7 @@ const components: Components = {
   },
   // ```mermaid 围栏代码块渲染成图（TK-225）；其他代码块照常
   pre({ node, children }) {
-    // 主题改动标记（TK-570）写在 pre 节点上：转到实际渲染出来的外层元素
+    // 正文改动标记（TK-570）写在 pre 节点上：转到实际渲染出来的外层元素
     const marks = markAttrs(node?.properties)
     const source = mermaidSourceOf(node)
     if (source !== undefined) return <MermaidBlock source={source} marks={marks} />
@@ -101,7 +101,7 @@ const components: Components = {
 
 const urlTransform = (url: string): string => (url.startsWith('file://') || url.startsWith(REF_HREF_PREFIX) || url.startsWith(COORDINATOR_REF_PREFIX) ? url : defaultUrlTransform(url))
 
-export function Markdown({ children, changes, coordinatorSlugs }: { children: string; /** 主题改动标记（TK-570）：按它给块元素打 data 属性 */ changes?: TopicChanges; /** 协调者的回答：只认 `项目标识/编号`，不按当前项目链接 */ coordinatorSlugs?: ReadonlySet<string> }): React.JSX.Element {
+export function Markdown({ children, changes, coordinatorSlugs }: { children: string; /** 正文改动标记（TK-570）：按它给块元素打 data 属性 */ changes?: TopicChanges; /** 协调者的回答：只认 `项目标识/编号`，不按当前项目链接 */ coordinatorSlugs?: ReadonlySet<string> }): React.JSX.Element {
   const refIndex = useRefIndex()
   const fileCtx = useFileRefContext(coordinatorSlugs ? '' : children)
   // 文件引用先于对象引用：它生成的链接节点会被 remarkRefLinks 跳过

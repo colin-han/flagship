@@ -25,7 +25,7 @@ export class IntegrationDirtyOps {
   }
 
   /**
-   * 主工作目录：检出主工作分支的目录（TK-514 起 reviewer 在自己的 worktree 合并，不再是 reviewer 的工作目录），与文件树 / 预览 / 讨论入库同一个解析；
+   * 主工作目录：检出主工作分支的目录（TK-514 起 reviewer 在自己的 worktree 合并，不再是 reviewer 的工作目录），与文件树 / 预览 / 话题入库同一个解析；
    * 主工作分支没有检出时是它应该在的位置（`<worktreeRoot>/integration`），目录还没创建时这些操作都做不了，直接说明原因。
    */
   private async integrationDir(ctx: ProjectContext): Promise<string> {

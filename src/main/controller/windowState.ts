@@ -119,7 +119,7 @@ export class WindowStateService {
     await this.h.revealProject(slug, taskId)
   }
 
-  /** 状态窗口里点某条消息：在对应项目窗口打开任务 / 讨论，或滚动到主入口的那条消息（`#seq`）。 */
+  /** 状态窗口里点某条消息：在对应项目窗口打开任务 / 话题，或滚动到主入口的那条消息（`#seq`）。 */
   async openRunStatMessage(slug: string, ref: string): Promise<void> {
     validateSlug(slug)
     await this.h.revealProject(slug, ref)
@@ -175,6 +175,7 @@ export class WindowStateService {
         }),
         ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),
         ...(merging !== undefined ? [{ session: 'app 合并', task: merging }] : []),
+        ...(ctx.checkSetup.working ? [{ session: '合并检查', task: '正在试跑' }] : []),
         ...(ctx.fullTest.working ? [{ session: '全量测试', task: fullTestLine(await ctx.fullTest.view()) }] : [])
       ]
     }

@@ -134,8 +134,8 @@ export class ReleaseGitService {
   /**
    * 用户在任务详情留言（TK-130）：按任务当前状态路由。
    * in_progress / rejected 且有负责人 → 立即注入给负责人（休眠由注入队列唤醒）；
-   * 其余可留言的状态（todo 含已暂停、blocked、没有负责人的 in_progress / rejected）→ 立即注入给 architect（TK-508），
-   * 项目里没有 architect 会话时退回「只记录，认领时在 task_claim 的返回里提示」；review 及之后 → 拒绝（留言已关闭）。
+   * 其余可留言的状态（todo 含已暂停、blocked、没有负责人的 in_progress / rejected）→ 立即注入给 Architect（TK-508），
+   * 项目里没有 Architect 会话时退回「只记录，接受任务时在 task_claim 的返回里提示」；review 及之后 → 拒绝（留言已关闭）。
    */
   async addTaskComment(windowId: WindowId, taskId: string, body: string, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
@@ -144,7 +144,7 @@ export class ReleaseGitService {
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
     const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
-    // 用户的话：忙碌时也立即写出并落盘（与讨论回复一致，TK-724）
+    // 用户的话：忙碌时也立即写出并落盘（与话题回复一致，TK-724）
     if (to) this.h.deliver(ctx, to, inputKey(seq), `${inputPrefix(seq)}\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`, 'user')
   }
 
@@ -152,7 +152,7 @@ export class ReleaseGitService {
     return this.h.deps.gitDeps
   }
 
-  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与 git 主分支的差异。 */
+  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与发布分支的差异。 */
   async getGitSnapshot(windowId: WindowId): Promise<GitSnapshot> {
     const ctx = this.h.requireBound(windowId)
     const sessions = ctx.cfg.sessions

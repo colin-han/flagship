@@ -105,7 +105,7 @@ describe('辅助函数', () => {
   })
 })
 
-describe('Roadmap 进度（TK-258）', () => {
+describe('路线图 进度（TK-258）', () => {
   const phase = (id: string, status: Phase['status'], order: number, title = `阶段 ${id}`): Phase => ({ id, title, status, order, goal: '' }) as Phase
   const phases = [phase('P-3', 'planned', 3), phase('P-1', 'done', 1), phase('P-2', 'active', 2), phase('P-9', 'archived', 0)]
   const tasks = [
@@ -154,7 +154,7 @@ describe('后台运行的项目（D-57）', () => {
   const sched = (id: string, enabled: boolean, extra: Record<string, unknown> = {}) =>
     ({ id, name: `s-${id}`, title: `计划 ${id}`, enabled, createdBy: 'a', createdAt: '', updatedAt: '', cron: '0 9 * * *', task: { title: 't', body: 'b', priority: 'P2' }, skipIfOpen: true, body: '', ...extra }) as unknown as NonNullable<OverviewInput['schedulers']>[number]
 
-  it('已启动但没有窗口 = 后台运行（优先于休眠判定），列出运行中的会话（不含休眠 / 离线）、运行中的 Monitor、启用的 scheduler 与执行中任务数', () => {
+  it('已启动但没有窗口 = 后台运行（优先于休眠判定），列出运行中的会话（不含休眠 / 离线）、运行中的 Monitor、启用的 计划任务 与执行中任务数', () => {
     const p = buildOverviewProject(
       input({
         background: true,
@@ -208,7 +208,7 @@ describe('总览分组：已关闭的项目（TK-437）', () => {
 describe('后台运行摘要（TK-395）', () => {
   const bgProject = (o: Partial<OverviewInput> = {}) => buildOverviewProject(input({ slug: 'd', name: 'My Demo', background: true, ...o }))
 
-  it('按 TK / W / M / S / D 顺序显示非零计数，W 只计带编号的 worker（含 architect）', () => {
+  it('按 TK / W / M / S / D 顺序显示非零计数，W 只计带编号的 worker（含 Architect）', () => {
     const p = bgProject({
       sessions: [sess('d-architect', 'idle'), sess('d-worker-1', 'busy'), sess('d-triage', 'idle'), sess('d-worker-2', 'dormant')],
       labels: { 'd-architect': 'W-0（Architect）', 'd-worker-1': 'W-1' },
@@ -235,7 +235,7 @@ describe('后台运行摘要（TK-395）', () => {
     expect(s).toEqual({ text: 'My Demo', full: '', counts: [] })
   })
 
-  it('D 只计等你回答且未读的讨论：已读的不计；没有 backgroundRun 时不显示计数', () => {
+  it('D 只计等你回答且未读的话题：已读的不计；没有 backgroundRun 时不显示计数', () => {
     const read = bgProject({ discussions: [disc('D-1', 'needs-user'), disc('D-2', 'needs-user')], discussionReads: { 'D-1': 0 } })
     expect(backgroundSummary(read).text).toBe('My Demo: 1 D')
     expect(backgroundSummary(read).full).toBe('1 unread question')

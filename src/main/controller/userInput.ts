@@ -39,7 +39,7 @@ import type { AppController } from '../appController'
 /** UserInputService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 /**
  * 追问直达的收件人（D-96 M4）：带引用、被回复消息的发送者是本项目里 triage 以外的会话，
- * 且输入没有别的 @ 指名、Monitor / scheduler 配置对象或 skill（`/名字`）时返回它；否则 undefined（照常分诊）。
+ * 且输入没有别的 @ 指名、Monitor / 计划任务配置对象或 skill（`/名字`）时返回它；否则 undefined（照常分诊）。
  */
 export function replyDirectRecipient(
   ctx: Pick<ProjectContext, 'sessionNames' | 'triageName'>,
@@ -57,7 +57,7 @@ export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' |
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
   private checkingUndelivered = false
-  /** 兜底转给 architect 的时间（slug:输入编号）：从这时起再给它 UNDELIVERED_MS 送达，不在转交的同一刻告警 */
+  /** 兜底转给 Architect 的时间（slug:输入编号）：从这时起再给它 UNDELIVERED_MS 送达，不在转交的同一刻告警 */
   private readonly fallbackAt = new Map<string, number>()
   undeliveredTimer: ReturnType<typeof setInterval> | undefined
 
@@ -89,7 +89,7 @@ export class UserInputService {
       if (!original || !isReplyable(original)) throw new Error(`消息 #${replyToSeq} 不存在或不能回复`)
       replyTo = replyToOf(original)
     }
-    // @ 解析（含 Monitor / scheduler 交 architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
+    // @ 解析（含 Monitor / 计划任务交 Architect，TK-149）；回复对象并入收件人（去重，回复对象在前，TK-147）
     const targets = await this.mentionTargetsOf(ctx, text)
     const configTargets = targets.configTargets
     const mentions = mergeReplyMentions(replyTo ? replyRecipient(replyTo.actor, activeSessionNames(ctx.cfg, ctx.sessionNames)) : undefined, targets.recipients)
@@ -110,7 +110,7 @@ export class UserInputService {
 
   /**
    * 把一条主入口用户输入交出去（TK-467）：默认写进 triage 会话由它分诊（Haiku 模式，原路径不变）；
-   * 全局设置选了 Jev 且有 key，并且输入不带明确标记（@ 会话 / Monitor / scheduler、回复、skill 等）时，先问 Jev 选收件人——
+   * 全局设置选了 Jev 且有 key，并且输入不带明确标记（@ 会话 / Monitor / 计划任务、回复、skill 等）时，先问 Jev 选收件人——
    * 置信度够就由 app 直接投递并记 routed 事件，不够 / 出错 / 超时回落给 triage。同一项目的 Jev 路由串行，保持输入顺序。
    */
   private deliverInput(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments: readonly Attachment[]; configTargets: readonly ConfigTarget[] }): void {
@@ -139,7 +139,7 @@ export class UserInputService {
 
   /**
    * 把一条已记账的用户输入交出去：默认写进 triage 会话由它转发；打开「消息直达 Architect」后由 app 直接送达——
-   * 有 @ / 回复对象时逐个送给它们，没有就送给 architect；收件人忙碌时也立即写出，没送达的落盘（TK-555）。
+   * 有 @ / 回复对象时逐个送给它们，没有就送给 Architect；收件人忙碌时也立即写出，没送达的落盘（TK-555）。
    */
   private handOver(ctx: ProjectContext, text: string, seq: number, o: { replyTo?: ReplyTo; mentions: readonly string[]; attachments?: readonly Attachment[]; configTargets?: readonly ConfigTarget[] }): void {
     if (!this.isDirect(ctx)) return ctx.bridge.userInput(withReplyPrefix(text, o.replyTo), seq, o.mentions, o.attachments, o.configTargets)
@@ -165,7 +165,7 @@ export class UserInputService {
     return out
   }
 
-  /** 没有任何处理记录、也不在直接送达队列里的输入（直接投递到讨论 / 任务的不经转发，不算）。 */
+  /** 没有任何处理记录、也不在直接送达队列里的输入（直接投递到话题 / 任务的不经转发，不算）。 */
   private async unhandledInputs(ctx: ProjectContext, match: (e: FlagshipEvent) => boolean): Promise<FlagshipEvent[]> {
     const events = await ctx.events.list()
     const handled = new Set(events.filter((e) => e.inputSeq !== undefined && !['input_resent', 'error'].includes(e.kind)).map((e) => e.inputSeq))
@@ -260,13 +260,13 @@ export class UserInputService {
   }
 
   /**
-   * 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊（目标对象就在本项目）。
-   * - 讨论：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
-   * - 任务：留言（任务已提交合并 / 收尾后留言关闭，拒绝）；
-   * - 阶段：消息交 architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / scheduler 同机制）。
-   * - 计划任务 / Monitor：交 architect 调整它（TK-560）。
+   * 主入口 @ 话题 / 任务 / 阶段后发送（TK-230）：一条消息只对应一个对象，不经 triage 分诊（目标对象就在本项目）。
+   * - 话题：以用户身份回复（与详情面板同一路径：needs-user → answered、triage 转给订阅者）；
+   * - 任务：留言（任务已请求合并 / 收尾后留言关闭，拒绝）；
+   * - 阶段：消息交 Architect（首行 `[关于阶段 P-n]`，经 triage 原样转发，与 @ monitor / 计划任务同机制）。
+   * - 计划任务 / Monitor：交 Architect 调整它（TK-560）。
    * viaMention = 在输入框里用 @ 选中的；点「回复」、在详情里发的不传，正文里不出现 @（TK-561）。
-   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标；发到讨论、任务的，它同时就是那里的回复或留言，只存一份（TK-560）。图片以「附件：」小节附在正文后（路径供 agent 读取）。
+   * 主入口时间线记一条 user_input（带 targetRef），界面显示目标角标；发到话题、任务的，它同时就是那里的回复或留言，只存一份（TK-560）。图片以「附件：」小节附在正文后（路径供 agent 读取）。
    */
   async sendToObject(windowId: WindowId, kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments: Attachment[] = [], viaMention = false): Promise<void> {
     const ctx = this.h.requireBound(windowId)
@@ -286,7 +286,7 @@ export class UserInputService {
     } else {
       await ctx.board.getPhase(ref)
       const architect = ctx.sessionNames['architect']
-      if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交阶段消息')
+      if (architect === undefined) throw new Error('项目里没有 Architect 会话，无法转交阶段消息')
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
       const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ref, ...via, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
       this.h.wakeSession(ctx, architect)
@@ -295,15 +295,15 @@ export class UserInputService {
   }
 
   /**
-   * Roadmap 面板输入框发送（TK-233）：阶段 P-n（面板里选中了阶段）走 sendToObject 的阶段分支；
-   * 没选阶段（针对整个路线图）时消息交 architect，首行 `[关于 Roadmap]`，时间线角标「→ Roadmap」。
+   * 路线图面板输入框发送（TK-233）：阶段 P-n（面板里选中了阶段）走 sendToObject 的阶段分支；
+   * 没选阶段（针对整个路线图）时消息交 Architect，首行 `[关于 Roadmap]`，时间线角标「→ 路线图」。
    */
   async sendToRoadmap(windowId: WindowId, phase: string | undefined, text: string, attachments: Attachment[] = []): Promise<void> {
     if (phase !== undefined) return this.sendToObject(windowId, 'phase', phase, text, attachments)
     const ctx = this.h.requireBound(windowId)
     const checked = this.checkAttachments(ctx, attachments)
     const architect = ctx.sessionNames['architect']
-    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法转交 Roadmap 消息')
+    if (architect === undefined) throw new Error('项目里没有 Architect 会话，无法转交 路线图消息')
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, targetRef: ROADMAP_REF, mentions: [architect], ...(checked.length > 0 ? { attachments: checked } : {}) })
     this.h.wakeSession(ctx, architect)
@@ -312,9 +312,9 @@ export class UserInputService {
 
   /**
    * 主入口 @ 文件后发送（D-74 §4）：由 app 直接处理，不经 triage 分诊。每个文件各处理一次，评论内容相同：
-   * - 文件已绑定讨论 D-n：用户的话作为回复追加（已定论的重新打开），按「用户回复了 D-n」通知订阅者；
-   * - 文件没有绑定讨论（或还不存在）：新建绑定该文件的讨论，用户的话是第一条评论，订阅者为 architect，并把消息交给 architect。
-   * 主入口时间线每个文件记一条 user_input（targetRef = 讨论号）。返回涉及的讨论号。
+   * - 文件已绑定话题 D-n：用户的话作为回复追加（已定论的重新打开），按「用户回复了 D-n」通知订阅者；
+   * - 文件没有绑定话题（或还不存在）：新建绑定该文件的话题，用户的话是第一条评论，订阅者为 Architect，并把消息交给 Architect。
+   * 主入口时间线每个文件记一条 user_input（targetRef = 话题号）。返回涉及的话题号。
    */
   async sendToFiles(windowId: WindowId, paths: string[], text: string, attachments: Attachment[] = []): Promise<string[]> {
     const ctx = this.h.requireBound(windowId)
@@ -322,7 +322,7 @@ export class UserInputService {
     const unique = [...new Set(paths.map((p) => p.trim()).filter(Boolean))]
     if (unique.length === 0) throw new Error('没有指定文件')
     const architect = ctx.sessionNames['architect']
-    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法处理文档讨论')
+    if (architect === undefined) throw new Error('项目里没有 Architect 会话，无法处理文档话题')
     const body = text + attachmentMarkdown(checked)
     const ids: string[] = []
     for (const path of unique) {
@@ -336,12 +336,12 @@ export class UserInputService {
       this.h.hibernate.noteUserMessage(ctx.cfg.slug)
       this.h.wakeSession(ctx, architect)
       const note = r.bindError
-        ? `（已新建讨论 ${d.id}，但绑定文件失败：${r.bindError}。请处理后用 discussion_bind 绑定）`
+        ? `（已新建话题 ${d.id}，但绑定文件失败：${r.bindError}。请处理后用 discussion_bind 绑定）`
         : r.fileExists
-          ? `（已新建讨论 ${d.id} 并绑定该文件，主题就是文件内容；用户的话是第一条评论，请 discussion_get 后处理）`
+          ? `（已新建话题 ${d.id} 并绑定该文件，正文就是文件内容；用户的话是第一条评论，请 discussion_get 后处理）`
           : r.uncommitted
-            ? `（已新建讨论 ${d.id} 并绑定该路径；文件在主工作目录里但还没提交到 ${ctx.cfg.mainBranch}，主题暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让主题回到文件；用户的话是第一条评论）`
-            : `（文件还不存在：已新建讨论 ${d.id} 并绑定该路径，主题为空，请起草；用户的话是第一条评论）`
+            ? `（已新建话题 ${d.id} 并绑定该路径；文件在主工作目录里但还没提交到 ${ctx.cfg.mainBranch}，正文暂时为空：请直接读取该文件处理，提交后用 discussion_update_topic(discardDraft=true) 让正文回到文件；用户的话是第一条评论）`
+            : `（文件还不存在：已新建话题 ${d.id} 并绑定该路径，正文为空，请起草；用户的话是第一条评论）`
       this.handOver(ctx, `${repoFileMessagePrefix(d.id, d.repoPath ?? path)}${note}\n${text}`, r.seq, { mentions: [architect], attachments: checked })
     }
     return ids
@@ -349,28 +349,28 @@ export class UserInputService {
 
   /**
    * 文件预览下的输入（TK-488 / 本机看板 D-7）：
-   * - md / html → 走 @ 文件的现有路径（已绑定讨论则追加回复；否则新建并绑定该文件的讨论）；
-   * - 其他文件（代码、配置、图片……，D-151 起不能绑定）→ 新建普通讨论：主题引用文件路径（带行号），用户的话是第一条留言，订阅者为 architect，并把消息交给 architect；
-   * - 含不可见字符的文件、超过 1MB 的文本文件不能转为讨论：直接拒绝（界面隐藏输入框是后续任务，这里从主进程挡住）。
-   * 返回讨论号。
+   * - md / html → 走 @ 文件的现有路径（已绑定话题则追加回复；否则新建并绑定该文件的话题）；
+   * - 其他文件（代码、配置、图片……，D-151 起不能绑定）→ 新建普通讨论：正文引用文件路径（带行号），用户的话是第一条留言，订阅者为 Architect，并把消息交给 Architect；
+   * - 含不可见字符的文件、超过 1MB 的文本文件不能转为话题：直接拒绝（界面隐藏输入框是后续任务，这里从主进程挡住）。
+   * 返回话题号。
    */
   async sendToFilePreview(windowId: WindowId, path: string, line: number | undefined, text: string, attachments: Attachment[] = []): Promise<string> {
     const ctx = this.h.requireBound(windowId)
     // 文件在主工作目录（检出主工作分支的目录，本机看板 TK-47）里，不在仓库目录 repoPath；主工作目录还没创建时直接说明原因
     const root = await projectFileRoot(ctx)
     const file = await resolveProjectFile(root, path)
-    if (!file) throw new Error(`文件不存在或不在项目目录内：${path}`)
+    if (!file) throw new Error(`文件不存在或不在主工作目录内：${path}`)
     if ((await subRepoOf(root, file.path)) !== undefined) throw new Error(SUB_REPO_NO_DISCUSSION)
     if (await isIgnoredFile(root, file.path)) throw new Error(IGNORED_NO_DISCUSSION)
     const image = previewKindByExt(file.path) === 'image'
     if (!image) {
       const preview = await previewProjectFile(root, file.path, { lastCommit: async () => undefined })
-      if (preview?.kind === 'binary' || preview?.kind === 'toolarge') throw new Error(`该文件不能转为讨论：${preview.reason ?? '文件不能预览'}`)
+      if (preview?.kind === 'binary' || preview?.kind === 'toolarge') throw new Error(`该文件不能转为话题：${preview.reason ?? '文件不能预览'}`)
     }
     if (isBindableFile(file.path)) return ((await this.sendToFiles(windowId, [file.path], text, attachments))[0]) as string
     const checked = this.checkAttachments(ctx, attachments)
     const architect = ctx.sessionNames['architect']
-    if (architect === undefined) throw new Error('项目里没有 architect 会话，无法处理文件讨论')
+    if (architect === undefined) throw new Error('项目里没有 Architect 会话，无法处理文件话题')
     const ref = fileRefTitle(line === undefined ? { path: file.path } : { path: file.path, line })
     const firstLine = text.split('\n')[0]?.trim() ?? ''
     const title = firstLine !== '' && firstLine.length <= 40 ? firstLine : `关于 ${file.path.split('/').pop()}`
@@ -378,7 +378,7 @@ export class UserInputService {
     let seq = 0
     const d = await ctx.board.createDiscussion({
       title,
-      body: `用户在预览文件 \`${ref}\`（项目主工作目录）时发起的讨论。需要时请直接读取主工作目录里的文件；要改它走直改或任务。`,
+      body: `用户在预览文件 \`${ref}\`（项目主工作目录）时发起的话题。需要时请直接读取主工作目录里的文件；要改它走直改或任务。`,
       needsUser: false,
       createdBy: USER,
       subscribers: [architect],
@@ -403,12 +403,12 @@ export class UserInputService {
     })
   }
 
-  /** 在计划任务或 Monitor 的详情里发消息：属于它，由 architect 处理，与主入口 @ 它一样。 */
+  /** 在计划任务或 Monitor 的详情里发消息：属于它，由 Architect 处理，与主入口 @ 它一样。 */
   private async sendToConfig(ctx: ProjectContext, kind: ConfigTarget['kind'], ref: string, text: string, attachments: Attachment[]): Promise<void> {
     const name = kind === 'monitor' ? (await ctx.monitors.list()).find((m) => `M-${m.config.monitorId}` === ref)?.name : (await ctx.schedulers.list()).find((s) => s.id === ref)?.name
     if (name === undefined) throw new Error(`${ref} 不存在或已归档`)
     const architect = ctx.sessionNames['architect']
-    if (architect === undefined) throw new Error(`项目里没有 architect 会话，无法处理发给 ${ref} 的消息`)
+    if (architect === undefined) throw new Error(`项目里没有 Architect 会话，无法处理发给 ${ref} 的消息`)
     const configTargets: ConfigTarget[] = [{ kind, name }]
     this.h.hibernate.noteUserMessage(ctx.cfg.slug)
     const event = await ctx.events.append({ actor: USER, kind: 'user_input', text, mentions: [architect], configTargets, ...(attachments.length > 0 ? { attachments } : {}) }, { objects: [{ object: ref, role: 'posted' }] })
@@ -416,7 +416,7 @@ export class UserInputService {
     this.handOver(ctx, text, event.seq, { mentions: [architect], attachments, configTargets })
   }
 
-  /** 解析 @：会话收件人 + 被 @ 的 Monitor / scheduler（后者改交 architect，TK-149）。 */
+  /** 解析 @：会话收件人 + 被 @ 的 Monitor / 计划任务（后者改交 Architect，TK-149）。 */
   private async mentionTargetsOf(ctx: ProjectContext, text: string): Promise<MentionTargets> {
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
     return parseMentionTargets(text, activeSessionNames(ctx.cfg, ctx.sessionNames), { monitors: monitors.map((w) => w.name), schedulers: schedulers.map((s) => s.name), architect: ctx.sessionNames['architect'], sessions: ctx.cfg.sessions, monitorRefs: new Map(monitors.flatMap((w) => (w.config.monitorId === undefined ? [] : [[w.config.monitorId, w.name] as const]))), schedulerRefs: new Map(schedulers.map((s) => [Number(s.id.slice(2)), s.name] as const)) })
@@ -537,7 +537,7 @@ export class UserInputService {
     return attachments.map((a) => ({ n: a.n, path: resolve(a.path), mime: a.mime }))
   }
 
-  /** 保存粘贴的图片到 `<项目目录>/attachments/<时间>-<短 id>.<扩展名>`，返回绝对路径。校验类型与大小。 */
+  /** 保存粘贴的图片到 `<项目数据目录>/attachments/<时间>-<短 id>.<扩展名>`，返回绝对路径。校验类型与大小。 */
   async saveAttachment(windowId: WindowId, data: Uint8Array, mime: string): Promise<{ path: string; mime: string }> {
     const ctx = this.h.requireBound(windowId)
     const problem = validateAttachment(mime, data.byteLength)
@@ -591,7 +591,7 @@ export class UserInputService {
             const waiting = queuedTo.get(e.seq) ?? []
             const roleOf = (name: string): string => Object.entries(ctx.sessionNames).find(([, n]) => n === name)?.[0] ?? name
             if (waiting.length > 0 && waiting.every((n) => this.h.quota.limitOf(ctx, roleOf(n)))) continue
-            // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 讨论在处理 → 保持 error（本机看板 TK-27）；
+            // 用户输入没人转发需要用户亲自点「重新发送」，且没有任务 / 话题在处理 → 保持 error（本机看板 TK-27）；
             // 同一输入的重复检查经 issueKey 合并为 notice，不再标红
             await ctx.issues.report({
               text: direct || waiting.length > 0
@@ -612,9 +612,9 @@ export class UserInputService {
   }
 
   /**
-   * triage 回合结束仍没转发的输入，由 app 兜底转给 architect（TK-518）。
+   * triage 回合结束仍没转发的输入，由 app 兜底转给 Architect（TK-518）。
    * triage 有时直接在自己的终端里作答、不转发（用户看不到终端）。判定见 {@link findTriageUnforwarded}：triage 连续 idle 满宽限期、
-   * 输入写给它也已满宽限期，仍没有任何处理记录。每条输入最多兜底一次；没有 architect、或投递出错时不兜底，输入留给「未送达」告警。
+   * 输入写给它也已满宽限期，仍没有任何处理记录。每条输入最多兜底一次；没有 Architect、或投递出错时不兜底，输入留给「未送达」告警。
    * 返回是否有输入被兜底（调用方据此重读事件）。
    */
   private async fallbackToArchitect(ctx: ProjectContext, events: readonly FlagshipEvent[], now: number): Promise<boolean> {
@@ -632,7 +632,7 @@ export class UserInputService {
       try {
         this.deliverDirect(ctx, architect, e.text, e.seq, e.attachments ?? [], e.replyTo, 'triage 未转发，app 兜底转交')
         this.fallbackAt.set(`${ctx.cfg.slug}:${e.seq}`, now)
-        await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `triage 未转发输入 #${e.seq}，app 已兜底转给 architect（${architect}）`, inputSeq: e.seq })
+        await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `triage 未转发输入 #${e.seq}，app 已兜底转给 Architect（${architect}）`, inputSeq: e.seq })
         any = true
       } catch (err) {
         console.error(`[投递] 项目 ${ctx.cfg.slug} 兜底转发输入 #${e.seq} 失败：`, errMsg(err))
@@ -654,7 +654,7 @@ export class UserInputService {
     await this.reinject(ctx, input)
   }
 
-  /** 补回发送时加的对象标记（阶段 / Roadmap / 文档；事件里只存了 targetRef 与原文）。 */
+  /** 补回发送时加的对象标记（阶段 / 路线图 / 文档；事件里只存了 targetRef 与原文）。 */
   private async withTargetPrefix(ctx: ProjectContext, input: FlagshipEvent): Promise<string> {
     const ref = input.targetRef
     if (ref === undefined) return input.text
@@ -662,7 +662,7 @@ export class UserInputService {
     if (objectKindOf(ref) === 'phase') return `${phaseMessagePrefix(ref)}\n${input.text}`
     if (objectKindOf(ref) !== 'discussion') return input.text
     const d = await ctx.board.getDiscussion(ref).catch(() => undefined)
-    return `${d?.repoPath === undefined ? `[关于讨论 ${ref}]` : repoFileMessagePrefix(ref, d.repoPath)}\n${input.text}`
+    return `${d?.repoPath === undefined ? `[关于话题 ${ref}]` : repoFileMessagePrefix(ref, d.repoPath)}\n${input.text}`
   }
 
   /** 沿用发送时保存的收件人与调整对象（含回复并入的收件人）；旧事件没有 mentions 时重新解析。同编号已在队列里则不重复入队。 */
@@ -702,7 +702,7 @@ export class UserInputService {
     let n = 0
     for (const e of events) {
       if (e.kind !== 'user_input' || routes.has(e.seq) || moved.has(e.seq) || queued.has(e.seq) || sending.has(e.seq)) continue
-      if (e.targetRef !== undefined && e.mentions === undefined) continue // 直接投递到讨论 / 任务的消息不经 triage
+      if (e.targetRef !== undefined && e.mentions === undefined) continue // 直接投递到话题 / 任务的消息不经 triage
       const sentAt = Math.max(Date.parse(e.ts), lastResent.get(e.seq) ?? 0)
       if (Number.isNaN(sentAt) || now - sentAt > REQUEUE_WINDOW_MS) continue
       await this.reinject(ctx, e)

@@ -8,7 +8,7 @@ describe('isWorker', () => {
     expect(isWorker({ role: 'worker-12' })).toBe(true)
   })
 
-  it('其余角色（含 architect、infra、无 kind 的自定义名）不是 worker', () => {
+  it('其余角色（含 Architect、infra、无 kind 的自定义名）不是 worker', () => {
     for (const role of ['architect', 'triage', 'reviewer', 'task-manager', 'ui-worker', 'worker-x']) expect(isWorker({ role })).toBe(false)
   })
 })

@@ -25,17 +25,17 @@ describe('文件预览显示逻辑（TK-37）', () => {
     expect(previewBodyKind(preview({ kind: 'html', htmlUrl: 'x' }))).toBe('html')
   })
 
-  it('canComposePreview：binary / toolarge 不能发起讨论（无输入框），其余可以', () => {
+  it('canComposePreview：binary / toolarge 不能发起话题（无输入框），其余可以', () => {
     expect(canComposePreview(preview({ kind: 'binary', reason: 'x' }))).toBe(false)
     expect(canComposePreview(preview({ kind: 'toolarge', reason: 'x' }))).toBe(false)
     expect(canComposePreview(preview({ kind: 'text' }))).toBe(true)
     expect(canComposePreview(preview({ kind: 'image', imageUrl: 'data:' }))).toBe(true)
   })
 
-  it('previewHint：已绑定 → 回复；md / html → 新建绑定讨论；其他文件 → 带路径的普通讨论', () => {
+  it('previewHint：已绑定 → 回复；md / html → 新建绑定话题；其他文件 → 带路径的普通话题', () => {
     expect(previewHint(true, true)).toContain('回复')
-    expect(previewHint(false, true)).toContain('新建绑定该文件的讨论')
-    expect(previewHint(false, false)).toContain('带文件路径的普通讨论')
+    expect(previewHint(false, true)).toContain('新建绑定该文件的话题')
+    expect(previewHint(false, false)).toContain('带文件路径的普通话题')
     expect(previewHint(false, false)).toContain('只有 md / html 能绑定')
   })
 })

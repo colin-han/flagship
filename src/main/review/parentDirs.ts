@@ -7,7 +7,7 @@ import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 父任务目录（docs/requirements/subtasks.md §6「父任务目录」）：每个进行中的父任务一个 `<worktreeRoot>/parent-TK-n`，
- * 同步主线在里面做，不占用合并目录。
+ * 同步主工作分支在里面做，不占用合并目录。
  *
  * 目录只检出提交（detached），不占住父任务分支：验收和解决冲突的 worker 要在自己的目录里检出它。
  * 归属登记与通用判断见 git/appDirs.ts。

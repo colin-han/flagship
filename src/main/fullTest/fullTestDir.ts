@@ -5,7 +5,7 @@ import { FULL_TEST_DIR, depsStale, dirtyFiles, gitOut, headSaved, type AppDirKin
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
- * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`。
+ * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`，试跑检查命令用 `<worktreeRoot>/check-trial`。
  * 只检出要测的提交（detached），合并、同步都不用它们。
  * 归属登记与通用判断见 git/appDirs.ts。
  */

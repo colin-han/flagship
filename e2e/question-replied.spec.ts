@@ -36,7 +36,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目并播种讨论：右栏显示待回答题数', async () => {
+test('创建项目并播种话题：右栏显示待回答题数', async () => {
   const { window } = app
   await createProjectViaUi(window, { name: 'Replied', repoPath: app.env.repoPath })
   await window.reload()
@@ -62,7 +62,7 @@ test('用户文字回复后：待回答角标消失，表单折叠显示「已�
   await expect(qc.locator('[data-testid="question-comment-summary"]')).toHaveText('已在后续回复中答复')
   await expect(drawer.locator('[data-testid="pending-banner"]')).toHaveCount(0)
   await expect(d1.locator('[data-testid="pending-questions-tag"]')).toHaveCount(0)
-  await expect(d1.locator('.tag-answered')).toBeVisible() // 讨论进入「已回答」
+  await expect(d1.locator('.tag-answered')).toBeVisible() // 话题进入「已回答」
   await window.screenshot({ path: screenshotPath('81-question-replied') })
   // 点开后仍可补填并提交，提交后按已回答显示
   await qc.locator('[data-testid="question-comment-summary"]').click()

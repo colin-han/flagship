@@ -30,6 +30,7 @@ async function createWithCounts(name: string, counts: { H: string; M: string; L:
   if (warning === null) await expect(form.getByTestId('worker-counts-warning')).toHaveCount(0)
   else await expect(form.getByTestId('worker-counts-warning')).toContainText(warning)
   await page.screenshot({ path: screenshotPath(shot), fullPage: true })
+  await form.getByTestId('new-check-merge').uncheck()
   await form.getByRole('button', { name: '创建项目' }).click()
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   const cfg = JSON.parse(readFileSync(join(app.env.dataDir, 'projects', name.toLowerCase(), 'project.json'), 'utf8')) as { sessions: Array<{ role: string; displayName?: string; profileSlot?: string }> }

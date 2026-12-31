@@ -15,6 +15,7 @@ import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecks
 
 export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
 import { SLUG_RE } from '@shared/projectDefaults'
+import { checkConfigured, DEFAULT_CHECK_SWITCHES, type CheckConfig, type CheckItem } from '@shared/checkSetup'
 
 export interface NewProjectFormValues {
   name: string
@@ -29,8 +30,10 @@ export interface NewProjectFormValues {
   worktreeRoot: string
   /** 创建 worktree 后执行的初始化命令（选填，空表示不配置） */
   worktreeSetup?: string
-  /** 合并前检查（TK-421，选填；全部留空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
+  /** 合并检查（TK-421，选填；全部留空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
   mergeChecks?: MergeChecksForm
+  /** 打开了哪几项检查；没填命令的创建后由 Architect 配置。缺省 = 只有合并检查 */
+  checkSwitches?: readonly CheckItem[]
   /** 引用的模型 Profile（TK-298 起必选；空串 = 还没选，表单按 {@link defaultProfileName} 取默认） */
   modelProfile?: string
   /** 各档 worker 数量的原文（TK-619）；缺省 = 用默认会话里的 worker */
@@ -44,6 +47,14 @@ export function defaultProfileOptionText(defaultProfile: string | undefined): st
   return defaultProfile === undefined ? '默认 Profile（未设置）' : `默认 Profile（当前：${defaultProfile}）`
 }
 
+
+/** 新建项目表单里已经填好的检查 */
+export function formChecks(form: Pick<NewProjectFormValues, 'mergeChecks'>): CheckConfig {
+  const r = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined
+  return r?.ok && r.value ? { mergeChecks: r.value } : {}
+}
+/** 创建后要交给 Architect 配置的检查 */
+export const formCheckSwitches = (form: Pick<NewProjectFormValues, 'mergeChecks' | 'checkSwitches'>): CheckItem[] => (form.checkSwitches ?? DEFAULT_CHECK_SWITCHES).filter((k) => !checkConfigured(formChecks(form), k))
 
 export function buildProjectConfig(form: NewProjectFormValues, baseSessions: SessionConfig[]): ProjectConfig {
   const checks = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined
@@ -103,7 +114,7 @@ export interface ProjectSettingsForm {
   worktreeSetup: string
   /** 空表示用默认（900 秒） */
   timeoutSec: string
-  /** 合并前检查（TK-421）；全部留空 = 清除 */
+  /** 合并检查（TK-421）；全部留空 = 清除 */
   mergeChecks: MergeChecksForm
   /** 附加提示词：common / worker / 角色名 → markdown（空白表示没有） */
   extra: Record<string, string>
@@ -115,7 +126,7 @@ export interface ProjectSettingsForm {
   modelProfile: string
   /** 消息直达 Architect（TK-555） */
   directToArchitect: boolean
-  /** 调研交给只读临时 agent；要先打开「消息直达 Architect」 */
+  /** 调研交给调研助手；要先打开「消息直达 Architect」 */
   research: boolean
   /** 调研助手用的模型槽位 */
   researchSlot: ModelSlot
@@ -175,7 +186,7 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   }
   const checks = mergeChecksOfForm(f.mergeChecks)
   if (!checks.ok) return checks.error
-  if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
+  if (f.research && !f.directToArchitect) return '「调研交给调研助手」要和「消息直达 Architect」一起打开'
   if (f.appMerge && f.subRepos.length === 0 && !checks.value) return '「app 自动合并」需要先设置合并检查'
   if (f.mergeChecks.verify && !formAppMerge(f)) return '「合并前验证」要先打开「app 自动合并」'
   try {
@@ -277,7 +288,7 @@ export function baseChoicesOf(c: BranchConfirm): { value: string; label: string 
   return c.branches.length > 0 ? c.branches.map((b) => ({ value: b, label: b })) : [{ value: HEAD_BASE, label: '当前 HEAD 提交' }]
 }
 
-/** 把 createProject 的结构化结果映射为表单状态：主分支缺失时进入确认区，其余失败显示错误。 */
+/** 把 createProject 的结构化结果映射为表单状态：主工作分支缺失时进入确认区，其余失败显示错误。 */
 export function nextFormState(result: CreateProjectResult): FormOutcome {
   if (result.ok) return { kind: 'done' }
   if (result.code === 'BRANCH_MISSING' && result.branch) {

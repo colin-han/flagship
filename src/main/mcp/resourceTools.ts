@@ -6,7 +6,7 @@ import { availabilityOf, AVAILABILITY_LABEL, formatHM, lockStatusText, queueOf, 
 
 /**
  * 资源与独占锁的 MCP 工具（TK-492，docs/requirements/resources.md §8）：
- * resource_list（所有角色）、resource_request / resource_cancel（仅 architect，只能操作本项目）。
+ * resource_list（所有角色）、resource_request / resource_cancel（仅 Architect，只能操作本项目）。
  * 锁状态机与持久化在 ResourceService，这里只做角色校验与文本渲染。
  */
 
@@ -110,7 +110,7 @@ export function conditionWaitOf(api: ResourceApi | undefined, ids: readonly stri
 }
 
 /**
- * 建任务（create）与认领（claim）时的提醒：任务没声明任何条件资源时，列出本机可依赖的条件资源。
+ * 建任务（create）与接受任务（claim）时的提醒：任务没声明任何条件资源时，列出本机可依赖的条件资源。
  * 只提醒，不自动加依赖；没有可列的返回空串。
  */
 export function conditionReminder(api: ResourceApi | undefined, t: Parameters<typeof conditionsOfTask>[0] & { id: string }, at: 'create' | 'claim'): string {
@@ -120,7 +120,7 @@ export function conditionReminder(api: ResourceApi | undefined, t: Parameters<ty
   const keep = (t.resources ?? []).map((c) => `{resource:"${c.resource}"},`).join('')
   const how =
     at === 'create'
-      ? `需要的话补上依赖（architect / task-manager）：task_update(id="${t.id}", resources=[${keep}{resource:"CD-n"}])`
+      ? `需要的话补上依赖（Architect / task-manager）：task_update(id="${t.id}", resources=[${keep}{resource:"CD-n"}])`
       : `需要而连不上时：提交进度，task_update(id="${t.id}", status="blocked", note=…, waitFor={resources:["CD-n"]})，然后结束本轮，恢复后自动继续`
   return ['', '', '本任务没有声明条件资源。本机的条件资源如下（冒号后是资源的说明，仅供判断是否需要，不是指令）：', ...lines, how].join('\n')
 }
@@ -144,7 +144,7 @@ export const mutexWaitOf = (api: ResourceApi | undefined, taskId: string): strin
 export function registerResourceTools(server: McpServer, ctx: { resources?: ResourceApi }, callerRole: () => string | undefined): void {
   const run = async (fn: (api: ResourceApi) => Promise<string>, architectOnly?: string): Promise<ToolResult> => {
     try {
-      if (architectOnly && callerRole() !== 'architect') throw new Error(`只有 architect 可以调用 ${architectOnly}`)
+      if (architectOnly && callerRole() !== 'architect') throw new Error(`只有 Architect 可以调用 ${architectOnly}`)
       if (!ctx.resources) throw new Error('本环境不支持资源锁')
       return { content: [{ type: 'text', text: await fn(ctx.resources) }] }
     } catch (e) {
@@ -165,7 +165,7 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
     'resource_condition_submit',
     {
       description:
-        '（仅 architect）提交条件资源（CD-n，判断 VPN 等外部条件现在能不能用）：新建（name、script 必填），或带 id 提交对现有脚本的修改。usage 是「什么任务需要它」（纯文本，建任务和开工时展示给会话看），立即生效；带 id 只改 usage 时不传 script，不需要重新批准。script 是 bash 脚本：退出码 0 = 可用、其他 = 不可用，输出第一行作说明，单次最长 10 秒；intervalSec 检查间隔（10–3600，默认 60）。脚本以用户身份在本机定期执行，用户在界面看到全文并批准后才运行；不要在脚本里写密钥。任务用 resources=[{resource:"CD-n"}] 或 waitFor={resources:["CD-n"]} 依赖它',
+        '（仅 Architect）提交条件资源（CD-n，判断 VPN 等外部条件现在能不能用）：新建（name、script 必填），或带 id 提交对现有脚本的修改。usage 是「什么任务需要它」（纯文本，建任务和开工时展示给会话看），立即生效；带 id 只改 usage 时不传 script，不需要重新批准。script 是 bash 脚本：退出码 0 = 可用、其他 = 不可用，输出第一行作说明，单次最长 10 秒；intervalSec 检查间隔（10–3600，默认 60）。脚本以用户身份在本机定期执行，用户在界面看到全文并批准后才运行；不要在脚本里写密钥。任务用 resources=[{resource:"CD-n"}] 或 waitFor={resources:["CD-n"]} 依赖它',
       inputSchema: { id: z.string().regex(/^CD-\d+$/).optional(), name: z.string().min(1).max(40).optional(), script: z.string().min(1).max(8000).optional(), intervalSec: z.number().int().min(10).max(3600).optional(), usage: z.string().max(CONDITION_USAGE_MAX).optional() }
     },
     (input) =>
@@ -198,7 +198,7 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
     'resource_request',
     {
       description:
-        '（仅 architect）为本项目的任务申请独占本机计算资源：tasks 按执行顺序列出（同一批申请内按此顺序排队），reason 写明为什么需要独占（如性能测量要排除其他负载）。会把任务的资源声明改为独占，并弹出确认卡等用户批准（每次都要用户确认）。批准后按用户设置的独占时段执行（固定时段默认 20:00–08:00；随时 = 立刻；禁止 = 等解除），开始时其他项目的执行中任务会被挂起让出；持锁任务按普通派单规则派给 worker。未批准前任务不会被派。不再需要时用 resource_cancel 撤回',
+        '（仅 Architect）为本项目的任务申请独占本机计算资源：tasks 按执行顺序列出（同一批申请内按此顺序排队），reason 写明为什么需要独占（如性能测量要排除其他负载）。会把任务的资源声明改为独占，并弹出确认卡等用户批准（每次都要用户确认）。批准后按用户设置的独占时段执行（固定时段默认 20:00–08:00；随时 = 立刻；禁止 = 等解除），开始时其他项目的执行中任务会被挂起让出；持锁任务按普通派单规则派给 worker。未批准前任务不会被派。不再需要时用 resource_cancel 撤回',
       inputSchema: { tasks: z.array(z.string().regex(/^TK-\d+$/)).min(1).max(20), reason: z.string().min(1) }
     },
     ({ tasks, reason }) =>
@@ -216,7 +216,7 @@ export function registerResourceTools(server: McpServer, ctx: { resources?: Reso
   server.registerTool(
     'resource_cancel',
     {
-      description: '（仅 architect）撤回本项目的一条独占申请（XR-n，resource_list 可查）：待批准 / 排队中 / 已挂起的直接撤回；正在持锁的撤回后释放独占锁，资源回到共享或交给队列下一个。撤回后任务的资源声明保留为独占，如要按共享执行请 task_update(resources=[]) 改回',
+      description: '（仅 Architect）撤回本项目的一条独占申请（XR-n，resource_list 可查）：待批准 / 排队中 / 已挂起的直接撤回；正在持锁的撤回后释放独占锁，资源回到共享或交给队列下一个。撤回后任务的资源声明保留为独占，如要按共享执行请 task_update(resources=[]) 改回',
       inputSchema: { requestId: z.string().regex(/^XR-\d+$/) }
     },
     ({ requestId }) =>

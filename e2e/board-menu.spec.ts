@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 详情面板与右栏列表的右键菜单（TK-302）：讨论记录、讨论行、任务行、任务分支名。 */
+/** 详情面板与右栏列表的右键菜单（TK-302）：讨论记录、话题行、任务行、任务分支名。 */
 
 let app: AppInstance
 
@@ -24,8 +24,8 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-// 讨论的 updatedAt 用「刚刚」：被 Pin 且最后活动满 24 小时的讨论会折入「收藏」（TK-474），不再显示在置顶区
-test('创建项目并播种讨论与任务', async () => {
+// 话题的 updatedAt 用「刚刚」：被 Pin 且最后活动满 24 小时的话题会折入「收藏」（TK-474），不再显示在置顶区
+test('创建项目并播种话题与任务', async () => {
   await createProjectViaUi(app.window, { name: 'Lambda', repoPath: app.env.repoPath })
   const root = join(app.env.dataDir, 'projects', 'lambda')
   mkdirSync(join(root, 'discussions'), { recursive: true })
@@ -59,7 +59,7 @@ test('讨论记录右键：拷贝 / 引用回复把引用写进回复框', async
   await window.keyboard.press('Escape')
 })
 
-test('右栏讨论行右键：Pin 与改状态', async () => {
+test('右栏话题行右键：Pin 与改状态', async () => {
   const { window } = app
   const row = window.locator('.discussion-item', { hasText: '右键菜单播种讨论' })
   await row.click({ button: 'right' })

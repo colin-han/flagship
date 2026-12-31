@@ -29,7 +29,7 @@ export const directSummary = (busy: boolean, why?: string): string => (why === u
 /** 还没启用时间线数据库的项目：直接送达仍记一条 routed 事件（TK-555）。 */
 export const directRouteText = (target: string, busy: boolean, why?: string): string => `→ ${target}: ${directSummary(busy, why)}`
 
-/** app 直接送达某条用户消息的记录：主入口直达的，以及写进讨论 / 任务的；其余送达另有 routed 事件。 */
+/** app 直接送达某条用户消息的记录：主入口直达的，以及写进话题 / 任务的；其余送达另有 routed 事件。 */
 export const directRoutes = (e: Pick<FlagshipEvent, 'seq' | 'deliveredTo' | 'entryNo'>): Route[] =>
   (e.deliveredTo ?? []).filter((d) => d.note !== undefined || e.entryNo !== undefined).map((d) => ({ target: d.session, summary: d.note ?? DIRECT, seq: e.seq, ...(d.note !== undefined && isBusyNote(d.note) ? { busy: true } : {}) }))
 
@@ -45,7 +45,7 @@ export function parseRoute(e: FlagshipEvent): Route {
  * - app 直接送达的看消息上的送达记录（TK-560）；
  * - 带 inputSeq 的 routed 归属对应的 user_input；
  * - 旧事件（没有 inputSeq，也没有 ref）按"之后第一条 routed 归属前一条 user_input"兜底；
- * - 带 ref（讨论 id）的 routed 是讨论回复的转发，保持原样（留在分组里）。
+ * - 带 ref（话题 id）的 routed 是话题回复的转发，保持原样（留在分组里）。
  * 入参需已按 seq 升序。
  */
 export function buildRouting(events: FlagshipEvent[]): Routing {
@@ -140,7 +140,7 @@ export function findUndelivered(
   const idx = indexAttempts(events)
   return events.filter((e) => {
     if (e.kind !== 'user_input' || routes.has(e.seq)) return false
-    if (e.targetRef !== undefined && e.mentions === undefined) return false // 直接投递到讨论 / 任务的消息（TK-230）不经 triage，没有转发记录
+    if (e.targetRef !== undefined && e.mentions === undefined) return false // 直接投递到话题 / 任务的消息（TK-230）不经 triage，没有转发记录
     const sent = Date.parse(e.ts)
     if (Number.isNaN(sent) || now - sent > windowMs) return false
     const attempt = lastAttempt(idx, e)
@@ -157,10 +157,10 @@ export const TRIAGE_FALLBACK_GRACE_MS = 30_000
 const NOT_HANDLING: ReadonlySet<string> = new Set(['user_input', 'input_resent', 'error'])
 
 /**
- * 写给 triage、triage 回合结束后仍没转发的用户输入（TK-518，app 据此兜底转给 architect）：
+ * 写给 triage、triage 回合结束后仍没转发的用户输入（TK-518，app 据此兜底转给 Architect）：
  * 满足全部条件才算——输入写给 triage（writtenAt 有值，仍在排队的由调用方让它返回 undefined）已满宽限期、triage 已连续 idle 满宽限期，
- * 且没有任何关联 inputSeq 的处理记录（routed / input_moved / message_to_user / question_to_user / 讨论 / 任务等，重发与告警不算）；
- * 带 @ 指名 / 调整对象的输入（triage 只照 [to: …] 原样转发，不在此兜底）、直接投递到讨论 / 任务的消息、更早的历史不算。入参需已按 seq 升序。
+ * 且没有任何关联 inputSeq 的处理记录（routed / input_moved / message_to_user / question_to_user / 话题 / 任务等，重发与告警不算）；
+ * 带 @ 指名 / 调整对象的输入（triage 只照 [to: …] 原样转发，不在此兜底）、直接投递到话题 / 任务的消息、更早的历史不算。入参需已按 seq 升序。
  */
 export function findTriageUnforwarded(
   events: readonly FlagshipEvent[],

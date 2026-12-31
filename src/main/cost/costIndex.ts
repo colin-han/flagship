@@ -93,7 +93,7 @@ export class ProjectCostIndex {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.offsets = {}
     }
-    // 分钟级数据（TK-317）：minutes.jsonl 不存在（首次上线）时用 usage.jsonl 回填；失败不影响日 / 小时统计
+    // 分钟级数据（TK-317）：minutes.jsonl 不存在（首次启用）时用 usage.jsonl 回填；失败不影响日 / 小时统计
     try {
       await this.minutes.load(() => this.records)
     } catch (e) {

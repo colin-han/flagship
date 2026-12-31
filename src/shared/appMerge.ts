@@ -50,7 +50,7 @@ export interface AppMergeLog {
 
 /** 正在做什么。同步和合入子任务要说清楚，免得看成父任务在合并。 */
 export function currentWhat(c: AppMergeCurrent): string {
-  if (c.kind === 'sync') return `正在把主线同步到父任务 ${c.taskId ?? ''}`
+  if (c.kind === 'sync') return `正在把主工作分支同步到父任务 ${c.taskId ?? ''}`
   return c.parentId !== undefined ? `正在把 ${c.taskId ?? ''} 合入父任务 ${c.parentId}` : (c.taskId ?? '')
 }
 

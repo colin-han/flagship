@@ -36,13 +36,13 @@ import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
  *
  * 有子仓库的项目，主仓库和改过的子仓库一起做：都试合并好才检查，都通过才合入，先子仓库后主仓库（docs/requirements/multi-repo.md §3）。
  *
- * 切临时分支 → 试合并 → 按改动文件选档执行检查 → 关联了讨论的做一次性审查 → 正常提交（提交钩子照跑）→ 快进。
+ * 切合并临时分支 → 试合并 → 按改动文件选档执行检查 → 关联了话题的做合并审查 → 正常提交（提交钩子照跑）→ 快进。
  *
  * - 队列就是看板上待合并（review）的任务，按请求合并的先后；不另存一份。
- * - 任务分支有新提交、任务离开待合并、关联讨论里有用户的新回复：这次验证作废。集成分支前进：重新合并并验证。
+ * - 任务分支有新提交、任务离开待合并、关联话题里有用户的新回复：这次验证作废。主工作分支前进：重新合并并验证。
  * - 子任务合入父任务的分支，不动主工作分支；派出子任务和验收前，在同一条队列里把主工作分支同步进父任务分支（docs/requirements/subtasks.md），互相不会覆盖。
  * - `app-merge.json` 只记正在处理的这一个和停下的任务。app 重启后没做完的重新验证；
- *   已经快进、没来得及记录的只补记录（依据是记下的提交已在集成分支里），不会重复合并。
+ *   已经快进、没来得及记录的只补记录（依据是记下的提交已在主工作分支里），不会重复合并。
  *   几个仓库只合入了一部分的，接着合完；有仓库已经不能直接前进的停下说明。
  */
 
@@ -56,7 +56,7 @@ export const CHECK_TIMEOUT_SEC = 20 * 60
 export const REVIEW_RETRY_MS: readonly number[] = [30_000, 120_000]
 /** 有任务在处理或排队时的检查间隔。 */
 export const APP_MERGE_TICK_MS = 15_000
-/** 同步主线出错（不是冲突也不是检查没过），隔这么久再试。 */
+/** 同步主工作分支出错（不是冲突也不是检查没过），隔这么久再试。 */
 export const SYNC_RETRY_MS = 5 * 60_000
 
 interface RunState {
@@ -68,7 +68,7 @@ interface RunState {
   note?: string
   /** 合入哪个分支；不填 = 主工作分支 */
   target?: string
-  /** 合入的只是子任务里解决主线冲突的那部分：任务接着做，不算合并 */
+  /** 合入的只是子任务里解决主工作分支冲突的那部分：任务接着做，不算合并 */
   fix?: true
   /** 在哪个目录里做的；旧版本没有记 */
   dir?: string
@@ -136,6 +136,8 @@ export interface AppMergerDeps {
   /** 多仓库项目的子仓库；没有子仓库时不起作用 */
   subRepos?: MergeSubRepos
   mergeChecks: () => MergeChecks | undefined
+  /** 新项目的合并检查还没配置好（TK-723）：全部任务先等着，返回说明；可以合并返回 undefined */
+  gate?: () => Promise<string | undefined>
   exec: ExecCommand
   review: DecisionReviewer
   /** 合并前验证；生命周期跟着合并器 */
@@ -158,7 +160,7 @@ export interface AppMergerDeps {
   mainBranchName: (t: Task) => Promise<string>
   /** 一次同步有了结果（成功、冲突或检查没过）：可以接着派单了 */
   onSynced: () => void
-  /** 子任务解决的主线冲突已合入：让负责人接着做 */
+  /** 子任务解决的主工作分支冲突已合入：让负责人接着做 */
   onFixLanded: (t: Task) => void
   appActor: string
   now: () => number
@@ -226,7 +228,7 @@ export class AppMerger {
   private waiting: string | undefined
   /** 已经为合并目录用不了通知过用户 */
   private notReadyTold = false
-  /** 等着同步主线的父任务；只在内存里，重启后派单时会再请求 */
+  /** 等着同步主工作分支的父任务；只在内存里，重启后派单时会再请求 */
   private readonly syncs = new Set<string>()
   private readonly syncRetryAt = new Map<string, number>()
   private lastLog: { title: string; file: string } | undefined
@@ -528,6 +530,9 @@ export class AppMerger {
   private async refreshWaits(tasks: readonly Task[]): Promise<void> {
     const waits: Record<string, string> = {}
     const withSubs = new Set<string>()
+    const gate = this.d.enabled() ? await this.d.gate?.() : undefined
+    // 合并检查还没配置好：全部任务都等着，包括子任务
+    if (gate !== undefined) for (const t of tasks) waits[t.id] = gate
     if (this.subRepos && this.d.enabled()) {
       for (const t of tasks) {
         if (t.parentId !== undefined) continue
@@ -535,9 +540,9 @@ export class AppMerger {
           const subs = await this.subRepos.pending(t)
           if (subs.length > 0) withSubs.add(t.id)
           const why = (await this.subRepos.blocked(subs)) ?? (await this.missingChecks(t, subs))
-          if (why !== undefined) waits[t.id] = why
+          if (why !== undefined && gate === undefined) waits[t.id] = why
         } catch (e) {
-          waits[t.id] = errText(e)
+          waits[t.id] ??= errText(e)
         }
       }
     }
@@ -704,7 +709,7 @@ export class AppMerger {
     if (tell) await this.d.notifyUser(taskId, `${taskId} 没有合并成：${reason}。任务仍在待合并，处理好后在左栏「合并」里点「重试」。`)
   }
 
-  /** 收尾：丢掉临时分支与这次执行留下的文件。 */
+  /** 收尾：丢掉合并临时分支与这次执行留下的文件。 */
   private async finish(cur: Current): Promise<void> {
     this.d.dropLanding(cur.taskId)
     try {
@@ -739,7 +744,7 @@ export class AppMerger {
   private async mainTip(): Promise<string> {
     const { mainBranch } = this.d.repo()
     const tip = await this.tip(mainBranch)
-    if (tip === undefined) throw new Error(`集成分支 ${mainBranch} 不存在`)
+    if (tip === undefined) throw new Error(`主工作分支 ${mainBranch} 不存在`)
     return tip
   }
 
@@ -754,7 +759,7 @@ export class AppMerger {
   private untracked = async (dir: string): Promise<string[]> => lines((await this.d.git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout)
   private dirty = async (dir: string): Promise<string> => this.out(dir, ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=no'])
 
-  /** 合并目录必须干净。停在临时分支上的是上次合并的残留，可以丢掉；其他改动不知道是谁的，不动它。 */
+  /** 合并目录必须干净。停在合并临时分支上的是上次合并的残留，可以丢掉；其他改动不知道是谁的，不动它。 */
   private async prepareWorktree(dir: string): Promise<void> {
     if (!(await this.d.exists(dir))) throw new NotReady(`合并目录 ${dir} 不存在`)
     const branch = (await this.out(dir, ['branch', '--show-current']).catch(() => '')) || undefined
@@ -765,7 +770,7 @@ export class AppMerger {
 
   /**
    * 丢掉这次处理留在目录里的东西，回到主工作分支（父任务目录是父任务分支）的最新提交。
-   * 开始前确认过目录是干净的，所以已跟踪文件的改动都来自合并和检查命令；仍要核对停在自己的临时分支上才丢。
+   * 开始前确认过目录是干净的，所以已跟踪文件的改动都来自合并和检查命令；仍要核对停在自己的合并临时分支上才丢。
    */
   private async cleanWorktree(dir: string, run: RunState): Promise<void> {
     for (const x of run.subs ?? []) {
@@ -830,7 +835,7 @@ export class AppMerger {
     if (cur.ctl.signal.aborted) throw new Aborted(cur.why)
   }
 
-  /** 验证还有没有效：任务仍待合并、任务分支没有新提交、关联讨论里没有用户的新回复。无效就中止。 */
+  /** 验证还有没有效：任务仍待合并、任务分支没有新提交、关联话题里没有用户的新回复。无效就中止。 */
   private async validate(cur: Current): Promise<boolean> {
     if (cur.ctl.signal.aborted) return !cur.ctl.signal.aborted
     const t = await this.d.board.getTask(cur.taskId)
@@ -852,7 +857,7 @@ export class AppMerger {
     this.alive(cur)
   }
 
-  /** 用户在这个任务的关联讨论、留言里说过的话的指纹。 */
+  /** 用户在这个任务的关联话题、留言里说过的话的指纹。 */
   private async saidOf(taskId: string): Promise<string> {
     const { statements } = await collectEvidence(this.d.board, taskId, async () => undefined)
     return createHash('sha256').update(JSON.stringify(statements.map((s) => s.text))).digest('hex')
@@ -902,7 +907,7 @@ export class AppMerger {
     const t = await this.d.board.getTask(taskId)
     if (t.status !== 'review' || needsConfirm(t)) return
     const fix = t.syncFix !== undefined
-    // 解决主线冲突的也要查：里面改了子仓库的不能当作没改
+    // 解决主工作分支冲突的也要查：里面改了子仓库的不能当作没改
     const subs = (await this.subRepos?.pending(t)) ?? []
     const head = t.branch === undefined ? undefined : await this.tip(t.branch)
     if (t.branch === undefined || (head === undefined && subs.length === 0)) return this.reject(cur, t, { reason: 'other', note: t.branch === undefined ? '任务没有记录分支' : `任务分支 ${t.branch} 不存在` })
@@ -926,7 +931,7 @@ export class AppMerger {
     if (mainHead === undefined && subs.length === 0) return fix ? this.recordFix(taskId) : this.record(taskId, main, '分支无新提交，无需合并')
 
     const tryKey = stepKey('merge', '', '试合并')
-    this.step(cur, fix ? '合入主线冲突的解决' : '试合并', tryKey)
+    this.step(cur, fix ? '合入主工作分支冲突的解决' : '试合并', tryKey)
     const reviewBranch = mainHead === undefined ? undefined : reviewBranchName(taskId, new Date(this.d.now()))
     const run: RunState = { kind: 'merge', taskId, ...(reviewBranch !== undefined ? { reviewBranch } : {}), ...(target !== undefined ? { target } : {}), ...(fix ? { fix } : {}) }
     await this.save((s) => void (s.run = { ...run, dir }))
@@ -1198,7 +1203,7 @@ export class AppMerger {
     })
   }
 
-  /** 子任务解决的主线冲突已合入父任务分支：任务回到执行中，接着做自己的内容。 */
+  /** 子任务解决的主工作分支冲突已合入父任务分支：任务回到执行中，接着做自己的内容。 */
   private async recordFix(taskId: string): Promise<void> {
     const t = await this.d.board.getTask(taskId)
     if (!t.syncFix || t.status !== 'review') return
@@ -1325,7 +1330,7 @@ export class AppMerger {
     if (r.kind === 'invalid') throw new Error(r.message)
     if (r.kind === 'stale') {
       await stopIfPartial()
-      return this.d.log(`[app 合并] ${taskId}：${cur.target ?? (repos ? '有仓库的工作分支' : '集成分支')} 已前进，重新合并并验证`)
+      return this.d.log(`[app 合并] ${taskId}：${cur.target ?? (repos ? '有仓库的工作分支' : '主工作分支')} 已前进，重新合并并验证`)
     }
     this.step(cur, `等待合入：${r.detail.split('\n')[0]}`, undefined)
     this.arm()
@@ -1358,7 +1363,7 @@ export class AppMerger {
     const conflicts = r.conflicts ?? []
     const lastRejection: Rejection = { ...r, at: new Date(this.d.now()).toISOString(), ...(r.checkOutput?.trim() ? { checkOutput: truncateCheckOutput(r.checkOutput) } : {}) }
     await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts, lastRejection, ...(r.note ? { note: r.note } : {}) })
-    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}`, action: { type: 'merge', result: 'rejected' } })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被打回，冲突文件：${conflicts.join(', ') || '无'}`, action: { type: 'merge', result: 'rejected' } })
   }
 
   // ---------- 执行命令 ----------

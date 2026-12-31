@@ -3,7 +3,7 @@ import { appendQuote, copyValueItems, discussionTopicItems, discussionRowItems, 
 
 const keys = (items: Array<{ key: string }>): string[] => items.map((i) => i.key)
 
-describe('讨论主题菜单（TK-302）', () => {
+describe('话题菜单（TK-302）', () => {
   it('拷贝文字、拷贝为 Markdown、引用回复；改过才有「查看修改记录」', () => {
     expect(keys(discussionTopicItems({ body: 'q', edited: false }))).toEqual(['copy-text', 'copy-markdown', 'quote'])
     expect(keys(discussionTopicItems({ body: 'q', edited: true }))).toEqual(['copy-text', 'copy-markdown', 'quote', 'history'])
@@ -31,7 +31,7 @@ describe('任务详情菜单（TK-302）', () => {
 })
 
 describe('右栏行菜单（TK-302）', () => {
-  it('讨论行：打开、Pin / 取消 Pin、改状态（不含当前状态）、拷贝编号', () => {
+  it('话题行：打开、Pin / 取消 Pin、改状态（不含当前状态）、拷贝编号', () => {
     const items = discussionRowItems({ id: 'D-5', status: 'discussing', pinned: false })
     expect(keys(items)).toEqual(['open', 'pin', 'status-needs-user', 'status-answered', 'status-settled', 'copy-id'])
     expect(items[1].action).toEqual({ type: 'pin', id: 'D-5', pinned: true })
@@ -40,7 +40,7 @@ describe('右栏行菜单（TK-302）', () => {
     expect(items.find((i) => i.key === 'status-needs-user')?.separator).toBe(true)
   })
 
-  it('讨论行：传入已读信息时，有 agent 消息才有「标为已读 / 标为未读」（TK-306）', () => {
+  it('话题行：传入已读信息时，有 agent 消息才有「标为已读 / 标为未读」（TK-306）', () => {
     const base = { id: 'D-5', status: 'discussing' as const, pinned: false }
     expect(discussionRowItems(base, { hasAgentMessage: false, unread: false }).some((i) => i.key === 'mark-read')).toBe(false)
     expect(discussionRowItems(base, { hasAgentMessage: true, unread: true })[2]).toMatchObject({ label: '标为已读', action: { type: 'mark-read', id: 'D-5', read: true } })
@@ -58,7 +58,7 @@ describe('右栏行菜单（TK-302）', () => {
     expect(blocked[3].action).toEqual({ type: 'copy', text: 'TK-1 标题' })
   })
 
-  it('阶段行：打开 Roadmap、拷贝编号；菜单里没有任何危险操作', () => {
+  it('阶段行：打开 路线图、拷贝编号；菜单里没有任何危险操作', () => {
     const items = phaseRowItems('P-2', '@roadmap')
     expect(items.map((i) => [i.key, i.action])).toEqual([['open', { type: 'open', ref: '@roadmap' }], ['copy-id', { type: 'copy', text: 'P-2' }]])
     const all = [...discussionRowItems({ id: 'D-1', status: 'discussing' }), ...taskRowItems({ id: 'TK-1', title: 't' }, { startNow: 'direct' }), ...items]

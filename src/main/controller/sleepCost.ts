@@ -23,7 +23,7 @@ export class SleepCostService {
     const maxMs = (this.h.deps.settings.sleepGuardNotBeforeHours ?? 2) * 3_600_000
     const now = Date.now()
     let total = 0
-    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs) + (ctx.fullTest.working ? 1 : 0)
+    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0)
     return total
   }
 
@@ -37,13 +37,13 @@ export class SleepCostService {
     this.sleepTimer ??= setInterval(() => void this.h.sleepGuard.refresh(), SLEEP_GUARD_CHECK_MS)
   }
 
-  /** 系统休眠恢复：时间线记一条，并立即触发一次巡检与调度（休眠期间它们都暂停了）。 */
+  /** 系统休眠恢复：时间线记一条，并立即触发一次巡检与派单检查（休眠期间它们都暂停了）。 */
   async noteSystemSleep(sleptMs: number): Promise<void> {
     if (sleptMs < 60_000) return
     const minutes = Math.round(sleptMs / 60_000)
     for (const ctx of this.h.contexts.values()) {
       ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度`, action: { type: 'sleep', minutes } })
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与派单检查`, action: { type: 'sleep', minutes } })
         .catch((e: unknown) => console.error('[休眠] 写入事件失败：', errMsg(e)))
     }
     this.h.watchdog.noteSleep(sleptMs) // 先记下休眠时长，紧接的巡检就不会把它算进时长

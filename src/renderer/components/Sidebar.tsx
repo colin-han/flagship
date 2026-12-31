@@ -550,7 +550,7 @@ function SessionGroups({ slug, sessions: all }: { slug: string; sessions: Sessio
   )
 }
 
-/** monitor / scheduler 行右侧的快捷键提示（⌥⌘n；超过 9 个的没有编号）。 */
+/** Monitor / 计划任务行右侧的快捷键提示（⌥⌘n；超过 9 个的没有编号）。 */
 function AuxHint({ n }: { n: number | undefined }): React.JSX.Element | null {
   return n === undefined ? null : <KbdHint keys={`${AUX_PREFIX}${n}`} className="kbd-hint-row" />
 }
@@ -615,7 +615,7 @@ function MonitorGroup({ slug }: { slug: string }): React.JSX.Element | null {
         </button>
       </div>
       {collapsed ? null : list.length === 0 ? (
-        <div className="empty-hint">还没有 Monitor：点右上角＋新增，或告诉 architect“盯着 X，出现 Y 就做 Z”</div>
+        <div className="empty-hint">还没有 Monitor：点右上角＋新增，或告诉 Architect“盯着 X，出现 Y 就做 Z”</div>
       ) : (
         list.map((w) => {
           const session = sessions.find((s) => s.name === w.sessionName)
@@ -721,7 +721,7 @@ function SchedulerGroup({ slug }: { slug: string }): React.JSX.Element {
       <div className="group-head-row root-head">
         <button type="button" className="group-head" aria-expanded={!current.collapsed} data-testid="group-head-scheduler" onClick={(e) => activateRootHeadFrom(e.currentTarget, !current.collapsed, toggle)}>
           <span className="caret">{current.collapsed ? '▸' : '▾'}</span>
-          <span className="group-title">Scheduler</span>
+          <span className="group-title">计划任务</span>
           <span className="count">{list.length}</span>
         </button>
       </div>

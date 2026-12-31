@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 讨论分级（D-98，TK-470）：确认类带「确认」标签；已定论的确认立即归档，默认被归档区筛选收起，切到「确认」/「全部」才显示；筛选按项目记住。 */
+/** 话题分级（D-98，TK-470）：确认类带「确认」标签；已定论的确认立即归档，默认被归档区筛选收起，切到「确认」/「全部」才显示；筛选按项目记住。 */
 
 let app: AppInstance
 

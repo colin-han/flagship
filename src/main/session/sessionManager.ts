@@ -809,8 +809,8 @@ export class SessionManager extends EventEmitter {
     const cfg = this.configOf(role)
     // triage 与 Monitor 的任何启动都是新会话（D-82 q2：Monitor 每批开新会话，跨批状态只靠 memory）
     // triage 与 Monitor 的任何启动都是新会话（D-82 q2：Monitor 每批开新会话，跨批状态只靠 memory）；
-    // reviewer 同样如此（TK-46，本机看板）：它不认领任务，工作靠看板（task_list(status="review")）就够，
-    // 带着旧对话历史（尤其是迁移到独立 worktree、提示词升级后的旧流程记忆）只会照旧流程办事。worker / architect 仍按 freshOnNextStart 规则。
+    // reviewer 同样如此（TK-46，本机看板）：它不接受任务，工作靠看板（task_list(status="review")）就够，
+    // 带着旧对话历史（尤其是迁移到独立 worktree、提示词升级后的旧流程记忆）只会照旧流程办事。worker / Architect 仍按 freshOnNextStart 规则。
     let startFresh = fresh || cfg.role === 'triage' || cfg.role === 'reviewer' || isMonitor(cfg)
     const rt = this.runtimeOf(role)
     const name = rt.name

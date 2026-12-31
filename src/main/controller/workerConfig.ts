@@ -95,6 +95,7 @@ export class WorkerConfigService {
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
     // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
     ctx.fullTest.refresh()
+    void ctx.checkSetup.tick().catch((e: unknown) => console.error('[合并检查] 检查状态失败：', e instanceof Error ? e.message : String(e)))
     // 打开或关闭合并前验证后，待合并的任务马上按新设置处理
     ctx.appMerge.kick()
   }
@@ -381,7 +382,7 @@ export class WorkerConfigService {
       else if (patch.pushAfterMerge !== undefined) delete next.pushAfterMerge
       if (patch.researchSlot === null) delete next.researchSlot
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
-      if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
+      if (next.research && !next.directToArchitect) throw new Error('「调研交给调研助手」要和「消息直达 Architect」一起打开')
       // 有子仓库时可以先不设：缺设置的任务会等着，并提示用户
       if (next.appMerge && !next.subRepos?.length && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
       if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !switchOn(next, 'appMerge')) throw new Error('「合并前验证」要先打开「app 自动合并」')
@@ -408,7 +409,7 @@ export class WorkerConfigService {
     return this.updateSessionOnCtx(this.h.requireBound(windowId), role, patch)
   }
 
-  /** 同项目内其他 worker / Monitor / scheduler 的显示名（排除 exceptRole 这个会话自己）。 */
+  /** 同项目内其他 worker / Monitor / 计划任务的显示名（排除 exceptRole 这个会话自己）。 */
   private async otherDisplayNames(ctx: ProjectContext, exceptRole?: string): Promise<string[]> {
     const workers = ctx.cfg.sessions.filter((s) => s.role !== exceptRole).flatMap((s) => (s.displayName ? [s.displayName] : []))
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
@@ -425,7 +426,7 @@ export class WorkerConfigService {
     if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
     if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
     if (patch.displayName !== undefined) {
-      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
+      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 Architect 与 worker 有）`)
       const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
       if (problem) throw new Error(`显示名不合法：${problem}`)
     }

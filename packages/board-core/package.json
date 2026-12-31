@@ -2,7 +2,7 @@
   "name": "@flagship/board-core",
   "version": "0.0.0",
   "private": true,
-  "description": "讨论 / 任务 / 阶段（Roadmap）的类型、状态规则与纯函数（D-108 M0）：不依赖 Electron、文件系统与会话编排",
+  "description": "话题 / 任务 / 阶段（路线图）的类型、状态规则与纯函数（D-108 M0）：不依赖 Electron、文件系统与会话编排",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

@@ -175,7 +175,7 @@ export class RoleSwitchService {
   }
 }
 
-/** 「调研交给只读临时 agent」的专属步骤：不停用角色。 */
+/** 「调研交给调研助手」的专属步骤：不停用角色。 */
 export function researchHooks(): RoleSwitchHooks {
   return {
     drained: async () => true,
@@ -189,7 +189,7 @@ export function researchHooks(): RoleSwitchHooks {
 /** 单个角色的 memory 超过这么长就只给文件路径，不整段贴进终端。 */
 const INLINE_MEMORY_MAX = 4000
 
-/** 打开「消息直达 Architect」时给 architect 的通知：新的分工 + 两个角色的 memory（由它挑选并入）。 */
+/** 打开「消息直达 Architect」时给 Architect 的通知：新的分工 + 两个角色的 memory（由它挑选并入）。 */
 export function directModeNotice(memories: ReadonlyArray<{ role: string; content: string; file: string }>): string {
   const kept = memories.filter((m) => m.content.trim() !== '')
   const lines = [
@@ -207,7 +207,7 @@ export function directModeNotice(memories: ReadonlyArray<{ role: string; content
 export function directToArchitectHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
   return {
     check: (ctx) => {
-      if (ctx.sessionNames['architect'] === undefined) throw new Error('项目里没有 architect 会话，不能打开「消息直达 Architect」')
+      if (ctx.sessionNames['architect'] === undefined) throw new Error('项目里没有 Architect 会话，不能打开「消息直达 Architect」')
     },
     onEnabled: async (ctx) => {
       const architect = ctx.sessionNames['architect']
@@ -226,7 +226,7 @@ export function directToArchitectHooks(h: () => RoleSwitchServiceHost): RoleSwit
   }
 }
 
-/** 把排给某个停用角色、还没写出的 app 事件改投 architect；例行走查作废。 */
+/** 把排给某个停用角色、还没写出的 app 事件改投 Architect；例行走查作废。 */
 function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: string): void {
   const architect = activeSessionNames(ctx.cfg, ctx.sessionNames)['architect']
   const inj = ctx.injectors.get(ctx.sessionNames[role])

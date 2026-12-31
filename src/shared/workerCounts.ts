@@ -5,7 +5,7 @@ import type { SessionConfig } from './types'
 
 /**
  * 新建项目时各档 worker 的数量（TK-619）：手动表单与建项目助手共用。
- * 临时功能：改成工位之后换成「最多几个工位」（docs/requirements/lead-slot.md §7）。数量只用来生成会话，不写进项目配置。
+ * 临时功能：改成按需起 worker 之后换成「最多几个 worker」（docs/requirements/lead-slot.md §7）。数量只用来生成会话，不写进项目配置。
  */
 
 export type WorkerCounts = Record<WorkerTier, number>

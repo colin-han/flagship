@@ -8,9 +8,9 @@ import { KbdHint } from './KbdHint'
 const HINT_MS = 2500
 
 /**
- * 主入口输入框上方的「等你回答」提醒条（TK-457 / TK-464 / TK-648）：只提醒等待回答且有未读 agent 消息的讨论。
- * 点击打开第一项的详情（打开即已读，条目随之消失）；栏上一直显示 ⌘D（逐个打开等你回答的讨论）。
- * 没有未读的等待回答讨论时不显示，只有 ⌘D 没有可打开的讨论时，才短暂显示一句提示。
+ * 主入口输入框上方的「等你回答」提醒条（TK-457 / TK-464 / TK-648）：只提醒等待回答且有未读 agent 消息的话题。
+ * 点击打开第一项的详情（打开即已读，条目随之消失）；栏上一直显示 ⌘D（逐个打开等你回答的话题）。
+ * 没有未读的等待回答话题时不显示，只有 ⌘D 没有可打开的话题时，才短暂显示一句提示。
  */
 export function AttentionBar(): React.JSX.Element | null {
   const discussions = useStore((s) => s.discussions)

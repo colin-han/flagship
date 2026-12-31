@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { discussionPathOf, extractTitle, kindOfFile, mergeMessages, normalizeArtifactDir, safeRelPath, searchableText } from '../../src/shared/artifacts'
 
 describe('Artifact 公共规则（TK-339）', () => {
-  it('文件类型：md / html 是文档，讨论文件与其他文件不是', () => {
+  it('文件类型：md / html 是文档，话题文件与其他文件不是', () => {
     expect(kindOfFile('a.md')).toBe('md')
     expect(kindOfFile('A.HTML')).toBe('html')
     expect(kindOfFile('a.htm')).toBe('html')
@@ -10,7 +10,7 @@ describe('Artifact 公共规则（TK-339）', () => {
     expect(kindOfFile('a.png')).toBeUndefined()
   })
 
-  it('讨论文件路径：在主文件旁边，与主文件同名', () => {
+  it('话题文件路径：在主文件旁边，与主文件同名', () => {
     expect(discussionPathOf('a/b.md')).toBe('a/b.discussion.json')
     expect(discussionPathOf('top.html')).toBe('top.discussion.json')
     expect(discussionPathOf('report/index.html')).toBe('report/index.discussion.json')
@@ -42,7 +42,7 @@ describe('Artifact 公共规则（TK-339）', () => {
     for (const bad of ['../x.md', 'a/../../x', '/etc/passwd', 'C:/x', '', 'a/.git/config', 'a\0b']) expect(safeRelPath(bad)).toBeUndefined()
   })
 
-  it('讨论合并：按时间排序并去重', () => {
+  it('话题合并：按时间排序并去重', () => {
     const a = [{ at: '2026-11-30T01:00:00.000Z', actor: 'user', body: '问' }]
     const b = [
       { at: '2026-11-30T00:30:00.000Z', actor: 'user', body: '更早' },

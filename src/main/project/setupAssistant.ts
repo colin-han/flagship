@@ -590,12 +590,12 @@ export function handoffText(oldRepo: string, newRepo: string, request: string, d
     request,
     ...(warnings.length > 0 ? [`预检提示：${warnings.join('；')}`] : []),
     '',
-    '当前预览里的草案（JSON，包含全部设置、D-1 需求初稿、讨论与任务）：',
+    '当前预览里的草案（JSON，包含全部设置、D-1 需求初稿、话题与任务）：',
     JSON.stringify(draft, null, 2),
     ...(draft.repoFile
       ? [`预览里标着「来自仓库文件」的项目设置读自新仓库的 ${draft.repoFile.path}（草案 JSON 的 repoFile 字段），是这个仓库之前保存过的项目设置：除非用户要求，否则不要改动。`]
       : []),
     '',
-    `请重新读新仓库（README、目录结构、分支、最近提交），用几句话说明你看到了什么。主工作分支「${draft.settings.mainBranch || '（未确认）'}」要在新仓库里重新确认：用 git_branches 查它是否存在，不存在就告诉用户并请他确认；发布分支同理。需求初稿、讨论和任务如果与新仓库不符，建议用户调整，不要擅自删改用户确认过的内容。`
+    `请重新读新仓库（README、目录结构、分支、最近提交），用几句话说明你看到了什么。主工作分支「${draft.settings.mainBranch || '（未确认）'}」要在新仓库里重新确认：用 git_branches 查它是否存在，不存在就告诉用户并请他确认；发布分支同理。需求初稿、话题和任务如果与新仓库不符，建议用户调整，不要擅自删改用户确认过的内容。`
   ].join('\n')
 }

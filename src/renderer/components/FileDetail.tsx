@@ -16,7 +16,7 @@ import { TopicFrame } from './HtmlTopic'
 import { Markdown } from './Markdown'
 import { MultilineHint, useMultilineHint } from './MultilineHint'
 
-/** 文件预览详情（TK-488 / TK-37）：只读预览主工作目录里的文件（md / html / 图片 / 纯文本），底部输入框发起 / 续写与该文件关联的讨论。 */
+/** 文件预览详情（TK-488 / TK-37）：只读预览主工作目录里的文件（md / html / 图片 / 纯文本），底部输入框发起 / 续写与该文件关联的话题。 */
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -47,7 +47,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
     }
   }, [path])
 
-  // 关联讨论以 store 里的最新数据为准（发送后 refreshBoard 即更新）
+  // 关联话题以 store 里的最新数据为准（发送后 refreshBoard 即更新）
   const bound = discussions.find((d) => d.repoPath === path)
   const bindable = isBindableFile(path)
 
@@ -74,7 +74,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
       att.done()
       setDraft('')
       await refreshBoard()
-      openDetail(id) // 创建 / 续写后详情面板切到该讨论
+      openDetail(id) // 创建 / 续写后详情面板切到该话题
     } catch (e) {
       setError(`发送失败：${errMsg(e)}`)
     } finally {
@@ -85,7 +85,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
   const body = ((): React.JSX.Element => {
     if (loadError) return <div className="composer-error">{`加载失败：${loadError}`}</div>
     if (preview === undefined) return <div className="hint">加载中…</div>
-    if (preview === null) return <div className="empty-hint" data-testid="file-missing">文件不存在或不在项目目录内</div>
+    if (preview === null) return <div className="empty-hint" data-testid="file-missing">文件不存在或不在主工作目录内</div>
     switch (preview.kind) {
       case 'md':
         return <div className="file-md" data-testid="file-md"><Markdown>{preview.text ?? ''}</Markdown></div>
@@ -110,7 +110,7 @@ export function FileDetail({ fileRef }: { fileRef: string }): React.JSX.Element 
     }
   })()
 
-  // 底部输入框：含不可见字符与超过上限的文件不显示（D-7）；已绑定的讨论链接在 meta 区仍然可见
+  // 底部输入框：含不可见字符与超过上限的文件不显示（D-7）；已绑定的话题链接在 meta 区仍然可见
   const canCompose = preview !== null && preview !== undefined && preview.subRepo === undefined && !preview.ignored && canComposePreview(preview)
 
   const hint = previewHint(bound !== undefined && bindable, bindable)

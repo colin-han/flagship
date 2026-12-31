@@ -30,7 +30,7 @@ import { loadPanelTabFor, resolvePanelTabShortcut, loadMainFoldsFor, saveMainFol
 import { focusLeaves } from './focusLeave'
 import { applyLayoutShortcut, loadPanelsCollapsed, savePanelsCollapsed, type LayoutShortcut, type PanelsCollapsed } from './layoutLogic'
 
-/** 计入「最近访问」的详情引用（TK-320）：任务 / 讨论 / scheduler / 阶段 / worker 设置 / Monitor 设置。 */
+/** 计入「最近访问」的详情引用（TK-320）：任务 / 话题 / 计划任务 / 阶段 / worker 设置 / Monitor 设置。 */
 const RECENT_REF_RE = /^(?:(?:TK|D|S|P)-\d+|session:.+|monitor:.+)$/
 /** 记一次访问（主进程按项目保存、跨窗口共享）；失败只记日志，不打扰用户。 */
 function recordRecent(ref: string): void {
@@ -50,10 +50,10 @@ interface UiState {
   dispatchWaits: Record<string, Record<string, DispatchWait>>
   currentSlug: string | null
   sessions: SessionRuntime[]
-  /** 右栏、memory、Roadmap 面板要用的少数事件（@shared/timeline 的 wantsPanelEvent）；时间线的内容见 timelineFeed */
+  /** 右栏、memory、路线图面板要用的少数事件（@shared/timeline 的 wantsPanelEvent）；时间线的内容见 timelineFeed */
   events: FlagshipEvent[]
   discussions: Discussion[]
-  /** 讨论已读状态（TK-306）：讨论 id → 已读到的最新 agent 消息序号 */
+  /** 话题已读状态（TK-306）：话题 id → 已读到的最新 agent 消息序号 */
   discussionReads: DiscussionReads
   tasks: Task[]
   /** 当前项目的计划任务（含已归档，界面按需过滤） */
@@ -65,7 +65,7 @@ interface UiState {
   /** 每次看板数据变化 +1，供看板组件（Task 13）触发重新拉取。 */
   boardRev: number
   selected: Selected
-  /** 详情抽屉当前展示的引用：讨论 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
+  /** 详情抽屉当前展示的引用：话题 `D-n`、任务 `TK-n`、Worker `session:<会话名>`。 */
   detailRef: string | null
   /** 详情面板的浏览历史（TK-459）：stack 为依次打开的对象，index 指向当前；restore = 本次是后退 / 前进到达（恢复滚动位置） */
   detailNav: DetailNav
@@ -87,12 +87,12 @@ interface UiState {
   closeSearch(): void
   /** 正在按住的修饰键（超过 400ms 才有值，用于显示快捷键提示）；null 为不显示。 */
   heldMods: HeldMods | null
-  /** 快捷键的一句话提示（如 ⌘D 没有等待回答的讨论），约 2.5 秒后由提醒条清除；null 为不显示 */
+  /** 快捷键的一句话提示（如 ⌘D 没有等待回答的话题），约 2.5 秒后由提醒条清除；null 为不显示 */
   questionHint: string | null
   setQuestionHint(text: string | null): void
-  /** 讨论回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
+  /** 话题回复框 / 任务留言框待发送的图片（TK-168），键同 drafts；随草稿保留在内存里，发送后清除。 */
   detailImages: Record<string, DetailImages>
-  /** 讨论回复草稿（按讨论 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
+  /** 话题回复草稿（按话题 id），面板收起后仍保留；未发送的草稿计为未提交内容。 */
   drafts: Record<string, string>
   /** 任务留言已读水位（键见 commentLogic.seenKey） */
   commentSeen: Record<string, number>
@@ -136,7 +136,7 @@ interface UiState {
   loadingShownAt: number | undefined
   /** 用户点了【跳过等待】 */
   loadingSkipped: boolean
-  /** 当前项目的看板数据（事件 / 讨论 / 任务）是否已载入；未载入时时间线显示骨架屏 */
+  /** 当前项目的看板数据（事件 / 话题 / 任务）是否已载入；未载入时时间线显示骨架屏 */
   boardLoaded: boolean
   /** Git 状态段 */
   git: { snapshot: GitSnapshot | null; error: string | null; refreshing: boolean; fetching: boolean }
@@ -180,7 +180,7 @@ interface UiState {
   /** 详情要定位到的消息；详情处理后清空 */
   detailJump: { object: string; seq: number } | null
   clearDetailJump(): void
-  /** 没提交的选择题答案（键 = 讨论编号:题目位置）：主时间线和讨论详情共用 */
+  /** 没提交的选择题答案（键 = 话题编号:题目位置）：主时间线和话题详情共用 */
   formDrafts: Record<string, FormDraft>
   setFormDraft(key: string, draft: FormDraft | undefined): void
   /** 要滚动到的主入口消息 seq（状态窗口点开某条消息，TK-558）；主入口处理后清空 */
@@ -192,7 +192,7 @@ interface UiState {
   /** 异步操作返回后跳到 to（null = 关闭）；面板已经不在发起时的 from 上就不动（TK-690） */
   followDetail(from: string | null, to: string | null): void
   setDetailPinned(on: boolean): void
-  /** 切换当前详情面板的 Pin（讨论 / 文档，TK-354）；没有 Pin 功能时返回 false、什么也不做。 */
+  /** 切换当前详情面板的 Pin（话题 / 文档，TK-354）；没有 Pin 功能时返回 false、什么也不做。 */
   toggleDetailPin(): boolean
   /** 关闭详情面板并取消钉住，按 Esc 的规则把焦点放回（主入口输入框 / 干预中的终端 / 只读终端回主入口；TK-322、TK-341 的 ⌘W） */
   closeDetailRestoringFocus(): void
@@ -228,7 +228,7 @@ interface UiState {
   flushMainDrafts(): void
   /** 回复/改状态后主动重新拉取看板（不等推送）。 */
   refreshBoard(): Promise<void>
-  /** Pin / 取消 Pin 讨论（TK-91）：写入后立即刷新看板 */
+  /** Pin / 取消 Pin 话题（TK-91）：写入后立即刷新看板 */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** 显示新项目表单。 */
   openNewProject(): void
@@ -310,7 +310,7 @@ let boardLoadSeq = 0
 let settingsGotoSeq = 0
 
 export const useStore = create<UiState>((set, get) => {
-  /** 载入当前项目的事件与讨论；失败要响。 */
+  /** 载入当前项目的事件与话题；失败要响。 */
   async function loadProjectData(): Promise<void> {
     try {
       const api = window.flagship
@@ -757,7 +757,7 @@ export const useStore = create<UiState>((set, get) => {
         set({ selected: 'main', mainJump: Number(ref.slice(1)) })
         return
       }
-      // 已绑定讨论的文件（TK-489）：点击文件引用直接打开该讨论详情，不经过文件预览
+      // 已绑定话题的文件（TK-489）：点击文件引用直接打开该话题详情，不经过文件预览
       const target = boundDiscussionOf(ref, get().discussions) ?? ref
       set((s) => ({ detailRef: target, detailNav: pushDetailNav(s.detailNav, s.detailRef, target) }))
       if (RECENT_REF_RE.test(target)) recordRecent(target)

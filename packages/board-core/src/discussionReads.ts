@@ -2,8 +2,8 @@ import type { Discussion } from './types'
 import { isUserAuthor, parseDiscussionBody } from './discussionLog'
 
 /**
- * 讨论已读状态（TK-306）：讨论 id → 已读到的最新 agent 消息的序号。
- * 消息序号：0 = 问题陈述（作者为讨论创建者），1.. = 讨论记录里的条目（按顺序）；不含用户自己的发言。
+ * 话题已读状态（TK-306）：话题 id → 已读到的最新 agent 消息的序号。
+ * 消息序号：0 = 正文（作者为话题创建者），1.. = 讨论记录里的条目（按顺序）；不含用户自己的发言。
  */
 export type DiscussionReads = Record<string, number>
 
@@ -11,8 +11,8 @@ export type DiscussionReads = Record<string, number>
 export const DISCUSSION_READS_FILE = 'discussion-reads.json'
 
 /**
- * 最新一条 agent 消息的序号：作者不是用户的消息里序号最大的那条（含 app 自动追加的"已修改问题陈述"说明）。
- * 没有 agent 消息（如用户创建且只有用户回复的讨论）返回 -1。
+ * 最新一条 agent 消息的序号：作者不是用户的消息里序号最大的那条（含 app 自动追加的更新正文的说明）。
+ * 没有 agent 消息（如用户创建且只有用户回复的话题）返回 -1。
  */
 export function latestAgentMarker(d: Pick<Discussion, 'body' | 'createdBy'>): number {
   const parsed = parseDiscussionBody(d.body)
@@ -30,7 +30,7 @@ export function isDiscussionUnread(d: Pick<Discussion, 'id' | 'body' | 'createdB
   return marker >= 0 && marker > (reads[d.id] ?? -1)
 }
 
-/** 未读讨论数。 */
+/** 未读话题数。 */
 export const countUnreadDiscussions = (ds: readonly Pick<Discussion, 'id' | 'body' | 'createdBy'>[], reads: Readonly<DiscussionReads>): number => ds.filter((d) => isDiscussionUnread(d, reads)).length
 
 /** 标为已读后的值：读到当前最新 agent 消息（不回退已有的更大值）。 */
@@ -40,8 +40,8 @@ export const readValueAfterMarkRead = (d: Pick<Discussion, 'body' | 'createdBy'>
 export const readValueAfterMarkUnread = (d: Pick<Discussion, 'body' | 'createdBy'>): number => latestAgentMarker(d) - 1
 
 /**
- * 首次启用时的初始已读状态（迁移）：现有讨论都视为已读，只有 needs-user 的除外，避免一上线全部变成未读。
- * 没有 agent 消息的讨论不写记录。
+ * 首次启用时的初始已读状态（迁移）：现有话题都视为已读，只有 needs-user 的除外，避免刚启用时全部变成未读。
+ * 没有 agent 消息的话题不写记录。
  */
 export function initialReads(ds: readonly Pick<Discussion, 'id' | 'status' | 'body' | 'createdBy'>[]): DiscussionReads {
   const out: DiscussionReads = {}

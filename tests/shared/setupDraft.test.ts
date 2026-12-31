@@ -15,7 +15,7 @@ describe('setupDraft', () => {
     expect(() => applyDraftOp(d1, { op: 'settings', patch: { mainBranch: 'a b' } })).toThrow(/空白/)
   })
 
-  it('讨论 / 任务：新增分配 d1/t1…，按 key 修改，删除后编号不复用；不合法时抛错', () => {
+  it('话题 / 任务：新增分配 d1/t1…，按 key 修改，删除后编号不复用；不合法时抛错', () => {
     let d = apply(
       emptyDraft(),
       { op: 'discussion', title: '选型', body: 'x' },
@@ -35,7 +35,7 @@ describe('setupDraft', () => {
     expect(() => applyDraftOp(d, { op: 'task', title: '  ', body: '' })).toThrow(/标题不能为空/)
     expect(() => applyDraftOp(d, { op: 'task', title: 'x', body: '', level: 9 })).toThrow(/level/)
     expect(() => applyDraftOp(d, { op: 'task', key: 't9', title: 'x', body: '' })).toThrow(/没有任务草案/)
-    expect(() => applyDraftOp(d, { op: 'discussion', key: 'd9', title: 'x', body: '' })).toThrow(/没有讨论草案/)
+    expect(() => applyDraftOp(d, { op: 'discussion', key: 'd9', title: 'x', body: '' })).toThrow(/没有话题草案/)
     expect(() => applyDraftOp(d, { op: 'remove', key: 'x1' })).toThrow(/没有 x1/)
   })
 
@@ -50,7 +50,7 @@ describe('setupDraft', () => {
     const summary = draftSummary(d)
     expect(summary).toMatch(/仓库目录：\/repo\/demo/)
     expect(summary).toMatch(/发布分支：release/)
-    expect(summary).toMatch(/合并前检查：默认档 1 条命令、1 个分档/)
+    expect(summary).toMatch(/合并检查：默认档 1 条命令、1 个分档/)
     expect(draftSummary(emptyDraft())).toMatch(/发布分支：（默认：与主工作分支相同）[\s\S]*worktree 根目录：（默认/)
     // 空串 / null 恢复默认，其余字段不动
     const c = applyDraftOp(d, { op: 'settings', patch: { releaseBranch: '', worktreeRoot: '', worktreeSetup: '', modelProfile: '', slug: '', icon: null, mergeChecks: null } })
@@ -186,7 +186,7 @@ describe('仓库项目设置文件预填草案（TK-23）', () => {
     expect(summary).toContain('附加提示词：（无）\n')
     expect(summary).toContain('自动休眠：开启，空闲 20 分钟（来自仓库文件）')
     expect(summary).toMatch(
-      /^可以创建：[\s\S]*以上标着「来自仓库文件」的设置（项目目标、发布分支、主题色、Artifact 目录、worktree 初始化命令、合并前检查、自动休眠、模型 Profile、会话列表）读自仓库的 \.flagship\/settings-develop\.json[\s\S]*除非用户要求，否则不要改动[\s\S]* setup_settings 改，并在对话里说明改了什么。$/m
+      /^可以创建：[\s\S]*以上标着「来自仓库文件」的设置（项目目标、发布分支、主题色、Artifact 目录、worktree 初始化命令、合并检查、自动休眠、模型 Profile、会话列表）读自仓库的 \.flagship\/settings-develop\.json[\s\S]*除非用户要求，否则不要改动[\s\S]* setup_settings 改，并在对话里说明改了什么。$/m
     )
     // 没有采用的项目在摘要里说明
     const skipped = draftSummary(read(before(), fileOf({ modelProfile: 'Gone' }), { unknownProfile: 'Gone' }))

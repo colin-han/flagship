@@ -12,7 +12,7 @@ export const BACKGROUND_IDLE_GRACE_MS = 60_000
 export interface BackgroundActivity {
   /** 未结束的任务数 */
   openTasks: number
-  /** 启用中的 scheduler 数（停用、归档的不算）；打开了每晚全量测试加一 */
+  /** 启用中的计划任务数（停用、归档的不算）；打开了每晚全量测试加一 */
   schedulers: number
   /** 启用中的 Monitor 数（停用、归档的不算） */
   monitors: number
@@ -32,7 +32,7 @@ export async function inspectBackground(ctx: ProjectContext): Promise<Background
     openTasks: tasks.filter((t) => !isTaskClosed(t)).length,
     schedulers: schedulers.filter((x) => x.enabled && !x.archived).length + (ctx.cfg.mergeChecks?.full?.nightly ? 1 : 0),
     monitors: monitors.filter((m) => m.config.enabled && !m.config.archived).length,
-    busySessions: ctx.sessions.list().filter((s) => isBusyStatus(s.status)).length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
+    busySessions: ctx.sessions.list().filter((s) => isBusyStatus(s.status)).length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
   }
 }
 
@@ -50,7 +50,7 @@ export interface BackgroundIdleCloserDeps {
 
 /**
  * 后台项目无事可做时自动关闭（TK-331）。
- * 不轮询：{@link check} 挂在总览的“状态变化”通知上（任务 / scheduler / Monitor / 会话 / 窗口开关变化都会触发）；
+ * 不轮询：{@link check} 挂在总览的“状态变化”通知上（任务 / 计划任务 / Monitor / 会话 / 窗口开关变化都会触发）；
  * 满足条件后起一个宽限期定时器，期间条件被打破（check 再次判定为忙，或项目重新有窗口）就取消，到期再判一次才关闭。
  */
 export class BackgroundIdleCloser {

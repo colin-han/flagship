@@ -84,6 +84,7 @@ async function createBetaWindow(): Promise<Page> {
   await ensureManualNewProjectForm(win2)
   await win2.locator('input[placeholder="例如 Flagship"]').fill('Beta')
   await win2.locator('input[placeholder="~/projects/demo"]').fill(cur().env.repoPath)
+  await win2.getByTestId('new-check-merge').uncheck()
   await win2.getByRole('button', { name: '创建项目' }).click()
   await expect(win2.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   await expect(win2.locator('[data-testid="project-switch"]')).toContainText('Beta')
@@ -175,13 +176,13 @@ test('@ 指名会话：候选列表选择后发送，出现待确认角标', asy
   await window.screenshot({ path: screenshotPath('03-mention-send') })
 })
 
-test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后正文带 @D-1，点所在组的标题打开讨论', async () => {
+test('@ 话题后发送（TK-230）：选中 D-1 出现目标标签，发送后正文带 @D-1，点所在组的标题打开话题', async () => {
   const window = await ensureAlpha()
   const ta = window.locator('.composer textarea')
   await ta.click()
   await ta.pressSequentially('@D-')
   await expect(window.locator('.mention-picker')).toBeVisible()
-  await expect(window.locator('.mention-group', { hasText: '讨论' })).toBeVisible()
+  await expect(window.locator('.mention-group', { hasText: '话题' })).toBeVisible()
   await window.locator('.mention-item', { hasText: 'D-1' }).first().click()
   // 目标标签显示在输入框上方，@查询从正文里移除
   await expect(window.locator('[data-testid="target-bar"]')).toContainText('D-1')
@@ -196,7 +197,7 @@ test('@ 讨论后发送（TK-230）：选中 D-1 出现目标标签，发送后�
   const group = window.locator('[data-testid="object-group"][data-object="D-1"]')
   await expect(group).toContainText('先按这个方向推进')
   await expect(window.locator('[data-testid="target-bar"]')).toHaveCount(0)
-  // 点组标题打开该讨论的详情，日志里有这条回复
+  // 点组标题打开该话题的详情，日志里有这条回复
   await group.locator('.object-group-head').click()
   await expect(window.locator('[data-testid="discussion-log"]').getByText('先按这个方向推进')).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('03c-mention-object-sent') })

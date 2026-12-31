@@ -50,7 +50,7 @@ export function loadingMessage(s: LoadingState): string {
     case 'restoring':
       return `正在恢复项目 ${s.projectName}…`
     case 'loading-board':
-      return '正在读取讨论、任务与事件…'
+      return '正在读取话题、任务与事件…'
     case 'reconciling-sessions':
       return s.total !== undefined && s.total > 0 ? `正在连接 ${s.total} 个 agent 会话（${s.connected ?? 0}/${s.total}）…` : '正在连接 agent 会话…'
     case 'ready':

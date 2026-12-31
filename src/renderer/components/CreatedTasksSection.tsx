@@ -8,7 +8,7 @@ import { useWaitOf } from '../useWait'
 import { taskStatusText } from '../mainView'
 
 /**
- * 概览里的「创建的任务」区块（TK-304）：列出由某个 Monitor / scheduler 创建的任务，创建时间倒序，默认最近 20 条；
+ * 概览里的「创建的任务」区块（TK-304）：列出由某个 Monitor / 计划任务创建的任务，创建时间倒序，默认最近 20 条；
  * 数据取自看板已有的任务列表，随看板刷新。点击条目打开任务详情。
  */
 export function CreatedTasksSection({ owners, testId }: { owners: readonly string[]; testId: string }): React.JSX.Element {

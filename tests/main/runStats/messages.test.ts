@@ -17,7 +17,7 @@ const run = (events: FlagshipEvent[], o: Partial<MessageInput> = {}): ReturnType
 const mins = (m: { repliedAt?: number; sentAt: number }): number | undefined => (m.repliedAt === undefined ? undefined : (m.repliedAt - m.sentAt) / MIN)
 
 describe('主入口', () => {
-  it('带 inputSeq 的消息 / 提问 / 回应它的讨论算答复，取第一个', () => {
+  it('带 inputSeq 的消息 / 提问 / 回应它的话题算答复，取第一个', () => {
     for (const kind of ['message_to_user', 'question_to_user', 'post_to_user', 'discussion_created'] as const) {
       const i = input(0)
       const out = run([i, routed(0, i.seq), ev(3, 'demo-architect', kind, '答', { inputSeq: i.seq }), reply(9, i.seq)])
@@ -64,10 +64,10 @@ describe('主入口', () => {
   })
 })
 
-describe('讨论', () => {
+describe('话题', () => {
   const created = (min: number): FlagshipEvent => ev(min, 'user', 'discussion_created', '创建讨论：合成话题', { ref: 'D-1' })
 
-  it('新建讨论的第一条留言与之后的回复都计数；「已更新主题」与升级备注不算答复', () => {
+  it('新建话题的第一条留言与之后的回复都计数；「已更新正文」与升级备注不算答复', () => {
     const events = [
       created(0),
       ev(1, 'demo-architect', 'discussion_replied', '更新讨论 D-1 的主题（v2）：改了', { ref: 'D-1' }),
@@ -80,7 +80,7 @@ describe('讨论', () => {
     expect(run(events).map(mins)).toEqual([6, 4])
   })
 
-  it('同时写进主入口与讨论的只算一条', () => {
+  it('同时写进主入口与话题的只算一条', () => {
     const c = comment(0, 'user', 'D-1')
     const i = input(0, '话', { targetRef: 'D-1' })
     const out = run([c, i, comment(4, 'demo-architect', 'D-1')])
@@ -127,7 +127,7 @@ describe('任务留言与按行意见', () => {
     expect(out[0]!.noReply).toBe('closed')
   })
 
-  it('按行意见看对该条意见的回复；提交时的讨论留言不重复计数', () => {
+  it('按行意见看对该条意见的回复；提交时的话题留言不重复计数', () => {
     const entry = (min: number, author: string, body: string, resolve = false): ReviewThreadInfo['entries'][number] => ({ author, at: at(min), body, resolve })
     const threads: ReviewThreadInfo[] = [
       { discussion: 'D-1', comment: 'C-1', resolved: false, entries: [entry(0, 'user', '这行不对'), entry(8, 'demo-architect', '改了')] },
@@ -155,7 +155,7 @@ describe('先回一句（ack）与给出结果（TK-567）', () => {
     expect([mins(direct), result(direct)]).toEqual([3, 3])
   })
 
-  it('先回一句后建任务（以告知任务号的回复为准）或转为讨论', () => {
+  it('先回一句后建任务（以告知任务号的回复为准）或转为话题', () => {
     const i = input(0)
     const task = run([i, ack(reply(1, i.seq)), ev(2, 'demo-architect', 'task_created', '创建任务', { ref: 'TK-1', inputSeq: i.seq }), reply(3, i.seq)])[0]!
     expect([mins(task), result(task)]).toEqual([1, 3])
@@ -185,7 +185,7 @@ describe('先回一句（ack）与给出结果（TK-567）', () => {
     expect(run([i, routed(0, i.seq), ack(reply(2, i.seq)), reply(8)])[0]!.resultAt).toBeUndefined()
   })
 
-  it('讨论与任务留言：ack 只算第一个答复', () => {
+  it('话题与任务留言：ack 只算第一个答复', () => {
     const d = [ev(0, 'user', 'discussion_created', '创建讨论：合成话题', { ref: 'D-1' }), ack(comment(2, 'demo-architect', 'D-1'))]
     expect([mins(run(d)[0]!), result(run(d)[0]!)]).toEqual([2, undefined])
     const done = run([...d, comment(9, 'demo-architect', 'D-1')])[0]!
@@ -196,7 +196,7 @@ describe('先回一句（ack）与给出结果（TK-567）', () => {
     expect([mins(t2), result(t2)]).toEqual([1, 7])
   })
 
-  it('只回了一句、之后讨论定论或超过 7 天：不再列为「还没给结果」', () => {
+  it('只回了一句、之后话题定论或超过 7 天：不再列为「还没给结果」', () => {
     const d = [ev(0, 'user', 'discussion_created', '创建讨论：合成话题', { ref: 'D-1' }), ack(comment(2, 'demo-architect', 'D-1')), ev(5, 'user', 'discussion_status', '讨论 D-1 状态变为 settled', { ref: 'D-1' })]
     expect(run(d)[0]!.noResult).toBe('closed')
     const i = input(0)
@@ -214,7 +214,7 @@ describe('先回一句（ack）与给出结果（TK-567）', () => {
 describe('时间线记录的送达与答复关系（TK-560）', () => {
   const to = (min: number, note?: string): Partial<FlagshipEvent> => ({ deliveredTo: [{ session: 'demo-architect', at: new Date(at(min)).toISOString(), ...(note ? { note } : {}) }] })
 
-  it('讨论里的提问在主入口答复也算，送达时间取自送达记录', () => {
+  it('话题里的提问在主入口答复也算，送达时间取自送达记录', () => {
     const q = ev(0, 'user', 'discussion_replied', '回复讨论 D-1', { ref: 'D-1', ...to(1) })
     const out = run([q, reply(4, q.seq), comment(9, 'demo-architect', 'D-1')])[0]!
     expect(out).toMatchObject({ source: 'discussion', deliveredAt: at(1), repliedAt: at(4), inferred: false })
@@ -233,7 +233,7 @@ describe('时间线记录的送达与答复关系（TK-560）', () => {
     expect(run([input(0, '问题', to(0, '直接送达')), reply(3)])[0]?.repliedAt).toBeUndefined()
   })
 
-  it('主入口发到讨论、任务里的话只算一条，先回一句与结果分开算', () => {
+  it('主入口发到话题、任务里的话只算一条，先回一句与结果分开算', () => {
     const d = input(0, '看这里', { targetRef: 'D-1', entryNo: 3, ...to(1) })
     const t = input(0, '快点', { targetRef: 'TK-1', entryNo: 2, ...to(1) })
     const out = run([
@@ -247,7 +247,7 @@ describe('时间线记录的送达与答复关系（TK-560）', () => {
     expect(out.find((m) => m.source === 'task')).toMatchObject({ repliedAt: at(5), resultAt: at(5), inferred: false })
   })
 
-  it('@ 文件新建讨论：讨论与那条输入只算一条', () => {
+  it('@ 文件新建话题：话题与那条输入只算一条', () => {
     const i = input(0, '改这份', { targetRef: 'D-2', entryNo: 1, mentions: ['demo-architect'], ...to(1, '直接送达') })
     const out = run([i, ev(0, 'user', 'discussion_created', '创建讨论：文档', { ref: 'D-2' }), reply(4, i.seq)])
     expect(out).toMatchObject([{ source: 'discussion', deliveredAt: at(1), repliedAt: at(4) }])
