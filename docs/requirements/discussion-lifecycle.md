@@ -44,7 +44,7 @@ stateDiagram-v2
 - **common.md**：需要用户决定的一律用 `question_to_user`，或者在已有话题上用 `discussion_reply(status="needs-user")`；有选择题时用 `questions`。
 - **architect.md**：
   - 正文始终保持最新；
-  - 新议题另建讨论；
+  - 新话题另建话题；
   - 文档型话题绑定文件；
   - 用户补充决定后抄进任务，并通知 worker；
   - 不让话题停在 `answered`。

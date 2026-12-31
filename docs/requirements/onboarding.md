@@ -16,7 +16,7 @@
 | 项目菜单、项目设置 | ✅ | [11](onboarding/11-project-menu.png)、[12](onboarding/12-project-settings.png) |
 | 全局设置：通用 / 模型 / 任务与巡检 / 更新与发布 | ✅ | [13-01](onboarding/13-settings-01.png)、[13-02](onboarding/13-settings-02.png)、[13-04](onboarding/13-settings-04.png)、[13-05](onboarding/13-settings-05.png) |
 | 总览窗口、状态窗口 | ✅ | [14](onboarding/14-overview.png)、[15](onboarding/15-cost-window.png) |
-| 主入口输入需求 → triage 分诊 → architect 讨论 → worker 执行 → 合并 → 发布 | ❌ 未走 | 走查环境用 stub claude，不会有真实会话回复；这条链路只能按读界面代码与已有需求文档推断，下面标「待验证」的条目需要在真实环境补走 |
+| 主入口输入需求 → triage 分诊 → Architect 讨论 → worker 执行 → 合并 → 发布 | ❌ 未走 | 走查环境用 stub claude，不会有真实会话回复；这条链路只能按读界面代码与已有需求文档推断，下面标「待验证」的条目需要在真实环境补走 |
 | 批准 Monitor、确认 C-n（agent 修改配置）、回答带选择题的话题表单 | ❌ 未触发 | 同上，标「待验证」 |
 
 ## 2. 问题清单
