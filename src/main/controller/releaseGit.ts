@@ -139,7 +139,8 @@ export class ReleaseGitService {
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
     const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
-    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`)
+    // 用户的话：忙碌时也立即写出并落盘（与讨论回复一致，TK-724）
+    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`, { immediate: true })
   }
 
   gitDeps(): GitDeps | undefined {
