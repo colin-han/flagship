@@ -20,6 +20,7 @@ const FLOW = [
   '    E[子节点中文] --> F(圆角节点)',
   '  end',
   '  C --> S1',
+  '  D --> G[Please wait for the reviewer to confirm the change before resubmitting]',
 ].join('\n')
 const SEQ = ['sequenceDiagram', '  participant 用户', '  participant 服务端', '  用户->>服务端: 提交请求内容很长很长很长', '  服务端-->>用户: 返回结果说明'].join('\n')
 const STATE = ['stateDiagram-v2', '  [*] --> 待处理', '  待处理 --> 处理中: 开始执行任务', '  处理中 --> 已完成: 全部通过'].join('\n')
@@ -86,35 +87,60 @@ test('中文文字是浅色且不超出所在的框', async () => {
   await window.screenshot({ path: screenshotPath('tk708-zh-mermaid-after') })
 })
 
-test('界面缩放后重新渲染，长中文标签换行且右边不被裁掉 (TK-709)', async () => {
-  const { window, electronApp } = app
-  const blocks = window.locator('[data-testid="mermaid-block"]')
-  const setZoomLevel = (level: number): Promise<void> => electronApp.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomLevel(l)), level)
-  // ⌘- / ⌘+ 每按一次缩放级别变 0.5；mermaid 在渲染时量尺寸，所以每档都要重新加载
-  for (const level of [-1, -0.5, 0.5, 1]) {
-    await setZoomLevel(level)
-    await window.reload()
-    const item = window.locator('.discussion-item', { hasText: '中文图讨论' })
-    await expect(item).toBeVisible({ timeout: 30_000 })
-    await expect(async () => {
-      if ((await blocks.count()) === 0) await item.click()
-      await window.locator('text=展开全文').first().click({ timeout: 500 }).catch(() => undefined)
-      await expect(blocks).toHaveCount(3, { timeout: 2_000 })
-    }).toPass({ timeout: 30_000 })
-    const cut = await window.evaluate(() => {
-      const bad: string[] = []
-      document.querySelectorAll('[data-testid="mermaid-block"] .mermaid-svg foreignObject').forEach((fo) => {
-        const range = document.createRange()
-        range.selectNodeContents(fo)
-        const box = fo.getBoundingClientRect()
-        // 量文字每一行本身，而不是外层元素：被裁掉的是超出 foreignObject 的部分
-        const over = Math.max(0, ...[...range.getClientRects()].map((r) => Math.max(r.right - box.right, r.bottom - box.bottom)))
-        if (over > 1) bad.push(`「${fo.textContent?.slice(0, 12)}」超出 ${over.toFixed(0)}px`)
-      })
-      return bad
+/** 超过换行宽度（200px）的标签开头：中文与纯英文各一个 */
+const LONG_LABELS = ['退回并通知负责人', 'Please wait']
+
+/** 量每个标签的文字行本身（超出 foreignObject 的部分会被裁掉），并检查长标签确实换成了多行 */
+const labelProblems = (): Promise<string[]> =>
+  app.window.evaluate((longLabels) => {
+    const bad: string[] = []
+    const wrapped = new Set<string>()
+    document.querySelectorAll('[data-testid="mermaid-block"] .mermaid-svg foreignObject').forEach((fo) => {
+      const text = fo.textContent?.trim()
+      if (!text) return
+      const range = document.createRange()
+      range.selectNodeContents(fo)
+      const box = fo.getBoundingClientRect()
+      const over = Math.max(0, ...[...range.getClientRects()].map((r) => Math.max(r.right - box.right, r.bottom - box.bottom)))
+      if (over > 1) bad.push(`「${text.slice(0, 12)}」超出 ${over.toFixed(0)}px`)
+      const long = longLabels.find((l) => text.startsWith(l))
+      // foreignObject 的 height 是渲染时写死的排版高度：单行约 24，换行后约 48 起（缩放下带小数误差，取中间值判断）
+      if (long && Number(fo.getAttribute('height')) > 36) wrapped.add(long)
     })
-    if (level === -0.5) await window.screenshot({ path: screenshotPath('tk709-zh-mermaid-zoomed') })
-    expect(cut, `缩放级别 ${level}`).toEqual([])
+    for (const l of longLabels) if (!wrapped.has(l)) bad.push(`长标签「${l}」没有换行`)
+    return bad
+  }, LONG_LABELS)
+
+const setZoomLevel = (level: number): Promise<void> =>
+  app.electronApp.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomLevel(l)), level)
+
+/** 重新加载并等三张图画好（mermaid 在渲染时量尺寸，图按源码缓存，换缩放要重新加载才会重画） */
+async function reloadAndRender(): Promise<void> {
+  const { window } = app
+  await window.reload()
+  const blocks = window.locator('[data-testid="mermaid-block"]')
+  const item = window.locator('.discussion-item', { hasText: '中文图讨论' })
+  await expect(item).toBeVisible({ timeout: 30_000 })
+  await expect(async () => {
+    if ((await blocks.count()) === 0) await item.click()
+    await window.locator('text=展开全文').first().click({ timeout: 500 }).catch(() => undefined)
+    await expect(blocks).toHaveCount(3, { timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
+}
+
+test('界面缩放后渲染，长标签换行且不被裁掉；画好后再缩放也不裁 (TK-709)', async () => {
+  // ⌘- / ⌘+ 每按一次缩放级别变 0.5
+  for (const level of [-1, -0.5, 0.5, 1, 1.5]) {
+    await setZoomLevel(level)
+    await reloadAndRender()
+    if (level === -0.5) await app.window.screenshot({ path: screenshotPath('tk709-zh-mermaid-zoomed') })
+    expect(await labelProblems(), `缩放级别 ${level} 下渲染`).toEqual([])
+  }
+  await setZoomLevel(0)
+  await reloadAndRender()
+  for (const level of [1.5, -1]) {
+    await setZoomLevel(level)
+    await expect.poll(labelProblems, { message: `画好后缩放到级别 ${level}` }).toEqual([])
   }
   await setZoomLevel(0)
 })
