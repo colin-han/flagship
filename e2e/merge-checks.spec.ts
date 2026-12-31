@@ -97,7 +97,7 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await page.screenshot({ path: screenshotPath('685-settings-full-test') })
   // 有了支持 --commit 的脚本就能打开
   mkdirSync(join(app.env.repoPath, 'scripts'), { recursive: true })
-  writeFileSync(join(app.env.repoPath, 'scripts', 'release.sh'), '# --commit\n')
+  writeFileSync(join(app.env.repoPath, 'scripts', 'release.sh'), 'RELEASE_SUPPORTS_COMMIT=1\n')
   await editor.getByTestId('full-test-nightly-at').fill('21:45')
   await bar.getByRole('button', { name: '保存' }).click()
   await expect(auto).toBeEnabled()
