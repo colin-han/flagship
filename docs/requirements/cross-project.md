@@ -21,7 +21,7 @@
 |---|---|---|
 | `project_peers()` | Architect | 已有工具（目前只给 triage 用），开放给 Architect，用来列出可以联系的项目和它们的运行状态 |
 | `project_ask(project, body, kind?)` | 提问方 Architect | `kind` 取值 `question`（默认）或 `request`（请对方建任务）。立即返回 `X-n`（编号全局唯一），或者失败原因 |
-| `project_reply(id, body, done?)` | 双方 Architect | 在 `X-n` 下回复。可以多轮往返，`done=true` 表示结束这个话题 |
+| `project_reply(id, body, done?)` | 双方 Architect | 在 `X-n` 下回复。可以多轮往返，`done=true` 表示结束这个跨项目消息（X-n） |
 | `project_thread(id)` | 双方 Architect | 读取 `X-n` 的全文 |
 
 - 寻址用项目 slug 或显示名，由 app 解析出对方当前的 Architect 会话，调用方不需要知道对方的会话名。
