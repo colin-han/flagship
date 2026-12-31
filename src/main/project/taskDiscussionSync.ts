@@ -1,5 +1,6 @@
 import { formatMinute, linkedDiscussionIds, parseDiscussionBody, type DiscussionEntry } from '@flagship/board-core'
 import type { Discussion, FlagshipEvent, Task } from '../../shared/types'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 任务 → 讨论的反向同步（本机看板 D-10 / TK-62）。与「讨论 → 任务」方向（D-95，`discussionTaskSync.ts`）对称：
@@ -68,7 +69,7 @@ export function discussionGateError(taskId: string, open: readonly string[], act
 
 /** 给 Architect 的那条消息（每个任务只发一条，列出全部已定论 / 已关闭的关联讨论）。 */
 export const architectFinishMessage = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind, finished: readonly string[]): string =>
-  `[flagship-event] ${finishRecord(t, kind)}：它关联的讨论 ${finished.join('、')} 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`
+  `${FLAGSHIP_EVENT} ${finishRecord(t, kind)}：它关联的讨论 ${finished.join('、')} 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`
 
 /** 这条看板事件对应哪个终态：merge_result → merged（打回的由任务状态排除）；task_updated 只认状态迁入 done 的那一次（给已完成任务追加进展不算）。 */
 export function finishKindOfEvent(e: Pick<FlagshipEvent, 'kind' | 'text'>): FinishKind | undefined {
@@ -83,8 +84,6 @@ export interface TaskDiscussionSyncDeps {
   }
   /** Architect 的会话名（没有返回 undefined） */
   architect: () => string | undefined
-  /** 唤醒休眠会话（醒着时无事发生） */
-  wake: (session: string) => void
   /** 投递一条 app 事件：忙碌时排队到空闲再写，同 key 排队中不重复 */
   enqueue: (session: string, key: string, text: string) => void
   log: (msg: string) => void
@@ -123,7 +122,6 @@ export class TaskDiscussionSync {
     const finished = finishedLinkedDiscussions(task, await this.deps.board.listDiscussions())
     const architect = this.deps.architect()
     if (finished.length === 0 || architect === undefined || architect === task.assignee) return []
-    this.deps.wake(architect)
     this.deps.enqueue(architect, `task-discussion-finish:${key}`, architectFinishMessage(task, kind, finished))
     this.deps.log(`[任务同步] ${task.id}（${FINISH_LABEL[kind]}）→ 通知 ${architect}：${finished.join('、')}`)
     return [architect]

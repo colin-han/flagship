@@ -1,5 +1,6 @@
 import { phaseSummaryText, type PhaseSummaryStats } from '@flagship/board-core'
 import type { Phase } from './types'
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 // 阶段的通用规则与统计在看板核心包（D-108 M0）；这里只留交给 architect 的事件文本（Flagship 的会话编排）。
 
@@ -9,7 +10,7 @@ import type { Phase } from './types'
  */
 export function autoAdvanceMessage(phase: Pick<Phase, 'id' | 'title'>, next: Pick<Phase, 'id' | 'title'> | undefined, stats: PhaseSummaryStats): string {
   return [
-    `[flagship-event] ${phase.id} 任务已全部结束（已开启自动进入下一阶段），请核对退出标准。`,
+    `${FLAGSHIP_EVENT} ${phase.id} 任务已全部结束（已开启自动进入下一阶段），请核对退出标准。`,
     `阶段：${phase.id} ${phase.title}；${next ? `下一阶段：${next.id} ${next.title}` : '没有后续的计划中阶段（达标只需把本阶段标为 done 并通知用户）'}。`,
     '',
     phaseSummaryText(stats),

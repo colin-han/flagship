@@ -5,6 +5,7 @@ import type { AppSettings } from '../../../src/main/settings'
 import type { FlagshipEvent, ProjectConfig, ReplyTo } from '../../../src/shared/types'
 import { JEV_KEY_NAME } from '../../../src/shared/jev'
 import { waitFor } from '../../helpers/waitFor'
+import { DELIVERY_RULES, type MessageKind } from '../../../src/main/project/delivery'
 
 /** 追问直达（D-96 M4）：回复 agent 的消息时直接投递给发送者，Haiku / Jev 两种路由模式都不经分诊。 */
 
@@ -16,7 +17,7 @@ interface Rig {
   ctx: Parameters<UserInputService['sendUserInputTo']>[0]
   settings: AppSettings
   bridge: string[]
-  injected: Array<{ session: string; key: string; text: string; opts?: { immediate?: boolean; why?: string } }>
+  injected: Array<{ session: string; key: string; text: string; kind?: MessageKind; opts?: { why?: string } }>
   woken: string[]
   events: FlagshipEvent[]
   jevCalls: { n: number }
@@ -56,7 +57,10 @@ beforeEach(() => {
     settingsOps: { readSecrets: () => ({ [JEV_KEY_NAME]: 'synthetic-test-key' }) },
     hibernate: { noteUserMessage: () => undefined },
     wakeSession: (_ctx: unknown, name: string) => void woken.push(name),
-    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string, opts?: { immediate?: boolean; why?: string }) => void injected.push({ session, key, text, ...(opts ? { opts } : {}) }) })
+    deliver: (_ctx: unknown, session: string, key: string, text: string, kind: MessageKind, opts?: { why?: string }) => {
+      if (DELIVERY_RULES[kind].wake) woken.push(session)
+      injected.push({ session, key, text, kind, ...(opts ? { opts } : {}) })
+    }
   } as unknown as UserInputServiceHost
   rig = { svc: new UserInputService(host), ctx: ctx as unknown as Rig['ctx'], settings, bridge, injected, woken, events, jevCalls }
   // 先放一条 architect 发给用户的消息（seq 1）与一条 app 告警（seq 2）
@@ -81,7 +85,7 @@ for (const mode of ['haiku', 'jev'] as const) {
       expect(rig.injected).toHaveLength(1)
       expect(rig.injected[0]).toMatchObject({ session: 'demo-architect', key: `input:${seq}` })
       expect(rig.injected[0].text).toMatch(new RegExp(`^\\[input #${seq}\\]\\n\\[回复 #1 demo-architect .*："进展：已完成 80%"\\]\\n用户消息：那剩下 20% 什么时候好？$`))
-      expect(rig.injected[0].opts).toEqual({ immediate: true, why: '回复直达' })
+      expect(rig.injected[0]).toMatchObject({ kind: 'user', opts: { why: '回复直达' } })
       expect(routed()).toHaveLength(0)
     })
 

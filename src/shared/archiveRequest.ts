@@ -4,6 +4,7 @@
  * 「要打包的内容」和「要删除清理的内容」，用 archive_plan_set 提交清单并定论后，再弹确认框，用户确认才归档。
  */
 import { formatBytes, type ArchivePreview } from './projectArchive'
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 /** 清单里的一项：绝对路径 + 理由。 */
 export interface ArchivePlanItem {
@@ -141,14 +142,14 @@ export function archiveDiscussionTopic(req: Pick<ArchiveRequest, 'id'>, p: Archi
 /** 给 architect 的事件（注入）。 */
 export function archiveRequestMessage(req: Pick<ArchiveRequest, 'id' | 'discussionId'>, projectName: string): string {
   return [
-    `[flagship-event] 归档请求 ${req.id}：用户要归档项目「${projectName}」。app 已在本项目建讨论 ${req.discussionId ?? ''}（已订阅你），主题里有预检结果和默认清单。`,
+    `${FLAGSHIP_EVENT} 归档请求 ${req.id}：用户要归档项目「${projectName}」。app 已在本项目建讨论 ${req.discussionId ?? ''}（已订阅你），主题里有预检结果和默认清单。`,
     `请先 guide(topic="archive") 读步骤：调查项目里的运行数据，在 ${req.discussionId ?? '该讨论'} 里和用户确认要打包、要清理的内容，用 archive_plan_set(requestId="${req.id}", include, cleanup) 提交最终清单，再把讨论定论（settled）。定论后 app 弹确认框，用户确认才归档。`
   ].join('\n')
 }
 
 /** 讨论定论了却没有提交清单时提醒 architect。 */
 export function missingPlanMessage(req: Pick<ArchiveRequest, 'id' | 'discussionId'>): string {
-  return `[flagship-event] 归档请求 ${req.id} 的讨论 ${req.discussionId ?? ''} 已定论，但还没有提交清单，确认框不会弹出。请用 archive_plan_set(requestId="${req.id}", include, cleanup) 补交最终清单（没有额外项就传两个空数组），提交后 app 立即弹出确认框。`
+  return `${FLAGSHIP_EVENT} 归档请求 ${req.id} 的讨论 ${req.discussionId ?? ''} 已定论，但还没有提交清单，确认框不会弹出。请用 archive_plan_set(requestId="${req.id}", include, cleanup) 补交最终清单（没有额外项就传两个空数组），提交后 app 立即弹出确认框。`
 }
 
 /** 清单里一项在确认框里的展示（含大小）。 */

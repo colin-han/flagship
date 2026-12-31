@@ -26,6 +26,7 @@ import {
 } from '../agentControl/miscTools'
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { MODEL_SLOTS } from '../../shared/modelProfiles'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * agent 操控 Flagship 的 MCP 工具（D-67 / TK-356）。写入类工具：
@@ -77,7 +78,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     return [
       `已提交 ${r.id}（${tool}，${level}），等用户在界面确认：`,
       ...r.ops.map((op) => `- ${agentOpLine(op)}`),
-      `用户允许后由 app 执行，你不用再调用；结果（允许并执行 / 拒绝 / 作废 / 失败）会以 \`[flagship-event] ${r.id} …\` 通知你。${Math.round(AGENT_REQUEST_TTL_MS / 60_000)} 分钟内没有处理会作废。现在请结束本轮，不要轮询。`
+      `用户允许后由 app 执行，你不用再调用；结果（允许并执行 / 拒绝 / 作废 / 失败）会以 \`${FLAGSHIP_EVENT} ${r.id} …\` 通知你。${Math.round(AGENT_REQUEST_TTL_MS / 60_000)} 分钟内没有处理会作废。现在请结束本轮，不要轮询。`
     ].join('\n')
   }
 

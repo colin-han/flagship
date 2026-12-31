@@ -1,4 +1,5 @@
 import type { Task } from '../../shared/types'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** 任务"最近 N 小时没有活动"才算静默；默认 3 小时（TK-146）。 */
 export const ZOMBIE_QUIET_MS = 3 * 60 * 60_000
@@ -86,6 +87,6 @@ export function findZombieSuspects(opts: {
 }
 
 export const zombieMessage = (s: ZombieSuspect): string =>
-  `[flagship-event] 疑似僵尸任务 ${s.task.id}：${s.evidence}。` +
+  `${FLAGSHIP_EVENT} 疑似僵尸任务 ${s.task.id}：${s.evidence}。` +
   `如果它其实已暂停：请按暂停流程释放——task_update(id="${s.task.id}", status="todo", note="<原因>", notBefore="<恢复时间>")（保留分支、清空负责人，禁止"暂停但保持 in_progress"）；` +
   `如果仍在执行：请在任务上追加一条进展记录说明。watchdog 不会自动改状态。`

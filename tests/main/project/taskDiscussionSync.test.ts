@@ -28,7 +28,6 @@ beforeEach(async () => {
   sync = new TaskDiscussionSync({
     board,
     architect: () => architect,
-    wake: (n) => void calls.push(`wake ${n}`),
     enqueue: (n, key, text) => void calls.push(`send ${n} ${key} ${text}`),
     log: (m) => void logs.push(m)
   })
@@ -121,9 +120,9 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
       const t = await taskIn(kind, 'w', ['D-1', 'D-2', 'D-3'])
       calls.length = 0
       expect(await sync.onFinished(t, kind)).toEqual(['p-architect'])
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(1)
       expect(await sync.onFinished(t, kind)).toEqual([])
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(1)
     }
     for (const id of ['D-1', 'D-2', 'D-3']) expect(await appEntries(id)).toEqual([])
     expect((await board.getDiscussion('D-1')).status).toBe('discussing')
@@ -131,7 +130,7 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
     expect((await board.getDiscussion('D-3')).status).toBe('closed')
   })
 
-  it('叫醒 Architect：先唤醒再发一条消息，列出全部已定论 / 已关闭的关联讨论；开着的讨论不列入', async () => {
+  it('叫醒 Architect：发一条消息，列出全部已定论 / 已关闭的关联讨论；开着的讨论不列入', async () => {
     await discussionIn('D-1')
     await discussionIn('D-2', 'settled')
     await discussionIn('D-3', 'settled')
@@ -139,10 +138,9 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
     const t = await taskIn('merged', 'w', ['D-1', 'D-2', 'D-3', 'D-4'], '调研结论')
     await sync.onFinished(t, 'merged')
     expect(calls).toEqual([
-      'wake p-architect',
       `send p-architect task-discussion-finish:${t.id}:merged ${architectFinishMessage(t, 'merged', ['D-2', 'D-3', 'D-4'])}`
     ])
-    expect(calls[1]).toContain(`[flagship-event] ${t.id}《调研结论》已合并：它关联的讨论 D-2、D-3、D-4 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`)
+    expect(calls[0]).toContain(`[flagship-event] ${t.id}《调研结论》已合并：它关联的讨论 D-2、D-3、D-4 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`)
   })
 
   it('只关联开着的讨论：不叫醒 Architect', async () => {

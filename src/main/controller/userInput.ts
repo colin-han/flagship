@@ -51,7 +51,7 @@ export function replyDirectRecipient(
   return o.mentions.length === 1 && o.mentions[0] === to ? to : undefined
 }
 
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'quota' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'deliver' | 'quota' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
 
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -148,8 +148,7 @@ export class UserInputService {
     const to = wanted.length > 0 ? wanted : names['architect'] === undefined ? [] : [names['architect']]
     const message = directMessage(seq, text, o)
     for (const name of to) {
-      this.h.wakeSession(ctx, name)
-      this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), message, { immediate: true })
+      this.h.deliver(ctx, name, inputKey(seq), message, 'user')
     }
   }
 
@@ -204,8 +203,7 @@ export class UserInputService {
    * 这里不记 routed：送达时才记（时间线显示「→ 收件人」，说明里带 why），此前它仍算未送达，超时告警、可重新发送。
    */
   private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, why: string): void {
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), directMessage(seq, text, { attachments, ...(replyTo ? { replyTo } : {}) }), { immediate: true, why })
+    this.h.deliver(ctx, name, inputKey(seq), directMessage(seq, text, { attachments, ...(replyTo ? { replyTo } : {}) }), 'user', { why })
   }
 
   private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {
@@ -492,7 +490,7 @@ export class UserInputService {
     for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
       const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
       if (!name) continue
-      this.h.injectorFor(ctx, name).enqueueOnce(`input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), { wake: false })
+      this.h.deliver(ctx, name, `input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), 'passive')
     }
   }
 

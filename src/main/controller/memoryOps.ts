@@ -11,7 +11,7 @@ import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
 /** MemoryOpsService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type MemoryOpsServiceHost = Pick<AppController, 'deps' | 'gitDeps' | 'injectorFor' | 'promptVarsOf' | 'requireBound'>
+export type MemoryOpsServiceHost = Pick<AppController, 'deps' | 'gitDeps' | 'deliver' | 'promptVarsOf' | 'requireBound'>
 
 /** 各角色专属 memory 与 claude 自带 memory（TK-34） */
 export class MemoryOpsService {
@@ -86,7 +86,7 @@ export class MemoryOpsService {
     if (verifier) return { ok: true, memory } // 每次验证都是新会话，直接读最新的
     await this.refreshPromptOf(ctx, role)
     const name = ctx.sessionNames[role]
-    if (name) this.h.injectorFor(ctx, name).enqueueOnce('memory-updated', MEMORY_UPDATED_MESSAGE)
+    if (name) this.h.deliver(ctx, name, 'memory-updated', MEMORY_UPDATED_MESSAGE, 'notice')
     return { ok: true, memory }
   }
 

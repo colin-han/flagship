@@ -83,7 +83,7 @@ const make = (over: Partial<ResearchDeps> = {}): ResearchService =>
     secrets: () => [SECRET],
     hasTranscript: async (_c, id) => transcripts.has(id),
     lead: {
-      deliver: (id, text, urgent) => (urgent ? void injector.enqueueOnce(reportKey(id), text, { immediate: true, managed: true }) : injector.park(reportKey(id), text)),
+      deliver: (id, text, urgent) => (urgent ? void injector.enqueueOnce(reportKey(id), text, 'report-urgent') : injector.park(reportKey(id), text)),
       has: async (id) => transcriptHasReport(transcript, id)
     },
     usageFile: join(dir, 'research-usage.jsonl'),
@@ -142,14 +142,14 @@ describe('派出与送达', () => {
     expect(written).toEqual([]) // 不单独叫醒
     expect((await rec('R-1')).leadSentAt).toBeUndefined()
 
-    injector.enqueueOnce('input:9', '[input #9]\n用户消息：继续', { immediate: true })
+    injector.enqueueOnce('input:9', '[input #9]\n用户消息：继续', 'user')
     expect(written).toHaveLength(1)
     expect(written[0].indexOf('调研报告 R-1（完成）')).toBeLessThan(written[0].indexOf(`${PARKED_SEPARATOR}\n[input #9]\n`))
     expect(written[0]).toContain('摘要一句')
     expect(written[0]).not.toContain('完整回答\n')
     expect(transcriptHasInput(transcript, 9)).toBe(true)
     await waitFor(async () => expect((await rec('R-1')).leadSentAt).toBeDefined())
-    injector.enqueueOnce('input:10', '[input #10]\n用户消息：再继续', { immediate: true })
+    injector.enqueueOnce('input:10', '[input #10]\n用户消息：再继续', 'user')
     expect(written[1]).not.toContain('调研报告')
     expect(await readFile(join(dir, 'research-usage.jsonl'), 'utf8')).toContain('claude-x')
     expect(await leftovers()).toEqual([])
@@ -314,12 +314,12 @@ describe('取消、超时、重启', () => {
     expect(c.o.signal.aborted).toBe(true)
     expect(await rec('R-1')).toMatchObject({ status: 'cancelled', cancelledBy: 'user' })
     expect((await fromAssistant()).at(-1)?.text).toContain('已按你的操作取消')
-    injector.enqueueOnce('input:9', '[input #9]\nx', { immediate: true })
+    injector.enqueueOnce('input:9', '[input #9]\nx', 'user')
     expect(written[0]).toContain('调研报告 R-1（用户已取消）')
     await service.start({ question: 'b', inputSeq: await ask('b') })
     await until(2)
     await service.cancel('R-2', 'lead')
-    injector.enqueueOnce('input:10', '[input #10]\nx', { immediate: true })
+    injector.enqueueOnce('input:10', '[input #10]\nx', 'user')
     expect(written[1]).not.toContain('R-2')
     expect(await fromAssistant()).toHaveLength(1)
     await expect(service.cancel('R-2', 'user')).rejects.toThrow('已经结束')
@@ -349,14 +349,14 @@ describe('取消、超时、重启', () => {
     await restart()
     await settled('R-1')
     expect(await fromAssistant()).toHaveLength(1)
-    injector.enqueueOnce('input:9', '[input #9]\nx', { immediate: true })
+    injector.enqueueOnce('input:9', '[input #9]\nx', 'user')
     expect(written[0]).toContain('调研报告 R-1')
     await waitFor(async () => expect((await rec('R-1')).leadSentAt).toBeDefined())
     // 写进会话、还没记下就退出
     await service.store.update('R-1', (r) => void delete r.leadSentAt)
     await restart()
     expect((await rec('R-1')).leadSentAt).toBeDefined()
-    injector.enqueueOnce('input:10', '[input #10]\nx', { immediate: true })
+    injector.enqueueOnce('input:10', '[input #10]\nx', 'user')
     expect(written[1]).not.toContain('调研报告')
   })
 
@@ -396,7 +396,7 @@ describe('会话消息的暂存', () => {
     injector.park('research:R-1', '报告一')
     expect(injector.pending).toBe(0)
     ready = false
-    injector.enqueueOnce('input:1', '[input #1]\nx', { immediate: true })
+    injector.enqueueOnce('input:1', '[input #1]\nx', 'user')
     expect(written).toEqual([])
     ready = true
     injector.flush()

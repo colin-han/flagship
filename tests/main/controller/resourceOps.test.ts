@@ -97,8 +97,7 @@ function makeOps(): ResourceOps {
       resourceClock: { setTimer: clock.setTimer, clearTimer: clock.clearTimer },
       host: { broadcast: (channel: string, payload: unknown) => void pushes.push({ channel, payload }) }
     },
-    injectorFor: (ctx: { cfg: { slug: string } }, to: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ slug: ctx.cfg.slug, to, key, text }) }),
-    wakeSession: () => true,
+    deliver: (ctx: { cfg: { slug: string } }, to: string, key: string, text: string) => void injected.push({ slug: ctx.cfg.slug, to, key, text }),
     reportWatchdog: (r: { slug: string; session: string; label: string; detail: string }) => void alerts.push(r),
     terminals: { writeOrQueue: (name: string, text: string) => void writes.push({ name, text }) },
     notifier: { notify: (slug: string, c: { title: string }) => void notices.push({ slug, title: c.title }) },

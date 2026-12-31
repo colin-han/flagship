@@ -23,6 +23,7 @@ import { MERGE_HISTORY_FILE, RunProgress, addHistory, readHistory, stepKey, type
 import type { ParentDirs } from './parentDirs'
 import type { Verifier } from '../verify/verifier'
 import { asObject, readDataFile } from '../store/dataFile'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在合并目录（mergeDir.ts）里一次处理一个任务。
@@ -579,7 +580,7 @@ export class AppMerger {
     }
     if (cur.kind === 'sync') {
       this.syncRetryAt.set(id, this.d.now() + SYNC_RETRY_MS)
-      this.d.notifyArchitect(`app-sync-error:${id}:${this.d.now()}`, `[flagship-event] 没能把主工作分支同步进父任务 ${id} 的分支：${msg}。它的子任务暂时派不出去，app 每 ${SYNC_RETRY_MS / 60_000} 分钟再试一次`)
+      this.d.notifyArchitect(`app-sync-error:${id}:${this.d.now()}`, `${FLAGSHIP_EVENT} 没能把主工作分支同步进父任务 ${id} 的分支：${msg}。它的子任务暂时派不出去，app 每 ${SYNC_RETRY_MS / 60_000} 分钟再试一次`)
       return true
     }
     await this.holdTask(id, msg, true)
@@ -1056,4 +1057,4 @@ function violationNote(violations: readonly Violation[], opinions: readonly stri
 }
 
 const flakyMessage = (what: string, command: string, output: string): string =>
-  `[flagship-event] ${what} 的检查偶发失败，重跑后通过，已照常继续。命令：${command}\n请判断要不要建任务修它。第一次失败的输出末尾：\n${tail(output.trim(), 1500)}`
+  `${FLAGSHIP_EVENT} ${what} 的检查偶发失败，重跑后通过，已照常继续。命令：${command}\n请判断要不要建任务修它。第一次失败的输出末尾：\n${tail(output.trim(), 1500)}`

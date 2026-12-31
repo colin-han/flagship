@@ -3,6 +3,7 @@ import type { TaskComment, TaskStatus } from '../../../src/shared/types'
 import { claimCommentHint, deliveredTo, DELIVERY_PENDING, unassignedCommentMessage } from '../../../src/shared/comments'
 import { ReleaseGitService, type ReleaseGitServiceHost } from '../../../src/main/controller/releaseGit'
 import { SessionInjector } from '../../../src/main/project/taskReview'
+import type { MessageKind } from '../../../src/main/project/delivery'
 
 interface FakeTask {
   status: TaskStatus
@@ -25,7 +26,7 @@ function harness(task: FakeTask, sessionNames: Record<string, string>): { svc: R
   }
   const host = {
     requireBound: () => ctx,
-    injectorFor: (_c: unknown, to: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ to, key, text }) })
+    deliver: (_c: unknown, to: string, key: string, text: string) => void injected.push({ to, key, text })
   } as unknown as ReleaseGitServiceHost
   return { svc: new ReleaseGitService(host), deliveries, injected }
 }
@@ -124,7 +125,8 @@ describe('任务留言的投递（TK-724）', () => {
         addComment: () => Promise.resolve({ comment: { n: 1, body: 'hi', author: 'user', at: 't', delivery: deliveredTo('demo-worker-1') }, seq: 42 })
       }
     }
-    const host = { requireBound: () => ctx, injectorFor } as unknown as ReleaseGitServiceHost
+    const deliver = (c: unknown, session: string, key: string, text: string, kind: MessageKind): void => void injectorFor(c, session).enqueueOnce(key, text, kind)
+    const host = { requireBound: () => ctx, deliver } as unknown as ReleaseGitServiceHost
     return { svc: new ReleaseGitService(host), writes, persisted, added, injectors }
   }
 

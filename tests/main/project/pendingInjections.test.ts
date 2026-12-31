@@ -80,9 +80,9 @@ describe('SessionInjector 持久化 wake:false 条目（TK-140）', () => {
     return { inj, writes, wakes, added, removed, setStatus: (s: SessionStatus) => void (status = s) }
   }
 
-  it('wake:false 入队时落盘；休眠收件人不被唤醒，醒来（idle）后投递一次并删除落盘条目', () => {
+  it('不唤醒的类别入队时落盘；休眠收件人不被唤醒，醒来（idle）后投递一次并删除落盘条目', () => {
     const h = setup('dormant')
-    h.inj.enqueueOnce('moved:1', 'void', { wake: false })
+    h.inj.enqueueOnce('moved:1', 'void', 'passive')
     expect(h.added).toEqual(['moved:1'])
     expect(h.wakes).toEqual([])
     h.setStatus('idle')
@@ -95,7 +95,7 @@ describe('SessionInjector 持久化 wake:false 条目（TK-140）', () => {
 
   it('普通（会唤醒的）注入不落盘', () => {
     const h = setup('idle')
-    h.inj.enqueueOnce('k', 'x')
+    h.inj.enqueueOnce('k', 'x', 'reminder')
     expect(h.added).toEqual([])
     expect(h.removed).toEqual([])
   })
@@ -104,7 +104,7 @@ describe('SessionInjector 持久化 wake:false 条目（TK-140）', () => {
     const h = setup('dormant')
     h.inj.restore({ key: 'moved:1', text: 'void', createdAt: 1 })
     h.inj.restore({ key: 'moved:1', text: 'void', createdAt: 1 })
-    h.inj.enqueueOnce('moved:1', 'void', { wake: false }) // 重启后又收到同一条：去重
+    h.inj.enqueueOnce('moved:1', 'void', 'passive') // 重启后又收到同一条：去重
     expect(h.inj.pending).toBe(1)
     expect(h.added).toEqual([])
     expect(h.wakes).toEqual([])

@@ -1,5 +1,6 @@
 import type { Phase, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
 import { compareForDispatch, DEFAULT_RUN_MODE, modeRangesText, RUN_MODE_LABEL, notReadyReason, OCCUPYING, tierLevels, type RunMode, type WorkerTier } from '../../shared/dispatchRules'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 export { OCCUPYING }
 
@@ -81,10 +82,10 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
 
 /** 派单通知（D-32）：app 派单后注入被派的 worker（它休眠时随注入唤醒）；worker 用 task_claim 确认接受，2 分钟内没动静会被收回改派。 */
 export function assignedMessage(taskId: string): string {
-  return `[flagship-event] ${taskId} 已派给你，请 task_claim 确认接受并开工（2 分钟内没有确认会被收回、改派给别人）`
+  return `${FLAGSHIP_EVENT} ${taskId} 已派给你，请 task_claim 确认接受并开工（2 分钟内没有确认会被收回、改派给别人）`
 }
 
 /** 每天时段结束时注入给负责人的事件（TK-103）。 */
 export function scheduleEndMessage(taskId: string, window: string): string {
-  return `[flagship-event] ${taskId} 的每天时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
+  return `${FLAGSHIP_EVENT} ${taskId} 的每天时段已结束（${window}）：请在 5 分钟内找安全停点，终止压测 / 长时间运行的测试（确认 yes 等进程已清理），把进度提交到任务分支，然后 task_update(status="todo") 释放（app 会在下一个窗口自动再派）。`
 }

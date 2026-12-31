@@ -13,6 +13,7 @@ import { scanParents } from '../procScan'
 import { USER_INPUT_QUIET_MS } from '../staleRestart'
 import { APP_EVENT_ACTOR } from './constants'
 import type { AppController } from '../appController'
+import { lastTypedAt } from '../session/inputGuard'
 
 /** ExternalOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type ExternalOpsHost = Pick<AppController, 'baseEnv' | 'claudeRuntime' | 'contexts' | 'deps' | 'interventions' | 'notifier' | 'ptyHub' | 'terminals'>
@@ -53,8 +54,7 @@ export class ExternalOps {
       listAlive: () => h.claudeRuntime.cli().listAlive(),
       parents: () => scanParents(),
       userTyping: (name) => {
-        if (h.interventions.isActive(name)) return true
-        const at = h.ptyHub.lastUserInputAt(name)
+        const at = lastTypedAt(h, name)
         return at !== undefined && Date.now() - at < USER_INPUT_QUIET_MS
       },
       ready: (name) => h.terminals.readyOrAttach(name),

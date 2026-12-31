@@ -1,5 +1,6 @@
 import { researchHeading } from '../../shared/research'
 import type { ResearchRecord } from './researchStore'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** 写给用户与 Lead 的文字。 */
 
@@ -7,7 +8,7 @@ const REPORT_KEY = /^research:(R-\d+)$/
 export const reportKey = (id: string): string => `research:${id}`
 export const reportIdOfKey = (key: string): string | undefined => REPORT_KEY.exec(key)?.[1]
 
-const reportHead = (id: string): string => `[flagship-event] 调研报告 ${id}（`
+const reportHead = (id: string): string => `${FLAGSHIP_EVENT} 调研报告 ${id}（`
 /** 会话记录（JSONL）里是否已有这份报告：app 在「已写出、还没记账」之间退出时据此不再送第二次。 */
 export const transcriptHasReport = (transcript: string, id: string): boolean => transcript.includes(reportHead(id))
 

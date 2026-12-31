@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Discussion, Task } from '../../shared/types'
 import { conclusionOfHtml, isOpenTask, markdownConclusion, replySyncNote, settledSyncNote, tasksLinkedTo } from '@flagship/board-core'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 讨论 → 任务的自动同步（D-95 A + B，TK-468）：
@@ -19,8 +20,6 @@ export interface DiscussionTaskSyncDeps {
   appActor: string
   /** reviewer 的会话名（没有 reviewer 返回 undefined） */
   reviewer: () => string | undefined
-  /** 唤醒休眠会话（醒着时无事发生） */
-  wake: (session: string) => void
   /** 投递一条 app 事件：忙碌时排队到空闲再写，同 key 排队中不重复 */
   enqueue: (session: string, key: string, text: string) => void
   log: (msg: string) => void
@@ -58,11 +57,11 @@ const what = (kind: SyncKind, d: Pick<Discussion, 'id' | 'title'>): string => (k
 
 /** 给负责人的通知。 */
 export const assigneeSyncMessage = (kind: SyncKind, d: Pick<Discussion, 'id' | 'title'>, taskId: string): string =>
-  `[flagship-event] ${what(kind, d)}，已记入你负责的 ${taskId} 的进展记录。请 task_get(${taskId}) 读最新进展，以用户原话为准核对实现（需要时 discussion_get(${d.id})）。`
+  `${FLAGSHIP_EVENT} ${what(kind, d)}，已记入你负责的 ${taskId} 的进展记录。请 task_get(${taskId}) 读最新进展，以用户原话为准核对实现（需要时 discussion_get(${d.id})）。`
 
 /** 给 reviewer 的提醒（任务在 review 中）。 */
 export const reviewerSyncMessage = (kind: SyncKind, d: Pick<Discussion, 'id' | 'title'>, taskId: string): string =>
-  `[flagship-event] ${taskId} 正在 review：关联的${what(kind, d)}（已记入进展记录）。合并前请核对实现是否符合，明确违背时打回。`
+  `${FLAGSHIP_EVENT} ${taskId} 正在 review：关联的${what(kind, d)}（已记入进展记录）。合并前请核对实现是否符合，明确违背时打回。`
 
 export class DiscussionTaskSync {
   constructor(private readonly deps: DiscussionTaskSyncDeps) {}
@@ -98,7 +97,6 @@ export class DiscussionTaskSync {
   }
 
   private notify(session: string, key: string, text: string): void {
-    this.deps.wake(session)
     this.deps.enqueue(session, key, text)
   }
 }
