@@ -125,6 +125,7 @@ const api: FlagshipApi = {
   compareGitBranches: (dir, a, b) => ipcRenderer.invoke(IPC.compareGitBranches, dir, a, b),
   gitFetch: () => ipcRenderer.invoke(IPC.gitFetch),
   subReposScan: () => ipcRenderer.invoke(IPC.subReposScan),
+  subReposCheck: (repos) => ipcRenderer.invoke(IPC.subReposCheck, repos),
   taskSubRepos: (taskId) => ipcRenderer.invoke(IPC.taskSubRepos, taskId),
   markTaskReleased: (taskId) => ipcRenderer.invoke(IPC.markTaskReleased, taskId),
   updateTaskTiming: (taskId, patch) => ipcRenderer.invoke(IPC.updateTaskTiming, taskId, patch),

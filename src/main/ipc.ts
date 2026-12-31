@@ -171,6 +171,7 @@ const sessionPatch = z
   .object({ model: model.optional(), modelProvider: modelProvider.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional(), displayName: z.string().max(100).optional() })
   .strict()
   .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined || p.displayName !== undefined, '至少修改一项')
+const subRepoCheckList = z.array(z.object({ path: z.string().min(1).max(500), branch: z.string().max(200).optional() }).strict()).max(50)
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
@@ -620,6 +621,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
   handle(IPC.subReposScan, (e) => c.subReposScan(e.sender.id))
+  handle(IPC.subReposCheck, (e, repos: unknown) => c.subReposCheck(e.sender.id, parse(subRepoCheckList, repos, 'repos')))
   handle(IPC.taskSubRepos, (e, id: unknown) => c.taskSubRepos(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>

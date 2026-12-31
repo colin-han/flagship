@@ -27,6 +27,14 @@ export interface SubRepoCandidate {
   foundIn: string[]
 }
 
+/** 登记前核对（TK-702）：按工作分支查出的、登记后会让请求合并被拒的问题；只提示，不阻止登记。 */
+export interface SubRepoRegistrationCheck {
+  path: string
+  problems: string[]
+  /** 查不了的原因（不当作没问题） */
+  unknown?: string
+}
+
 export type SubRepoMergeState = 'merged' | 'missing' | 'unknown' | 'waived'
 
 /** 任务详情里的一行 */
