@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -73,10 +73,11 @@ describe('loadAppState', () => {
     expect(await loadAppState(file)).toEqual({ openProjects: ['a'], lastProject: 'a' })
   })
 
-  it('throws on corrupt JSON', async () => {
+  it('内容损坏：改名留底，返回空状态', async () => {
     const file = join(dir, 'state.json')
     await writeFile(file, '{oops')
-    await expect(loadAppState(file)).rejects.toThrow()
+    expect(await loadAppState(file)).toEqual({ openProjects: [] })
+    expect((await readdir(dir)).some((n) => n.startsWith('state.json.corrupt-'))).toBe(true)
   })
 })
 

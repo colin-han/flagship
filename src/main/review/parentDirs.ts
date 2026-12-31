@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { ProjectConfig } from '../../shared/types'
 import { parentDirName } from '../../shared/roles'
 import type { GitResult } from '../artifacts/artifactGit'
 import { writeFileAtomic } from '../store/atomicFile'
+import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 父任务目录（docs/requirements/subtasks.md §6「父任务目录」）：每个进行中的父任务一个 `<worktreeRoot>/parent-TK-n`，
@@ -97,7 +97,7 @@ export class ParentDirs {
   /** 有目录的父任务。 */
   async list(): Promise<string[]> {
     if (!this.loaded) {
-      this.entries = parse(await readFile(join(this.d.dir, PARENT_DIRS_FILE), 'utf8').catch(() => '{}'))
+      this.entries = ((await readDataFile(join(this.d.dir, PARENT_DIRS_FILE), asObject)) ?? {}) as Entries
       this.loaded = true
     }
     return Object.keys(this.entries).filter((id) => !this.entries[id].gone)

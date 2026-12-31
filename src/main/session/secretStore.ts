@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseEnvLocal } from './modelProvider'
+import { asObject, readDataFileSync } from '../store/dataFile'
 
 /** 加解密实现：生产环境由 Electron safeStorage（macOS 钥匙串）提供，测试注入假实现。 */
 export interface SecretCipher {
@@ -53,12 +54,8 @@ export class SecretStore {
   }
 
   private readFile(): SecretFile {
-    try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<SecretFile>
-      return { version: 1, entries: raw.entries && typeof raw.entries === 'object' ? { ...raw.entries } : {} }
-    } catch {
-      return { version: 1, entries: {} }
-    }
+    const raw = readDataFileSync(this.file, asObject) as Partial<SecretFile> | undefined
+    return { version: 1, entries: raw?.entries && typeof raw.entries === 'object' ? { ...raw.entries } : {} }
   }
 
   private writeFile(data: SecretFile): void {

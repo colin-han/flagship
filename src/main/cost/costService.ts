@@ -13,6 +13,7 @@ import type { MinuteRow } from './minuteStore'
 import { activityEntriesToRecords, activityMinuteRows, activityUsageFile, readActivityUsage, researchUsageFile, reviewUsageFile } from './activityUsage'
 import { evalUsageFile, jevEntriesToRecords, jevMinuteRows, readJevUsage, triageUsageFile } from './jevUsage'
 import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
+import { asArray, readDataFile } from '../store/dataFile'
 
 /** sessions.json 里与成本相关的部分：当前 sessionId 与历次 sessionId 的起止时间。 */
 interface SessionsRecord {
@@ -106,12 +107,8 @@ export class CostService {
   }
 
   private async readSetupSessions(): Promise<SetupSessionRecord[]> {
-    try {
-      const v = JSON.parse(await readFile(this.setupFile(), 'utf8')) as unknown
-      return Array.isArray(v) ? v.filter((r): r is SetupSessionRecord => typeof (r as SetupSessionRecord)?.sessionName === 'string' && typeof (r as SetupSessionRecord)?.repoPath === 'string') : []
-    } catch {
-      return []
-    }
+    const v = (await readDataFile(this.setupFile(), asArray)) ?? []
+    return v.filter((r): r is SetupSessionRecord => typeof (r as SetupSessionRecord)?.sessionName === 'string' && typeof (r as SetupSessionRecord)?.repoPath === 'string')
   }
 
   /** 登记一个建项目助手会话（启动时调用）：之后它的费用要么随创建计入新项目，要么计入「未归属」。 */

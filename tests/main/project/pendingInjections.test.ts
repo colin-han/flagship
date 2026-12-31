@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PENDING_MAX_AGE_MS, PendingInjectionStore, type PendingInjection } from '../../../src/main/project/pendingInjections'
 import { SessionInjector } from '../../../src/main/project/taskReview'
 import { wrapInput } from '../../../src/main/project/triageBridge'
+import { setDataFileNotifier } from '../../../src/main/store/dataFile'
 import type { SessionStatus } from '../../../src/shared/types'
 
 let dir: string
@@ -32,11 +33,13 @@ describe('PendingInjectionStore', () => {
 
   it('文件不存在或损坏按空处理（损坏会上报）', async () => {
     const errors: string[] = []
-    const s = new PendingInjectionStore(dir, (m) => void errors.push(m))
+    const restore = setDataFileNotifier((m) => void errors.push(m))
+    const s = new PendingInjectionStore(dir)
     expect(await s.load()).toEqual([])
     await writeFile(join(dir, 'pending-injections.json'), '{not json')
     expect(await s.load()).toEqual([])
-    expect(errors.some((m) => m.includes('已损坏'))).toBe(true)
+    expect(errors.some((m) => m.includes('pending-injections.json') && m.includes('损坏'))).toBe(true)
+    restore()
     await writeFile(join(dir, 'pending-injections.json'), JSON.stringify([entry('ok'), { bad: true }]))
     expect((await s.load()).map((e) => e.key)).toEqual(['ok'])
   })

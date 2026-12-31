@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   AGENT_CONFIRM_PREFIX,
@@ -16,6 +15,7 @@ import {
   type JsonValue
 } from '../../shared/agentControl'
 import { writeFileAtomic } from '../store/atomicFile'
+import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * agent 操控 Flagship 的确认框架（D-67 / TK-356），每个项目一份：
@@ -101,15 +101,14 @@ export class AgentControlService {
 
   private async load(): Promise<StoreFile> {
     if (this.file) return this.file
-    this.loading ??= readFile(this.path, 'utf8')
-      .then((t) => {
-        const raw = JSON.parse(t) as Partial<StoreFile>
-        return { version: 1 as const, nextSeq: typeof raw.nextSeq === 'number' ? raw.nextSeq : 1, requests: Array.isArray(raw.requests) ? raw.requests : [] }
-      })
-      .catch((e: unknown) => {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`读取 ${AGENT_REQUESTS_FILE} 失败，按空处理：${e instanceof Error ? e.message : String(e)}`)
-        return { version: 1 as const, nextSeq: 1, requests: [] }
-      })
+    this.loading ??= (async () => {
+      const raw = (await readDataFile(this.path, asObject, (text) => saveCounter(this.path, Math.max(maxNumber(text, /"nextSeq":\s*(\d+)/g), maxNumber(text, /"seq":\s*(\d+)/g) + 1)))) as Partial<StoreFile> | undefined
+      const nextSeq = await keptCounter(this.path, typeof raw?.nextSeq === 'number' ? raw.nextSeq : 1)
+      return { version: 1 as const, nextSeq, requests: Array.isArray(raw?.requests) ? raw.requests : [] }
+    })().catch((e: unknown) => {
+      this.loading = undefined
+      throw e
+    })
     this.file = await this.loading
     return this.file
   }
@@ -118,6 +117,7 @@ export class AgentControlService {
     const pending = f.requests.filter((r) => r.status === 'pending')
     const done = f.requests.filter((r) => r.status !== 'pending').slice(-MAX_DONE_REQUESTS)
     f.requests = [...done, ...pending].sort((a, b) => a.seq - b.seq)
+    await saveCounter(this.path, f.nextSeq)
     await writeFileAtomic(this.path, `${JSON.stringify(f, null, 2)}\n`)
   }
 
@@ -132,8 +132,9 @@ export class AgentControlService {
   start(): void {
     if (this.timer !== undefined) return
     const setTimer = this.deps.setTimer ?? ((fn: () => void, ms: number) => setInterval(fn, ms))
-    this.timer = setTimer(() => void this.sweep(), SWEEP_MS)
-    void this.sweep()
+    const sweep = (): void => void this.sweep().catch((e: unknown) => this.log(`作废超时请求失败：${e instanceof Error ? e.message : String(e)}`))
+    this.timer = setTimer(sweep, SWEEP_MS)
+    sweep()
   }
 
   stop(): void {

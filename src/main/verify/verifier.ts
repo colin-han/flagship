@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AppMergeLog } from '../../shared/appMerge'
 import { openTestFixes } from '../../shared/fullTest'
@@ -20,6 +19,7 @@ import type { EventLog } from '../store/eventLog'
 import { mergedCommit } from './mergedCommit'
 import { listTests, parseReference, resolveSelection, staleTests } from './selection'
 import type { TestSelector } from './testSelector'
+import { asArray, asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * 合并前验证（docs/requirements/verification-agent.md 第 2 节，docs/requirements/merge-checks.md §7）。
@@ -492,12 +492,7 @@ export class Verifier {
 
   /** 全部记录，旧的在前。 */
   async records(): Promise<VerifyRecord[]> {
-    try {
-      return JSON.parse(await readFile(join(this.d.dir, VERIFY_RECORDS_FILE), 'utf8')) as VerifyRecord[]
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.d.log(`[合并前验证] 读不了记录：${errText(e)}`)
-      return []
-    }
+    return ((await readDataFile(join(this.d.dir, VERIFY_RECORDS_FILE), asArray)) ?? []) as VerifyRecord[]
   }
 
   // ---------- 工具 ----------
@@ -560,17 +555,15 @@ export class Verifier {
   }
 
   private async read(): Promise<State> {
-    try {
-      const s = JSON.parse(await readFile(join(this.d.dir, VERIFY_FILE), 'utf8')) as Partial<State>
-      return { seq: s.seq ?? 0, marks: s.marks ?? {}, ...(s.running !== undefined ? { running: s.running } : {}) }
-    } catch {
-      return { seq: 0, marks: {} }
-    }
+    const file = join(this.d.dir, VERIFY_FILE)
+    const s = (await readDataFile(file, asObject, (raw) => saveCounter(file, maxNumber(raw, /"seq":\s*(\d+)/g)))) as Partial<State> | undefined
+    return { seq: await keptCounter(file, s?.seq ?? 0), marks: s?.marks ?? {}, ...(s?.running !== undefined ? { running: s.running } : {}) }
   }
 
   private async save(fn: (s: State) => void): Promise<void> {
     fn(this.state)
     const file = join(this.d.dir, VERIFY_FILE)
+    await saveCounter(file, this.state.seq)
     await withLock(`${file}.lock`, () => writeFileAtomic(file, JSON.stringify(this.state, null, 2)))
   }
 }

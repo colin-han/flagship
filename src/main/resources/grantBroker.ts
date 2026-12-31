@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   emptyGrants,
@@ -23,6 +22,7 @@ import {
 } from '../../shared/resourceGrants'
 import { LOCAL_COMPUTE } from '../../shared/resources'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
+import { asObject, readDataFile } from '../store/dataFile'
 
 export const GRANTS_FILE = 'resource-grants.json'
 
@@ -92,15 +92,15 @@ export class GrantBroker {
   }
 
   async start(): Promise<void> {
-    const raw = await readFile(this.path, 'utf8').catch(() => null)
-    if (raw !== null) {
-      try {
-        this.f = { ...emptyGrants(), ...(JSON.parse(raw) as Partial<GrantsFile>) }
-      } catch {
-        console.error(`[资源] ${GRANTS_FILE} 不是合法 JSON，按空状态处理`)
-        this.f = { ...emptyGrants(), nextVersion: this.d.now() } // 版本不能和丢掉的重复，否则旧答复会被当成新的
-      }
+    let corrupt = false
+    try {
+      const saved = await readDataFile(this.path, asObject, () => (corrupt = true))
+      if (saved) this.f = { ...emptyGrants(), ...(saved as Partial<GrantsFile>) }
+    } catch (e) {
+      console.error(`[资源] ${e instanceof Error ? e.message : String(e)}`)
+      corrupt = true
     }
+    if (corrupt) this.f = { ...emptyGrants(), nextVersion: this.d.now() } // 版本不能和丢掉的重复，否则旧答复会被当成新的
     this.started = true
     if (!this.active) this.clear()
     if (this.f.entries.some((e) => e.phase === 'new')) this.flushAt = this.d.now() + GRANT_BATCH_MS
