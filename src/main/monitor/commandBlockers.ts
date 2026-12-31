@@ -9,7 +9,7 @@ import { parseShellCommands, type ShellCommand, type ShellWord } from './shellCo
 /** 默认对当前目录动手的命令：出现就按依赖原目录处理。 */
 export const CWD_COMMANDS = ['volta', 'yarn', 'npm', 'npx', 'pnpm', 'make', 'gh', 'glab', 'cargo', 'go', 'mvn', 'gradle', 'docker-compose']
 /** `git` 明确指定了目录（绝对路径，或指向仓库 / 主工作目录的环境变量）。 */
-export const GIT_EXPLICIT = /^\s*(?:-C\s+|--git-dir[=\s])["']?(?:\/|~\/|\$HOME\/|\$\{?FLAGSHIP_(?:REPO|MAIN_WORK_DIR)\}?)/
+export const GIT_EXPLICIT = /^\s*(?:-C\s+|--git-dir[=\s])["']?(?:\/|~\/|\$HOME\/|\$\{?FLAGSHIP_(?:REPO|INTEGRATION_DIR)\}?)/
 const FILE_EXT = /\.(?:sh|bash|js|mjs|cjs|ts|py|rb|json|jsonl|log|md|txt|yml|yaml|toml|conf|cfg|csv|tsv|pid|lock|state|db|sqlite|out|err)$/i
 
 /** 绝对路径、`~`、变量开头的写法不随当前目录变；`{}` 是 find / xargs 的占位。 */

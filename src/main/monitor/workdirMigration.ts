@@ -123,7 +123,7 @@ export class MonitorWorkdirMigrator {
       blockers = [`读不到脚本或原目录，判断不了（${errMsg(e)}）`]
     }
     if (blockers.length > 0) {
-      await this.d.tell(m.name, `Monitor ${m.label} 仍在自己的 worktree（${this.d.oldDir(m.name)}）里运行，没有改到主工作目录：脚本${blockers.join('；')}。改掉这些依赖（主工作目录用 $FLAGSHIP_MAIN_WORK_DIR）并批准后会自动切换。`)
+      await this.d.tell(m.name, `Monitor ${m.label} 仍在自己的 worktree（${this.d.oldDir(m.name)}）里运行，没有改到主工作目录：脚本${blockers.join('；')}。改掉这些依赖（主工作目录用 $FLAGSHIP_INTEGRATION_DIR）并批准后会自动切换。`)
       return false
     }
 

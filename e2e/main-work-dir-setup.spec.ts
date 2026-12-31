@@ -41,7 +41,7 @@ test('配置命令后手动运行：失败显示原因与日志，改好命令�
   const state = page.getByTestId('main-work-dir-setup-state')
   await expect(state).toHaveText('未配置命令')
 
-  await save('echo "integration=$FLAGSHIP_MAIN_WORK_DIR"; echo "branch already checked out"; exit 3')
+  await save('echo "integration=$FLAGSHIP_INTEGRATION"; echo "branch already checked out"; exit 3')
   await expect(state).toHaveText('未初始化')
   const row = page.getByTestId('main-work-dir-setup')
   await row.getByRole('button', { name: '重新运行' }).click()
