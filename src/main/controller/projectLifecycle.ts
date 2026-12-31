@@ -1,3 +1,5 @@
+import { isBusyStatus } from '../../shared/sessionState'
+import { sessionViews } from './sessionViews'
 import { MERGE_DIR_NAME } from '../../shared/roles'
 import { isMergedTransition } from '../project/mergeRecord'
 import { promises as fs } from 'node:fs'
@@ -28,7 +30,7 @@ import type { ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
-import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
+import { switchOn } from '../../shared/roleSwitches'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -540,7 +542,7 @@ export class ProjectLifecycleService {
     this.activate(ctx)
     this.h.deps.host.onWindowProject(windowId, ctx.cfg)
     this.h.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
-    this.h.deps.host.send(windowId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+    this.h.deps.host.send(windowId, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     if (slug === this.h.selfProject) {
       this.h.deps.host.send(windowId, IPC_PUSH.updateStatus, this.h.updater.state)
       void this.h.updater.refresh()
@@ -568,7 +570,7 @@ export class ProjectLifecycleService {
     if (ctx) {
       this.h.deps.host.onWindowProject(newId, ctx.cfg)
       this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
-      this.h.deps.host.send(newId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     }
     this.broadcastRunning()
     this.h.windowState.saveState()
@@ -703,7 +705,7 @@ export class ProjectLifecycleService {
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
       if (!ctx.activated) return
-      const list = visibleRuntimes(ctx.cfg, all)
+      const list = sessionViews(ctx, all)
       this.h.pushProject(slug, IPC_PUSH.sessions, list)
       this.h.overview.changed()
       this.h.loadingScreen.refreshLoadingProgress(slug, list)
@@ -802,7 +804,7 @@ export class ProjectLifecycleService {
   private async confirmBusy(windowId: WindowId | undefined, slug: string, action: string): Promise<boolean> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
-    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
+    const busy = ctx.sessions.list().filter((s) => isBusyStatus(s.status)).map((s) => s.name)
     if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)

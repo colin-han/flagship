@@ -1,3 +1,4 @@
+import { isFreeStatus } from './sessionState'
 import type { Phase, SessionStatus, Task } from './types'
 import type { ModelPrice } from './cost'
 import { type TaskLevel, subtasksOf } from '@flagship/board-core'
@@ -282,7 +283,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   const busy = new Set(occupying.map((t) => t.assignee as string))
   const tierOf = new Map(workers.map((w) => [w.name, w.tier]))
   const free = workers
-    .filter((w) => (w.status === 'idle' || w.status === 'dormant') && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
+    .filter((w) => isFreeStatus(w.status) && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
     .sort(comparePick)
   const limit = input.maxConcurrent ?? workers.length
   let active = occupying.length

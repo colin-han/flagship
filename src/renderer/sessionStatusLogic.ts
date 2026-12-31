@@ -1,14 +1,14 @@
+import { isErrorState } from '@shared/sessionState'
 import type { SessionRuntime } from '@shared/types'
 import { roleGroup } from '@shared/roles'
 
-type StatusFields = Pick<SessionRuntime, 'status' | 'authRequired' | 'stuckMinutes' | 'promptStale'>
-
-/** 错误状态：失败、疑似卡住、需要登录。显示优先级：错误 > 忙闲 > "待空闲后自动重启"。 */
-export const isErrorState = (s: StatusFields): boolean => s.status === 'failed' || s.stuckMinutes !== undefined || s.authRequired === true
+type StatusFields = Pick<SessionRuntime, 'status' | 'authRequired' | 'stuckMinutes' | 'promptStale' | 'expectedOffline'>
 
 /** 状态点的样式：错误状态（含疑似卡住、需要登录）用红点；否则按忙闲。 */
 export function dotStatus(s: StatusFields): SessionRuntime['status'] {
-  return s.status !== 'failed' && (s.stuckMinutes !== undefined || s.authRequired === true) ? 'failed' : s.status
+  // 错误显示优先级：错误 > 忙闲。手动停止 / 停用的失败状态按离线显示
+  if (isErrorState(s)) return 'failed'
+  return s.status === 'failed' ? 'offline' : s.status
 }
 
 /** 疑似卡住的文案：红点 + "疑似卡住（N 分钟无输出）"。 */

@@ -1,3 +1,4 @@
+import { isAliveStatus, isRunningStatus, isStoppedStatus, isWorkingStatus } from '../../shared/sessionState'
 import { findCrash, findRetire, type DaemonCrash, type DaemonRetire } from './daemonLog'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
@@ -130,7 +131,6 @@ const DORMANT_IDLE_MS = 50 * 60_000
 /** 同一会话「自动唤醒」时间线事件的最短间隔（TK-516）：启动被挡时反复唤醒不刷屏 */
 const WAKE_LOG_THROTTLE_MS = 60_000
 const QUIET: ReadonlySet<SessionStatus> = new Set(['busy', 'idle'])
-const ACTIVE: ReadonlySet<SessionStatus> = new Set(['busy', 'idle', 'waiting'])
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -454,7 +454,7 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     await this.loadRecords()
     await this.updateRecord(rt.name, (prev) => ({ ...(prev ?? { cwd: '', token: randomBytes(32).toString('hex') }), freshOnNextStart: true }))
-    if (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting') rt.promptStale = true
+    if (isAliveStatus(rt.status)) rt.promptStale = true
     this.emitChange()
   }
 
@@ -768,8 +768,8 @@ export class SessionManager extends EventEmitter {
     const deadline = Date.now() + graceMs
     for (;;) {
       const st = rt.status
-      if (st === 'failed' || st === 'offline' || st === 'dormant') return { ok: false, reason: rt.error ?? `启动后会话进入 ${st} 状态` }
-      if (ACTIVE.has(st)) return { ok: true }
+      if (!isRunningStatus(st)) return { ok: false, reason: rt.error ?? `启动后会话进入 ${st} 状态` }
+      if (isAliveStatus(st)) return { ok: true }
       if (Date.now() >= deadline) return { ok: true }
       await sleep(VERIFY_POLL_MS)
     }
@@ -808,7 +808,7 @@ export class SessionManager extends EventEmitter {
     let startFresh = fresh || cfg.role === 'triage' || cfg.role === 'reviewer' || isMonitor(cfg)
     const rt = this.runtimeOf(role)
     const name = rt.name
-    if (!force && (rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting' || rt.status === 'starting')) return
+    if (!force && isRunningStatus(rt.status)) return
     this.inStart.add(role)
     this.startedAt.set(role, Date.now())
     try {
@@ -997,7 +997,7 @@ export class SessionManager extends EventEmitter {
     return this.serial(role, async () => {
       const rt = this.runtimeOf(role)
       // force（token 限额，TK-224）：忙碌 / 等待中的会话也休眠——它们正在对着限额报错空转
-      if (rt.status !== 'idle' && !(opts.force && (rt.status === 'busy' || rt.status === 'waiting'))) return false
+      if (rt.status !== 'idle' && !(opts.force && isWorkingStatus(rt.status))) return false
       this.hibernating.add(role)
       try {
         const live = matchByName(await this.deps.cli.listAlive(), rt.name, [rt.bgId, this.records[rt.name]?.bgId]).managed
@@ -1043,7 +1043,7 @@ export class SessionManager extends EventEmitter {
     return this.serial(role, async () => {
       const rt = this.runtimeOf(role)
       rt.networkHold = smartProfile
-      if (!ACTIVE.has(rt.status) && rt.status !== 'starting') {
+      if (!isRunningStatus(rt.status)) {
         this.emitChange()
         return false
       }
@@ -1222,7 +1222,7 @@ export class SessionManager extends EventEmitter {
         } else {
           // 守护进程回收（含内存不足时提前回收，TK-165）：日志里有该会话的 retire 行 → dormant；
           // 否则回退到空闲时长判断（空闲很久后消失 = 回收；用户手动停止走 doStop，崩溃通常发生在忙碌时）。
-          const retire = !this.chains.has(role) && ACTIVE.has(before) ? await this.retiredByDaemon(rt) : undefined
+          const retire = !this.chains.has(role) && isAliveStatus(before) ? await this.retiredByDaemon(rt) : undefined
           if (retire) {
             next = 'dormant'
             if (retire.lowMemory) await this.logEvent('session_status', rt.name, `会话 ${rt.name} 因内存不足被守护进程回收（${retire.reason}），有活时自动唤醒`, true)
@@ -1237,7 +1237,7 @@ export class SessionManager extends EventEmitter {
         } else this.idleSince.delete(role)
         if (next !== before) {
           rt.status = next
-          if (next === 'offline' || next === 'dormant') {
+          if (isStoppedStatus(next)) {
             rt.bgId = undefined
             delete rt.pid
             delete rt.longRunning
@@ -1390,7 +1390,7 @@ export class SessionManager extends EventEmitter {
     if (!this.deps.promptVersionFor) return false
     let changed = false
     for (const rt of this.sessions.values()) {
-      const alive = rt.status === 'busy' || rt.status === 'idle' || rt.status === 'waiting'
+      const alive = isAliveStatus(rt.status)
       const stale = alive && !this.inStart.has(rt.role) && (await this.isPromptStale(rt.role, rt.name))
       if (stale === (rt.promptStale === true)) continue
       if (stale) rt.promptStale = true

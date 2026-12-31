@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { describeReport, inScope, isBusyStatus, planRestart, type RestartCandidate } from '../../src/shared/restartPlan'
+import { describeReport, inScope, planRestart, type RestartCandidate } from '../../src/shared/restartPlan'
+import { isBusyStatus } from '../../src/shared/sessionState'
 
 const c = (role: string, status: RestartCandidate['status'], promptStale = false): RestartCandidate => ({ role, name: `p-${role}`, status, promptStale })
 const all: RestartCandidate[] = [c('triage', 'idle'), c('architect', 'busy'), c('worker-1', 'idle'), c('worker-2', 'waiting'), c('reviewer', 'offline'), c('task-manager', 'idle', true)]

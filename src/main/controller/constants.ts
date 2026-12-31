@@ -1,4 +1,4 @@
-import type { EventKind, SessionRuntime } from '../../shared/types'
+import type { EventKind } from '../../shared/types'
 
 /** 用户在界面修改 memory 后注入给该会话的通知。 */
 export const MEMORY_UPDATED_MESSAGE = '[flagship-event] 用户更新了你的 memory，请 memory_get 重新读取并以新内容为准。'
@@ -30,7 +30,6 @@ export const PROC_SCAN_MIN_MS = 50_000
 export const USER = 'user'
 export const MAX_APP_ERRORS = 50
 export const APP_EVENT_ACTOR = 'flagship'
-export const ALIVE: ReadonlySet<SessionRuntime['status']> = new Set(['busy', 'idle', 'waiting'])
 /** 影响要不要阻止系统休眠的事件：任务创建 / 状态变化 / 合并流转、全量测试开始和结束。 */
 export const SLEEP_GUARD_KINDS: ReadonlySet<EventKind> = new Set(['task_created', 'task_updated', 'merge_requested', 'merge_result', 'full_test'])
 export const SLEEP_GUARD_CHECK_MS = 60_000

@@ -1,3 +1,4 @@
+import { isRunningStatus, isWritableStatus } from '../../shared/sessionState'
 import { join } from 'node:path'
 import {
   cleanBody,
@@ -111,8 +112,6 @@ export interface ExternalMessageDeps {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const WRITABLE = new Set(['idle', 'busy'])
-const GONE = new Set<SessionStatus>(['dormant', 'offline', 'failed'])
 
 /** 从 pid 沿父进程向上走，返回第一个命中 hits 的进程号。 */
 export function ancestorIn(pid: number, parents: ReadonlyMap<number, number>, hits: ReadonlySet<number>): number | undefined {
@@ -201,7 +200,7 @@ export class ExternalMessageService {
     if (refused) return { code: refused.code, message: refused.message, sessions: [] }
     const sessions = targets.map((t): ExternalSessionInfo => {
       const e = alive ? entryOf(t, alive) : undefined
-      const status = e ? (e.status ?? t.status) : alive && !GONE.has(t.status) ? 'offline' : t.status
+      const status = e ? (e.status ?? t.status) : alive && isRunningStatus(t.status) ? 'offline' : t.status
       return { project: t.project, projectName: t.projectName, name: t.label, ...(t.id ? { id: t.id } : {}), role: t.role, status, pid: (alive ? e?.pid : t.pid) ?? null }
     })
     return { code: EXIT.ok, sessions }
@@ -383,8 +382,8 @@ export class ExternalMessageService {
     // 便宜的条件先判断：读一次会话列表要启动 claude CLI，不必要就不读
     const candidates = this.pendingSessions().filter((s) => {
       const t = targets.get(s)
-      if (!t || GONE.has(t.status)) return false
-      if (!this.force.has(s) && !WRITABLE.has(t.status)) return false
+      if (!t || !isRunningStatus(t.status)) return false
+      if (!this.force.has(s) && !isWritableStatus(t.status)) return false
       return !this.deps.userTyping(s) && this.deps.ready(s)
     })
     if (candidates.length === 0) return
@@ -392,7 +391,7 @@ export class ExternalMessageService {
     for (const s of candidates) {
       this.force.delete(s)
       const e = entryOf(targets.get(s) as ExternalTarget, alive)
-      if (!e || !WRITABLE.has(e.status ?? '')) continue
+      if (!e || !isWritableStatus(e.status)) continue
       if (e.status === 'busy' && this.deps.now() - startedMs(e) < STARTUP_HOLD_MS) continue
       if (await this.deps.dialogOpen(s)) continue
       // 以上有等待：写之前再确认一次，之后到写完全部是同步的
@@ -523,7 +522,7 @@ function entryOf(t: ExternalTarget, alive: readonly AgentListEntry[]): AgentList
 }
 
 function isGone(t: ExternalTarget, alive: AgentListEntry[] | undefined): boolean {
-  return alive ? entryOf(t, alive) === undefined : GONE.has(t.status)
+  return alive ? entryOf(t, alive) === undefined : !isRunningStatus(t.status)
 }
 
 function startedMs(e: AgentListEntry): number {

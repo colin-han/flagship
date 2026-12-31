@@ -1,3 +1,4 @@
+import { isFreeStatus } from '../../shared/sessionState'
 import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
 import { isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '@flagship/board-core'
@@ -344,7 +345,7 @@ export class TaskCycleService {
       const status = rt?.status ?? 'offline'
       const until = this.unavailable.get(key(name))
       if (until !== undefined && until <= now) this.unavailable.delete(key(name))
-      if (status === 'idle' || status === 'dormant') {
+      if (status !== undefined && isFreeStatus(status)) {
         if (!this.idleSince.has(key(name))) this.idleSince.set(key(name), now)
       } else this.idleSince.delete(key(name))
       return {

@@ -1,3 +1,4 @@
+import { SESSION_STATUS_LABEL } from '../../shared/sessionState'
 import { IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { pinyin } from 'pinyin-pro'
 import type { Discussion, Phase, Scheduler, SessionConfig, SessionRuntime, Task } from '../../shared/types'
@@ -16,7 +17,6 @@ import { splitSchedulerBody } from '../../shared/scheduler'
 
 const TASK_STATUS_TEXT: Record<Task['status'], string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '被打回', blocked: '等待中', merged: '待发布', released: '已发布', done: '已完成', cancelled: '已取消' }
 const DISCUSSION_STATUS_TEXT: Record<Discussion['status'], string> = { discussing: '讨论中', 'needs-user': '等你回答', answered: '已回答', settled: '已定论', closed: '已关闭' }
-const SESSION_STATUS_TEXT: Partial<Record<SessionRuntime['status'], string>> = { busy: '忙碌', idle: '空闲', waiting: '等待', starting: '启动中', offline: '离线', dormant: '休眠', failed: '失败' }
 const DONE_TASK = new Set<Task['status']>(['merged', 'released', 'done', 'cancelled'])
 const PREVIEW_CHARS = 600
 
@@ -182,7 +182,7 @@ export function monitorDoc(m: MonitorView, instructions: string | undefined): Se
 
 export function agentDoc(sc: SessionConfig, sessionName: string, runtime: SessionRuntime | undefined): SearchDoc {
   const name = sc.displayName ?? sc.role
-  const status = runtime ? (SESSION_STATUS_TEXT[runtime.status] ?? runtime.status) : '离线'
+  const status = runtime ? SESSION_STATUS_LABEL[runtime.status] : '离线'
   return {
     kind: 'agent',
     key: sessionName,

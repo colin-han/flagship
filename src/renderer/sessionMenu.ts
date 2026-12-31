@@ -1,3 +1,4 @@
+import { isRunningStatus } from '@shared/sessionState'
 import type { SessionRuntime, Task } from '@shared/types'
 
 export type SessionMenuAction = 'open' | 'config' | 'start' | 'stop' | 'restart' | 'restart-fresh' | 'disable' | 'enable' | 'delete'
@@ -12,7 +13,7 @@ export interface SessionMenuItem {
 }
 
 /** 会话是否在运行（可停止 / 重启）：离线、失败与休眠的会话只能启动（休眠的有活时会自动唤醒）。 */
-export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed' && s.status !== 'dormant'
+export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => isRunningStatus(s.status)
 
 /**
  * 行尾 ⋯ 菜单与右键菜单的条目（TK-282，D-52）：按「打开 / 运行 / 危险」三组组织。

@@ -1,3 +1,4 @@
+import { SESSION_STATUS_LABEL } from '@shared/sessionState'
 import { WAITING_LABEL } from '@shared/taskWait'
 import { rowWait, type WaitOf } from './taskRowLogic'
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
@@ -62,7 +63,6 @@ export interface MentionObjects {
   waitOf?: WaitOf
 }
 
-const STATUS_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
 /** 内置 infra 角色的职责一句话（没有编号，描述写职责）。 */
 const ROLE_DUTY: Record<string, string> = {
   triage: '分诊用户输入，转发给合适的会话',
@@ -74,7 +74,7 @@ const ROLE_DUTY: Record<string, string> = {
 /** 会话候选的描述：infra 写职责；worker / architect 写档位（或 architect 的职责）与当前状态。 */
 function sessionDescription(tier: string | undefined, status: SessionRuntime['status'], role: string): string {
   const first = tier ?? (role === 'architect' ? ROLE_DUTY.architect : roleGroup(role) === 'infra' ? ROLE_DUTY[role] : undefined)
-  return [first, STATUS_TEXT[status]].filter((x): x is string => !!x).join(' · ')
+  return [first, SESSION_STATUS_LABEL[status]].filter((x): x is string => !!x).join(' · ')
 }
 
 const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0

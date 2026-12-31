@@ -1,3 +1,4 @@
+import { expectedOfflineNames } from './sessionViews'
 import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { Discussion, Phase, Scheduler, SessionRuntime, Task } from '../../shared/types'
 import type { MonitorView } from '../../shared/monitor'
@@ -84,8 +85,7 @@ export class OverviewService {
         if (ctx) {
           ;[discussions, tasks, monitors, phases, schedulers, discussionReads] = await Promise.all([ctx.board.listDiscussions(), ctx.board.listTasks(), ctx.monitors.list(), ctx.board.listPhases(), ctx.schedulers.list(), ctx.board.discussionReads()])
           sessions = visibleRuntimes(ctx.cfg, ctx.sessions.list())
-          for (const name of ctx.manuallyStopped) expectedOffline.add(name)
-          for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) expectedOffline.add(ctx.sessionNames[s.role])
+          for (const name of expectedOfflineNames(ctx)) expectedOffline.add(name)
         } else {
           // 已关闭的项目：只读看板文件（BoardStore 只在写入时用到事件日志）
           const dir = this.h.deps.paths.projectDir(cfg.slug)

@@ -1,5 +1,8 @@
+import { isBusyStatus, isRunningStatus } from '../../shared/sessionState'
 import type { CwdKind, SessionStatus } from '../../shared/types'
 import { monitorScriptBlockers } from './scriptBlockers'
+
+const isRunning = (s: SessionStatus | undefined): boolean => s !== undefined && isRunningStatus(s)
 
 /** 项目启动后隔多久第一次检查（等会话对账完）。 */
 export const MIGRATE_DELAY_MS = 30_000
@@ -42,7 +45,6 @@ export interface WorkdirMigrationDeps {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const RUNNING: readonly (SessionStatus | undefined)[] = ['busy', 'idle', 'waiting', 'starting']
 
 /**
  * 已有 Monitor 从自己的 worktree 改到主工作目录（D-161「改进二」，TK-660）。可以重复执行：
@@ -126,7 +128,7 @@ export class MonitorWorkdirMigrator {
     }
 
     const s = this.d.session(m.name)
-    if (s.pending > 0 || s.status === 'busy' || s.status === 'waiting' || s.status === 'starting') return true
+    if (s.pending > 0 || (s.status !== undefined && isBusyStatus(s.status))) return true
     try {
       await this.d.ensureMainDir(m.name)
     } catch (e) {
@@ -160,7 +162,7 @@ export class MonitorWorkdirMigrator {
   private async cleanup(m: MigratingMonitor): Promise<boolean> {
     if ((await this.d.oldDirEntries(m.name)) === undefined) return false
     const s = this.d.session(m.name)
-    if (RUNNING.includes(s.status) && s.cwd === this.d.oldDir(m.name)) return true
+    if (isRunning(s.status) && s.cwd === this.d.oldDir(m.name)) return true
     const kept = await this.d.removeOldDir(m.name)
     if (kept !== undefined) await this.d.tell(m.name, `Monitor ${m.label} 已改到主工作目录；原 worktree ${this.d.oldDir(m.name)} 保留：${kept}。处理完可手动 git worktree remove。`)
     return false

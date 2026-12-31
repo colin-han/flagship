@@ -1,6 +1,8 @@
+import { isRunningStatus } from '../../shared/sessionState'
+import { sessionViews } from './sessionViews'
 import { isTaskClosed } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
-import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, visibleRuntimes, type RoleSwitchKey } from '../../shared/roleSwitches'
+import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, type RoleSwitchKey } from '../../shared/roleSwitches'
 import type { SessionConfig, SessionStatus } from '../../shared/types'
 import { labelOfSessionName } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
@@ -17,7 +19,6 @@ export const RETIRE_IDLE_MS = 30_000
 /** 收尾最多等这么久：会话卡住时不能让切换永远完不成；停止后仍没处理的输入由 app 直接送达。 */
 export const RETIRE_MAX_WAIT_MS = 10 * 60_000
 
-const ALIVE: ReadonlySet<SessionStatus> = new Set<SessionStatus>(['idle', 'busy', 'waiting', 'starting'])
 
 /** 某个开关的专属步骤；通用的停止 / 恢复 / 隐藏由 RoleSwitchService 处理。 */
 export interface RoleSwitchHooks {
@@ -98,13 +99,13 @@ export class RoleSwitchService {
 
   private restore(ctx: ProjectContext, back: readonly string[]): void {
     // 启动要几十秒，不挡住设置保存；期间发来的消息照旧排队
-    const alive = new Set(ctx.sessions.list().filter((r) => ALIVE.has(r.status)).map((r) => r.role)) // 还没停下就关掉了：继续用
+    const alive = new Set(ctx.sessions.list().filter((r) => isRunningStatus(r.status)).map((r) => r.role)) // 还没停下就关掉了：继续用
     for (const role of back) if (!alive.has(role)) void ctx.sessions.start(role).catch((e: unknown) => console.error(`[开关] 恢复 ${role} 失败：`, errMsg(e)))
   }
 
   /** 推给界面的会话列表（不含被停用的角色）。 */
   private pushSessions(ctx: ProjectContext): void {
-    this.h.pushProject(ctx.cfg.slug, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+    this.h.pushProject(ctx.cfg.slug, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     this.h.overview.changed()
   }
 
@@ -143,10 +144,10 @@ export class RoleSwitchService {
     const status = (): SessionStatus | undefined => ctx.sessions.list().find((r) => r.role === role)?.status
     const hooks = this.hooks[key]
     const before = status()
-    if (this.done.has(id) && (before === undefined || !ALIVE.has(before))) return true
+    if (this.done.has(id) && (before === undefined || !isRunningStatus(before))) return true
     const drained = await hooks.drained(ctx, role)
     const st = status()
-    if (st === undefined || !ALIVE.has(st)) {
+    if (st === undefined || !isRunningStatus(st)) {
       ctx.manuallyStopped.add(name) // 巡检不当作意外离线，也不自动拉起
       await hooks.takeOver?.(ctx, role)
       this.forget(ctx, role)
@@ -242,7 +243,7 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
 export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
-export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
+export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && isRunningStatus(r.status))
 
 export const APP_MERGE_ON_NOTICE =
   '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。'

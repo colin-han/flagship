@@ -2,12 +2,13 @@
  * 协调者能查到的内容：所有项目的任务、讨论、等用户处理的事、会话状态、计划任务，以及全局的资源与额度。
  * 全部只读；给出去之前先打码。没有运行的项目直接读看板文件。
  */
+import { SESSION_STATUS_LABEL, sessionProblem } from '../../shared/sessionState'
 import { copyableBody } from '@flagship/board-core'
 import type { AgentRequest } from '../../shared/agentControl'
 import { agentOpLine } from '../../shared/agentControl'
 import type { ExternalPendingCard } from '../../shared/externalMessages'
 import { AVAILABILITY_LABEL, availabilityOf, type ResourceSnapshot } from '../../shared/resources'
-import { formatWait, sessionProblem, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
+import { formatWait, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { quotaFallbackText, quotaWindowText } from '../../shared/quotaUsage'
 import { stalledForMs } from '../../shared/taskStall'
 import type { Discussion, DiscussionStatus, Phase, ProjectConfig, Scheduler, SessionRuntime, Task, TaskStatus } from '../../shared/types'
@@ -50,7 +51,6 @@ export interface QueriesDeps {
 const STATE_TEXT: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '没有运行' }
 const TASK_TEXT: Record<TaskStatus, string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '已打回', blocked: WAITING_LABEL, merged: '已合并', released: '已发布', done: '已完成', cancelled: '已取消' }
 const DISCUSSION_TEXT: Record<DiscussionStatus, string> = { 'needs-user': '等你回答', answered: '已回答', discussing: '讨论中', settled: '已定论', closed: '已关闭' }
-const SESSION_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
 const FINISHED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
 
 export const LIST_DEFAULT = 50
@@ -254,8 +254,8 @@ export class CoordinatorQueries {
         const tasks = (await src.board.listTasks()).filter((t) => t.assignee !== undefined && !FINISHED.has(t.status))
         return src.sessions.map((s) => {
           const own = tasks.filter((t) => t.assignee === s.name).map((t) => `${cfg.slug}/${t.id} ${t.title}`)
-          const problem = sessionProblem(s, src.expectedOffline?.has(s.name) ?? false)
-          return `- ${this.who(cfg, src, s.name)}：${SESSION_TEXT[s.status]}，模型 ${s.model}${own.length > 0 ? `，在做 ${own.join('；')}` : ''}${s.quota ? `，${s.quota.text}` : ''}${problem ? `，异常：${oneLine(problem, 200)}` : ''}`
+          const problem = sessionProblem(src.expectedOffline?.has(s.name) ? { ...s, expectedOffline: true } : s)
+          return `- ${this.who(cfg, src, s.name)}：${SESSION_STATUS_LABEL[s.status]}，模型 ${s.model}${own.length > 0 ? `，在做 ${own.join('；')}` : ''}${s.quota ? `，${s.quota.text}` : ''}${problem ? `，异常：${oneLine(problem, 200)}` : ''}`
         })
       },
       '没有会话'
