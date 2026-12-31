@@ -85,3 +85,36 @@ test('中文文字是浅色且不超出所在的框', async () => {
   expect(report).toEqual([])
   await window.screenshot({ path: screenshotPath('tk708-zh-mermaid-after') })
 })
+
+test('界面缩放后重新渲染，长中文标签换行且右边不被裁掉 (TK-709)', async () => {
+  const { window, electronApp } = app
+  const blocks = window.locator('[data-testid="mermaid-block"]')
+  const setZoomLevel = (level: number): Promise<void> => electronApp.evaluate(({ BrowserWindow }, l) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomLevel(l)), level)
+  // ⌘- / ⌘+ 每按一次缩放级别变 0.5；mermaid 在渲染时量尺寸，所以每档都要重新加载
+  for (const level of [-1, -0.5, 0.5, 1]) {
+    await setZoomLevel(level)
+    await window.reload()
+    const item = window.locator('.discussion-item', { hasText: '中文图讨论' })
+    await expect(item).toBeVisible({ timeout: 30_000 })
+    await expect(async () => {
+      if ((await blocks.count()) === 0) await item.click()
+      await window.locator('text=展开全文').first().click({ timeout: 500 }).catch(() => undefined)
+      await expect(blocks).toHaveCount(3, { timeout: 2_000 })
+    }).toPass({ timeout: 30_000 })
+    const cut = await window.evaluate(() => {
+      const bad: string[] = []
+      document.querySelectorAll('[data-testid="mermaid-block"] .mermaid-svg foreignObject').forEach((fo) => {
+        const range = document.createRange()
+        range.selectNodeContents(fo)
+        const box = fo.getBoundingClientRect()
+        // 量文字每一行本身，而不是外层元素：被裁掉的是超出 foreignObject 的部分
+        const over = Math.max(0, ...[...range.getClientRects()].map((r) => Math.max(r.right - box.right, r.bottom - box.bottom)))
+        if (over > 1) bad.push(`「${fo.textContent?.slice(0, 12)}」超出 ${over.toFixed(0)}px`)
+      })
+      return bad
+    })
+    if (level === -0.5) await window.screenshot({ path: screenshotPath('tk709-zh-mermaid-zoomed') })
+    expect(cut, `缩放级别 ${level}`).toEqual([])
+  }
+  await setZoomLevel(0)
+})
