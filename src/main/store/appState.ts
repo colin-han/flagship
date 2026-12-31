@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { asObject, readDataFile } from './dataFile'
 
 export interface WindowBounds {
   x: number
@@ -92,14 +92,7 @@ export function serializeAppState(state: AppState): string {
   return `${JSON.stringify(state, null, 2)}\n`
 }
 
-/** 读取 state.json；文件不存在返回空状态，其他错误（含 JSON 损坏）向上抛出。 */
+/** 读取 state.json；文件不存在或内容损坏（留底）返回空状态，读取出错向上抛出。 */
 export async function loadAppState(file: string): Promise<AppState> {
-  let text: string
-  try {
-    text = await readFile(file, 'utf8')
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { openProjects: [] }
-    throw e
-  }
-  return parseAppState(JSON.parse(text))
+  return (await readDataFile(file, (v) => parseAppState(asObject(v)))) ?? { openProjects: [] }
 }

@@ -10,6 +10,7 @@ import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRe
 import { fillSessionSubRepos, MOUNTS_FILE, syncSubRepoMounts, type MountRecord, type SyncResult } from '../git/subRepoMounts'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
+import { asObject, readDataFile } from '../store/dataFile'
 
 export interface SubRepoServiceDeps {
   cfg: () => ProjectConfig
@@ -155,7 +156,7 @@ export class SubRepoService {
   private async sync(reportFilled: boolean): Promise<void> {
     if (!this.d.cfg().subRepos?.length) return
     const file = join(this.d.dir, MOUNTS_FILE)
-    const saved = await readFile(file, 'utf8').then((t) => JSON.parse(t) as { mounts?: MountRecord[]; told?: Record<string, string> }, () => ({}) as { mounts?: MountRecord[]; told?: Record<string, string> })
+    const saved = ((await readDataFile(file, asObject)) ?? {}) as { mounts?: MountRecord[]; told?: Record<string, string> }
     const save = (mounts: readonly MountRecord[], told: Record<string, string>): Promise<void> => writeFileAtomic(file, `${JSON.stringify({ mounts, told }, null, 2)}\n`)
     let mounts = saved.mounts ?? []
     /** 目录名 → 这次补了哪些 */

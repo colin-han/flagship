@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FullTestCommand } from '../../shared/mergeChecks'
 import { fillFiles } from '../../shared/review/quickChange'
@@ -15,6 +14,7 @@ import type { BoardStore } from '../store/boardStore'
 import { mergedCommit } from '../verify/mergedCommit'
 import { CannotTell, environmentSign, findCause, parentsOf, passedRecord } from './findCause'
 import type { FullTestDir } from './fullTestDir'
+import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 全量测试的稳定失败是谁引起的：用全量测试的目录，在没有全量测试要跑时查（FullTestService 安排），不占合并目录。
@@ -285,12 +285,11 @@ export class BlameService {
 
   private load(): Promise<void> {
     this.loading ??= (async () => {
-      try {
-        this.state = JSON.parse(await readFile(join(this.d.dir, BLAME_FILE), 'utf8')) as State
-      } catch {
-        this.state = { queue: [] }
-      }
-    })()
+      this.state = ((await readDataFile(join(this.d.dir, BLAME_FILE), asObject)) ?? { queue: [] }) as unknown as State
+    })().catch((e: unknown) => {
+      this.loading = undefined
+      throw e
+    })
     return this.loading
   }
 

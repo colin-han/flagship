@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../store/atomicFile'
 import { activeRequestOf, canTransition, recoverRequests, requestId, ARCHIVE_REQUEST_STATUS_LABEL, type ArchiveRequest, type ArchiveRequestStatus } from '../../shared/archiveRequest'
+import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * 归档请求的持久化（归档前沟通，docs/requirements/project-archive.md §11）：`<数据目录>/archive-requests.json`。
@@ -43,12 +43,10 @@ export class ArchiveRequestStore {
 
   private async load(): Promise<FileShape> {
     if (this.data) return this.data
-    try {
-      this.data = parse(JSON.parse(await readFile(this.file, 'utf8')))
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`[归档请求] 读取 ${this.file} 失败，按空记录处理：`, e instanceof Error ? e.message : String(e))
-      this.data = { next: 1, requests: [] }
-    }
+    const saved = await readDataFile(this.file, asObject, (raw) => saveCounter(this.file, Math.max(maxNumber(raw, /"next":\s*(\d+)/g), maxNumber(raw, /"AR-(\d+)"/g) + 1)))
+    const data = parse(saved)
+    data.next = await keptCounter(this.file, data.next)
+    this.data = data
     return this.data
   }
 
@@ -56,6 +54,7 @@ export class ArchiveRequestStore {
     const finished = d.requests.filter((r) => r.status === 'done' || r.status === 'cancelled')
     const drop = new Set(finished.slice(0, Math.max(0, finished.length - KEEP_FINISHED)).map((r) => r.id))
     d.requests = d.requests.filter((r) => !drop.has(r.id))
+    await saveCounter(this.file, d.next)
     await writeFileAtomic(this.file, `${JSON.stringify(d, null, 2)}\n`)
   }
 

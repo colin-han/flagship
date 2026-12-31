@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { PushResult } from '../../shared/ipc'
 import type { CommitReleaseOutcome } from '../update/release'
 import { writeFileAtomic } from '../store/atomicFile'
+import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 每晚全量通过后自动发布测过的那个提交（TK-686，docs/requirements/verification-agent.md）。
@@ -106,7 +107,7 @@ export class AutoRelease {
   private queue(fn: (s: State) => Promise<void>): Promise<void> {
     this.chain = this.chain
       .then(async () => {
-        this.state ??= await readFile(join(this.d.dir, STATE_FILE), 'utf8').then((t) => JSON.parse(t) as State, () => ({}))
+        this.state ??= ((await readDataFile(join(this.d.dir, STATE_FILE), asObject)) ?? {}) as State
         await fn(this.state)
       })
       .catch((e: unknown) => this.d.log(`[自动发布] 出错：${e instanceof Error ? e.message : String(e)}`))

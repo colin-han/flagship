@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 export type { ExclusiveDecision, ResourceSnapshot } from '../../shared/resources'
@@ -61,6 +60,7 @@ import {
   type ConditionState,
   type ConditionSubmit
 } from '../../shared/conditionResources'
+import { asArray, asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /** 本机级资源定义与锁状态的文件名（放在数据目录根下，本机所有项目共用） */
 export const RESOURCES_FILE = 'resources.json'
@@ -744,28 +744,23 @@ export class ResourceService {
   }
 
   private async readDefs(): Promise<ResourceDef[]> {
-    const raw = await readFile(this.defsPath, 'utf8').catch(() => null)
-    if (raw !== null) {
-      try {
-        const parsed = JSON.parse(raw) as ResourceDef[]
-        this.mutexDefList = this.parseMutexDefs(parsed)
-        this.conditionDefList = this.parseConditionDefs(parsed)
-        const defs = defaultResources().map((d) => {
-          const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
-          if (!saved) return d
-          const merged: ResourceDef = { ...d, ...(saved.availability ? { availability: saved.availability } : {}), exclusiveWindows: saved.exclusiveWindows ?? d.exclusiveWindows, preemptGraceMin: saved.preemptGraceMin ?? d.preemptGraceMin, expiryWarnMin: saved.expiryWarnMin ?? d.expiryWarnMin }
-          try {
-            validateResourceDef(merged)
-            return merged
-          } catch (e) {
-            this.log(`${RESOURCES_FILE} 中 ${d.id} 的定义无效，改用默认值：${e instanceof Error ? e.message : String(e)}`)
-            return d
-          }
-        })
-        return defs
-      } catch {
-        this.log(`${RESOURCES_FILE} 不是合法 JSON，改用默认值`)
-      }
+    const parsed = (await readDataFile(this.defsPath, asArray)) as ResourceDef[] | undefined
+    if (parsed !== undefined) {
+      this.mutexDefList = this.parseMutexDefs(parsed)
+      this.conditionDefList = this.parseConditionDefs(parsed)
+      const defs = defaultResources().map((d) => {
+        const saved = Array.isArray(parsed) ? parsed.find((x) => x?.id === d.id) : undefined
+        if (!saved) return d
+        const merged: ResourceDef = { ...d, ...(saved.availability ? { availability: saved.availability } : {}), exclusiveWindows: saved.exclusiveWindows ?? d.exclusiveWindows, preemptGraceMin: saved.preemptGraceMin ?? d.preemptGraceMin, expiryWarnMin: saved.expiryWarnMin ?? d.expiryWarnMin }
+        try {
+          validateResourceDef(merged)
+          return merged
+        } catch (e) {
+          this.log(`${RESOURCES_FILE} 中 ${d.id} 的定义无效，改用默认值：${e instanceof Error ? e.message : String(e)}`)
+          return d
+        }
+      })
+      return defs
     }
     const defs = defaultResources()
     await writeFileAtomic(this.defsPath, `${JSON.stringify(defs, null, 2)}\n`)
@@ -773,18 +768,14 @@ export class ResourceService {
   }
 
   private async readLocks(): Promise<ResourceLocksFile> {
-    const raw = await readFile(this.locksPath, 'utf8').catch(() => null)
-    if (raw === null) return emptyLocks()
-    try {
-      const f = JSON.parse(raw) as Partial<ResourceLocksFile>
-      return { version: 1, nextRequestId: f.nextRequestId ?? 1, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [], ...(f.mutex ? { mutex: normalizeMutexLocks(f.mutex) } : {}), ...(f.condition ? { condition: normalizeConditionLocks(f.condition) } : {}) }
-    } catch {
-      this.log(`${LOCKS_FILE} 不是合法 JSON，按空状态处理`)
-      return emptyLocks()
-    }
+    const f = (await readDataFile(this.locksPath, asObject, (raw) => saveCounter(this.locksPath, Math.max(maxNumber(raw, /"nextRequestId":\s*(\d+)/g), maxNumber(raw, /"XR-(\d+)"/g) + 1)))) as Partial<ResourceLocksFile> | undefined
+    const nextRequestId = await keptCounter(this.locksPath, f?.nextRequestId ?? 1)
+    if (f === undefined) return { ...emptyLocks(), nextRequestId }
+    return { version: 1, nextRequestId, requests: f.requests ?? [], states: f.states ?? [], history: f.history ?? [], ...(f.mutex ? { mutex: normalizeMutexLocks(f.mutex) } : {}), ...(f.condition ? { condition: normalizeConditionLocks(f.condition) } : {}) }
   }
 
   private async writeLocks(f: ResourceLocksFile): Promise<void> {
+    await saveCounter(this.locksPath, f.nextRequestId)
     await writeFileAtomic(this.locksPath, `${JSON.stringify(f, null, 2)}\n`)
   }
 }

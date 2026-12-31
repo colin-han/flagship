@@ -96,8 +96,12 @@ async function withLockInner<T>(lockTarget: string, fn: () => Promise<T>, opts: 
   }
 }
 
+/** 读取失败的数据文件（见 dataFile.ts）：内容没读到，覆盖它会丢数据，读成功之前拒绝写 */
+export const unreadableFiles = new Set<string>()
+
 /** 同目录写临时文件后 rename，保证读者看不到半写文件。`mode` 作用于临时文件，rename 后保留。 */
 export async function writeFileAtomic(path: string, content: string, opts: { mode?: number } = {}): Promise<void> {
+  if (unreadableFiles.has(path)) throw new Error(`${path} 上次读取失败，不覆盖它；请检查文件权限后重启 Flagship`)
   const dir = dirname(path)
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, `.${basename(path)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)

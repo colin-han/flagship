@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { VerifyConfig } from '../../shared/mergeChecks'
 import type { Task } from '../../shared/types'
@@ -17,6 +16,7 @@ import { editRules, MAX_RULES, RULE_MAX_CHARS, rulesIn } from './memoryRules'
 import { changeText, tagger, type Ask, type AskResult } from './readOnlyAsk'
 import { listTests, resolveSelection, staleTests, type TestList } from './selection'
 import type { TestSelector } from './testSelector'
+import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * 漏选之后改进验证 agent 的 memory（docs/requirements/verification-agent.md 第 3 节「怎样改进 memory」）。
@@ -340,12 +340,14 @@ export class MemoryCoach {
 
   private load(): Promise<void> {
     this.loading ??= (async () => {
-      try {
-        this.state = JSON.parse(await readFile(join(this.d.dir, COACH_FILE), 'utf8')) as State
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.d.log(`[验证 memory] 读不了漏选记录：${errText(e)}`)
-      }
-    })()
+      const file = join(this.d.dir, COACH_FILE)
+      const saved = (await readDataFile(file, asObject, (raw) => saveCounter(file, maxNumber(raw, /"seq":\s*(\d+)/g)))) as State | undefined
+      if (saved) this.state = saved
+      this.state.seq = await keptCounter(file, this.state.seq)
+    })().catch((e: unknown) => {
+      this.loading = undefined
+      throw e
+    })
     return this.loading
   }
 
