@@ -36,7 +36,7 @@ export interface PromptVars {
   extraPrompts?: ExtraPrompts
   /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
   mergeChecks?: MergeChecks
-  /** 登记的子仓库：只渲染进 reviewer / worker 提示词 */
+  /** 子仓库：只渲染进 reviewer / worker 提示词 */
   subRepos?: SubRepoConfig[]
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>

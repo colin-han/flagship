@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { blobOf, commitTime, EMPTY_TREE, fatal, getObject, GitError, isAncestor, mergeBase, readCommit, readDir, readTree, Repo, sortedPaths, walk, writeCommit, writeObject, writeTree, type Commit, type IndexEntry, type Tree, type TreeFile } from './repo'
 import { countChanges, hunks, isBinary, merge3, quotePath, splitLines } from './text'
 
@@ -888,8 +888,65 @@ function diff(r: Repo, args: readonly string[], literal: boolean): GitResult | s
   return f.has('--exit-code') && list.length > 0 ? { code: 1, stdout: out, stderr: '' } : out
 }
 
+/** 上级目录所在的仓库把这个目录记成 submodule（索引里 160000 的条目）时，输出那个仓库的根 */
+function superprojectOf(r: Repo): string {
+  let outer: Repo
+  try {
+    outer = Repo.at(dirname(r.root), r.env)
+  } catch {
+    return ''
+  }
+  return outer.readIndex().get(relative(outer.root, r.root))?.[0]?.mode === '160000' ? `${outer.root}\n` : ''
+}
+
+/** 远端仓库：只支持本机路径 */
+function remoteRepo(r: Repo, name: string): Repo {
+  const url = r.config().get(`remote.${name}.url`) ?? name
+  try {
+    return Repo.at(resolve(r.root, url), r.env)
+  } catch {
+    return fatal(`'${url}' does not appear to be a git repository`)
+  }
+}
+
+function remote(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '')
+  const names = [...r.config().keys()].flatMap((k) => /^remote\.(.+)\.url$/.exec(k)?.[1] ?? [])
+  if (f.rest.length === 0) return names.sort().map((n) => `${n}\n`).join('')
+  const [verb, name = '', url = ''] = f.rest
+  if (verb !== 'add' || f.rest.length !== 3) return unsupported(args)
+  if (names.includes(name)) throw new GitError(3, `error: remote ${name} already exists.\n`)
+  r.setConfig(`remote.${name}.url`, url)
+  r.setConfig(`remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`)
+  return ''
+}
+
+function lsRemote(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '--symref')
+  const [name = '', ...patterns] = f.rest
+  const from = remoteRepo(r, name)
+  const linkOf = (ref: string): string | undefined => (ref === 'HEAD' ? from.headRef() : /^ref: (.*)$/m.exec(fs.readFileSync(join(from.commonDir, ref), 'utf8'))?.[1])
+  return ['HEAD', ...from.refs()]
+    .filter((x) => from.ref(x) !== undefined && (patterns.length === 0 || patterns.some((p) => x === p || x.endsWith(`/${p}`))))
+    .map((x) => `${f.has('--symref') && linkOf(x) !== undefined ? `ref: ${linkOf(x)}\t${x}\n` : ''}${from.ref(x)}\t${x}\n`)
+    .join('')
+}
+
+/** 对象库是全局的，拉取只要复制引用 */
+function fetchRefs(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '--quiet --no-tags --no-recurse-submodules')
+  const [name = '', ...specs] = f.rest
+  const from = remoteRepo(r, name)
+  if (!f.has('--quiet') || specs.length === 0) return unsupported(args)
+  const pairs = specs.map((s) => /^\+(refs\/heads\/[^:*]+):(refs\/remotes\/[^:*]+)$/.exec(s) ?? unsupported(args))
+  for (const [, src = ''] of pairs) if (from.ref(src) === undefined) return fatal(`couldn't find remote ref ${src}`)
+  for (const [, src = '', dst = ''] of pairs) r.setRef(dst, from.ref(src) as string)
+  fs.writeFileSync(join(r.gitDir, 'FETCH_HEAD'), pairs.map(([, src = '']) => `${from.ref(src)}\t\t${src}\n`).join(''))
+  return ''
+}
+
 function revParse(r: Repo, args: readonly string[]): string {
-  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir')
+  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir --show-superproject-working-tree')
   const absolute = f.get('--path-format') === 'absolute'
   // 相对路径的写法：在仓库根目录时是 .git，其余给出绝对路径或 ../
   const show = (p: string): string => (absolute ? p : p.startsWith(`${r.root}/.git`) ? relative(r.cwd, p) || '.' : p)
@@ -901,6 +958,7 @@ function revParse(r: Repo, args: readonly string[]): string {
     else if (a === '--git-dir') out += `${r.cwd === r.root || absolute ? show(r.gitDir) : r.gitDir}\n`
     else if (a === '--absolute-git-dir') out += `${r.gitDir}\n`
     else if (a === '--show-toplevel') out += `${r.root}\n`
+    else if (a === '--show-superproject-working-tree') out += superprojectOf(r)
     else if (a === '--is-inside-work-tree') out += 'true\n'
   }
   const gp = f.get('--git-path')
@@ -1024,6 +1082,9 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'show': return show(r, args)
     case 'diff': return diff(r, args, literal)
     case 'rev-parse': return revParse(r, args)
+    case 'remote': return remote(r, args)
+    case 'ls-remote': return lsRemote(r, args)
+    case 'fetch': return fetchRefs(r, args)
     case 'ls-files': return lsFiles(r, args, literal)
     case 'ls-tree': return lsTree(r, args)
     case 'config': {

@@ -251,7 +251,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     if (!merged) throw new Error('subRepoWaiver 只在 merged=true 时使用')
     if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以放行子仓库的核对')
     if (raw.trim() === '') throw new Error('subRepoWaiver 必须写明放行的理由')
-    if (!ctx.project.subRepos?.length && !t.subRepoChanges?.length) throw new Error('本项目没有登记子仓库，不需要 subRepoWaiver')
+    if (!ctx.project.subRepos?.length && !t.subRepoChanges?.length) throw new Error('本项目没有子仓库，不需要 subRepoWaiver')
     return raw.trim()
   }
   const subRepoLines = async (t: Task): Promise<string> => {
@@ -1418,7 +1418,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         // 子任务只是先把主线冲突的解决交上来，自己的内容还没做，不用回复
         const before = await board.getTask(taskId)
         if (ctx.discussionGate && !before.syncFix) await ctx.discussionGate(taskId, 'merge_request')
-        // 登记了子仓库的项目：查负责人目录里各子仓库改了什么，有没提交或放错分支的改动就拒绝
+        // 有子仓库的项目：查负责人目录里各子仓库改了什么，有没提交或放错分支的改动就拒绝
         const changes = await ctx.subRepos?.collect(before, session)
         const recorded = changes ?? (before.subRepoChanges !== undefined ? null : undefined)
         const t = await board.updateTask(taskId, session, { status: 'review', ...(recorded !== undefined ? { subRepoChanges: recorded } : {}) })
@@ -1480,7 +1480,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。' +
         'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 主工作目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
         '驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict。' +
-        '登记了子仓库的项目：merged=true 时 app 先核对任务改过的子仓库都已合入各自的工作分支，缺了就拒绝并写明是哪个；用压缩提交等改变提交号的方式合入、确认内容已在的，传 subRepoWaiver=理由放行（仅 reviewer，理由记进任务进展）',
+        '有子仓库的项目：merged=true 时 app 先核对任务改过的子仓库都已合入各自的工作分支，缺了就拒绝并写明是哪个；用压缩提交等改变提交号的方式合入、确认内容已在的，传 subRepoWaiver=理由放行（仅 reviewer，理由记进任务进展）',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),

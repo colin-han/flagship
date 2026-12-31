@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeSubRepos, subReposSection } from '../../src/shared/subRepos'
+import { applySubRepoEdit, normalizeSubRepos, subReposSection, withFound } from '../../src/shared/subRepos'
 import { planProjectUpdate, type ProjectUpdateDeps } from '../../src/main/agentControl/projectUpdate'
 import type { ProjectConfig } from '../../src/shared/types'
 
 const norm = (v: unknown): unknown => normalizeSubRepos(v, 'develop')
 
-describe('登记的子仓库：校验与规整', () => {
-  it('规整路径、去掉与主工作分支同名的分支、按路径排序；空列表 = 没有登记', () => {
+describe('子仓库列表：校验与规整', () => {
+  it('规整路径、去掉与主工作分支同名的分支、按路径排序；空列表 = 没有子仓库', () => {
     expect(norm([{ path: './libs/web/', branch: 'develop' }, { path: 'api', branch: ' next ' }])).toEqual([{ path: 'api', branch: 'next' }, { path: 'libs/web' }])
     expect(norm([])).toBeUndefined()
     expect(norm(null)).toBeUndefined()
@@ -18,15 +18,49 @@ describe('登记的子仓库：校验与规整', () => {
   })
 })
 
+describe('检查命令、合入方式、远端', () => {
+  it('规整；缺省值不写进配置；「不需要检查」和没设置不同', () => {
+    expect(norm([{ path: 'a', checks: [' make check ', ''], landing: 'merge', remote: 'origin' }, { path: 'b', checks: 'none', landing: 'rebase', remote: 'up' }, { path: 'c', checks: [] }])).toEqual([
+      { path: 'a', checks: ['make check'] },
+      { path: 'b', checks: 'none', landing: 'rebase', remote: 'up' },
+      { path: 'c' }
+    ])
+  })
+  it('多行命令、未知的合入方式、会被当成参数的远端名：拒绝', () => {
+    expect(() => norm([{ path: 'a', checks: ['x\ny'] }])).toThrow('单行')
+    expect(() => norm([{ path: 'a', landing: 'squash' }])).toThrow('合入方式')
+    expect(() => norm([{ path: 'a', remote: '--upload-pack=x' }])).toThrow('远端不合法')
+  })
+})
+
+describe('列表怎么改', () => {
+  const prev = [{ path: 'api', branch: 'next' }, { path: 'deep/x/lib', manual: true as const }]
+  it('扫描结果补全列表：多的加上，能自动找到的不再算手工添加，原有的不去掉', () => {
+    expect(withFound([{ path: 'gone' }, { path: 'web', manual: true }], ['web', 'api'])).toEqual([{ path: 'api' }, { path: 'gone' }, { path: 'web' }])
+  })
+  it('手工添加的可以移除；自动找到的、仓库目录里没有了的都不能直接移除', () => {
+    expect(applySubRepoEdit(prev, [{ path: 'api' }], ['api']).list).toEqual([{ path: 'api', branch: 'next' }])
+    expect(() => applySubRepoEdit(prev, [{ path: 'deep/x/lib' }], ['api'])).toThrow('只要还在仓库目录里就不能移除')
+    expect(() => applySubRepoEdit(prev, [{ path: 'deep/x/lib' }], [])).toThrow('重新扫描')
+  })
+  it('来源和原工作分支由 app 维护，不看传进来的；新的手工项要核对', () => {
+    expect(applySubRepoEdit(prev, [{ path: 'api', manual: true, branch: 'other', checks: 'none' }, { path: 'web', manual: true }, { path: 'new/a/b' }], ['api', 'web'])).toEqual({
+      list: [{ path: 'api', branch: 'next', checks: 'none' }, { path: 'new/a/b', manual: true }, { path: 'web' }],
+      fresh: ['new/a/b']
+    })
+  })
+})
+
 describe('提示词', () => {
-  it('没有登记时为空；登记后 worker 与 reviewer 各写各的', () => {
+  it('没有子仓库时为空；worker 与 reviewer 各写各的；待决定的原工作分支单独注明', () => {
     expect(subReposSection(undefined, 'worker', 'develop')).toBe('')
     const repos = [{ path: 'libs/web' }, { path: 'api', branch: 'next' }]
     const w = subReposSection(repos, 'worker', 'develop')
     const r = subReposSection(repos, 'reviewer', 'develop')
     for (const s of [w, r]) {
-      expect(s).toContain('`libs/web`（工作分支 `develop`）')
-      expect(s).toContain('`api`（工作分支 `next`）')
+      expect(s).toContain('一律和主工作分支同名（`develop`）')
+      expect(s).toContain('- `libs/web`\n')
+      expect(s).toContain('`api`（原工作分支 `next`，等用户决定')
       expect(Buffer.byteLength(s)).toBeLessThan(1800)
     }
     expect(w).toContain('同名任务分支')
@@ -38,11 +72,10 @@ describe('提示词', () => {
 describe('flagship_project_update', () => {
   const plan = (over: Partial<ProjectConfig>, input: Parameters<typeof planProjectUpdate>[1]): ReturnType<typeof planProjectUpdate> =>
     planProjectUpdate({ project: () => ({ slug: 'demo', name: 'Demo', mainBranch: 'develop', ...over }) as ProjectConfig, hasProfile: () => true, update: async () => undefined } satisfies ProjectUpdateDeps, input)
-  it('登记生成一项待确认的改动；与「app 自动合并」互斥，两边都写明原因', () => {
-    expect(plan({}, { subRepos: [{ path: 'libs/web/' }] })).toMatchObject({ level: 'R1', ops: [{ field: 'subRepos', before: null, after: [{ path: 'libs/web' }] }] })
-    expect(() => plan({ appMerge: true }, { subRepos: [{ path: 'a' }] })).toThrow('不能登记子仓库')
+  it('改子仓库会执行命令，要更严格的确认；有子仓库时不能打开「app 自动合并」；待决定的原工作分支不算改动', () => {
+    expect(plan({}, { subRepos: [{ path: 'libs/web/', checks: ['make check'] }] })).toMatchObject({ level: 'R2', ops: [{ field: 'subRepos', before: null, after: [{ path: 'libs/web', checks: ['make check'] }] }] })
     expect(() => plan({ subRepos: [{ path: 'a' }] }, { appMerge: true })).toThrow('不能打开「app 自动合并」')
-    expect(plan({ appMerge: true }, { appMerge: null, subRepos: [{ path: 'a' }] }).ops).toHaveLength(2)
+    expect(() => plan({ subRepos: [{ path: 'a', branch: 'next' }] }, { subRepos: [{ path: 'a' }] })).toThrow('没有任何改动')
     expect(() => plan({}, { subRepos: [{ path: '../a' }] })).toThrow('不能超出')
   })
 })

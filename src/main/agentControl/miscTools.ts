@@ -6,6 +6,7 @@ import type { WorkerTier } from '../../shared/dispatchRules'
 import { assertRoleAllowed } from '../../shared/roles'
 import { defaultSlotOfRole } from '../../shared/workerIdentity'
 import type { ModelSlot } from '../../shared/modelProfiles'
+import { MAIN_REPO } from '../../shared/repoBranch'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
 import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
@@ -83,8 +84,12 @@ export interface ProjectCreateInput {
   mergeChecks?: MergeChecks
   /** 缺省 = 默认会话组（triage / architect / 4 个 worker / reviewer / task-manager） */
   sessions?: SessionConfig[]
-  /** 主工作分支不存在时从该分支创建 */
+  /** 主工作分支本地和远端都不存在时从该分支创建 */
   createMainBranchFrom?: string
+  /** 主仓库用哪个远端；缺省 origin */
+  remote?: string
+  /** 连不上远端时按上次拉取的结果继续 */
+  useLastFetch?: boolean
 }
 
 export interface MiscDeps {
@@ -103,7 +108,7 @@ export interface MiscDeps {
   defaultWorktreeRoot: (slug: string) => string
   defaultSessions: () => SessionConfig[]
   hasProfile: (name: string) => boolean
-  createProject: (cfg: ProjectConfig, opts: { createMainBranchFrom?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
+  createProject: (cfg: ProjectConfig, opts: { createMainBranchFrom?: string; lastFetch?: string[] }) => Promise<{ ok: true } | { ok: false; message: string }>
   // 关闭 / 归档
   isClosedOrArchived: () => { closed: boolean; archived: boolean }
   closeProject: () => Promise<void>
@@ -183,6 +188,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
     repoPath: input.repoPath.trim(),
     mainBranch: input.mainBranch.trim(),
     ...(input.releaseBranch?.trim() ? { releaseBranch: input.releaseBranch.trim() } : {}),
+    ...(input.remote?.trim() ? { remote: input.remote.trim() } : {}),
     ...(input.icon ? { icon: input.icon } : {}),
     ...(input.themeColor ? { themeColor: input.themeColor } : {}),
     goal: input.goal,
@@ -197,7 +203,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   const row = (field: string, fieldLabel: string, after: JsonValue, warn = false): AgentOp => ({ target, targetLabel, field: `create:${field}`, fieldLabel, before: null, after, ...(warn ? { warn: true } : {}) })
   const ops: AgentOp[] = [
     // 第一项携带完整配置（执行时用），其余只是展示行（执行时不做事）
-    { target, targetLabel, field: 'project', fieldLabel: '创建项目', before: null, after: `slug ${cfg.slug}`, payload: { cfg: JSON.parse(JSON.stringify(cfg)) as JsonValue, createMainBranchFrom: input.createMainBranchFrom ?? null } },
+    { target, targetLabel, field: 'project', fieldLabel: '创建项目', before: null, after: `slug ${cfg.slug}`, payload: { cfg: JSON.parse(JSON.stringify(cfg)) as JsonValue, createMainBranchFrom: input.createMainBranchFrom ?? null, useLastFetch: input.useLastFetch === true } },
     row('repoPath', '仓库', cfg.repoPath),
     row('mainBranch', '主工作分支', input.createMainBranchFrom ? `${cfg.mainBranch}（不存在时从 ${input.createMainBranchFrom} 创建）` : cfg.mainBranch),
     row('worktreeRoot', 'worktree 根目录', cfg.worktreeRoot),
@@ -205,6 +211,8 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
     row('sessions', '会话', cfg.sessions.map((s) => `${s.role}：${s.model}@${s.modelProvider}${s.profileSlot ? `（槽位 ${s.profileSlot}）` : ''}`))
   ]
   if (cfg.modelProfile) ops.push(row('modelProfile', '引用的模型 Profile', cfg.modelProfile))
+  if (cfg.remote) ops.push(row('remote', '主仓库的远端', cfg.remote))
+  if (input.useLastFetch) ops.push(row('useLastFetch', '连不上远端时', '按上次拉取的结果继续'))
   if (cfg.releaseBranch) ops.push(row('releaseBranch', '发布分支', cfg.releaseBranch))
   if (cfg.icon) ops.push(row('icon', '图标', cfg.icon as unknown as JsonValue))
   if (cfg.themeColor) ops.push(row('themeColor', '主题色', cfg.themeColor))
@@ -295,9 +303,9 @@ export function miscHandler(deps: MiscDeps, tool: string): AgentToolHandler {
           return
         case PROJECT_CREATE_TOOL: {
           if (op.field !== 'project') return // 展示行
-          const p = op.payload as { cfg: ProjectConfig; createMainBranchFrom: string | null } | undefined
+          const p = op.payload as { cfg: ProjectConfig; createMainBranchFrom: string | null; useLastFetch?: boolean } | undefined
           if (!p || value === op.before) throw new Error(REVERT)
-          const r = await deps.createProject(p.cfg, p.createMainBranchFrom ? { createMainBranchFrom: p.createMainBranchFrom } : {})
+          const r = await deps.createProject(p.cfg, { ...(p.createMainBranchFrom ? { createMainBranchFrom: p.createMainBranchFrom } : {}), ...(p.useLastFetch ? { lastFetch: [MAIN_REPO] } : {}) })
           if (!r.ok) throw new Error(r.message)
           return
         }

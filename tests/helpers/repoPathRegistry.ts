@@ -65,7 +65,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/controller/contextFactory.ts': { count: 23, category: 'git-objects', reason: '全量失败归因与验证 memory 回放（TK-688）只在其中查 git 对象；合并前验证（docs/requirements/merge-checks.md §7）只读 refs 和 git 对象（merge-tree / commit-tree / ls-tree），测试在验证目录里跑，初始 memory 用 git show 从主工作分支读；landReviewedCommit / cleanupReviewBranches 与 refs/heads；全量测试（docs/requirements/merge-checks.md §6）只读 refs、提交历史和公共 git 目录，测试在自己的目录里跑、mergeDefer 取公共 git 目录；审查讨论的 diff（D-122）只读 git 对象（rev-parse / diff-tree / cat-file），不读工作区；小改动直改（D-122）切分支、查提交和快进都走 refs / git 对象，检查在检出改动分支的 worktree 里跑；app 自动合并（TK-557）查提交、切临时分支和快进走 refs / git 对象，合并与检查在合并目录里做，搬它时从仓库目录执行 git worktree move / repair / list，只改登记；父任务目录（docs/requirements/subtasks.md §6）从仓库目录执行 git worktree add / remove 和停靠分支的增删，删除前的子仓库检查只读 worktree 列表，不读写仓库目录的工作区；父任务（docs/requirements/subtasks.md）比较分支、列改动统计只走 refs / git 对象；调研助手（docs/requirements/readonly-agents.md）里一处是其他项目的目录字符串，只用来从共用日志里去掉提到它们的行；另有两处只是 setupEnv 的环境变量字符串；一处删 Monitor 原 worktree（TK-660，仓库级 worktree 登记操作）；一处是自动发布（TK-686）看项目的 scripts/release.sh 能不能用（例外：发布，只读这个脚本）' },
   'src/main/monitor/scriptRequest.ts': { count: 1, category: 'label', reason: '监视脚本的 FLAGSHIP_REPO 环境变量字符串' },
   'src/main/controller/restoreDiagnostics.ts': { count: 5, category: 'git-objects', reason: '恢复现场诊断：只读 <仓库目录>/.git 下的锁文件（git 目录元数据）' },
-  'src/main/project/subRepoService.ts': { count: 1, category: 'git-objects', reason: '多仓库项目的合入核对（TK-666）：主工作目录里没有某个子仓库时，到仓库目录里找它，只读 git 引用（rev-parse / merge-base），不读工作区文件；扫描候选只看主工作目录和会话目录' },
+  'src/main/project/subRepoService.ts': { count: 1, category: 'git-objects', reason: '多仓库项目的合入核对（TK-666）：主工作目录里没有某个子仓库时，到仓库目录里找它，只读 git 引用（rev-parse / merge-base），不读工作区文件' },
   'src/main/controller/patrol.ts': { count: 1, category: 'git-objects', reason: '主工作目录还没创建时只剩根仓库的 git 对象检查（log / rev-parse / merge-base / cat-file）；嵌套子仓库到主工作目录里找' },
   'src/main/session/sessionManager.ts': { count: 2, category: 'git-objects', reason: 'ensureWorktree 以仓库目录为仓库参数（worktree add，仓库级操作）；cwd = repo 是用户给会话自己配的工作目录（TK-49 之后默认已是主工作目录），对它只做信任检查，Flagship 不替会话读写那里的文件' },
 
@@ -88,10 +88,16 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/mcp/setupTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/mcp/agentTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/agentControl/miscTools.ts': { count: 5, category: 'exception-create', reason: '建项目助手的工具入参与它展示的仓库路径' },
-  'src/main/controller/projectLifecycle.ts': { count: 29, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）；archivePlanScope 里 4 处是路径字符串（白名单范围与 Claude Code 会话记录目录的键），见 archivePlan.ts' },
+  'src/main/controller/projectLifecycle.ts': { count: 35, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：创建前扫描子仓库、核对手工添加的、联网查工作分支（TK-711）6 处；preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）；archivePlanScope 里 4 处是路径字符串（白名单范围与 Claude Code 会话记录目录的键），见 archivePlan.ts' },
   'src/main/appController.ts': { count: 9, category: 'mixed', reason: '例外（建项目助手的依赖接线：checkRepo / checkTrust / readRepoSettings / onStarted）；commitOf 只走 git 对象' },
   'src/renderer/components/NewProject.tsx': { count: 3, category: 'exception-create', reason: '新建项目表单' },
-  'src/renderer/components/NewProjectForm.tsx': { count: 13, category: 'exception-create', reason: '新建项目表单：仓库路径字段（原文解析后传给表单值）、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },
+  'src/renderer/components/NewProjectForm.tsx': { count: 15, category: 'exception-create', reason: '新建项目表单：子仓库与工作分支检查 2 处；仓库路径字段（原文解析后传给表单值）、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },
+  'src/renderer/components/RepoBranchPanel.tsx': { count: 4, category: 'exception-create', reason: '新建项目：把仓库目录传给手工添加子仓库的核对' },
+  'src/renderer/useRepoBranches.ts': { count: 14, category: 'exception-create', reason: '新建项目：扫描仓库目录里的子仓库、逐个查工作分支；仓库目录变了就清掉上一个的结果' },
+  'src/renderer/components/SubRepoFields.tsx': { count: 3, category: 'mixed', reason: '手工添加子仓库的核对：子仓库的本体在仓库目录里，扫描和添加都以它为准（D-169）；只读 git 信息' },
+  'src/renderer/components/SubReposEditor.tsx': { count: 2, category: 'label', reason: '把项目的仓库目录传给手工添加子仓库的核对' },
+  'src/main/project/mainBranchSetup.ts': { count: 3, category: 'exception-create', reason: '创建项目时主工作分支的远端检查；建分支或快进主工作分支（快进在检出它的目录里 merge --ff-only，有改动时不动）' },
+  'src/main/project/subRepoRegistry.ts': { count: 1, category: 'git-objects', reason: '子仓库列表以仓库目录为准（D-169）：只列目录找 .git，不读写主仓库的工作区文件；子仓库的本体在仓库目录里，只建分支或快进' },
   'src/renderer/components/PreflightPanel.tsx': { count: 2, category: 'exception-create', reason: '新建项目预检' },
   'src/renderer/components/SetupAssistant.tsx': { count: 15, category: 'exception-create', reason: '建项目助手' },
   'src/renderer/components/SetupTrustCard.tsx': { count: 4, category: 'exception-create', reason: '新建项目：去信任卡片' },
@@ -126,7 +132,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/update/selfUpdate.ts': { count: 17, category: 'mixed', reason: '更新脚本（install-local.sh / update-watchdog.sh）从主工作目录读并以它为 cwd（updateScriptDir，本机看板 TK-48，缺省不读仓库目录的工作区）；其余只走 git 对象：checkForUpdate 的 rev-parse / rev-list、验证标记所在的公共 git 目录、监听 <仓库目录>/.git/refs' },
 
   // ---------- IPC 与 preload：只转发参数 ----------
-  'src/main/ipc.ts': { count: 15, category: 'mixed', reason: '参数校验与转发：新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用主工作目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },
-  'src/preload/index.ts': { count: 14, category: 'mixed', reason: '只转发参数：新建项目 / 建项目助手 / 信任终端 / 读仓库设置 / 列分支（例外或 git 对象）与图标接口的仓库目录' },
+  'src/main/ipc.ts': { count: 19, category: 'mixed', reason: '参数校验与转发：创建前的子仓库扫描 / 核对 / 工作分支检查（例外）4 处；新建项目 / 建项目助手 / 信任终端（例外）4 处；图标接口把界面给的仓库目录与 slug 交给 ProjectIconService（已有项目用主工作目录）约 8 处；sendToFiles / discussionBind 的绑定路径校验 2 处；listSkills 把仓库目录传给 scanSkills 匹配项目级插件安装 1 处' },
+  'src/preload/index.ts': { count: 16, category: 'mixed', reason: '只转发参数：创建前扫描子仓库、新建项目 / 建项目助手 / 信任终端 / 读仓库设置 / 列分支（例外或 git 对象）与图标接口的仓库目录' },
   'src/renderer/components/ProjectSettings.tsx': { count: 4, category: 'mixed', reason: 'IconPicker 与 ReleaseBranchSelect 的 repoPath 属性：项目设置页里把项目的仓库目录连同 slug 交给主进程（已有项目用主工作目录）；ReleaseBranchSelect 列分支只走 git 对象' }
 }

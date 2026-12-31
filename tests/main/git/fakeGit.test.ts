@@ -143,6 +143,21 @@ describe('假 git 与真 git 结果一致', () => {
     ])
   })
 
+  it('远端：列出、只查指定的引用、拉取指定分支、目录被记成 submodule', () => {
+    compare([
+      ...start,
+      g('remote'), g('init -q -b trunk ../up'), at('../up', 'commit -q --allow-empty -m', '远端'), at('../up', 'branch work'), at('../up', 'branch a/work'),
+      g('remote add origin <root>/up'), g('remote add backup <root>/none'), g('remote add origin x'), g('remote'),
+      g('ls-remote --symref origin HEAD refs/heads/work'), g('ls-remote --symref origin HEAD refs/heads/nope'), g('ls-remote --symref backup HEAD refs/heads/work'),
+      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/work:refs/remotes/origin/work +refs/heads/trunk:refs/remotes/origin/trunk'),
+      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/nope:refs/remotes/origin/nope'), g('fetch --quiet --no-tags --no-recurse-submodules backup +refs/heads/work:refs/remotes/backup/work'),
+      g('for-each-ref'), g('symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk'), g('symbolic-ref -q refs/remotes/origin/HEAD'), g('rev-parse --verify --quiet refs/remotes/origin/HEAD'),
+      g('branch --no-track work refs/remotes/origin/work'), g('config branch.work.remote origin'), g('config branch.work.merge refs/heads/work'), g('rev-parse --abbrev-ref work@{upstream}'),
+      g('init -q libs/sub'), at('libs/sub', 'commit -q --allow-empty -m', 'sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree'),
+      g('update-index --add --cacheinfo', '160000,1111111111111111111111111111111111111111,libs/sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree')
+    ])
+  })
+
   it('合并：快进、三方、冲突、中止、挡路的文件', () => {
     compare([
       ...start,

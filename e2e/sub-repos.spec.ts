@@ -1,12 +1,12 @@
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, ensureManualNewProjectForm, launchApp, type AppInstance } from './helpers/app'
 import { architectCall, sessionCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
 
-/** 多仓库项目（docs/requirements/multi-repo.md）：登记子仓库，漏合时不标「已合并」，任务详情列出各仓库是否已合入。 */
+/** 多仓库项目（docs/requirements/multi-repo.md）：自动带上子仓库，漏合时不标「已合并」，任务详情列出各仓库是否已合入。 */
 
 let app: AppInstance
 const MAIN = 'trunk'
@@ -31,53 +31,91 @@ async function commit(dir: string, file: string): Promise<void> {
   await gitSync(dir, [...IDENT, 'commit', '-q', '-m', file])
 }
 
-test('登记子仓库后，漏合的任务不能标「已合并」，补上后通过', async () => {
-  test.setTimeout(240_000)
+test('自动带上子仓库、检查远端、手工添加与重新扫描；漏合的任务不能标「已合并」', async () => {
+  test.setTimeout(300_000)
   const page = app.window
   const repo = app.env.repoPath
-  await createProjectViaUi(page, { name: 'Multi', repoPath: repo, mainBranch: MAIN })
-  await appendFile(join(repo, '.git', 'info', 'exclude'), 'libs/\n')
-  const web = join(repo, 'libs', 'web')
-  await mkdir(web, { recursive: true })
-  await gitSync(web, ['init', '-q', '-b', MAIN])
-  await commit(web, 'a.txt')
+  await appendFile(join(repo, '.git', 'info', 'exclude'), 'libs/\ndeep/\n')
+  const make = async (dir: string, branch: string): Promise<string> => {
+    await mkdir(dir, { recursive: true })
+    await gitSync(dir, ['init', '-q', '-b', branch])
+    await commit(dir, 'a.txt')
+    return dir
+  }
+  // libs/web 本地没有工作分支、远端有；libs/api 的远端连不上；deep/a/lib 太深，自动找不到
+  const up = await make(join(repo, '..', 'web-remote'), MAIN)
+  const web = await make(join(repo, 'libs', 'web'), 'other')
+  await gitSync(web, ['remote', 'add', 'origin', up])
+  const api = await make(join(repo, 'libs', 'api'), MAIN)
+  await gitSync(api, ['remote', 'add', 'origin', join(repo, '..', 'no-such-remote')])
+  await make(join(repo, 'deep', 'a', 'lib'), MAIN)
 
-  // 设置：扫描到的列出来，不自动登记
+  await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).or(page.locator('.sidebar-footer button', { hasText: '新项目' })).first().click()
+  await ensureManualNewProjectForm(page)
+  await page.locator('input[placeholder="例如 Flagship"]').fill('Multi')
+  await page.getByTestId('new-project-repo').fill(repo)
+  await page.locator('label', { hasText: '主工作分支' }).locator('input').fill(MAIN)
+  const panel = page.getByTestId('repo-branches')
+  const rowOf = (path: string) => panel.locator(`[data-testid="repo-branch-row"][data-path="${path}"]`)
+  await expect(rowOf('.')).toContainText(`没有远端，用本地的 ${MAIN}`, { timeout: 30_000 })
+  await expect(rowOf('libs/web')).toContainText(`origin 上已有 ${MAIN}`)
+  await expect(rowOf('libs/api')).toContainText('连不上远端 origin')
+  expect(await gitSync(web, ['branch', '--list', MAIN])).toBe('') // 只说明会怎么做，还没建
+  await rowOf('libs/api').getByRole('button', { name: '按上次拉取的结果继续' }).click()
+  await expect(rowOf('libs/api')).toContainText('按上次拉取的结果；')
+  await panel.getByTestId('sub-repo-add').click()
+  await panel.getByLabel('子仓库目录').fill('deep/a')
+  await panel.getByRole('button', { name: '添加', exact: true }).click()
+  await expect(panel.getByRole('alert')).toContainText('不是独立的 git 仓库')
+  await panel.getByLabel('子仓库目录').fill('deep/a/lib')
+  await panel.getByRole('button', { name: '添加', exact: true }).click()
+  await expect(rowOf('deep/a/lib')).toContainText('没有远端')
+  await panel.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-new-project'), animations: 'disabled' })
+  await page.locator('form.new-project button[type="submit"]').click()
+  await expect(page.locator('form.new-project')).toHaveCount(0, { timeout: 60_000 })
+
   await page.getByRole('button', { name: '项目菜单' }).click()
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.getByTestId('project-nav-merge').click()
   const editor = form.getByTestId('sub-repos-editor')
-  await expect(editor.getByTestId('sub-repos-unregistered')).toContainText('libs/web')
-  // 还没勾选也能看到登记后会出的问题（TK-704）
-  await expect(editor.getByTestId('sub-repo-check')).toContainText('登记保存后自动补建')
-  await expect(editor.getByTestId('sub-repo-check')).not.toContainText('会被拒绝')
-  await editor.getByLabel('登记 libs/web').check()
+  const setting = (path: string) => editor.locator(`[data-testid="sub-repo-row"][data-path="${path}"]`)
+  await expect(setting('libs/web')).toContainText('和 origin 一样', { timeout: 30_000 })
+  expect(await gitSync(web, ['rev-parse', MAIN])).toBe(await gitSync(up, ['rev-parse', MAIN]))
+  await expect(setting('libs/web').getByRole('button', { name: '移除' })).toHaveCount(0)
+  await expect(setting('deep/a/lib').getByRole('button', { name: '移除' })).toBeVisible()
   await expect(form.getByTestId('setting-app-merge')).toBeDisabled()
   await expect(form.getByTestId('app-merge-blocked')).toContainText('不能打开「app 自动合并」')
-  // 工作分支填一个共用仓库里没有的名字：登记前提示，写明登记后请求合并会被拒
-  const branchInput = editor.getByLabel('libs/web 的工作分支')
-  await branchInput.fill('no-such-branch')
-  await expect(editor.getByTestId('sub-repo-check')).toContainText('没有本地工作分支 `no-such-branch`')
-  await expect(editor.getByTestId('sub-repo-check')).toContainText('登记后，worker 请求合并会被拒绝')
-  await editor.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: screenshotPath('sub-repos-registration-check'), animations: 'disabled' })
-  await branchInput.fill('')
-  await expect.poll(() => editor.getByTestId('sub-repo-check').filter({ hasText: 'no-such-branch' }).count()).toBe(0)
-  await page.screenshot({ path: screenshotPath('sub-repos-settings'), animations: 'disabled' })
+
+  // 检查命令还没保存时重新扫描：多了的加进来，少了的先说明再移出，没保存的修改还在
+  await setting('libs/web').locator('summary').click()
+  await setting('libs/web').getByLabel('libs/web 的检查命令').fill('make check')
+  await make(join(repo, 'libs', 'extra'), MAIN)
+  await rename(api, join(repo, '..', 'api-moved'))
+  await editor.getByTestId('sub-repos-rescan').click()
+  await expect(setting('libs/extra')).toBeVisible()
+  const gone = editor.getByTestId('sub-repos-gone')
+  await expect(gone).toContainText('libs/api')
+  await expect(gone).toContainText('没有发现改过它、还没做完的任务')
+  await gone.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-rescan'), animations: 'disabled' })
+  await gone.getByRole('button', { name: '移出列表' }).click()
+  await expect(setting('libs/api')).toHaveCount(0)
+  await expect(setting('libs/web').getByLabel('libs/web 的检查命令')).toHaveValue('make check')
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
   await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
+  await setting('libs/web').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-settings'), animations: 'disabled' })
+  const saved = JSON.parse(await readFile(join(app.env.dataDir, 'projects', SLUG, 'project.json'), 'utf8')) as { subRepos?: unknown }
+  expect(saved.subRepos).toEqual([{ path: 'deep/a/lib', manual: true }, { path: 'libs/extra' }, { path: 'libs/web', checks: ['make check'] }])
   expect(await readFile(join(app.env.dataDir, 'projects', SLUG, 'prompts', 'reviewer.md'), 'utf8')).toContain('先合子仓库，后登记')
   await page.getByRole('button', { name: '返回' }).click()
 
-  // 保存后各会话目录里缺的立即补上，主入口说明一次（TK-706）
+  // 各会话目录里缺的自动补上，主入口说明（TK-706）
   const sessionWebs = async (): Promise<string[]> =>
     (await gitSync(web, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ') && l.endsWith('/libs/web')).map((l) => l.slice('worktree '.length))
   await expect.poll(async () => (await sessionWebs()).length, { timeout: 60_000 }).toBeGreaterThan(1)
-  // 说明是一条普通提示，在主入口里收在事件组中
-  await page.getByRole('button', { name: /条事件/ }).last().click()
-  await expect(page.getByText('已补建缺的子仓库').first()).toBeVisible()
-  await page.screenshot({ path: screenshotPath('sub-repos-filled'), animations: 'disabled' })
 
   // 派单、认领
   const created = await architectCall(app, SLUG, 'task_create', { title: '改子仓库', body: '## 背景\n\n说明\n\n## 要做什么\n\n改动\n\n## 验收条件\n\n能用', priority: 'P1', level: 3 })
@@ -109,6 +147,7 @@ test('登记子仓库后，漏合的任务不能标「已合并」，补上后�
   await expect(list).toContainText('未合入')
   await page.screenshot({ path: screenshotPath('sub-repos-task-missing'), animations: 'disabled' })
 
+  await gitSync(web, ['switch', '-q', MAIN])
   await gitSync(web, [...IDENT, 'merge', '-q', '--no-ff', '-m', 'merge', branch])
   await reviewer('merge_result', { taskId: id, merged: true })
   await expect.poll(async () => (await taskOf(id))?.status).toBe('merged')

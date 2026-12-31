@@ -517,7 +517,7 @@ describe('mcp server', () => {
       const { w, r } = await inReview()
       expect((await call(w, 'merge_request', { taskId: 'TK-1' })).content[0].text).toBe('已请求合并 TK-1')
       expect((await board.getTask('TK-1')).subRepoChanges).toBeUndefined()
-      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: 'x' })).content[0].text).toContain('没有登记子仓库')
+      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: 'x' })).content[0].text).toContain('本项目没有子仓库')
       expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true })).isError).toBeFalsy()
     })
   })

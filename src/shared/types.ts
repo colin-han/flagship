@@ -63,7 +63,7 @@ export interface ProjectSettingsPatch {
   directToArchitect?: boolean | null
   /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
   appMerge?: boolean | null
-  /** 登记的子仓库：整体替换；空数组 / null = 取消登记。打开「app 自动合并」时不能登记 */
+  /** 子仓库列表：整体替换；手工添加的可以加、可以移除，自动找到的不能移除（规则见 shared/subRepos.ts 的 applySubRepoEdit） */
   subRepos?: import('./subRepos').SubRepoConfig[] | null
   /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
   research?: boolean | null
@@ -75,6 +75,8 @@ export interface ProjectConfig {
   name: string
   repoPath: string
   mainBranch: string
+  /** 主仓库用哪个远端；缺省 = origin */
+  remote?: string
   /** 发布分支（release branch）：留空 = 与主工作分支相同；自更新与发布脚本以它为准，Git 状态段显示主工作分支与它的差异 */
   releaseBranch?: string
   /** 项目图标（TK-84）：图标库键名 + 预设底色；缺省用名称首字母 + slug 哈希底色自动生成 */
@@ -101,7 +103,7 @@ export interface ProjectConfig {
   directToArchitect?: boolean
   /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
   appMerge?: boolean
-  /** 登记的子仓库（docs/requirements/multi-repo.md）；缺省 = 没有登记，合并时只看主仓库 */
+  /** 子仓库（docs/requirements/multi-repo.md）；缺省 = 没有，合并时只看主仓库 */
   subRepos?: import('./subRepos').SubRepoConfig[]
   /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */
   research?: boolean
@@ -162,7 +164,7 @@ export interface Task extends BoardTask {
   mergedAt?: string
   /** 无法判定合并提交（存量任务回填不到）：留在待发布组，可手动标为已完成 */
   mergeUnknown?: boolean
-  /** 最近一次请求合并时记下的子仓库改动；空数组 = 查过、没有改动，缺省 = 当时没有登记子仓库 */
+  /** 最近一次请求合并时记下的子仓库改动；空数组 = 查过、没有改动，缺省 = 当时没有子仓库 */
   subRepoChanges?: import('./subRepos').SubRepoChange[]
   /** reviewer 没按提交号核对、写明理由放行 */
   subRepoWaiver?: string

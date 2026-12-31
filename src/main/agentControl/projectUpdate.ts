@@ -4,7 +4,7 @@ import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
 import type { ProjectIcon } from '../../shared/projectIcon'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
-import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '../../shared/subRepos'
+import { normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE, withoutLegacyBranch, type SubRepoConfig } from '../../shared/subRepos'
 import type { ExtraPrompts, ProjectConfig, WorktreeSetup } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
 
@@ -60,7 +60,8 @@ export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
 
 /** 当前值（JSON；没设置 = null） */
 export function projectFieldValue(p: ProjectConfig, f: ProjectField): JsonValue {
-  const v = p[f]
+  // 待用户决定的原工作分支由 app 维护，不算设置
+  const v = f === 'subRepos' && p.subRepos ? withoutLegacyBranch(p.subRepos) : p[f]
   return v === undefined ? null : (JSON.parse(JSON.stringify(v)) as JsonValue)
 }
 
@@ -108,9 +109,9 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
 }
 
 /** 会执行命令的字段：整个请求升为 R2，确认弹窗里标红。 */
-const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks', 'appMerge']
+const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks', 'appMerge', 'subRepos']
 
-/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks / appMerge 为 R2。参数不合法抛错，不进入确认。 */
+/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks / appMerge / subRepos 为 R2。参数不合法抛错，不进入确认。 */
 export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateInput): { ops: AgentOp[]; level: AgentLevel } {
   const p = deps.project()
   const ops: AgentOp[] = []
@@ -122,11 +123,9 @@ export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateI
     if (JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(after))) continue
     ops.push({ target: p.slug, targetLabel: `项目 ${p.name}`, field: f, fieldLabel: FIELD_LABEL[f], before, after, ...(COMMAND_FIELDS.includes(f) ? { warn: true } : {}) })
   }
-  // 注定失败的请求不进入确认；逐项写入时先写 appMerge，所以取消登记和打开自动合并要分两次
+  // 注定失败的请求不进入确认
   const after = (f: ProjectField): JsonValue => ops.find((o) => o.field === f)?.after ?? null
   if (after('appMerge') === true && p.subRepos?.length) throw new Error(SUB_REPOS_BLOCK_APP_MERGE)
-  const appMerge = input.appMerge === undefined ? p.appMerge === true : input.appMerge === true
-  if (appMerge && after('subRepos') !== null) throw new Error(APP_MERGE_BLOCKS_SUB_REPOS)
   if (ops.length === 0) throw new Error('没有任何改动（传入的值与当前值相同）')
   return { ops, level: ops.some((o) => (COMMAND_FIELDS as readonly string[]).includes(o.field)) ? 'R2' : 'R1' }
 }

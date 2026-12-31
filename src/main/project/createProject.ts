@@ -17,6 +17,7 @@ import { type ProjectSeed, validateSeed } from '../../shared/setupDraft'
 import { rm } from 'node:fs/promises'
 import { promptVarsFor, renderPrompt, writePromptFiles } from './prompts'
 import { APP_ACTOR } from './triageBridge'
+import type { MainBranchSetup } from './mainBranchSetup'
 import { fillMissingIdentities } from '../../shared/workerIdentity'
 
 export { APP_ACTOR }
@@ -37,6 +38,8 @@ export interface CreateProjectDeps {
     ensureWorktree: typeof realEnsureWorktree
   }
   ensureTrusted?: (dir: string) => Promise<void>
+  /** 查远端有没有主工作分支；缺省时只看本地 */
+  mainBranch?: MainBranchSetup
 }
 
 /** 主进程内部的创建选项：在界面可传的选项之外，带建项目助手的草案（D-96 / TK-472）。 */
@@ -86,17 +89,22 @@ export async function createProject(
   const promptVars = promptVarsFor(input, sessionNames)
   // 先渲染一遍提示词：未知角色/Model Provider 在写任何文件之前失败。
   for (const s of input.sessions) renderPrompt(s.role, promptVars)
-  let branchToCreate = false
+  let missing: GitSetupError | undefined
   try {
     await git.assertRepoAndBranch(input.repoPath, input.mainBranch)
   } catch (e) {
-    // 仅当用户已确认（提供了基线分支）时才继续；否则把 BRANCH_MISSING 抛给界面去询问。
-    if (!(e instanceof GitSetupError && e.code === 'BRANCH_MISSING' && opts.createMainBranchFrom)) throw e
-    branchToCreate = true
+    if (!(e instanceof GitSetupError && e.code === 'BRANCH_MISSING')) throw e
+    missing = e
   }
+  // 远端已有就直接用，不从别的分支新建；连不上、两边各有新提交等在这里停下。补全已有项目时不查。
+  const plan = prev ? undefined : await deps.mainBranch?.plan()
+  const branchToCreate = missing !== undefined && plan?.state !== 'use-remote'
+  // 仅当用户已确认（提供了基线分支）时才新建；否则把 BRANCH_MISSING 抛给界面去询问。
+  if (branchToCreate && !opts.createMainBranchFrom) throw missing
   // worktree 继承主仓库信任（R5），只需检查仓库本身。
   await ensureTrusted(input.repoPath)
-  // 所有不改变状态的校验都已通过，此时才创建分支。
+  // 所有不改变状态的校验都已通过，此时才创建或更新分支。
+  if (plan) await deps.mainBranch?.apply(plan)
   if (branchToCreate && opts.createMainBranchFrom) {
     await (git.createBranch ?? realCreateBranch)(input.repoPath, input.mainBranch, opts.createMainBranchFrom)
   }

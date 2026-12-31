@@ -86,7 +86,8 @@ import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import type { TaskVerifyView } from '../shared/verify'
 import type { VerifyScoreView } from '../shared/verifyReview'
-import type { SubRepoCandidate, SubRepoChangeView, SubRepoRegistrationCheck } from '../shared/subRepos'
+import type { SubRepoRegistry } from './project/subRepoRegistry'
+import type { SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -1109,8 +1110,7 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
-  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
-  subReposCheck(windowId: WindowId, repos: { path: string; branch?: string }[]): Promise<SubRepoRegistrationCheck[]> { return this.requireBound(windowId).subRepos.registrationChecks(repos) }
+  subRepoList(windowId: WindowId): SubRepoRegistry { return this.requireBound(windowId).subRepoList }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }

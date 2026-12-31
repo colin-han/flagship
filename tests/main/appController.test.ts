@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { RESEARCH_ACTOR } from '../../src/shared/research'
 import { enableTimeline } from '../helpers/timelineBackend'
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
@@ -5003,22 +5004,30 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
-  it('登记子仓库与「app 自动合并」互斥，两边都写明原因；登记后写进 reviewer 与 worker 的提示词，取消后去掉', async () => {
+  it('子仓库：手工添加后写进 reviewer 与 worker 的提示词，移除后去掉', async () => {
+    const repo = join(tmp, 'sub-root')
+    const lib = join(repo, 'deep/x/lib')
+    await mkdir(lib, { recursive: true })
+    for (const d of [repo, lib]) execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d })
+    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: repo })
     await controller.openProject(1, 'alpha')
     const prompt = (role: string): Promise<string> => readFile(join(ctxOf().dir, 'prompts', `${role}.md`), 'utf8')
     await expect(controller.updateProjectSettings(1, { subRepos: [{ path: '../x' }] })).rejects.toThrow('不能超出项目目录')
-    await controller.updateProjectSettings(1, { subRepos: [{ path: 'libs/web/' }] })
-    expect(ctxOf().cfg.subRepos).toEqual([{ path: 'libs/web' }])
+    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x' }] })).rejects.toThrow('不是独立的 git 仓库')
+    await controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x/lib/', checks: ['make check'] }] })
+    expect(ctxOf().cfg.subRepos).toEqual([{ path: 'deep/x/lib', manual: true, checks: ['make check'] }])
     expect(await prompt('reviewer')).toContain('先合子仓库，后登记')
     expect(await prompt('worker-1')).toContain('同名任务分支')
     expect(await prompt('architect')).not.toContain('## 子仓库（项目设置）')
-    await expect(controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })).rejects.toThrow('登记了子仓库的项目不能打开「app 自动合并」')
     await controller.updateProjectSettings(1, { subRepos: [] })
     expect(ctxOf().cfg.subRepos).toBeUndefined()
     expect(await prompt('reviewer')).not.toContain('## 子仓库（项目设置）')
-    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
-    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'libs/web' }] })).rejects.toThrow('打开了「app 自动合并」的项目不能登记子仓库')
-    expect(ctxOf().cfg.subRepos).toBeUndefined()
+  })
+
+  it('有子仓库时不能打开「app 自动合并」', async () => {
+    await new ProjectStore(paths).save({ ...project('alpha'), subRepos: [{ path: 'libs/web' }] })
+    await controller.openProject(1, 'alpha')
+    await expect(controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })).rejects.toThrow('有子仓库的项目不能打开「app 自动合并」')
   })
 
   it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {

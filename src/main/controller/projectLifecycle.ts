@@ -12,6 +12,12 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { persistSetupChat } from '../project/setupChatLog'
+import { mainBranchSetup } from '../project/mainBranchSetup'
+import { initSubRepoState } from '../project/subRepoRegistry'
+import { checkSubRepoAdd, scanSubRepos } from '../project/subRepoList'
+import { checkRepoBranch, publicCheck, realNet, type RepoBranchDeps } from '../git/repoBranch'
+import { MAIN_REPO, type RepoBranchCheck } from '../../shared/repoBranch'
+import { applySubRepoEdit, normalizeSubRepos, withFound, type SubRepoAddCheck, type SubRepoConfig } from '../../shared/subRepos'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { readFromRepo } from '../project/settingsFile'
 import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
@@ -20,7 +26,7 @@ import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
-import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '../../shared/ipc'
+import type { ApplyFixesRequest, PreflightRequest, RepoBranchRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
@@ -112,7 +118,42 @@ export class ProjectLifecycleService {
 
   /** 执行用户勾选的修复；不提交、不推送。 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]> {
-    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath, req.modelProfile))
+    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, {
+      ...this.preflightDeps(req.repoPath, req.modelProfile),
+      mainBranch: mainBranchSetup(this.repoBranchDeps(), req, req.lastFetch === true)
+    })
+  }
+
+  /** 查工作分支用的 git；联网的那个测试里可以换掉 */
+  private repoBranchDeps(): RepoBranchDeps {
+    const { git } = this.h.deps.artifactGit ?? realArtifactGitDeps()
+    return { git, net: this.h.deps.netGit ?? realNet(git) }
+  }
+
+  repoSubRepos(repoPath: string, worktreeRoot?: string): Promise<string[]> {
+    return scanSubRepos(this.repoBranchDeps().git, { root: repoPath, ...(worktreeRoot ? { worktreeRoot } : {}) })
+  }
+
+  subRepoAddCheck(req: { repoPath: string; worktreeRoot?: string; input: string; listed: string[] }): Promise<SubRepoAddCheck> {
+    return checkSubRepoAdd(this.repoBranchDeps().git, { root: req.repoPath, ...(req.worktreeRoot ? { worktreeRoot: req.worktreeRoot } : {}) }, req.input, req.listed)
+  }
+
+  /** 联网查一个仓库的工作分支；只更新远端跟踪引用，不建分支。 */
+  async repoBranchCheck(req: RepoBranchRequest): Promise<RepoBranchCheck> {
+    const sub = req.path !== MAIN_REPO
+    return publicCheck(await checkRepoBranch(this.repoBranchDeps(), join(req.repoPath, req.path), req.branch, { sub, ...(req.remote ? { remote: req.remote } : {}), ...(req.lastFetch ? { lastFetch: true } : {}) }))
+  }
+
+  /** 新项目的子仓库列表：自动找到的全部带上；传进来的多出来的算手工添加，逐个核对，不符合就不创建。 */
+  private async newProjectSubRepos(cfg: ProjectConfig, given: readonly SubRepoConfig[] | undefined): Promise<SubRepoConfig[]> {
+    const { git } = this.repoBranchDeps()
+    const at = { root: cfg.repoPath, worktreeRoot: cfg.worktreeRoot }
+    const { list, fresh } = applySubRepoEdit(undefined, normalizeSubRepos(given ?? cfg.subRepos, cfg.mainBranch), await scanSubRepos(git, at))
+    for (const p of fresh) {
+      const c = await checkSubRepoAdd(git, at, p, list.filter((r) => r.path !== p).map((r) => r.path))
+      if (!c.ok) throw new Error(`不能添加子仓库：${c.reason}`)
+    }
+    return withFound(list, await scanSubRepos(git, at))
   }
 
   defaultWorktreeRoot(slug: string): string {
@@ -167,7 +208,7 @@ export class ProjectLifecycleService {
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
-    return this.createProject(windowId, cfg, { setupAssistantId: setupId, ...(opts.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}) })
+    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId })
   }
 
   /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
@@ -211,6 +252,11 @@ export class ProjectLifecycleService {
         }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
+        if (opts?.remote !== undefined) cfg = { ...cfg, remote: opts.remote }
+        const found = await this.newProjectSubRepos(cfg, opts?.subRepos)
+        cfg = { ...cfg, subRepos: found }
+        if (found.length === 0) delete cfg.subRepos
+        const lastFetch = opts?.lastFetch ?? []
         // 上下文里的配置必须已带 worker 编号与显示名（createProject 里也会补，这里先补一遍保证 ctx.cfg 与落盘一致）
         const ids = fillMissingIdentities(cfg)
         const ctx = this.h.contexts_.buildContext({ ...cfg, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId })
@@ -219,11 +265,13 @@ export class ProjectLifecycleService {
           store: this.h.store,
           boardFor: () => ctx.board,
           setup: this.h.setup,
+          mainBranch: mainBranchSetup(this.repoBranchDeps(), cfg, lastFetch.includes(MAIN_REPO)),
           // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
           sessionsFor: () => ({
             reconcile: async (setupResults) => {
               // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
               if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
+              await initSubRepoState(this.h.deps.paths.projectDir(cfg.slug), cfg.subRepos, lastFetch)
               // 新项目一开始就用消息数据库（TK-559）；建不成时照常使用文件，下次打开再试
               await openTimeline(this.h.deps.paths.projectDir(cfg.slug))
                 .then((notes) => this.reportTimeline(ctx, notes))
@@ -248,7 +296,7 @@ export class ProjectLifecycleService {
         return { ok: true }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
-        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message, ...(e.bases ? { baseBranches: e.bases.branches, ...(e.bases.suggested !== undefined ? { suggestedBase: e.bases.suggested } : {}) } : {}) }
+        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message, ...(e.remotes ? { remotes: e.remotes } : {}), ...(e.bases ? { baseBranches: e.bases.branches, ...(e.bases.suggested !== undefined ? { suggestedBase: e.bases.suggested } : {}) } : {}) }
         // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
         console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
         return { ok: false, message }
@@ -640,15 +688,15 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
-    // 初始化脚本结束后再补齐登记过的子仓库（TK-667）
+    // 初始化脚本结束后再补齐子仓库（TK-667）
     void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
     // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
-    // 有没登记的子仓库时在主入口说明一次
-    void ctx.subRepos.announce().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
+    // 子仓库列表：转换旧配置、做完没做的远端检查，有增减时提示去重新扫描
+    void ctx.subRepoList.open().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
     void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {

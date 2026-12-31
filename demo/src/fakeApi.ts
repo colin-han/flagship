@@ -98,8 +98,11 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
 
     resourcePendingList: async () => world().resources.pending,
     appMergeView: async () => null,
-    subReposScan: async () => [],
-    subReposCheck: async () => [],
+    repoSubRepos: async () => [],
+    subRepoAddCheck: async () => ({ ok: false, reason: '演示里不能添加' }),
+    repoBranchCheck: async (req) => ({ state: 'use-local', branch: req.branch, remotes: [] }),
+    subReposView: async () => ({ repos: [], added: [] }),
+    subReposRescan: async () => ({ added: [], gone: [] }),
     taskSubRepos: async () => [],
     researchView: async () => null,
     appMergeLog: async () => null,
