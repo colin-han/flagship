@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { realArtifactGitDeps, realGit, withArtifactLock } from '../../../src/main/artifacts/artifactGit'
 import { cleanupProject } from '../../../src/main/git/projectCleanup'
 import { readMounts, unmountSubRepos } from '../../../src/main/git/subRepoMounts'
-import { SubRepoService } from '../../../src/main/project/subRepoService'
+import { SubRepoService, type SubRepoServiceDeps } from '../../../src/main/project/subRepoService'
+import { WorktreeSetupService, type SetupResult } from '../../../src/main/git/worktreeSetup'
+import type { AppPaths } from '../../../src/main/paths'
 import type { NewEvent } from '../../../src/main/store/eventLog'
 import type { ProjectConfig, SessionConfig } from '../../../src/shared/types'
 import { both, it } from '../../helpers/realGit'
@@ -30,6 +32,12 @@ let data: string
 let cfg: ProjectConfig
 let events: NewEvent[]
 let svc: SubRepoService
+let deps: SubRepoServiceDeps
+let setups: WorktreeSetupService
+/** 初始化命令：缺省立即成功，用例可换成卡住的 */
+let initScript: (cwd: string) => Promise<SetupResult>
+/** 主工作目录的锁这次拿不拿得到 */
+let lockError: string | undefined
 
 async function init(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
@@ -71,17 +79,22 @@ beforeEach(async () => {
   git(shared, 'worktree', 'add', '-q', web(join(tmp, 'wts', 'reviewer')), 'develop')
   await mkdir(data, { recursive: true })
   cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', goal: '', worktreeRoot: join(tmp, 'wts'), subRepos: [{ path: 'libs/web' }], sessions: [session('worker-1'), session('reviewer')] }
-  svc = new SubRepoService({
+  initScript = async () => ({ ok: true, logFile: '/l.log' })
+  lockError = undefined
+  setups = new WorktreeSetupService({ paths: { projectDir: () => data } as unknown as AppPaths, run: (o) => initScript(o.cwd), env: {} })
+  deps = {
+    gate: setups.gate,
     cfg: () => cfg,
     dir: data,
     git: realGit(),
     mainDir: async () => repo,
     sessionDir: async (s) => join(tmp, 'wts', s.role),
     sessionOf: () => undefined,
-    lock: (fn) => withArtifactLock(repo, 'develop', fn, realArtifactGitDeps()),
+    lock: (fn) => (lockError === undefined ? withArtifactLock(repo, 'develop', fn, realArtifactGitDeps()) : Promise.reject(new Error(lockError))),
     appendEvent: async (e) => events.push(e),
     appActor: 'flagship'
-  })
+  }
+  svc = new SubRepoService(deps)
 })
 afterEach(async () => {
   await rm(tmp, { recursive: true, force: true })
@@ -313,5 +326,101 @@ describe('补齐会话目录里的子仓库（TK-706）', () => {
     await svc.syncMounts()
     await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
     expect([existsSync(dir), registered().includes(web(dir))]).toEqual([false, false])
+  })
+})
+
+/** 一个可以从外面放行的等待点 */
+const gateway = (): { reached: () => boolean; open: () => void; wait: () => Promise<void> } => {
+  let hit = false
+  let open = (): void => undefined
+  const p = new Promise<void>((r) => (open = r))
+  return { reached: () => hit, open: () => open(), wait: () => ((hit = true), p) }
+}
+
+describe('补建与 worktree 初始化错开（TK-707）', () => {
+  const dir = (): string => join(tmp, 'wts', 'worker-2')
+  const addSession = (): void => {
+    cfg.sessions = [...cfg.sessions, session('worker-2')]
+    cfg.worktreeSetup = { command: './setup.sh' }
+  }
+  const create = (): void => void git(repo, 'worktree', 'add', '-q', '--detach', dir())
+
+  it('目录还在创建、初始化时跳过且不提示；初始化失败结束后补上', async () => {
+    addSession()
+    const script = gateway()
+    initScript = async () => {
+      await script.wait()
+      return { ok: false, logFile: '/l.log', error: '退出码 1', timedOut: false }
+    }
+    const made = setups.ensure({ ensureWorktree: async () => (create(), 'created') }, cfg, session('worker-2'), { dir: dir() })
+    await waitFor(() => expect(script.reached()).toBe(true))
+    await svc.syncMounts({ reportFilled: true })
+    expect([existsSync(web(dir())), existsSync(target())]).toEqual([false, true])
+    expect(told().join('\n')).not.toContain('worker-2')
+    script.open()
+    await made
+    await waitFor(() => expect(told().join('\n')).toContain('worker-2：`libs/web`'))
+    expect(existsSync(join(web(dir()), 'a.txt'))).toBe(true)
+  })
+
+  it('正在补建某个目录时，它的初始化（手动重跑）等补建结束', async () => {
+    addSession()
+    create()
+    const adding = gateway()
+    const real = realGit()
+    svc = new SubRepoService({
+      ...deps,
+      git: async (cwd: string, args: readonly string[]) => {
+        if (args[0] === 'worktree' && args[1] === 'add' && args.includes(web(dir()))) await adding.wait()
+        return real(cwd, args)
+      }
+    })
+    const seen: boolean[] = []
+    initScript = async (cwd) => (seen.push(existsSync(join(web(cwd), 'a.txt'))), { ok: true, logFile: '/l.log' })
+    const sync = svc.syncMounts()
+    await waitFor(() => expect(adding.reached()).toBe(true))
+    const rerun = setups.run(cfg, session('worker-2'), dir())
+    // 别的目录的初始化不受影响
+    await setups.run(cfg, session('worker-1'), worker)
+    expect(seen).toHaveLength(1)
+    adding.open()
+    await Promise.all([sync, rerun])
+    expect(seen[1]).toBe(true)
+  })
+})
+
+describe('同一原因不重复提示（TK-707）', () => {
+  it('主工作目录这次没查成：保留原先记下的；解决后再出现会重新提示', async () => {
+    await mkdir(target(), { recursive: true })
+    await writeFile(join(target(), 'mine.txt'), '别动\n')
+    await svc.syncMounts()
+    lockError = '拿不到锁'
+    await svc.syncMounts()
+    lockError = undefined
+    await svc.syncMounts()
+    expect(told()).toHaveLength(2)
+
+    await rm(target(), { recursive: true })
+    await svc.syncMounts()
+    await unmountSubRepos(realGit(), await readMounts(data))
+    await mkdir(target(), { recursive: true })
+    await writeFile(join(target(), 'mine.txt'), '别动\n')
+    await svc.syncMounts()
+    expect(told()).toHaveLength(3)
+  })
+})
+
+describe('子仓库没有被主仓库忽略（TK-707）', () => {
+  both('补建后不让会话目录变脏，删除项目不被误拦', async () => {
+    git(repo, 'rm', '-q', '.gitignore')
+    git(repo, 'commit', '-q', '-m', 'no ignore')
+    const dir = join(tmp, 'wts', 'worker-2')
+    git(repo, 'worktree', 'add', '-q', '--detach', dir)
+    cfg.sessions = [...cfg.sessions, session('worker-2')]
+    await svc.syncMounts()
+    expect([git(dir, 'status', '--porcelain'), git(repo, 'status', '--porcelain')]).toEqual(['', ''])
+    expect((await readFile(join(repo, '.git', 'info', 'exclude'), 'utf8')).match(/^\/libs\/web$/gm)).toHaveLength(1)
+    const report = await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
+    expect(report.items.find((i) => i.target === dir)).toMatchObject({ ok: true })
   })
 })

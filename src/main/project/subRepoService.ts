@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { isWorker } from '../../shared/roles'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
 import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRepoChange, type SubRepoChangeView, type SubRepoRegistrationCheck } from '../../shared/subRepos'
+import type { DirGate } from '../git/dirGate'
 import { findNestedRepos } from '../git/gitStatus'
 import type { GitResultFn } from '../git/integrationDir'
 import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
@@ -21,6 +22,10 @@ export interface SubRepoServiceDeps {
   sessionDir: (s: SessionConfig) => Promise<string>
   /** 会话名 → 会话配置 */
   sessionOf: (name: string) => SessionConfig | undefined
+  /** 和会话目录的新建、初始化错开 */
+  gate: DirGate
+  /** 项目还开着（等目录空出来再补时用） */
+  active?: () => boolean
   /** 和初始化脚本、快进、文档写入共用的主工作目录锁 */
   lock: <T>(fn: () => Promise<T>) => Promise<T>
   appendEvent: (e: NewEvent) => Promise<unknown>
@@ -41,6 +46,8 @@ export interface SubRepoGateOptions {
 /** 多仓库项目（docs/requirements/multi-repo.md）：扫描候选、请求合并时记录改动、登记「已合并」前核对。 */
 export class SubRepoService {
   private syncing: Promise<void> = Promise.resolve()
+  /** 正在新建 / 初始化而跳过的目录 → 空出来后要不要说明补了哪些 */
+  private readonly waiting = new Map<string, boolean>()
 
   constructor(private readonly d: SubRepoServiceDeps) {}
 
@@ -160,12 +167,25 @@ export class SubRepoService {
       for (const [path, problem] of Object.entries(r.problems)) problems.push({ key: key(path), text: `${label(path)}：${problem}` })
     }
 
+    /** 查过了的范围：只有它们原先记下的问题才能清掉 */
+    const checked = new Set<string>()
+    const sessions = this.d.cfg().sessions.filter((x) => x.cwd === 'worktree')
+
     // 会话目录只补缺的，不用等主工作目录的锁
-    for (const s of this.d.cfg().sessions.filter((x) => x.cwd === 'worktree')) {
+    for (const s of sessions) {
       const name = s.displayName ?? s.role
       try {
-        const { subRepos, mainBranch } = this.d.cfg()
-        const r = await fillSessionSubRepos(this.d.git, { root: await this.d.sessionDir(s), all: subRepos ?? [], mainBranch, places: await this.places() })
+        const dir = await this.d.sessionDir(s)
+        // 正在新建或初始化：现在补会让脚本自己的挂载失败，结束后再来
+        if (this.d.gate.busy(dir)) {
+          this.later(dir, reportFilled)
+          continue
+        }
+        const r = await this.d.gate.run(dir, async () => {
+          const { subRepos, mainBranch } = this.d.cfg()
+          return fillSessionSubRepos(this.d.git, { root: dir, all: subRepos ?? [], mainBranch, places: await this.places() })
+        })
+        checked.add(s.role)
         collect(name, (p) => `${s.role}:${p}`, (p) => `${name} 目录里的子仓库 \`${p}\``, r)
         if (r.mounts.length > 0) await save(mounts, saved.told ?? {})
       } catch (e) {
@@ -179,6 +199,7 @@ export class SubRepoService {
         const main = await this.d.mainDir()
         if (!subRepos?.length || !(await stat(main).then((s) => s.isDirectory(), () => false))) return
         const r = await syncSubRepoMounts(this.d.git, { main, all: subRepos, mainBranch, places: await this.places() })
+        checked.add('')
         collect('主工作目录', (p) => p, (p) => `主工作目录里的子仓库 \`${p}\``, r)
         // 在锁里就记下：中途退出也知道挂过哪些
         await save(mounts, saved.told ?? {})
@@ -188,8 +209,23 @@ export class SubRepoService {
     }
 
     await this.report(reportFilled ? filled : [], problems.filter((p) => saved.told?.[p.key] !== p.text))
-    const told = Object.fromEntries(problems.map((p) => [p.key, p.text]))
-    if (mounts.length > 0 || problems.length > 0 || saved.told) await save(mounts, told)
+    // 这次没查成的范围，原先说过的问题留着，下次查到一样的不重复说
+    const scope = (key: string): string => sessions.find((s) => key.startsWith(`${s.role}:`))?.role ?? ''
+    const kept = Object.entries(saved.told ?? {}).filter(([key]) => !checked.has(scope(key)))
+    const told = { ...Object.fromEntries(kept), ...Object.fromEntries(problems.map((p) => [p.key, p.text])) }
+    if (mounts.length > 0 || Object.keys(told).length > 0 || saved.told) await save(mounts, told)
+  }
+
+  /** 目录空出来后再补一次；同一目录只排一次 */
+  private later(dir: string, reportFilled: boolean): void {
+    const queued = this.waiting.get(dir)
+    this.waiting.set(dir, reportFilled || queued === true)
+    if (queued !== undefined) return
+    this.d.gate.whenFree(dir, () => {
+      const report = this.waiting.get(dir) === true
+      this.waiting.delete(dir)
+      if (this.d.active?.() !== false) void this.syncMounts({ reportFilled: report })
+    })
   }
 
   /** 在主入口说明一次：补了哪些、哪些没补成；都没有时不说。 */
