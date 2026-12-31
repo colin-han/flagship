@@ -80,7 +80,7 @@ async function check(s: Stub, repo: { path: string; branch?: string } = { path: 
 }
 
 describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
-  it('共用仓库有工作分支，但 worker-2 目录缺这个仓库：只写明缺的 worker', async () => {
+  it('子仓库有工作分支，但 worker-2 目录缺这个仓库：只写明缺的 worker', async () => {
     await setup()
     expect(await check(stub())).toEqual({ problems: ['这些 worker 目录里缺这个仓库：worker-2'] })
   })
@@ -90,23 +90,23 @@ describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
     expect(await check(stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]) }))).toEqual({ problems: [] })
   })
 
-  it('共用仓库里没有这个工作分支：列出分支名', async () => {
+  it('子仓库里没有这个工作分支：列出分支名', async () => {
     await setup()
     const s = stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]) })
-    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['共用的仓库里没有工作分支 `feat-x`'] })
+    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['没有本地工作分支 `feat-x`'] })
   })
 
-  it('找不到共用的仓库：各目录都是独立克隆、主工作目录没有它', async () => {
+  it('找不到子仓库的本体：各目录都是独立克隆、主工作目录没有它', async () => {
     await setup()
     const r = await check(stub({ repos: new Set([join(w1, REPO), join(w2, REPO)]), branches: new Map() }))
-    expect(r.problems).toContain('找不到共用的仓库：主工作目录里没有它，各会话目录里的都是独立克隆，没法核对合入')
+    expect(r.problems).toContain('仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆，没法核对合入')
     expect(r.unknown).toBeUndefined()
   })
 
   it('改了工作分支后，提示按新的分支更新', async () => {
     await setup()
     const s = stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]), branches: new Map([[join(main, REPO), new Set(['main', 'feat-y'])]]) })
-    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['共用的仓库里没有工作分支 `feat-x`'] })
+    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['没有本地工作分支 `feat-x`'] })
     expect(await check(s, { path: REPO, branch: 'feat-y' })).toEqual({ problems: [] })
   })
 
@@ -129,9 +129,9 @@ describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
   it('查询失败：显示「查不了」和原因，不当作没问题', async () => {
     await setup()
     const r = await check(stub({ failing: new Set([join(main, REPO)]) }))
-    expect(r.unknown).toContain('查不了共用的仓库')
+    expect(r.unknown).toContain('查不了各目录里的这个子仓库')
     expect(r.unknown).toContain('boom')
-    expect(r.problems).not.toContain('找不到共用的仓库：主工作目录里没有它，各会话目录里的都是独立克隆，没法核对合入')
+    expect(r.problems).not.toContain('仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆，没法核对合入')
   })
 
   it('git 输出是其他语言时，缺仓库仍按缺处理，不显示成「查不了」', async () => {

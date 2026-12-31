@@ -19,7 +19,7 @@ import { waitFor } from '../../helpers/waitFor'
 vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT_MS })
 
 /**
- * 主工作目录里补齐登记过的子仓库（TK-667）。子仓库本体在 reviewer 目录之外的仓库目录里没有时，从会话目录找共用仓库：
+ * 主工作目录里补齐登记过的子仓库（TK-667）。子仓库本体在 reviewer 目录之外的仓库目录里没有时，从会话目录找它的本体：
  * 这里本体是 shared/web，worker 目录里是它的 worktree，工作分支 develop 被 reviewer 目录占着；主工作目录 repo 里没有它。
  */
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -132,14 +132,14 @@ describe('补齐主工作目录里的子仓库', () => {
     expect(told()[0]).toContain('libs/web')
   })
 
-  it('只有独立克隆、找不到共用仓库：不挂，提示原因', async () => {
+  it('只有独立克隆、找不到子仓库的本体：不挂，提示原因', async () => {
     await rm(join(tmp, 'wts'), { recursive: true })
     git(shared, 'worktree', 'prune')
     await init(web(worker))
     await commit(web(worker), 'own.txt')
     await svc.syncMounts()
     expect(existsSync(target())).toBe(false)
-    expect(told()[0]).toContain('共用的仓库')
+    expect(told()[0]).toContain('仓库目录和主工作目录里也没有')
   })
 
   it('挂上的有未提交改动：不更新，提醒一次；清掉后继续更新', async () => {
@@ -242,7 +242,7 @@ describe('补齐主工作目录里的子仓库', () => {
     expect(at(target())).toBe(loose)
   })
 
-  it('巡检用的仓库目录：没挂进主工作目录的也能找到，带各自的工作分支；找不到共用仓库的列出但没有目录', async () => {
+  it('巡检用的仓库目录：没挂进主工作目录的也能找到，带各自的工作分支；找不到子仓库的本体的列出但没有目录', async () => {
     cfg.subRepos = [{ path: 'libs/web', branch: 'develop' }, { path: 'libs/gone' }]
     const dirs = await svc.repoDirs()
     expect(dirs).toEqual([{ path: 'libs/web', dir: web(worker), branch: 'develop' }, { path: 'libs/gone', branch: cfg.mainBranch }])
@@ -291,13 +291,13 @@ describe('补齐会话目录里的子仓库（TK-706）', () => {
     expect(told()[0]).toContain('worker-2 目录里的子仓库 `libs/web`：目标位置已有其他内容')
   })
 
-  it('没有工作分支、找不到共用仓库：逐个写明，其余照常补', async () => {
+  it('没有工作分支、找不到子仓库的本体：逐个写明，其余照常补', async () => {
     const dir = addWorker()
     await init(join(tmp, 'wts', 'worker-1', 'libs', 'own'))
     cfg.subRepos = [{ path: 'libs/gone' }, { path: 'libs/own' }, { path: 'libs/web' }]
     await svc.syncMounts()
     expect(existsSync(join(web(dir), 'a.txt'))).toBe(true)
-    expect(told().join('\n')).toContain('worker-2 目录里的子仓库 `libs/gone`：缺少它，但找不到共用的仓库')
+    expect(told().join('\n')).toContain('worker-2 目录里的子仓库 `libs/gone`：缺少它，但仓库目录和主工作目录里也没有')
     cfg.subRepos = [{ path: 'libs/web', branch: 'nope' }]
     await rm(web(dir), { recursive: true })
     await svc.syncMounts()

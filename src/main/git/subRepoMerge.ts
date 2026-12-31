@@ -56,7 +56,7 @@ export async function mounted(git: GitResultFn, root: string, rel: string): Prom
 }
 
 /**
- * 找共用的仓库（返回挂着它的一个目录）：先找从别处挂过来的 worktree，它们共用同一份分支；
+ * 找子仓库的本体（返回挂着它的一个目录；一般是仓库目录里的那份）：先找从别处挂过来的 worktree，它们共用同一份分支；
  * 都是独立克隆时，以主工作目录（其次是仓库目录）里的那份为准，会话自己的克隆不算。
  */
 export async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions: SubRepoRoots, rel: string): Promise<string | undefined> {
@@ -121,8 +121,8 @@ export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPla
   const branch = subRepoBranch(t.repo, t.mainBranch)
   const ref = `refs/heads/${branch}`
   const shared = await sharedRepo(git, t.places.base, t.places.sessions, t.repo.path)
-  if (!shared) return { state: 'blocked', reason: '缺少它，但找不到共用的仓库（各目录里的都是独立克隆或没有它），app 不自动补建' }
-  if ((await git(shared, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { state: 'blocked', reason: `缺少它，共用的仓库里没有工作分支 ${branch}` }
+  if (!shared) return { state: 'blocked', reason: '缺少它，但仓库目录和主工作目录里也没有（会话目录里的都是独立克隆），app 不自动补建' }
+  if ((await git(shared, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { state: 'blocked', reason: `缺少它，这个子仓库没有本地工作分支 ${branch}` }
   if (!(await inside(t.root, dir))) return { state: 'blocked', reason: '目标位置指向这个目录之外，没有补建' }
   return { state: 'fill', shared, ref, dir }
 }
@@ -136,8 +136,8 @@ export interface RegistrationCheck {
 }
 
 /**
- * 登记一个子仓库前，按它的工作分支核对请求合并会不会被拒（只读）：共用的仓库里没有这个工作分支、
- * 哪些 worker 目录里缺这个仓库、找不到共用的仓库。没有问题返回空列表；查询失败单独给出原因，不当作没问题。
+ * 登记一个子仓库前，按它的工作分支核对请求合并会不会被拒（只读）：子仓库没有这个本地工作分支、
+ * 哪些 worker 目录里缺这个仓库、找不到它的本体。没有问题返回空列表；查询失败单独给出原因，不当作没问题。
  */
 export async function registrationCheck(
   git: GitResultFn,
@@ -160,11 +160,11 @@ export async function registrationCheck(
       const m = await mounted(git, root, repo.path)
       if ('problem' in m && m.unknown === true) errs.push(m.problem)
     }
-    if (errs.length > 0) unknown.push(`查不了共用的仓库：${errs[0]}`)
-    else problems.push('找不到共用的仓库：主工作目录里没有它，各会话目录里的都是独立克隆，没法核对合入')
+    if (errs.length > 0) unknown.push(`查不了各目录里的这个子仓库：${errs[0]}`)
+    else problems.push('仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆，没法核对合入')
   } else {
     const r = await git(shared, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-    if (r.code === 1) problems.push(`共用的仓库里没有工作分支 \`${branch}\``)
+    if (r.code === 1) problems.push(`没有本地工作分支 \`${branch}\``)
     else if (r.code !== 0) unknown.push(`查不了工作分支 \`${branch}\`：${r.stderr.trim() || '没有输出'}`)
   }
   const missing: string[] = []
@@ -188,8 +188,8 @@ export async function registrationCheck(
 /** 提交是否已在共用仓库的工作分支里 */
 async function contained(git: GitResultFn, dir: string, commit: string, branch: string): Promise<Containment> {
   const ref = `refs/heads/${branch}`
-  if ((await git(dir, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { state: 'unknown', detail: `共用的仓库里没有工作分支 ${branch}` }
-  if ((await git(dir, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])).code !== 0) return { state: 'missing', detail: '提交不在共用的仓库里（可能只在某个独立克隆里）' }
+  if ((await git(dir, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { state: 'unknown', detail: `没有本地工作分支 ${branch}` }
+  if ((await git(dir, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])).code !== 0) return { state: 'missing', detail: '仓库目录里的子仓库没有这个提交（可能只在某个独立克隆里）' }
   const r = await git(dir, ['merge-base', '--is-ancestor', commit, ref])
   if (r.code === 0) return { state: 'merged' }
   return r.code === 1 ? { state: 'missing', detail: `还没合入工作分支 ${branch}` } : { state: 'unknown', detail: `git merge-base 失败：${r.stderr.trim()}` }
@@ -231,7 +231,7 @@ async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, re
   if (files.length > 0) return { problem: `有 ${files.length} 个文件的改动没提交（${files.slice(0, FILES_SHOWN).join('、')}${files.length > FILES_SHOWN ? ' 等' : ''}）。在 ${dir} 里提交到${want}，不需要的还原或删掉` }
 
   const shared = await sharedRepo(git, places.base, places.sessions, repo.path)
-  if (!shared) return { problem: '找不到共用的仓库：主工作目录里没有它，各会话目录里的都是独立克隆，没法核对合入' }
+  if (!shared) return { problem: '仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆，没法核对合入' }
 
   const commitOf = async (rev: string): Promise<string | undefined> => {
     const r = await git(dir, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
@@ -245,7 +245,7 @@ async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, re
   if (tip === undefined || (await git(dir, ['merge-base', '--is-ancestor', head, tip])).code !== 0) {
     const h = await contained(git, shared, head, branch)
     if (h.state === 'unknown') return { problem: h.detail }
-    // 独立克隆刚拉取过、共用的仓库还没更新时，以远端跟踪分支为准；本地的新提交不会出现在那里
+    // 独立克隆刚拉取过、仓库目录里的子仓库还没更新时，以远端跟踪分支为准；本地的新提交不会出现在那里
     const pulled = h.state === 'missing' && (await git(dir, ['merge-base', '--is-ancestor', head, `refs/remotes/origin/${branch}`])).code === 0
     if (h.state === 'missing' && !pulled) {
       const cur = (await git(dir, ['branch', '--show-current'])).stdout.trim()
@@ -280,7 +280,7 @@ export async function checkSubRepoChanges(git: GitResultFn, places: SubRepoPlace
   const out: SubRepoChangeView[] = []
   for (const c of changes) {
     const dir = await sharedRepo(git, places.base, places.sessions, c.path)
-    out.push({ ...c, ...(dir ? await contained(git, dir, c.commit, c.branch) : { state: 'unknown' as const, detail: '找不到共用的仓库' }) })
+    out.push({ ...c, ...(dir ? await contained(git, dir, c.commit, c.branch) : { state: 'unknown' as const, detail: '仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆' }) })
   }
   return out
 }

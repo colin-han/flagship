@@ -58,7 +58,7 @@ test('登记子仓库后，漏合的任务不能标「已合并」，补上后�
   // 工作分支填一个共用仓库里没有的名字：登记前提示，写明登记后请求合并会被拒
   const branchInput = editor.getByLabel('libs/web 的工作分支')
   await branchInput.fill('no-such-branch')
-  await expect(editor.getByTestId('sub-repo-check')).toContainText('共用的仓库里没有工作分支 `no-such-branch`')
+  await expect(editor.getByTestId('sub-repo-check')).toContainText('没有本地工作分支 `no-such-branch`')
   await expect(editor.getByTestId('sub-repo-check')).toContainText('登记后，worker 请求合并会被拒绝')
   await editor.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('sub-repos-registration-check'), animations: 'disabled' })
