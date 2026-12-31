@@ -97,7 +97,7 @@ Web profile 默认装的是阻塞版 `ask_user_question`。它没有超时，也
 
 | 表 | 用途 |
 |---|---|
-| `discussions` | 话题（含主题历史） |
+| `discussions` | 话题（含正文历史） |
 | `events` | 事件日志 |
 | `questions` | 被接管的提问 |
 | `focus` | 会话最近操作过的话题 |

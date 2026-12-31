@@ -152,7 +152,7 @@ export class ReleaseGitService {
     return this.h.deps.gitDeps
   }
 
-  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与 git 主分支的差异。 */
+  /** 当前项目的 Git 快照：各会话 worktree、主工作分支与远端、与发布分支的差异。 */
   async getGitSnapshot(windowId: WindowId): Promise<GitSnapshot> {
     const ctx = this.h.requireBound(windowId)
     const sessions = ctx.cfg.sessions
