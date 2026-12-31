@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { registerAgentTools } from '../../../src/main/mcp/agentTools'
 import { registerSetupTools } from '../../../src/main/mcp/setupTools'
+import { GitReader } from '../../../src/main/research/gitRead'
 import { normalizeMergeChecks, type MergeChecks } from '../../../src/shared/mergeChecks'
 import { applyDraftOp, emptyDraft, type SetupDraft } from '../../../src/shared/setupDraft'
 import type { ProjectConfig } from '../../../src/shared/types'
@@ -60,7 +61,7 @@ const agentTools = (): Promise<Client> => {
 const setupTools = async (): Promise<{ client: Client; draft: () => SetupDraft }> => {
   let draft = emptyDraft()
   const s = new McpServer({ name: 't', version: '1' })
-  registerSetupTools(s, { id: 'setup-1', get: () => draft, apply: async (op) => (draft = applyDraftOp(draft, op)), create: async () => ({ ok: true }) })
+  registerSetupTools(s, { id: 'setup-1', get: () => draft, apply: async (op) => (draft = applyDraftOp(draft, op)), git: () => new GitReader('/repo'), create: async () => ({ ok: true }) })
   return { client: await connect(s), draft: () => draft }
 }
 

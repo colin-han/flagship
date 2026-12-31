@@ -200,7 +200,7 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 **不并入的**：
 
 - 活动总结有意用最小环境和空工作目录、不带任何工具，只共用启动、超时、取消、进程组清理和代理设置。
-- 总协调者和建项目助手是对话式的。建项目助手的参数自己拼，但只读和禁读密钥的规则与这一层相同（`--setting-sources ''` + `denySecretsSettings`），仓库根的 `CLAUDE.md` 由它自己用 Read 读。它放行了 `git show`、`git log`，已经提交进仓库的密钥文件仍能这样读出来。
+- 总协调者和建项目助手是对话式的。建项目助手的参数自己拼，但只读和禁读密钥的规则与这一层相同（`--setting-sources ''` + `denySecretsSettings`），仓库根的 `CLAUDE.md` 由它自己用 Read 读。它没有 Bash（claude 会直接执行 `git show` 这类只读命令，能读出已提交的密钥文件），git 历史和分支走与调研助手相同的受限查询（`git_log` / `git_show` / `git_diff` / `git_blame`，另有 `git_branches`），命中密钥清单的文件不给内容。合并审查同样看不到这些文件的内容，审查意见里按改动列表写明「以下文件内容没有核对」。
 
 **自动检查**：`tests/main/oneShotGuard.test.ts` 找出这一层之外启动 `claude -p` 的代码，例外登记在 `ALLOWED` 里；`tests/main/session/oneShotAgents.test.ts` 逐个断言每种只读 agent 的禁读规则。
 

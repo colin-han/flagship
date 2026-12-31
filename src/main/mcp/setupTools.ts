@@ -9,6 +9,8 @@ import { MAIN_REPO } from '../../shared/repoBranch'
 import { baseBranchAsk } from '../../shared/projectPreflight'
 import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
 import { mergeChecksParam } from './mergeChecksParam'
+import { registerGitTools } from '../research/assistantTools'
+import type { GitReader } from '../research/gitRead'
 
 /**
  * 建项目助手（D-96 场景一，TK-472）的专用 MCP 工具：只改窗口里的预览草案，绝不写看板。
@@ -25,6 +27,8 @@ export interface SetupToolContext {
   /** 助手会话 id（setup-N） */
   id: string
   get(): SetupDraft
+  /** 当前所选仓库的只读 git 查询 */
+  git(): GitReader
   /** 应用一个修改并推送给界面；不合法时抛错，草案不变 */
   apply(op: DraftOp): Promise<SetupDraft>
   /** 用当前草案创建项目（与界面「创建项目」按钮同一条路径；成功后助手会话随即结束） */
@@ -41,6 +45,15 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
       return { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true }
     }
   }
+
+  registerGitTools(server, { git: ctx.git, redact: (text) => text, refDefault: 'HEAD' })
+  server.registerTool('git_branches', { description: '当前分支与本地、远端分支列表，每个附最新提交', inputSchema: {} }, async (): Promise<ToolResult> => {
+    try {
+      return { content: [{ type: 'text', text: await ctx.git().branches() }] }
+    } catch (e) {
+      return { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true }
+    }
+  })
 
   server.registerTool(
     'setup_get',

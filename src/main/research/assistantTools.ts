@@ -22,23 +22,42 @@ const RESULT_LIMIT = 60_000
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean }
 
-export function registerAssistantTools(server: McpServer, ctx: AssistantToolContext): void {
-  const run = async (fn: () => Promise<string>): Promise<ToolResult> => {
+const toolRunner =
+  (redact: (text: string) => string) =>
+  async (fn: () => Promise<string>): Promise<ToolResult> => {
     try {
       const text = await fn()
       return { content: [{ type: 'text', text: text.length > RESULT_LIMIT ? `${text.slice(0, RESULT_LIMIT)}\n…（太长，只显示前 ${RESULT_LIMIT} 个字符，请缩小范围）` : text }] }
     } catch (e) {
-      return { content: [{ type: 'text', text: ctx.redact(e instanceof Error ? e.message : String(e)) }], isError: true }
+      return { content: [{ type: 'text', text: redact(e instanceof Error ? e.message : String(e)) }], isError: true }
     }
   }
+
+export interface GitToolContext {
+  /** 每次调用时取（建项目助手换仓库后指向新仓库） */
+  git: () => GitReader
+  redact: (text: string) => string
+  /** 工具说明里「ref 缺省为…」 */
+  refDefault: string
+  target?: { base: string; head: string }
+}
+
+/** 只读的 git 查询（调研助手与建项目助手共用）：参数由 app 拼，密钥文件的内容不给。 */
+export function registerGitTools(server: McpServer, ctx: GitToolContext): void {
+  const run = toolRunner(ctx.redact)
   const secretsOut = (p: Promise<string>): Promise<string> => p.then(ctx.redact)
   const ref = z.string().max(200)
   const path = z.string().max(500)
 
-  server.registerTool('git_log', { description: '提交历史。ref 缺省为当前主工作分支；grep 按提交说明里的文字找', inputSchema: { ref: ref.optional(), path: path.optional(), grep: z.string().optional(), author: z.string().optional(), since: z.string().optional().describe('如 2026-01-31 或 "2 weeks ago"'), until: z.string().optional(), limit: z.number().int().optional().describe('缺省 30，最多 300'), stat: z.boolean().optional().describe('列出每个提交改了哪些文件') } }, (i) => run(() => secretsOut(ctx.git.log(i))))
-  server.registerTool('git_show', { description: '看一个提交的说明与改动（path 可只看某个文件或目录）；file=true 时看那个版本里 path 的文件内容', inputSchema: { commit: ref, path: path.optional(), file: z.boolean().optional() } }, ({ commit, ...o }) => run(() => secretsOut(ctx.git.show(commit, o))))
-  server.registerTool('git_diff', { description: `两个提交之间的改动，每行标了行号；path 可只看某个文件或目录${ctx.target ? '。from、to 缺省为这次的查看目标' : ''}`, inputSchema: { from: ctx.target ? ref.optional() : ref, to: ctx.target ? ref.optional() : ref, path: path.optional() } }, (i: { from?: string; to?: string; path?: string }) => run(() => secretsOut(ctx.git.diff(i.from ?? ctx.target?.base ?? '', i.to ?? ctx.target?.head ?? '', i.path))))
-  server.registerTool('git_blame', { description: '文件每一行最后由哪个提交改的；缺省看 from 起 200 行', inputSchema: { path, ref: ref.optional(), from: z.number().int().positive().optional(), to: z.number().int().positive().optional() } }, ({ path: p, ...o }) => run(() => secretsOut(ctx.git.blame(p, o))))
+  server.registerTool('git_log', { description: `提交历史。ref 缺省为${ctx.refDefault}；grep 按提交说明里的文字找`, inputSchema: { ref: ref.optional(), path: path.optional(), grep: z.string().optional(), author: z.string().optional(), since: z.string().optional().describe('如 2026-01-31 或 "2 weeks ago"'), until: z.string().optional(), limit: z.number().int().optional().describe('缺省 30，最多 300'), stat: z.boolean().optional().describe('列出每个提交改了哪些文件') } }, (i) => run(() => secretsOut(ctx.git().log(i))))
+  server.registerTool('git_show', { description: '看一个提交的说明与改动（path 可只看某个文件或目录）；file=true 时看那个版本里 path 的文件内容', inputSchema: { commit: ref, path: path.optional(), file: z.boolean().optional() } }, ({ commit, ...o }) => run(() => secretsOut(ctx.git().show(commit, o))))
+  server.registerTool('git_diff', { description: `两个提交之间的改动，每行标了行号；path 可只看某个文件或目录${ctx.target ? '。from、to 缺省为这次的查看目标' : ''}`, inputSchema: { from: ctx.target ? ref.optional() : ref, to: ctx.target ? ref.optional() : ref, path: path.optional() } }, (i: { from?: string; to?: string; path?: string }) => run(() => secretsOut(ctx.git().diff(i.from ?? ctx.target?.base ?? '', i.to ?? ctx.target?.head ?? '', i.path))))
+  server.registerTool('git_blame', { description: '文件每一行最后由哪个提交改的；缺省看 from 起 200 行', inputSchema: { path, ref: ref.optional(), from: z.number().int().positive().optional(), to: z.number().int().positive().optional() } }, ({ path: p, ...o }) => run(() => secretsOut(ctx.git().blame(p, o))))
+}
+
+export function registerAssistantTools(server: McpServer, ctx: AssistantToolContext): void {
+  const run = toolRunner(ctx.redact)
+  registerGitTools(server, { git: () => ctx.git, redact: ctx.redact, refDefault: '当前主工作分支', ...(ctx.target ? { target: ctx.target } : {}) })
 
   server.registerTool('task_list', { description: '本项目的任务，每行一个；status 如 todo / in_progress / review / merged / released', inputSchema: { status: z.string().optional() } }, ({ status }) => run(() => ctx.data.taskList(status)))
   server.registerTool('task_get', { description: '任务全文，含进展记录与留言', inputSchema: { id: z.string().regex(/^TK-\d+$/) } }, ({ id }) => run(() => ctx.data.task(id)))
