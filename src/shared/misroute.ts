@@ -2,6 +2,7 @@
  * 分诊纠错记录（TK-300）：收件人用 input_handoff 把用户输入转交给别的会话时，写一条 misroute 事件，
  * 供 health-monitor 统计"哪类消息被 triage 转错了"，进而优化分诊规则。
  */
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 export const EXCERPT_MAX = 200
 
@@ -45,5 +46,5 @@ export function handoffMessage(from: string, reason: string, original: string): 
 
 /** 反馈给 triage 的注入文本。 */
 export function handoffFeedback(inputSeq: number, from: string, to: string, reason: string): string {
-  return `[flagship-event] 分诊反馈：#${inputSeq} 被 ${from} 转交给 ${to}，原因：${reason}。如果这是分诊规则的盲区，请用 memory_append 记下这类消息以后该转给谁（不要再转发这条消息，它已经送达 ${to}）。`
+  return `${FLAGSHIP_EVENT} 分诊反馈：#${inputSeq} 被 ${from} 转交给 ${to}，原因：${reason}。如果这是分诊规则的盲区，请用 memory_append 记下这类消息以后该转给谁（不要再转发这条消息，它已经送达 ${to}）。`
 }

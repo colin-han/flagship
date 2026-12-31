@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { DEPENDENCY_DONE } from '@flagship/board-core'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 任务依赖的程序检查（TK-555，lead-slot.md §4）：打开「消息直达 Architect」后代替 task-manager 的例行走查，
@@ -79,7 +80,7 @@ export function findDependencyIssues(all: readonly CheckedTask[]): DependencyIss
 }
 
 export const dependencyMessage = (issues: readonly DependencyIssue[]): string =>
-  `[flagship-event] 依赖检查发现 ${issues.length} 个问题：\n${issues.map((i) => `- ${i.text}`).join('\n')}\n` +
+  `${FLAGSHIP_EVENT} 依赖检查发现 ${issues.length} 个问题：\n${issues.map((i) => `- ${i.text}`).join('\n')}\n` +
   '请用 task_get 核对后处理：task_update(id, dependsOn=[…]) 补登记或改正，前置任务已取消的改依赖、解除挂起或取消任务。同一问题不会重复通知。'
 
 /** 已通知过的问题（落盘：app 重启后不重复通知）；问题消失后移除，再次出现会重新通知。 */

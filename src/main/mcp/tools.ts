@@ -1525,7 +1525,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const detail = merged
           ? `已合并 ${taskId}`
           : `合并 ${taskId} 被驳回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
-        await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail })
+        await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail, action: { type: 'merge', result: merged ? 'merged' : 'rejected' } })
         return detail
       })
   )
@@ -1703,7 +1703,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && e.actor === session && parseRoute(e).target === targetName)) throw new Error(`#${inputSeq} 已经转交给 ${targetName}`)
         const original = `${input.text}${attachmentSection(input.attachments)}`
         ctx.deliverToSession(targetRole, `handoff:${inputSeq}:${me}:${targetRole}`, handoffMessage(me, reason, original))
-        await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq })
+        await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq, action: { type: 'route', target: targetName } })
         await events.append(buildMisrouteEvent(session, { inputSeq, from: me, to: targetRole, reason, text: input.text }))
         ctx.notifyTriage?.(handoffFeedback(inputSeq, me, targetRole, reason))
         return `已把用户输入 #${inputSeq} 转交给 ${targetName}${direct ? '' : '；已反馈给 triage'}。不要再自己回答用户。`
@@ -1728,6 +1728,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           actor: session,
           kind: 'routed',
           text: `→ ${target}: ${summary}`,
+          action: { type: 'route', target },
           ...(ref ? { ref } : {}),
           ...(inputSeq !== undefined ? { inputSeq } : {})
         })

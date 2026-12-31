@@ -15,7 +15,7 @@ import { asObject, readDataFile } from '../store/dataFile'
 export const loadQuotaFile = async (file: string): Promise<QuotaFile | undefined> => (await readDataFile(file, asObject)) as QuotaFile | undefined
 
 /** QuotaService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'overview' | 'requeueUnroutedInputs'>
+export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'deliver' | 'overview' | 'requeueUnroutedInputs'>
 
 /** token 限额（TK-224）的 app 侧：把 {@link QuotaEngine} 接到各项目的会话 / 看板 / 注入队列 / 事件时间线。 */
 export class QuotaService {
@@ -62,7 +62,7 @@ export class QuotaService {
       releaseTask: async (t, id, note) => void (await ctxOf(t.slug)?.board.updateTask(id, APP_EVENT_ACTOR, { status: 'todo', note })),
       continueTask: (t, taskId, text) => {
         const ctx = ctxOf(t.slug)
-        if (ctx) this.h.injectorFor(ctx, t.name).enqueueOnce(`quota:${taskId}:${Date.now()}`, text)
+        if (ctx) this.h.deliver(ctx, t.name, `quota:${taskId}:${Date.now()}`, text, 'notice')
       },
       notifyUser: async (slug, text) => void (await ctxOf(slug)?.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text })),
       setBadge: (t, info) => ctxOf(t.slug)?.sessions.setQuota(t.name, info),

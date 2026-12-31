@@ -1,6 +1,7 @@
 
 import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { replayDecision, taskIdOfNoticeKey } from '../project/noticeReplay'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
@@ -15,6 +16,7 @@ import { WAKE_WAIT_MS, errMsg } from './constants'
 import { quotaWaitText } from '../../shared/quota'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { DELIVERY_RULES, type MessageKind } from '../project/delivery'
 
 /** InjectionService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type InjectionServiceHost = Pick<AppController, 'deps' | 'ptyHub' | 'quota' | 'terminals'>
@@ -75,8 +77,7 @@ export class InjectionService {
     if (name === undefined) return
     const inj = this.injectorFor(ctx, name)
     if (!urgent && ctx.cfg.research === true) return inj.park(reportKey(id), text)
-    if (urgent) this.wakeSession(ctx, name)
-    inj.enqueueOnce(reportKey(id), text, { immediate: urgent, wake: urgent, managed: true })
+    this.deliver(ctx, name, reportKey(id), text, urgent ? 'report-urgent' : 'report')
   }
 
   async hasReport(ctx: ProjectContext, id: string): Promise<boolean> {
@@ -88,7 +89,7 @@ export class InjectionService {
 
   /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */
   private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean, why?: string): Promise<void> {
-    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq, action: { type: 'route', target, ...(busy ? { busy: true } : {}) } }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
   }
 
   /** 落盘的用户消息其实已经送达：有送达记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
@@ -126,7 +127,17 @@ export class InjectionService {
             await ctx.pending.remove(e.session, e.key)
             continue
           }
-          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}) })
+          // notice 补送前核对：过时的丢弃；仍然成立的，只有项目已启动才唤醒（TK-735）
+          const taskId = e.kind === 'notice' ? taskIdOfNoticeKey(e.key) : undefined
+          const task = taskId === undefined ? undefined : await ctx.board.getTask(taskId).catch(() => undefined)
+          const decision = replayDecision(e, task, ctx.activated)
+          if (!decision.keep) {
+            await ctx.pending.remove(e.session, e.key)
+            console.error(`[待投递注入] 丢弃过时的 ${e.key}（发给 ${e.session}）：${decision.reason}`)
+            continue
+          }
+          const kind = e.kind === 'notice' ? (decision.wake ? 'notice' : 'passive') : e.kind
+          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}), ...(kind !== undefined ? { kind } : {}) })
         }
       }
     } catch (e) {
@@ -136,32 +147,35 @@ export class InjectionService {
 
   /** 任务被派给 worker（TK-156）：休眠则唤醒，并注入「已派给你」通知（醒着时只通知）。 */
   notifyAssigned(ctx: ProjectContext, taskId: string, workerName: string): void {
-    this.wakeSession(ctx, workerName)
-    this.injectorFor(ctx, workerName).enqueueOnce(`assigned:${taskId}`, assignedMessage(taskId))
+    // 可以丢：2 分钟内没确认接受，app 会收回改派
+    this.deliver(ctx, workerName, `assigned:${taskId}`, assignedMessage(taskId), 'reminder')
   }
 
-  /** 向会话投递一条消息：休眠先唤醒，忙碌时排队到空闲再写；immediate（用户的话）忙碌时也立即写出。 */
-  deliver(ctx: ProjectContext, sessionName: string, key: string, text: string, opts: { immediate?: boolean } = {}): void {
-    this.wakeSession(ctx, sessionName)
-    this.injectorFor(ctx, sessionName).enqueueOnce(key, text, opts)
+  /**
+   * app 向会话投递消息的唯一入口：立即写出、唤醒、落盘由消息类别决定（project/delivery.ts）。
+   * 返回是否入队（同 key 排队中不重复）。
+   */
+  deliver(ctx: ProjectContext, sessionName: string, key: string, text: string, kind: MessageKind, opts: { why?: string } = {}): boolean {
+    if (DELIVERY_RULES[kind].wake) this.wakeSession(ctx, sessionName)
+    return this.injectorFor(ctx, sessionName).enqueueOnce(key, text, kind, opts)
   }
 
   /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string, seq: number): string[] {
     // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
     ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
-    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, o) => this.deliver(ctx, n, k, t, o) }, d, body, seq)
+    return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, kind) => this.deliver(ctx, n, k, t, kind) }, d, body, seq)
   }
 
   /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
   remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
-    return dispatchAnsweredReminder({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t) => this.deliver(ctx, n, k, t) }, d, minutes)
+    return dispatchAnsweredReminder({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, kind) => this.deliver(ctx, n, k, t, kind) }, d, minutes)
   }
 
   /** needs-user 超 7 天的提醒：只发给 architect（决定催问还是关闭，TK-469）。 */
   remindDiscussionNeedsUser(ctx: ProjectContext, d: Discussion, days: number): void {
     const a = ctx.sessionNames['architect']
-    if (a) this.deliver(ctx, a, `discussion-needs-user-stale:${d.id}`, discussionNeedsUserStaleMessage(d, days))
+    if (a) this.deliver(ctx, a, `discussion-needs-user-stale:${d.id}`, discussionNeedsUserStaleMessage(d, days), 'reminder')
   }
 
   /**

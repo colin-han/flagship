@@ -1,3 +1,4 @@
+import { eventAction } from '../../../shared/eventAction'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
@@ -192,7 +193,11 @@ function matchReplies(id: string, entries: SplitLog['entries'], direct: (i: numb
 function matchComments(id: string, comments: readonly TaskComment[], events: readonly FlagshipEvent[]): Map<number, FlagshipEvent> {
   const out = new Map<number, FlagshipEvent>()
   comments.forEach((c, i) => {
-    const hits = events.filter((e) => e.actor === c.author && new RegExp(` 在 ${id} 留言 #${c.n}(?!\\d)`).test(e.text))
+    const hits = events.filter((e) => {
+      if (e.actor !== c.author || e.kind !== 'task_commented' || e.ref !== id) return false
+      const a = eventAction(e)
+      return a?.type === 'task_comment' && a.no === c.n
+    })
     if (hits.length === 1) out.set(i, hits[0] as FlagshipEvent)
   })
   return out

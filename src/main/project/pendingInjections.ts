@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { asArray, readDataFile } from '../store/dataFile'
+import type { MessageKind } from './delivery'
 
 /** 待投递条目的保留时长：超过的直接丢弃（收件人长期不醒来，通知早已没有意义）。 */
 export const PENDING_MAX_AGE_MS = 7 * 24 * 60 * 60_000
@@ -18,6 +19,8 @@ export interface PendingInjection {
   immediate?: boolean
   /** 用户消息的收件人是怎么选出来的（TK-616）：送达时记进送达记录 */
   why?: string
+  /** 消息类别（TK-735）：重启补送时据此决定要不要核对、唤醒。旧条目没有，按原来的方式处理 */
+  kind?: MessageKind
 }
 
 /**

@@ -1,15 +1,22 @@
-import type { FlagshipEvent, Task } from '../../shared/types'
+import { eventAction, type ActionSource, type EventAction } from '../../shared/eventAction'
+import type { Task } from '../../shared/types'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 
-/** 时间线文字；开头的「已合并」有多处代码依赖，不要改。 */
+/** 时间线显示文字；识别合并结果看事件的 action（见 {@link mergedAction}）。 */
+export const mergedAction = (t: Pick<Task, 'parentId'>): EventAction => ({ type: 'merge', result: 'merged', ...(t.parentId ? { intoParent: true } : {}) })
+
 export const mergedText = (t: Pick<Task, 'id' | 'parentId'>): string => `已合并 ${t.id}${t.parentId ? `（合入父任务 ${t.parentId} 的分支）` : ''}`
 
 /**
  * 任务刚变为 merged 的事件（记录合并结果和直接改状态都会发，且只发这一次）。
- * 事件文字见 BoardStore.updateTask。
+ * 事件见 BoardStore.updateTask。
  */
-export const isMergedTransition = (e: Pick<FlagshipEvent, 'kind' | 'text'>): boolean => e.kind === 'task_updated' && /状态 \S+ → merged/.test(e.text)
+export const isMergedTransition = (e: ActionSource): boolean => {
+  if (e.kind !== 'task_updated') return false
+  const a = eventAction(e)
+  return a?.type === 'task_status' && a.to === 'merged'
+}
 
 /**
  * 记录「已合并」（merge_result merged=true；TK-514 起也用于 app 在快进暂缓解除后自动完成的合并）：
@@ -29,6 +36,6 @@ export async function recordMerged(
     ...(note?.trim() ? { reviewNote: note.trim() } : {})
   })
   const detail = mergedText(t)
-  await deps.events.append({ actor, kind: 'merge_result', ref: taskId, text: detail })
+  await deps.events.append({ actor, kind: 'merge_result', ref: taskId, text: detail, action: mergedAction(t) })
   return detail
 }

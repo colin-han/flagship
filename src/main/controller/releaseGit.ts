@@ -14,9 +14,10 @@ import type { ProjectContext, WindowId } from './types'
 import { inputKey } from '../project/directInput'
 import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
+import { FLAGSHIP_EVENT, inputPrefix } from '../../shared/messagePrefix'
 
 /** ReleaseGitService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ReleaseGitServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'resources' | 'taskCycle'>
+export type ReleaseGitServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'deliver' | 'requireBound' | 'resources' | 'taskCycle'>
 
 /** 待发布 / 已发布判定（TK-67）与 Git 状态段（TK-66） */
 export class ReleaseGitService {
@@ -119,9 +120,12 @@ export class ReleaseGitService {
     await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
     const owner = before.assignee
     if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
-      this.h.injectorFor(ctx, owner).enqueueOnce(
+      this.h.deliver(
+        ctx,
+        owner,
         `task-blocked:${taskId}:${Date.now()}`,
-        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
+        `${FLAGSHIP_EVENT} 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`,
+        'notice'
       )
     }
   }
@@ -140,7 +144,7 @@ export class ReleaseGitService {
     const to = target ?? architect
     const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
     // 用户的话：忙碌时也立即写出并落盘（与讨论回复一致，TK-724）
-    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`, { immediate: true })
+    if (to) this.h.deliver(ctx, to, inputKey(seq), `${inputPrefix(seq)}\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`, 'user')
   }
 
   gitDeps(): GitDeps | undefined {

@@ -1,6 +1,8 @@
 import type { EventKind, FlagshipEvent, Phase, SessionStatus, Task } from '../../shared/types'
 import { isHeldByPhase } from '@flagship/board-core'
 import { sanitizeInput, StartupHold, wrapInput } from './triageBridge'
+import { DELIVERY_RULES, type DeliveryRule, type MessageKind } from './delivery'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** 默认走查间隔（分钟）；settings.taskReviewIntervalMin 可改，0 = 关闭。 */
 export const DEFAULT_TASK_REVIEW_INTERVAL_MIN = 30
@@ -44,8 +46,8 @@ export function shouldReview(i: ReviewInput): boolean {
  * 缺省（app 重启后的第一次走查，无法确定上次时间）时不带，task-manager 查全部未完成任务。
  */
 export function reviewMessage(changes: number, since?: number): string {
-  if (since === undefined) return `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 ${changes} 处变化）。`
-  return `[flagship-event] 例行走查：请检查未完成任务是否存在冲突（上次走查时间 ${new Date(since).toISOString()}，之后看板有 ${changes} 处变化）。`
+  if (since === undefined) return `${FLAGSHIP_EVENT} 例行走查：请检查未完成任务是否存在冲突（上次走查后看板有 ${changes} 处变化）。`
+  return `${FLAGSHIP_EVENT} 例行走查：请检查未完成任务是否存在冲突（上次走查时间 ${new Date(since).toISOString()}，之后看板有 ${changes} 处变化）。`
 }
 
 export interface SessionInjectorOptions {
@@ -59,11 +61,11 @@ export interface SessionInjectorOptions {
   /** 会话休眠（空闲被守护进程回收）时唤醒它；唤醒后状态变 idle，由 flush 再次触发写出（TK-125） */
   wake?: () => void
   /**
-   * 持久化钩子（TK-140）：用于 wake=false 的条目（"等收件人醒来再投递"）与 immediate 的用户消息（TK-555），app 重启不能丢。
+   * 持久化钩子（TK-140）：类别要求落盘的消息（delivery.ts），app 重启不能丢。
    * 入队时 add、投递成功后 remove；返回的 Promise 失败由钩子自己处理，不影响队列。
    */
   persist?: {
-    add: (entry: { key: string; text: string; createdAt: number; immediate?: true; why?: string }) => void
+    add: (entry: { key: string; text: string; createdAt: number; immediate?: true; why?: string; kind?: MessageKind }) => void
     remove: (key: string) => void
   }
   /** 入队后、写出前回调 */
@@ -75,21 +77,15 @@ export interface SessionInjectorOptions {
   now?: () => number
 }
 
-interface QueuedInjection {
+/** wake / immediate / persist 由消息类别决定（delivery.ts） */
+interface QueuedInjection extends DeliveryRule {
   key: string
   text: string
-  wake: boolean
-  /** 用户消息：会话忙碌时也立即写出，并且一律落盘（TK-555） */
-  immediate: boolean
-  /** app 事件，但要落盘：app 重启后仍要送达（重启后不为它唤醒） */
-  durable: boolean
-  /** 由调用方自己落盘并在重启后补送（调研报告） */
-  managed: boolean
   createdAt: number
   why?: string
+  /** 消息类别：落盘时一起记下，重启补送时据此决定要不要唤醒（TK-735） */
+  kind?: MessageKind
 }
-
-const persisted = (q: QueuedInjection): boolean => !q.managed && (q.immediate || q.durable || !q.wake)
 
 /** 随后一条消息一起写出的内容（调研报告）与那条消息之间的分隔行。 */
 export const PARKED_SEPARATOR = '===== 以下是新消息 ====='
@@ -111,13 +107,13 @@ export class SessionInjector {
   }
 
   /** 入队（同 key 已在队列中则忽略）并尝试写出；返回是否入队。 */
-  enqueueOnce(key: string, text: string, opts: { wake?: boolean; immediate?: boolean; durable?: boolean; managed?: boolean; why?: string } = {}): boolean {
+  enqueueOnce(key: string, text: string, kind: MessageKind, opts: { why?: string } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
-    // wake=false：会话休眠时不为它唤醒，留在队列里，等会话因别的原因醒来（变 idle）后随 flush 一并投递
-    const entry: QueuedInjection = { key, text: sanitizeInput(text), wake: opts.wake !== false, immediate: opts.immediate === true, durable: opts.durable === true, managed: opts.managed === true, createdAt: (this.opts.now ?? Date.now)(), ...(opts.why !== undefined ? { why: opts.why } : {}) }
+    // 不唤醒的类别：会话休眠时留在队列里，等它因别的原因醒来（变 idle）后随 flush 一并投递
+    const entry: QueuedInjection = { key, text: sanitizeInput(text), ...DELIVERY_RULES[kind], kind, createdAt: (this.opts.now ?? Date.now)(), ...(opts.why !== undefined ? { why: opts.why } : {}) }
     this.push(entry)
     this.opts.onQueued?.(key)
-    if (persisted(entry)) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}), ...(entry.why !== undefined ? { why: entry.why } : {}) })
+    if (entry.persist) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, kind, ...(entry.immediate ? { immediate: true } : {}), ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
     return true
   }
@@ -134,7 +130,7 @@ export class SessionInjector {
   unpark(): void {
     const all = this.parked
     this.parked = []
-    for (const p of all) this.enqueueOnce(p.key, p.text, { wake: false, managed: true })
+    for (const p of all) this.enqueueOnce(p.key, p.text, 'report')
   }
 
   /** 用户消息排在 app 事件前面，彼此之间保持先后。 */
@@ -144,11 +140,13 @@ export class SessionInjector {
     else this.queue.splice(at, 0, entry)
   }
 
-  /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。app 事件不唤醒收件人，用户消息（immediate）照常唤醒。 */
-  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean; why?: string }): void {
+  /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。按类别（kind）恢复：没有类别的旧条目，用户消息（immediate）照常唤醒，其余不唤醒。 */
+  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean; why?: string; kind?: MessageKind }): void {
     if (this.queue.some((q) => q.key === entry.key)) return
     const immediate = entry.immediate === true
-    this.push({ key: entry.key, text: entry.text, wake: immediate, immediate, durable: false, managed: false, createdAt: entry.createdAt, ...(entry.why !== undefined ? { why: entry.why } : {}) })
+    // 旧条目没有类别：按原来的方式恢复（用户消息立即写出，其余不唤醒）
+    const kind: MessageKind = entry.kind ?? (immediate ? 'user' : 'passive')
+    this.push({ key: entry.key, text: entry.text, ...DELIVERY_RULES[kind], kind, createdAt: entry.createdAt, ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
   }
 
@@ -162,7 +160,7 @@ export class SessionInjector {
     const i = this.queue.findIndex((q) => q.key === key)
     if (i < 0) return undefined
     const [q] = this.queue.splice(i, 1)
-    if (persisted(q)) this.opts.persist?.remove(q.key)
+    if (q.persist) this.opts.persist?.remove(q.key)
     return { key: q.key, text: q.text }
   }
 
@@ -205,7 +203,7 @@ export class SessionInjector {
         if (done) {
           // 用户消息先记账（写 routed）再删落盘的那份：两步之间退出 app，重启后能查出它已经送达
           const forget = (): void => {
-            if (persisted(done)) this.opts.persist?.remove(done.key)
+            if (done.persist) this.opts.persist?.remove(done.key)
           }
           let noted: void | Promise<void> = undefined
           try {

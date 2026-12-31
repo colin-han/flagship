@@ -308,6 +308,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor: input.createdBy,
         kind: 'discussion_created',
         ref: id,
+        action: { type: 'discussion_create', title: input.title, ...(input.review ? { review: true } : {}) },
         ...(input.inputSeq !== undefined ? { inputSeq: input.inputSeq } : {}),
         text: `创建${input.review ? '审查' : '讨论'}：${input.title}`
       }], { prior, added, ...(input.input ? { merge: true } : {}) })
@@ -387,9 +388,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.updatedAt = now.toISOString()
       const statusChanged = status !== undefined && status !== doc.status
       if (status !== undefined) doc.status = status
-      const events: NewEvent[] = [opts.input ? inputEvent(id, opts.input) : { actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}), ...(opts.ack ? { ack: true } : {}) }]
+      const events: NewEvent[] = [opts.input ? inputEvent(id, opts.input) : { actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}`, action: { type: 'discussion_reply' }, ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}), ...(opts.ack ? { ack: true } : {}) }]
       if (upgradeNote) events.push({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
-      if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}` })
+      if (statusChanged) events.push({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${status}`, action: { type: 'discussion_status', to: doc.status } })
       // 第一条事件就是这条回复本身
       const saved = await this.saveDiscussion(path, doc, events, { prior, added: [{ at: formatMinute(now), author, body: body.trimEnd() }], merge: true })
       opts.onSaved?.((saved[0] as FlagshipEvent).seq)
@@ -559,7 +560,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor,
         kind: 'discussion_status',
         ref: id,
-        text: `讨论 ${id} 状态变为 ${status}`
+        text: `讨论 ${id} 状态变为 ${status}`,
+        action: { type: 'discussion_status', to: status }
       }])
       return doc
     })
@@ -575,7 +577,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if ((doc.pinned ?? false) === pinned) return doc
       if (pinned) doc.pinned = true
       else delete doc.pinned
-      await this.saveDiscussion(path, doc, [{ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}` }])
+      await this.saveDiscussion(path, doc, [{ actor, kind: 'discussion_pin', ref: id, text: `讨论 ${id} ${pinned ? '已 Pin' : '已取消 Pin'}`, action: { type: 'discussion_pin', pinned } }])
       return doc
     })
   }
@@ -1039,7 +1041,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${session}：确认接受派单并开始执行\n`
         doc.updatedAt = now.toISOString()
         doc.branch ??= branch
-        await this.saveTask(path, doc, [{ actor: session, kind: 'task_updated', ref: id, text: `确认接受派单 ${id}（分支 ${doc.branch}${resumed ? '，沿用已有分支' : ''}）` }])
+        await this.saveTask(path, doc, [{ actor: session, kind: 'task_updated', ref: id, text: `确认接受派单 ${id}（分支 ${doc.branch}${resumed ? '，沿用已有分支' : ''}）`, action: { type: 'task_claim' } }])
       } else if (doc.branch === undefined) {
         doc.branch = branch
         await this.saveTask(path, doc)
@@ -1066,7 +1068,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       delete doc.notBefore
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：派给 ${worker}${note ? `（${note}）` : ''}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `派单 ${id} → ${worker}${note ? `（${note}）` : ''}` }])
+      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `派单 ${id} → ${worker}${note ? `（${note}）` : ''}`, action: { type: 'task_dispatch' } }])
       return doc
     })
   }
@@ -1082,7 +1084,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.status = 'todo'
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：收回派单（${worker ?? '?'}）：${reason}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}` }])
+      await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}`, action: { type: 'task_reclaim' } }])
       return doc
     })
   }
@@ -1381,7 +1383,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor,
         kind: 'task_updated',
         ref: id,
-        text: `更新任务 ${id}：${parts.join('，') || '无变化'}`
+        text: `更新任务 ${id}：${parts.join('，') || '无变化'}`,
+        ...(doc.status !== from ? { action: { type: 'task_status', from, to: doc.status } as const } : {})
       }])
       if (addedTo !== undefined) await this.subtaskAdded(addedTo, id, actor)
       return doc
@@ -1455,6 +1458,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         actor: author,
         kind: 'task_commented',
         ref: id,
+        action: { type: 'task_comment', no: comment.n, ...(replyTo !== undefined ? { replyTo } : {}) },
         ...(opts.inputSeq !== undefined ? { inputSeq: opts.inputSeq } : {}),
         ...(opts.ack ? { ack: true } : {}),
         text: `${author === USER_AUTHOR ? '用户' : author} 在 ${id} 留言 #${comment.n}${replyTo !== undefined ? `（回复 #${replyTo}）` : ''}`
@@ -1594,7 +1598,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         }
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${a.to === 'todo' ? stillPaused(doc, now) : ''}\n`
         doc.updatedAt = now.toISOString()
-        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）` }])
+        await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: a.to === 'note' ? `任务 ${a.id} 挂起条件部分满足（${a.note}）` : `更新任务 ${a.id}：状态 ${a.to === 'blocked' ? 'todo → blocked' : 'blocked → todo'}（${a.note}）`, ...(a.to === 'note' ? {} : { action: { type: 'task_status', from: a.to === 'blocked' ? 'todo' : 'blocked', to: a.to } as const }) }])
         if (a.to !== 'note') changed.push(a.id)
       }
       return changed
@@ -1618,7 +1622,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       doc.status = a.to
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${said}\n`
       doc.updatedAt = now.toISOString()
-      await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${from} → ${a.to}（${a.note}）` }])
+      await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${from} → ${a.to}（${a.note}）`, action: { type: 'task_status', from, to: a.to } }])
       if (owner !== undefined) this.onTaskWithdrawn?.(a.id, owner, a.note)
     }
     return actions.map((a) => a.id)

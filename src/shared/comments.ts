@@ -1,5 +1,6 @@
 import { unhandledUserComments } from '@flagship/board-core'
 import type { TaskComment, TaskStatus } from './types'
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 // 留言的通用规则（可留言的状态、未处理留言、留言文本、已读水位）在看板核心包（D-108 M0）；
 // 这里只留与 Flagship 合并流程 / 会话投递相关的文案。
@@ -23,12 +24,12 @@ export function unhandledCommentsError(id: string, pending: readonly TaskComment
 
 /** 注入给负责人的用户留言通知。 */
 export function userCommentMessage(id: string, c: Pick<TaskComment, 'n' | 'body'>): string {
-  return `[flagship-event] 用户在 ${id} 留言（#${c.n}）：${c.body}\n（请处理并用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复，说明做了什么或为什么不做；提交 merge_request 前必须逐条回复）`
+  return `${FLAGSHIP_EVENT} 用户在 ${id} 留言（#${c.n}）：${c.body}\n（请处理并用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复，说明做了什么或为什么不做；提交 merge_request 前必须逐条回复）`
 }
 
 /** 注入给 architect 的未分配任务留言通知（TK-508）：任务没有负责人，由 architect 先处理。 */
 export function unassignedCommentMessage(id: string, status: TaskStatus, c: Pick<TaskComment, 'n' | 'body'>): string {
-  return `[flagship-event] 用户在未分配任务 ${id}（${status}）上留言（#${c.n}）：${c.body}\n（这个任务还没有负责人，请你处理：先 task_get 读全文，用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复用户；需要改范围就 task_update 改正文 / 优先级 / 级别，对执行者有要求就写进 note。不回复的话，之后执行者 merge_request 会因为有未回复的留言被拒）`
+  return `${FLAGSHIP_EVENT} 用户在未分配任务 ${id}（${status}）上留言（#${c.n}）：${c.body}\n（这个任务还没有负责人，请你处理：先 task_get 读全文，用 task_comment(id="${id}", body="…", replyTo=${c.n}) 回复用户；需要改范围就 task_update 改正文 / 优先级 / 级别，对执行者有要求就写进 note。不回复的话，之后执行者 merge_request 会因为有未回复的留言被拒）`
 }
 
 /** 认领时的提示：有几条未处理留言。 */

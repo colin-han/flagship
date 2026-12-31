@@ -11,7 +11,7 @@ import type { GitResult } from '../artifacts/artifactGit'
 import { dropReviewBranch, reviewBranchName, taskOfReviewBranch, worktreeBranches, type LandingDeps, type LandingGroup, type LandingResult } from '../git/reviewLanding'
 import { subRepoLanding, targetState, type RepoTarget } from '../git/subRepoLanding'
 import { onRef } from '../git/subRepoMounts'
-import { mergedText, recordMerged } from '../project/mergeRecord'
+import { mergedAction, mergedText, recordMerged } from '../project/mergeRecord'
 import type { PendingLanding } from '../project/mergeNotice'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
@@ -26,6 +26,7 @@ import type { MergeSubRepos, PendingSubRepo } from './mergeSubRepos'
 import type { ParentDirs } from './parentDirs'
 import type { Verifier } from '../verify/verifier'
 import { asObject, readDataFile } from '../store/dataFile'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在合并目录（mergeDir.ts）里一次处理一个任务。
@@ -686,7 +687,7 @@ export class AppMerger {
     }
     if (cur.kind === 'sync') {
       this.syncRetryAt.set(id, this.d.now() + SYNC_RETRY_MS)
-      this.d.notifyArchitect(`app-sync-error:${id}:${this.d.now()}`, `[flagship-event] 没能把主工作分支同步进父任务 ${id} 的分支：${msg}。它的子任务暂时派不出去，app 每 ${SYNC_RETRY_MS / 60_000} 分钟再试一次`)
+      this.d.notifyArchitect(`app-sync-error:${id}:${this.d.now()}`, `${FLAGSHIP_EVENT} 没能把主工作分支同步进父任务 ${id} 的分支：${msg}。它的子任务暂时派不出去，app 每 ${SYNC_RETRY_MS / 60_000} 分钟再试一次`)
       return true
     }
     await this.holdTask(id, msg, true)
@@ -1344,7 +1345,7 @@ export class AppMerger {
     if (t.status === 'review') return this.record(taskId, commit, note)
     if (t.status !== 'merged' || t.mergeCommit !== commit) return
     const last = (await this.d.events.list()).findLast((e) => e.ref === taskId && (e.kind === 'merge_requested' || e.kind === 'merge_result'))
-    if (last?.kind !== 'merge_result') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: taskId, text: mergedText(t) })
+    if (last?.kind !== 'merge_result') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: taskId, text: mergedText(t), action: mergedAction(t) })
   }
 
   private async reject(cur: Current, t: Task, r: Omit<Rejection, 'at'>): Promise<void> {
@@ -1352,7 +1353,7 @@ export class AppMerger {
     const conflicts = r.conflicts ?? []
     const lastRejection: Rejection = { ...r, at: new Date(this.d.now()).toISOString(), ...(r.checkOutput?.trim() ? { checkOutput: truncateCheckOutput(r.checkOutput) } : {}) }
     await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts, lastRejection, ...(r.note ? { note: r.note } : {}) })
-    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}` })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}`, action: { type: 'merge', result: 'rejected' } })
   }
 
   // ---------- 执行命令 ----------
@@ -1370,4 +1371,4 @@ function violationNote(violations: readonly Violation[], opinions: readonly stri
 }
 
 const flakyMessage = (what: string, command: string, output: string): string =>
-  `[flagship-event] ${what} 的检查偶发失败，重跑后通过，已照常继续。命令：${command}\n请判断要不要建任务修它。第一次失败的输出末尾：\n${tail(output.trim(), 1500)}`
+  `${FLAGSHIP_EVENT} ${what} 的检查偶发失败，重跑后通过，已照常继续。命令：${command}\n请判断要不要建任务修它。第一次失败的输出末尾：\n${tail(output.trim(), 1500)}`

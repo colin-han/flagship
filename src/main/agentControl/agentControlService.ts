@@ -1,3 +1,4 @@
+import type { EventAction } from '../../shared/eventAction'
 import { join } from 'node:path'
 import {
   AGENT_CONFIRM_PREFIX,
@@ -52,7 +53,7 @@ export interface AgentControlDeps {
   /** 注入给调用会话（main：休眠则唤醒，忙碌时排队） */
   inject: (session: string, key: string, text: string) => void
   /** 写时间线事件（kind：agent_request = 请求卡片；agent_result = 结果） */
-  timeline: (e: { kind: 'agent_request' | 'agent_result'; actor: string; ref: string; text: string }) => Promise<void>
+  timeline: (e: { kind: 'agent_request' | 'agent_result'; actor: string; ref: string; text: string; action?: EventAction }) => Promise<void>
   /** 请求 / 授权变化（推给界面） */
   onChange: () => void
   /** 会话本次运行的标识（重启后变化）：授权时记下，变了即失效；会话不存在返回 undefined */
@@ -227,7 +228,7 @@ export class AgentControlService {
       await this.save(f)
       this.start() // 项目没有窗口（只服务 MCP）时也要按时作废
       this.log(`${req.id} ${s.caller} 请求 ${s.tool}（${s.level}）：${summary}`)
-      await this.deps.timeline({ kind: 'agent_request', actor: s.caller, ref: req.id, text: `${AGENT_CONFIRM_PREFIX}${s.tool}（${s.level}）：${summary}；理由：${s.reason}` })
+      await this.deps.timeline({ kind: 'agent_request', actor: s.caller, ref: req.id, text: `${AGENT_CONFIRM_PREFIX}${s.tool}（${s.level}）：${summary}；理由：${s.reason}`, action: { type: 'agent_confirm' } })
       this.deps.onChange()
       return { ...req }
     })

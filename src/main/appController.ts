@@ -269,9 +269,7 @@ export class AppController {
           board: c.board,
           notifyArchitect: (key, text) => {
             const a = c.sessionNames['architect']
-            if (!a) return
-            this.wakeSession(c, a)
-            this.injectorFor(c, a).enqueueOnce(key, text)
+            if (a) this.injection.deliver(c, a, key, text, 'notice')
           },
           event: async (text, ref) => {
             await c.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ...(ref ? { ref } : {}), text })
@@ -342,9 +340,7 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         const name = ctx?.sessionNames['architect']
         if (!ctx || name === undefined) return false
-        // 与派单 / @ 一样：先唤醒，消息走落盘的待投递队列（app 重启不丢）
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text, { wake: false })
+        this.injection.deliver(ctx, name, key, text, 'notice')
         return true
       },
       timeline: async (slug, ref, text) => {
@@ -510,7 +506,7 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         // 打开「消息直达 Architect」后由 architect 处理（TK-555）
         const to = ctx?.sessionNames[switchOn(ctx.cfg, 'directToArchitect') ? 'architect' : 'task-manager']
-        if (ctx && to) this.injection.injectorFor(ctx, to).enqueueOnce(key, text)
+        if (ctx && to) this.injection.deliver(ctx, to, key, text, 'reminder')
       },
       wakeSession: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -518,15 +514,13 @@ export class AppController {
       },
       nudgeSession: (slug, name, key, text) => {
         const ctx = this.contexts.get(slug)
-        if (!ctx) return
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+        if (ctx) this.injection.deliver(ctx, name, key, text, 'reminder')
       },
       architectWaits: (slug) => this.contexts.get(slug)?.architectWaits,
       notifyArchitect: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const a = ctx?.sessionNames.architect
-        if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
+        if (ctx && a) this.injection.deliver(ctx, a, key, text, 'reminder')
       },
       sessionLabel: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -546,7 +540,7 @@ export class AppController {
       notifyReviewer: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const r = ctx?.sessionNames.reviewer
-        if (ctx && r) this.injection.injectorFor(ctx, r).enqueueOnce(key, text)
+        if (ctx && r) this.injection.deliver(ctx, r, key, text, 'reminder')
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
@@ -848,9 +842,7 @@ export class AppController {
       },
       deliverToSession: (role, key, text) => {
         const name = activeSessionNames(ctx.cfg, ctx.sessionNames)[role]
-        if (name === undefined) return
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+        if (name !== undefined) this.injection.deliver(ctx, name, key, text, 'notice')
       },
       ...(switchOn(ctx.cfg, 'directToArchitect') ? {} : { notifyTriage: (text: string) => ctx.bridge.notice(text) }),
       currentSlug: ctx.cfg.slug,
@@ -1245,6 +1237,7 @@ export class AppController {
   discussionMarkUnread(...a: Parameters<SessionIoService['discussionMarkUnread']>): ReturnType<SessionIoService['discussionMarkUnread']> { return this.sessionIo.discussionMarkUnread(...a) }
   setDiscussionPinned(...a: Parameters<SessionIoService['setDiscussionPinned']>): ReturnType<SessionIoService['setDiscussionPinned']> { return this.sessionIo.setDiscussionPinned(...a) }
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
+  deliver(...a: Parameters<InjectionService['deliver']>): ReturnType<InjectionService['deliver']> { return this.injection.deliver(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   deliverReport(...a: Parameters<InjectionService['deliverReport']>): void { this.injection.deliverReport(...a) }
   hasReport(...a: Parameters<InjectionService['hasReport']>): Promise<boolean> { return this.injection.hasReport(...a) }

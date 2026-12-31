@@ -194,7 +194,6 @@ beforeEach(async () => {
           const gate = new TaskDiscussionSync({
             board,
             architect: () => 'p-architect',
-            wake: () => undefined,
             enqueue: () => undefined,
             log: () => undefined
           })

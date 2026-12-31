@@ -1,6 +1,7 @@
 import { attachmentSection } from '../../shared/attachments'
 import type { Attachment, ConfigTarget, SessionStatus } from '../../shared/types'
 import { APP_ACTOR } from '../../shared/actors'
+import { inputPrefix } from '../../shared/messagePrefix'
 
 export { APP_ACTOR }
 
@@ -170,7 +171,7 @@ export class TriageBridge {
     if (seq !== undefined && this.queue.some((q) => q.seq === seq)) return
     const to = mentions.length > 0 ? ` [to: ${mentions.join(', ')}]` : ''
     const adjust = configTargets.map((t) => ` [调整 ${t.kind === 'monitor' ? 'Monitor' : t.kind} ${t.name}]`).join('')
-    this.enqueue(seq === undefined ? text : `[input #${seq}]${to}${adjust}\n${cleanControl(text)}${attachmentSection(attachments)}`, seq)
+    this.enqueue(seq === undefined ? text : `${inputPrefix(seq)}${to}${adjust}\n${cleanControl(text)}${attachmentSection(attachments)}`, seq)
   }
 
   /** app 给 triage 的通知（TK-300：转交纠错反馈等）：与用户输入走同一队列，triage 不可写时排队并落盘。 */

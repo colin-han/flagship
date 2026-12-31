@@ -1,9 +1,12 @@
+import { eventAction, isBusyNote } from './eventAction'
 import type { FlagshipEvent } from './types'
 
 /** 一次转发：triage 把某条用户输入转给了某个会话。 */
 export interface Route {
   target: string
   summary: string
+  /** 送达时收件人正忙：时间线显示「已送达，X 正在忙」而不是「处理中」 */
+  busy?: boolean
   /** routed 事件的 seq */
   seq: number
 }
@@ -28,16 +31,13 @@ export const directRouteText = (target: string, busy: boolean, why?: string): st
 
 /** app 直接送达某条用户消息的记录：主入口直达的，以及写进讨论 / 任务的；其余送达另有 routed 事件。 */
 export const directRoutes = (e: Pick<FlagshipEvent, 'seq' | 'deliveredTo' | 'entryNo'>): Route[] =>
-  (e.deliveredTo ?? []).filter((d) => d.note !== undefined || e.entryNo !== undefined).map((d) => ({ target: d.session, summary: d.note ?? DIRECT, seq: e.seq }))
-/** 送达时收件人是否正忙：时间线显示「已送达，X 正在忙」而不是「处理中」。 */
-export const deliveredWhileBusy = (r: Pick<Route, 'summary'>): boolean => r.summary.startsWith(DIRECT_BUSY)
+  (e.deliveredTo ?? []).filter((d) => d.note !== undefined || e.entryNo !== undefined).map((d) => ({ target: d.session, summary: d.note ?? DIRECT, seq: e.seq, ...(d.note !== undefined && isBusyNote(d.note) ? { busy: true } : {}) }))
 
-const ROUTED_TEXT = /^→\s*(\S+?):\s*([\s\S]*)$/
-
-/** 解析 routed 事件文本 `→ <目标>: <摘要>`；格式不符时整段当摘要。 */
+/** routed 事件的转发记录：收件人与是否正忙取自 action；摘要是显示文字去掉 `→ <目标>: ` 开头（认不出收件人时整段）。 */
 export function parseRoute(e: FlagshipEvent): Route {
-  const m = ROUTED_TEXT.exec(e.text)
-  return { target: m?.[1] ?? '', summary: m?.[2] ?? e.text, seq: e.seq }
+  const a = eventAction(e)
+  if (a?.type !== 'route') return { target: '', summary: e.text, seq: e.seq }
+  return { target: a.target, summary: e.text.replace(`→ ${a.target}: `, ''), seq: e.seq, ...(a.busy ? { busy: true } : {}) }
 }
 
 /**

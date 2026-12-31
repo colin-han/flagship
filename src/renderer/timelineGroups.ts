@@ -1,9 +1,7 @@
 import type { FlagshipEvent } from '@shared/types'
+import { eventAction, eventRef, type EventAction, type FailureKind } from '@shared/eventAction'
 import { buildRouting } from '@shared/routing'
 import { TASK_STATUS_LABEL } from './components/labels'
-
-/** 「合入父任务」是新文字；改名前写入的旧事件是「合入主任务」，两种都认。 */
-const isIntoParent = (text: string): boolean => text.includes('合入父任务') || text.includes('合入主任务')
 
 /** 默认展开的事件：用户输入、知会（message_to_user，含旧的 post_to_user）、提问卡片、agent 操控请求卡片（TK-356）与外部程序的消息（D-117）；其余事件在两条展开消息之间折成一组。 */
 export function isExpandedKind(kind: FlagshipEvent['kind']): boolean {
@@ -55,11 +53,6 @@ const MAX_LISTED = 4
 const TASK_ID = /TK-\d+/
 const DISCUSSION_ID = /D-\d+/
 
-function refOf(e: FlagshipEvent, re: RegExp): string | undefined {
-  if (e.ref && re.test(e.ref)) return e.ref
-  return re.exec(e.text)?.[0]
-}
-
 /** 事件对任务状态的推断：推断不到返回 undefined（只列任务号）。 */
 function taskStatusOf(e: FlagshipEvent): string | undefined {
   switch (e.kind) {
@@ -68,40 +61,45 @@ function taskStatusOf(e: FlagshipEvent): string | undefined {
     case 'merge_requested':
       return 'review'
     case 'merge_result':
-      return e.text.includes('被驳回') ? 'rejected' : e.text.startsWith('已合并') ? (isIntoParent(e.text) ? '已合入父任务' : 'merged') : undefined
     case 'task_updated': {
-      // 认领即开工：新事件"认领任务 … 并开始执行"直接是 in_progress；历史事件只有"认领任务"，按 claimed。
-      if (e.text.startsWith('认领任务')) return e.text.includes('并开始执行') ? 'in_progress' : 'claimed'
-      return /状态 [\w-]+ → ([\w-]+)/.exec(e.text)?.[1]
+      const a = eventAction(e)
+      if (a?.type === 'merge') return a.result === 'rejected' ? 'rejected' : a.intoParent ? '已合入父任务' : 'merged'
+      // 确认接受即开工，状态没有变化；只有旧的「认领任务」记录带 shows
+      if (a?.type === 'task_claim') return a.shows
+      return a?.type === 'task_status' ? a.to : undefined
     }
     default:
       return undefined
   }
 }
 
+const FAILURE_LABEL: Partial<Record<FailureKind, string>> = {
+  session_start: '会话启动失败',
+  session_stop: '停止会话失败',
+  inject: '消息注入失败',
+  reconcile: '会话对账失败',
+  poll: '轮询会话状态失败',
+  sessions_file: '读取会话记录失败',
+  install: '安装失败'
+}
+
 /** error 事件的来源分类（给摘要用，一眼看出错在哪）。 */
 export function errorLabel(e: FlagshipEvent): string {
-  const t = e.text
   if (e.kind === 'session_env_mismatch') return '环境自检不一致'
-  if (t.startsWith('巡检：')) return t.slice('巡检：'.length).split('：')[0] || '巡检异常'
-  if (t.includes('启动失败')) return '会话启动失败'
-  if (t.startsWith('停止会话')) return '停止会话失败'
-  if (t.includes('注入消息失败')) return '消息注入失败'
-  if (t.includes('对账失败')) return '会话对账失败'
-  if (t.includes('轮询')) return '轮询会话状态失败'
-  if (t.includes('sessions.json')) return '读取会话记录失败'
-  if (t.includes('安装')) return '安装失败'
-  const first = t.split('\n')[0]
+  const a = eventAction(e)
+  if (a?.type === 'watchdog') return a.label
+  const known = a?.type === 'failure' ? FAILURE_LABEL[a.what] : undefined
+  if (known !== undefined) return known
+  const first = e.text.split('\n')[0] as string
   return first.length > 16 ? `${first.slice(0, 16)}…` : first
 }
 
-/** 无害的"错误"：停止一个本来就不存在的后台会话（历史事件里记成了 error，现在已不再产生）。 */
 /** 同一任务连续被打回这么多次（及以上）才标为 warn。 */
 const REJECT_ALERT_COUNT = 3
 
 /** 「已恢复」标记（本机看板 TK-28）：TK-27 在问题解除时写「…（已恢复）」结尾，兼容「已恢复」开头的历史写法。 */
 export function isRecoveredNotice(e: FlagshipEvent): boolean {
-  return e.kind === 'notice' && (e.text.startsWith('已恢复') || e.text.endsWith('（已恢复）'))
+  return e.kind === 'notice' && eventAction(e)?.type === 'recovered'
 }
 
 /** 同一 issueKey 的重复提示合并（本机看板 TK-28）：lead seq → 重复事件的 seq；lead seq → 合并进它的重复事件（按 seq 升序）。 */
@@ -161,7 +159,21 @@ export function repeatLabel(lead: FlagshipEvent, repeats: readonly FlagshipEvent
   return [span, `第 ${count} 次`].filter((p) => p !== '').join(' · ')
 }
 
-const HARMLESS_ERROR = /No job matching/i
+const isHarmless = (e: FlagshipEvent): boolean => {
+  const a = eventAction(e)
+  return a?.type === 'failure' && a.what === 'harmless'
+}
+
+/** 合并结果事件的结论；不是合并结果返回 undefined。 */
+const mergeOf = (e: FlagshipEvent): Extract<EventAction, { type: 'merge' }> | undefined => {
+  const a = e.kind === 'merge_result' ? eventAction(e) : undefined
+  return a?.type === 'merge' ? a : undefined
+}
+
+const toMerged = (e: FlagshipEvent): boolean => {
+  const a = e.kind === 'task_updated' ? eventAction(e) : undefined
+  return a?.type === 'task_status' && a.to === 'merged'
+}
 
 /**
  * 全时间线上每个事件的告警级别（只包含需要关注的事件）。需要看整条时间线才能判断"是否已解决"：
@@ -174,11 +186,11 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
   // 每个任务最后一次合并成功的位置
   const mergedAt = new Map<string, number>()
   for (const e of all) {
-    if (e.kind === 'merge_result' && e.text.startsWith('已合并')) {
-      const id = refOf(e, TASK_ID)
+    if (mergeOf(e)?.result === 'merged') {
+      const id = eventRef(e, TASK_ID)
       if (id) mergedAt.set(id, e.seq)
-    } else if (e.kind === 'task_updated' && /状态 [\w-]+ → merged/.test(e.text)) {
-      const id = refOf(e, TASK_ID)
+    } else if (toMerged(e)) {
+      const id = eventRef(e, TASK_ID)
       if (id) mergedAt.set(id, Math.max(mergedAt.get(id) ?? 0, e.seq))
     }
   }
@@ -189,20 +201,20 @@ export function classifyEvents(events: readonly FlagshipEvent[]): Map<number, Ev
     if (isRecoveredNotice(e) && e.issueKey !== undefined) recoveredAt.set(e.issueKey, Math.max(recoveredAt.get(e.issueKey) ?? 0, e.seq))
   }
   for (const e of all) {
-    if (e.kind === 'merge_result' && e.text.includes('被驳回')) {
-      const id = refOf(e, TASK_ID) ?? '?'
+    if (mergeOf(e)?.result === 'rejected') {
+      const id = eventRef(e, TASK_ID) ?? '?'
       const n = (rejections.get(id) ?? 0) + 1
       rejections.set(id, n)
       if ((mergedAt.get(id) ?? 0) > e.seq) continue // 之后已合并：问题已解决
       // 普通打回是常规流程，不标色；连续 3 次及以上才提示。
       if (n >= REJECT_ALERT_COUNT) out.set(e.seq, { level: 'warn', category: 'merge_rejected', detail: id })
-    } else if (e.kind === 'merge_result' && e.text.startsWith('已合并')) {
-      rejections.delete(refOf(e, TASK_ID) ?? '?')
+    } else if (mergeOf(e)?.result === 'merged') {
+      rejections.delete(eventRef(e, TASK_ID) ?? '?')
     } else if (e.kind === 'error' && e.inputSeq !== undefined) {
       if (routes.has(e.inputSeq)) continue // 之后已被转发（如重发成功）
       out.set(e.seq, { level: 'warn', category: 'undelivered', detail: `#${e.inputSeq}` })
     } else if (e.kind === 'error') {
-      if (HARMLESS_ERROR.test(e.text)) continue
+      if (isHarmless(e)) continue
       // 同一问题之后已「已恢复」（TK-27 写的 notice）：不再告警（本机看板 TK-28）
       if (e.issueKey !== undefined && (recoveredAt.get(e.issueKey) ?? 0) > e.seq) continue
       out.set(e.seq, { level: 'error', category: 'error', detail: errorLabel(e) })
@@ -282,25 +294,27 @@ export function summarizeGroup(events: FlagshipEvent[], levels: ReadonlyMap<numb
       case 'task_updated':
       case 'merge_requested':
       case 'merge_result': {
-        const id = refOf(e, TASK_ID)
+        const id = eventRef(e, TASK_ID)
         if (id) tasks.set(id, taskStatusOf(e) ?? tasks.get(id))
-        if (e.kind === 'merge_result') {
-          if (e.text.includes('被驳回')) rejected++
-          else if (e.text.startsWith('已合并') && !isIntoParent(e.text)) merged++
-        }
+        const m = mergeOf(e)
+        if (m?.result === 'rejected') rejected++
+        else if (m && !m.intoParent) merged++
         break
       }
       case 'discussion_created':
       case 'discussion_replied':
       case 'discussion_status':
       case 'discussion_pin': {
-        const id = refOf(e, DISCUSSION_ID)
+        const id = eventRef(e, DISCUSSION_ID)
         if (!id) break
         const d = discussions.get(id) ?? { created: false, replies: 0 }
         if (e.kind === 'discussion_created') d.created = true
         else if (e.kind === 'discussion_replied') d.replies++
-        else if (e.kind === 'discussion_pin') d.pin = e.text.endsWith('已取消 Pin') ? '取消 Pin' : 'Pin'
-        else d.status = /状态变为 (\S+)/.exec(e.text)?.[1] ?? d.status
+        else {
+          const a = eventAction(e)
+          if (a?.type === 'discussion_pin') d.pin = a.pinned ? 'Pin' : '取消 Pin'
+          else if (a?.type === 'discussion_status') d.status = a.to
+        }
         discussions.set(id, d)
         break
       }
