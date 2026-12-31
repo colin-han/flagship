@@ -15,7 +15,7 @@ import { scanNestedRisks } from './nestedRisk'
  * 删除项目（TK-209 / E1）的清理动作：只删确认过的内容。
  * - 数据目录：只允许 `<dataDir>/projects/<slug>/`，且不得与主仓库 / worktree 根目录重叠；
  * - worktree：只删本项目会话的 worktree（必须是该仓库已登记的非主 worktree），不干净的跳过、绝不强删；
- * - 分支：只删已合入主工作分支的 `task/*`，主分支 / 发布分支 / 被检出的分支一律跳过。
+ * - 分支：只删已合入主工作分支的 `task/*`，主工作分支 / 发布分支 / 被检出的分支一律跳过。
  * 主仓库目录本身与 develop / main 等长期分支绝不触碰。
  */
 

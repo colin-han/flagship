@@ -820,7 +820,7 @@ export class AppController {
         // 不记录暂缓、直接返回引导文字，让 reviewer 按新流程重做。
         const reviewerCwd = ctx.cfg.sessions.find((s) => s.role === 'reviewer')?.cwd
         if (reviewerCwd === 'worktree') {
-          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要主工作目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并前检查、提交，主工作分支由 app 快进。`
+          return `新流程（reviewer 在自己的 worktree 合并）下不需要 merge_defer：合并前不需要主工作目录处于任何状态，也不需要在自己的 worktree 里检出主工作分支（git branch --show-current 不是主工作分支是正常的）。直接按提示词的合并步骤继续：git switch -c review/<任务号>-<时间戳> ${ctx.cfg.mainBranch}，合并任务分支、跑合并检查、提交，主工作分支由 app 快进。`
         }
         ctx.mergeDefer.defer(taskId, reason, detail)
         return undefined
