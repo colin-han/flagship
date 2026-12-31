@@ -1,6 +1,6 @@
+import { isTaskClosed, isTaskFinished } from '@flagship/board-core'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DEPENDENCY_DONE } from '@flagship/board-core'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
@@ -20,7 +20,6 @@ export interface DependencyIssue {
 
 type CheckedTask = Pick<Task, 'id' | 'title' | 'status' | 'dependsOn' | 'body'>
 
-const CLOSED: ReadonlySet<Task['status']> = new Set<Task['status']>([...DEPENDENCY_DONE, 'cancelled'])
 /** 「依赖 TK-1、TK-2」「前置任务：TK-3」；前面带「不 / 无 / 没有」的是说没有依赖 */
 const DECLARES_RE = /(不再|不|无需|无|没有)?(?:依赖|前置)(?:于|任务|条件)?[\s:：]*((?:TK-\d+[\s、,，和与及]*)+)/g
 
@@ -57,7 +56,7 @@ function findCycles(tasks: readonly CheckedTask[], byId: ReadonlyMap<string, Che
 /** 找出未收尾任务的依赖问题。 */
 export function findDependencyIssues(all: readonly CheckedTask[]): DependencyIssue[] {
   const byId = new Map(all.map((t) => [t.id, t]))
-  const open = all.filter((t) => !CLOSED.has(t.status))
+  const open = all.filter((t) => !isTaskClosed(t))
   const out: DependencyIssue[] = []
   for (const t of open) {
     const deps = t.dependsOn ?? []
@@ -69,7 +68,7 @@ export function findDependencyIssues(all: readonly CheckedTask[]): DependencyIss
     for (const d of declaredDependencies(t.body)) {
       const target = byId.get(d)
       // 已经完成的不影响执行；正文提到的编号不存在多半是笔误或别的看板，不报
-      if (d === t.id || deps.includes(d) || !target || DEPENDENCY_DONE.has(target.status)) continue
+      if (d === t.id || deps.includes(d) || !target || isTaskFinished(target)) continue
       out.push({ key: `undeclared:${t.id}:${d}`, kind: 'undeclared', text: `${t.id}《${t.title}》正文写了依赖 ${d}，但没有登记 dependsOn` })
     }
   }

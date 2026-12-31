@@ -1,4 +1,5 @@
 import { TIER_LABEL, workerTier } from '@shared/dispatchRules'
+import { effectiveReleaseBranch } from '@shared/release'
 import { Who } from '../useNames'
 import { OnboardingCard, useCardDismissed } from './OnboardingCard'
 import { START_EXAMPLES } from '../onboardingLogic'
@@ -165,7 +166,7 @@ export function MainEntry(): React.JSX.Element {
   const target: MentionObject | undefined = mainDraft.target
   const waitOf = useWaitOf(useNow())
   const candidates = useMemo(
-    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, waitOf }, project?.sessions ?? []),
+    () => toCandidates(sessions, Object.fromEntries((project?.sessions ?? []).filter((c) => isWorker(c)).map((c) => [c.role, `${TIER_LABEL[workerTier(c)]}档`])), monitors, schedulers, { discussions, tasks, phases, waitOf, hasRelease: effectiveReleaseBranch(project) !== undefined }, project?.sessions ?? []),
     [sessions, project, monitors, schedulers, discussions, tasks, phases, waitOf]
   )
   // @ 文件补全（D-74）：向主进程的文件索引查（含「新建文档」项）；过期结果丢弃

@@ -1,3 +1,4 @@
+import { isTaskClosed, isTaskLanded } from '@flagship/board-core'
 import { join } from 'node:path'
 import type { FullTestCommand } from '../../shared/mergeChecks'
 import { fillFiles } from '../../shared/review/quickChange'
@@ -123,7 +124,7 @@ export class BlameService {
     if (e === undefined) return undefined
     const fix = await this.d.board.getTask(e.fixId)
     // 已经修好合入的照样查：考核要用
-    if (['done', 'cancelled'].includes(fix.status)) {
+    if (isTaskClosed(fix) && !isTaskLanded(fix)) {
       await this.save((s) => void s.queue.shift())
       return {}
     }

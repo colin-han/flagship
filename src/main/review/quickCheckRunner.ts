@@ -2,6 +2,7 @@ import { open, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ReviewCheckRun } from '../../shared/review/types'
 import { runSetupCommand } from '../git/worktreeSetup'
+import { clearMarker, markIn } from './leftoverProcess'
 
 /** 单条检查命令的时长上限。 */
 export const QUICK_CHECK_TIMEOUT_SEC = 600
@@ -24,11 +25,16 @@ async function tailOf(file: string): Promise<string> {
 }
 
 /** 在改动所在的目录里执行一条检查命令（与 worktree 初始化同一套：登录 shell、独立进程组、超时整组结束）。失败、超时、命令不存在都是 failed。 */
-export function quickCheckRunner(o: { logDir: string; env: (cwd: string) => NodeJS.ProcessEnv; timeoutSec?: number; shellArgs?: readonly string[] }): QuickCheckRunner {
+export function quickCheckRunner(o: { logDir: string; env: (cwd: string) => NodeJS.ProcessEnv; timeoutSec?: number; shellArgs?: readonly string[]; markers?: string }): QuickCheckRunner {
   let n = 0
   return async ({ command, cwd, signal }) => {
     const logFile = join(o.logDir, `quick-check-${Date.now()}-${++n}.log`)
-    const r = await runSetupCommand({ command, cwd, signal, env: o.env(cwd), logFile, sweep: true, timeoutSec: o.timeoutSec ?? QUICK_CHECK_TIMEOUT_SEC, ...(o.shellArgs ? { shellArgs: o.shellArgs } : {}) })
+    let marker: string | undefined
+    const onSpawn = (pid: number, token: string): void => {
+      if (o.markers !== undefined) marker = markIn(o.markers, { pid, cwd, token })
+    }
+    const r = await runSetupCommand({ onSpawn, command, cwd, signal, env: o.env(cwd), logFile, sweep: true, timeoutSec: o.timeoutSec ?? QUICK_CHECK_TIMEOUT_SEC, ...(o.shellArgs ? { shellArgs: o.shellArgs } : {}) })
+    if (marker !== undefined) clearMarker(marker)
     const output = await tailOf(logFile).catch(() => '')
     await unlink(logFile).catch(() => undefined)
     return r.ok ? { status: 'passed', output } : { status: 'failed', output: `${output.trimEnd()}\n[${r.error}]`.trimStart() }

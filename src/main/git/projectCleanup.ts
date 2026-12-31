@@ -3,9 +3,7 @@ import { unmountProjectSubRepos } from './subRepoMounts'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { isMonitor } from '../../shared/roles'
-import { ownedMergeDir } from '../review/mergeDir'
-import { ownedTestDirs } from '../fullTest/fullTestDir'
-import { ownedParentDirs } from '../review/parentDirs'
+import { ownedAppDirs } from './appDirs'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ProjectDeleteItem, ProjectDeleteReport } from '../../shared/projectRemoval'
@@ -91,7 +89,7 @@ async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
 }
 
 /** app 建的合并目录、测试目录和父任务目录；projectDir 是项目数据目录。 */
-export const ownedDirs = (projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] => [ownedMergeDir(projectDir, cfg), ...ownedTestDirs(projectDir, cfg).map((x) => x.dir), ...ownedParentDirs(projectDir, cfg).map((x) => x.dir)].filter((d) => d !== undefined)
+export const ownedDirs = (projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): string[] => ownedAppDirs(projectDir, cfg).map((x) => x.dir)
 
 /**
  * 本项目会话的 worktree 候选目录：worktree 类会话为 `<worktreeRoot>/<role>`，另加 `<worktreeRoot>/integration`

@@ -3,7 +3,8 @@ import path from 'node:path'
 import { ensureWorktree } from '../../src/main/git/gitService'
 import { scanNestedRisks } from '../../src/main/git/nestedRisk'
 import { nestedRiskTitle } from '../../src/shared/nestedRisk'
-import { ParentDirs, createDetached, type ParentDirsDeps } from '../../src/main/review/parentDirs'
+import { createDetached } from '../../src/main/git/appDirs'
+import { ParentDirs, type ParentDirsDeps } from '../../src/main/review/parentDirs'
 
 /** 与真实装配相同的父任务目录（controller/contextFactory.ts），会话名、初始化、占用检测由用例决定。 */
 export function makeParentDirs(o: { data: string; repo: string; root: string; git: ParentDirsDeps['git'] } & Partial<Omit<ParentDirsDeps, 'repo' | 'dir'>>): ParentDirs {

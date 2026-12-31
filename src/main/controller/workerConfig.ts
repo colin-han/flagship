@@ -1,3 +1,4 @@
+import { occupiesWorker } from '@flagship/board-core'
 import { isRunningStatus, isStoppedStatus } from '../../shared/sessionState'
 import { sessionViews } from './sessionViews'
 import { rm } from 'node:fs/promises'
@@ -12,7 +13,6 @@ import { releaseMethodProblem } from '../fullTest/autoRelease'
 import type { SubRepoConfig } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
-import { OCCUPYING } from '../../shared/dispatchRules'
 import { EventLog } from '../store/eventLog'
 import { LOW_WORKER_NAME, planLowWorker, runLowWorkerMigration, type LowWorkerMigrationResult } from '../migrations/addLowWorker'
 import { join } from 'node:path'
@@ -701,7 +701,7 @@ export class WorkerConfigService {
         await this.setDisabled(ctx, s.role, { disabled: false }, APP_EVENT_ACTOR, now).catch((e: unknown) => console.error(`[禁用] 自动恢复 ${name} 失败：`, errMsg(e)))
         continue
       }
-      if (tasks.some((t) => t.assignee === name && OCCUPYING.has(t.status))) {
+      if (tasks.some((t) => t.assignee === name && occupiesWorker(t))) {
         ctx.manuallyStopped.delete(name)
         continue
       }

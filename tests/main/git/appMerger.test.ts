@@ -270,8 +270,8 @@ describe('合并与检查', () => {
     const old = wt
     const at = (name: string): string => path.join(tmp, 'wts', name)
     const dir = new MergeDirectory({
-      dir: data, wanted: () => true, repo: () => repo, pathOf: async (n) => at(n), git: realGit(), exists: async (p) => existsSync(p),
-      inUse: isRealGroup ? processesIn : async () => undefined, ensure: async () => false, setup: async () => undefined, log: () => undefined
+      dir: data, wanted: () => true, repo: () => repo, mainBranch: () => MAIN, pathOf: async (n) => at(n), git: realGit(), exists: async (p) => existsSync(p),
+      inUse: isRealGroup ? processesIn : async () => undefined, ensure: async () => ({ created: false }), setup: async () => undefined, log: () => undefined
     })
     checks = { commands: [isRealGroup ? `pwd >> "${tmp}/ran"` : LOG(at('merge'))] } // 假 shell 没有 pwd
     await boot({ worktree: (create) => (create ? dir.prepare() : dir.locate()) })

@@ -170,6 +170,7 @@ export const IPC = {
   saveRepoProjectSettings: 'flagship:saveRepoProjectSettings',
   applyRepoProjectSettings: 'flagship:applyRepoProjectSettings',
   acknowledgeIssue: 'flagship:acknowledgeIssue',
+  copyImage: 'flagship:copyImage',
   restartAllSessions: 'flagship:restartAllSessions',
   restartSessions: 'flagship:restartSessions',
   strayAction: 'flagship:strayAction',

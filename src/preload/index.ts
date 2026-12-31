@@ -184,6 +184,7 @@ const api: FlagshipApi = {
   saveRepoProjectSettings: () => ipcRenderer.invoke(IPC.saveRepoProjectSettings),
   applyRepoProjectSettings: () => ipcRenderer.invoke(IPC.applyRepoProjectSettings),
   acknowledgeIssue: (issueKey) => ipcRenderer.invoke(IPC.acknowledgeIssue, issueKey),
+  copyImage: (png) => ipcRenderer.invoke(IPC.copyImage, png),
   restartAllSessions: () => ipcRenderer.invoke(IPC.restartAllSessions),
   restartSessions: (opts) => ipcRenderer.invoke(IPC.restartSessions, opts),
   strayAction: (role, action) => ipcRenderer.invoke(IPC.strayAction, role, action),

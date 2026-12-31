@@ -1,3 +1,4 @@
+import { occupiesWorker } from '@flagship/board-core'
 import { join } from 'node:path'
 import { isWorker } from '../../shared/roles'
 import type { QuotaLimit } from '../../shared/quota'
@@ -57,7 +58,7 @@ export class QuotaService {
       wake: (t) => {
         ctxOf(t.slug)?.sessions.wake(t.role).catch((e: unknown) => console.error(`[限额] 唤醒 ${t.name} 失败：`, errMsg(e)))
       },
-      activeTasks: async (t) => (await ctxOf(t.slug)?.board.listTasks())?.filter((x) => x.assignee === t.name && (x.status === 'in_progress' || x.status === 'rejected')) ?? [],
+      activeTasks: async (t) => (await ctxOf(t.slug)?.board.listTasks())?.filter((x) => x.assignee === t.name && occupiesWorker(x)) ?? [],
       noteTask: async (t, id, note) => void (await ctxOf(t.slug)?.board.updateTask(id, APP_EVENT_ACTOR, { note })),
       releaseTask: async (t, id, note) => void (await ctxOf(t.slug)?.board.updateTask(id, APP_EVENT_ACTOR, { status: 'todo', note })),
       continueTask: (t, taskId, text) => {

@@ -15,6 +15,7 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
  */
 export function MessageMenu({
   anchor,
+  extra,
   event,
   moved,
   canMove,
@@ -26,6 +27,8 @@ export function MessageMenu({
   onClose
 }: {
   anchor: { x: number; y: number }
+  /** 放在最前面的项（右键点在图上时的「复制图片」） */
+  extra?: PopMenuItem[]
   event: TimelineEntry
   moved: boolean
   canMove: boolean
@@ -96,7 +99,7 @@ export function MessageMenu({
       if (projects.length === 0) return [{ key: 'none', label: '没有其他已打开的项目', onClick: () => undefined }]
       return projects.map((p) => ({ key: `p:${p.slug}`, label: `→ ${p.name}`, onClick: () => move(p.slug, p.name), testId: 'message-menu-move-target' }))
     }
-    return messageMenuItems({ event: { ...event, text: entryBody(event) }, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey, quote }).map((it) => ({
+    const own: PopMenuItem[] = messageMenuItems({ event: { ...event, text: entryBody(event) }, moved, canMove, resendable, sessionNames: [...sessions.map((s) => s.name), ...monitors.map((m) => m.name)], labelOf: (n) => labelOf(n).text, issueKey, quote }).map((it) => ({
       key: it.key,
       label: it.label,
       separator: it.separator,
@@ -104,8 +107,9 @@ export function MessageMenu({
       keepOpen: it.action.type === 'move',
       onClick: () => (it.action.type === 'move' ? startMove() : run(it.action))
     }))
+    return [...(extra ?? []), ...own]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, event, moved, canMove, resendable, sessions, monitors, issueKey, quote])
+  }, [projects, extra?.length, event, moved, canMove, resendable, sessions, monitors, issueKey, quote])
 
   return <PopMenu anchor={anchor} items={items} onClose={onClose} />
 }

@@ -25,7 +25,7 @@
 
 ## 不建议动的
 
-- **讨论状态和提问表单**：已经集中在一处。
+- **话题状态和提问表单**：已经集中在一处。
 - **界面操作和 MCP 工具**：核心函数已经共用，两边的权限本来就不同。
 - **合并、验证、全量测试、直改的整条流程**：触发、作废和恢复的规则不同，合成一条反而更难改。
 - **把常驻会话和一次性 agent 合成一种**：生命周期完全不同。
@@ -78,7 +78,7 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **在哪**：`src/shared/eventAction.ts`。
 
-**负责什么**：一条事件「发生了什么」。事件的 `action` 字段（`EventAction`，随事件存进时间线数据库的 `data` 列，表结构不变）记类型和要用到的值，例如派单、确认接受、状态从哪到哪、合并或打回、讨论状态、转发给谁、失败类别、巡检告警。`text` 只用于显示。
+**负责什么**：一条事件「发生了什么」。事件的 `action` 字段（`EventAction`，随事件存进时间线数据库的 `data` 列，表结构不变）记类型和要用到的值，例如派单、确认接受、状态从哪到哪、合并或打回、话题状态、转发给谁、失败类别、巡检告警。`text` 只用于显示。
 
 **怎么用**：
 
@@ -96,6 +96,31 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 - 自动拉起放弃时记的错误事件不填 `action`：是否算启动 / 初始化失败取决于最后一次失败的原始报错，只在文字里。
 
 **不在范围内**：`packages/dsh-plugin` 的事件存在插件自己的存储里，Flagship 不读，没有按文字识别它们的地方，所以不填 `action`。
+
+## 模型 3：任务状态（TK-732）
+
+**在哪**：`packages/board-core/src/taskStatus.ts`（分类、名称、是否已进主工作分支）、`taskRules.ts`（迁移表）、`src/main/store/taskStatus.ts`（改状态的唯一入口 `setTaskStatus`）。
+
+| 判断 | 含哪些状态 |
+|---|---|
+| `isTaskClosed` 已收尾 | merged / released / done / cancelled |
+| `isTaskFinished` 已完成 | merged / released / done |
+| `isTaskLanded` 已合进目标分支 | merged / released |
+| `occupiesWorker` 占着 worker | in_progress / rejected |
+| `hasUnfinishedWork` 名下还有活（含待合并） | in_progress / review / rejected |
+| `isTaskPending` 还有要推进的事 | todo / in_progress / review / rejected |
+| `isTaskUnstarted` 没在进行 | todo / blocked |
+| `isTaskUnsubmitted` 还没提交合并、没挂起 | todo / in_progress / rejected |
+
+`occupiesWorker` 与 `hasUnfinishedWork` 含义不同，不要合并。
+
+**显示名称**：`taskStatusName(任务, 全部任务, 有没有发布分支)`：只合入了父任务分支的显示「已合入父任务」，合并后有发布分支显示「待发布」，否则「已完成」。任务列表的「打回」是小标签的简写。
+
+**父任务取消后**：已合入它分支的子任务不算完成（不进完成数和小结），但阶段按收尾算，阶段仍能完成。
+
+**改状态**：一律 `setTaskStatus(任务, 目标状态, 时间)`。它按迁移表校验，并清负责人、清等待条件、计打回次数、记合并与发布时间；进展和事件由调用方写。只有 app 能做的迁移在 `APP_TRANSITIONS`，调用时传 `'app'`。父任务、子任务不能用 `task_update` 手动标为已合并。
+
+**自动检查**：`tests/main/taskStatusGuard.test.ts` 找出定义之外的状态集合、名称表、多状态比较和直接给 `status` 赋值；确实特殊的登记在 `ALLOWED` 里并写明理由。`tests/shared/taskStatus.test.ts` 按表核对分类和名称。
 
 ## 模型 4：会话状态（TK-731）
 
@@ -120,7 +145,30 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **和原来不同的地方**：等用户答复（waiting）现在也挡住后台空闲关闭、并出现在关窗口和停项目的确认里；停用的 worker 左栏不再标异常；总览把需要登录、疑似卡住也列为异常；状态名称以左栏为准（@ 列表、总协调者、搜索里的「启动中」「等待中」「等待」改为「连接中…」「等待应答」）。
 
+**限额休眠是例外**：额度用完时的强制休眠（`hibernate` 的 `force`，只由 `src/main/controller/quota.ts` 使用）会休眠 `waiting` 的会话，因为这时会话已无法工作；其他路径不得使用 `force`。
+
 **自动检查**：`tests/main/sessionStateGuard.test.ts` 找出定义之外的状态集合、名称表和多状态比较；确实是另一种口径的登记在该测试的 `ALLOWED` 里并写明理由。`tests/shared/sessionState.test.ts` 按表核对每种状态。
+
+## 模型 5：app 管理的目录（TK-733）
+
+**在哪**：`src/main/git/appDirs.ts`。各目录自己特有的做法仍在原处：`review/mergeDir.ts`（从 reviewer 目录搬迁）、`fullTest/fullTestDir.ts`（全量测试、验证与试跑目录）、`review/parentDirs.ts`。
+
+**负责什么**：
+
+| 事情 | 用什么 |
+|---|---|
+| 归属登记（登记文件名；没有登记而路径已存在就不碰） | `MERGE_DIR`、`FULL_TEST_DIR`、`VERIFY_DIR`、`TRIAL_DIR`、`PARENT_DIRS_FILE` |
+| 和会话重名（不分大小写） | `nameTaken` |
+| 列出 app 建过的目录（归档、删除项目、费用统计） | `ownedAppDirs` |
+| 建出只检出提交的目录 | `createDetached` |
+| 会不会丢东西 | `dirtyFiles`、`headSaved` |
+| 要不要重装依赖 | `depsStale`、`changesDependencies`（清单加一条就支持新的工具，已含 `patches/`） |
+
+**和原来不同的地方**：合并目录记下依赖是按哪个提交装的，主工作分支改了依赖或上次初始化失败就在下次使用前重装，试合并进来的改动改了依赖时当场重装（以前只在第一次初始化，失败也记为就绪；升级前登记的目录会重装一次）；`patches/` 变化算依赖变化；合并目录和测试目录的重名判断改为不分大小写。
+
+**进程残留**：直改检查和初始化脚本也登记进程，app 意外退出后打开项目时结束。直改检查连同后代一起结束；初始化脚本只结束还没跑完的脚本的进程组，脚本已经跑完的、单独成组的后台服务都不动。直改检查重启后重跑时，资源被独占就等空出来。
+
+**自动检查**：`tests/main/appDirsGuard.test.ts` 找出 `appDirs.ts` 之外写登记文件名或拼这些目录路径的代码。
 
 ## 模型 7：合并检查的字段定义（TK-723）
 

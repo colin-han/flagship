@@ -1,8 +1,9 @@
+import { isTaskClosed } from '@flagship/board-core'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RUN_LOG_HEADING, splitSchedulerBody, validateSchedulerName, type SchedulerUpdateInput } from '../../shared/scheduler'
 import { isTaskLevel, legacyLevel, levelText, type TaskLevel } from '../../shared/dispatchRules'
-import type { Priority, Scheduler, SchedulerTaskTemplate, Task, TaskStatus } from '../../shared/types'
+import type { Priority, Scheduler, SchedulerTaskTemplate, Task } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { slugify, type BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
@@ -27,7 +28,6 @@ function migrateTemplate(t: LegacyTemplate): SchedulerTaskTemplate {
 const withName = (meta: SchedulerMeta, body: string): Scheduler => ({ ...meta, task: migrateTemplate(meta.task as LegacyTemplate), name: meta.name ?? `s-${meta.id.slice(2)}`, body })
 
 /** 已结束的任务状态：skipIfOpen 只在上次生成的任务仍未结束时跳过。 */
-const CLOSED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
 /** 触发时间比计划晚超过这个值，按"补跑"记录（app 关闭 / 电脑睡眠期间错过的触发）。 */
 export const CATCHUP_AFTER_MS = 2 * 60_000
 
@@ -359,7 +359,7 @@ export class SchedulerService {
 
   private async isOpen(taskId: string): Promise<boolean> {
     try {
-      return !CLOSED.has((await this.board.getTask(taskId)).status)
+      return !isTaskClosed(await this.board.getTask(taskId))
     } catch {
       return false // 任务不存在（被删）：视为已结束
     }

@@ -1,4 +1,5 @@
 import type { Task, TaskStatus } from '@shared/types'
+import { taskStatusName } from '@flagship/board-core'
 import { TASK_STATUS_LABEL } from './components/labels'
 
 /** 界面上展示的任务状态（仅显示层）：D-32 起 claimed 已废弃，直接是任务状态；保留函数让调用方不变。 */
@@ -10,8 +11,7 @@ export const statusLabel = (status: TaskStatus): string => TASK_STATUS_LABEL[sta
 
 /** 右栏 / 详情里的状态文案（TK-67）：设置了发布分支时 merged = 待发布；未设置时 merged 直接显示已完成；released 始终已完成。 */
 export function stageLabel(status: TaskStatus, hasRelease: boolean): string {
-  if (status === 'merged') return hasRelease ? '待发布' : '已完成'
-  return TASK_STATUS_LABEL[status]
+  return taskStatusName({ id: '', status }, [], hasRelease)
 }
 
 /** 短 sha（7 位）。 */

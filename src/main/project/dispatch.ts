@@ -1,8 +1,8 @@
+import { hasUnfinishedWork, occupiesWorker } from '@flagship/board-core'
 import type { Phase, SessionRuntime, SessionStatus, Task, WorkerDisabled } from '../../shared/types'
-import { compareForDispatch, DEFAULT_RUN_MODE, modeRangesText, RUN_MODE_LABEL, notReadyReason, OCCUPYING, tierLevels, type RunMode, type WorkerTier } from '../../shared/dispatchRules'
+import { compareForDispatch, DEFAULT_RUN_MODE, modeRangesText, RUN_MODE_LABEL, notReadyReason, tierLevels, type RunMode, type WorkerTier } from '../../shared/dispatchRules'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
-export { OCCUPYING }
 
 /** 派单后多久没确认（task_claim / 第一次更新）就收回改派（D-32）。 */
 export const DISPATCH_CONFIRM_MS = 2 * 60_000
@@ -31,7 +31,7 @@ export function idleWorkers(
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
   // 等待网络确认的会话（TK-333）不派单：它们在确认前不会启动
   const held = new Set(sessions.filter((s) => s.networkHold !== undefined).map((s) => s.name))
-  const busyOwners = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
+  const busyOwners = new Set(tasks.filter((t) => occupiesWorker(t) && t.assignee).map((t) => t.assignee as string))
   return workers
     .filter((w) => (status.get(w.name) === 'idle' || status.get(w.name) === 'dormant') && !busyOwners.has(w.name) && !held.has(w.name) && !(skipStale && stale.has(w.name)))
     .map((w) => (status.get(w.name) === 'dormant' ? { ...w, dormant: true } : w))
@@ -61,11 +61,10 @@ export function workerListText(workers: readonly WorkerInfo[], sessions: readonl
   if (workers.length === 0) return '（项目中还没有 worker）'
   const idle = new Set(idleWorkers(workers.filter((w) => !w.disabled), sessions, tasks, autoRestartStale).map((w) => w.name))
   const stale = new Set(sessions.filter((s) => s.promptStale).map((s) => s.name))
-  const unfinished: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
-  const header = `运行模式：${RUN_MODE_LABEL[mode ?? DEFAULT_RUN_MODE]}（${modeRangesText(mode)}）；各档位可做级别随模式变化\n\n`
+    const header = `运行模式：${RUN_MODE_LABEL[mode ?? DEFAULT_RUN_MODE]}（${modeRangesText(mode)}）；各档位可做级别随模式变化\n\n`
   return header + workers
     .map((w) => {
-      const own = tasks.filter((t) => t.assignee === w.name && unfinished.has(t.status)).map((t) => `${t.id}[${t.status}]`)
+      const own = tasks.filter((t) => t.assignee === w.name && hasUnfinishedWork(t)).map((t) => `${t.id}[${t.status}]`)
       return [
         w.label ? `### ${w.label}` : `### ${w.name}`,
         ...(w.label ? [`- 会话名（SendMessage 用）：\`${w.name}\``] : []),

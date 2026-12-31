@@ -3,10 +3,8 @@ import { unmountProjectSubRepos } from './subRepoMounts'
 import { execBounded, gitTimeout } from '../proc/boundedExec'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { isMonitor, MERGE_DIR_NAME } from '../../shared/roles'
-import { ownedMergeDir } from '../review/mergeDir'
-import { ownedTestDirs } from '../fullTest/fullTestDir'
-import { ownedParentDirs } from '../review/parentDirs'
+import { isMonitor } from '../../shared/roles'
+import { ownedAppDirs } from './appDirs'
 import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
@@ -196,10 +194,7 @@ export function sessionWorktreeDirs(cfg: Pick<ProjectConfig, 'worktreeRoot' | 's
     seen.add(dir)
     out.push({ role: s.role, dir })
   }
-  const merge = ownedMergeDir(projectDir, cfg)
-  if (merge !== undefined) out.push({ role: MERGE_DIR_NAME, dir: merge })
-  out.push(...ownedTestDirs(projectDir, cfg))
-  out.push(...ownedParentDirs(projectDir, cfg))
+  out.push(...ownedAppDirs(projectDir, cfg))
   return out
 }
 

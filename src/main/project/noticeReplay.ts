@@ -1,4 +1,5 @@
-import type { Task, TaskStatus } from '../../shared/types'
+import { isTaskClosed } from '@flagship/board-core'
+import type { Task } from '../../shared/types'
 import type { MessageKind } from './delivery'
 
 /**
@@ -23,7 +24,6 @@ const RESULT_NOTICE_PREFIXES: readonly string[] = ['merge-result']
 /** 补送时允许唤醒休眠会话的 notice 前缀：需要会话处理的资源相关动作（合并结果另行判断） */
 const WAKE_PREFIXES: readonly string[] = TASK_NOTICE_PREFIXES
 
-const TERMINAL: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
 
 export interface ReplayEntry {
   session: string
@@ -53,12 +53,12 @@ export function replayDecision(e: ReplayEntry, task: Pick<Task, 'status' | 'assi
   const prefix = keyPrefixOf(e.key)
   if (RESULT_NOTICE_PREFIXES.includes(prefix)) {
     // 结果照常送达；只有任务仍需要该会话处理（被打回，或未收尾且归该会话）才唤醒。取不到任务不唤醒
-    const needsSession = task !== undefined && !TERMINAL.has(task.status) && (task.status === 'rejected' || task.assignee === e.session)
+    const needsSession = task !== undefined && !isTaskClosed(task) && (task.status === 'rejected' || task.assignee === e.session)
     return { keep: true, wake: activated && needsSession }
   }
   if (TASK_NOTICE_PREFIXES.includes(prefix)) {
     if (!task) return { keep: false, reason: '任务已不存在' }
-    if (TERMINAL.has(task.status)) return { keep: false, reason: `任务已收尾（${task.status}）` }
+    if (isTaskClosed(task)) return { keep: false, reason: `任务已收尾（${task.status}）` }
     if (task.assignee !== e.session && task.lastAssignee !== e.session) return { keep: false, reason: '任务已不再归该会话' }
   }
   return { keep: true, wake: activated && WAKE_PREFIXES.includes(prefix) }

@@ -1,4 +1,4 @@
-# 方案：把讨论 / 任务 / Roadmap 抽成组件，接入 DSH（D-103）
+# 方案：把话题 / 任务 / 路线图抽成组件，接入 DSH（D-103）
 
 > 状态：**已定稿（2026-12-13，D-108）**：任务模型采用方案 A2；先做 M0，再做 M1，作为阶段 P-11。来源：D-103。用户 12-13 已定：接入方式以 DSH 原生插件为主，同时保留通用 MCP server；代码先在本仓库内拆成 monorepo 独立包，Flagship 自己先用；先写方案，定了再排阶段。任务模型要求「继续调研 DSH 的任务模型，给出详细设计后再决定」，就是本文的 §1 ~ §3。
 >
@@ -7,7 +7,7 @@
 ## 0. 一句话结论
 
 - DSH 的 Team 任务板是**一棵 subagent 树内部的执行清单**：随根会话的日志存活，成员共用同一个检出目录，没有优先级、review、合并、跨会话。
-- Flagship 的任务是**项目级的工作单元**：跨会话持久，带优先级 / 级别 / 依赖 / 挂起 / 关联讨论 / 阶段，走 review → 合并的流程。
+- Flagship 的任务是**项目级的工作单元**：跨会话持久，带优先级 / 级别 / 依赖 / 挂起 / 关联话题 / 阶段，走 review → 合并的流程。
 - 两者不在同一层。**建议采用方案 A2「分层：项目任务在上，Team 任务是它的执行明细；向上镜像为主，向下只在派发时播种」**，不做完整的双向同步（§3）。
 
 ## 1. DSH 的任务模型（源码级）
@@ -70,12 +70,12 @@ stateDiagram-v2
 |---|---|---|
 | 监听所有会话的已提交事件 | `session/event`（emit） | 可以**读**到任意会话树里的 `team/task` 快照，做镜像 |
 | 读写 Team 任务 | `ctx.agentTeams.createTask / updateTask / listTasks`，调用方传 Lead 的 `Agent`（`ctx.agents.get(rootId)`） | 可以**写**，但要 Lead 在线，并遵守 CAS |
-| 项目级持久存储 | `ctx.storageDomain`（领域 KV，json / sqlite 后端）+ `domain/changed` 事件 | 讨论 / 任务 / 阶段的存放处；**只在进程内**推送变更 |
+| 项目级持久存储 | `ctx.storageDomain`（领域 KV，json / sqlite 后端）+ `domain/changed` 事件 | 话题 / 任务 / 阶段的存放处；**只在进程内**推送变更 |
 | 项目锚点 | `ctx.workspaceRegistry`：workspace = 目录 + 会话清单 | 一个 workspace 对应一个 Flagship 项目 |
 | 会话活动 / 归档 | `workspace/session-activity`（waterfall） | 可以报告「这个会话在执行 TK-n」，归档时提示 |
-| 接管结构化提问 | `user-questions/request`（waterfall，answerer 可认领请求） | 可以把 `ask_user_question` 转成讨论里的提问评论；timed 模式下用户迟到的回答会补进会话 |
+| 接管结构化提问 | `user-questions/request`（waterfall，answerer 可认领请求） | 可以把 `ask_user_question` 转成话题里的提问评论；timed 模式下用户迟到的回答会补进会话 |
 | 给模型加工具 / 提示词 | `AgentToolRegistry`、system prompt 段（如 `team:policy`） | 提供 `discussion_*` / `task_*` / `phase_*` 工具 |
-| 界面 | 右侧栏 tab 类型（`ctx.sidebarRightTabs.register` + `sidebar.right.pane.tab` slot）、`ctx.sidebarRight.openTab(kind)` | 放「讨论 / 看板 / Roadmap」三个 tab；右侧栏按会话停靠，tab 里显示该会话所属 workspace 的内容 |
+| 界面 | 右侧栏 tab 类型（`ctx.sidebarRightTabs.register` + `sidebar.right.pane.tab` slot）、`ctx.sidebarRight.openTab(kind)` | 放「话题 / 看板 / 路线图」三个 tab；右侧栏按会话停靠，tab 里显示该会话所属 workspace 的内容 |
 
 ## 2. Flagship 的任务模型（对照）
 
@@ -87,8 +87,8 @@ stateDiagram-v2
 | 负责人 | worker 会话，由 app 按级别和档位派单 | 子 agent 自己认领；只有根能指派 |
 | 优先级 / 难度 | P0–P2、level 1–5 | 无 |
 | 依赖 | dependsOn（满足才派单） | blockedBy（满足才可认领） |
-| 挂起 / 定时 | blocked（等讨论 / 等原因）、notBefore、每天时段 | 无（只有 goal 级的 blocked） |
-| 关联 | 讨论双向关联、所属阶段、进展记录、用户留言 | 无 |
+| 挂起 / 定时 | blocked（等话题 / 等原因）、notBefore、每天时段 | 无（只有 goal 级的 blocked） |
+| 关联 | 话题双向关联、所属阶段、进展记录、用户留言 | 无 |
 | 完成语义 | 走 review：合并检查通过才 merged | complete 即完成，无审核 |
 | 代码隔离 | 每个 worker 一个 worktree + 任务分支 | 共用检出目录 |
 | 并发控制 | app 串行写 | revision CAS |
@@ -103,7 +103,7 @@ stateDiagram-v2
 flowchart TB
     subgraph WS[DSH workspace = Flagship 项目]
       PT[项目任务 TK-n<br/>存 storageDomain]
-      D[讨论 D-n]
+      D[话题 D-n]
       PH[阶段 P-n]
     end
     subgraph S1[执行会话树（Lead + subagents）]
@@ -118,7 +118,7 @@ flowchart TB
 
 - **绑定**：项目任务多一个字段 `executor: { sessionId }`（执行它的根会话）。一个项目任务 ↔ 一个执行会话树；一个会话树同一时间只执行一个项目任务。
 - **向下（派发）**：
-  1. 用户在看板点「派发」或 agent 调 `task_dispatch`：通过会话控制器在该 workspace 下新建或恢复会话，首条消息写入任务正文、验收条件、关联讨论的结论。
+  1. 用户在看板点「派发」或 agent 调 `task_dispatch`：通过会话控制器在该 workspace 下新建或恢复会话，首条消息写入任务正文、验收条件、关联话题的结论。
   2. Team 模式开着且任务正文里有拆分时，可选地以 Lead 身份调 `ctx.agentTeams.createTask` 播种初始 Team 任务；之后 Team 任务由会话内的 agent 自己维护，**我们不再写**。
 - **向上（镜像）**：
   1. 插件监听 `session/event`，遇到执行会话树的 `team/task` 事件，就把快照写成项目任务的 `execution` 明细（id、标题、状态、负责人、依赖），在看板的任务详情里显示为一张只读子清单。
@@ -133,11 +133,11 @@ flowchart TB
 在 A2 的基础上，看板也能编辑 Team 任务（改标题、依赖、指派），以 Lead 身份调 `updateTask`。
 
 - 需要处理：Lead 冷着要先恢复会话（会拉起模型进程、占额度）；CAS 冲突要重读重试；`reassign` 只能指派给树内在线的后代；我们的优先级 / 级别 / 挂起在 Team 侧无处安放，只能丢掉或塞进 description。
-- **不建议**：编辑执行明细是执行会话自己的事，人从外部插手收益小、复杂度高。真有需要时，人可以在讨论里说，或给执行会话发消息。
+- **不建议**：编辑执行明细是执行会话自己的事，人从外部插手收益小、复杂度高。真有需要时，人可以在话题里说，或给执行会话发消息。
 
 ### 方案 B：不对接
 
-只提供讨论 + Roadmap + 我们自己的项目任务，完全不看 Team 任务。
+只提供话题 + 路线图 + 我们自己的项目任务，完全不看 Team 任务。
 
 - 最简单；但模型会同时看到两套任务工具（`team_task_*` 和我们的 `task_*`），需要在提示词里讲清楚「项目任务用 task_*，会话内分工用 team_task_*」。看板也看不到执行进度。
 
@@ -181,9 +181,9 @@ flowchart LR
 
 | 包 | 内容 | 来源 |
 |---|---|---|
-| `packages/board-core` | 讨论 / 任务 / 阶段的类型、状态迁移规则（含结论段校验、挂起自动解除、依赖成环检查、quick 讨论升级等）、纯函数；定义 `StoragePort` | 从 `src/main/store/boardStore.ts`、`src/main/project/discussionTaskSync.ts` 等处抽出 |
+| `packages/board-core` | 话题 / 任务 / 阶段的类型、状态迁移规则（含结论段校验、挂起自动解除、依赖成环检查、quick 话题升级等）、纯函数；定义 `StoragePort` | 从 `src/main/store/boardStore.ts`、`src/main/project/discussionTaskSync.ts` 等处抽出 |
 | `packages/board-mcp` | 通用 MCP server：同一套 `discussion_*` / `task_*` / `phase_*` 工具，存储用文件适配；给 Claude Code plugin 等其他宿主用 | 从 `src/main/mcp` 里与看板相关的部分抽出 |
-| `packages/dsh-plugin` | DSH 原生插件（Cordis）：host 侧注册服务、工具、提示词段、事件监听（`session/event`、`user-questions/request`、`workspace/session-activity`）；client 侧注册讨论 / 看板 / Roadmap 三个右侧栏 tab | 新写 |
+| `packages/dsh-plugin` | DSH 原生插件（Cordis）：host 侧注册服务、工具、提示词段、事件监听（`session/event`、`user-questions/request`、`workspace/session-activity`）；client 侧注册话题 / 看板 / 路线图三个右侧栏 tab | 新写 |
 
 **第 0 步**：仓库改为 yarn workspaces，app 仍在根目录，先只抽 `board-core`，Flagship 的主进程改为依赖它，行为不变（现有单测全过）。这一步本身就有价值：看板规则集中到一处，便于测试。
 
@@ -193,13 +193,13 @@ flowchart LR
 
 | 组 | 工具 | 说明 |
 |---|---|---|
-| 讨论 | `discussion_create / get / list / reply / update_topic / subscribe` | 结论段、quick（确认 / 讨论 / 文档三类）、提问表单与 Flagship 一致 |
+| 话题 | `discussion_create / get / list / reply / update_topic / subscribe` | 结论段、quick（确认 / 讨论 / 文档三类）、提问表单与 Flagship 一致 |
 | 任务 | `task_create / get / list / update / comment` | 状态：todo / in_progress / review / done / cancelled / blocked（无 merged / released，见 §6）；保留 priority、level、dependsOn、discussions、phase、waitFor、notBefore |
 | 任务（DSH 专有） | `task_dispatch`（建 / 恢复执行会话）、`task_request_review` | A2 的派发与提交审核 |
 | 阶段 | `phase_create / get / list / update` | 退出标准、自动进入下一阶段 |
-| 提问 | 不新增工具：接管 `ask_user_question`（`user-questions/request` answerer），提问进入当前任务关联的讨论；用户在讨论里回答后，按 DSH 的 timed / 迟到回复机制送回会话 | |
+| 提问 | 不新增工具：接管 `ask_user_question`（`user-questions/request` answerer），提问进入当前任务关联的话题；用户在话题里回答后，按 DSH 的 timed / 迟到回复机制送回会话 | |
 
-提示词段 `flagship:policy`：讲清楚「项目任务用 task_*，会话内分工用 team_task_*；需要用户决定的事先找相关讨论」。
+提示词段 `flagship:policy`：讲清楚「项目任务用 task_*，会话内分工用 team_task_*；需要用户决定的事先找相关话题」。
 
 ## 6. 不在第一期的东西
 
@@ -212,9 +212,9 @@ flowchart LR
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
 | M0 | monorepo + 抽出 `board-core`，Flagship 改用它 | 行为不变，单测 / e2e 通过 |
-| M1 | DSH 插件：讨论（含接管 `ask_user_question`）+ 讨论 tab | 在真实 DSH 里建讨论、提问、回答、定论 |
+| M1 | DSH 插件：话题（含接管 `ask_user_question`）+ 话题 tab | 在真实 DSH 里建话题、提问、回答、定论 |
 | M2 | 项目任务 + 看板 tab + A2 的镜像与派发 | Team 任务的变化出现在 TK-n 的执行明细里 |
-| M3 | 阶段 / Roadmap tab；`board-mcp` 发布 | Claude Code plugin 能用同一套工具 |
+| M3 | 阶段 / 路线图 tab；`board-mcp` 发布 | Claude Code plugin 能用同一套工具 |
 
 ## 8. 风险
 
@@ -255,8 +255,8 @@ flowchart LR
 
 ### 9.2 对 M1（TK-505）的影响
 
-- **提问接管**：answerer 前置注册；把 timed 模式写进插件的 bundle patch（覆盖各个 agent preset 里 `tool-ask-user` 的配置），否则拿不到 `callId`，也就没法做迟到回复。用户在讨论里回答时：等待窗口内的直接 `resolve`，窗口外的调 `userQuestions.answer`。
-- **tab ↔ host 通道**：需要 architect 选定，候选有三个：
+- **提问接管**：answerer 前置注册；把 timed 模式写进插件的 bundle patch（覆盖各个 agent preset 里 `tool-ask-user` 的配置），否则拿不到 `callId`，也就没法做迟到回复。用户在话题里回答时：等待窗口内的直接 `resolve`，窗口外的调 `userQuestions.answer`。
+- **tab ↔ host 通道**：需要 Architect 选定，候选有三个：
   1. 本次用的 command 通道：最简单，但会污染会话记录；
   2. 插件自己在 `ctx.webServer.register` 上注册 HTTP 路由：不进会话记录，要自己处理鉴权（本次没验证）；
   3. 内置的 `session/prompt` Remote（`queue` / `steer`）：只能送消息进会话，读写插件数据还得靠前两种（本次没验证）。
@@ -268,12 +268,12 @@ flowchart LR
 
 代码在 `packages/dsh-plugin`（安装、配置、限制见包内 [README](../../packages/dsh-plugin/README.md)）。按 §9 的实测行为实现，在 TK-504 的隔离 DSH 环境（Web profile，脚本化假模型）里端到端走通：
 
-1. 建讨论；
+1. 建话题；
 2. agent 调 `ask_user_question`；
-3. 提问出现在讨论 tab；
+3. 提问出现在话题 tab；
 4. 作答，答案作为工具结果回到会话；
 5. 超时后作答，答案作为迟到回复开一个新回合；
-6. 在原生卡片里作答，讨论里同步记一条；
+6. 在原生卡片里作答，话题里同步记一条；
 7. 定论，订阅者收到通知。
 
 ```mermaid
@@ -281,9 +281,9 @@ sequenceDiagram
     participant M as 会话（模型）
     participant H as host 插件
     participant S as 存储域 flagship_board
-    participant T as 讨论 tab
+    participant T as 话题 tab
     M->>H: ask_user_question（user-questions/request，prepend）
-    H->>S: 选讨论 → 追加提问评论，登记 callId
+    H->>S: 选话题 → 追加提问评论，登记 callId
     S-->>T: domain/changed → SSE → 刷新
     T->>H: POST /flagship-board/api/answer
     H->>S: 写用户答复（answer 注释）
@@ -299,9 +299,9 @@ sequenceDiagram
 | 模块 | 内容 |
 |---|---|
 | `storage.ts` | board-core `StoragePort` 的存储域实现：一个存储域、多张表，key = `<workspaceId>/<id>`，每个 workspace 一份数据；通过 board-core 的 `checkStorageContract` |
-| `board.ts` | 一个 workspace 的讨论操作（新建 / 回复 / 改主题 / 订阅 / 作答 / 用户定论），规则全部调 board-core（结论段校验、关闭原因、quick 自动升级、回复后状态） |
+| `board.ts` | 一个 workspace 的话题操作（新建 / 回复 / 改正文 / 订阅 / 作答 / 用户定论），规则全部调 board-core（结论段校验、关闭原因、quick 自动升级、回复后状态） |
 | `tools.ts` / `params.ts` | 六个 `discussion_*` 工具的参数 schema（DSH `defineTool` 写法）与参数校验，执行体是纯函数 |
-| `questions.ts` | 接管 `ask_user_question`：选讨论、题目 ↔ 表单映射、窗口内 resolve / 迟到回复、原生作答同步 |
+| `questions.ts` | 接管 `ask_user_question`：选话题、题目 ↔ 表单映射、窗口内 resolve / 迟到回复、原生作答同步 |
 | `api.ts` | tab 的 HTTP 路由逻辑：workspace / session 归属核对、同源校验 |
 | `host/index.ts` | DSH 接线：存储域、工具与提示词段、answerer（prepend）、`session/event`、`webServer.register`、SSE |
 | `client/` | 右侧栏 tab「讨论」（React，lazy-CJS 包装由 `scripts/build.mjs` 生成） |
@@ -310,12 +310,12 @@ sequenceDiagram
 
 | 方案原文 | 实际 | 原因 |
 |---|---|---|
-| §5「提问进入当前任务关联的讨论」 | 按顺序选：题目里提到的未收尾 `D-n` → 会话最近用讨论工具操作过的未收尾讨论 → 新建「确认」讨论 | M1 还没有项目任务（M2）；「最近操作过」由插件按会话记录（`focus` 表） |
-| §5 quick「确认 / 讨论 / 文档三类」 | 只有「确认」与「讨论」 | 「文档」类来自绑定仓库文件，属于 Flagship 专属参数，按任务要求去掉；html 主题、附图同样去掉 |
-| §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
+| §5「提问进入当前任务关联的话题」 | 按顺序选：题目里提到的未收尾 `D-n` → 会话最近用话题工具操作过的未收尾话题 → 新建「确认」话题 | M1 还没有项目任务（M2）；「最近操作过」由插件按会话记录（`focus` 表） |
+| §5 quick「确认 / 讨论 / 文档三类」 | 只有「确认」与「讨论」 | 「文档」类来自绑定仓库文件，属于 Flagship 专属参数，按任务要求去掉；html 正文、附图同样去掉 |
+| §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；Architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
 | §4 事件监听含 `workspace/session-activity` | 不用；会话 → workspace 遍历 `workspaceRegistry.list()` 的 `record.sessionIds` | 只需要按会话查 workspace，§9 已验证这种做法 |
 | §9.2「把 timed 模式写进插件的 bundle patch」 | 插件不改 DSH 配置；README 写明怎样用 patch 打开 timed，不打开时退回阻塞版（只有窗口内作答能送回） | timed 配置嵌在 agent preset 的 `config.plugins` 里，只能整块替换 preset；插件替用户改 preset 会覆盖用户自己的 preset 配置，风险大于收益 |
-| — | 新增：用户在讨论里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 讨论] …`（`followup`） | 对应 Flagship「订阅者收到讨论回复」的语义；已经直接收到答案的提问会话不重复通知 |
+| — | 新增：用户在话题里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 讨论] …`（`followup`） | 对应 Flagship「订阅者收到话题回复」的语义；已经直接收到答案的提问会话不重复通知 |
 
 ### 10.3 实测补充
 
@@ -328,7 +328,7 @@ sequenceDiagram
 
 用户 2026-12-13 在 D-108 确认：
 1. **任务模型采用方案 A2**：项目任务在上，DSH Team 任务是它的执行明细。向上只读镜像，向下只在派发时播种；不做完整双向同步，也不替代官方 Team 工具。
-2. **第一个里程碑**：先做 M0（monorepo + 抽出 `board-core`，Flagship 自己先用），再做 M1（DSH 插件：讨论 + 接管 `ask_user_question`）。M2 / M3 等用户确认 M1 的体验后再排。
+2. **第一个里程碑**：先做 M0（monorepo + 抽出 `board-core`，Flagship 自己先用），再做 M1（DSH 插件：话题 + 接管 `ask_user_question`）。M2 / M3 等用户确认 M1 的体验后再排。
 3. **验证环境**：在本机按官方文档安装 DSH，由 worker 在隔离目录里跑最小插件验证，不动用户自己的 DSH 配置。
 
 落地：阶段 P-11「组件化与接入 DSH（M0 + M1）」：

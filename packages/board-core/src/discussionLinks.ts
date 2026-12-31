@@ -1,3 +1,4 @@
+import { OPEN_TASK_STATUSES } from './taskStatus'
 import type { Discussion, BoardTask as Task, TaskStatus } from './types'
 
 /**
@@ -11,7 +12,6 @@ import type { Discussion, BoardTask as Task, TaskStatus } from './types'
 export const DISCUSSION_ID_RE = /^D-\d+$/
 
 /** 未收尾的任务状态：用户在关联讨论里的回复 / 定论结论只同步到这些任务。 */
-export const OPEN_TASK_STATUSES: readonly TaskStatus[] = ['todo', 'in_progress', 'review', 'rejected', 'blocked']
 
 export const isOpenTask = (status: TaskStatus): boolean => OPEN_TASK_STATUSES.includes(status)
 

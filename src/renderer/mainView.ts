@@ -1,6 +1,5 @@
 import type { Task, TaskStatus } from '@shared/types'
-import { IN_MAIN_LABEL, isTaskClosed, mainStepOf, subtaskProgress, subtasksOf, unmergedToMain, type MainStep } from '@flagship/board-core'
-import { taskStage } from '@shared/release'
+import { IN_MAIN_LABEL, isTaskClosed, mainStepOf, subtaskProgress, subtasksOf, taskDelivery, unmergedToMain, type MainStep } from '@flagship/board-core'
 import { stageLabel, displayStatus } from './taskDisplay'
 import { WAITING_LABEL, type TaskWait } from '@shared/taskWait'
 import { mainStatusOf, rowWait, taskNumber, type MainStatus } from './taskRowLogic'
@@ -22,7 +21,7 @@ export function taskStatusText(t: Task, tasks: readonly Task[], hasRelease: bool
 }
 
 /** 待发布组头的数量：合回之后的子任务照常计入，没合回的不算。 */
-export const pendingCount = (tasks: readonly Task[], hasRelease: boolean): number => tasks.filter((t) => taskStage(t, hasRelease) === 'pending' && !unmergedToMain(t, tasks)).length
+export const pendingCount = (tasks: readonly Task[], hasRelease: boolean): number => tasks.filter((t) => taskDelivery(t, tasks, hasRelease) === 'pending').length
 
 const STEP_STATUS: Partial<Record<MainStep, Pick<MainStatus, 'label' | 'tone' | 'kind'>>> = {
   subtasks: { kind: 'running', label: '进行中', tone: 'warn' },
@@ -55,5 +54,5 @@ export function rowStatusOf(t: Task, shown: TaskStatus, now: number, hasRelease:
 /** 父任务那一组默认展开；收尾了的默认收起。fold 为用户操作过的记录（true = 收起）。 */
 export function mainExpanded(t: Pick<Task, 'id' | 'status'>, folds: Readonly<Record<string, boolean>>): boolean {
   const fold = folds[t.id]
-  return fold === undefined ? !['merged', 'released', 'done', 'cancelled'].includes(t.status) : !fold
+  return fold === undefined ? !isTaskClosed(t) : !fold
 }

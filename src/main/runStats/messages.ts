@@ -2,6 +2,8 @@
  * 从事件流（加少量讨论 / 审查 / 送达记录）里提取「用户发出的消息」和针对它的首个答复（TK-558）。
  * 纯函数，不做 IO；口径见 docs/requirements/run-status.md。
  */
+import type { TaskStatus } from '../../shared/types'
+import { isTaskClosed } from '@flagship/board-core'
 import { eventAction, type EventAction } from '../../shared/eventAction'
 import type { FlagshipEvent } from '../../shared/types'
 import type { MessageSource, NoReplyReason, StatMessage } from '../../shared/runStats'
@@ -83,7 +85,6 @@ const isMergedResult = (e: FlagshipEvent): boolean => {
   return a?.type === 'merge' && a.result === 'merged'
 }
 
-const CLOSED_TASK: ReadonlySet<string> = new Set(['merged', 'released', 'done', 'cancelled'])
 
 export function extractMessages(input: MessageInput): StatMessage[] {
   const { project, events, now } = input
@@ -160,7 +161,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     } else if (e.kind === 'task_updated') {
       const a = eventAction(e)
       const s = a?.type === 'task_status' ? a.to : undefined
-      if (s && CLOSED_TASK.has(s)) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
+      if (s && isTaskClosed({ status: s as TaskStatus })) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
     } else if (e.kind === 'merge_result' && isMergedResult(e)) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
   }
 

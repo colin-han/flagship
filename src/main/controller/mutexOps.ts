@@ -1,3 +1,4 @@
+import { occupiesWorker, isTaskClosed } from '@flagship/board-core'
 import { isWorkingStatus } from '../../shared/sessionState'
 import { mutexClaims, isYieldReason, type ExclusiveRequest } from '../../shared/resources'
 import {
@@ -26,7 +27,7 @@ import {
 } from '../../shared/mutexResources'
 import { grantText, grantWaitPhrase, type GrantDeferral, type GrantItem } from '../../shared/resourceGrants'
 import { isConditionId } from '../../shared/conditionResources'
-import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
+import { notReadyReason, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
 import { runMutexCheck } from '../resources/mutexCheck'
 import type { GrantBroker } from '../resources/grantBroker'
@@ -85,7 +86,6 @@ interface Candidate {
   resources: string[]
 }
 
-const FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 const keyOf = (project: string, task: string): string => `${project}:${task}`
 const mutexWaits = (t: Task): string[] => (t.status === 'blocked' ? (t.blockedOn?.resources ?? []).filter(isMutexId) : [])
 
@@ -515,7 +515,7 @@ export class MutexOps {
     if (t.status !== 'blocked' || !t.lastAssignee || !t.unassignedAt) return false
     const until = Date.parse(t.unassignedAt) + HANDOFF_GRACE_MS
     const st = ctx.sessions.list().find((r) => r.name === t.lastAssignee)?.status
-    if (now >= until || (st === undefined || !isWorkingStatus(st)) || input.tasks.some((x) => x.assignee === t.lastAssignee && OCCUPYING.has(x.status))) return false
+    if (now >= until || (st === undefined || !isWorkingStatus(st)) || input.tasks.some((x) => x.assignee === t.lastAssignee && occupiesWorker(x))) return false
     this.graceUntil = Math.min(this.graceUntil ?? until, until)
     return true
   }
@@ -644,7 +644,7 @@ export class MutexOps {
         const x = requests.find((y) => y.id === r.id)
         if (x) delete x.joint
       })
-      if (!FINISHED.has(t.status)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note: `独占申请 ${r.id} 已撤回，和${this.namesOf(joint.mutexes)}的联合申请作废；任务保持${t.status === 'blocked' ? '挂起，由 Architect 决定怎么继续' : '现状'}` })
+      if (!isTaskClosed(t)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note: `独占申请 ${r.id} 已撤回，和${this.namesOf(joint.mutexes)}的联合申请作废；任务保持${t.status === 'blocked' ? '挂起，由 Architect 决定怎么继续' : '现状'}` })
       return
     }
     const leaving = r.status === 'running' && r.handback !== undefined
@@ -925,7 +925,7 @@ export class MutexOps {
       this.afterRelease(h.resource)
       const name = this.service.mutexDef(h.resource)?.name ?? h.resource
       const t = await ctx.board.getTask(h.task).catch(() => undefined)
-      if (t && !FINISHED.has(t.status)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目停止，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
+      if (t && !isTaskClosed(t)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目停止，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
     }
   }
 

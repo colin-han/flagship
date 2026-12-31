@@ -1,8 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import type { ProjectConfig } from '../../shared/types'
+import { join } from 'node:path'
 import { parentDirName } from '../../shared/roles'
 import type { GitResult } from '../artifacts/artifactGit'
+import { PARENT_DIRS_FILE, changesDependencies, depsStale, dirtyFiles, gitOut, headSaved } from '../git/appDirs'
 import { writeFileAtomic } from '../store/atomicFile'
 import { asObject, readDataFile } from '../store/dataFile'
 
@@ -11,18 +10,12 @@ import { asObject, readDataFile } from '../store/dataFile'
  * 同步主线在里面做，不占用合并目录。
  *
  * 目录只检出提交（detached），不占住父任务分支：验收和解决冲突的 worker 要在自己的目录里检出它。
- * 数据目录里的 `parent-dirs.json` 记着哪些目录是 app 建的；没有记录而路径已存在，就是别人的，不碰。
+ * 归属登记与通用判断见 git/appDirs.ts。
  *
  * 不会并发调用：都在合并队列里逐个执行。
  */
-export const PARENT_DIRS_FILE = 'parent-dirs.json'
-
 /** 目录被占用而删不掉时，隔这么久再试。 */
 const REMOVE_RETRY_MS = 5 * 60_000
-
-/** 这些文件变了，装好的依赖就可能过时。 */
-const DEPENDENCY_FILES = /^(package\.json|.*[.-]lock(\.json|\.yaml|b)?|go\.(mod|sum)|requirements.*\.txt|pyproject\.toml|Pipfile|Gemfile|composer\.json|Cargo\.toml|pom\.xml|build\.gradle(\.kts)?)$/
-export const changesDependencies = (files: readonly string[]): boolean => files.some((f) => DEPENDENCY_FILES.test(basename(f)))
 
 interface Entry {
   /** 初始化时检出的提交；没有 = 还没初始化完 */
@@ -59,34 +52,6 @@ export interface ParentDirsDeps {
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const parse = (text: string): Entries => {
-  try {
-    return JSON.parse(text) as Entries
-  } catch {
-    return {}
-  }
-}
-
-/** app 建的父任务目录（归档、清理、费用统计用）；gone：连同已经删掉的。 */
-export function ownedParentDirs(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot'>, gone = false): { role: string; dir: string }[] {
-  const file = join(projectDir, PARENT_DIRS_FILE)
-  if (!existsSync(file)) return []
-  const entries = Object.entries(parse(readFileSync(file, 'utf8')))
-  return entries.filter(([, e]) => gone || !e.gone).map(([id]) => ({ role: parentDirName(id), dir: join(cfg.worktreeRoot, parentDirName(id)) }))
-}
-
-/**
- * 从 branch 的最新提交建出 dir，只检出提交。借用会话 worktree 的创建（能处理没建完、登记残留等情形），
- * 它要一个分支，建完就放开并删掉。返回是否新建。
- */
-export async function createDetached(o: { git: ParentDirsDeps['git']; ensure: (repo: string, dir: string, opts: { branch: string; createFrom: string; requireBranch: false }) => Promise<'created' | 'reused'>; repo: string; dir: string; parking: string; branch: string }): Promise<boolean> {
-  const created = (await o.ensure(o.repo, o.dir, { branch: o.parking, createFrom: o.branch, requireBranch: false })) === 'created'
-  if ((await o.git(o.dir, ['branch', '--show-current'])).stdout.trim() === o.parking) await o.git(o.dir, ['switch', '--quiet', '--detach'])
-  // -d：只删内容已经在当前提交里的
-  if ((await o.git(o.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${o.parking}`])).code === 0) await o.git(o.dir, ['branch', '-d', o.parking])
-  return created
-}
-
 export class ParentDirs {
   private entries: Entries = {}
   private loaded = false
@@ -134,9 +99,7 @@ export class ParentDirs {
   async refresh(taskId: string, dir: string, files: readonly string[], signal: AbortSignal): Promise<void> {
     const since = this.entries[taskId]?.setupAt
     const at = this.entries[taskId]?.at
-    // 比不出来（提交已被清理）就当作变了
-    const earlier = since === undefined || since === at ? [] : await this.changed(dir, since).catch(() => undefined)
-    if (earlier !== undefined && !changesDependencies([...files, ...earlier])) return
+    if (!changesDependencies(files) && (since === undefined || since === at || !(await depsStale(this.d.git, dir, since, 'HEAD')))) return
     const entry = { ...this.entries[taskId] }
     delete entry.setupAt
     // 先记成没初始化：中途退出或这次没合成，下次按那时的内容重装
@@ -196,21 +159,11 @@ export class ParentDirs {
 
   /** 目录里有没有别处没有的内容。untracked：未跟踪的文件也算（切换提交不会动它们，删除会）。 */
   private async unsaved(taskId: string, dir: string, branches: readonly string[], untracked = true): Promise<string | undefined> {
-    if ((await this.out(dir, ['status', '--porcelain', ...(untracked ? [] : ['--untracked-files=no'])])) !== '') return '有未提交的改动'
-    if ((await this.out(dir, ['branch', '--show-current'])) !== '') return undefined
-    const head = await this.out(dir, ['rev-parse', 'HEAD'])
-    if (head === this.entries[taskId]?.at) return undefined
-    for (const b of branches) if ((await this.d.git(dir, ['merge-base', '--is-ancestor', head, `refs/heads/${b}`])).code === 0) return undefined
-    return '有不在任何分支上的提交'
+    if ((await dirtyFiles(this.d.git, dir, untracked)) !== '') return '有未提交的改动'
+    return (await headSaved(this.d.git, dir, [this.entries[taskId]?.at], branches)) ? undefined : '有不在任何分支上的提交'
   }
 
-  private changed = async (dir: string, since: string): Promise<string[]> => (await this.out(dir, ['diff', '--name-only', '--no-renames', '-z', since, 'HEAD'])).split('\0').filter((f) => f !== '')
-
-  private async out(dir: string, args: readonly string[]): Promise<string> {
-    const r = await this.d.git(dir, args)
-    if (r.code !== 0) throw new Error(`git ${args[0]} 失败：${r.stderr.trim() || r.stdout.trim()}`)
-    return r.stdout.trim()
-  }
+  private out = (dir: string, args: readonly string[]): Promise<string> => gitOut(this.d.git, dir, args)
 
   private async set(taskId: string, e: Entry): Promise<void> {
     this.entries[taskId] = e

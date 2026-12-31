@@ -1,5 +1,6 @@
+import { isTaskClosed } from '@flagship/board-core'
 import type { AppMergeProgress } from './appMergeProgress'
-import type { Task, TaskStatus } from './types'
+import type { Task } from './types'
 
 /**
  * 全量测试（docs/requirements/merge-checks.md §6）：每晚、阶段完成前或用户手动触发，由 app 在单独的目录里固定测主工作分支的一个提交。
@@ -81,10 +82,9 @@ export interface FullTestView {
   releaseUnavailable?: string
 }
 
-const CLOSED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
 
 /** 还没结束的修复任务。 */
-export const openTestFixes = (tasks: readonly Task[], kind: TestFixKind): Task[] => tasks.filter((t) => t.testFix?.kind === kind && !CLOSED.has(t.status))
+export const openTestFixes = (tasks: readonly Task[], kind: TestFixKind): Task[] => tasks.filter((t) => t.testFix?.kind === kind && !isTaskClosed(t))
 
 /** 稳定失败还没修好的任务：拦住发布和阶段完成。 */
 export const blockingFixes = (tasks: readonly Task[]): Task[] => openTestFixes(tasks, 'stable').filter((t) => t.testFix?.passed === undefined && !t.testFix?.environment)

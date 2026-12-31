@@ -1,3 +1,4 @@
+import { isTaskUnsubmitted } from '@flagship/board-core'
 import type { Task, TaskSchedule } from '@shared/types'
 import type { TaskTimingPatch } from '@shared/ipc'
 import { normalizeSchedule } from '@shared/schedule'
@@ -36,7 +37,7 @@ export const formOfTask = (t: Pick<Task, 'schedule' | 'notBefore'>): TaskTimingF
 })
 
 /** 哪些状态能改每天时段 / notBefore：时段在未完成的任务上都可改；notBefore 只有 todo 才有意义（后端也只允许 todo）。 */
-export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => t.status === 'todo' || t.status === 'in_progress' || t.status === 'rejected'
+export const canEditSchedule = (t: Pick<Task, 'status'>): boolean => isTaskUnsubmitted(t)
 export const canEditNotBefore = (t: Pick<Task, 'status'>): boolean => t.status === 'todo'
 
 /** 下拉框里要列出的选项：同时有两种设置的任务必须能显示「两个都要」（即使 notBefore 已不能改，TK-654）。 */

@@ -16,7 +16,8 @@ import type {
 } from '../../shared/types'
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { commentClosedReason, DELIVERY_PENDING } from '../../shared/comments'
-import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort } from '@flagship/board-core'
+import { setTaskStatus, unassign } from './taskStatus'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort, isTaskClosed, hasUnfinishedWork, isTaskFinished, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -32,17 +33,6 @@ import type { NewItem } from './timeline/timelineDb'
 import { parseDoc, serializeDoc } from './markdownDoc'
 
 /** 去掉负责人（释放 / 挂起 / 收回 / 升档）：记下原负责人与时间（派单亲和），清除派单标记。 */
-function unassign(doc: Task, now: Date): void {
-  if (doc.assignee) {
-    doc.lastAssignee = doc.assignee
-    doc.unassignedAt = now.toISOString()
-  }
-  delete doc.assignee
-  delete doc.dispatchedAt
-  delete doc.confirmedAt
-  delete doc.selfAssigned
-}
-
 type DiscussionMeta = Omit<Discussion, 'body'>
 
 /** 修改主题的入参：md / text 传 content，html 传 files（校验后变成 loaded）。 */
@@ -53,7 +43,6 @@ export type CurrentTopic = { format: 'md'; content: string } | { format: 'html';
 type TaskMeta = Omit<Task, 'body'>
 /** D-40 之前的任务字段（读取时换算成 level 后丢弃）。 */
 /** 已结束的任务：迁移 expedite 时不再升 P0。 */
-const LEGACY_FINISHED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
 type LegacyDispatchMeta = { complexity?: string; clarity?: string; expedite?: boolean; stressCheck?: boolean; stressPending?: unknown; stressFix?: { run: number; failedTests: string[] } }
 
 /** 任务文件 → Task：旧的 complexity / clarity 换算成 level（D-40），expedite 丢弃（升 P0 由 migrateDispatch 一次性完成）；压力段修复任务改成全量测试的。 */
@@ -998,8 +987,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const others = (await this.listTasks()).filter((t) => t.id !== id)
     const waited = doc.status === 'blocked' && doc.blockedOn?.reason !== undefined && readyToVerify(parentId, others)
     if (waited) {
-      delete doc.blockedOn
-      doc.status = 'todo'
+      setTaskStatus(doc, 'todo', now)
     }
     doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：加了子任务 ${id}${waited ? '，解除挂起' : ''}\n`
     doc.updatedAt = now.toISOString()
@@ -1060,7 +1048,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (doc.main && !readyToVerify(id, all)) throw new Error(`父任务 ${id} 要等子任务全部完成后才派单验收`)
       if (doc.phase && isHeldByPhase(doc, await this.listPhases())) throw new Error(`任务 ${id} 属于未来阶段 ${doc.phase}，不能派单`)
       const now = new Date()
-      doc.status = 'in_progress'
+      setTaskStatus(doc, 'in_progress', now, 'app')
       doc.assignee = worker
       doc.dispatchedAt = now.toISOString()
       delete doc.confirmedAt
@@ -1080,8 +1068,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (doc.status !== 'in_progress' || !doc.dispatchedAt || doc.confirmedAt) return undefined
       const now = new Date()
       const worker = doc.assignee
-      unassign(doc, now)
-      doc.status = 'todo'
+      setTaskStatus(doc, 'todo', now)
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · flagship：收回派单（${worker ?? '?'}）：${reason}\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc, [{ actor: 'flagship', kind: 'task_updated', ref: id, text: `收回派单 ${id}（${worker ?? '?'}）：${reason}`, action: { type: 'task_reclaim' } }])
@@ -1098,7 +1085,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     if (!reason) throw new Error('升级难度必须说明原因')
     const escalated = await withLock(this.lockFile, async () => {
       const { path, doc } = await this.readTask(id)
-      if (doc.status !== 'in_progress' && doc.status !== 'rejected') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升级难度`)
+      if (!occupiesWorker(doc)) throw new Error(`任务 ${id} 当前是 ${doc.status}，只有执行中 / 被打回的任务可以升级难度`)
       const from = levelOf(doc)
       if (from === 1) throw new Error(`${id} 已是 1 级（最难），不能再升级`)
       const to = input.level ?? ((from - 1) as TaskLevel)
@@ -1106,8 +1093,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       if (to >= from) throw new Error(`升级只能把 level 调小（更难）：当前 ${from} 级，传入 ${to} 级`)
       const now = new Date()
       doc.level = to
-      unassign(doc, now)
-      doc.status = 'todo'
+      setTaskStatus(doc, 'todo', now)
       doc.pausedReason = `升级难度：${reason}`
       delete doc.notBefore
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：升级难度 ${from} 级 → ${to} 级：${reason}\n`
@@ -1146,7 +1132,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           raw.status = 'in_progress'
           lines.push('D-32 废弃 claimed 状态，已迁为 in_progress')
         }
-        if (legacy.expedite === true && !LEGACY_FINISHED.has(raw.status as TaskStatus) && raw.priority !== 'P0') {
+        if (legacy.expedite === true && !isTaskClosed({ status: raw.status as TaskStatus }) && raw.priority !== 'P0') {
           lines.push(`D-40：用户在等 → P0（原 ${raw.priority}）`)
           raw.priority = 'P0'
         }
@@ -1219,12 +1205,11 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           const wf = await this.normalizeWaitFor(patch.waitFor)
           const deps = patch.dependsOn !== undefined ? validateDependsOn(id, patch.dependsOn, await this.listTasks(), doc.parentId) : (doc.dependsOn ?? [])
           assertBlockedCondition(id, deps, wf)
+          setTaskStatus(doc, 'blocked', new Date())
           if (wf.discussions?.length || wf.resources?.length || wf.reason || wf.note) doc.blockedOn = wf
           else delete doc.blockedOn
-          unassign(doc, new Date())
-        } else if (from === 'blocked') {
-          if (patch.status === 'todo' && doc.blockedOn?.note) doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(new Date())} · ${actor}：挂起时的说明：${doc.blockedOn.note}\n`
-          delete doc.blockedOn // 解除挂起 / 取消：清除等待条件
+        } else if (from === 'blocked' && patch.status === 'todo' && doc.blockedOn?.note) {
+          doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(new Date())} · ${actor}：挂起时的说明：${doc.blockedOn.note}\n`
         }
         if (patch.status === 'todo' && from !== 'blocked') {
           // 释放（暂停）：必须附原因；保留 branch 与指定执行者，清空负责人（TK-88）。
@@ -1233,15 +1218,9 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
           doc.pausedReason = reason
           if (nb) doc.notBefore = nb
           else delete doc.notBefore
-          unassign(doc, new Date())
         }
-        doc.status = patch.status
-        if (patch.status === 'review') doc.reviewed = true
-        if (patch.status === 'merged') {
-          delete doc.rejectionCount
-          doc.mergedAt = new Date().toISOString()
-        }
-        if ((patch.status === 'merged' || patch.status === 'done') && doc.doneDuringPhase === undefined) {
+        setTaskStatus(doc, patch.status, new Date())
+        if (isTaskFinished({ status: patch.status }) && doc.doneDuringPhase === undefined) {
           // 记下完成时的 active 阶段（只用于阶段小结统计）
           const active = activePhase(await this.listPhases())
           if (active) doc.doneDuringPhase = active.id
@@ -1256,7 +1235,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       }
       // 单独修改 / 清除 notBefore（TK-104）：只在任务处于 todo 时允许；空字符串清除；非 todo 明确报错，不静默忽略。
       // 与"释放"同时传的 notBefore 已在上面处理（status 发生了 → todo 的迁移）。
-      const releasing = patch.status === 'todo' && from !== 'todo' && from !== 'blocked'
+      const releasing = patch.status === 'todo' && !isTaskUnstarted({ status: from })
       const fromNotBefore = doc.notBefore
       if (patch.notBefore !== undefined && !releasing) {
         if (doc.status !== 'todo') throw new Error(`任务 ${id} 当前是 ${doc.status}，只有 todo 状态的任务可以单独修改 notBefore（进行中的任务请用 status=todo 释放并附 notBefore）`)
@@ -1265,10 +1244,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         else delete doc.notBefore
       }
       if (patch.conflicts !== undefined) doc.conflicts = patch.conflicts
-      if (patch.lastRejection !== undefined) {
-        doc.lastRejection = patch.lastRejection
-        doc.rejectionCount = (doc.rejectionCount ?? 0) + 1
-      }
+      if (patch.lastRejection !== undefined) doc.lastRejection = patch.lastRejection
       if (patch.reviewNote !== undefined) doc.reviewNote = patch.reviewNote
       if (patch.mergeCommit !== undefined) {
         doc.mergeCommit = patch.mergeCommit
@@ -1517,9 +1493,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       for (const id of ids) {
         const { path, doc } = await this.readTask(id)
         if (doc.status !== 'merged') continue
-        doc.status = 'released'
-        doc.releasedAt = now.toISOString()
-        delete doc.mergeUnknown
+        setTaskStatus(doc, 'released', now)
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：已发布到 ${releaseBranch}（${shortSha}）\n`
         doc.updatedAt = now.toISOString()
         await this.saveTask(path, doc)
@@ -1593,8 +1567,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         if (a.to === 'note') {
           doc.blockedOn = { ...doc.blockedOn, noted: [...new Set([...(doc.blockedOn?.noted ?? []), ...(a.noted ?? [])])] }
         } else {
-          doc.status = a.to
-          if (a.to === 'todo') delete doc.blockedOn
+          setTaskStatus(doc, a.to, now)
         }
         doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${a.to === 'todo' ? stillPaused(doc, now) : ''}\n`
         doc.updatedAt = now.toISOString()
@@ -1612,14 +1585,13 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       const { path, doc } = await this.readTask(a.id)
       const now = new Date()
       const from = doc.status
-      const owner = from === 'in_progress' || from === 'rejected' || from === 'review' ? doc.assignee : undefined
+      const owner = hasUnfinishedWork({ status: from }) ? doc.assignee : undefined
       if (a.to === 'todo') {
         unassign(doc, now)
         if (doc.main) delete doc.main.confirmed
       }
       const said = a.to === 'todo' ? noteSuffix(doc) : ''
-      delete doc.blockedOn
-      doc.status = a.to
+      setTaskStatus(doc, a.to, now, 'app')
       doc.body = `${doc.body.trimEnd()}\n\n- ${formatMinute(now)} · ${actor}：${a.note}${said}\n`
       doc.updatedAt = now.toISOString()
       await this.saveTask(path, doc, [{ actor, kind: 'task_updated', ref: a.id, text: `更新任务 ${a.id}：状态 ${from} → ${a.to}（${a.note}）`, action: { type: 'task_status', from, to: a.to } }])

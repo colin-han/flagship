@@ -19,7 +19,7 @@ import { asArray, readDataFile } from '../store/dataFile'
 /** 索引需要的项目数据来源（ProjectContext 的子集，便于测试注入）。 */
 export interface SearchSource {
   dir: string
-  cfg: Pick<ProjectConfig, 'sessions'>
+  cfg: Pick<ProjectConfig, 'sessions'> & Partial<Pick<ProjectConfig, 'releaseBranch' | 'mainBranch'>>
   sessionNames: Readonly<Record<string, string>>
   listTasks(): Promise<Task[]>
   listDiscussions(): Promise<Discussion[]>
@@ -61,8 +61,10 @@ export class ProjectSearchIndex {
     const label = (name: string): string => labelOfSessionName(name, src.cfg.sessions, src.sessionNames)
     const [tasks, discussions, phases, schedulers, monitors] = await Promise.all([src.listTasks(), src.listDiscussions(), src.listPhases(), src.listSchedulers(), src.listMonitors()])
     const monitorDocs = await Promise.all(monitors.map(async (m) => monitorDoc(m, await src.monitorInstructions(m.name).catch(() => undefined))))
+    const releaseBranch = src.cfg.releaseBranch?.trim()
+    const hasRelease = !!releaseBranch && releaseBranch !== src.cfg.mainBranch
     const waitOf = waitLookup({ ...src.waitInputs(), tasks, discussions, phases })
-    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks, waitOf(t))), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
+    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks, waitOf(t), hasRelease)), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
     this.builtAt = this.now()
   }
 

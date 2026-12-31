@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { realGit } from '../../../src/main/artifacts/artifactGit'
 import { sessionWorktreeDirs } from '../../../src/main/git/projectArchive'
 import { ownedDirs, projectWorktreeDirs, removeWorktrees } from '../../../src/main/git/projectCleanup'
-import { MERGE_DIR_FILE, MergeDirectory, mergeNameFree, ownedMergeDir, type MergeDirDeps } from '../../../src/main/review/mergeDir'
-import { ownedParentDirs } from '../../../src/main/review/parentDirs'
+import { MERGE_DIR_FILE, MergeDirectory, type MergeDirDeps } from '../../../src/main/review/mergeDir'
+import { nameTaken, ownedAppDirs } from '../../../src/main/git/appDirs'
 import type { SessionConfig } from '../../../src/shared/types'
 
 /** 合并目录（D-161 改进一）：reviewer → merge。 */
@@ -34,19 +34,20 @@ const add = (name: string): void => void git(repo, 'worktree', 'add', '-q', ...(
 const boot = (over: Partial<MergeDirDeps> = {}): MergeDirectory =>
   new MergeDirectory({
     dir: data,
-    wanted: () => on && mergeNameFree(cfg()),
+    wanted: () => on && !nameTaken(cfg(), 'merge'),
     repo: () => repo,
+    mainBranch: () => 'develop',
     pathOf: async (n) => at(n),
     git: realGit(),
     exists: async (p) => existsSync(p),
     inUse: async () => busy,
     ensure: async (n) => {
-      if (existsSync(at(n))) return false
+      if (existsSync(at(n))) return { created: false }
       add(n)
       created.push(n)
-      return true
+      return { created: true }
     },
-    setup: async (d) => void setups.push(path.basename(d)),
+    setup: async (d) => (setups.push(path.basename(d)), undefined),
     log: (m) => void logs.push(m),
     ...over
   })
@@ -125,7 +126,7 @@ describe('搬目录', () => {
     expect(await boot().prepare()).toBe(at('reviewer'))
     expect(created).toEqual(['reviewer'])
     expect(await boot().locate()).toBe(at('reviewer'))
-    expect(ownedMergeDir(data, cfg())).toBeUndefined()
+    expect(ownedAppDirs(data, cfg())).toEqual([])
   })
 
   it('已有会话恰好叫 merge：用原来的目录', async () => {
@@ -166,6 +167,77 @@ describe('搬到一半退出，重启后接着做', () => {
   })
 })
 
+describe('依赖变了或上次初始化失败就重装', () => {
+  const commit = async (rel: string): Promise<void> => {
+    await fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true })
+    await fs.writeFile(path.join(repo, rel), `${rel}\n`)
+    git(repo, 'add', rel)
+    git(repo, 'commit', '-qm', rel)
+  }
+
+  it('主工作分支改了依赖清单或 patches/：下次使用前停到最新提交上重装', async () => {
+    await boot().prepare()
+    await commit('src/a.ts')
+    await boot().prepare()
+    expect(setups).toEqual([])
+    await commit('package.json')
+    await boot().prepare()
+    expect(setups).toEqual(['merge'])
+    expect(git(at('merge'), 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'develop'))
+    await commit('patches/dep+1.0.0.patch')
+    await boot().prepare()
+    await boot().prepare()
+    expect(setups).toEqual(['merge', 'merge'])
+  })
+
+  it('初始化失败：这次照常使用，下次重装', async () => {
+    await withDeps()
+    expect(await boot({ setup: async () => '装不上' }).prepare()).toBe(at('merge'))
+    expect(await boot().prepare()).toBe(at('merge'))
+    await boot().prepare()
+    expect(setups).toEqual(['merge'])
+  })
+
+  it('新建时初始化失败：下次重装', async () => {
+    await boot({ ensure: async (n) => (add(n), { created: true, failed: '装不上' }) }).prepare()
+    await boot().prepare()
+    expect(setups).toEqual(['merge'])
+  })
+
+  it('试合并进来的内容改了依赖：当场重装，之后回到主工作分支时再装一次', async () => {
+    const m = boot()
+    await m.prepare()
+    await m.refresh(at('merge'), ['src/a.ts'])
+    expect(setups).toEqual([])
+    await m.refresh(at('merge'), ['yarn.lock'])
+    expect(setups).toEqual(['merge'])
+    await m.prepare()
+    expect(setups).toEqual(['merge', 'merge'])
+  })
+
+  it('有未提交的改动、停在临时分支上：不动目录，下次再装', async () => {
+    await boot().prepare()
+    await commit('package.json')
+    await fs.writeFile(path.join(at('merge'), 'a.txt'), '改了\n')
+    await boot().prepare()
+    await fs.writeFile(path.join(at('merge'), 'a.txt'), 'a\n')
+    git(at('merge'), 'switch', '-q', '-c', 'review/TK-1-20260101000000')
+    await boot().prepare()
+    expect(setups).toEqual([])
+    git(at('merge'), 'switch', '-q', '--detach')
+    await boot().prepare()
+    expect(setups).toEqual(['merge'])
+  })
+
+  it('以前登记的 ready（没记装到哪个提交）：直接接着用，重装一次', async () => {
+    await boot().prepare()
+    await fs.writeFile(path.join(data, MERGE_DIR_FILE), '{"phase":"ready"}\n')
+    expect(await boot().prepare()).toBe(at('merge'))
+    await boot().prepare()
+    expect([setups, created]).toEqual([['merge'], ['merge']])
+  })
+})
+
 describe('开关', () => {
   it('没打开「app 自动合并」：一直是 reviewer 目录，不搬', async () => {
     on = false
@@ -191,7 +263,7 @@ describe('开关', () => {
 
 it('清理与归档包含 app 建的合并目录；有未提交改动的不删', async () => {
   await boot().prepare()
-  const mine = ownedMergeDir(data, cfg())
+  const mine = ownedAppDirs(data, cfg())[0]?.dir
   expect(mine).toBe(at('merge'))
   expect(projectWorktreeDirs(cfg(), ownedDirs(data, cfg()))).toContain(at('merge'))
   expect(sessionWorktreeDirs(cfg(), data)).toContainEqual({ role: 'merge', dir: at('merge') })
@@ -203,8 +275,8 @@ it('清理与归档包含 app 建的合并目录；有未提交改动的不删',
 
 it('清理与归档包含父任务目录；已经删掉的只留给费用统计', async () => {
   await fs.writeFile(path.join(data, 'parent-dirs.json'), JSON.stringify({ 'TK-1': { setupAt: 'x' }, 'TK-2': { gone: true } }))
-  expect(ownedParentDirs(data, cfg())).toEqual([{ role: 'parent-TK-1', dir: at('parent-TK-1') }])
-  expect(ownedParentDirs(data, cfg(), true).map((x) => x.role)).toEqual(['parent-TK-1', 'parent-TK-2'])
+  expect(ownedAppDirs(data, cfg(), { groups: ['parent'] })).toEqual([{ role: 'parent-TK-1', dir: at('parent-TK-1') }])
+  expect(ownedAppDirs(data, cfg(), { gone: true, groups: ['parent'] }).map((x) => x.role)).toEqual(['parent-TK-1', 'parent-TK-2'])
   expect(projectWorktreeDirs(cfg(), ownedDirs(data, cfg()))).toContain(at('parent-TK-1'))
   expect(sessionWorktreeDirs(cfg(), data)).toContainEqual({ role: 'parent-TK-1', dir: at('parent-TK-1') })
 })

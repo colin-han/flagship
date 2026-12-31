@@ -1,3 +1,4 @@
+import { isTaskClosed, occupiesWorker } from '@flagship/board-core'
 import { isAbnormalSession } from '@shared/sessionState'
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
 import { STALL_ACTIVE_MS, STALL_REVIEW_MS, stalledForMs } from '@shared/taskStall'
@@ -74,7 +75,7 @@ export const REJECTED_REPEAT_ALERT = 3
  * 其余打回（冲突、检查失败）worker 会自行处理，不显示黄 / 橙色。
  */
 export function isRejectionAlert(t: Task, now: number): boolean {
-  if (t.status !== 'rejected' && t.status !== 'in_progress') return false
+  if (!occupiesWorker(t)) return false
   if ((t.rejectionCount ?? 0) >= REJECTED_REPEAT_ALERT) return true
   if (t.status !== 'rejected') return false
   const age = now - Date.parse(t.updatedAt)
@@ -88,5 +89,5 @@ export function isAttention(item: Discussion | Task, now?: number): boolean {
 }
 
 export function isTaskDone(t: Task): boolean {
-  return t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled'
+  return isTaskClosed(t)
 }

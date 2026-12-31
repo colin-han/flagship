@@ -1,3 +1,4 @@
+import { setTaskStatus } from '../store/taskStatus'
 import { createHash } from 'node:crypto'
 import { appendFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -129,6 +130,8 @@ export interface AppMergerDeps {
   exists: (path: string) => Promise<boolean>
   /** 合并目录；create 时（没有别的在用）搬好或建好，否则只返回现在的位置，可能还不存在 */
   worktree: (create: boolean) => Promise<string>
+  /** 试合并进来的文件改了依赖时在合并目录里重装（退回 reviewer 目录时什么也不做） */
+  refreshDeps?: (dir: string, files: readonly string[], signal: AbortSignal) => Promise<void>
   parents: ParentDirs
   /** 多仓库项目的子仓库；没有子仓库时不起作用 */
   subRepos?: MergeSubRepos
@@ -950,6 +953,8 @@ export class AppMerger {
         if ((await this.out(dir, ['rev-parse', 'MERGE_HEAD'])) !== mainHead) this.abort(cur, 'moved')
         this.alive(cur)
         const staged = await this.stagedFiles(dir)
+        await this.d.refreshDeps?.(dir, staged, cur.ctl.signal)
+        this.alive(cur)
         units.push({ dir, base: main, tree: await this.out(dir, ['write-tree']), ...(fix ? { tier: 'sync', commands: syncCheckCommands(this.d.mergeChecks(), staged) } : gate === 'passed' ? this.requiredCommands() : this.commandsFor(staged)) })
       }
     }
@@ -1205,7 +1210,7 @@ export class AppMerger {
     if (t.parentId !== undefined) await this.syncProblem(t.parentId, undefined)
     this.d.onFixLanded(
       await this.d.board.editTask(taskId, this.d.appActor, `主工作分支已同步进父任务 ${t.parentId ?? ''} 的分支，继续做这个子任务`, (x) => {
-        x.status = 'in_progress'
+        setTaskStatus(x, 'in_progress', new Date(this.d.now()), 'app')
         delete x.syncFix
       })
     )

@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolvePathInput } from './project/pathInput'
 import { validSource } from '../shared/externalMessages'
+import { isCopyablePng } from '../shared/copyImage'
 import { isAbsolute } from 'node:path'
-import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../shared/ipc'
 import type { ProjectConfig } from '../shared/types'
@@ -290,6 +291,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     })
   }
   handle(IPC.listProjects, () => c.listProjects())
+  handle(IPC.copyImage, async (_e, png: unknown) => {
+    const data = parse(z.instanceof(Uint8Array).refine(isCopyablePng, '只能复制限定大小内的 PNG 图片'), png, 'png')
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(data)], { type: 'image/png' }) })])
+  })
   handle(IPC.createProject, (e, cfg: unknown, opts: unknown) => {
     const parsed: ProjectConfig = parse(projectConfig, cfg, 'cfg')
     validateSlug(parsed.slug)

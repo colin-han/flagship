@@ -1586,7 +1586,7 @@ describe('session_restart（TK-61）', () => {
       const ok = await call(tm, 'task_update', { id: 'TK-1', status: 'blocked', waitFor: { reason: '等用户拍板' } })
       expect(ok.isError).toBeFalsy()
       expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('TK-1 [blocked]')
-      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('挂起：等待 等用户拍板')
+      expect((await call(tm, 'task_list', { status: 'blocked' })).content[0].text).toContain('等用户拍板）')
       expect((await call(tm, 'task_get', { id: 'TK-1' })).content[0].text).toContain('需手动')
       expect((await call(w, 'task_claim', { id: 'TK-1' })).isError).toBe(true)
       // worker 自己名下的任务可以挂起；别的 worker 不行
@@ -1992,6 +1992,21 @@ describe('父任务与子任务', () => {
     const claimed = await textOf(await connect('p-worker'), 'task_claim', { id: 'TK-2' })
     expect(claimed).toContain('main/TK-1')
     expect(claimed).toContain('不要直接合主工作分支')
+  })
+
+  it('TK-732 父任务、子任务不能用 task_update 手动标成已合并', async () => {
+    const arch = await connect('p-architect')
+    await call(arch, 'task_create', { title: '大改动', body: 'b', priority: 'P1', tentative: false })
+    await call(arch, 'task_create', { title: '第一步', body: 'b', priority: 'P1', parent: 'TK-1' })
+    await board.dispatchTask('TK-2', 'p-worker')
+    await board.updateTask('TK-2', 'p-worker', { status: 'review' })
+    expect(await textOf(arch, 'task_update', { id: 'TK-2', status: 'merged' })).toContain('不能手动标为已合并')
+    expect((await board.getTask('TK-2')).status).toBe('review')
+    await board.updateTask('TK-2', 'flagship', { status: 'merged' })
+    await board.dispatchTask('TK-1', 'p-worker')
+    await board.updateTask('TK-1', 'p-worker', { status: 'review' })
+    expect(await textOf(arch, 'task_update', { id: 'TK-1', status: 'merged' })).toContain('不能手动标为已合并')
+    expect((await board.getTask('TK-1')).status).toBe('review')
   })
 
   it('worker 不能建父任务或子任务；尝试性改回普通只有用户可以；外面的任务不能依赖子任务', async () => {
