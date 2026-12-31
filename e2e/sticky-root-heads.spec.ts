@@ -179,3 +179,68 @@ test('点击标题：已展开且内容在可视区 → 折叠；已折叠 → �
     return body.getBoundingClientRect().bottom > panel.getBoundingClientRect().top + 30
   })).toBe(true)
 })
+
+/**
+ * 固定标题之间的缝（TK-719）：只看「贴顶固定」的元素（页签栏与各根标题的 top 已生效、位置确实等于 top），
+ * 按 DOM 顺序，相邻两个的缝 = 后一个顶边 - 前一个底边（负数是重叠，同样算错）。贴在一起是 0。
+ * 修复前最大 0.5px（缩放 100%）、缩放 +1 以上 0.3px；修复后残留最多 0.06px（浏览器按 1/64 px 对齐的舍入），
+ * 不到一个设备像素的一半，阈值取 0.1px。
+ */
+const SEAM_PX = 0.1
+const seamReport = (page: Page, sel: string) =>
+  page.evaluate(([s, px]) => {
+    const c = document.querySelector<HTMLElement>(s)
+    if (c === null) throw new Error(`没有 ${s}`)
+    const cr = c.getBoundingClientRect()
+    const top0 = cr.top + c.clientTop
+    const pinned = [...c.children].find((el): el is HTMLElement => el instanceof HTMLElement && getComputedStyle(el).position === 'sticky' && !el.classList.contains('root-head'))
+    const stuck = (h: HTMLElement): boolean => h.style.top !== '' && Math.abs(h.getBoundingClientRect().top - (top0 + parseFloat(h.style.top))) < 0.5
+    const stack = [...(pinned ? [pinned] : []), ...c.querySelectorAll<HTMLElement>('.root-head')].filter((h) => h.getBoundingClientRect().height > 0 && (h === pinned || stuck(h)))
+    const gaps: number[] = []
+    for (let i = 1; i < stack.length; i++) {
+      const gap = stack[i].getBoundingClientRect().top - stack[i - 1].getBoundingClientRect().bottom
+      if (Math.abs(gap) > px) gaps.push(Math.round(gap * 100) / 100)
+    }
+    return gaps
+  }, [sel, SEAM_PX] as const)
+
+test('缩放后固定标题之间没有缝（TK-719）：界面缩放 -1、0、0.5、1，各个滚动位置', async () => {
+  const { window, electronApp } = app
+  const setZoom = (level: number): Promise<void> =>
+    electronApp.evaluate(({ BrowserWindow }, lvl) => {
+      const w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed())
+      w?.webContents.setZoomLevel(lvl)
+    }, level)
+  try {
+    const found: string[] = []
+    for (const level of [-1, -0.5, 0, 0.5, 1, 1.5, 2]) {
+      await setZoom(level)
+      for (const sel of ['.right-panel', '.sidebar-list']) {
+        for (const ratio of [0, 0.3, 0.5, 0.7, 1]) {
+          await scrollTo(window, sel, ratio)
+          const gaps = await seamReport(window, sel)
+          if (gaps.length > 0) found.push(`zoom=${level} ${sel} ratio=${ratio} gaps=${gaps.join(',')}`)
+          if (sel === '.right-panel' && ratio === 0.5 && (level === 0 || level === 0.5)) {
+            await window.locator('.right-panel').screenshot({ path: screenshotPath(`sticky-root-heads-right-zoom-${level}`) })
+          }
+        }
+      }
+    }
+    expect(found, '固定标题之间的缝').toEqual([])
+
+    // 页签栏高度变了（如计数标记出现），没有缩放、没有窗口尺寸变化：固定标题也要跟着重新定位（TK-719）
+    const tabsHead = '.right-panel-head'
+    await window.evaluate((s) => {
+      const el = document.querySelector<HTMLElement>(s)
+      if (el !== null) el.style.paddingBottom = '9.4px'
+    }, tabsHead)
+    await scrollTo(window, '.right-panel', 0.5)
+    await expect.poll(() => seamReport(window, '.right-panel').then((g) => g.length), { timeout: 5_000 }).toBe(0)
+    await window.evaluate((s) => {
+      const el = document.querySelector<HTMLElement>(s)
+      if (el !== null) el.style.paddingBottom = ''
+    }, tabsHead)
+  } finally {
+    await setZoom(0)
+  }
+})
