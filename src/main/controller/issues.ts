@@ -1,3 +1,4 @@
+import type { EventAction } from '../../shared/eventAction'
 import { join } from 'node:path'
 import type { FlagshipEvent } from '../../shared/types'
 import { writeFileAtomic, withLock } from '../store/atomicFile'
@@ -29,6 +30,8 @@ export interface IssueReportInput {
   trackedBy?: string[]
   /** 用户输入未送达这类事件需要带输入编号（界面的「重新发送」入口挂在气泡上） */
   inputSeq?: number
+  /** 事件的结构化动作（巡检告警、失败类别） */
+  action?: EventAction
 }
 
 export interface IssuesDeps {
@@ -184,7 +187,7 @@ export class IssuesService {
             ...(repeat ? { repeat } : {})
           }
     try {
-      return await this.deps.events.append(e)
+      return await this.deps.events.append(input.action ? { ...e, action: input.action } : e)
     } catch (err) {
       this.deps.log?.(`写入 ${kind} 事件失败：${err instanceof Error ? err.message : String(err)}`)
       return undefined
@@ -197,7 +200,7 @@ export class IssuesService {
       delete state.issues[issueKey]
     })
     await this.deps.events
-      .append({ actor: 'flagship', kind: 'notice', level: 'info', issueKey, text: `${text}（已恢复）` })
+      .append({ actor: 'flagship', kind: 'notice', level: 'info', issueKey, text: `${text}（已恢复）`, action: { type: 'recovered' } })
       .catch((e: unknown) => this.deps.log?.(`写入恢复事件失败：${e instanceof Error ? e.message : String(e)}`))
   }
 

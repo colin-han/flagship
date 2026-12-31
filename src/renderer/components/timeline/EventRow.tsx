@@ -11,6 +11,7 @@ import { eventCopyMarkdown } from '../../messageMenu'
 import { monitorEventAction } from '../../monitorLogic'
 import type { Route } from '../../routing'
 import { useStore } from '../../store'
+import { eventAction, stripRecovered } from '@shared/eventAction'
 import { isRecoveredNotice, repeatLabel, type EventLevel } from '../../timelineGroups'
 import { anchorOffsetFor, tickMenuAnchor, type MenuAnchorOffset } from '../../timelineFollow'
 import { cornerObjects, shownText } from '../../timelineLayout'
@@ -43,6 +44,11 @@ export interface RowState {
   inConversation?: boolean
   /** 组内的追问输入（TK-482） */
   followUp?: boolean
+}
+
+const isRejectedMerge = (e: FlagshipEvent): boolean => {
+  const a = e.kind === 'merge_result' ? eventAction(e) : undefined
+  return a?.type === 'merge' && a.result === 'rejected'
 }
 
 function Highlighted({ text }: { text: string }): React.JSX.Element {
@@ -201,7 +207,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
     const first = text.split('\n')[0] as string
     return (
       <div className="event-text event-oneline" title={text}>
-        <Highlighted text={recovered ? `已恢复 · ${first.replace(/（已恢复）$/, '').replace(/^已恢复[:：]?\s*/, '')}` : first} />
+        <Highlighted text={recovered ? `已恢复 · ${stripRecovered(first)}` : first} />
       </div>
     )
   }
@@ -252,7 +258,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
         {isMessage && event.body !== undefined ? null : <span className="event-kind">{event.kind}</span>}
         {ownNo !== undefined && view.scope?.startsWith('TK-') ? <span className="hint">#{ownNo}</span> : null}
         {inScope && event.delivery ? <span className="hint" data-testid="comment-delivery">{event.delivery}</span> : null}
-        {event.kind === 'merge_result' && event.text.includes('被驳回') ? <span className="tag tag-neutral">打回</span> : null}
+        {isRejectedMerge(event) ? <span className="tag tag-neutral">打回</span> : null}
         {fromUser && event.movedFrom ? <span className="route-badge moved-from">从 {event.movedFrom} 移来</span> : null}
         {fromUser && movedTo !== undefined ? <span className="route-badge moved-to">已移到 {movedTo}</span> : null}
         {canMove ? <MoveToProject seq={event.seq} /> : null}

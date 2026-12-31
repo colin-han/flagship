@@ -193,7 +193,7 @@ export class MainTasks {
     })
     if (!applied) return
     if (choice === 'land') return this.d.onConfirmed()
-    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回：${text}` })
+    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回：${text}`, action: { type: 'merge', result: 'rejected' } })
     this.d.notifyArchitect(
       `main-confirm:${t.id}:${discussion}`,
       choice === 'rework'

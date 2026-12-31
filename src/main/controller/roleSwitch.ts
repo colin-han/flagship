@@ -72,7 +72,7 @@ export class RoleSwitchService {
     const names = roles.filter((r) => ctx.sessionNames[r] !== undefined)
     this.pushSessions(ctx)
     await ctx.events
-      .append({ actor, kind: 'session_status', text: names.length === 0 ? (on ? switchedOnText(key) : `已关闭「${label}」`) : on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行` })
+      .append({ actor, kind: 'session_status', text: names.length === 0 ? (on ? switchedOnText(key) : `已关闭「${label}」`) : on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行`, action: { type: 'role_switch', key, on } })
       .catch((e: unknown) => console.error('[开关] 写入事件失败：', errMsg(e)))
     if (on) {
       await this.hooks[key].onEnabled?.(ctx)

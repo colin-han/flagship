@@ -953,7 +953,7 @@ export class ContextFactory {
     ctx.lastBridgeError = msg
     // 注入失败已自动排队稍后重试（本机看板 TK-27）：降为 notice，不标红
     ctx.issues
-      .report({ text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}`, ref: ctx.triageName, issueKey: 'triage-inject', level: 'warn', autoHandled: '已保留在队列中，稍后重试' })
+      .report({ text: `向 ${ctx.triageName} 注入消息失败（已保留在队列中，稍后重试）：${msg}`, ref: ctx.triageName, issueKey: 'triage-inject', level: 'warn', autoHandled: '已保留在队列中，稍后重试', action: { type: 'failure', what: 'inject' } })
       .catch((err: unknown) => console.error('[TriageBridge] 写入事件失败：', errMsg(err)))
   }
 }

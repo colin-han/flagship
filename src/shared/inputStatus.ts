@@ -1,5 +1,5 @@
 import type { FlagshipEvent } from './types'
-import { deliveredWhileBusy, type Routing } from './routing'
+import type { Routing } from './routing'
 
 /**
  * 主入口输入下方的处理状态（D-96 M3，纯显示，不改变投递）：
@@ -92,7 +92,7 @@ export function deriveInputStatuses(events: readonly FlagshipEvent[], routing: P
     const res = all?.findLast((e) => !e.ack) ?? all?.at(-1) // 同一输入多条回应时取最新的结果；只有「先回一句」时取最新一句
     const who = res?.inputSeq === undefined ? target : res.actor || target
     if (res) out.set(input.seq, res.ack ? { kind: 'processing', target: who, seq: res.seq, ...refOf(res) } : toStatus(res, who))
-    else out.set(input.seq, busy.has(target) ? { kind: deliveredWhileBusy(last) ? 'busy' : 'working', target } : { kind: 'routed', target })
+    else out.set(input.seq, busy.has(target) ? { kind: last.busy ? 'busy' : 'working', target } : { kind: 'routed', target })
   }
   return out
 }

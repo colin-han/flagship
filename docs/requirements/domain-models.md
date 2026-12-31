@@ -74,6 +74,27 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 - 「正在打字 / 有对话框就先不写」目前只有外部消息做：它不论忙闲都立即写，来源是外部程序，宁可晚到（`external-messages.md` 第 3 节）。注入队列只在空闲时写，停在提问 / 权限提示的会话状态是 `waiting`，不会写入；`user` 类忙碌时写出也要求状态是 `busy`。空闲或忙碌时输入框里的草稿没有检查，是否要补未定。
 - 守护测试 `tests/main/project/deliveryGuard.test.ts`：直接入队、直接写终端、自己传开关、手写前缀都会失败；确有理由的在测试里登记。
 
+## 模型 2：时间线事件（TK-730）
+
+**在哪**：`src/shared/eventAction.ts`。
+
+**负责什么**：一条事件「发生了什么」。事件的 `action` 字段（`EventAction`，随事件存进时间线数据库的 `data` 列，表结构不变）记类型和要用到的值，例如派单、确认接受、状态从哪到哪、合并或打回、讨论状态、转发给谁、失败类别、巡检告警。`text` 只用于显示。
+
+**怎么用**：
+
+- **读**：一律 `eventAction(e)`，不匹配 `e.text`。任务流转用 `shared/taskFlow.ts` 的 `taskFlowStep`。
+- **写**：写事件时填 `action`。没有合适的类型，就在 `EventAction` 里加一种。
+- **旧记录**：没有 `action` 的，由 `eventAction.ts` 里的兜底按当时的文字转换，不改写已有数据。兜底里的文字是历史记录写过的，改现在的文案时不用动它，也不要为新事件往里加规则。
+
+**自动检查**：`tests/main/eventTextGuard.test.ts` 用类型检查器找出兜底文件之外匹配 `FlagshipEvent.text` 的代码，出现就失败；确实不是识别事件的登记在该测试的 `ALLOWED` 里并写明理由。`tests/main/eventAction.test.ts` 核对新事件、旧文字事件、改过文案的事件结果一致。
+
+**仍按文字判断的**：
+
+- 送达记录（`deliveries` 表）的「收件人正忙」：那张表只有说明文字，没有单独的列（`isBusyNote`）。
+- 旧的例行会话状态在 SQLite 里按通配符过滤（`ROUTINE_STATUS_GLOBS`）。
+- 调研结果按正文里的标记防止重复发送；右键菜单从正文里取 TK-n / D-n。这两处读的是内容，不是识别事件。
+- `packages/dsh-plugin` 写的讨论事件还没有 `action`，走兜底；它写的文字不变就认得出。
+
 ## 需要统一的说法
 
 - **任务状态名称**：以任务列表现在的显示为准，即「待发布」和「已完成」，搜索和总协调者跟着改。

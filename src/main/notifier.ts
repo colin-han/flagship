@@ -1,5 +1,6 @@
 import type { FlagshipEvent } from '../shared/types'
-import { STUCK_USER_LABEL, WATCHDOG_PREFIX } from './watchdog'
+import { eventAction } from '../shared/eventAction'
+import { WATCHDOG_PREFIX } from './watchdog'
 import { AGENT_CONFIRM_PREFIX, AGENT_NOTIFY_REF_PREFIX } from '../shared/agentControl'
 
 /** 一条待发的系统通知。ref 是点击后在详情抽屉打开的对象：讨论 D-n、任务 TK-n 或 `session:<会话名>`。 */
@@ -12,10 +13,6 @@ export interface NotificationCandidate {
 }
 
 const USER_ACTOR = 'user'
-/** 与 setupEventText('主工作目录', …) 的开头一致 */
-const INTEGRATION_SETUP_FAILED = 'worktree 初始化失败（主工作目录）'
-/** 改名前（集成目录）写入的旧事件文字，兼容仍在事件日志里的记录 */
-const LEGACY_INTEGRATION_SETUP_FAILED = 'worktree 初始化失败（集成目录）'
 
 /**
  * 事件 → 通知（同步可判定的三类）：讨论变为 needs-user、合并被驳回（冲突或检查失败）、会话失败 / 环境自检不一致。
@@ -23,24 +20,25 @@ const LEGACY_INTEGRATION_SETUP_FAILED = 'worktree 初始化失败（集成目录
  */
 export function classifyEvent(e: FlagshipEvent, projectName: string, sessionNames: ReadonlySet<string>): NotificationCandidate | undefined {
   if (e.actor === USER_ACTOR) return undefined
+  const action = eventAction(e)
   switch (e.kind) {
     case 'discussion_status': {
-      if (!e.ref || !/状态变为 needs-user\b/.test(e.text)) return undefined
+      if (!e.ref || action?.type !== 'discussion_status' || action.to !== 'needs-user') return undefined
       return needsUserCandidate(e.ref, projectName, e.text)
     }
     case 'merge_result': {
-      if (!e.ref || !e.text.includes('被驳回')) return undefined
+      if (!e.ref || action?.type !== 'merge' || action.result !== 'rejected') return undefined
       return { key: `merge:${e.ref}`, title: `${projectName}：合并失败`, body: e.text, ref: e.ref }
     }
     case 'agent_request': {
       // agent 操控（TK-356）：等用户确认的请求（免确认执行的不通知）；点击打开项目窗口，弹窗自动出现
-      if (!e.ref || !e.text.startsWith(AGENT_CONFIRM_PREFIX)) return undefined
-      return { key: `agent:${e.ref}`, title: `${projectName}：agent 请求确认（${e.ref}）`, body: e.text.slice(AGENT_CONFIRM_PREFIX.length), ref: `${AGENT_NOTIFY_REF_PREFIX}${e.ref}` }
+      if (!e.ref || action?.type !== 'agent_confirm') return undefined
+      return { key: `agent:${e.ref}`, title: `${projectName}：agent 请求确认（${e.ref}）`, body: stripPrefix(e.text, AGENT_CONFIRM_PREFIX), ref: `${AGENT_NOTIFY_REF_PREFIX}${e.ref}` }
     }
     case 'session_env_mismatch':
       return e.ref ? sessionCandidate(e.ref, projectName, `环境自检不一致：${e.text}`) : undefined
     case 'session_status': {
-      if (!e.ref || !/→ failed$/.test(e.text.trim())) return undefined
+      if (!e.ref || action?.type !== 'session_state' || action.to !== 'failed') return undefined
       return sessionCandidate(e.ref, projectName, e.text)
     }
     case 'notice': {
@@ -50,21 +48,24 @@ export function classifyEvent(e: FlagshipEvent, projectName: string, sessionName
     }
     case 'error': {
       // 巡检告警（watchdog）：`巡检：<标签>：<详情>`，ref 是出问题的会话（项目级问题挂在 triage 名下）。
-      if (e.text.startsWith(WATCHDOG_PREFIX) && e.ref) {
-        const [label, ...rest] = e.text.slice(WATCHDOG_PREFIX.length).split('：')
+      if (action?.type === 'watchdog' && e.ref) {
+        const { label } = action
         return { key: `watchdog:${e.ref}:${label}`, // 「长时间卡住」详情里已写显示名，标题不再带内部会话名（TK-537）
-        title: label === STUCK_USER_LABEL ? `${projectName}：${label}` : `${projectName}：${label}（${e.ref}）`, body: rest.join('：'), ref: `session:${e.ref}` }
+        title: action.stuckUser ? `${projectName}：${label}` : `${projectName}：${label}（${e.ref}）`, body: stripPrefix(e.text, `${WATCHDOG_PREFIX}${label}：`), ref: `session:${e.ref}` }
       }
+      const failure = action?.type === 'failure' ? action.what : undefined
       // 主工作目录初始化失败（TK-607）：不挂在某个会话上，点击只打开项目（原因在项目设置里看）
-      if (e.text.startsWith(INTEGRATION_SETUP_FAILED) || e.text.startsWith(LEGACY_INTEGRATION_SETUP_FAILED)) return { key: 'integration-setup', title: `${projectName}：主工作目录初始化失败`, body: e.text, ref: '' }
+      if (failure === 'integration_setup') return { key: 'integration-setup', title: `${projectName}：主工作目录初始化失败`, body: e.text, ref: '' }
       // 会话启动失败（状态直接置为 failed，不一定有 session_status 事件）。
-      if (!e.ref || !sessionNames.has(e.ref) || !(e.text.includes('启动失败') || e.text.includes('初始化失败'))) return undefined
+      if (!e.ref || !sessionNames.has(e.ref) || (failure !== 'session_start' && failure !== 'session_setup')) return undefined
       return sessionCandidate(e.ref, projectName, e.text)
     }
     default:
       return undefined
   }
 }
+
+const stripPrefix = (text: string, prefix: string): string => text.replace(prefix, '')
 
 export function needsUserCandidate(discussionId: string, projectName: string, detail: string): NotificationCandidate {
   return { key: `discussion:${discussionId}`, title: `${projectName}：${discussionId} 等你回复`, body: detail, ref: discussionId }
