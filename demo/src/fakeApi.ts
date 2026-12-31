@@ -37,7 +37,7 @@ export interface FakeApi {
   calls(): number
 }
 
-/** 需要用户回复、且当前没打开着的讨论算未读，其余已读。 */
+/** 需要用户回复、且当前没打开着的话题算未读，其余已读。 */
 export function readsOf(frame: DemoFrame): DiscussionReads {
   return Object.fromEntries(frame.world.discussions.filter((d) => d.status !== 'needs-user' || frame.ui.detail === d.id).map((d) => [d.id, Number.MAX_SAFE_INTEGER]))
 }

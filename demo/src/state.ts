@@ -116,7 +116,7 @@ function applyChange(w: Draft, c: DemoChange): Draft {
     }
     case 'reply': {
       const cur = w.discussions.find((d) => d.meta.id === c.id)
-      if (!cur) throw new Error(`还没有讨论 ${c.id}`)
+      if (!cur) throw new Error(`还没有话题 ${c.id}`)
       let body = c.body
       if (c.answers) {
         const form = lastForm(cur)

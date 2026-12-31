@@ -58,7 +58,7 @@ export interface DemoBeat {
   holdMs?: number
 }
 
-/** composer = 主入口输入框；setup = 建项目助手的输入框；detail = 打开着的讨论 / 任务的回复框；form = 选择题表单的补充说明；form-other = 表单里已选中的「其他」（先用 click 选中） */
+/** composer = 主入口输入框；setup = 建项目助手的输入框；detail = 打开着的话题 / 任务的回复框；form = 选择题表单的补充说明；form-other = 表单里已选中的「其他」（先用 click 选中） */
 export type TypingTarget = 'composer' | 'setup' | 'detail' | 'form' | 'form-other'
 
 /** 界面上的一块区域：CSS 选择器；text 给出时取包含这段文字的第一个 */
@@ -84,9 +84,9 @@ export type DemoChange =
   | { op: 'resource'; set: { pending?: ResourcePendingCard[]; snapshot?: ResourceSnapshot } }
   /** 时间线事件；编号与时间自动填。inputSeq 写 -1 表示回应最近一条用户输入 */
   | { op: 'event'; event: Omit<FlagshipEvent, 'seq' | 'ts'> & { ts?: string } }
-  /** 新建或修改讨论；topic 是主题正文（markdown） */
+  /** 新建或修改话题；topic 是正文（markdown） */
   | { op: 'discussion'; id: string; set: Partial<Omit<Discussion, 'id' | 'body' | 'pendingQuestions'>> & { topic?: string } }
-  /** 讨论里追加一条。questions = 附选择题表单；answers = 回答最近一张表单（body 作为补充说明） */
+  /** 话题里追加一条。questions = 附选择题表单；answers = 回答最近一张表单（body 作为补充说明） */
   | { op: 'reply'; id: string; author: string; body: string; questions?: FormQuestion[]; answers?: FormAnswers; status?: Discussion['status'] }
   /** 新建或修改任务 / 阶段 */
   | { op: 'task'; id: string; set: Partial<Omit<Task, 'id'>> }
