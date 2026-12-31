@@ -5025,7 +5025,10 @@ describe('app 自动合并的开关（TK-557）', () => {
   })
 
   it('有子仓库时不能打开「app 自动合并」', async () => {
-    await new ProjectStore(paths).save({ ...project('alpha'), subRepos: [{ path: 'libs/web' }] })
+    const store = new ProjectStore(paths)
+    const cfg = await store.get('alpha')
+    if (!cfg) throw new Error('no cfg')
+    await store.save({ ...cfg, subRepos: [{ path: 'libs/web' }] })
     await controller.openProject(1, 'alpha')
     await expect(controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })).rejects.toThrow('有子仓库的项目不能打开「app 自动合并」')
   })
