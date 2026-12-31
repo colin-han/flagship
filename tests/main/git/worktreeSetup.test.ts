@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,8 @@ import {
   WorktreeSetupService,
   type SetupChild,
   type SetupResult,
-  type SetupSpawn
+  type SetupSpawn,
+  type WorktreeSetupServiceOptions
 } from '../../../src/main/git/worktreeSetup'
 import { resolveAppPaths } from '../../../src/main/paths'
 import type { ProjectConfig } from '../../../src/shared/types'
@@ -171,6 +172,21 @@ describe('WorktreeSetupService', () => {
     await svc.ensure(git, cfg(), { role: 'worker-2', cwd: 'worktree' }, resolved)
     await svc.ensure(git, cfg(), { role: 'reviewer', cwd: 'integration' }, { dir: '/wt/integration', branch: 'main' })
     expect(calls.map((c) => c.requireBranch)).toEqual([false, true])
+  })
+
+  it('执行期间登记进程，结束后清掉；重启清理不碰正在跑的', async () => {
+    const dir = join(paths().projectDir('proj'), 'setup-procs')
+    const during: number[] = []
+    const run: WorktreeSetupServiceOptions['run'] = async (o) => {
+      o.onSpawn?.(999_999_999, 't')
+      during.push((await readdir(dir)).length)
+      await svc.recover('proj')
+      during.push((await readdir(dir)).length)
+      return { ok: true, logFile: 'l' }
+    }
+    const svc = new WorktreeSetupService({ paths: paths(), run, env: {}, home: '/h' })
+    await svc.run(cfg({ command: './b.sh' }), { role: 'worker-2' }, '/wt/worker-2')
+    expect([during, await readdir(dir)]).toEqual([[1, 1], []])
   })
 
   it('命令、超时、cwd、环境与日志路径正确；未配置时不执行', async () => {

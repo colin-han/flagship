@@ -5,8 +5,7 @@ import { ACTIVITY_ROLE, ACTIVITY_SESSION, COORDINATOR_COST_SLUG, JEV_EVAL_ROLE, 
 import { COORDINATOR_NAME } from '../../shared/coordinator'
 import { isMonitor, roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
-import { ownedMergeDir } from '../review/mergeDir'
-import { ownedParentDirs } from '../review/parentDirs'
+import { ownedAppDirs } from '../git/appDirs'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
 import type { MinuteRow } from './minuteStore'
@@ -179,7 +178,7 @@ export class CostService {
           const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
           // app 建的目录：关掉「app 自动合并」、父任务目录删除之后，全量重算仍要能找到以前的用量
           const projectDir = this.deps.projectDir(cfg.slug)
-          for (const d of [ownedMergeDir(projectDir, current()), ...ownedParentDirs(projectDir, current(), true).map((x) => x.dir)]) if (d !== undefined) cwds.add(d)
+          for (const d of ownedAppDirs(projectDir, current(), { gone: true, groups: ['merge', 'parent'] })) cwds.add(d.dir)
           if (current().setupAssistantSession) {
             cwds.add(current().repoPath) // 建项目助手的 cwd 是所选仓库（TK-475）
             // 助手中途换过仓库（TK-481）：换仓库前的 transcript 在旧仓库的目录里
