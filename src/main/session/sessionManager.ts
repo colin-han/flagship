@@ -784,7 +784,9 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     rt.status = 'failed'
     rt.error = reason
-    await this.logEvent('error', rt.name, reason, undefined, failed('session_start')).catch(() => undefined)
+    // 不填 action：reason 里带的是最后一次失败的原始说明（claude / git 的报错等），只有它本身是启动或初始化失败时才归类、通知，
+    // 而这类信息只在文字里（进程重启抛出的错误没有类型），所以交给 eventAction 的兜底识别
+    await this.logEvent('error', rt.name, reason).catch(() => undefined)
     this.emitChange()
   }
 

@@ -98,7 +98,7 @@ function boot(events: FlagshipEvent[] = []): Rig {
     contexts: new Map([['demo', ctx]]),
     requireBound: () => ctx,
     wakeSession: (c: ProjectContext, name: string) => void injection.wakeSession(c, name),
-    injectorFor: (c: ProjectContext, name: string) => injection.injectorFor(c, name)
+    deliver: (...a: Parameters<InjectionService['deliver']>) => injection.deliver(...a)
   } as unknown as UserInputServiceHost
   return { svc: new UserInputService(host), injection, ctx, written, events, alerts }
 }
@@ -216,7 +216,7 @@ describe('排队超时', () => {
 describe('app 事件', () => {
   it('收件人 busy 时仍排队，空闲后才写出', () => {
     const rig = boot()
-    rig.injection.injectorFor(rig.ctx, 'demo-architect').enqueueOnce('task-review', '[flagship-event] 例行走查')
+    rig.injection.injectorFor(rig.ctx, 'demo-architect').enqueueOnce('task-review', '[flagship-event] 例行走查', 'reminder')
     expect(rig.written).toHaveLength(0)
     status = 'idle'
     rig.injection.flushInjectors(rig.ctx)

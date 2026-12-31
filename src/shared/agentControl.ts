@@ -2,6 +2,7 @@
  * agent 操控 Flagship（D-67 / TK-356）：写入类 MCP 调用先生成待确认请求 C-n，由用户在界面上允许后 app 执行。
  * 详见 docs/requirements/agent-control.md。
  */
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 /** 风险级别：R1 本项目、可逆（可 30 分钟免确认）；R2 高风险（始终逐次确认） */
 export type AgentLevel = 'R1' | 'R2'
@@ -144,7 +145,7 @@ export function sameJson(a: JsonValue | undefined, b: JsonValue | undefined): bo
 
 /** 注入给调用会话的结果事件文本（`[flagship-event] C-n …`） */
 export function agentResultMessage(r: AgentRequest): string {
-  const head = `[flagship-event] ${r.id}（${r.tool}）`
+  const head = `${FLAGSHIP_EVENT} ${r.id}（${r.tool}）`
   switch (r.status) {
     case 'approved':
       return `${head} ${r.decidedBy === 'grant' ? `已执行（免确认：沿用 ${r.viaGrant ?? ''} 的授权）` : '已允许并执行'}${r.note ? `；用户备注：${r.note}` : ''}。${r.result ?? ''}`

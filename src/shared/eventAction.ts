@@ -21,8 +21,9 @@ export type FailureKind =
   | 'reconcile'
   | 'poll'
   | 'sessions_file'
+  /** 只用于识别旧记录：现在没有代码写安装失败的事件 */
   | 'install'
-  /** 停止一个本来就不存在的后台会话：无害，不告警 */
+  /** 停止一个本来就不存在的后台会话：无害，不告警。只用于识别旧记录，现在这种情况不记事件 */
   | 'harmless'
 
 export type EventAction =

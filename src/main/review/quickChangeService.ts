@@ -15,6 +15,7 @@ import type { QuickCheckRunner } from './quickCheckRunner'
 import type { ReviewService } from './reviewService'
 import type { ReviewSnapshot } from './reviewSnapshot'
 import { shortSha } from './reviewText'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 小改动直改（docs/requirements/quick-change.md §2 / §4–6）：Architect 在独立分支上改完，app 统计规模、运行检查、开审查讨论；
@@ -167,7 +168,7 @@ export class QuickChangeService {
   }
 
   private notify(id: string, text: string): void {
-    this.d.notifyArchitect(`quick:${id}:${this.d.now()}:${++this.seq}`, `[flagship-event] 直改 ${id}：${text}`)
+    this.d.notifyArchitect(`quick:${id}:${this.d.now()}:${++this.seq}`, `${FLAGSHIP_EVENT} 直改 ${id}：${text}`)
   }
 
   // ---------- git ----------

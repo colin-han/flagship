@@ -21,7 +21,6 @@ beforeEach(async () => {
     board,
     appActor: 'flagship',
     reviewer: () => 'p-reviewer',
-    wake: (n) => void calls.push(`wake ${n}`),
     enqueue: (n, key, text) => void calls.push(`send ${n} ${key.split(':').slice(0, 4).join(':')} ${text}`),
     log: () => undefined
   })
@@ -72,13 +71,12 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect((await board.getTask(other.id)).body).not.toContain('用户在 D-1 回复')
   })
 
-  it('通知：有负责人的先唤醒再投递（带任务号与讨论号）；review 中的负责人与 reviewer 都通知；没负责人的只记进展', async () => {
+  it('通知：投递给有负责人的（带任务号与讨论号）；review 中的负责人与 reviewer 都通知；没负责人的只记进展', async () => {
     await board.createDiscussion({ title: '方案', body: '主题', needsUser: false, createdBy: 'p-architect' })
     const doing = await taskIn('in_progress', 'w1')
     const review = await taskIn('review', 'w2')
     await taskIn('todo')
     await sync.onUserReply({ id: 'D-1', title: '方案' }, '补充')
-    expect(calls.filter((c) => c.startsWith('wake'))).toEqual(['wake w1', 'wake w2', 'wake p-reviewer'])
     const sends = calls.filter((c) => c.startsWith('send'))
     expect(sends).toHaveLength(3)
     expect(sends[0]).toContain(`send w1 discussion-sync:reply:D-1:${doing.id}`)
@@ -86,8 +84,6 @@ describe('讨论 → 任务同步（D-95，TK-468）', () => {
     expect(sends[1]).toContain(`send w2 discussion-sync:reply:D-1:${review.id}`)
     expect(sends[2]).toContain(`send p-reviewer discussion-sync:reply:D-1:${review.id}-review`)
     expect(sends[2]).toContain(`${review.id} 正在 review`)
-    // 唤醒在投递之前
-    expect(calls.indexOf('wake w1')).toBeLessThan(calls.findIndex((c) => c.startsWith('send w1')))
   })
 
   it('定论：md 主题的结论段追加到关联任务并通知负责人；只在进入 settled 时触发一次', async () => {

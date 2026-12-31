@@ -3,6 +3,7 @@ import type { Task } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { parseTaskLog } from './zombieTasks'
 import { asArray, readDataFile } from '../store/dataFile'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** 通知送达后这么久还没处理，再提醒 architect 一次（TK-563）。 */
 export const REMIND_MS = 15 * 60_000
@@ -48,16 +49,16 @@ function summary(t: Pick<Task, 'body'>): string {
 function noticeMessage(w: Wait, t: Task): string {
   if (w.why) {
     const head = w.why === 'satisfied' ? `其他等待条件都满足了，还剩 app 判断不了的一件：${w.reason}。不会自动开工` : `只写了要等的事，超过 3 天没有变化：${w.reason}`
-    return `[flagship-event] ${t.id}《${t.title}》请你核对：${head}。最新进展——${summary(t)}。已经可以做就 task_update status="todo" 解除，还要等就保持或改挂起条件。`
+    return `${FLAGSHIP_EVENT} ${t.id}《${t.title}》请你核对：${head}。最新进展——${summary(t)}。已经可以做就 task_update status="todo" 解除，还要等就保持或改挂起条件。`
   }
   return (
-    `[flagship-event] ${t.id}《${t.title}》被负责人 ${w.by} 挂起，需要你处理（这类挂起不会自动解除）。原因：${w.reason}。最新进展——${summary(t)}。` +
+    `${FLAGSHIP_EVENT} ${t.id}《${t.title}》被负责人 ${w.by} 挂起，需要你处理（这类挂起不会自动解除）。原因：${w.reason}。最新进展——${summary(t)}。` +
     `请 task_get 后处理：解除挂起（task_update status="todo"）、改挂起条件，或追加进展说明在等什么；处理过一次就不再提醒。`
   )
 }
 
 function remindMessage(w: Wait, t: Task): string {
-  return `[flagship-event] 提醒：${t.id}《${t.title}》挂起等你处理，通知送达已 ${REMIND_MS / 60_000} 分钟还没有更新。原因：${w.reason}。请处理或用 task_update 追加进展说明。`
+  return `${FLAGSHIP_EVENT} 提醒：${t.id}《${t.title}》挂起等你处理，通知送达已 ${REMIND_MS / 60_000} 分钟还没有更新。原因：${w.reason}。请处理或用 task_update 追加进展说明。`
 }
 
 /**

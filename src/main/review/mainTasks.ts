@@ -5,6 +5,7 @@ import { parseNumstat } from '../git/taskChanges'
 import { worktreeBranches } from '../git/reviewLanding'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 父任务与子任务（docs/requirements/subtasks.md）里由 app 做的两件事：
@@ -196,8 +197,8 @@ export class MainTasks {
     this.d.notifyArchitect(
       `main-confirm:${t.id}:${discussion}`,
       choice === 'rework'
-        ? `[flagship-event] ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在父任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
-        : `[flagship-event] ${t.id}《${t.title}》：${text}。父任务和没完成的子任务已取消`
+        ? `${FLAGSHIP_EVENT} ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在父任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
+        : `${FLAGSHIP_EVENT} ${t.id}《${t.title}》：${text}。父任务和没完成的子任务已取消`
     )
   }
 

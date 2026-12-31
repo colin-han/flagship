@@ -89,7 +89,7 @@ function setup(initial: SessionStatus | undefined): { inj: SessionInjector; writ
 describe('SessionInjector', () => {
   it('空闲时立即写出（bracketed paste + 回车）', () => {
     const { inj, writes } = setup('idle')
-    expect(inj.enqueueOnce('k', 'hello')).toBe(true)
+    expect(inj.enqueueOnce('k', 'hello', 'reminder')).toBe(true)
     expect(writes).toEqual([{ name: 'p-task-manager', text: wrapInput('hello') }])
     expect(inj.pending).toBe(0)
   })
@@ -97,7 +97,7 @@ describe('SessionInjector', () => {
   it('忙碌 / 离线 / 等待时排队，空闲后才发（不打断它手上的活）', () => {
     for (const s of ['busy', 'offline', 'waiting', 'starting', undefined] as const) {
       const { inj, writes, setStatus } = setup(s)
-      inj.enqueueOnce('k', 'review')
+      inj.enqueueOnce('k', 'review', 'reminder')
       expect(writes).toEqual([])
       expect(inj.pending).toBe(1)
       setStatus('idle')
@@ -116,7 +116,7 @@ describe('SessionInjector', () => {
       getStatus: () => 'idle',
       isReady: () => ready
     })
-    inj.enqueueOnce('k', 'review')
+    inj.enqueueOnce('k', 'review', 'reminder')
     expect(writes).toEqual([])
     expect(inj.pending).toBe(1)
     ready = true
@@ -127,13 +127,13 @@ describe('SessionInjector', () => {
 
   it('同一 key 排队中不重复入队；写出后可再次入队', () => {
     const { inj, writes, setStatus } = setup('busy')
-    expect(inj.enqueueOnce('task-review', 'a')).toBe(true)
-    expect(inj.enqueueOnce('task-review', 'b')).toBe(false)
+    expect(inj.enqueueOnce('task-review', 'a', 'reminder')).toBe(true)
+    expect(inj.enqueueOnce('task-review', 'b', 'reminder')).toBe(false)
     expect(inj.pending).toBe(1)
     setStatus('idle')
     inj.flush()
     expect(writes).toHaveLength(1)
-    expect(inj.enqueueOnce('task-review', 'c')).toBe(true)
+    expect(inj.enqueueOnce('task-review', 'c', 'reminder')).toBe(true)
     expect(writes).toHaveLength(2)
   })
 
@@ -150,7 +150,7 @@ describe('SessionInjector', () => {
       getStatus: () => 'idle',
       onError: (e) => void errors.push(e)
     })
-    expect(() => inj.enqueueOnce('k', 'hi')).not.toThrow()
+    expect(() => inj.enqueueOnce('k', 'hi', 'reminder')).not.toThrow()
     expect(errors).toHaveLength(1)
     expect(inj.pending).toBe(1)
     fail = false
@@ -161,7 +161,7 @@ describe('SessionInjector', () => {
 
   it('注入前清洗：以 / 开头的内容加前缀', () => {
     const { inj, writes } = setup('idle')
-    inj.enqueueOnce('k', '/clear')
+    inj.enqueueOnce('k', '/clear', 'reminder')
     expect(writes[0].text).toBe(wrapInput('› /clear'))
   })
 })
@@ -172,7 +172,7 @@ describe('SessionInjector：休眠会话先唤醒（TK-125）', () => {
     const writes: string[] = []
     let wakes = 0
     const inj = new SessionInjector({ write: (_n, t) => void writes.push(t), sessionName: 'p-reviewer', getStatus: () => status, wake: () => void (wakes += 1) })
-    inj.enqueueOnce('k', 'hi')
+    inj.enqueueOnce('k', 'hi', 'reminder')
     expect(wakes).toBe(1)
     expect(writes).toEqual([])
     expect(inj.pending).toBe(1)
@@ -188,7 +188,7 @@ describe('SessionInjector：休眠会话先唤醒（TK-125）', () => {
   it('非休眠状态不会触发 wake', () => {
     let wakes = 0
     const inj = new SessionInjector({ write: () => undefined, sessionName: 'p-x', getStatus: () => 'busy', wake: () => void (wakes += 1) })
-    inj.enqueueOnce('k', 'hi')
+    inj.enqueueOnce('k', 'hi', 'reminder')
     expect(wakes).toBe(0)
   })
 })

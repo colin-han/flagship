@@ -54,7 +54,7 @@ function setup(opts: { error?: { text: string; at: string } } = {}) {
       // transcript 末尾的最新 API 错误：e2e 之外用注入的假读数
       readApiError: async (_cwd: string, sessionId: string) => (sessionId === 's1' ? errors.get('p-worker-2') : undefined)
     },
-    injectorFor: () => ({ enqueueOnce: (_key: string, text: string) => void injects.push(text) }),
+    deliver: (_c: unknown, _name: string, _key: string, text: string) => void injects.push(text),
     overview: { changed: () => undefined },
     requeueUnroutedInputs: async () => undefined
   } as unknown as QuotaServiceHost

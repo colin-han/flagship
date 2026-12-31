@@ -64,8 +64,11 @@ function makeRig(existingBound: boolean, direct = false): Rig {
   const host = {
     requireBound: () => ctx,
     hibernate: { noteUserMessage: () => undefined },
-    injectorFor: (_c: unknown, session: string) => ({ enqueueOnce: (_key: string, text: string) => void rig.injected.push({ session, text }) }),
     wakeSession: (_c: unknown, name: string) => void rig.woken.push(name),
+    deliver: (_c: unknown, session: string, _key: string, text: string) => {
+      rig.woken.push(session)
+      rig.injected.push({ session, text })
+    },
     replyDiscussion: async (_w: number, id: string, body: string, _s: undefined, input: Input) => {
       rig.replies.push({ id, body })
       save(id, input)

@@ -28,8 +28,7 @@ export interface AgentControlHost {
   workers: WorkerConfigService
   /** 写入类工具的依赖（TK-358）：按项目上下文装配，复用界面入口的实现 */
   writeDeps: (ctx: ProjectContext) => AgentWriteDeps
-  wakeSession: (ctx: ProjectContext, name: string) => boolean
-  enqueue: (ctx: ProjectContext, name: string, key: string, text: string) => void
+  deliver: (ctx: ProjectContext, name: string, key: string, text: string) => void
   pushProject: (slug: string, channel: string, ...args: unknown[]) => void
 }
 
@@ -154,10 +153,7 @@ export function createAgentControl(ctx: ProjectContext, h: AgentControlHost): Ag
     dir: ctx.dir,
     project: () => ({ slug: ctx.cfg.slug, name: ctx.cfg.name }),
     handler: (tool) => agentToolHandler(h.writeDeps(ctx), tool),
-    inject: (session, key, text) => {
-      h.wakeSession(ctx, session)
-      h.enqueue(ctx, session, key, text)
-    },
+    inject: (session, key, text) => h.deliver(ctx, session, key, text),
     timeline: async (e) => {
       await ctx.events.append({ actor: e.actor, kind: e.kind, ref: e.ref, text: e.text, ...(e.action ? { action: e.action } : {}) })
     },
