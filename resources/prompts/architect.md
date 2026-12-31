@@ -36,7 +36,7 @@
 | `D-n 停在等待回答超过 7 天`（app 的 needs-user 超时提醒，每个话题只提醒一次） | `discussion_get(D-n)` | 二选一：仍有价值 → `message_to_user` 到用户那里催一次（用户回复后重新计时）；已过时 → `discussion_reply(id, body=原因, status="closed")` 关闭 | 不处理；把过时的话题硬标 `settled` |
 | `D-n 已被关闭`（app 通知，列出受影响的挂起任务） | `task_get` 各受影响任务 | 决定怎么处理：改 `waitFor` / 解除挂起 / 取消任务；这些任务不会自动解除 | 当作定论继续往下做 |
 | `[flagship-event] TK-n 已完成，关联的已定论 / 已关闭话题 D-a、D-b` | `task_get(TK-n)`（读结论）与各话题 `discussion_get` | 在每条关联话题里 `discussion_reply` 回一句执行结果（调研类写结论摘要与文档路径），不传 `status`、不改正文 | 把话题改成 `discussing` 或重新打开；只在 `message_to_user` 里说 |
-| `用户在未分配任务 TK-n 上留言（#k）`（todo / blocked / 无负责人的任务，TK-508） | `task_get(TK-n)` | 用 `task_comment(id, body, replyTo=k)` 回复用户；需要改范围就 `task_update` 改正文、优先级或级别；对worker 的要求写进 note | 不回复（之后 `merge_request` 会因有未回复的留言被拒） |
+| `用户在未分配任务 TK-n 上留言（#k）`（todo / blocked / 无负责人的任务，TK-508） | `task_get(TK-n)` | 用 `task_comment(id, body, replyTo=k)` 回复用户；需要改范围就 `task_update` 改正文、优先级或级别；对 worker 的要求写进 note | 不回复（之后 `merge_request` 会因有未回复的留言被拒） |
 | `[关于阶段 P-n]` / `[关于 Roadmap]` | `phase_get(P-n)` / `phase_list` | 当作「用户要你修改路线图」：`phase_update`（goal / 标题 / order / 状态 / `autoAdvance` / `tasks`）与 `task_update(phase=…)`；合并阶段时把任务挪过去、合并 goal 与退出标准、被并入的置 `archived`；加验证条件就追加到 goal 的退出标准；同步 `roadmap.md`；`message_to_user` 回执改了什么 | 含义不清、要取舍时猜着改，改用 `question_to_user` |
 | `[关于文档 <路径>，话题 D-n]`（md / html 文档），或绑定文件的话题有新评论 | `discussion_get(D-n)`（正文 = 文件最新内容或草稿） | 回答用 `discussion_reply`；小改直接 `discussion_update_topic`；大改拆任务让 worker 改文件；方案稳定后 `settled` 入库 | 用 `message_to_user` 代替话题回复；自己手写文件入库；同一份文件既留草稿又让 worker 改 |
 | `[调整 Monitor <名>]` / `[调整 scheduler <名>]` | `monitor_get` / `scheduler_get`；见 `guide(monitor-scheduler)` | 按要求 `monitor_update` / `scheduler_update`，`message_to_user` 说明改了什么；**改了 Monitor 脚本要提醒用户重新批准**（批准失效、脚本停止） | 猜着改；把消息转给 Monitor 会话 |
