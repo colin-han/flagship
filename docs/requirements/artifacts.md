@@ -2,11 +2,11 @@
 
 > D-64：TK-339 后端，TK-340 界面。
 >
-> **已被取代**：D-74（2026-12-03）把 Artifact 迁移成「绑定仓库文件的讨论」，见 [discussion-repo.md](discussion-repo.md)。TK-390 起 `artifact_*` 工具、讨论暂存与每日入库、`.discussion.json` 均已取消；界面（列表、预览、设置项）在 TK-391 移除。本文只作历史记录。
+> **已被取代**：D-74（2026-12-03）把 Artifact 迁移成「绑定仓库文件的话题」，见 [discussion-repo.md](discussion-repo.md)。TK-390 起 `artifact_*` 工具、话题暂存与每日入库、`.discussion.json` 均已取消；界面（列表、预览、设置项）在 TK-391 移除。本文只作历史记录。
 
 每个项目可以配置一个 **Artifact 目录**。在 Flagship 里提到 artifact，指的就是这个目录下的一个文档。
 
-用户可以在右栏浏览、搜索、Pin 文档，在详情面板预览（md / html），并就文档提问或要求修改。处理由 architect 负责。修改直接提交到主工作分支，不走任务分支和合并请求。
+用户可以在右栏浏览、搜索、Pin 文档，在详情面板预览（md / html），并就文档提问或要求修改。处理由 Architect 负责。修改直接提交到主工作分支，不走任务分支和合并请求。
 
 ## 配置
 
@@ -28,22 +28,22 @@
 - **非根文件夹**的顶层恰好有一个 md / html 时，整个文件夹算**一个文档**（文件夹文档）：
   - 主文件就是这个 md / html；
   - 文件夹里的其他文件和子文件夹都是资源（图片、js、css 等），`.discussion.json` 也算资源；
-  - 文件夹里只有一个 md 时同样按文件夹文档处理。因此，加上讨论文件后文档 id 不会变。
+  - 文件夹里只有一个 md 时同样按文件夹文档处理。因此，加上话题文件后文档 id 不会变。
 - 其他文件夹（顶层有 0 个或 ≥2 个 md / html）不算文档：
   - 其中每个 md / html 都是单文件文档；
   - 子文件夹继续按同样的规则往下找。
 - **文档 id**：相对 `artifactDir` 的路径。单文件文档用文件路径（如 `notes/a.md`），文件夹文档用文件夹路径（如 `report`）。
 - **标题**：md 取第一个一级标题 `# …`（跳过代码块），html 取 `<title>`。都没有时，单文件文档用去掉扩展名的文件名，文件夹文档用文件夹名。
-- **更新时间**：单文件文档取文件的 mtime，文件夹文档取文件夹内所有文件（不含讨论文件）的最大 mtime。
+- **更新时间**：单文件文档取文件的 mtime，文件夹文档取文件夹内所有文件（不含话题文件）的最大 mtime。
 - 列表排序：Pin 的在前，其余按更新时间倒序。
 - 搜索匹配标题、路径和内容：
   - 不区分大小写，空格分隔的多个词都要命中；
   - html 先去掉 script、style 和标签再匹配；
   - 主文件内容按 mtime 缓存在内存里。
 
-## 讨论文件
+## 话题文件
 
-关于一个文档的讨论，存放在文档旁边一个同名的 `.discussion.json` 里：
+关于一个文档的话题，存放在文档旁边一个同名的 `.discussion.json` 里：
 
 - 单文件文档 `a/b.md` → `a/b.discussion.json`；
 - 文件夹文档 `report/`（主文件 `index.html`）→ `report/index.discussion.json`。
@@ -54,17 +54,17 @@
 { "version": 1, "doc": "<文档 id>", "messages": [{ "at": "<ISO 时间>", "actor": "user", "body": "…" }] }
 ```
 
-讨论文件不出现在文档列表里。`artifact_write` 不能直接写讨论文件，讨论只能由 app 入库。
+话题文件不出现在文档列表里。`artifact_write` 不能直接写话题文件，话题只能由 app 入库。
 
-## 讨论暂存与入库
+## 话题暂存与入库
 
 - 用户在文档面板发言（或在主入口 `@文档`）、agent 用 `artifact_reply` 回答，都**先写入数据目录**的 `<项目数据目录>/artifacts/state.json`，不进仓库。
   - 这个文件同时保存 Pin 列表。
   - 与 TK-339 设计稿的差别：所有文档的暂存集中在一个文件里，没有按文档分成 `<id>.pending.json`。原因是文档 id 含 `/`。
-- **讨论历史** = 仓库里的 `.discussion.json` + 暂存内容，按时间合并后展示。暂存的条目带 `pending` 标记，界面可以显示「未入库」。
+- **话题历史** = 仓库里的 `.discussion.json` + 暂存内容，按时间合并后展示。暂存的条目带 `pending` 标记，界面可以显示「未入库」。
 - **入库**：把暂存内容与仓库里已有的 `.discussion.json` 按时间合并（同一时间、同一发言人、同一内容的只留一条），写入文件并提交，然后清空暂存。入库有两个时机：
-  1. `artifact_write` 更新文档时，该文档的暂存讨论与文档在**同一个提交**里入库；
-  2. **每天本地时区 00:00**，所有还有暂存的文档统一入库，作为**一个提交**，提交信息为 `docs(artifact): 每日入库：N 个文档的讨论`。
+  1. `artifact_write` 更新文档时，该文档的暂存话题与文档在**同一个提交**里入库；
+  2. **每天本地时区 00:00**，所有还有暂存的文档统一入库，作为**一个提交**，提交信息为 `docs(artifact): 每日入库：N 个文档的话题`。
      - 项目打开时安排定时器。
      - 项目打开时，如果发现今天 00:00 之前的暂存（例如当时 app 没开），立即补做，提交信息为「补做每日入库」。
 - 暂存对应的文档已经不存在时（例如被外部删除），保留暂存，不入库。
@@ -102,18 +102,18 @@ agent 不直接修改主工作目录。写入、改名、入库都由 app 在主
 
 - 单文件文档的 `newPath` 是新的文件路径，扩展名必须仍是 md / html。文件夹文档的 `newPath` 是新的文件夹路径。目标已存在时报错。
 - 已被跟踪的文件用 `git mv` 移动，未被跟踪的直接移动：
-  - 单文件文档的讨论文件同步改名；
-  - 文件夹文档的讨论文件在文件夹里，随文件夹一起移动。
-- 讨论文件里的 `doc` 字段同步更新。暂存讨论和 Pin 改用新 id。最后提交，提交信息为 `docs(artifact): 改名 <旧 id> → <新 id>`。
+  - 单文件文档的话题文件同步改名；
+  - 文件夹文档的话题文件在文件夹里，随文件夹一起移动。
+- 话题文件里的 `doc` 字段同步更新。暂存话题和 Pin 改用新 id。最后提交，提交信息为 `docs(artifact): 改名 <旧 id> → <新 id>`。
 - 移动后按识别规则重新确定 id。例如把 `a.md` 移进一个新文件夹 `sub/`，`sub` 里只有它，于是成为文件夹文档 `sub`。
 
-## 交给 architect
+## 交给 Architect
 
 - 用户在文档面板发言（IPC `artifactSend`），或在主入口 `@文档`（界面调用同一个接口）时：
-  1. 这条发言记入该文档的暂存讨论；
-  2. 主入口时间线记一条 `user_input`，`targetRef` 为 `artifact:<id>`，收件人为 architect；
-  3. 消息经 triage 原样转给 architect，首行是 `[关于 artifact <id>]`。机制同 `@阶段`，triage 不分诊。
-- architect 的处理方式（`resources/prompts/architect.md`「关于 Artifact」）：
+  1. 这条发言记入该文档的暂存话题；
+  2. 主入口时间线记一条 `user_input`，`targetRef` 为 `artifact:<id>`，收件人为 Architect；
+  3. 消息经 triage 原样转给 Architect，首行是 `[关于 artifact <id>]`。机制同 `@阶段`，triage 不分诊。
+- Architect 的处理方式（`resources/prompts/architect.md`「关于 Artifact」）：
   - 先用 `artifact_get` 读取；
   - 回答用 `artifact_reply`；
   - 小改动用 `artifact_write` 直接改；
@@ -131,23 +131,23 @@ agent 不直接修改主工作目录。写入、改名、入库都由 app 在主
 | 工具 | 权限 | 说明 |
 |---|---|---|
 | `artifact_list(query?)` | 所有角色 | 列表；带 query 时按标题与内容搜索 |
-| `artifact_get(doc)` | 所有角色 | 主文件全文 + 讨论历史（含未入库的） |
-| `artifact_reply(doc, body, task?)` | architect / 授权 worker | 回答，写入暂存讨论 |
-| `artifact_write(doc, files:[{path, content}], summary, task?)` | architect / 授权 worker | 写入或新建文档并提交。`doc` 为已有文档 id 时，它的暂存讨论在同一提交入库；为不存在的路径时视为新建 |
-| `artifact_rename(doc, newPath, task?)` | architect / 授权 worker | 改名或移动，并提交 |
+| `artifact_get(doc)` | 所有角色 | 主文件全文 + 话题历史（含未入库的） |
+| `artifact_reply(doc, body, task?)` | Architect / 授权 worker | 回答，写入暂存话题 |
+| `artifact_write(doc, files:[{path, content}], summary, task?)` | Architect / 授权 worker | 写入或新建文档并提交。`doc` 为已有文档 id 时，它的暂存话题在同一提交入库；为不存在的路径时视为新建 |
+| `artifact_rename(doc, newPath, task?)` | Architect / 授权 worker | 改名或移动，并提交 |
 
 ## 给界面的 IPC（TK-340 使用）
 
 | 接口 | 用途 |
 |---|---|
-| `artifactList()` | 列表：标题、路径、类型、mtime、是否 Pin、未入库的讨论条数。未配置 Artifact 目录时返回 `null` |
+| `artifactList()` | 列表：标题、路径、类型、mtime、是否 Pin、未入库的话题条数。未配置 Artifact 目录时返回 `null` |
 | `artifactSearch(query)` | 搜索，返回命中字段与内容片段（列表搜索框、⌘P「文档」分组） |
-| `artifactGet(id)` | 读取内容与讨论历史 |
-| `artifactSend(id, text, attachments?)` | 发言，并交给 architect |
+| `artifactGet(id)` | 读取内容与话题历史 |
+| `artifactSend(id, text, attachments?)` | 发言，并交给 Architect |
 | `artifactPin(id, pinned)` | Pin / 取消 Pin |
 | `artifactRename(id, newPath)` | 改名，返回新 id |
 | `artifactPreviewUrl(id)` | 主文件的预览地址 |
-| `onArtifactsChanged` 推送 | 写入、改名、讨论变化、外部修改时推送。外部修改由打开的项目每 5 秒轮询一次发现 |
+| `onArtifactsChanged` 推送 | 写入、改名、话题变化、外部修改时推送。外部修改由打开的项目每 5 秒轮询一次发现 |
 
 ## 预览协议
 

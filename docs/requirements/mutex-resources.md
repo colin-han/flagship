@@ -1,6 +1,6 @@
 # 互斥资源：本地服务栈
 
-> 在「资源与独占锁」（`resources.md`，D-106）上增加一种资源。关联讨论：D-119（2026-12-23 定论）。
+> 在「资源与独占锁」（`resources.md`，D-106）上增加一种资源。关联话题：D-119（2026-12-23 定论）。
 
 ## 1. 要解决的问题
 
@@ -115,7 +115,7 @@ sequenceDiagram
 |---|---|---|
 | `resource_acquire(taskId, resource)` | 任务负责人 | 返回“已拿到”或“已挂起并排队” |
 | `resource_release(taskId, resource)` | 任务负责人 | 释放 |
-| `task_create` / `task_update` 的 `resources` | architect / task-manager | 声明开工前就要 |
+| `task_create` / `task_update` 的 `resources` | Architect / task-manager | 声明开工前就要 |
 | `resource_list()` | 所有角色 | 增加互斥资源的使用者与队列 |
 
 - 资源定义增加类型 `mutex`，沿用本机级的 `resources.json` 与 `resource-locks.json`；app 重启后占用和队列都保留。
@@ -128,7 +128,7 @@ sequenceDiagram
 - 任务恢复后可能换人，新 worker 要重新读上下文。4.2 要求写清进展，就是为了减少这个代价。
 - app 不能阻止 worker 不申请就直接启动栈，只能靠提示词约束和占用检查发现。
 - 拿到资源后，栈自己的启动时间，以及栈管理工具因负载或内存紧张而排队的时间，仍会占着 worker。
-- 已有项目如果约定了“后台排队、不要挂起”，上线后要改成新规则，否则两套做法冲突。
+- 已有项目如果约定了“后台排队、不要挂起”，发布后要改成新规则，否则两套做法冲突。
 
 ## 8. 不在本期范围
 

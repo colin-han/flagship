@@ -1,15 +1,15 @@
-# 跨项目沟通（architect ↔ architect）
+# 跨项目沟通（Architect ↔ Architect）
 
 > 来源：D-68（2026-12-01 用户定论）。
 
 ## 1. 目标与范围
 
-让一个项目的 architect 能向另一个项目的 architect 提问，也能请对方建任务。例如 flagship 的 architect 去问 elm-query 的 architect。消息由 app 中转。
+让一个项目的 Architect 能向另一个项目的 Architect 提问，也能请对方建任务。例如 flagship 的 Architect 去问 elm-query 的 Architect。消息由 app 中转。
 
 | 规则 | 内容（D-68） |
 |---|---|
-| 用途 | 问答；也可以请对方建任务，**由对方 architect 自己判断**建不建、怎么建 |
-| 参与者 | **只限 architect ↔ architect**。其他角色调用时直接拒绝 |
+| 用途 | 问答；也可以请对方建任务，**由对方 Architect 自己判断**建不建、怎么建 |
+| 参与者 | **只限 Architect ↔ Architect**。其他角色调用时直接拒绝 |
 | 目标项目没在运行 | **直接失败**，不自动拉起 |
 | 用户确认 | 不需要；两个项目的时间线都会显示 |
 
@@ -19,18 +19,18 @@
 
 | 工具 | 调用方 | 说明 |
 |---|---|---|
-| `project_peers()` | architect | 已有工具（目前只给 triage 用），开放给 architect，用来列出可以联系的项目和它们的运行状态 |
-| `project_ask(project, body, kind?)` | 提问方 architect | `kind` 取值 `question`（默认）或 `request`（请对方建任务）。立即返回 `X-n`（编号全局唯一），或者失败原因 |
-| `project_reply(id, body, done?)` | 双方 architect | 在 `X-n` 下回复。可以多轮往返，`done=true` 表示结束这个话题 |
-| `project_thread(id)` | 双方 architect | 读取 `X-n` 的全文 |
+| `project_peers()` | Architect | 已有工具（目前只给 triage 用），开放给 Architect，用来列出可以联系的项目和它们的运行状态 |
+| `project_ask(project, body, kind?)` | 提问方 Architect | `kind` 取值 `question`（默认）或 `request`（请对方建任务）。立即返回 `X-n`（编号全局唯一），或者失败原因 |
+| `project_reply(id, body, done?)` | 双方 Architect | 在 `X-n` 下回复。可以多轮往返，`done=true` 表示结束这个话题 |
+| `project_thread(id)` | 双方 Architect | 读取 `X-n` 的全文 |
 
-- 寻址用项目 slug 或显示名，由 app 解析出对方当前的 architect 会话，调用方不需要知道对方的会话名。
-- 内容都是 markdown，可以附图（规则同讨论的 `images`）。
+- 寻址用项目 slug 或显示名，由 app 解析出对方当前的 Architect 会话，调用方不需要知道对方的会话名。
+- 内容都是 markdown，可以附图（规则同话题的 `images`）。
 
 ## 3. 「正在运行」的判定
 
 - 目标项目已经在某个窗口里打开，或者正在后台运行（D-57），就算**运行中**。
-- 运行中的项目，如果 architect 处于休眠（dormant），app 会照常唤醒它再投递，和派单、@ 的唤醒一样。architect 的取舍：项目休眠是常态，如果连休眠也算失败，这个渠道基本用不上；用户可以推翻这条。
+- 运行中的项目，如果 Architect 处于休眠（dormant），app 会照常唤醒它再投递，和派单、@ 的唤醒一样。Architect 的取舍：项目休眠是常态，如果连休眠也算失败，这个渠道基本用不上；用户可以推翻这条。
 - 项目没打开、已关闭或已归档：`project_ask` 直接失败，提示「项目 <名> 未运行，请先打开」，也不会在对方留下记录。
 - 已经投递、但对方 10 分钟内没有接收（例如唤醒失败），就作废，并通知提问方。
 
@@ -53,7 +53,7 @@
 ## 6. 留痕与界面
 
 - 双方项目的时间线上都有「跨项目」卡片：对方项目名，加上主题色和图标、`X-n`、类型（问答 / 请求）、状态（进行中 / 已结束 / 已作废），展开后可以看到全文。
-- 用户可以在卡片上对自己项目的 architect 插话，走正常的用户输入；不能直接替对方回答。
+- 用户可以在卡片上对自己项目的 Architect 插话，走正常的用户输入；不能直接替对方回答。
 - 费用：每一方的回答记在各自的项目上。
 
 ## 7. 协调者的请求
@@ -68,5 +68,5 @@
 
 ## 8. 实现拆分
 
-1. 后端与提示词：路由、运行判定、唤醒投递、限流、防转问、持久化，MCP 工具，以及 architect / 公共规则提示词。
+1. 后端与提示词：路由、运行判定、唤醒投递、限流、防转问、持久化，MCP 工具，以及 Architect / 公共规则提示词。
 2. 界面：时间线卡片与全文查看（依赖 1）。
