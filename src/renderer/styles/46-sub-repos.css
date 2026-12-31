@@ -39,3 +39,6 @@
 .task-sub-repos li[data-state='unknown'] .sub-repo-state {
   color: var(--red);
 }
+
+/* 登记前核对（TK-702）：登记后会让请求合并被拒的问题，显示在对应子仓库行下面 */
+.sub-repo-check { margin: 0 0 6px 24px; }

@@ -1,10 +1,11 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isWorker } from '../../shared/roles'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
-import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRepoChange, type SubRepoChangeView } from '../../shared/subRepos'
+import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRepoChange, type SubRepoChangeView, type SubRepoRegistrationCheck } from '../../shared/subRepos'
 import { findNestedRepos } from '../git/gitStatus'
 import type { GitResultFn } from '../git/integrationDir'
-import { checkSubRepoChanges, collectSubRepoChanges, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
+import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
 import { MOUNTS_FILE, syncSubRepoMounts, type MountRecord } from '../git/subRepoMounts'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -60,6 +61,23 @@ export class SubRepoService {
     const found = new Map<string, string[]>()
     for (const { role, dir } of dirs) for (const rel of await findNestedRepos(dir)) found.set(rel, [...(found.get(rel) ?? []), role])
     return [...found].map(([path, foundIn]) => ({ path, foundIn })).sort((a, b) => (a.path < b.path ? -1 : 1))
+  }
+
+  /**
+   * 登记前核对（TK-702）：按表单里当前的配置（含没保存的工作分支）逐个查，只读。
+   * 没有问题的也返回（problems 为空），由界面决定显示。
+   */
+  async registrationChecks(repos: readonly { path: string; branch?: string }[]): Promise<SubRepoRegistrationCheck[]> {
+    const { mainBranch } = this.d.cfg()
+    // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
+    const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
+    const [places, workers] = await Promise.all([this.places(), Promise.all(workerSessions.map(async (s) => ({ role: s.role, dir: await this.d.sessionDir(s) })))])
+    const out: SubRepoRegistrationCheck[] = []
+    for (const r of repos) {
+      const branch = r.branch?.trim()
+      out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, { path: r.path, ...(branch ? { branch } : {}) }, mainBranch)) })
+    }
+    return out
   }
 
   /**

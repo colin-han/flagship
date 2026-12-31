@@ -25,7 +25,7 @@ const within = (p: string, root: string): boolean => {
 }
 
 /** 打开 root 里的子仓库；没有或不是有效仓库时返回原因。 */
-export async function mounted(git: GitResultFn, root: string, rel: string): Promise<Mounted | { problem: string }> {
+export async function mounted(git: GitResultFn, root: string, rel: string): Promise<Mounted | { problem: string; /** 目录里不是 git 仓库（而不是查询失败） */ notRepo?: boolean; /** 查询失败：查不了，不当作缺 */ unknown?: boolean }> {
   let dir: string
   let base: string
   try {
@@ -37,7 +37,12 @@ export async function mounted(git: GitResultFn, root: string, rel: string): Prom
   if (!within(dir, base)) return { problem: `指向了项目目录之外（${dir}）` }
   const r = await git(dir, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'])
   const [top, common] = r.stdout.trim().split('\n')
-  if (r.code !== 0 || !top || !common) return { problem: `读不了 git 信息：${r.stderr.trim() || '没有输出'}` }
+  if (r.code !== 0 || !top || !common) {
+    const err = r.stderr.trim()
+    // 目录不在任何仓库里：不是查询失败，而是没有这个仓库
+    if (/not a git repository/i.test(err)) return { problem: `读不了 git 信息：${err}`, notRepo: true }
+    return { problem: `读不了 git 信息：${err || '没有输出'}`, unknown: true }
+  }
   // `.git` 不存在或损坏时，git 会向上找到主仓库
   if ((await realpath(top).catch(() => top)) !== dir) return { problem: `${path.join(root, rel)} 不是独立的 git 仓库` }
   return { dir, own: within(await realpath(common).catch(() => common), base) }
@@ -59,6 +64,53 @@ export async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions:
 }
 
 type Containment = { state: 'merged' } | { state: 'missing' | 'unknown'; detail: string }
+
+/** 登记前核对的结果（TK-702）：problems 是要写明的问题（只提示，不阻止登记）；unknown 是查不了的原因。 */
+export interface RegistrationCheck {
+  problems: string[]
+  unknown?: string
+}
+
+/**
+ * 登记一个子仓库前，按它的工作分支核对请求合并会不会被拒（只读）：共用的仓库里没有这个工作分支、
+ * 哪些 worker 目录里缺这个仓库、找不到共用的仓库。没有问题返回空列表；查询失败单独给出原因，不当作没问题。
+ */
+export async function registrationCheck(
+  git: GitResultFn,
+  places: SubRepoPlaces,
+  workers: ReadonlyArray<{ role: string; dir: string }>,
+  repo: { path: string; branch?: string },
+  mainBranch: string
+): Promise<RegistrationCheck> {
+  const branch = subRepoBranch(repo, mainBranch)
+  const problems: string[] = []
+  const unknown: string[] = []
+  const shared = await sharedRepo(git, places.base, places.sessions, repo.path)
+  if (shared === undefined) {
+    // 各处都查不了时，不能说成「找不到」
+    const roots = [...places.base, ...places.sessions]
+    const errs: string[] = []
+    for (const root of roots) {
+      const m = await mounted(git, root, repo.path)
+      if ('problem' in m && m.unknown === true) errs.push(m.problem)
+    }
+    if (errs.length > 0) unknown.push(`查不了共用的仓库：${errs[0]}`)
+    else problems.push('找不到共用的仓库：主工作目录里没有它，各会话目录里的都是独立克隆，没法核对合入')
+  } else {
+    const r = await git(shared, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    if (r.code === 1) problems.push(`共用的仓库里没有工作分支 \`${branch}\``)
+    else if (r.code !== 0) unknown.push(`查不了工作分支 \`${branch}\`：${r.stderr.trim() || '没有输出'}`)
+  }
+  const missing: string[] = []
+  for (const w of workers) {
+    const m = await mounted(git, w.dir, repo.path)
+    if (!('problem' in m)) continue
+    if (m.unknown === true) unknown.push(`查不了 ${w.role} 目录：${m.problem}`)
+    else missing.push(w.role)
+  }
+  if (missing.length > 0) problems.push(`这些 worker 目录里缺这个仓库：${missing.join('、')}`)
+  return unknown.length > 0 ? { problems, unknown: unknown.join('；') } : { problems }
+}
 
 /** 提交是否已在共用仓库的工作分支里 */
 async function contained(git: GitResultFn, dir: string, commit: string, branch: string): Promise<Containment> {

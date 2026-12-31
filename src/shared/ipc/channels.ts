@@ -211,6 +211,7 @@ export const IPC = {
   researchView: 'flagship:researchView',
   researchCancel: 'flagship:researchCancel',
   subReposScan: 'flagship:subReposScan',
+  subReposCheck: 'flagship:subReposCheck',
   taskSubRepos: 'flagship:taskSubRepos',
   appMergeView: 'flagship:appMergeView',
   appMergeLog: 'flagship:appMergeLog',
