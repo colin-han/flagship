@@ -7,6 +7,7 @@ import { ArchitectWaits } from '../project/architectWait'
 import { RunLogWriter } from '../runStats/runLog'
 import { QuickChangeService } from '../review/quickChangeService'
 import { quickCheckRunner } from '../review/quickCheckRunner'
+import { killLeftoversIn } from '../review/leftoverProcess'
 import { ReviewService } from '../review/reviewService'
 import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
 import { cleanupReviewBranches, landReviewedCommit, type LandingGroup, type LandingResult } from '../git/reviewLanding'
@@ -18,7 +19,8 @@ import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
-import { FullTestDir, VERIFY_DIR } from '../fullTest/fullTestDir'
+import { FullTestDir } from '../fullTest/fullTestDir'
+import { VERIFY_DIR, createDetached, nameTaken } from '../git/appDirs'
 import { Releaser } from '../update/release'
 import { DEFAULT_RELEASE_BRANCH } from '../settings'
 import { blockingFixesText } from '../../shared/fullTest'
@@ -68,11 +70,11 @@ import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
 import { processesIn } from '../review/leftoverProcess'
-import { MergeDirectory, mergeNameFree } from '../review/mergeDir'
+import { MergeDirectory } from '../review/mergeDir'
 import { MergeSubRepos } from '../review/mergeSubRepos'
 import { scanNestedRisks } from '../git/nestedRisk'
 import { nestedRiskTitle } from '../../shared/nestedRisk'
-import { ParentDirs, createDetached } from '../review/parentDirs'
+import { ParentDirs } from '../review/parentDirs'
 import { resolveProfile } from '../session/modelProvider'
 import { DEFAULT_CONTEXT_WINDOWS } from '../session/contextUsage'
 
@@ -117,6 +119,9 @@ const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.f
 export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'deliver' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'setMonitorCwd' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'roleSwitch' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
+/** 直改检查的进程登记目录（项目数据目录下） */
+const QUICK_PROCS_DIR = 'quick-check-procs'
+
 export class ContextFactory {
   private readonly h: ContextFactoryHost
 
@@ -495,7 +500,8 @@ export class ContextFactory {
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       snapshot: (target, branch) => readReviewSnapshot(realGitBytes, ctx.cfg.repoPath, target, branch, ctx.cfg.mergeChecks?.quick?.testFiles),
       mergeChecks: () => ctx.cfg.mergeChecks,
-      run: quickCheckRunner({ logDir: join(dir, 'logs'), env: (cwd) => setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'architect', worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }) }),
+      recover: () => killLeftoversIn(join(dir, QUICK_PROCS_DIR), 'tree'),
+      run: quickCheckRunner({ logDir: join(dir, 'logs'), markers: join(dir, QUICK_PROCS_DIR), env: (cwd) => setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: 'architect', worktree: cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }) }),
       land: async (commit) => {
         const r = await landMain(commit)
         if (r.kind === 'landed') void ctx.branchPush.request().catch((e: unknown) => console.error('[推送]', errMsg(e)))
@@ -562,23 +568,22 @@ export class ContextFactory {
       const { dir: cwd } = await mergeCwd('reviewer')
       return (await pathExists(cwd)) ? (await docGit.git(cwd, ['branch', '--show-current'])).stdout.trim() || undefined : undefined
     }
-    const setupFailed = (r: SetupResult | undefined): void => {
-      if (r && !r.ok) console.warn(`[app 合并] 合并目录初始化失败：${r.error}（日志：${r.logFile}）`)
-    }
+    const setupError = (r: SetupResult | undefined): string | undefined => (r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined)
     const mergeDir = new MergeDirectory({
       dir,
-      wanted: () => appMergeOn() && mergeNameFree(ctx.cfg),
+      wanted: () => appMergeOn() && !nameTaken(ctx.cfg, MERGE_DIR_NAME),
       repo: () => ctx.cfg.repoPath,
+      mainBranch: () => ctx.cfg.mainBranch,
       pathOf: async (name) => (await mergeCwd(name)).dir,
       git: docGit.git,
       exists: pathExists,
       inUse: processesIn,
       ensure: async (name) => {
         const r = await this.h.setup.ensure(this.h.gitOps(), ctx.cfg, mergeSession(name), await mergeCwd(name))
-        setupFailed(r.setup)
-        return r.created
+        const failed = setupError(r.setup)
+        return { created: r.created, ...(failed !== undefined ? { failed } : {}) }
       },
-      setup: async (cwd) => setupFailed(await this.h.setup.run(ctx.cfg, { role: MERGE_DIR_NAME }, cwd)),
+      setup: (cwd, signal) => setupOwnDir(MERGE_DIR_NAME, cwd, signal),
       log: (m) => console.log(m)
     })
     const parentCwd = (name: string): ReturnType<typeof mergeCwd> => this.h.gitOps().resolveSessionCwd(ctx.cfg, { role: name, cwd: 'worktree' } as SessionConfig, this.h.worktreeBranchOpts(ctx.cfg.slug))
@@ -587,14 +592,11 @@ export class ContextFactory {
       const at = await parentCwd(name)
       return createDetached({ git: docGit.git, ensure: (repo, d, o) => this.h.gitOps().ensureWorktree(repo, d, o), repo: ctx.cfg.repoPath, dir: at.dir, parking: at.branch ?? `${ctx.cfg.slug}/${name}`, branch })
     }
-    const setupOwnDir = async (name: string, cwd: string, signal: AbortSignal): Promise<string | undefined> => {
-      const r = await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal)
-      return r && !r.ok ? `${r.error}（日志：${r.logFile}）` : undefined
-    }
+    const setupOwnDir = async (name: string, cwd: string, signal?: AbortSignal): Promise<string | undefined> => setupError(await this.h.setup.run(ctx.cfg, { role: name }, cwd, signal))
     const parents = new ParentDirs({
       dir,
       repo: () => ctx.cfg.repoPath,
-      taken: (name) => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === name.toLowerCase()), // 文件系统可能不分大小写
+      taken: (name) => nameTaken(ctx.cfg, name),
       pathOf: async (name) => (await parentCwd(name)).dir,
       git: docGit.git,
       exists: pathExists,
@@ -646,7 +648,7 @@ export class ContextFactory {
     const fullTestDir = new FullTestDir({
       dir,
       mainBranch: () => ctx.cfg.mainBranch,
-      taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === FULL_TEST_DIR_NAME),
+      taken: () => nameTaken(ctx.cfg, FULL_TEST_DIR_NAME),
       path: async () => (await parentCwd(FULL_TEST_DIR_NAME)).dir,
       git: docGit.git,
       exists: pathExists,
@@ -735,7 +737,7 @@ export class ContextFactory {
         kind: VERIFY_DIR,
         dir,
         mainBranch: () => ctx.cfg.mainBranch,
-        taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === VERIFY_DIR_NAME),
+        taken: () => nameTaken(ctx.cfg, VERIFY_DIR_NAME),
         path: async () => (await parentCwd(VERIFY_DIR_NAME)).dir,
         git: docGit.git,
         exists: pathExists,
@@ -773,6 +775,7 @@ export class ContextFactory {
       repo: () => ({ path: ctx.cfg.repoPath, mainBranch: ctx.cfg.mainBranch }),
       exists: pathExists,
       worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
+      refreshDeps: (d, files, signal) => mergeDir.refresh(d, files, signal),
       parents,
       subRepos: new MergeSubRepos({
         git: docGit.git,

@@ -122,6 +122,27 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **自动检查**：`tests/main/sessionStateGuard.test.ts` 找出定义之外的状态集合、名称表和多状态比较；确实是另一种口径的登记在该测试的 `ALLOWED` 里并写明理由。`tests/shared/sessionState.test.ts` 按表核对每种状态。
 
+## 模型 5：app 管理的目录（TK-733）
+
+**在哪**：`src/main/git/appDirs.ts`。四种目录各自特有的做法仍在原处：`review/mergeDir.ts`（从 reviewer 目录搬迁）、`fullTest/fullTestDir.ts`（全量测试与验证目录）、`review/parentDirs.ts`。
+
+**负责什么**：
+
+| 事情 | 用什么 |
+|---|---|
+| 归属登记（登记文件名；没有登记而路径已存在就不碰） | `MERGE_DIR`、`FULL_TEST_DIR`、`VERIFY_DIR`、`PARENT_DIRS_FILE` |
+| 和会话重名（不分大小写） | `nameTaken` |
+| 列出 app 建过的目录（归档、删除项目、费用统计） | `ownedAppDirs` |
+| 建出只检出提交的目录 | `createDetached` |
+| 会不会丢东西 | `dirtyFiles`、`headSaved` |
+| 要不要重装依赖 | `depsStale`、`changesDependencies`（清单加一条就支持新的工具，已含 `patches/`） |
+
+**和原来不同的地方**：合并目录记下依赖是按哪个提交装的，主工作分支改了依赖或上次初始化失败就在下次使用前重装，试合并进来的改动改了依赖时当场重装（以前只在第一次初始化，失败也记为就绪；升级前登记的目录会重装一次）；`patches/` 变化算依赖变化；合并目录和测试目录的重名判断改为不分大小写。
+
+**进程残留**：直改检查和初始化脚本也登记进程，app 意外退出后打开项目时结束。直改检查连同后代一起结束；初始化脚本只结束还没跑完的脚本的进程组，脚本已经跑完的、单独成组的后台服务都不动。直改检查重启后重跑时，资源被独占就等空出来。
+
+**自动检查**：`tests/main/appDirsGuard.test.ts` 找出 `appDirs.ts` 之外写登记文件名或拼这些目录路径的代码。
+
 ## 需要统一的说法
 
 - **任务状态名称**：以任务列表现在的显示为准，即「待发布」和「已完成」，搜索和总协调者跟着改。

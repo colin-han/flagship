@@ -1,6 +1,8 @@
 import { execBounded, type BoundedExecError } from '../proc/boundedExec'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdir, realpath } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { recordExec } from '../execStats'
 import { killProcessTree } from '../proc/killTree'
 
@@ -14,6 +16,8 @@ interface Marker {
   at: number
   /** 进程和后代环境里的标记（见 proc/killTree.ts）；审查进程没有 */
   token?: string
+  /** 命令的工作目录；一个登记目录里放多条时记下来（见 markIn） */
+  cwd?: string
 }
 
 /** 进程启动的同一刻调用，同步落盘：写完之前 app 退出的窗口尽量小。 */
@@ -86,4 +90,54 @@ export async function killLeftover(file: string, dir: string): Promise<boolean> 
   if (pgid !== undefined) for (let i = 0; i < 30 && (await groupMembers(pgid)).length > 0; i++) await new Promise((r) => setTimeout(r, 100))
   clearMarker(file)
   return killed
+}
+
+/**
+ * 同时可能有多条命令在跑的（直改检查、初始化脚本）：markers 目录里每条一个文件。
+ * 返回这条登记的文件，命令结束后用 clearMarker 清掉。登记失败只告警，不影响命令执行。
+ */
+export function markIn(markers: string, m: { pid: number; cwd: string; token?: string }): string {
+  const file = join(markers, `${randomUUID()}.json`)
+  try {
+    mkdirSync(markers, { recursive: true })
+    writeFileSync(file, JSON.stringify({ ...m, at: Date.now() } satisfies Marker))
+  } catch (e) {
+    console.warn(`[进程登记] 写 ${file} 失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+  return file
+}
+
+/** 只结束还没跑完的命令自己的进程组：组长已经退出 = 命令跑完了，留下的后台进程是它有意启动的。 */
+async function killUnfinishedGroup(file: string, m: Marker): Promise<void> {
+  const members = await groupMembers(m.pid)
+  const leader = members.find((p) => p.pid === m.pid)
+  if (leader && m.pid > 1 && Math.abs(leader.startedAt - m.at) <= START_TOLERANCE_MS) {
+    try {
+      process.kill(-m.pid, 'SIGKILL')
+    } catch {
+      /* 已经退出 */
+    }
+  }
+  clearMarker(file)
+}
+
+/**
+ * 重启后结束 markers 里登记的残留。
+ * tree：连同全部后代（检查命令）；group：只结束没跑完的脚本的进程组（初始化脚本可能有意启动后台服务）。
+ * skip：本进程正在跑的登记（项目关了又开时，上一轮的命令可能还在跑）。
+ */
+export async function killLeftoversIn(markers: string, mode: 'tree' | 'group', skip?: ReadonlySet<string>): Promise<void> {
+  for (const name of await readdir(markers).catch(() => [])) {
+    const file = join(markers, name)
+    if (skip?.has(file)) continue
+    let m: Marker
+    try {
+      m = JSON.parse(readFileSync(file, 'utf8')) as Marker
+    } catch {
+      clearMarker(file)
+      continue
+    }
+    if (mode === 'tree') await killLeftover(file, m.cwd ?? markers)
+    else await killUnfinishedGroup(file, m)
+  }
 }

@@ -702,6 +702,29 @@ describe('直改：重启', () => {
     expect(await app.quick.list()).toEqual([])
   })
 
+  it('检查被中断后重启时资源被独占：等空出来再重跑', async () => {
+    checks = { commands: [], quick: { commands: ['echo ok'] } }
+    const real = runner
+    runner = ({ signal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({ status: 'failed', output: '' })))
+    let app = boot()
+    const { id } = await startWith(app, FIX)
+    await app.quick.submit(id, { body: 'x' })
+    await waitFor(() => expect(ran).toHaveLength(1))
+    app.quick.stop()
+    await app.quick.settled()
+    runner = real
+    ran = []
+    let busy: string | undefined = '压测独占'
+    app = boot({ busy: () => busy })
+    await app.quick.activate()
+    await app.quick.settled()
+    expect(ran).toEqual([])
+    busy = undefined
+    await app.quick.tick()
+    await app.quick.settled()
+    expect([ran, (await board.getDiscussion(id)).status]).toEqual([['echo ok'], 'needs-user'])
+  })
+
   it('检查被中断：重启后重新检查并开审查', async () => {
     checks = { commands: [], quick: { commands: ['echo ok'] } }
     const real = runner

@@ -82,6 +82,24 @@ sequenceDiagram
 
 合并时只跑合并前检查。耗时的完整测试由 app 每晚、阶段完成前或手动在单独的目录里跑，不占用合并目录，也不影响合并，见 [merge-checks.md §6](merge-checks.md)。
 
+## 锁和排队
+
+谁会挡住谁。下面没有写「互斥」的两件事可以同时进行。
+
+| 锁 / 排队 | 在哪 | 管什么 | 和谁互斥 |
+|---|---|---|---|
+| 合并队列 | app 内（`review/appMerger.ts`） | 合并任务、同步主线，一次一个 | 队列内部互斥；常驻 reviewer 会话还在时整个队列等待 |
+| 合并前验证队列 | app 内（`verify/verifier.ts`） | 一次验证一个任务 | 队列内部互斥；常驻 reviewer 会话还在时等待。任务验证完才进合并队列 |
+| 全量测试 | app 内（`fullTest/fullTestService.ts`） | 一次跑一个 | 失败归因、验证 memory 改进和它共用全量测试目录，有全量测试要跑时它们让开 |
+| 直改 | app 内（`review/quickChangeService.ts`） | 状态修改逐个执行；每个直改最多一个检查在跑 | 不同直改的检查可以同时跑 |
+| 本机资源独占 | `resources/resourceService.ts` | 用户或 worker 独占本机计算资源 | 挡住合并、合并前验证、全量测试、归因、直改检查的开始 |
+| 发布锁 `flagship-release.lock` | git common dir | `release.sh` 同步主工作分支 | 挡住主工作分支快进和文档入库 |
+| 文档入库锁 `flagship-artifact.lock` | git common dir | app 写主工作目录、快进主工作分支 | 快进与文档入库互斥；`release.sh` 同步前等它 |
+| 全量失败标记 `flagship-release-blocked` | git common dir | 全量测试的稳定失败还没修好 | 挡住发布（不挡合并） |
+| 发布器 | app 内（`update/release.ts`） | 一键发布与自动发布 | 同一时间只发布一次；发布和构建安装中挡住 app 自动重启 |
+| 目录独占 `DirGate` | app 内（`git/dirGate.ts`） | 按目录：新建 / 初始化 worktree 与往里面补建子仓库 | 只挡同一个目录 |
+| worktree 初始化 | app 内（`git/worktreeSetup.ts`） | 同一项目同一角色（或目录名）不能同时跑两份 | 主工作目录的初始化并发请求合并成一次 |
+
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`（含快进暂缓与重试）；
 - `src/main/git/reviewLanding.ts`：快进（`landReviewedCommit`；带子仓库时先确认全部能前进，再先子仓库、后主仓库）、临时分支命名与遗留清理（`cleanupReviewBranches`）；

@@ -1,26 +1,14 @@
-import { existsSync } from 'node:fs'
 import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { FULL_TEST_DIR_NAME, VERIFY_DIR_NAME } from '../../shared/roles'
-import type { ProjectConfig } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
-import { changesDependencies } from '../review/parentDirs'
+import { FULL_TEST_DIR, depsStale, dirtyFiles, gitOut, headSaved, type AppDirKind } from '../git/appDirs'
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
  * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`。
  * 只检出要测的提交（detached），合并、同步都不用它们。
- * 数据目录里的登记文件表示它是 app 建的；没有登记而目录已经存在，就是别人的，不碰。
+ * 归属登记与通用判断见 git/appDirs.ts。
  */
-export interface TestDirKind {
-  name: string
-  label: string
-  /** 数据目录里的登记文件 */
-  file: string
-}
-export const FULL_TEST_DIR: TestDirKind = { name: FULL_TEST_DIR_NAME, label: '全量测试目录', file: 'full-test-dir.json' }
-export const VERIFY_DIR: TestDirKind = { name: VERIFY_DIR_NAME, label: '合并前验证目录', file: 'verify-dir.json' }
-
 interface Entry {
   /** 依赖是按哪个提交装的；没有 = 还没初始化完 */
   setupAt?: string
@@ -32,7 +20,7 @@ interface Entry {
 
 export interface FullTestDirDeps {
   /** 不填 = 全量测试目录 */
-  kind?: TestDirKind
+  kind?: AppDirKind
   /** 项目数据目录 */
   dir: string
   mainBranch: () => string
@@ -47,20 +35,13 @@ export interface FullTestDirDeps {
   setup: (dir: string, signal: AbortSignal) => Promise<string | undefined>
 }
 
-/** app 建的测试目录（清理、归档用）；没有建过的不列。 */
-export function ownedTestDirs(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): Array<{ role: string; dir: string }> {
-  return [FULL_TEST_DIR, VERIFY_DIR]
-    .filter((k) => !cfg.sessions.some((s) => s.role === k.name) && existsSync(join(projectDir, k.file)))
-    .map((k) => ({ role: k.name, dir: join(cfg.worktreeRoot, k.name) }))
-}
-
 export class FullTestDir {
   /** 这次运行前就有的未跟踪文件：之后多出来的由 app 清掉 */
   private untracked: Set<string> | undefined
 
   constructor(private readonly d: FullTestDirDeps) {}
 
-  private get kind(): TestDirKind {
+  private get kind(): AppDirKind {
     return this.d.kind ?? FULL_TEST_DIR
   }
 
@@ -85,8 +66,7 @@ export class FullTestDir {
       await this.save({ at: commit, ...(entry.setupAt !== undefined ? { setupAt: entry.setupAt } : {}) })
       return dir
     }
-    // 比不出来（提交已被清理）就当作变了
-    const stale = entry.setupAt === undefined || (entry.setupAt !== commit && (await this.changed(dir, entry.setupAt, commit).then(changesDependencies, () => true)))
+    const stale = await depsStale(this.d.git, dir, entry.setupAt, commit)
     // 先记成没初始化：中途退出后下次重装
     await this.save(stale ? { at: commit } : { at: commit, setupAt: entry.setupAt })
     if (stale) {
@@ -116,23 +96,16 @@ export class FullTestDir {
   private async moveTo(dir: string, commit: string, entry: Entry): Promise<void> {
     const dirty = await this.dirty(dir)
     if (dirty !== '') throw new Error(`${dir} 有未提交的改动：${dirty.split('\n').slice(0, 5).join('、')}`)
-    const head = await this.out(dir, ['rev-parse', 'HEAD'])
-    const branch = await this.out(dir, ['branch', '--show-current'])
-    if (head === commit && branch === '') return
-    if (branch === '' && head !== entry.at && head !== entry.to && (await this.d.git(dir, ['merge-base', '--is-ancestor', head, `refs/heads/${this.d.mainBranch()}`])).code !== 0) throw new Error(`${dir} 有不在任何分支上的提交`)
+    if ((await this.out(dir, ['rev-parse', 'HEAD'])) === commit && (await this.out(dir, ['branch', '--show-current'])) === '') return
+    if (!(await headSaved(this.d.git, dir, [entry.at, entry.to], [this.d.mainBranch()]))) throw new Error(`${dir} 有不在任何分支上的提交`)
     await this.save({ ...entry, to: commit })
     await this.out(dir, ['switch', '--quiet', '--detach', commit])
   }
 
-  private changed = async (dir: string, from: string, to: string): Promise<string[]> => (await this.out(dir, ['diff', '--name-only', '--no-renames', '-z', from, to])).split('\0').filter((f) => f !== '')
-  private dirty = (dir: string): Promise<string> => this.out(dir, ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=no'])
+  private dirty = (dir: string): Promise<string> => dirtyFiles(this.d.git, dir, false)
   private listUntracked = async (dir: string): Promise<string[]> => (await this.out(dir, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter((f) => f !== '')
 
-  private async out(dir: string, args: readonly string[]): Promise<string> {
-    const r = await this.d.git(dir, args)
-    if (r.code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-') && !a.includes('=')) ?? ''} 失败：${r.stderr.trim() || r.stdout.trim()}`)
-    return r.stdout.trim()
-  }
+  private out = (dir: string, args: readonly string[]): Promise<string> => gitOut(this.d.git, dir, args)
 
   private get file(): string {
     return join(this.d.dir, this.kind.file)

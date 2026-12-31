@@ -82,6 +82,8 @@ export interface QuickChangeDeps {
   land: (commit: string) => Promise<LandingResult>
   /** 本机计算资源被独占时的说明；可以用返回 undefined */
   busy: () => string | undefined
+  /** 结束上次 app 退出时留下的检查进程 */
+  recover?: () => Promise<void>
   notifyArchitect: (key: string, text: string) => void
   /** 建好任务后让调度检查一次 */
   onTaskCreated: () => void
@@ -304,6 +306,7 @@ export class QuickChangeService {
   }
 
   private launch(id: string): void {
+    if (this.jobs.has(id)) return
     const { signal } = this.abort
     const p = this.runJob(id, signal)
       .catch(async (e: unknown) => {
@@ -327,7 +330,10 @@ export class QuickChangeService {
     const dir = await this.cleanDirOf(item.branch)
     const snap = await this.d.snapshot(this.d.repo().mainBranch, item.branch)
     if (snap.head !== job.head) throw new Error(`分支 ${item.branch} 在检查前又有了新提交，请重新提交`)
-    const checks = await this.check(item.branch, dir, job.head, this.commandsOf(snap.files, job.testCommand), signal)
+    const commands = this.commandsOf(snap.files, job.testCommand)
+    // 重启后重跑时资源可能正被独占：job 留着，空出来后由 tick 再发起
+    if (commands.length > 0 && this.d.busy() !== undefined) return this.arm()
+    const checks = await this.check(item.branch, dir, job.head, commands, signal)
     if (!checks) return
     const failed = failedOf(checks)
     await this.serial(() => (failed.length > 0 ? this.onFailed(id, failed) : this.onPassed(id, item, job, snap, checks)))
@@ -702,6 +708,7 @@ export class QuickChangeService {
     this.active = true
     this.abort = new AbortController()
     await this.idle() // 上次停止时被中止、还在收尾的检查与合并
+    await this.d.recover?.()
     const { items } = await this.read()
     for (const [id, it] of Object.entries(items)) {
       const left = it.sync ? await this.undoSync(id, true).catch(errText) : undefined
@@ -742,8 +749,9 @@ export class QuickChangeService {
 
   /** 重试所有同意了、还没合入的直改。 */
   async tick(): Promise<void> {
-    for (const id of Object.keys((await this.read()).items)) {
+    for (const [id, it] of Object.entries((await this.read()).items)) {
       try {
+        if (it.job) this.launch(id)
         const approval = (await this.d.reviews.data(id).catch(() => undefined))?.approval
         if (approval?.state === 'syncing') this.launchSync(id)
         else if (approval && approval.state !== 'updating') await this.serial(() => this.land(id))
