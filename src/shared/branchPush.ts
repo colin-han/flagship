@@ -30,7 +30,11 @@ export const pushRepoName = (r: Pick<RepoPush, 'path'>): string => (r.path === u
 
 export const pushFailed = (r: BranchPushResult | undefined): boolean => r?.repos.some((x) => x.state === 'failed') ?? false
 
+export const pushSkipped = (r: BranchPushResult | undefined): RepoPush[] => r?.repos.filter((x) => x.state === 'skipped') ?? []
+
 const names = (list: readonly RepoPush[]): string => list.map(pushRepoName).join('、')
+/** 跳过了谁、为什么：不写的话会以为都推了 */
+const skippedText = (r: BranchPushResult): string => pushSkipped(r).map((x) => `${pushRepoName(x)}（${x.detail ?? '跳过'}）`).join('、')
 
 /** 没有全部推上去时给用户的说明；都没问题返回 undefined。 */
 export function pushProblemText(r: BranchPushResult): string | undefined {
@@ -42,11 +46,14 @@ export function pushProblemText(r: BranchPushResult): string | undefined {
     `工作分支 ${r.branch} ${pushed.length > 0 ? '只推送了一部分' : '没有推送'}，已合入的结果不受影响。`,
     ...failed.map((x) => `- ${pushRepoName(x)}：${x.detail ?? '失败'}`),
     ...(pushed.length > 0 ? [`- 已推送：${names(pushed)}`] : []),
-    ...(held.length > 0 ? [`- 一起没有推：${names(held)}`] : [])
+    ...(held.length > 0 ? [`- 一起没有推：${names(held)}`] : []),
+    ...(pushSkipped(r).length > 0 ? [`- 跳过：${skippedText(r)}`] : [])
   ].join('\n')
 }
 
+/** 有推上去的才有；没东西可推不用说 */
 export const pushedText = (r: BranchPushResult): string | undefined => {
   const pushed = r.repos.filter((x) => x.state === 'pushed')
-  return pushed.length > 0 ? `已推送工作分支 ${r.branch}：${names(pushed)}` : undefined
+  if (pushed.length === 0) return undefined
+  return `已推送工作分支 ${r.branch}：${names(pushed)}${pushSkipped(r).length > 0 ? `；跳过、没有推送：${skippedText(r)}` : ''}`
 }

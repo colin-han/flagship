@@ -238,4 +238,11 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；app �
   await expect(status).toContainText('主仓库跳过：没有远端')
   await page.screenshot({ path: screenshotPath('push-done'), animations: 'disabled' })
   expect(await gitSync(up, ['rev-parse', MAIN])).toBe(await gitSync(web, ['rev-parse', MAIN]))
+  await expect(status).toContainText('有 3 个仓库跳过，没有推送')
+  // 「合并」页面同样写明跳过了谁
+  await page.getByRole('button', { name: '返回' }).click()
+  await page.getByTestId('app-merge-row').click()
+  await expect(status).toContainText('子仓库 deep/a/lib跳过：没有远端')
+  await status.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('push-skipped-merge-page'), animations: 'disabled' })
 })

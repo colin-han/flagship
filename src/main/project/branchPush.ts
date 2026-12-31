@@ -10,7 +10,7 @@ import type { NewEvent } from '../store/eventLog'
 
 const STATE_FILE = 'branch-push.json'
 const RELEASE_POLL_MS = 5_000
-export const RETRY_AT = '项目设置 → 合并检查 → 合入后推送工作分支'
+const HOW_TO_RETRY = '处理好后，下次合入时会一起补推，也可以在「项目设置 → 合并检查 → 合入后推送工作分支」里点「重试」。'
 
 interface State {
   /** 有合入还没推完；app 中途退出后据此接着推 */
@@ -234,8 +234,8 @@ export class BranchPush {
     const done = pushedText(last)
     if (problem === undefined) {
       if (done !== undefined) await this.d.appendEvent({ actor, kind: 'notice', level: 'info', text: done })
-    } else if (repeated) await this.d.appendEvent({ actor, kind: 'notice', level: 'warn', text: problem })
-    else await this.d.appendEvent({ actor, kind: 'message_to_user', text: `${problem}\n\n处理好后，下次合入时会一起补推，也可以在 ${RETRY_AT} 里点「重试」。` })
+    } else if (repeated) await this.d.appendEvent({ actor, kind: 'notice', level: 'warn', text: `${problem}\n\n${HOW_TO_RETRY}` })
+    else await this.d.appendEvent({ actor, kind: 'message_to_user', text: `${problem}\n\n${HOW_TO_RETRY}` })
   }
 
   /** 停下之后等正在写的结果落盘；正在执行的 git 命令不等，它结束后不再写任何东西。 */

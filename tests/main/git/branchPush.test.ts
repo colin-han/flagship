@@ -181,7 +181,7 @@ describe('推送', () => {
     expect(states(p)).toEqual({ '.': 'pushed', [API]: 'skipped', 'libs/none': 'skipped', 'libs/new': 'current' })
     expect([detail(p, 'libs/none'), detail(p, 'libs/new')]).toEqual(['没有远端', `还没有工作分支 ${MAIN}`])
     expect([tip(up(WEB)), tip(up('.'))]).toEqual([tip(repo), ''])
-    expect(events.map((e) => e.kind)).toEqual(['notice'])
+    expect(events.map((e) => [e.kind, e.text])).toEqual([['notice', `已推送工作分支 ${MAIN}：主仓库；跳过、没有推送：子仓库 ${API}（以前填的工作分支 next 还等你决定怎么处理）、子仓库 libs/none（没有远端）`]])
   })
 
   it('推送时又有合入：接着再推一次，不会漏', async () => {
@@ -287,7 +287,7 @@ describe('推到一半', () => {
     await landed(p)
     expect(states(p)).toEqual({ '.': 'pushed', [API]: 'pushed', [WEB]: 'failed' })
     expect(detail(p, WEB)).toBe('推不上去：pre-receive hook declined；分支受保护')
-    expect(events[0]?.text).toContain(`已推送：主仓库、子仓库 ${API}`)
+    expect(events[0]?.text).toBe(`工作分支 ${MAIN} 只推送了一部分，已合入的结果不受影响。\n- 子仓库 ${WEB}：推不上去：pre-receive hook declined；分支受保护\n- 已推送：主仓库、子仓库 ${API}\n\n处理好后，下次合入时会一起补推，也可以在「项目设置 → 合并检查 → 合入后推送工作分支」里点「重试」。`)
     deny = false
     calls = []
     await landed(p)

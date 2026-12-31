@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { PUSH_STATE_LABEL, pushFailed, pushRepoName, type BranchPushView } from '@shared/branchPush'
+import { PUSH_STATE_LABEL, pushFailed, pushRepoName, pushSkipped, type BranchPushView } from '@shared/branchPush'
 import { errMsg } from '../newProjectLogic'
 
-/** 合入后推送工作分支：最近一次的结果，失败时可以重试。onlyProblem = 没有失败时不显示。 */
+/** 合入后推送工作分支：最近一次的结果，失败时可以重试。onlyProblem = 全部推上去时不显示。 */
 export function BranchPushStatus({ slug, onlyProblem }: { slug: string; onlyProblem?: boolean }): React.JSX.Element | null {
   const [view, setView] = useState<BranchPushView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -22,7 +22,8 @@ export function BranchPushStatus({ slug, onlyProblem }: { slug: string; onlyProb
   if (!view?.enabled) return null
   const { last } = view
   const failed = pushFailed(last)
-  if (onlyProblem && !failed) return null
+  const skipped = pushSkipped(last).length
+  if (onlyProblem && !failed && skipped === 0) return null
   const now = view.running ? '正在推送…' : view.waiting
   const retry = (): void => {
     setError(null)
@@ -33,8 +34,8 @@ export function BranchPushStatus({ slug, onlyProblem }: { slug: string; onlyProb
       {onlyProblem ? <h4>推送工作分支</h4> : null}
       {last ? (
         <>
-          <div className={`hint${failed ? ' warn' : ''}`}>
-            最近一次推送（{new Date(last.at).toLocaleString()}）{failed ? '没有全部成功，已合入的结果不受影响。处理好后点「重试」，下次合入时也会补推。' : '：'}
+          <div className={failed || skipped > 0 ? 'settings-warn' : 'hint'}>
+            最近一次推送（{new Date(last.at).toLocaleString()}）{failed ? '没有全部成功，已合入的结果不受影响。处理好后点「重试」，下次合入时也会补推。' : skipped > 0 ? `：有 ${skipped} 个仓库跳过，没有推送。` : '：'}
           </div>
           <ul className="app-merge-list">
             {last.repos.map((r) => (
