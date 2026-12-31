@@ -153,7 +153,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
 - **一次性 `claude -p` 只在 `src/main/session/oneShotClaude.ts` 启动**（只读参数、禁读密钥、超时、进程清理、记用量都在这里，TK-734；守护测试 `tests/main/oneShotGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 6」。
 - **会话状态只用 `src/shared/sessionState.ts` 判断**（是否活着 / 在忙 / 异常、状态名称，TK-731）：不要另写状态集合或名称表（守护测试 `tests/main/sessionStateGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 4」。
 - **任务状态只用 `packages/board-core/src/taskStatus.ts` 判断和命名，改状态只走 `src/main/store/taskStatus.ts` 的 `setTaskStatus`**（TK-732，守护测试 `tests/main/taskStatusGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 3」。
-- **合并检查（`mergeChecks`）有哪些字段只在 `src/shared/mergeCheckFields.ts` 定义**（TK-723）：校验和 MCP 工具的参数都由它得出，不要另写一份，见 `docs/requirements/domain-models.md`「模型 7」。
+- **合并检查（`mergeChecks`）有哪些字段只在 `src/shared/mergeCheckFields.ts` 定义**（TK-723）：校验和 MCP 工具的参数都由它得出，不要另写一份，见 `docs/requirements/domain-models.md`「模型 7」；守护测试 `tests/main/mergeChecksGuard.test.ts`（TK-741）。
 - **主进程里启动一次性子进程一律用 `src/main/proc/boundedExec.ts` 的 `execBounded`**（TK-564），不直接用 `execFile`：后者没设超时会一直等，设了 `timeout` 也只发 SIGTERM，子进程不退出就永远不回调。
 - 禁止 `--no-verify` 提交；禁止 `git add -f` 强制添加被 .gitignore 忽略的文件。
 - token 类变量（API key、secret 等）只存在 app 的密钥库里（设置页填写，经 Electron `safeStorage` / 系统钥匙串加密存于数据目录 `secrets.json`），不进 `settings.json`、日志、仓库，界面不回显；`.env.local` 已废弃（首次启动自动导入密钥库并改名 `.env.local.migrated`），`.env.local` 仍保留在 .gitignore 里以防旧文件误提交。`.env` 只放非敏感配置。
