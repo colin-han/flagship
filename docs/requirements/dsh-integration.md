@@ -315,7 +315,7 @@ sequenceDiagram
 | §4 host 侧「注册服务」，tab 走服务 | tab 走插件自己的 HTTP 路由 `/flagship-board/api/*`，变化用 SSE 推送 | §9：外部插件不能定义 `@Remote`；Architect 在 TK-505 选定 HTTP 路由（鉴权 required，写操作 POST + JSON + 同源，带 workspaceId / sessionId 并核对归属） |
 | §4 事件监听含 `workspace/session-activity` | 不用；会话 → workspace 遍历 `workspaceRegistry.list()` 的 `record.sessionIds` | 只需要按会话查 workspace，§9 已验证这种做法 |
 | §9.2「把 timed 模式写进插件的 bundle patch」 | 插件不改 DSH 配置；README 写明怎样用 patch 打开 timed，不打开时退回阻塞版（只有窗口内作答能送回） | timed 配置嵌在 agent preset 的 `config.plugins` 里，只能整块替换 preset；插件替用户改 preset 会覆盖用户自己的 preset 配置，风险大于收益 |
-| — | 新增：用户在话题里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 讨论] …`（`followup`） | 对应 Flagship「订阅者收到话题回复」的语义；已经直接收到答案的提问会话不重复通知 |
+| — | 新增：用户在话题里回复、作答、定论、关闭后，给订阅者会话发一条 `[Flagship 话题] …`（`followup`） | 对应 Flagship「订阅者收到话题回复」的语义；已经直接收到答案的提问会话不重复通知 |
 
 ### 10.3 实测补充
 

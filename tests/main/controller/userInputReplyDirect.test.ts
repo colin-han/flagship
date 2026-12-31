@@ -63,7 +63,7 @@ beforeEach(() => {
     }
   } as unknown as UserInputServiceHost
   rig = { svc: new UserInputService(host), ctx: ctx as unknown as Rig['ctx'], settings, bridge, injected, woken, events, jevCalls }
-  // 先放一条 architect 发给用户的消息（seq 1）与一条 app 告警（seq 2）
+  // 先放一条 Architect 发给用户的消息（seq 1）与一条 app 告警（seq 2）
   events.push({ seq: 1, ts: '2026-12-08T09:00:00.000Z', actor: 'demo-architect', kind: 'message_to_user', text: '进展：已完成 80%' } as FlagshipEvent)
   events.push({ seq: 2, ts: '2026-12-08T09:01:00.000Z', actor: 'flagship-app', kind: 'error', text: '某某告警' } as FlagshipEvent)
 })
@@ -76,7 +76,7 @@ for (const mode of ['haiku', 'jev'] as const) {
       rig.settings.triageRouter = mode
     })
 
-    it('回复 architect 的消息：直接投递给 architect（带引用与 [input #n]），不交 triage、不调 Jev，说明记「回复直达」', async () => {
+    it('回复 Architect 的消息：直接投递给 Architect（带引用与 [input #n]），不交 triage、不调 Jev，说明记「回复直达」', async () => {
       const seq = await rig.svc.sendUserInputTo(rig.ctx, '那剩下 20% 什么时候好？', [], 1)
       await waitFor(() => expect(rig.injected).toHaveLength(1))
       expect(rig.bridge).toHaveLength(0)

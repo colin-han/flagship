@@ -23,7 +23,7 @@ import { screenshotPath } from './helpers/env'
  * 输入 1 接受（由 stub 写临时 HOME 的 ~/.claude.json，代表 Claude Code），其他输入拒绝并退出。
  *
  * 每个用例自建仓库与项目，互不依赖（失败后 Playwright 换新 app 也能独立跑）。
- * "能建任务"：任务由 agent 经 MCP 建（界面没有建任务入口），这里用 architect 会话的 MCP 配置直连 app 的 MCP 服务建一个任务，
+ * "能建任务"：任务由 agent 经 MCP 建（界面没有建任务入口），这里用 Architect 会话的 MCP 配置直连 app 的 MCP 服务建一个任务，
  * 再在界面右栏确认它出现。
  */
 
@@ -167,7 +167,7 @@ async function onboard(c: Case): Promise<Page> {
   await expect(overview.locator(`[data-testid="overview-project-${c.slug}"]`)).toBeVisible({ timeout: 30_000 })
   await overview.screenshot({ path: screenshotPath(`${c.shot}-4-overview`) })
 
-  // 能建任务：architect 经 MCP 建任务，右栏出现
+  // 能建任务：Architect 经 MCP 建任务，右栏出现
   const title = `${c.name} 的第一个任务`
   const created = await createTaskViaMcp(c.slug, title)
   expect(created).toContain('已创建任务 TK-1')
@@ -206,7 +206,7 @@ function stubSessions(): string {
   return existsSync(f) ? readFileSync(f, 'utf8') : ''
 }
 
-/** 用 architect 会话的 MCP 配置（app 写在项目数据目录 mcp/ 下）直连 app 的 MCP 服务建任务，返回工具的文本结果。 */
+/** 用 Architect 会话的 MCP 配置（app 写在项目数据目录 mcp/ 下）直连 app 的 MCP 服务建任务，返回工具的文本结果。 */
 async function createTaskViaMcp(slug: string, title: string): Promise<string> {
   // 会话名未打包运行时带 -dev 后缀：两种都认
   const dir = join(cur().env.dataDir, 'projects', slug, 'mcp')

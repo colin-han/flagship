@@ -35,7 +35,7 @@ import { mergeChecksParam } from './mergeChecksParam'
 
 /**
  * agent 操控 Flagship 的 MCP 工具（D-67 / TK-356）。写入类工具：
- * - 调用方校验：只有 architect；只能改调用者所在的项目（创建新项目除外）——不满足直接拒绝，不进入确认；
+ * - 调用方校验：只有 Architect；只能改调用者所在的项目（创建新项目除外）——不满足直接拒绝，不进入确认；
  * - 生成待确认请求 C-n 后立即返回；用户在界面允许后由 app 执行，结果以 `[flagship-event] C-n …` 注入调用会话；
  * - R1 在免确认授权期内直接执行，结果同步返回。
  * 工具与级别见 docs/requirements/agent-control.md §3；R3（读取密钥明文、删除项目数据 / worktree / 分支、向其他终端写入、发布）故意不提供工具。
@@ -60,10 +60,10 @@ async function guarded(fn: () => Promise<string>): Promise<ToolResult> {
   }
 }
 
-/** 写入类工具的调用方校验：只有 architect；project 参数（可选）只能是本项目 */
+/** 写入类工具的调用方校验：只有 Architect；project 参数（可选）只能是本项目 */
 export function assertAgentWriter(ctx: AgentToolContext, project: string | undefined): void {
   const role = Object.entries(ctx.sessionNames).find(([, name]) => name === ctx.session)?.[0]
-  if (role !== 'architect') throw new Error('仅 architect 可用：修改 Flagship 配置的工具只对 architect 开放')
+  if (role !== 'architect') throw new Error('仅 Architect 可用：修改 Flagship 配置的工具只对 Architect 开放')
   if (project !== undefined && project.trim() !== '' && project !== ctx.project.slug && project !== ctx.project.name) {
     throw new Error(`只能修改你所在的项目（${ctx.project.name}），不能修改项目 ${project}`)
   }
@@ -101,7 +101,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     SESSION_UPDATE_TOOL,
     {
       description:
-        '修改本项目某个会话的设置（R1，需用户在界面确认后由 app 执行；仅 architect）：displayName 显示名（只有 W-n 会话有）、contextLimit context 上限（tokens；绑定槽位的会话不传 = 跟随槽位，传 null = 清除会话设置回到跟随槽位）、disabled 临时禁用 / 启用 worker（until = 自动恢复时间 ISO，可选）、model / modelProvider、profileSlot（Profile 槽位绑定，null = 写死模型）、tier（worker 档位）。只传要改的字段；与当前值相同的忽略。立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。session 为 W-n、显示名、角色名或会话名',
+        '修改本项目某个会话的设置（R1，需用户在界面确认后由 app 执行；仅 Architect）：displayName 显示名（只有 W-n 会话有）、contextLimit context 上限（tokens；绑定槽位的会话不传 = 跟随槽位，传 null = 清除会话设置回到跟随槽位）、disabled 临时禁用 / 启用 worker（until = 自动恢复时间 ISO，可选）、model / modelProvider、profileSlot（Profile 槽位绑定，null = 写死模型）、tier（worker 档位）。只传要改的字段；与当前值相同的忽略。立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。session 为 W-n、显示名、角色名或会话名',
       inputSchema: {
         session: z.string().min(1),
         displayName: z.string().optional(),
@@ -144,7 +144,7 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     if (!ctx.agentWrite) throw new Error('当前环境不支持 agent 写入类工具')
     return ctx.agentWrite
   }
-  const COMMON = '需用户在界面确认后由 app 执行（仅 architect）；立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。'
+  const COMMON = '需用户在界面确认后由 app 执行（仅 Architect）；立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。'
 
   server.registerTool(
     PROJECT_UPDATE_TOOL,

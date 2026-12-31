@@ -274,7 +274,7 @@ export const PORTABLE_LABELS = {
   themeColor: '主题色',
   artifactDir: 'Artifact 目录',
   worktreeSetup: 'worktree 初始化命令',
-  mergeChecks: '合并前检查',
+  mergeChecks: '合并检查',
   extraPrompts: '附加提示词',
   autoHibernate: '自动休眠',
   modelProfile: '模型 Profile',

@@ -307,7 +307,7 @@ export function SchedulerDetail({ sc }: { sc: Scheduler }): React.JSX.Element {
                 <span className="sch-k">名字</span>
                 {renaming === null ? (
                   <>
-                    <b>{sc.name}</b> <span className="sch-dim">（{sc.id}；输入框 @ 它，消息交 architect 调整）</span>{' '}
+                    <b>{sc.name}</b> <span className="sch-dim">（{sc.id}；输入框 @ 它，消息交 Architect 调整）</span>{' '}
                     {sc.archived ? null : (
                       <button type="button" className="btn small" disabled={busy} onClick={() => setRenaming(sc.name)}>
                         改名

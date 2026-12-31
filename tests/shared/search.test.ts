@@ -125,7 +125,7 @@ describe('searchDocs：文本模式四档', () => {
 
 describe('searchDocs：分组与更多', () => {
   const docs = [...Array.from({ length: 8 }, (_, i) => task(i + 1, `搜索 ${i + 1}`)), doc({ kind: 'phase', key: 'P-1', num: 1, name: '搜索阶段' }), doc({ kind: 'discussion', key: 'D-1', num: 1, title: '搜索讨论' })]
-  it('「全部」按 任务、讨论、agent、Monitor、scheduler、阶段 分组，每组最多 5 条，total 为总数', () => {
+  it('「全部」按 任务、话题、agent、Monitor、计划任务、阶段 分组，每组最多 5 条，total 为总数', () => {
     const r = searchDocs(docs, '搜索', 'all')
     expect(r.groups.map((g) => g.kind)).toEqual(['task', 'discussion', 'phase'])
     expect(r.groups[0].hits).toHaveLength(5)

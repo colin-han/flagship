@@ -102,7 +102,7 @@ describe('合并前验证', () => {
 describe('mergeChecksSection', () => {
   it('未设置：reviewer 回退读 CLAUDE.md，仍没有就只合并并在 note 注明；worker 先按 CLAUDE.md 自检', () => {
     const r = mergeChecksSection(undefined, 'reviewer')
-    expect(r).toContain('## 合并前检查（项目设置）')
+    expect(r).toContain('## 合并检查（项目设置）')
     expect(r).toContain('未声明')
     expect(r).toContain('合并前必须通过的检查')
     expect(r).toContain('只做合并、不跑检查')
@@ -146,7 +146,7 @@ describe('mergeChecksSection', () => {
     expect(out).toContain('````\necho ```x```\n````')
   })
 
-  it('直改检查（D-122）：可以单独设置，合并前检查仍按没设置处理，不进提示词', () => {
+  it('直改检查（D-122）：可以单独设置，合并检查仍按没设置处理，不进提示词', () => {
     const mc = normalizeMergeChecks({ commands: [], quick: { commands: [' yarn lint {files} '], testCommand: ' yarn vitest run {files} ', testFiles: ['spec/**'] } })
     expect(mc).toEqual({ commands: [], quick: { commands: ['yarn lint {files}'], testCommand: 'yarn vitest run {files}', testFiles: ['spec/**'] } })
     expect(mergeChecksSection(mc, 'reviewer')).toBe(mergeChecksSection(undefined, 'reviewer'))

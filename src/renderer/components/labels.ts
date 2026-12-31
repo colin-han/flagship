@@ -10,7 +10,7 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   closed: '已关闭'
 }
 
-/** 讨论状态的说法：审查讨论（D-122）用自己的一套（等你审查 / 修改中 / 已合入 / 已放弃）。 */
+/** 话题状态的说法：审查话题（D-122）用自己的一套（等你审查 / 修改中 / 已合入 / 已放弃）。 */
 export const discussionStatusLabel = (d: { status: DiscussionStatus; review?: boolean }): string => (d.review ? REVIEW_STATUS_LABEL : DISCUSSION_STATUS_LABEL)[d.status]
 
 export const TASK_STATUS_LABEL = TASK_STATUS_NAME
@@ -22,7 +22,7 @@ export const NEW_WORKER_REF = 'new-worker'
 export const MEMORY_REF_PREFIX = 'memory:'
 export const memoryRef = (role: string): string => `${MEMORY_REF_PREFIX}${role}`
 
-/** 详情抽屉里 Worker 的引用形式：`session:<会话名>`（讨论 `D-n`、任务 `TK-n` 不会与之冲突）。 */
+/** 详情抽屉里 Worker 的引用形式：`session:<会话名>`（话题 `D-n`、任务 `TK-n` 不会与之冲突）。 */
 export const WORKER_REF_PREFIX = 'session:'
 export const workerRef = (name: string): string => `${WORKER_REF_PREFIX}${name}`
 
@@ -35,7 +35,7 @@ export const NEW_MONITOR_REF = 'new-monitor'
 const SCHEDULER_RE = /^S-\d+$/
 const TASK_RE = /^TK-\d+$/
 
-/** 事件的 ref → 详情抽屉引用：讨论/任务编号原样，会话名映射为 `session:<名>`；其余（如 `sessions`）返回 null，显示为纯文本。 */
+/** 事件的 ref → 详情抽屉引用：话题/任务编号原样，会话名映射为 `session:<名>`；其余（如 `sessions`）返回 null，显示为纯文本。 */
 export function eventRefTarget(ref: string, sessionNames: readonly string[], monitorNames: readonly string[] = []): string | null {
   if (DISCUSSION_RE.test(ref) || TASK_RE.test(ref) || SCHEDULER_RE.test(ref)) return ref
   if (monitorNames.includes(ref)) return monitorRef(ref)
@@ -43,12 +43,12 @@ export function eventRefTarget(ref: string, sessionNames: readonly string[], mon
   return null
 }
 
-/** 详情抽屉里 Roadmap 面板的引用（TK-183）。 */
+/** 详情抽屉里路线图面板的引用（TK-183）。 */
 export const ROADMAP_REF = 'roadmap'
 
-/** 阶段引用（P-n）：在详情抽屉里打开 Roadmap 面板并选中该阶段（TK-258）。 */
+/** 阶段引用（P-n）：在详情抽屉里打开路线图面板并选中该阶段（TK-258）。 */
 export const PHASE_REF_RE = /^P-\d+$/
-/** 是 Roadmap 面板的引用（roadmap 或具体阶段 P-n）。 */
+/** 是路线图面板的引用（roadmap 或具体阶段 P-n）。 */
 export const isRoadmapRef = (ref: string | null | undefined): boolean => ref === ROADMAP_REF || (ref != null && PHASE_REF_RE.test(ref))
 
 /** 帮助面板的引用（TK-458）：`help` 或 `help:<锚点>`（锚点见 glossary.ts / helpContent.ts，定位到面板里对应的条目）。 */

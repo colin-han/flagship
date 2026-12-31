@@ -168,7 +168,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；app �
   expect(await sessionWebs()).toContain(cloned)
   await page.getByRole('button', { name: '返回' }).click()
 
-  // 派单、认领
+  // 派单、接受任务
   const created = await architectCall(app, SLUG, 'task_create', { title: '改子仓库', body: '## 背景\n\n说明\n\n## 要做什么\n\n改动\n\n## 验收条件\n\n能用', priority: 'P1', level: 3 })
   const id = /TK-\d+/.exec(created)?.[0] as string
   await expect.poll(async () => `${(await taskOf(id))?.status} ${(await taskOf(id))?.assignee ?? ''}`, { timeout: 90_000 }).toMatch(/^in_progress .+/)

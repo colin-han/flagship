@@ -40,7 +40,7 @@ describe('一条消息属于谁', () => {
 })
 
 describe('来源追溯', () => {
-  it('设计 §5 的例子：讨论里提要求，建任务并在讨论里回复', () => {
+  it('设计 §5 的例子：话题里提要求，建任务并在话题里回复', () => {
     const request = add({ event: { actor: 'user', kind: 'discussion_replied', ref: 'D-124', text: '回复讨论 D-124' }, record: { object: 'D-124', no: 1, author: 'user', body: '先创建一个任务', log: { at: '2026-01-01 10:00' } } })
     const created = create('TK-558', request)
     const answer = add({ event: { actor: 'demo-architect', kind: 'discussion_replied', ref: 'D-124', text: '回复讨论 D-124' }, record: { object: 'D-124', no: 2, author: 'demo-architect', body: '已建任务 TK-558', log: { at: '2026-01-01 10:01' } }, replyTo: request })

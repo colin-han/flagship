@@ -4,22 +4,22 @@ import type { Discussion, Task } from '../../shared/types'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
- * 任务 → 讨论的反向同步（本机看板 D-10 / TK-62）。与「讨论 → 任务」方向（D-95，`discussionTaskSync.ts`）对称：
+ * 任务 → 话题的反向同步（本机看板 D-10 / TK-62）。与「话题 → 任务」方向（D-95，`discussionTaskSync.ts`）对称：
  *
- * | 关联讨论的状态 | 谁把结果写进讨论 | 何时 | Architect |
+ * | 关联话题的状态 | 谁把结果写进话题 | 何时 | Architect |
  * |---|---|---|---|
  * | 开着的（needs-user / answered / discussing） | 做任务的负责人 | 请求合并或标记完成**之前**，app 把关 | 不叫醒 |
  * | 已定论或已关闭（settled / closed） | Architect | 任务合并或标记完成**之后**，app 叫醒 | 叫醒 |
  *
- * - **把关**（`TaskDiscussionSync.assertAssigneeReplied`）：任务关联着开着的讨论、而负责人自接手以来没在其中任何一条里回复过，就拒绝；
- * - **不往讨论里写消息**（D-137）：合并 / 标记完成本来就有一条事件，讨论详情会显示关联任务的事件；
- * - **叫醒 Architect**：同一次完成里，任务关联着已定论 / 已关闭的讨论时给 Architect 发一条消息（列出全部这样的讨论号），同一个任务的同一个终态只发一次；
+ * - **把关**（`TaskDiscussionSync.assertAssigneeReplied`）：任务关联着开着的话题、而负责人自接手以来没在其中任何一条里回复过，就拒绝；
+ * - **不往话题里写消息**（D-137）：合并 / 标记完成本来就有一条事件，话题详情会显示关联任务的事件；
+ * - **叫醒 Architect**：同一次完成里，任务关联着已定论 / 已关闭的话题时给 Architect 发一条消息（列出全部这样的话题号），同一个任务的同一个终态只发一次；
  *   负责人就是 Architect、或项目没有 Architect 会话时不发。被取消、被打回的任务什么都不做。
  */
 
-/** 开着的讨论：还需要有人接着谈的。 */
+/** 开着的话题：还需要有人接着谈的。 */
 export const OPEN_DISCUSSION_STATUSES: readonly Discussion['status'][] = ['needs-user', 'answered', 'discussing']
-/** 已定论 / 已关闭的讨论：任务完成后由 Architect 回讨论里说一声执行结果。 */
+/** 已定论 / 已关闭的话题：任务完成后由 Architect 回话题里说一声执行结果。 */
 export const FINISHED_DISCUSSION_STATUSES: readonly Discussion['status'][] = ['settled', 'closed']
 
 const isOpenDiscussion = (status: Discussion['status']): boolean => OPEN_DISCUSSION_STATUSES.includes(status)
@@ -39,7 +39,7 @@ export const finishRecord = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 
 /** 讨论记录里的全部条目（正文格式异常、没有记录区时为空）。 */
 export const entriesOf = (d: Pick<Discussion, 'body'>): DiscussionEntry[] => parseDiscussionBody(d.body)?.entries ?? []
 
-/** 负责人自 since（ISO）以来有没有在这条讨论里回复过。记录条目的时间精确到分钟，同一分钟内的回复也算。 */
+/** 负责人自 since（ISO）以来有没有在这条话题里回复过。记录条目的时间精确到分钟，同一分钟内的回复也算。 */
 export function assigneeRepliedSince(d: Pick<Discussion, 'body'>, assignee: string | undefined, since: string): boolean {
   if (!assignee) return false
   const from = formatMinute(new Date(since))
@@ -48,12 +48,12 @@ export function assigneeRepliedSince(d: Pick<Discussion, 'body'>, assignee: stri
 
 type DiscussionLite = Pick<Discussion, 'id' | 'status'>
 
-/** 任务关联的讨论里开着的那些（保持任务的关联顺序；已不存在的讨论跳过）。 */
+/** 任务关联的话题里开着的那些（保持任务的关联顺序；已不存在的话题跳过）。 */
 export function openLinkedDiscussions(t: Pick<Task, 'discussions' | 'blockedOn'>, discussions: readonly DiscussionLite[]): string[] {
   return linkedDiscussionIds(t).filter((id) => discussions.some((d) => d.id === id && isOpenDiscussion(d.status)))
 }
 
-/** 关联的已定论 / 已关闭的讨论号（保持任务的关联顺序）。 */
+/** 关联的已定论 / 已关闭的话题号（保持任务的关联顺序）。 */
 export function finishedLinkedDiscussions(t: Pick<Task, 'discussions' | 'blockedOn'>, discussions: readonly DiscussionLite[]): string[] {
   return linkedDiscussionIds(t).filter((id) => discussions.some((d) => d.id === id && isFinishedDiscussion(d.status)))
 }
@@ -62,15 +62,15 @@ export function finishedLinkedDiscussions(t: Pick<Task, 'discussions' | 'blocked
 export function discussionGateError(taskId: string, open: readonly string[], action: FinishAction, assignee?: string): string {
   const next = action === 'merge_request' ? '再 merge_request' : '再 task_update(status="done")'
   return (
-    `${taskId} 关联着开着的讨论 ${open.join('、')}，但${assignee === undefined ? '任务还没有负责人，也没有人在里面' : `任务负责人 ${assignee} `}回复过。` +
-    `请先用 discussion_reply(${open[0] ?? ''}, …) 写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态、不改主题），${next}。` +
-    `在任意一条开着的关联讨论里回复过即可`
+    `${taskId} 关联着开着的话题 ${open.join('、')}，但${assignee === undefined ? '任务还没有负责人，也没有人在里面' : `任务负责人 ${assignee} `}回复过。` +
+    `请先用 discussion_reply(${open[0] ?? ''}, …) 写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改话题状态、不改正文），${next}。` +
+    `在任意一条开着的关联话题里回复过即可`
   )
 }
 
-/** 给 Architect 的那条消息（每个任务只发一条，列出全部已定论 / 已关闭的关联讨论）。 */
+/** 给 Architect 的那条消息（每个任务只发一条，列出全部已定论 / 已关闭的关联话题）。 */
 export const architectFinishMessage = (t: Pick<Task, 'id' | 'title'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind, finished: readonly string[]): string =>
-  `${FLAGSHIP_EVENT} ${finishRecord(t, kind)}：它关联的讨论 ${finished.join('、')} 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`
+  `${FLAGSHIP_EVENT} ${finishRecord(t, kind)}：它关联的话题 ${finished.join('、')} 已定论或已关闭。请在每条话题里用 discussion_reply 回一句执行结果（不改变话题状态、不改正文）。`
 
 /** 这条看板事件对应哪个终态：merge_result → merged（打回的由任务状态排除）；task_updated 只认状态迁入 done 的那一次（给已完成任务追加进展不算）。 */
 export function finishKindOfEvent(e: ActionSource): FinishKind | undefined {
@@ -98,8 +98,8 @@ export class TaskDiscussionSync {
   constructor(private readonly deps: TaskDiscussionSyncDeps) {}
 
   /**
-   * 把关（开着的讨论）：任务负责人自接手（dispatchedAt，没有用 createdAt）以来，没在任何一条开着的关联讨论里回复过就抛错。
-   * 没有关联的开着的讨论时通过（Architect 自己执行的任务同样适用）。调用方在 merge_request 与 task_update(status="done") 里、改状态之前调用。
+   * 把关（开着的话题）：任务负责人自接手（dispatchedAt，没有用 createdAt）以来，没在任何一条开着的关联话题里回复过就抛错。
+   * 没有关联的开着的话题时通过（Architect 自己执行的任务同样适用）。调用方在 merge_request 与 task_update(status="done") 里、改状态之前调用。
    */
   async assertAssigneeReplied(
     task: Pick<Task, 'id' | 'discussions' | 'blockedOn' | 'assignee' | 'dispatchedAt' | 'createdAt'>,
@@ -114,7 +114,7 @@ export class TaskDiscussionSync {
   }
 
   /**
-   * 任务合并 / 标记完成之后：关联着已定论 / 已关闭的讨论时叫醒 Architect。
+   * 任务合并 / 标记完成之后：关联着已定论 / 已关闭的话题时叫醒 Architect。
    * 任务当前不在 kind 对应的终态（被打回、被取消……）时什么都不做。返回收到通知的会话。
    */
   async onFinished(task: Pick<Task, 'id' | 'title' | 'status' | 'assignee' | 'discussions' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, kind: FinishKind): Promise<string[]> {

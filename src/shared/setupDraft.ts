@@ -12,7 +12,7 @@ import { DEFAULT_WORKER_COUNTS, isWorkerCount, type WorkerCounts } from './worke
 
 /**
  * 建项目助手的预览草案（D-96 场景一，TK-472）：助手会话通过专用 MCP 工具写入，用户在预览区逐条编辑；
- * 点「创建项目」时一次性用它建项目、写 D-1 与首批讨论 / 任务。草案只在内存里，不写看板（没有 draft 状态）。
+ * 点「创建项目」时一次性用它建项目、写 D-1 与首批话题 / 任务。草案只在内存里，不写看板（没有 draft 状态）。
  * 纯函数：主进程（MCP 工具、助手服务）与界面共用同一套操作与校验。
  */
 
@@ -35,7 +35,7 @@ export interface SetupDraftSettings {
   worktreeRoot?: string
   /** worktree 初始化命令（选填；空 = 不配置） */
   worktreeSetup?: string
-  /** 合并前检查（选填；空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
+  /** 合并检查（选填；空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
   mergeChecks?: MergeChecks
   /** 助手对合并检查的说明，一两句，给用户看 */
   mergeChecksSummary?: string
@@ -140,7 +140,7 @@ export type DraftOp =
   | { op: 'remove'; key: string }
 
 export const PRIORITIES: readonly Priority[] = ['P0', 'P1', 'P2']
-/** 首批讨论 / 任务的数量上限（防止助手失控刷屏）。 */
+/** 首批话题 / 任务的数量上限（防止助手失控刷屏）。 */
 export const MAX_DRAFT_ITEMS = 30
 const TITLE_MAX = 120
 
@@ -343,8 +343,8 @@ export function applyDraftOp(draft: SetupDraft, op: DraftOp): SetupDraft {
       const item: DraftDiscussion = { key: op.key ?? nextKey('d', next.discussions), title: cleanTitle(op.title), body: op.body.trim() }
       const i = next.discussions.findIndex((d) => d.key === item.key)
       if (i >= 0) next.discussions[i] = item
-      else if (op.key !== undefined) throw new Error(`没有讨论草案 ${op.key}`)
-      else if (next.discussions.length >= MAX_DRAFT_ITEMS) throw new Error(`讨论草案最多 ${MAX_DRAFT_ITEMS} 条`)
+      else if (op.key !== undefined) throw new Error(`没有话题草案 ${op.key}`)
+      else if (next.discussions.length >= MAX_DRAFT_ITEMS) throw new Error(`话题草案最多 ${MAX_DRAFT_ITEMS} 条`)
       else next.discussions.push(item)
       return next
     }
@@ -378,7 +378,7 @@ export function draftBlockReason(d: SetupDraft): string | null {
   return null
 }
 
-/** 一次性创建时写进看板的内容（D-1 正文 + 首批讨论 / 任务）。 */
+/** 一次性创建时写进看板的内容（D-1 正文 + 首批话题 / 任务）。 */
 export interface ProjectSeed {
   /** D-1 正文；缺省用项目目标 */
   requirement?: string
@@ -396,7 +396,7 @@ export function seedOfDraft(d: SetupDraft): ProjectSeed {
 
 /** 校验 seed（建项目前、写任何文件之前调用）：标题非空、优先级与级别合法、数量不超限。 */
 export function validateSeed(seed: ProjectSeed): void {
-  if (seed.discussions.length > MAX_DRAFT_ITEMS || seed.tasks.length > MAX_DRAFT_ITEMS) throw new Error(`首批讨论 / 任务各最多 ${MAX_DRAFT_ITEMS} 条`)
+  if (seed.discussions.length > MAX_DRAFT_ITEMS || seed.tasks.length > MAX_DRAFT_ITEMS) throw new Error(`首批话题 / 任务各最多 ${MAX_DRAFT_ITEMS} 条`)
   for (const d of seed.discussions) cleanTitle(d.title)
   for (const t of seed.tasks) {
     cleanTitle(t.title)
@@ -438,7 +438,7 @@ export function draftSummary(d: SetupDraft): string {
     `Artifact 目录：${s.artifactDir || '（默认：不启用）'}${mark('artifactDir')}`,
     `worktree 根目录：${s.worktreeRoot || '（默认：~/.flagship/worktrees/<标识>）'}`,
     `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}${mark('worktreeSetup')}`,
-    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.full ? `、全量测试 ${s.mergeChecks.full.commands.length} 条命令` : ''}${s.mergeChecks.verify ? `、合并前验证${s.mergeChecks.verify.enabled ? '（打开）' : '（没打开）'}` : ''}${s.mergeChecks.quick ? '、有直改检查设置' : ''}` : '（没填）'}${mark('mergeChecks')}`,
+    `合并检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.full ? `、全量测试 ${s.mergeChecks.full.commands.length} 条命令` : ''}${s.mergeChecks.verify ? `、合并前验证${s.mergeChecks.verify.enabled ? '（打开）' : '（没打开）'}` : ''}${s.mergeChecks.quick ? '、有直改检查设置' : ''}` : '（没填）'}${mark('mergeChecks')}`,
     `创建后由 Architect 配置的检查：${draftCheckSwitches(s).map(checkLabel).join('、') || '无'}`,
     `附加提示词：${s.extraPrompts ? Object.keys(s.extraPrompts).join('、') : '（无）'}${mark('extraPrompts')}`,
     `自动休眠：${s.autoHibernate ? describeAutoHibernate(s.autoHibernate) : '（默认：开启，空闲 10 分钟）'}${mark('autoHibernate')}`,
@@ -446,7 +446,7 @@ export function draftSummary(d: SetupDraft): string {
     `会话：${s.sessions ? s.sessions.map(describeSession).join('；') : '（默认会话）'}${mark('sessions')}`,
     ...(s.workers && !s.sessions ? [`Worker 数量（用户在预览里选的）：H ${s.workers.H}、M ${s.workers.M}、L ${s.workers.L}`] : []),
     `D-1 需求初稿：${d.requirement ? `${d.requirement.length} 字` : '（空）'}`,
-    `讨论草案：${d.discussions.length === 0 ? '无' : d.discussions.map((x) => `${x.key}「${x.title}」`).join('、')}`,
+    `话题草案：${d.discussions.length === 0 ? '无' : d.discussions.map((x) => `${x.key}「${x.title}」`).join('、')}`,
     `任务草案：${d.tasks.length === 0 ? '无' : d.tasks.map((x) => `${x.key}「${x.title}」${x.priority} L${x.level}`).join('、')}`
   ]
   const block = draftBlockReason(d)

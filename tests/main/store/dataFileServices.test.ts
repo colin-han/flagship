@@ -203,7 +203,7 @@ describe.each(cases)('$name（$file）', ({ file, run }) => {
 describe('损坏后编号不从头再来', () => {
   const corrupt = async (file: string): Promise<void> => writeFile(join(dir, file), (await readFile(join(dir, file), 'utf8')).slice(0, -3))
 
-  it('跨项目话题 X-n', async () => {
+  it('跨项目消息 X-n', async () => {
     expect((await crossProject().ask('alpha', 'beta', '一')).id).toBe('X-1')
     await writeFile(join(dir, 'cross-project.json'), '')
     expect((await crossProject().ask('alpha', 'beta', '二')).id).toBe('X-2')

@@ -216,7 +216,7 @@ export class ResourceService {
   }
 
   /**
-   * 提交独占申请（architect，resource_request 或 task_update(resources=独占)）：按给出的顺序排同一批；
+   * 提交独占申请（Architect，resource_request 或 task_update(resources=独占)）：按给出的顺序排同一批；
    * 已有活跃申请的任务跳过。返回新建的申请（需要用户在确认卡上批准）。
    */
   async request(project: string, tasks: string[], reason: string, resource = LOCAL_COMPUTE): Promise<ExclusiveRequest[]> {

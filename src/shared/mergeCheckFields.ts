@@ -76,4 +76,4 @@ export function mergeCheckKeys(...at: string[]): string[] {
 }
 
 /** 工具参数的总说明；各字段的说明跟着字段走 */
-export const MERGE_CHECKS_DESC = '合并前检查。整体替换：改一项时把其余的一起传。{files} 不能写在引号里（文件名已经转义）。null = 清除'
+export const MERGE_CHECKS_DESC = '合并检查。整体替换：改一项时把其余的一起传。{files} 不能写在引号里（文件名已经转义）。null = 清除'

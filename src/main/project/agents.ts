@@ -17,7 +17,7 @@ const ROLE_DUTY: Record<string, string> = {
 
 export interface AgentEntry {
   role: string
-  /** 对外标签（D-56）：architect / worker 为 `W-n（显示名）`，其余为角色名 */
+  /** 对外标签（D-56）：Architect / worker 为 `W-n（显示名）`，其余为角色名 */
   label: string
   name: string
   group: SessionGroup

@@ -95,17 +95,17 @@ describe('fileTreeTarget / isActiveFile（TK-32：定位与高亮）', () => {
     expect(fileTreeTarget('file:docs/guide.md', discussions)).toEqual({ path: 'docs/guide.md', dirs: ['docs'] })
     expect(fileTreeTarget('file:src/a/b.ts:12', discussions)).toEqual({ path: 'src/a/b.ts', dirs: ['src', 'src/a'] })
   })
-  it('detailRef 是绑定了该文件的讨论 id → 该文件；路径按 normalizeFileRef 归一化比较', () => {
+  it('detailRef 是绑定了该文件的话题 id → 该文件；路径按 normalizeFileRef 归一化比较', () => {
     expect(fileTreeTarget('D-6', discussions)).toEqual({ path: 'docs/guide.md', dirs: ['docs'] })
     expect(fileTreeTarget('D-9', discussions)).toEqual({ path: 'notes.html', dirs: [] })
   })
-  it('普通讨论 / 任务号 / 空引用 → undefined', () => {
+  it('普通话题 / 任务号 / 空引用 → undefined', () => {
     expect(fileTreeTarget('D-1', discussions)).toBeUndefined()
     expect(fileTreeTarget('TK-1', discussions)).toBeUndefined()
     expect(fileTreeTarget(null, discussions)).toBeUndefined()
     expect(fileTreeTarget('git:remote', discussions)).toBeUndefined()
   })
-  it('isActiveFile：file: 引用或绑定讨论命中该文件；别的文件不命中', () => {
+  it('isActiveFile：file: 引用或绑定话题命中该文件；别的文件不命中', () => {
     expect(isActiveFile('file:docs/guide.md', 'docs/guide.md', discussions)).toBe(true)
     expect(isActiveFile('D-6', 'docs/guide.md', discussions)).toBe(true)
     expect(isActiveFile('D-6', 'src/a.ts', discussions)).toBe(false)

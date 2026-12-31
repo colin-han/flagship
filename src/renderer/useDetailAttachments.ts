@@ -11,10 +11,10 @@ function revokeUrl(url: string): void {
 }
 
 /**
- * 讨论回复框 / 任务留言框的粘贴 / 拖放图片（TK-168，复用主入口的附件实现）：
+ * 话题回复框 / 任务留言框的粘贴 / 拖放图片（TK-168，复用主入口的附件实现）：
  * 截图存进项目附件目录，文本里插 `[Image #n]`，缩略图条由 {@link AttachmentStrip} 显示；
  * 提交时用 {@link build} 把路径以 Markdown 附在正文末尾，成功后调用 {@link done} 清理。
- * `key` 与草稿键相同（讨论 id / `comment:<任务>`）；图片随草稿保留在 store 里，切换面板后回来还在。
+ * `key` 与草稿键相同（话题 id / `comment:<任务>`）；图片随草稿保留在 store 里，切换面板后回来还在。
  */
 export function useDetailAttachments(key: string, text: string, setText: (t: string) => void, taRef: RefObject<HTMLTextAreaElement | null>) {
   const state = useStore((s) => s.detailImages[key]) ?? EMPTY_DETAIL_IMAGES

@@ -26,7 +26,7 @@ describe('说明与还要等的事（D-150）', () => {
     expect(due({ ...t, blockedOn: { ...t.blockedOn, noted: [REASON_ASKED] } })).toEqual([])
   })
 
-  it('讨论关闭、依赖取消时不按「已满足」通知', () => {
+  it('话题关闭、依赖取消时不按「已满足」通知', () => {
     expect(due(task('TK-2', { blockedOn: { discussions: ['D-1'], reason: 'x' } }), AT, [{ id: 'D-1', status: 'closed' }])).toEqual([])
     const t = task('TK-3', { dependsOn: ['TK-9'], blockedOn: { reason: 'x' } })
     expect(planReasonChecks([task('TK-9', { status: 'cancelled' }), t], [], AT, () => true)).toEqual([])

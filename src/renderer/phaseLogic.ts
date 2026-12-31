@@ -81,10 +81,10 @@ export function completionPrompt(tasks: readonly Task[], phases: readonly Phase[
 
 export type TaskPhaseNote = { kind: 'p0'; text: string } | { kind: 'future'; text: string } | null
 
-/** 任务详情里的阶段提示：P0 不受阶段限制；属于未来阶段的非 P0 任务暂不派发，用户点「现在就做」放行过的除外。 */
+/** 任务详情里的阶段提示：P0 不受阶段限制；属于未来阶段的非 P0 任务暂不派单，用户点「现在就做」放行过的除外。 */
 export function taskPhaseNote(task: Pick<Task, 'phase' | 'priority' | 'phaseReleased'>, phases: readonly Phase[]): TaskPhaseNote {
   if (task.priority === 'P0') return { kind: 'p0', text: 'P0 不受阶段限制' }
-  if (task.phase && phases.find((p) => p.id === task.phase)?.status === 'planned') return { kind: 'future', text: task.phaseReleased === task.phase ? '未来期，这个任务已放行' : '未来期，暂不派发' }
+  if (task.phase && phases.find((p) => p.id === task.phase)?.status === 'planned') return { kind: 'future', text: task.phaseReleased === task.phase ? '未来期，这个任务已放行' : '未来期，暂不派单' }
   return null
 }
 
@@ -124,9 +124,9 @@ export function phaseSections(tasks: readonly Task[], phases: readonly Phase[], 
   return { sections, pending: global.pending, done: global.done }
 }
 
-// ---- Roadmap 面板输入框（TK-233） ----
+// ---- 路线图面板输入框（TK-233） ----
 
-/** Roadmap 相关的一次往来：用户在面板 / @ 阶段发给 architect 的消息，以及 architect 随后的 message_to_user 回执。 */
+/** 路线图相关的一次往来：用户在面板 / @ 阶段发给 Architect 的消息，以及 Architect 随后的 message_to_user 回执。 */
 export interface RoadmapExchange {
   seq: number
   ts: string
@@ -139,8 +139,8 @@ export interface RoadmapExchange {
 const ROADMAP_TARGET_RE = /^(?:Roadmap|P-\d+)$/
 
 /**
- * 从事件流里取最近 limit 条与 Roadmap 有关的往来（入参按 seq 升序）。
- * 回执 = 该消息之后、下一条 Roadmap 消息之前，architect（会话名以 -architect 结尾）的第一条 message_to_user。
+ * 从事件流里取最近 limit 条与路线图有关的往来（入参按 seq 升序）。
+ * 回执 = 该消息之后、下一条路线图消息之前，Architect（会话名以 -architect 结尾）的第一条 message_to_user。
  */
 export function roadmapExchanges(events: readonly { seq: number; ts: string; actor: string; kind: string; text: string; targetRef?: string }[], limit = 5): RoadmapExchange[] {
   const sent = events.filter((e) => e.kind === 'user_input' && e.targetRef !== undefined && ROADMAP_TARGET_RE.test(e.targetRef))
@@ -152,5 +152,5 @@ export function roadmapExchanges(events: readonly { seq: number; ts: string; act
   return out.slice(-limit)
 }
 
-/** 输入框上方的目标提示：选了阶段 →「→ 关于 P-n」，否则「→ 关于 Roadmap」。 */
-export const roadmapTargetLabel = (phase: string | undefined): string => (phase ? `→ 关于 ${phase}` : '→ 关于 Roadmap')
+/** 输入框上方的目标提示：选了阶段 →「→ 关于 P-n」，否则「→ 关于路线图」。 */
+export const roadmapTargetLabel = (phase: string | undefined): string => (phase ? `→ 关于 ${phase}` : '→ 关于路线图')

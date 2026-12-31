@@ -7,7 +7,7 @@ import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 任务依赖的程序检查（TK-555，lead-slot.md §4）：打开「消息直达 Architect」后代替 task-manager 的例行走查，
- * 只查四类能由程序判定的问题，发现才通知 architect，同一问题只通知一次；范围重叠与需求矛盾由 architect 建任务时检查。
+ * 只查四类能由程序判定的问题，发现才通知 Architect，同一问题只通知一次；范围重叠与需求矛盾由 Architect 建任务时检查。
  */
 export type DependencyIssueKind = 'missing' | 'cancelled' | 'cycle' | 'undeclared'
 

@@ -13,7 +13,7 @@ export interface MonitorServiceDeps {
   store: MonitorStore
   runner: MonitorRunner
   events: EventLog
-  /** 同项目内 worker 与 scheduler 的显示名：Monitor 显示名不能与之重名（D-56） */
+  /** 同项目内 worker 与计划任务的显示名：Monitor 显示名不能与之重名（D-56） */
   foreignNames: () => Promise<readonly string[]>
   /** 项目里已有的全部角色名（新 Monitor 的内部名 m-<n> 不能撞） */
   roles: () => string[]
@@ -59,7 +59,7 @@ export class MonitorService {
     return this.migrated
   }
 
-  /** 同项目内其他 worker / scheduler / Monitor 的显示名（排除 except 这个 Monitor 自己与已归档的）。 */
+  /** 同项目内其他 worker / 计划任务 / Monitor 的显示名（排除 except 这个 Monitor 自己与已归档的）。 */
   private async otherNames(except?: string): Promise<string[]> {
     const mine = (await this.d.store.list()).filter((w) => w.name !== except).map((w) => w.config.displayName ?? w.name)
     return [...(await this.d.foreignNames()), ...mine]

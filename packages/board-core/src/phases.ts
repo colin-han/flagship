@@ -10,7 +10,7 @@ export const isCompleted = (t: Pick<Task, 'id' | 'status' | 'parentId'>, all: re
 const isSettled = (t: Task, all: readonly Task[]): boolean => isTaskClosed(t) && !pendingInMain(t, all)
 
 /**
- * 任务是否被阶段挡住（TK-182）：属于 planned 阶段的任务不派单、不可认领，**P0 与用户放行过的例外**。
+ * 任务是否被阶段挡住（TK-182）：属于 planned 阶段的任务不派单、不可接受，**P0 与用户放行过的例外**。
  * 不指定阶段的任务（"随时"通道）、属于 active / done / archived 阶段的任务、阶段不存在的任务都不受影响。
  */
 export function isHeldByPhase(task: Pick<Task, 'phase' | 'priority' | 'phaseReleased'>, phases: readonly Pick<Phase, 'id' | 'status'>[] | undefined): boolean {
@@ -71,7 +71,7 @@ export function phaseSummaryStats(phaseId: string, tasks: readonly Task[]): Phas
   return { phaseId, planned, unplanned, plannedCount: planned.length, unplannedCount: unplanned.length, unplannedRatio: all === 0 ? 0 : unplanned.length / all, leftover }
 }
 
-/** 阶段小结统计的文本（给 architect / 用户看）。 */
+/** 阶段小结统计的文本（给 Architect / 用户看）。 */
 export function phaseSummaryText(s: PhaseSummaryStats): string {
   const list = (xs: Array<{ id: string; title: string }>): string => (xs.length === 0 ? '（无）' : xs.map((x) => `- ${x.id} ${x.title}`).join('\n'))
   return [

@@ -1,9 +1,10 @@
 /**
- * 讨论正文的结构（boardStore 写入格式）：问题陈述 + `## 讨论记录` + 每条回复
+ * 话题正文的结构（boardStore 写入格式）：正文 + `## 讨论记录` + 每条回复
  * `### YYYY-MM-DD HH:mm · 作者` 加正文。这里只解析展示，不改写入格式（TK-113）。
  */
 import type { TopicSource } from './types'
 
+/** 数据文件里的固定标题（讨论记录），改名「话题」后保持原样。 */
 export const DISCUSSION_LOG_HEADING = '## 讨论记录'
 
 export interface DiscussionEntry {
@@ -33,8 +34,8 @@ function findLogStart(lines: readonly string[]): number {
 }
 
 /**
- * 把讨论正文切成问题陈述与讨论记录区（`## 讨论记录` 标题起的全部原文，一字不改）；没有标题（格式异常）返回 null。
- * 改问题陈述（TK-131）只能替换 question，log 原样保留。
+ * 把话题正文切成正文与讨论记录区（`## 讨论记录` 标题起的全部原文，一字不改）；没有标题（格式异常）返回 null。
+ * 改正文（TK-131）只能替换 question，log 原样保留。
  */
 export function splitDiscussionBody(body: string): { question: string; log: string } | null {
   const lines = body.split(/\r?\n/)
@@ -43,9 +44,9 @@ export function splitDiscussionBody(body: string): { question: string; log: stri
   return { question: lines.slice(0, logStart).join('\n').trim(), log: lines.slice(logStart).join('\n') }
 }
 
-/** 问题陈述的一个历史版本（被改掉的旧版本，TK-131）。 */
+/** 正文的一个历史版本（被改掉的旧版本，TK-131）。 */
 export interface QuestionVersion {
-  /** 版本号：被替换掉的那一版（原始问题陈述为 v1） */
+  /** 版本号：被替换掉的那一版（原始正文为 v1） */
   version: number
   /** 这个版本被改掉的时间（ISO） */
   editedAt: string
@@ -53,26 +54,26 @@ export interface QuestionVersion {
   editedBy: string
   /** 修改原因（即同次追加的讨论记录里的说明） */
   reason: string
-  /** 该版本的问题陈述（主题）全文；html 主题版本为自动摘要 */
+  /** 该版本的正文全文；html 正文版本为自动摘要 */
   question: string
-  /** 该版本的主题格式（D-73）：缺省 = md；html / text 版本为自动摘要，原文在 history/D-n/v<k>-<时间戳>.topic/ 里 */
+  /** 该版本的正文格式（D-73）：缺省 = md；html / text 版本为自动摘要，原文在 history/D-n/v<k>-<时间戳>.topic/ 里 */
   format?: 'md' | 'html' | 'text'
-  /** 该版本的来源（D-74，绑定仓库文件的讨论）：来自仓库提交 / 草稿 / 已入库 */
+  /** 该版本的来源（D-74，绑定仓库文件的话题）：来自仓库提交 / 草稿 / 已入库 */
   source?: TopicSource
 }
 
-/** 修改问题陈述时自动追加的讨论记录正文；界面据此识别"已修改问题陈述"留言，并取出版本号。 */
-export const questionEditedText = (version: number, reason: string): string => `已更新主题（v${version}）：${reason.trim()}`
-/** 新留言「已更新主题（v<n>）」，兼容旧留言「已修改问题陈述（v<n>）」（D-73 前写入的）。 */
-const EDITED_RE = /^已(?:更新主题|修改问题陈述)（v(\d+)）：/
-/** 留言是"已修改问题陈述（v<n>）"时返回新版本号 n，否则 undefined。 */
+/** 修改正文时自动追加的讨论记录正文；界面据此识别更新正文的留言，并取出版本号。 */
+export const questionEditedText = (version: number, reason: string): string => `已更新正文（v${version}）：${reason.trim()}`
+/** 新留言「已更新正文（v<n>）」，兼容已有数据里的「已更新主题（v<n>）」和「已修改问题陈述（v<n>）」（D-73 前写入的）。 */
+const EDITED_RE = /^已(?:更新正文|更新主题|修改问题陈述)（v(\d+)）：/
+/** 留言是更新正文的说明时返回新版本号 n，否则 undefined。 */
 export const editedVersionOf = (entryBody: string): number | undefined => {
   const m = EDITED_RE.exec(entryBody)
   return m ? Number(m[1]) : undefined
 }
 
 /**
- * 解析讨论正文；没有 `## 讨论记录` 标题（格式异常）返回 null，调用方整体按 markdown 渲染兜底。
+ * 解析话题正文；没有 `## 讨论记录` 标题（格式异常）返回 null，调用方整体按 markdown 渲染兜底。
  * 只认行首、符合"时间 · 作者"的 `###` 行为条目头；代码块里的、正文里普通的 `###` 不切分。
  */
 export function parseDiscussionBody(body: string): ParsedDiscussion | null {
@@ -172,7 +173,7 @@ export interface DiffLine {
   text: string
 }
 
-/** 行级 diff（LCS）：把 before 变成 after；问题陈述很短，O(n·m) 足够。 */
+/** 行级 diff（LCS）：把 before 变成 after；正文很短，O(n·m) 足够。 */
 export function lineDiff(before: string, after: string): DiffLine[] {
   const a = before.split(/\r?\n/)
   const b = after.split(/\r?\n/)
@@ -198,7 +199,7 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out
 }
 
-/** 问题陈述的一次修改（TK-297）：第 n 次修改把 before 改成 after；n 即被替换版本的版本号（历史版本 v1 → 第 1 次修改）。 */
+/** 正文的一次修改（TK-297）：第 n 次修改把 before 改成 after；n 即被替换版本的版本号（历史版本 v1 → 第 1 次修改）。 */
 export interface QuestionRevision {
   n: number
   editedAt: string
@@ -206,14 +207,14 @@ export interface QuestionRevision {
   reason: string
   before: string
   after: string
-  /** 修改后那一版的来源（D-74，绑定仓库文件的讨论） */
+  /** 修改后那一版的来源（D-74，绑定仓库文件的话题） */
   afterSource?: TopicSource
   /** 修改前那一版的来源 */
   beforeSource?: TopicSource
 }
 
 /**
- * 由历史版本（升序）与当前问题陈述算出每次修改的前后两版，按修改次数升序。
+ * 由历史版本（升序）与当前正文算出每次修改的前后两版，按修改次数升序。
  * 第 k 次修改的「修改后」是下一个历史版本的全文，最后一次修改的「修改后」是当前版本。
  * 历史为空（未修改过 / 还没加载）返回空数组。
  */
@@ -225,7 +226,7 @@ export function questionRevisions(history: readonly QuestionVersion[], current: 
   })
 }
 
-/** 「已修改问题陈述（v<n>）：<原因>」留言里的原因；不是这种留言返回 undefined。 */
+/** 更新正文的留言（含旧版「已修改问题陈述」）里的原因；不是这种留言返回 undefined。 */
 export function questionEditedReason(entryBody: string): string | undefined {
   const m = EDITED_RE.exec(entryBody)
   return m ? entryBody.slice(m[0].length).trim() : undefined

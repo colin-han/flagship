@@ -3,7 +3,7 @@ import { hasOther, initialAnswers, isFormComplete, otherIndex, setOtherText, tog
 import type { DiscussionDetail, DiscussionSummary } from '../api'
 import { boardApi, type Scope } from './api'
 
-// 右侧栏「讨论」tab（D-108 M1）：列表 + 详情 + 提问表单作答 + 回复 / 定论 / 关闭。样式只用 DSH 的设计变量，跟随主题。
+// 右侧栏「话题」tab（D-108 M1）：列表 + 详情 + 提问表单作答 + 回复 / 定论 / 关闭。样式只用 DSH 的设计变量，跟随主题。
 
 const v = (name: string, fallback: string): string => `var(${name}, ${fallback})`
 const C = {
@@ -106,7 +106,7 @@ function Detail(props: { scope: Scope; id: string; version: number; onBack: () =
     try {
       const r = await fn()
       const dl = r.delivery
-      setNotice(dl?.delivered === 'in-window' ? '答案已送回会话。' : dl?.delivered === 'late' ? '提问已超时，答案作为一条新消息送回会话。' : dl?.delivered === 'failed' ? `答案已记进讨论，但没能送回会话：${dl.reason ?? ''}` : '')
+      setNotice(dl?.delivered === 'in-window' ? '答案已送回会话。' : dl?.delivered === 'late' ? '提问已超时，答案作为一条新消息送回会话。' : dl?.delivered === 'failed' ? `答案已记进话题，但没能送回会话：${dl.reason ?? ''}` : '')
       setReply('')
       setExtra('')
       setMode('none')
@@ -135,7 +135,7 @@ function Detail(props: { scope: Scope; id: string; version: number; onBack: () =
         {d.id} {d.title}
       </h3>
       <div style={S.muted}>
-        发起：{shortAuthor(d.createdBy)} · 主题 v{d.questionVersion}
+        发起：{shortAuthor(d.createdBy)} · 正文 v{d.questionVersion}
       </div>
       <div style={S.card}>
         <pre style={S.pre}>{d.topic}</pre>
@@ -156,7 +156,7 @@ function Detail(props: { scope: Scope; id: string; version: number; onBack: () =
       {notice ? <div style={{ ...S.card, color: C.sub }}>{notice}</div> : null}
       {error ? <div style={{ color: C.error, marginTop: 8 }}>{error}</div> : null}
       <div style={{ marginTop: 14, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
-        <textarea style={S.input} rows={3} placeholder="回复讨论…" value={reply} onChange={(e) => setReply(e.target.value)} />
+        <textarea style={S.input} rows={3} placeholder="回复话题…" value={reply} onChange={(e) => setReply(e.target.value)} />
         <div style={{ ...S.row, justifyContent: 'space-between', marginTop: 6 }}>
           <div style={S.row}>
             {open ? (
@@ -179,7 +179,7 @@ function Detail(props: { scope: Scope; id: string; version: number; onBack: () =
             <textarea
               style={S.input}
               rows={3}
-              placeholder={mode === 'close' ? '关闭原因（必填）' : hasConclusion ? '主题里已有结论，可直接定论' : '结论（必填：会写进主题末尾的「## 结论」）'}
+              placeholder={mode === 'close' ? '关闭原因（必填）' : hasConclusion ? '正文里已有结论，可直接定论' : '结论（必填：会写进正文末尾的「## 结论」）'}
               value={extra}
               onChange={(e) => setExtra(e.target.value)}
             />
@@ -223,7 +223,7 @@ export function DiscussionPane(props: { sessionId: string }): ReactElement {
     )
   }, [scope, version])
 
-  // 讨论变化：SSE 推送，收到就刷新列表与当前详情
+  // 话题变化：SSE 推送，收到就刷新列表与当前详情
   useEffect(() => {
     if (!scope) return
     const es = new EventSource(boardApi.eventsUrl(scope), { withCredentials: true })
@@ -237,13 +237,13 @@ export function DiscussionPane(props: { sessionId: string }): ReactElement {
   return (
     <div style={S.root} data-testid="flagship-discussion-list">
       <div style={{ ...S.row, justifyContent: 'space-between', marginBottom: 8 }}>
-        <strong>讨论 · {scope.title}</strong>
+        <strong>话题 · {scope.title}</strong>
         <button type="button" style={S.btn} onClick={() => setArchived(!archived)}>
           {archived ? '看进行中' : '看已归档'}
         </button>
       </div>
       {error ? <div style={{ color: C.error }}>{error}</div> : null}
-      {shown.length === 0 ? <div style={S.muted}>{archived ? '没有已归档的讨论' : '还没有讨论。会话调用 discussion_create 或 ask_user_question 时会出现在这里。'}</div> : null}
+      {shown.length === 0 ? <div style={S.muted}>{archived ? '没有已归档的话题' : '还没有话题。会话调用 discussion_create 或 ask_user_question 时会出现在这里。'}</div> : null}
       {shown.map((d) => (
         <div key={d.id} style={S.item} role="button" tabIndex={0} onClick={() => setSelected(d.id)} onKeyDown={(e) => e.key === 'Enter' && setSelected(d.id)}>
           <div style={{ ...S.row, justifyContent: 'space-between' }}>

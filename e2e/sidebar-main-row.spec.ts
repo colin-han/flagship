@@ -3,7 +3,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 左栏「主入口」行（TK-305）：不再显示异常会话数 / 待决策讨论数徽标，只保留 ⌘E 快捷键提示。
+ * 左栏「主入口」行（TK-305）：不再显示异常会话数 / 待决策话题数徽标，只保留 ⌘E 快捷键提示。
  */
 
 let app: AppInstance

@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论主题增强（D-73，TK-383）：html 主题渲染（流式自动高度 / *.slide.html 固定 16:9 钉顶）、
+ * 话题正文增强（D-73，TK-383）：html 正文渲染（流式自动高度 / *.slide.html 固定 16:9 钉顶）、
  * 提问评论回答后自动收起、待回答提示与列表卡片「待回答 N 题」。
  */
 
@@ -40,11 +40,11 @@ function seed(): void {
     ...extra
   })
   const entry = (at: string, who: string, body: string): string => `### ${at} · ${who}\n\n${body}\n`
-  // D-21：流式 html 主题 + 一条未回答的提问评论（2 题）
+  // D-21：流式 html 正文 + 一条未回答的提问评论（2 题）
   writeFileSync(join(dir, 'D-21-flow.md'), doc(meta('D-21', '流式 html 主题', { topicFormat: 'html' }), `流式主题摘要\n\n## 讨论记录\n\n${entry('2026-12-01 10:00', 'omega-architect', `请确认：\n\n${form(QS)}`)}`))
   mkdirSync(join(dir, 'D-21', 'topic'), { recursive: true })
   writeFileSync(join(dir, 'D-21', 'topic', 'index.html'), FLOW_HTML)
-  // D-22：固定 16:9 主题（index.slide.html）+ 很长的讨论记录
+  // D-22：固定 16:9 正文（index.slide.html）+ 很长的讨论记录
   const many = Array.from({ length: 14 }, (_, i) => entry(`2026-12-01 11:${String(10 + i)}`, 'omega-architect', `第 ${i + 1} 条留言\n\n${'内容 '.repeat(60)}`)).join('\n')
   writeFileSync(join(dir, 'D-22-slide.md'), doc(meta('D-22', '固定比例 html 主题', { topicFormat: 'html', status: 'discussing' }), `幻灯片摘要\n\n## 讨论记录\n\n${many}`))
   mkdirSync(join(dir, 'D-22', 'topic'), { recursive: true })
@@ -64,7 +64,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Omega 并播种讨论', async () => {
+test('创建项目 Omega 并播种话题', async () => {
   await createProjectViaUi(app.window, { name: 'Omega', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Omega')
   seed()
@@ -72,7 +72,7 @@ test('创建项目 Omega 并播种讨论', async () => {
   await expect(app.window.locator('.discussion-item', { hasText: '流式 html 主题' })).toBeVisible({ timeout: 30_000 })
 })
 
-test('列表卡片显示「待回答 N 题」；流式 html 主题渲染且高度随内容变化；有待回答提示', async () => {
+test('列表卡片显示「待回答 N 题」；流式 html 正文渲染且高度随内容变化；有待回答提示', async () => {
   const { window } = app
   const item = window.locator('.discussion-item', { hasText: '流式 html 主题' })
   await expect(item.locator('[data-testid="pending-questions-tag"]')).toHaveText('待回答 2 题')
@@ -105,7 +105,7 @@ test('提问评论回答后自动收起成一行摘要，待回答提示消失',
   await expect(qc.locator('[data-testid="discussion-form"]')).toHaveAttribute('data-answered', 'true')
 })
 
-test('*.slide.html 主题固定 16:9 钉在详情顶部，讨论区单独滚动；分隔条可拖动', async () => {
+test('*.slide.html 正文固定 16:9 钉在详情顶部，讨论区单独滚动；分隔条可拖动', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '固定比例 html 主题' }).click()
   const box = window.locator('[data-testid="topic-box"]')
@@ -116,7 +116,7 @@ test('*.slide.html 主题固定 16:9 钉在详情顶部，讨论区单独滚动�
   expect(fb).not.toBeNull()
   expect(Math.abs((fb as { width: number }).width / (fb as { height: number }).height - 16 / 9)).toBeLessThan(0.05)
   const before = await box.boundingBox()
-  // 讨论区自己滚动，主题位置不变
+  // 讨论区自己滚动，正文位置不变
   await window.locator('.drawer-scroll').evaluate((el) => {
     el.scrollTop = el.scrollHeight
   })
@@ -124,7 +124,7 @@ test('*.slide.html 主题固定 16:9 钉在详情顶部，讨论区单独滚动�
   const after = await box.boundingBox()
   expect(after?.y).toBe(before?.y)
   await window.screenshot({ path: screenshotPath('95-topic-html-fixed-pinned') })
-  // 拖动分隔条：上限变小，主题高度随之缩小
+  // 拖动分隔条：上限变小，正文高度随之缩小
   const divider = window.locator('[data-testid="topic-divider"]')
   const db = (await divider.boundingBox()) as { x: number; y: number; width: number; height: number }
   await window.mouse.move(db.x + db.width / 2, db.y + db.height / 2)

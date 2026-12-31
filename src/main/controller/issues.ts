@@ -8,17 +8,17 @@ import { asObject, readDataFile } from '../store/dataFile'
 /**
  * 统一告警出口（本机看板 TK-27，主时间线降噪）：app 侧「要告诉用户出了问题」的写入都经这里定级。
  * 规则：红色（error）只留给「现在需要用户亲自处理、且没有别人在处理」的问题——
- * - 已有未结束的任务 / 讨论在处理（trackedBy 显式给出，或从文本解析 TK-n / D-n 并查看板）→ notice；
+ * - 已有未结束的任务 / 话题在处理（trackedBy 显式给出，或从文本解析 TK-n / D-n 并查看板）→ notice；
  * - app 自己会接着处理（autoHandled：已排队重试 / 自动拉起中 / 已自动回滚）→ notice；
  * - 同一问题（同一 issueKey）重复报告：首次按本来级别，之后 notice / info（带累计次数与首次时间）；
  * - 用户点过「知道了」的 issueKey 重复出现不再 error，直到 resolve 后再次出现；
  * - resolve 写「已恢复」的 info 并清掉累计。
- * 只改写出去的事件级别，不改变任何自动处理行为。状态存 `<项目目录>/issues.json`，重启不丢。
+ * 只改写出去的事件级别，不改变任何自动处理行为。状态存 `<项目数据目录>/issues.json`，重启不丢。
  */
 
 export interface IssueReportInput {
   text: string
-  /** 相关会话 / 任务 / 讨论号，写进事件的 ref */
+  /** 相关会话 / 任务 / 话题号，写进事件的 ref */
   ref?: string
   /** 稳定的问题标识；缺省用规范化后的文本（去掉数字，同一问题的耗时变化不影响合并） */
   issueKey?: string
@@ -26,7 +26,7 @@ export interface IssueReportInput {
   level?: 'error' | 'warn' | 'info'
   /** app 自己会继续处理时的说明（写进文本）；有它就不允许是 error */
   autoHandled?: string
-  /** 已在处理这个问题的任务 / 讨论；缺省从文本解析 TK-n / D-n 并查它们的状态 */
+  /** 已在处理这个问题的任务 / 话题；缺省从文本解析 TK-n / D-n 并查它们的状态 */
   trackedBy?: string[]
   /** 用户输入未送达这类事件需要带输入编号（界面的「重新发送」入口挂在气泡上） */
   inputSeq?: number
@@ -42,7 +42,7 @@ export interface IssuesDeps {
   now?: () => number
   /** 任务是否未结束（未 merged / released / done / cancelled）；查不到视为已结束 */
   taskOpen?: (id: string) => Promise<boolean>
-  /** 讨论是否未定论（未 settled）；查不到视为已结束 */
+  /** 话题是否未定论（未 settled）；查不到视为已结束 */
   discussionOpen?: (id: string) => Promise<boolean>
   log?: (m: string) => void
 }
@@ -68,7 +68,7 @@ const EMPTY: IssueState = { version: 1, issues: {} }
 /** 缺省 issueKey：去掉数字（耗时 / 计数 / 序号），同一问题的文本骨架保持稳定。 */
 const normalizeKey = (text: string): string => text.replace(/\d+/g, '#').slice(0, 160)
 
-/** 从文本里解析任务 / 讨论号。 */
+/** 从文本里解析任务 / 话题号。 */
 const parseTrackedIds = (text: string): string[] => [...text.matchAll(/\b(?:TK|D)-\d+\b/g)].map((m) => m[0])
 
 const iso = (ms: number): string => new Date(ms).toISOString()

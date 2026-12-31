@@ -112,7 +112,7 @@ import { lastTypedAt } from '../session/inputGuard'
 import { isBusyStatus } from '../../shared/sessionState'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
-/** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
+/** 项目内 worker / Architect 的显示名（Monitor 与计划任务的显示名由各自服务提供）。 */
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
@@ -146,7 +146,7 @@ export class ContextFactory {
     if (!triageName) throw new Error(`项目 ${cfg.slug} 缺少 triage 会话`)
     mark('事件流与看板')
     const events = new EventLog(dir)
-    // 跨项目总览（TK-211）：项目事件（讨论 / 任务 / 会话状态等）都会让总览变化；监听随上下文存在，不因窗口释放摘掉
+    // 跨项目总览（TK-211）：项目事件（话题 / 任务 / 会话状态等）都会让总览变化；监听随上下文存在，不因窗口释放摘掉
     events.on('event', () => this.h.overview.changed())
     events.on('listenerError', (err, e) => {
       console.error(`[事件] 事件 #${e.seq}（${e.kind}）的监听器出错：`, errMsg(err))
@@ -206,9 +206,9 @@ export class ContextFactory {
         board
           .getDiscussion(e.ref)
           .then((d) => {
-            if (d.status === 'needs-user') this.h.notifier.notify(cfg.slug, needsUserCandidate(d.id, ctx.cfg.name, `新讨论：${d.title}`))
+            if (d.status === 'needs-user') this.h.notifier.notify(cfg.slug, needsUserCandidate(d.id, ctx.cfg.name, `新话题：${d.title}`))
           })
-          .catch((err: unknown) => console.error('[通知] 读取讨论失败：', errMsg(err)))
+          .catch((err: unknown) => console.error('[通知] 读取话题失败：', errMsg(err)))
       }
     })
     mark('sessions')
@@ -334,7 +334,7 @@ export class ContextFactory {
         await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', text: reason }).catch((e: unknown) => console.error('[自动拉起] 写入事件失败：', errMsg(e)))
       }
     })
-    // 统一告警出口（本机看板 TK-27）：任务 / 讨论跟踪状态查看板
+    // 统一告警出口（本机看板 TK-27）：任务 / 话题跟踪状态查看板
     const issues = new IssuesService({
       dir,
       events,
@@ -358,7 +358,7 @@ export class ContextFactory {
     }
     // 构建上下文时就解析一次（解析要起 git 进程，构建本身是同步的，所以不阻塞在这里）
     void refreshIntegrationDir().catch((e: unknown) => console.error(`[主工作目录] 解析项目 ${cfg.slug} 的主工作目录失败：`, errMsg(e)))
-    // 讨论入库（D-74）：绑定仓库文件的讨论；定论前由它把草稿写进文件并提交
+    // 话题入库（D-74）：绑定仓库文件的话题；定论前由它把草稿写进文件并提交
     ctx.repoDocs = new RepoDocService({
       cfg: () => ctx.cfg,
       board,
@@ -374,7 +374,7 @@ export class ContextFactory {
         await this.h.integrationSetup.ensureCreated(ctx, loc, true)
       }
     })
-    // 审查讨论（D-122）：只读 git 对象，与主工作分支检出在哪里无关
+    // 审查话题（D-122）：只读 git 对象，与主工作分支检出在哪里无关
     ctx.reviews = new ReviewService({
       dir,
       board,
@@ -385,10 +385,10 @@ export class ContextFactory {
       onChange: () => this.h.pushProject(cfg.slug, IPC_PUSH.boardChanged)
     })
     board.beforeSettle = (id) => ctx.repoDocs.commitDraft(id)
-    // 讨论被关闭（TK-469）：通知 architect 决定后续（architect 自己关的不必通知自己）
+    // 话题被关闭（TK-469）：通知 Architect 决定后续（Architect 自己关的不必通知自己）
     board.onDiscussionClosed = async ({ id, reason, actor, taskIds }) => {
-      // 归档准备讨论被关闭（不是 app 取消时关的）：取消对应的归档请求（§11）
-      await this.h.archiveRequests.onDiscussionClosed(ctx.cfg.slug, id, actor, reason).catch((e: unknown) => console.error('[归档请求] 处理讨论关闭失败：', e instanceof Error ? e.message : String(e)))
+      // 归档准备话题被关闭（不是 app 取消时关的）：取消对应的归档请求（§11）
+      await this.h.archiveRequests.onDiscussionClosed(ctx.cfg.slug, id, actor, reason).catch((e: unknown) => console.error('[归档请求] 处理话题关闭失败：', e instanceof Error ? e.message : String(e)))
       const a = ctx.sessionNames['architect']
       if (!a || actor === a) return
       this.h.deliver(ctx, a, `discussion-closed:${id}`, discussionClosedMessage(id, reason, taskIds), 'notice')
@@ -522,9 +522,9 @@ export class ContextFactory {
       const { repoPath, mainBranch } = ctx.cfg
       await refreshIntegrationDir()
       const removed = await cleanupReviewBranches(repoPath, mainBranch, deps, { taskStatus: (id) => board.getTask(id).then((t) => t.status, () => undefined) })
-      if (removed.length > 0) console.log(`[合并] 项目 ${ctx.cfg.slug} 清理遗留的临时分支：${removed.join('、')}`)
+      if (removed.length > 0) console.log(`[合并] 项目 ${ctx.cfg.slug} 清理遗留的合并临时分支：${removed.join('、')}`)
     }
-    // 讨论 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
+    // 话题 → 任务同步（D-95，TK-468）：用户回复在 InjectionService.notifyDiscussionReplied 里触发，定论走 afterSettle
     const discussionSync = new DiscussionTaskSync({
       board,
       appActor: APP_EVENT_ACTOR,
@@ -534,17 +534,17 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     ctx.discussionSync = discussionSync
-    // 任务 → 讨论同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，叫醒走任务事件（projectLifecycle 的推送监听）
+    // 任务 → 话题同步（本机看板 D-10 / TK-62）：把关在 merge_request / task_update 里，叫醒走任务事件（projectLifecycle 的推送监听）
     ctx.taskDiscussionSync = new TaskDiscussionSync({
       board,
       architect: () => ctx.sessionNames['architect'],
       enqueue: (n, key, text) => this.h.deliver(ctx, n, key, text, 'notice'),
       log: (m) => console.log(m)
     })
-    // text 主题（本机看板 D-7）没有结论段：定论那条回复就是结论
+    // text 正文（本机看板 D-7）没有结论段：定论那条回复就是结论
     board.afterSettle = async (d, _actor, reply) => {
       await discussionSync.onSettled(d, (await discussionConclusion(board, d)) ?? textConclusion(d, reply))
-      // 归档准备讨论定论（§11）：有清单 → 弹确认框；没有 → 提醒 architect 补交
+      // 归档准备话题定论（§11）：有清单 → 弹确认框；没有 → 提醒 Architect 补交
       await this.h.archiveRequests.onDiscussionSettled(ctx.cfg.slug, d.id)
     }
     ctx.architectWaits = new ArchitectWaits(dir, {

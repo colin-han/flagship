@@ -1,10 +1,10 @@
 import { questionsFromOptions, renderFormBlock, validateQuestions, type FormQuestion } from '@flagship/board-core'
 
 /**
- * 提问讨论的拆分（D-73，TK-382）：主题（topic）只放问题描述，结构化表单拆成「提问评论」另起一条留言。
+ * 提问话题的拆分（D-73，TK-382）：正文（topic）只放问题描述，结构化表单拆成「提问评论」另起一条留言。
  * - questions：结构化题目（single / multi / text）；
- * - options：旧参数，≥2 项时内部转成一道单选题；不足 2 项时仍按旧写法在主题里只列编号。
- * 主题里不再出现表单；`questionEntry` 是提问评论的正文（可读 markdown + 隐藏表单数据），没有选择题时为 undefined。
+ * - options：旧参数，≥2 项时内部转成一道单选题；不足 2 项时仍按旧写法在正文里只列编号。
+ * 正文里不再出现表单；`questionEntry` 是提问评论的正文（可读 markdown + 隐藏表单数据），没有选择题时为 undefined。
  */
 export function splitQuestionBody(body: string, options?: readonly string[], questions?: unknown): { topic: string; questionEntry?: string } {
   const head = body.trimEnd()

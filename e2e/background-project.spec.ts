@@ -80,7 +80,7 @@ test('关闭最后一个项目窗口：不确认，项目转入后台，自动�
   await expect(banner).toBeVisible({ timeout: 30_000 })
   const item = banner.locator('[data-testid="overview-background-kappa"]')
   await expect(item).toContainText('Kappa')
-  // TK-395：一行摘要，没有执行中任务 / Monitor / scheduler 等计数为 0 的项不显示；休眠 / 离线会话不计入 W
+  // TK-395：一行摘要，没有执行中任务 / Monitor / 计划任务等计数为 0 的项不显示；休眠 / 离线会话不计入 W
   await expect(item).not.toContainText('TK')
   await expect(item).not.toContainText('休眠')
   await expect(item).not.toContainText('离线')

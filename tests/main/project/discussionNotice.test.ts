@@ -10,7 +10,7 @@ const setup = () => {
   return { sent, deps: { sessionNames: names, deliver: (to: string, key: string, text: string) => void sent.push({ to, key, text }) } }
 }
 
-describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', () => {
+describe('话题回复由 app 直接投递给订阅者（D-84 q1，TK-426）', () => {
   it('每个订阅者会话都收到注入；triage 不收到；内容含回复全文', () => {
     const { sent, deps } = setup()
     expect(dispatchDiscussionReplied(deps, d(['p-architect', 'p-worker']), '同意，先做 A', 7)).toEqual(['p-architect', 'p-worker'])
@@ -28,16 +28,16 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
   it('用户、app 事件 actor（含历史名 flagship）、已不存在的会话名都跳过', () => {
     expect(discussionRecipients(d(['user', 'flagship', 'flagship-app', 'p-gone', 'p-worker', 'p-worker']), names)).toEqual(['p-worker'])
   })
-  it('没有任何会话订阅 → 回退 architect；没有 architect 则无人收到', () => {
+  it('没有任何会话订阅 → 回退 Architect；没有 Architect 则无人收到', () => {
     const { sent, deps } = setup()
     expect(dispatchDiscussionReplied(deps, d(['user', 'flagship-app']), 'x', 7)).toEqual(['p-architect'])
     expect(sent.map((s) => s.to)).toEqual(['p-architect'])
     expect(discussionRecipients(d([]), { worker: 'p-worker' })).toEqual([])
   })
-  it('只有 triage 订阅时也不投给 triage，回退 architect', () => {
+  it('只有 triage 订阅时也不投给 triage，回退 Architect', () => {
     expect(discussionRecipients(d(['p-triage']), names)).toEqual(['p-architect'])
   })
-  it('同一讨论连续两次回复 key 不同（排队中不被去重吞掉）', () => {
+  it('同一话题连续两次回复 key 不同（排队中不被去重吞掉）', () => {
     const { sent, deps } = setup()
     dispatchDiscussionReplied(deps, d(['p-worker']), 'a', 7)
     dispatchDiscussionReplied(deps, d(['p-worker']), 'b', 8)
@@ -50,7 +50,7 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
     dispatchAnsweredReminder(deps, d(['p-worker']), 35)
     expect(opts).toEqual(['user', 'reminder'])
   })
-  it('answered 超时提醒也直接发给订阅者（回退 architect），key 按讨论号', () => {
+  it('answered 超时提醒也直接发给订阅者（回退 Architect），key 按话题号', () => {
     const { sent, deps } = setup()
     dispatchAnsweredReminder(deps, d(['p-worker', 'p-reviewer']), 35)
     expect(sent.map((s) => s.to)).toEqual(['p-worker', 'p-reviewer'])

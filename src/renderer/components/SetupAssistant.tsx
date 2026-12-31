@@ -162,7 +162,7 @@ export function SetupAssistant({ initialRepoPath, onManual }: Props): React.JSX.
     return (
       <div className="new-project setup-assistant setup-pick" data-testid="setup-assistant" {...blockingProps}>
         <h2>新项目 · 建项目助手</h2>
-        <p className="hint">选一个 git 仓库，助手会先读一读仓库，再和你确认项目名称、主工作分支和目标，并在右侧预览里拟好需求初稿（D-1）和首批讨论 / 任务。确认无误后在对话里说「创建项目」或点按钮即可。</p>
+        <p className="hint">选一个 git 仓库，助手会先读一读仓库，再和你确认项目名称、主工作分支和目标，并在右侧预览里拟好需求初稿（D-1）和首批话题 / 任务。确认无误后在对话里说「创建项目」或点按钮即可。</p>
         <label>
           <span>仓库路径</span>
           <div className="row">
@@ -528,7 +528,7 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
             </details>
           </div>
           <DraftField label="D-1 需求初稿（Markdown）" value={draft.requirement} multiline rows={6} placeholder="（空：D-1 用项目目标）" disabled={disabled} testId="setup-requirement" onCommit={(text) => apply({ op: 'requirement', text })} />
-          <h4>首批讨论（{draft.discussions.length}）</h4>
+          <h4>首批话题（{draft.discussions.length}）</h4>
           {draft.discussions.length === 0 && <p className="empty-hint">（无）</p>}
           {draft.discussions.map((d) => (
             <DraftItem key={d.key} kind="discussion" item={d} disabled={disabled} onSave={(v) => apply({ op: 'discussion', key: d.key, title: v.title, body: v.body })} onRemove={() => apply({ op: 'remove', key: d.key })} />
@@ -632,7 +632,7 @@ function ExtraSettings({ settings, tag }: { settings: SetupDraft['settings']; ta
   )
 }
 
-/** 合并前检查：本地编辑表单，焦点离开时校验并提交（中途不合法不打扰助手 / 草案）；草案里的值变了（助手改了）时由调用方换 key 重置表单 */
+/** 合并检查：本地编辑表单，焦点离开时校验并提交（中途不合法不打扰助手 / 草案）；草案里的值变了（助手改了）时由调用方换 key 重置表单 */
 function DraftMergeChecks({ value, disabled, onCommit, tag }: { value: SetupDraft['settings']['mergeChecks']; disabled: boolean; onCommit: (v: NonNullable<SetupDraft['settings']['mergeChecks']> | null) => Promise<boolean>; tag?: React.JSX.Element | null }): React.JSX.Element {
   const [form, setForm] = useState<MergeChecksForm>(() => mergeChecksFormOf(value))
   const [error, setError] = useState<string | null>(null)
@@ -662,7 +662,7 @@ interface ItemValue {
   level?: number
 }
 
-/** 一条讨论 / 任务草案：查看 / 编辑 / 删除 */
+/** 一条话题 / 任务草案：查看 / 编辑 / 删除 */
 function DraftItem({ kind, item, disabled, onSave, onRemove }: { kind: 'discussion' | 'task'; item: ItemValue & { key: string }; disabled: boolean; onSave: (v: ItemValue) => Promise<boolean>; onRemove: () => Promise<boolean> }): React.JSX.Element {
   const [edit, setEdit] = useState<ItemValue | null>(null)
   const [open, setOpen] = useState(false)

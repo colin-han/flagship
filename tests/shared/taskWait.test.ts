@@ -79,7 +79,7 @@ describe('每一种等待', () => {
     expect(wait(task('TK-1', 'todo', { phase: 'P-2', phaseReleased: 'P-1' }), { phases })).toBeDefined()
   })
 
-  it('讨论没定论：确认后开始；等你回答的标出来，关闭的写明；定论的不再列', () => {
+  it('话题没定论：确认后开始；等你回答的标出来，关闭的写明；定论的不再列', () => {
     const t = task('TK-1', 'blocked', { blockedOn: { discussions: ['D-1', 'D-2', 'D-3', 'D-4'] } })
     const w = wait(t, { discussions: [disc('D-1', 'discussing'), disc('D-2', 'needs-user'), disc('D-3', 'closed'), disc('D-4', 'settled')] })
     expect(rows(w)).toEqual([

@@ -50,7 +50,7 @@ export function splitTaskBody(body: string): { content: string; history: SearchH
   return { content, history }
 }
 
-/** 讨论正文拆分：`## 讨论记录` 之前为问题陈述；之后按 `### YYYY-MM-DD HH:MM · 谁` 拆成讨论回复。 */
+/** 话题全文拆分：`## 讨论记录` 之前为正文；之后按 `### YYYY-MM-DD HH:MM · 谁` 拆成话题回复。 */
 export function splitDiscussionBody(body: string): { content: string; history: SearchHistoryEntry[] } {
   const at = body.indexOf('## 讨论记录')
   const content = (at < 0 ? body : body.slice(0, at)).replace(/<!--[\s\S]*?-->/g, '').trim()
@@ -58,7 +58,7 @@ export function splitDiscussionBody(body: string): { content: string; history: S
   const parts = body.slice(at).split(/^### /m).slice(1)
   const history = parts.map((p) => {
     const date = /^(\d{4}-\d{2}-\d{2})/.exec(p)?.[1]
-    return { label: `讨论回复${date ? ` · ${mmdd(date)}` : ''}`, text: p.replace(/<!--[\s\S]*?-->/g, '').trim() }
+    return { label: `话题回复${date ? ` · ${mmdd(date)}` : ''}`, text: p.replace(/<!--[\s\S]*?-->/g, '').trim() }
   })
   return { content, history }
 }
@@ -106,7 +106,7 @@ export function discussionDoc(d: Discussion): SearchDoc {
     title: d.title,
     titleInitials: initialsOf(d.title),
     content,
-    contentLabel: '问题陈述',
+    contentLabel: '正文',
     history,
     done: d.status === 'settled' || d.status === 'closed',
     updatedAt: d.updatedAt,
@@ -129,7 +129,7 @@ export function phaseDoc(p: Phase): SearchDoc {
     ...(p.doneAt || p.startedAt ? { updatedAt: p.doneAt ?? p.startedAt } : {}),
     meta: [`状态：${PHASE_STATUS_LABEL[p.status]}`, ...(p.targetDate ? [`目标日期：${p.targetDate}`] : [])],
     ...(preview(p.goal) ? { preview: preview(p.goal) } : {}),
-    actions: [{ type: 'detail', label: 'Roadmap 中定位', target: p.id }],
+    actions: [{ type: 'detail', label: '路线图中定位', target: p.id }],
     refs: [p.id]
   }
 }
@@ -199,8 +199,8 @@ export function agentDoc(sc: SessionConfig, sessionName: string, runtime: Sessio
 }
 
 /**
- * 已绑定仓库文件的讨论（D-74）：⌘P 的「文档」一类。路径是「名字」，可按路径命中；标题、主题内容照常可搜；
- * 打开即该讨论的详情面板。
+ * 已绑定仓库文件的话题（D-74）：⌘P 的「文档」一类。路径是「名字」，可按路径命中；标题、正文内容照常可搜；
+ * 打开即该话题的详情面板。
  */
 export function boundDiscussionDoc(d: Discussion): SearchDoc {
   const { content } = splitDiscussionBody(d.body)
@@ -216,13 +216,13 @@ export function boundDiscussionDoc(d: Discussion): SearchDoc {
     title: d.title,
     titleInitials: initialsOf(d.title),
     content,
-    contentLabel: '主题',
+    contentLabel: '正文',
     done: false,
     updatedAt: d.updatedAt,
     meta: [`路径：${path}`, ...(state ? [`状态：${state}`] : [])],
     ...(preview(content) ? { preview: preview(content) } : {}),
-    actions: [{ type: 'detail', label: '打开讨论', target: d.id }],
-    // 最近访问按讨论号归到「讨论」那一条，这里不重复
+    actions: [{ type: 'detail', label: '打开话题', target: d.id }],
+    // 最近访问按话题号归到「话题」那一条，这里不重复
     refs: []
   }
 }

@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * mermaid 图右键「复制图片」（TK-738）：放大预览、时间线消息、讨论里的图。
+ * mermaid 图右键「复制图片」（TK-738）：放大预览、时间线消息、话题里的图。
  * 主进程的剪贴板写入换成记录器，不读写系统剪贴板；复制出的 PNG 另存为截图供人查看。
  */
 
@@ -114,7 +114,7 @@ test('放大预览：菜单在遮罩之上，Esc 先关菜单，点菜单和关�
   await expect(lightbox).toHaveCount(0)
 })
 
-test('讨论里的图：主题里只弹出「复制图片」，回复里的图并进回复的消息菜单', async () => {
+test('话题里的图：正文里只弹出「复制图片」，回复里的图并进回复的消息菜单', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '时序图讨论' }).click()
   const svgs = window.locator('.mermaid-svg svg')

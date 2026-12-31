@@ -161,19 +161,19 @@ export class InjectionService {
     return this.injectorFor(ctx, sessionName).enqueueOnce(key, text, kind, opts)
   }
 
-  /** 用户回复了讨论（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 architect），不经 triage。返回收件会话名。 */
+  /** 用户回复了话题（D-84 q1）：直接投递给订阅者会话（没有可用订阅者回退 Architect），不经 triage。返回收件会话名。 */
   notifyDiscussionReplied(ctx: ProjectContext, d: Discussion, body: string, seq: number): string[] {
     // 同时把回复记进关联的未收尾任务并通知负责人（D-95 B，TK-468）；失败只记日志
-    ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[讨论同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
+    ctx.discussionSync?.onUserReply(d, body).catch((e: unknown) => console.error(`[话题同步] ${d.id} 用户回复同步到任务失败：`, errMsg(e)))
     return dispatchDiscussionReplied({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, kind) => this.deliver(ctx, n, k, t, kind) }, d, body, seq)
   }
 
-  /** 讨论停在 answered 超时的提醒：同样直接发给订阅者（回退 architect）。 */
+  /** 话题停在 answered 超时的提醒：同样直接发给订阅者（回退 Architect）。 */
   remindDiscussionAnswered(ctx: ProjectContext, d: Discussion, minutes: number): string[] {
     return dispatchAnsweredReminder({ sessionNames: activeSessionNames(ctx.cfg, ctx.sessionNames), deliver: (n, k, t, kind) => this.deliver(ctx, n, k, t, kind) }, d, minutes)
   }
 
-  /** needs-user 超 7 天的提醒：只发给 architect（决定催问还是关闭，TK-469）。 */
+  /** needs-user 超 7 天的提醒：只发给 Architect（决定催问还是关闭，TK-469）。 */
   remindDiscussionNeedsUser(ctx: ProjectContext, d: Discussion, days: number): void {
     const a = ctx.sessionNames['architect']
     if (a) this.deliver(ctx, a, `discussion-needs-user-stale:${d.id}`, discussionNeedsUserStaleMessage(d, days), 'reminder')

@@ -9,7 +9,7 @@ import { Markdown } from '../Markdown'
 import { Clamp } from './Clamp'
 import { useTimelineView } from './context'
 
-/** 这条消息在讨论里的题目（没有选择题的消息返回 undefined）。 */
+/** 这条消息在话题里的题目（没有选择题的消息返回 undefined）。 */
 export function useQuestion(e: TimelineEntry): { discussionId: string; question: QuestionComment } | undefined {
   const own = e.objects?.find((o) => o.no !== undefined && o.object.startsWith('D-'))
   const body = useStore((s) => (own ? s.discussions.find((d) => d.id === own.object)?.body : undefined))
@@ -20,7 +20,7 @@ export function useQuestion(e: TimelineEntry): { discussionId: string; question:
 
 const SUMMARY = { replied: '已在后续回复中答复', superseded: '已被新的提问取代' } as const
 
-/** 讨论里带选择题的一条：待回答时直接作答；已回答的收成一行，点开只读回显。 */
+/** 话题里带选择题的一条：待回答时直接作答；已回答的收成一行，点开只读回显。 */
 export function QuestionBody({ event, discussionId, question }: { event: TimelineEntry; discussionId: string; question: QuestionComment }): React.JSX.Element {
   const { hold } = useTimelineView()
   const [open, setOpen] = useState(false)
@@ -56,13 +56,13 @@ export function QuestionBody({ event, discussionId, question }: { event: Timelin
   )
 }
 
-/** 提问卡片：标题、提问者、讨论状态；待回答时可「去回答」（打开讨论详情），第一组题目直接在这里作答。 */
+/** 提问卡片：标题、提问者、话题状态；待回答时可「去回答」（打开话题详情），第一组题目直接在这里作答。 */
 export function QuestionCard({ event }: { event: TimelineEntry }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   const discussion = useStore((s) => s.discussions.find((d) => d.id === event.ref))
   const status = discussion?.status
   const answered = status !== undefined && status !== 'needs-user'
-  // 之后追加的提问是讨论里另外的消息，各自带题目；卡片只管新建讨论时的那组（旧讨论的题目在主题里）
+  // 之后追加的提问是话题里另外的消息，各自带题目；卡片只管新建话题时的那组（旧话题的题目在正文里）
   const first = discussion ? questionComments(discussion.body).find((c) => c.index <= 0) : undefined
   return (
     <div className={`question-card${answered ? ' answered' : ''}`} data-testid="question-card">

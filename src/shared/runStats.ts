@@ -2,7 +2,7 @@
 
 export type MessageSource = 'main' | 'discussion' | 'task' | 'review'
 
-export const MESSAGE_SOURCE_LABEL: Record<MessageSource, string> = { main: '主入口', discussion: '讨论', task: '任务留言', review: '按行意见' }
+export const MESSAGE_SOURCE_LABEL: Record<MessageSource, string> = { main: '主入口', discussion: '话题', task: '任务留言', review: '按行意见' }
 
 /** 不需要答复、不列为「未答复」的原因。 */
 export type NoReplyReason = 'closed' | 'form' | 'expired'
@@ -108,7 +108,7 @@ export interface BusyTurn {
   session: string
   startAt: number
   ms: number
-  /** 这一轮里该会话写过的任务 / 讨论号，以及送达的消息 */
+  /** 这一轮里该会话写过的任务 / 话题号，以及送达的消息 */
   handled: string[]
 }
 

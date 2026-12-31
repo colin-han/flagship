@@ -15,9 +15,9 @@ export interface TimelineEntry extends FlagshipEvent {
   objects?: { object: string; role: TimelineObjectRole; no?: number }[]
   /** 在哪个对象里说的：主时间线把它放进这个对象的组 */
   home?: string
-  /** 提问新建讨论时的题目：主时间线里由提问卡片显示，不另外列出 */
+  /** 提问新建话题时的题目：主时间线里由提问卡片显示，不另外列出 */
   inCard?: true
-  /** 「更新了主题」那条自动留言 */
+  /** 「更新了正文」那条自动留言 */
   topicUpdate?: true
   /** 任务留言的送达情况 */
   delivery?: string
@@ -38,7 +38,7 @@ export interface TimelineCriteria {
 export interface TimelineQuery {
   /** 详情面板：只要属于它的 */
   of?: string
-  /** 详情面板：另外包括这些对象的事件（讨论的关联任务），不包括它们的消息 */
+  /** 详情面板：另外包括这些对象的事件（话题的关联任务），不包括它们的消息 */
   eventsOf?: string[]
   where?: TimelineCriteria
 }
@@ -84,14 +84,14 @@ export const compareEntries = (a: TimelineCursor, b: TimelineCursor): number => 
 /** 显示和复制用的正文。 */
 export const entryBody = (e: Pick<TimelineEntry, 'body' | 'text'>): string => e.body ?? e.text
 
-/** 界面要在内存里保留的少数事件：右栏、memory、Roadmap 面板用，其余的按需读取。 */
+/** 界面要在内存里保留的少数事件：右栏、memory、路线图面板用，其余的按需读取。 */
 export function panelEvents(events: readonly FlagshipEvent[]): FlagshipEvent[] {
   const out: FlagshipEvent[] = []
   for (const e of events) if (wantsPanelEvent(out, e)) out.push(e)
   return out
 }
 
-/** kept 是已经保留的，按时间升序；Roadmap 消息之后，architect 的第一条回复也要留。 */
+/** kept 是已经保留的，按时间升序；路线图消息之后，Architect 的第一条回复也要留。 */
 export function wantsPanelEvent(kept: readonly FlagshipEvent[], e: FlagshipEvent): boolean {
   if (e.kind === 'discussion_status' || e.kind === 'memory_updated') return true
   if (e.kind === 'user_input') return e.targetRef !== undefined && /^(?:Roadmap|P-\d+)$/.test(e.targetRef)

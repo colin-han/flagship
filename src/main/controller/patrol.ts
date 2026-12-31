@@ -117,7 +117,7 @@ export class PatrolService {
     return merged && !unsure ? true : undefined
   }
 
-  /** 任一仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：认领时检测分支撞名）。 */
+  /** 任一仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：接受任务时检测分支撞名）。 */
   async branchExists(slug: string, branch: string): Promise<boolean> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return false

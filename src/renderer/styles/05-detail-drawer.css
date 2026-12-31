@@ -11,7 +11,7 @@
 .drawer-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer; color: var(--text-dim); white-space: nowrap; font-size: 12px; }
 .drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .drawer-tab:hover { color: var(--text); }
-/* monitor / scheduler 设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
+/* Monitor / 计划任务设置的分区容器：占满抽屉剩余高度，内部各分区自己滚动 */
 .drawer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .drawer-meta { padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--border); }
 .drawer-people { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: flex-start; }

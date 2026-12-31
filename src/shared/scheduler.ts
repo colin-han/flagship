@@ -23,7 +23,7 @@ export function splitSchedulerBody(body: string): { template: string; log: strin
   return { template: body.slice(0, i).trim(), log: body.slice(i + 1 + RUN_LOG_HEADING.length).trim() }
 }
 
-/** scheduler 名只是显示名，规则同 worker / Monitor（validateDisplayName）。合法返回 undefined。 */
+/** 计划任务名只是显示名，规则同 worker / Monitor（validateDisplayName）。合法返回 undefined。 */
 export function validateSchedulerName(name: string, others: readonly string[] = []): string | undefined {
   return validateDisplayName(name, others)
 }

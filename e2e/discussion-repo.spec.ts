@@ -6,8 +6,8 @@ import { gitSync } from './helpers/git'
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论入库界面（TK-391 / D-74）：右栏讨论列表（TK-449 起不再有「文档」分组）、草稿标记与「与仓库文件对比」、@ 文件补全
- * （未绑定的文件新建讨论、已绑定的追加留言）、⌘P 文档组。临时仓库里提交两份文档，播种两个绑定讨论。
+ * 话题入库界面（TK-391 / D-74）：右栏话题列表（TK-449 起不再有「文档」分组）、草稿标记与「与仓库文件对比」、@ 文件补全
+ * （未绑定的文件新建话题、已绑定的追加留言）、⌘P 文档组。临时仓库里提交两份文档，播种两个绑定话题。
  */
 
 let app: AppInstance
@@ -30,7 +30,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-/** 右栏讨论列表里的某一项（按标题；项目自带的讨论也占用了 D-1，不能按编号找）。 */
+/** 右栏话题列表里的某一项（按标题；项目自带的话题也占用了 D-1，不能按编号找）。 */
 function discussionItem(page: Page, title: string): Locator {
   return page.locator('.discussion-item', { has: page.locator('.item-text', { hasText: title }) })
 }
@@ -44,7 +44,7 @@ async function closeDrawer(): Promise<void> {
   }
 }
 
-test('创建项目并播种两个绑定讨论（一个已入库、一个草稿）', async () => {
+test('创建项目并播种两个绑定话题（一个已入库、一个草稿）', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Docrepo', repoPath: app.env.repoPath })
   mkdirSync(join(app.env.repoPath, 'docs'), { recursive: true })
@@ -62,7 +62,7 @@ test('创建项目并播种两个绑定讨论（一个已入库、一个草稿�
   await expect(discussionItem(page, '发布计划')).toBeVisible({ timeout: 30_000 })
 })
 
-test('右栏没有「文档」分组；绑定讨论仍在「讨论」分组里（已定论的在「已归档」里）', async () => {
+test('右栏没有「文档」分组；绑定话题仍在「话题」分组里（已定论的在「已归档」里）', async () => {
   const page = app.window
   await expect(page.locator('.board-section-title', { hasText: /^文档$/ })).toHaveCount(0)
   await expect(page.getByTestId('doc-item')).toHaveCount(0)
@@ -73,7 +73,7 @@ test('右栏没有「文档」分组；绑定讨论仍在「讨论」分组里�
   await page.screenshot({ path: screenshotPath('180-no-doc-group') })
 })
 
-test('草稿讨论：路径与「草稿，未入库」标记；与仓库文件对比显示差异', async () => {
+test('草稿话题：路径与「草稿，未入库」标记；与仓库文件对比显示差异', async () => {
   const page = app.window
   await discussionItem(page, '发布计划').click()
   await expect(page.getByTestId('repo-path')).toContainText('docs/plan.md')
@@ -85,7 +85,7 @@ test('草稿讨论：路径与「草稿，未入库」标记；与仓库文件�
   await page.screenshot({ path: screenshotPath('181-repo-compare') })
 })
 
-test('@ 已绑定的文件：列表带 D-n；发送后追加到该讨论的留言', async () => {
+test('@ 已绑定的文件：列表带 D-n；发送后追加到该话题的留言', async () => {
   const page = app.window
   const input = page.locator('.composer textarea')
   await closeDrawer()
@@ -102,7 +102,7 @@ test('@ 已绑定的文件：列表带 D-n；发送后追加到该讨论的留�
   await expect(page.locator('.drawer')).toContainText('补充一节常见问题', { timeout: 30_000 })
 })
 
-test('@ 不存在的路径：出现「新建文档」，发送后新建绑定讨论', async () => {
+test('@ 不存在的路径：出现「新建文档」，发送后新建绑定话题', async () => {
   const page = app.window
   const input = page.locator('.composer textarea')
   await closeDrawer()
@@ -117,7 +117,7 @@ test('@ 不存在的路径：出现「新建文档」，发送后新建绑定讨
   await page.screenshot({ path: screenshotPath('182-at-file-new-doc') })
 })
 
-test('⌘P：「文档」组按路径命中绑定讨论', async () => {
+test('⌘P：「文档」组按路径命中绑定话题', async () => {
   const page = app.window
   await closeDrawer()
   await app.electronApp.evaluate(({ BrowserWindow }) => {

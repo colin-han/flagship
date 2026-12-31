@@ -3,15 +3,15 @@ import { TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE } from './discussionTopic'
 import type { Discussion } from './types'
 
 /**
- * 讨论入库（D-74，docs/requirements/discussion-repo.md）：讨论可以绑定仓库里的一个文件。
- * 绑定关系存在讨论文件的 frontmatter（`repoPath` / `repoDraft` / `repoBase` / `repoSeen`），仓库里的文件不带任何 Flagship 头信息。
+ * 话题入库（D-74，docs/requirements/discussion-repo.md）：话题可以绑定仓库里的一个文件。
+ * 绑定关系存在话题文件的 frontmatter（`repoPath` / `repoDraft` / `repoBase` / `repoSeen`），仓库里的文件不带任何 Flagship 头信息。
  * 只能绑定 md / html 文档（D-151）；其他文件的改动走直改或任务。
  */
 
-/** 主题一个版本的来源（界面版本列表用）：定义在看板核心包。 */
+/** 正文一个版本的来源（界面版本列表用）：定义在看板核心包。 */
 export type { TopicSource } from '@flagship/board-core'
 
-/** 绑定路径的文件类型：不是 md / html 文档返回 undefined（不能绑定；旧的讨论里可能存着这样的路径，只能查看）。 */
+/** 绑定路径的文件类型：不是 md / html 文档返回 undefined（不能绑定；旧的话题里可能存着这样的路径，只能查看）。 */
 export const repoDocKind = (path: string): ArtifactKind | undefined => kindOfFile(path)
 
 const IGNORED_SEGMENTS: ReadonlySet<string> = new Set(['node_modules'])
@@ -37,7 +37,7 @@ export function normalizeRepoPath(raw: string): { path: string; kind: ArtifactKi
   const path = parts.join('/')
   if (path.toLowerCase().endsWith(DISCUSSION_SUFFIX)) return { error: `${DISCUSSION_SUFFIX} 是旧的 Artifact 讨论记录文件，不能绑定：${raw}` }
   const kind = repoDocKind(path)
-  if (!kind) return { error: `只能绑定 md / html 文档：${raw}。代码、配置等其他文件请直接改（直改或任务），要讨论就建普通讨论并在正文里写上文件路径` }
+  if (!kind) return { error: `只能绑定 md / html 文档：${raw}。代码、配置等其他文件请直接改（直改或任务），要讨论就建普通话题并在正文里写上文件路径` }
   return { path, kind }
 }
 
@@ -47,7 +47,7 @@ export const looksLikeNewFilePath = (text: string): boolean => !('error' in norm
 export const repoDirOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 export const repoBaseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
-/** 仓库主文件在讨论 topic 目录里对应的主文件名：`*.slide.html` → index.slide.html（固定 16:9），其余 → index.html（流式）。 */
+/** 仓库主文件在话题 topic 目录里对应的主文件名：`*.slide.html` → index.slide.html（固定 16:9），其余 → index.html（流式）。 */
 export const topicMainForRepoPath = (path: string): string => (path.toLowerCase().endsWith('.slide.html') ? TOPIC_MAIN_SLIDE : TOPIC_MAIN_FLOW)
 
 /** 文档标题：md 第一个一级标题 / html `<title>` / 文件名（去扩展名）。 */
@@ -60,17 +60,17 @@ export function repoDocTitle(path: string, content: string): string {
 export interface RepoBindingState {
   /** 绑定的文件（相对仓库根目录） */
   path: string
-  /** 当前主题是未入库的草稿 */
+  /** 当前正文是未入库的草稿 */
   draft: boolean
   /** 草稿期间仓库里的文件已有更新（定论前要把两边合到一起） */
   fileChanged: boolean
-  /** 文件已不在（被删除或移走）：主题显示 app 留存的最后一版 */
+  /** 文件已不在（被删除或移走）：正文显示 app 留存的最后一版 */
   missing: boolean
 }
 
 type RepoFields = Pick<Discussion, 'repoPath' | 'repoDraft' | 'repoBase' | 'repoSeen'>
 
-/** 由讨论的绑定字段算出界面 / 工具要显示的状态；没有绑定返回 undefined。 */
+/** 由话题的绑定字段算出界面 / 工具要显示的状态；没有绑定返回 undefined。 */
 export function repoBindingState(d: RepoFields): RepoBindingState | undefined {
   if (!d.repoPath) return undefined
   const draft = d.repoDraft === true
@@ -95,7 +95,7 @@ export interface RepoFileItem {
   /** 相对仓库根目录 */
   path: string
   kind: ArtifactKind
-  /** 已绑定的讨论 */
+  /** 已绑定的话题 */
   discussion?: { id: string; status: Discussion['status']; title: string }
 }
 
@@ -129,8 +129,8 @@ export function fuzzyPathScore(path: string, query: string): number | undefined 
   return 2000 + gaps + p.length / 1000
 }
 
-/** 交给 architect 的「用户 @ 了文件」消息首行。 */
-export const repoFileMessagePrefix = (id: string, path: string): string => `[关于文档 ${path}，讨论 ${id}]`
+/** 交给 Architect 的「用户 @ 了文件」消息首行。 */
+export const repoFileMessagePrefix = (id: string, path: string): string => `[关于文档 ${path}，话题 ${id}]`
 
 /** 仓库版本的预览文档 id（预览协议用）：`discussion:D-n@repo`。 */
 export const repoPreviewDocId = (id: string): string => `discussion:${id}@repo`

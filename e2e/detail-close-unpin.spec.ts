@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 关闭详情面板即取消钉住（TK-363）：× 按钮、⌘W 都会把分屏状态清掉，下次打开是浮动的；
- * 钉住时切换到另一个讨论不算关闭，分屏保持。
+ * 钉住时切换到另一个话题不算关闭，分屏保持。
  */
 
 let app: AppInstance
@@ -25,7 +25,7 @@ async function pressCmdW(): Promise<void> {
 
 test.beforeAll(async () => {
   app = await launchApp()
-  // 播种两条讨论（⌘1 / ⌘2 打开）；项目在用例里通过界面创建，slug 为 unpin
+  // 播种两条话题（⌘1 / ⌘2 打开）；项目在用例里通过界面创建，slug 为 unpin
   const projectDir = join(app.env.dataDir, 'projects', 'unpin')
   mkdirSync(join(projectDir, 'discussions'), { recursive: true })
   writeFileSync(join(projectDir, 'discussions', 'D-1-unpin.md'), discussion('D-1', '第一条讨论'))
@@ -42,12 +42,12 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Unpin，打开第一条讨论（浮动）', async () => {
+test('创建项目 Unpin，打开第一条话题（浮动）', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Unpin', repoPath: app.env.repoPath })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Unpin')
-  // 看板数据（讨论列表）在项目配置就位之后才推送到位；负载下讨论还没到就按 ⌘1 会打空（编号目标为空，什么也不做），
-  // drawer 永远不出现，后面三个用例连锁超时（本机看板 TK-53）。等第一条讨论渲染出来再按（与 detail-pin 等左栏会话行同理）。
+  // 看板数据（话题列表）在项目配置就位之后才推送到位；负载下话题还没到就按 ⌘1 会打空（编号目标为空，什么也不做），
+  // drawer 永远不出现，后面三个用例连锁超时（本机看板 TK-53）。等第一条话题渲染出来再按（与 detail-pin 等左栏会话行同理）。
   await expect(page.locator('.discussion-item').first()).toBeVisible({ timeout: 30_000 })
   await page.keyboard.press('Meta+1')
   await expect(drawer(page)).toContainText('第一条讨论')
@@ -83,7 +83,7 @@ test('钉住后焦点在面板内按 ⌘W：关闭并取消钉住，窗口不关
   await expect(page.getByTestId('center-split')).toHaveCount(0)
 })
 
-test('钉住时切换到另一条讨论：不算关闭，分屏保持', async () => {
+test('钉住时切换到另一条话题：不算关闭，分屏保持', async () => {
   const page = app.window
   await page.getByTestId('drawer-pin').click()
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'true')

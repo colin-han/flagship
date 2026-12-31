@@ -10,7 +10,7 @@ const MARK_LABEL: Record<MarkKind, string> = { added: '新增的内容', modifie
 const LEAVE_MS = 200
 
 /**
- * 主题左侧的一个改动标记（TK-570）：新增 / 修改是色条，删除是小三角。
+ * 正文左侧的一个改动标记（TK-570）：新增 / 修改是色条，删除是小三角。
  * 悬停弹出修改前后对比、移开消失；点击（或键盘激活）固定，Esc 或点别处关闭。
  */
 export function MarkButton({ kind, rows, style, className, focusable = true }: { kind: MarkKind; rows(): DiffRow[]; style?: React.CSSProperties; className?: string; focusable?: boolean }): React.JSX.Element {

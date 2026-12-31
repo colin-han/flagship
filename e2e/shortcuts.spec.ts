@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 快捷键流程（TK-187）：⌘/ 列表、⌘E、⌘数字、⌥⌘数字、修饰键提示（不挤动布局）。
- * ⌥⌘数字 需要左栏有 Monitor / scheduler：启动前给项目播种一个计划任务（scheduler markdown 文档）。
+ * ⌥⌘数字 需要左栏有 Monitor / 计划任务：启动前给项目播种一个计划任务（计划任务 markdown 文档）。
  */
 
 let app: AppInstance
@@ -94,7 +94,7 @@ test('⌘. 打开 / 关闭当前项目的设置，快捷键列表里有这一项
 
 test('⌘E 聚焦主入口（先打开别的详情再按）', async () => {
   const { window } = app
-  // 先打开 D-1 讨论详情
+  // 先打开 D-1 话题详情
   await window.locator('.discussion-item').first().click()
   await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
   // ⌘E：回到主入口并聚焦输入框
@@ -104,7 +104,7 @@ test('⌘E 聚焦主入口（先打开别的详情再按）', async () => {
   expect(focused).toBe('textarea')
 })
 
-test('⌘1 打开第 1 个讨论详情并聚焦回复框', async () => {
+test('⌘1 打开第 1 个话题详情并聚焦回复框', async () => {
   const { window } = app
   await window.keyboard.press('Meta+1')
   await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
@@ -114,7 +114,7 @@ test('⌘1 打开第 1 个讨论详情并聚焦回复框', async () => {
   await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
 })
 
-test('⌥⌘1 打开左栏第 1 个 scheduler 详情', async () => {
+test('⌥⌘1 打开左栏第 1 个计划任务详情', async () => {
   const { window } = app
   await window.keyboard.press('Alt+Meta+1')
   await expect(window.locator('[data-testid="scheduler-detail"]')).toBeVisible({ timeout: 15_000 })
@@ -142,7 +142,7 @@ test('按住修饰键显示快捷键提示，且不挤动布局', async () => {
   await expect(window.locator('[data-testid="kbd-hint"]').first()).not.toHaveClass(/show/, { timeout: 15_000 })
 })
 
-test('scheduler 行右键菜单（打开 / 运行 / 危险 三组）与设置分区（TK-282）', async () => {
+test('计划任务行右键菜单（打开 / 运行 / 危险 三组）与设置分区（TK-282）', async () => {
   const { window } = app
   const row = window.locator('.scheduler-row').first()
   await expect(row).toBeVisible({ timeout: 15_000 })

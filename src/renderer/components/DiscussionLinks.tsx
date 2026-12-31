@@ -11,9 +11,9 @@ import { taskStatusText } from '../mainView'
 import { effectiveReleaseBranch } from '@shared/release'
 
 /**
- * 讨论 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
- * - 讨论详情：「关联任务」（任务号、标题、状态、负责人，点击跳转）与结论卡片（主题里的 `## 结论` 段高亮）；
- * - 任务详情：「关联讨论」（讨论号与状态，点击跳转）。
+ * 话题 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
+ * - 话题详情：「关联任务」（任务号、标题、状态、负责人，点击跳转）与结论卡片（正文里的 `## 结论` 段高亮）；
+ * - 任务详情：「关联话题」（话题号与状态，点击跳转）。
  */
 
 function RefLink({ id }: { id: string }): React.JSX.Element {
@@ -33,7 +33,7 @@ function RefLink({ id }: { id: string }): React.JSX.Element {
   )
 }
 
-/** 讨论详情里的关联任务列表；没有关联任务不显示。 */
+/** 话题详情里的关联任务列表；没有关联任务不显示。 */
 export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const hasRelease = useStore((s) => effectiveReleaseBranch(s.projects.find((p) => p.slug === s.currentSlug)) !== undefined)
@@ -60,10 +60,10 @@ export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): Rea
   )
 }
 
-/** 结论卡片：md 主题里的 `## 结论` 段放在讨论顶部高亮显示；没有结论段不显示。 */
+/** 结论卡片：md 正文里的 `## 结论` 段放在话题顶部高亮显示；没有结论段不显示。 */
 export function ConclusionCard({ d }: { d: Pick<Discussion, 'body' | 'topicFormat' | 'status'> }): React.JSX.Element | null {
   const humanize = useHumanize()
-  // html / text 主题没有「## 结论」段（html 在 iframe 里；text 是源代码原文）：都不显示结论卡（TK-37）
+  // html / text 正文没有「## 结论」段（html 在 iframe 里；text 是源代码原文）：都不显示结论卡（TK-37）
   const conclusion = useMemo(() => (d.topicFormat === 'html' || d.topicFormat === 'text' ? undefined : conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')), [d.body, d.topicFormat])
   if (!conclusion) return null
   return (
@@ -74,14 +74,14 @@ export function ConclusionCard({ d }: { d: Pick<Discussion, 'body' | 'topicForma
   )
 }
 
-/** 任务详情里的关联讨论（discussions 字段 + 正在等的讨论）；没有不显示。 */
+/** 任务详情里的关联话题（discussions 字段 + 正在等的话题）；没有不显示。 */
 export function TaskLinkedDiscussions({ t }: { t: Pick<Task, 'discussions' | 'blockedOn'> }): React.JSX.Element | null {
   const discussions = useStore((s) => s.discussions)
   const ids = linkedDiscussionIds(t)
   if (ids.length === 0) return null
   return (
     <div className="task-summary-line" data-testid="task-discussions">
-      <span className="field-label">💬 关联讨论</span>
+      <span className="field-label">💬 关联话题</span>
       {ids.map((id, n) => {
         const d = discussions.find((x) => x.id === id)
         return (

@@ -35,7 +35,7 @@ describe('repoDocLogic（D-74）', () => {
 })
 
 describe('绑定文案（D-151）', () => {
-  it('repoKindLabel：md / html → 文档；旧讨论里绑定的其他文件 → 只读，且不能对比', () => {
+  it('repoKindLabel：md / html → 文档；旧话题里绑定的其他文件 → 只读，且不能对比', () => {
     expect(repoKindLabel('docs/a.md')).toBe('文档')
     expect(repoKindLabel('docs/b.html')).toBe('文档')
     expect(repoKindLabel('src/a.ts')).toBe('只读')

@@ -19,7 +19,7 @@ export const JEV_EVAL_SESSION = 'jev:eval'
 export const ACTIVITY_ROLE = '活动总结'
 export const ACTIVITY_SESSION = 'activity:summary'
 
-/** 合并前的一次性审查（TK-556）：单独记账的角色名与「会话名」。 */
+/** 合并审查（TK-556）：单独记账的角色名与「会话名」。 */
 export const REVIEW_ROLE = '审查'
 export const REVIEW_SESSION = 'review:decision'
 
@@ -120,7 +120,7 @@ export interface CostSummary {
   projects: CostProjectRow[]
 }
 
-/** 任务以外的归集类别：调度开销（infra 会话）、需求与架构（architect 不属于任何任务的消息）、未归属。 */
+/** 任务以外的归集类别：调度开销（infra 会话）、需求与架构（Architect 不属于任何任务的消息）、未归属。 */
 export type CostCategory = 'scheduling' | 'architecture' | 'unattributed'
 
 export interface CostTaskRow {

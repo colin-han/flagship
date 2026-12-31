@@ -263,7 +263,7 @@ function resourceItems(t: Task, ctx: WaitContext): WaitItem[] {
   ]
 }
 
-// ---------- 讨论与写明的原因 ----------
+// ---------- 话题与写明的原因 ----------
 
 /** app 因资源挂起时写的原因：由资源状态说明，不算「还要等的事」。 */
 export const isResourceReason = (reason: string): boolean => isYieldReason(reason) || reason.startsWith(WINDOW_END_REASON)

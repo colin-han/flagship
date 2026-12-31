@@ -21,12 +21,12 @@ export function previewBodyKind(preview: FilePreview): PreviewBodyMode {
   return preview.kind
 }
 
-/** 该预览下能否发起 / 续写讨论（决定底部输入框）：含不可见字符与超过上限的文件不能（本机看板 D-7）。 */
+/** 该预览下能否发起 / 续写话题（决定底部输入框）：含不可见字符与超过上限的文件不能（本机看板 D-7）。 */
 export const canComposePreview = (preview: FilePreview): boolean => preview.kind !== 'binary' && preview.kind !== 'toolarge'
 
-/** 底部输入框的占位提示：已绑定 → 回复该讨论；md / html → 新建绑定讨论；其他文件 → 新建带路径的普通讨论（D-151）。 */
+/** 底部输入框的占位提示：已绑定 → 回复该话题；md / html → 新建绑定话题；其他文件 → 新建带路径的普通话题（D-151）。 */
 export function previewHint(bound: boolean, bindable: boolean): string {
-  if (bound) return '回复该文件关联的讨论（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）'
-  if (bindable) return '输入后将新建绑定该文件的讨论（Enter 发送，Shift+Enter 换行）'
-  return '输入后将新建一个带文件路径的普通讨论（只有 md / html 能绑定讨论，Enter 发送，Shift+Enter 换行）'
+  if (bound) return '回复该文件关联的话题（支持 Markdown，可粘贴图片，Enter 发送，Shift+Enter 换行）'
+  if (bindable) return '输入后将新建绑定该文件的话题（Enter 发送，Shift+Enter 换行）'
+  return '输入后将新建一个带文件路径的普通话题（只有 md / html 能绑定话题，Enter 发送，Shift+Enter 换行）'
 }

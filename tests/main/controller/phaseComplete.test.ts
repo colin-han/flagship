@@ -37,7 +37,7 @@ const finish = async (id: string): Promise<void> => {
 const mkT = (title: string, phase?: string): Promise<{ id: string }> => board.createTask({ title, body: 'b', priority: 'P1', createdBy: 'pm', ...(phase ? { phase } : {}) })
 
 describe('阶段完成检测（TK-182）', () => {
-  it('阶段内任务全部收尾 → 建一条 needs-user 讨论并订阅 architect，只通知一次', async () => {
+  it('阶段内任务全部收尾 → 建一条 needs-user 话题并订阅 Architect，只通知一次', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
     await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
     await mkT('A', 'P-1')
@@ -51,7 +51,7 @@ describe('阶段完成检测（TK-182）', () => {
     expect(ds).toHaveLength(1)
     expect(ds[0].title).toContain('P-1 已完成')
     expect(ds[0].status).toBe('needs-user')
-    expect(ds[0].quick).toBe(true) // app 发起的确认讨论一律是「确认」类（D-98）
+    expect(ds[0].quick).toBe(true) // app 发起的确认话题一律是「确认」类（D-98）
     expect(ds[0].subscribers).toContain('p-architect')
     expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
     await svc.checkPhases()
@@ -87,7 +87,7 @@ describe('全量测试门槛', () => {
 })
 
 describe('阶段自动进入下一阶段（TK-233）', () => {
-  it('开关关闭：行为不变（建讨论，不向 architect 注入核对事件）', async () => {
+  it('开关关闭：行为不变（建话题，不向 Architect 注入核对事件）', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active' })
     await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
     await mkT('A', 'P-1')
@@ -97,7 +97,7 @@ describe('阶段自动进入下一阶段（TK-233）', () => {
     expect(injected).toEqual([])
   })
 
-  it('开关打开：不建讨论，向 architect 注入核对事件（含统计与下一阶段），只通知一次并记录事件', async () => {
+  it('开关打开：不建话题，向 Architect 注入核对事件（含统计与下一阶段），只通知一次并记录事件', async () => {
     await board.createPhase({ title: '一', goal: '退出标准', actor: 'a', status: 'active', autoAdvance: true })
     await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
     await mkT('A', 'P-1')
@@ -115,10 +115,10 @@ describe('阶段自动进入下一阶段（TK-233）', () => {
     expect(injected[0].text).toContain('下一阶段：P-2 二')
     expect(injected[0].text).toContain('计划内完成 2 个')
     expect((await board.getPhase('P-1')).completionNotifiedAt).toBeDefined()
-    expect((await events.list()).some((e) => e.kind === 'phase_updated' && e.text.includes('已通知 architect 核对退出标准'))).toBe(true)
+    expect((await events.list()).some((e) => e.kind === 'phase_updated' && e.text.includes('已通知 Architect 核对退出标准'))).toBe(true)
   })
 
-  it('核对未达标、architect 在本阶段补了任务：任务全部结束后再次注入核对事件（TK-237）', async () => {
+  it('核对未达标、Architect 在本阶段补了任务：任务全部结束后再次注入核对事件（TK-237）', async () => {
     await board.createPhase({ title: '一', goal: '退出标准', actor: 'a', status: 'active', autoAdvance: true })
     await mkT('A', 'P-1')
     await finish('TK-1')
@@ -151,7 +151,7 @@ describe('阶段自动进入下一阶段（TK-233）', () => {
     expect(await board.listDiscussions()).toHaveLength(1)
   })
 
-  it('architect 核对后切换：下一阶段变 active，时间线记「自动进入（autoAdvance）」', async () => {
+  it('Architect 核对后切换：下一阶段变 active，时间线记「自动进入（autoAdvance）」', async () => {
     await board.createPhase({ title: '一', goal: 'g', actor: 'a', status: 'active', autoAdvance: true })
     await board.createPhase({ title: '二', goal: 'g', actor: 'a' })
     await mkT('A', 'P-1')

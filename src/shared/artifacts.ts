@@ -80,7 +80,7 @@ export const DISCUSSION_SUFFIX = '.discussion.json'
 /** 主入口时间线 user_input 的 targetRef（界面据此显示「→ 文档」角标） */
 export const artifactTargetRef = (id: string): string => `artifact:${id}`
 
-/** 用户在文档面板 / 主入口 @文档 发言时交给 architect 的首行。 */
+/** 用户在文档面板 / 主入口 @文档 发言时交给 Architect 的首行。 */
 export const artifactMessagePrefix = (id: string): string => `[关于 artifact ${id}]`
 
 /** 文件名对应的文档类型；讨论文件与其他文件返回 undefined。 */
@@ -144,7 +144,7 @@ export function normalizeArtifactDir(raw: string): { dir: string } | { error: st
   if (t === '') return { error: 'Artifact 目录不能为空' }
   if (t.startsWith('/') || /^[a-zA-Z]:/.test(t)) return { error: 'Artifact 目录必须是仓库内的相对路径（如 docs/artifacts）' }
   const parts = t.split('/').filter((p) => p !== '' && p !== '.')
-  if (parts.length === 0) return { error: 'Artifact 目录不能是仓库根目录' }
+  if (parts.length === 0) return { error: 'Artifact 目录不能是仓库目录' }
   if (parts.some((p) => p === '..')) return { error: 'Artifact 目录不能包含 ..' }
   if (parts[0] === '.git') return { error: 'Artifact 目录不能在 .git 里' }
   return { dir: parts.join('/') }

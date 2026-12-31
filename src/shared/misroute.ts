@@ -18,7 +18,7 @@ export const TIMELINE_HIDDEN_KINDS: ReadonlySet<string> = new Set(['input_moved'
 export interface Misroute {
   /** 转交人的角色名（如 task-manager） */
   from: string
-  /** 被转交的目标角色名（如 architect） */
+  /** 被转交的目标角色名（如 Architect） */
   to: string
   reason: string
   /** 用户消息前 200 个字符 */

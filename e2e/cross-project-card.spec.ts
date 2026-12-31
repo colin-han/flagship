@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 跨项目卡片（TK-362 / D-68）：注入两条 X-n（一条进行中、一条已结束）的话题与时间线事件，
- * 卡片显示对方项目名、X-n、类型与状态；展开能看到完整往返；「对本项目 architect 说」把 X-n 填进输入框。
+ * 卡片显示对方项目名、X-n、类型与状态；展开能看到完整往返；「对本项目 Architect 说」把 X-n 填进输入框。
  */
 
 let app: AppInstance
@@ -98,7 +98,7 @@ test('展开看到完整往返记录（markdown 渲染），收起后隐藏', as
   await expect(first.getByTestId('cross-card-thread')).toHaveCount(0)
 })
 
-test('「对本项目 architect 说」把 X-n 填进主入口输入框；已结束的话题没有这个按钮', async () => {
+test('「对本项目 Architect 说」把 X-n 填进主入口输入框；已结束的跨项目消息没有这个按钮', async () => {
   const { window } = app
   const first = window.locator('[data-testid="cross-card"][data-xid="X-1"]')
   await first.getByTestId('cross-card-say').click()

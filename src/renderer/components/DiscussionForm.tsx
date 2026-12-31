@@ -91,12 +91,12 @@ function AbandonWarning({ main, busy, onConfirm, onCancel }: { main: Task; busy:
 }
 
 /**
- * 讨论里的一张表单：未作答可点选并提交（组装成普通讨论回复）；已作答只读回显（answered 为所选内容）。
- * formKey 标识表单所在位置（问题陈述 / 第 i 条记录），写入答复末尾的 answer 注释。
+ * 话题里的一张表单：未作答可点选并提交（组装成普通话题回复）；已作答只读回显（answered 为所选内容）。
+ * formKey 标识表单所在位置（正文 / 第 i 条记录），写入答复末尾的 answer 注释。
  */
 export function DiscussionForm({ discussionId, formKey, questions, answered }: { discussionId: string; formKey: string; questions: readonly FormQuestion[]; answered?: FormAnswers }): React.JSX.Element {
   const reportError = useStore((s) => s.reportError)
-  // 主时间线和讨论详情里是同一张表单：没提交的答案放在 store 里，两边一致，重新排版也不会丢
+  // 主时间线和话题详情里是同一张表单：没提交的答案放在 store 里，两边一致，重新排版也不会丢
   const key = `${discussionId}:${formKey}`
   const draft = useStore((s) => s.formDrafts[key])
   const setDraft = useStore((s) => s.setFormDraft)

@@ -8,7 +8,7 @@
 .project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
 .project-settings .extra-preview.primary { color: inherit; }
-/* 合并前检查编辑器（TK-421）：设置页与新建项目表单共用 */
+/* 合并检查编辑器（TK-421）：设置页与新建项目表单共用 */
 .merge-checks { display: flex; flex-direction: column; gap: 10px; }
 .merge-tier { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .merge-tier-head { display: flex; gap: 4px; align-items: center; }

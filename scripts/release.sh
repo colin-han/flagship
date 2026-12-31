@@ -4,7 +4,7 @@
 #   - 敏感信息扫描用仓库外的本机清单（FLAGSHIP_SENSITIVE_PATTERNS），没有清单只警告；
 #   - 安装包签名见 scripts/sign-mac.sh：没有签名证书时自动回退 ad-hoc 并提示，不会失败；
 #   - 没装 Volta 时检查命令改用 PATH 里的 yarn。
-# 发布：从 main 建发布分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布分支并打本地 tag。
+# 发布：从 main 建发布临时分支，合并 develop，升版本号，跑全部检查，通过后让 main 快进到发布临时分支并打本地 tag。
 # 用法：bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-push] [--dry-run] [--allow-test-failures] [--commit <提交>] [--remote <名>]... [--skip-unreachable] [--catch-up]     （默认 patch）
 # --skip-unreachable（app 的自动发布用）：fetch / 读 tag 时连不上（网络、超时）的远端跳过，其余照常发布；认证失败、仓库不存在等照旧中止，
 #   至少要有一个远端能连上。跳过的远端用本地上次 fetch 的 <远端>/main 版本与本地 tag 算版本号（看不到别处刚发布的版本，版本号可能重复）。
@@ -21,16 +21,16 @@
 #      fetch 失败直接报错退出（不悄悄跳过——否则版本号会撞 tag、推送会被拒）；
 #   2. 版本基准 = 本地 main、各 <远端>/main 上 package.json 版本与本地、各远端所有 v* tag 里的最大 semver，
 #      patch / minor / major 在它上面计算；显式 x.y.z 必须大于它；
-#   3. 在发布分支上先合入各 <远端>/main（没有的跳过；本地 main 的祖先无需处理；领先则快进，分叉则合并提交），再合并 develop。
-#      选择“在发布分支合入”而不是先快进本地 main：main 只在检查全部通过后才动，任何一步失败都不留下半截状态。
-#      合并有冲突就失败退出、main 不动，提示先在 develop 上解决（scheduler 的“同步各 remote 到 develop”任务就是做这个的）。
+#   3. 在发布临时分支上先合入各 <远端>/main（没有的跳过；本地 main 的祖先无需处理；领先则快进，分叉则合并提交），再合并 develop。
+#      选择“在发布临时分支合入”而不是先快进本地 main：main 只在检查全部通过后才动，任何一步失败都不留下半截状态。
+#      合并有冲突就失败退出、main 不动，提示先在 develop 上解决（计划任务的“同步各 remote 到 develop”任务就是做这个的）。
 #   合入后各远端 main 都是发布提交的祖先，推送时一律快进。
 # --dry-run：只做 fetch、算版本、在临时 worktree 里试合并，输出计划后退出；不改 main / develop / tag / 分支，不跑检查、不推送。
 # 敏感信息检查（仓库公开）：fetch 之后、动任何东西之前，用 scripts/sensitive-scan.mjs 扫描即将发布的提交（提交信息 + 新增内容），
 #   命中本机敏感词清单（FLAGSHIP_SENSITIVE_PATTERNS，默认 ~/.config/flagship/sensitive-patterns.txt）就中止；清单不存在只警告。--dry-run 也会扫描。
 #
 # 任一步失败都不会动 main：
-#   - 冲突 / 检查失败：保留发布分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
+#   - 冲突 / 检查失败：保留发布临时分支 release/v<版本> 以便排查（脚本不自动删除，提示删除命令）
 #   - main 已在某个 worktree 检出且工作区不干净：拒绝
 # push：本脚本是仓库里唯一被授权 push 的地方——发布成功（main 已快进、tag 已打、develop 已同步）之后，
 #   默认推送到 `git remote` 列出的全部远端（按名字排序逐个推）：每个远端先 git push <remote> main:main，再 git push <remote> refs/tags/v<版本>
@@ -39,7 +39,7 @@
 #   以退出码 3 结束并逐个远端提示重试命令。没有任何远端则 skipped。
 #   --remote <名> 可重复，只推这些远端；指定的远端不存在则在发布开始前报错退出。--no-push 或 FLAGSHIP_RELEASE_PUSH=0 跳过推送。
 # develop 只会被"快进"（绝不产生新提交）：
-#   1. 发布分支合并 develop 得到合并提交 M 后（升版本号与检查之前）：develop 快进到 M，
+#   1. 发布临时分支合并 develop 得到合并提交 M 后（升版本号与检查之前）：develop 快进到 M，
 #      发布期间 reviewer 新合并的任务直接建立在 M 之上，不会分叉；
 #   2. main 快进并打 tag 之后：develop 再快进到 main（带上升版本号提交），使 develop == main。
 #   快进的前提：develop 是目标的祖先；develop 若在某个 worktree 检出，则该目录必须干净且没有 MERGE_HEAD。
@@ -51,7 +51,7 @@
 #   FLAGSHIP_PUSH=pushed|skipped|failed（及 _REASON）、FLAGSHIP_PUSH_REMOTES=origin:pushed,github:failed（每个远端的结果，有推送时才输出）。
 # 发布前预检本机 C 工具链（cc 能否编译链接空程序，install 要重编原生模块）；失败立即退出并给出提示。
 #   FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK=1 跳过，FLAGSHIP_RELEASE_CC 指定编译器。
-# 同名发布分支 release/v<版本> 是上次失败的遗留（没有 tag v<版本>即该版本未发布过、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
+# 同名发布临时分支 release/v<版本> 是上次失败的遗留（没有 tag v<版本>即该版本未发布过、未被 worktree 检出）时，自动改名为 release/v<版本>-failed-<时间戳> 留档后重新发布，只保留最近 3 个。
 # 测试用：RELEASE_CHECK_COMMANDS 可覆盖检查命令（每行一条，在临时 worktree 中依次执行）。
 set -euo pipefail
 
@@ -445,7 +445,7 @@ if [ "${FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK:-}" != "1" ]; then
   rm -rf "$PF_DIR"
 fi
 
-# 上次失败遗留的同名发布分支（TK-161；本机看板 TK-58）：发布与否只认 tag——tag v<版本> 不存在（该版本没发布过）
+# 上次失败遗留的同名发布临时分支（TK-161；本机看板 TK-58）：发布与否只认 tag——tag v<版本> 不存在（该版本没发布过）
 # 且没被 worktree 检出时，改名留档（release/vX-failed-<时间戳>）后重新发布，只保留最近 3 个 -failed- 分支；
 # tag 已存在（该版本发布过，本地 tag 在前面已拦、远端 tag 已参与版本基准）或分支被 worktree 检出时报错退出。
 # 「分支是 main 的祖先」不说明版本发布过：失败遗留的分支可能恰好指向了当时 main 的位置。
@@ -456,10 +456,10 @@ if [ "$DRY_RUN" != 1 ] && g rev-parse --verify --quiet "refs/heads/$RELEASE_BRAN
   FAILED_BRANCH="$RELEASE_BRANCH-failed-$(date +%Y%m%d%H%M%S)"
   g rev-parse --verify --quiet "refs/heads/$FAILED_BRANCH" >/dev/null && FAILED_BRANCH="$FAILED_BRANCH-$$"
   g branch -m "$RELEASE_BRANCH" "$FAILED_BRANCH"
-  info "分支 $RELEASE_BRANCH 是上次失败遗留的发布分支（没有 tag ${TAG}，该版本未发布过），已改名为 $FAILED_BRANCH 留档，继续发布"
+  info "分支 $RELEASE_BRANCH 是上次失败遗留的发布临时分支（没有 tag ${TAG}，该版本未发布过），已改名为 $FAILED_BRANCH 留档，继续发布"
   g for-each-ref --format='%(refname:short)' 'refs/heads/release/v*-failed-*' \
     | awk '{ n = $0; sub(/.*-failed-/, "", n); print n, $0 }' | sort -r | awk 'NR > 3 { print $2 }' \
-    | while read -r old; do if g branch -D "$old" >/dev/null 2>&1; then info "已清理更早的失败发布分支 $old"; fi; done
+    | while read -r old; do if g branch -D "$old" >/dev/null 2>&1; then info "已清理更早的失败发布临时分支 $old"; fi; done
 fi
 
 # main 若已在某个 worktree 检出，工作区必须干净（最后要在那里快进）。
@@ -488,14 +488,14 @@ cleanup() {
   rm -rf "$TMP_ROOT"
   if [ "$DRY_RUN" = 1 ]; then g branch -D "$RELEASE_BRANCH" >/dev/null 2>&1 || true; return 0; fi
   if [ -z "$OK" ] && g rev-parse --verify --quiet "refs/heads/$RELEASE_BRANCH" >/dev/null; then
-    echo "[release] 发布失败，main 未改动。发布分支 $RELEASE_BRANCH 已保留以便排查；确认无用后可删除：" >&2
+    echo "[release] 发布失败，main 未改动。发布临时分支 $RELEASE_BRANCH 已保留以便排查；确认无用后可删除：" >&2
     echo "  git -C \"$REPO_ROOT\" branch -D $RELEASE_BRANCH" >&2
   fi
 }
 trap cleanup EXIT
 
 if [ "$DRY_RUN" = 1 ]; then
-  # dry-run：用一次性的临时分支，结束时删除，不碰真正的发布分支名
+  # dry-run：用一次性的临时分支，结束时删除，不碰真正的发布临时分支名
   RELEASE_BRANCH="release/dry-run-$$"
 fi
 g worktree add -b "$RELEASE_BRANCH" "$WORKTREE" main >/dev/null
@@ -568,7 +568,7 @@ merge_or_die() {
         base_ref="main"
         if [ "${#REMOTE_MAINS[@]}" -gt 0 ]; then base_ref="refs/remotes/${REMOTE_MAINS[0]}/main"; fi
         ahead="$(g rev-list --count "develop..$base_ref")"
-        echo "[release] 本地 develop 与 main 已分叉（$base_ref 有 $ahead 个 develop 没有的提交）：请让 architect 建一个「把 $base_ref 合入 develop」的任务（即同步各 remote 到 develop），合并后再重新发布；main 未改动。"
+        echo "[release] 本地 develop 与 main 已分叉（$base_ref 有 $ahead 个 develop 没有的提交）：请让 Architect 建一个「把 $base_ref 合入 develop」的任务（即同步各 remote 到 develop），合并后再重新发布；main 未改动。"
       else
         echo "[release] 请先在 develop 上解决（同步各 remote 到 develop 的任务就是做这个的），再重新发布；main 未改动。"
       fi
@@ -579,7 +579,7 @@ merge_or_die() {
 if [ "${#REMOTE_MAINS[@]}" -gt 0 ]; then
   for r in "${REMOTE_MAINS[@]}"; do
     if w merge-base --is-ancestor "refs/remotes/$r/main" HEAD; then
-      info "$r/main 已包含在发布分支中，无需合入"
+      info "$r/main 已包含在发布临时分支中，无需合入"
     else
       info "合入 $r/main（$(g rev-parse --short "refs/remotes/$r/main")）到 $RELEASE_BRANCH"
       merge_or_die "$r/main" "refs/remotes/$r/main"
@@ -593,10 +593,10 @@ else
   merge_or_die "develop" --no-ff develop
 fi
 
-# 合入远端后发布分支上的版本号不能超过将要发布的版本（远端与 develop 的 package.json 版本不一致时的兜底）
+# 合入远端后发布临时分支上的版本号不能超过将要发布的版本（远端与 develop 的 package.json 版本不一致时的兜底）
 MERGED_VERSION="$(git -C "$WORKTREE" show HEAD:package.json | $NODE_CMD -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')" || die "无法读取合入后 package.json 的版本号"
 if ! $NODE_CMD -e 'const re=/^(\d+)\.(\d+)\.(\d+)$/;const a=re.exec(process.argv[1]),b=re.exec(process.argv[2]);if(!a||!b)process.exit(1);const x=a.slice(1).map(Number),y=b.slice(1).map(Number);process.exit((x[0]-y[0]||x[1]-y[1]||x[2]-y[2])<0?0:1)' "$MERGED_VERSION" "$NEW"; then
-  die "合入后发布分支的 package.json 版本 ${MERGED_VERSION} 不小于将发布的 ${NEW}，请核对远端 main 与 develop 的版本号"
+  die "合入后发布临时分支的 package.json 版本 ${MERGED_VERSION} 不小于将发布的 ${NEW}，请核对远端 main 与 develop 的版本号"
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -650,7 +650,7 @@ write_verified_marker() {
 }
 write_verified_marker
 [ "$(g rev-parse refs/heads/main)" = "$OLD_MAIN" ] || die "发布过程中 main 前进了，请重新运行发布"
-g merge-base --is-ancestor "$OLD_MAIN" "$NEW_SHA" || die "main 不是发布分支的祖先，无法快进"
+g merge-base --is-ancestor "$OLD_MAIN" "$NEW_SHA" || die "main 不是发布临时分支的祖先，无法快进"
 if [ -n "$MAIN_WT" ]; then
   [ -z "$(git -C "$MAIN_WT" status --porcelain)" ] || die "main 已在 $MAIN_WT 检出，且工作区不干净；请先清理后再发布"
   info "在 $MAIN_WT 快进 main"
@@ -693,7 +693,7 @@ if [ "${#PUSH_RESULTS[@]}" -gt 0 ]; then
 else
   echo "  tag： ${TAG}（仅本地）"
 fi
-echo "  发布分支 $RELEASE_BRANCH 已保留（可用 git branch -d 删除）"
+echo "  发布临时分支 $RELEASE_BRANCH 已保留（可用 git branch -d 删除）"
 echo "  本次包含的合并提交："
 g log --oneline --merges "$OLD_MAIN..main" | sed 's/^/    /'
 if [ "$SYNC_STATE" = "synced" ]; then

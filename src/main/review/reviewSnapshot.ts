@@ -5,7 +5,7 @@ import type { ReviewFile } from '../../shared/review/types'
 import { recordExec } from '../execStats'
 
 /**
- * 审查讨论一个版本的改动内容（docs/requirements/quick-change.md §3）：只读 git 对象，不读任何工作区，
+ * 审查话题一个版本的改动内容（docs/requirements/quick-change.md §3）：只读 git 对象，不读任何工作区，
  * 所以目标分支检出在哪里、有没有检出都不影响结果。
  */
 
@@ -95,7 +95,7 @@ export async function readReviewSnapshot(git: GitBytes, repo: string, target: st
     throw new Error(`分支 ${branch} 与 ${target} 没有共同的历史`)
   })
   const changes = parseRawDiff((await git(repo, ['diff-tree', '-r', '-M', '-z', '--raw', '--no-abbrev', base, head])).toString('utf8'))
-  if (changes.length > REVIEW_MAX_FILES) throw new Error(`改动了 ${changes.length} 个文件，超过审查讨论的上限 ${REVIEW_MAX_FILES} 个`)
+  if (changes.length > REVIEW_MAX_FILES) throw new Error(`改动了 ${changes.length} 个文件，超过审查话题的上限 ${REVIEW_MAX_FILES} 个`)
   const files: ReviewFile[] = []
   for (const c of changes) files.push(await readFile(git, repo, c, testPatterns))
   return { base, head, files }

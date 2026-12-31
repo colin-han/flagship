@@ -80,6 +80,7 @@ export const SCAN_GUARD_TESTS = [
   'tests/main/eventTextGuard.test.ts',
   'tests/main/oneShotGuard.test.ts',
   'tests/main/repoPathGuard.test.ts',
+  'tests/shared/glossaryGuard.test.ts',
   'tests/main/sessionStateGuard.test.ts',
   'tests/main/taskStatusGuard.test.ts',
   'tests/main/session/settingsFile.test.ts',

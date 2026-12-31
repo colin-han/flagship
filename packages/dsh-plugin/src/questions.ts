@@ -3,11 +3,11 @@ import type { ReplyResult, WorkspaceBoard } from './board'
 import type { KvTableLike } from './kv'
 import type { DshAnswer, DshQuestion, PluginDiscussion, TrackedQuestion } from './types'
 
-// 接管 ask_user_question（D-108 M1）：host 侧 `user-questions/request` 的 answerer 把提问转成当前 workspace 里的讨论提问评论，
-// 用户在讨论 tab 里作答后送回会话——等待窗口内直接 resolve；窗口已过（timed 模式返回 pending）则走迟到回复
-// （`ctx.userQuestions.answer`）。用户若在 DSH 原生卡片里直接回答迟到的提问，讨论里同步记一条用户回复。
+// 接管 ask_user_question（D-108 M1）：host 侧 `user-questions/request` 的 answerer 把提问转成当前 workspace 里的话题提问评论，
+// 用户在话题 tab 里作答后送回会话——等待窗口内直接 resolve；窗口已过（timed 模式返回 pending）则走迟到回复
+// （`ctx.userQuestions.answer`）。用户若在 DSH 原生卡片里直接回答迟到的提问，话题里同步记一条用户回复。
 
-/** 续在哪个讨论：问题里写了存在且未收尾的 D-n → 它；否则会话最近操作过且未收尾的讨论；都没有 → 新建「确认」类讨论。 */
+/** 续在哪个话题：问题里写了存在且未收尾的 D-n → 它；否则会话最近操作过且未收尾的话题；都没有 → 新建「确认」类话题。 */
 const OPEN_STATUSES: ReadonlySet<string> = new Set(['needs-user', 'answered', 'discussing'])
 const MENTION = /\bD-\d+\b/g
 
@@ -22,7 +22,7 @@ export interface AskRequest {
 
 export interface BridgePorts {
   boardFor(workspaceId: string): WorkspaceBoard
-  /** 会话最近操作过的讨论 */
+  /** 会话最近操作过的话题 */
   focusOf(sessionId: string): string | undefined
   setFocus(sessionId: string, discussionId: string): Promise<void>
   /** 被接管的提问，key = callId（legacy 无 callId 时为生成的 key） */
@@ -41,7 +41,7 @@ interface Live {
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-/** DSH 题目 → 讨论表单题目：≥2 个选项为单选 / 多选（选项带说明），否则为文本题。 */
+/** DSH 题目 → 话题表单题目：≥2 个选项为单选 / 多选（选项带说明），否则为文本题。 */
 export function toFormQuestions(questions: readonly DshQuestion[]): FormQuestion[] {
   return validateQuestions(
     questions.map((q) => {
@@ -53,7 +53,7 @@ export function toFormQuestions(questions: readonly DshQuestion[]): FormQuestion
   )
 }
 
-/** 讨论表单的作答 → DSH 答案批次（选项下标映射回原 label；“其他”与文本题放进 custom；未答 = selected 为空，即跳过）。 */
+/** 话题表单的作答 → DSH 答案批次（选项下标映射回原 label；“其他”与文本题放进 custom；未答 = selected 为空，即跳过）。 */
 export function toDshAnswer(questions: readonly DshQuestion[], form: readonly FormQuestion[], answers: FormAnswers): DshAnswer {
   return {
     answers: questions.map((q) => {
@@ -67,7 +67,7 @@ export function toDshAnswer(questions: readonly DshQuestion[], form: readonly Fo
   }
 }
 
-/** DSH 答案批次（原生卡片里的作答）→ 讨论表单作答。 */
+/** DSH 答案批次（原生卡片里的作答）→ 话题表单作答。 */
 export function fromDshAnswer(questions: readonly DshQuestion[], answer: DshAnswer): FormAnswers {
   const out: FormAnswers = {}
   for (const q of questions) {
@@ -102,7 +102,7 @@ export class QuestionBridge {
     return undefined
   }
 
-  /** answerer：落讨论、登记，然后挂起直到作答或请求被中止。 */
+  /** answerer：落话题、登记，然后挂起直到作答或请求被中止。 */
   async ask(req: AskRequest): Promise<DshAnswer> {
     const form = toFormQuestions(req.questions)
     const board = this.ports.boardFor(req.workspaceId)
@@ -148,8 +148,8 @@ export class QuestionBridge {
   }
 
   /**
-   * 用户在讨论 tab 里填了表单：写进讨论；表单属于一次被接管的提问时送回会话。
-   * sessionId 由调用方核对过属于该 workspace；与登记的会话不一致时拒绝送回（讨论里的答复照写）。
+   * 用户在话题 tab 里填了表单：写进话题；表单属于一次被接管的提问时送回会话。
+   * sessionId 由调用方核对过属于该 workspace；与登记的会话不一致时拒绝送回（话题里的答复照写）。
    */
   async answer(workspaceId: string, discussionId: string, formKey: string, answers: FormAnswers, note: string, sessionId?: string): Promise<{ reply: ReplyResult; result: DeliverResult }> {
     const tracked = this.findTracked(workspaceId, discussionId, formKey)
@@ -178,7 +178,7 @@ export class QuestionBridge {
     return { delivered: 'failed', callId: t.callId, reason: '会话不接受这条迟到回复（可能已被回答或已失效）' }
   }
 
-  /** 会话里出现了 `user-question-reply`（用户在 DSH 原生卡片里答了迟到的提问）：讨论里同步记一条用户回复。 */
+  /** 会话里出现了 `user-question-reply`（用户在 DSH 原生卡片里答了迟到的提问）：话题里同步记一条用户回复。 */
   async onNativeReply(callId: string, answer: DshAnswer): Promise<boolean> {
     const t = this.ports.tracked.get(callId)
     if (!t || (t.status !== 'open' && t.status !== 'continued')) return false

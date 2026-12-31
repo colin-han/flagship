@@ -21,7 +21,7 @@ export const REPO_PREFILL_LABELS: Record<RepoPrefillKey, string> = {
   releaseBranch: '发布分支',
   icon: '项目图标',
   worktreeSetup: 'worktree 初始化命令',
-  mergeChecks: '合并前检查',
+  mergeChecks: '合并检查',
   modelProfile: '模型 Profile'
 }
 

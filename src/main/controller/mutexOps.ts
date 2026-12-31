@@ -732,7 +732,7 @@ export class MutexOps {
     this.schedule()
   }
 
-  /** 主任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
+  /** 父任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
   private async taskHeld(c: Candidate): Promise<boolean> {
     return c.held === undefined && (await c.ctx.mainTasks.gate(c.task)) !== undefined
   }
@@ -856,7 +856,7 @@ export class MutexOps {
         if (task.status === 'blocked') await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { status: 'todo', note: `已轮到使用${names}，自动解除挂起` })
         await ctx.board.dispatchTask(task.id, assignment.worker, `${assignment.text}，已取得${names}`)
       } catch (e) {
-        console.error(`[互斥资源] 派发 ${project} ${task.id} → ${assignment.worker} 失败，退回占用：`, errMsg(e))
+        console.error(`[互斥资源] 派单 ${project} ${task.id} → ${assignment.worker} 失败，退回占用：`, errMsg(e))
         await this.service.mutateMutex((m, _now, history, requests) => {
           const r = requests.find((x) => x.project === project && x.task === task.id && x.status === 'running')
           if (r && joint) r.joint = joint

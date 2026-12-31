@@ -87,7 +87,7 @@ test('对话分组：追问某组里的回应，追问与它的回应并入该�
   await setView('grouped')
   await expect.poll(order).toEqual(['问题乙', '回应乙', '主动汇报', '问题甲', '回应甲', '回应甲'])
   await window.screenshot({ path: screenshotPath('482-before-followup') })
-  // 用户在「回应乙」（seq 6）上追问：带 replyTo；随后 architect 回应追问（seq 取大值，避开 app 运行中自己追加的会话事件）
+  // 用户在「回应乙」（seq 6）上追问：带 replyTo；随后 Architect 回应追问（seq 取大值，避开 app 运行中自己追加的会话事件）
   seedEvents(
     projectDir,
     [

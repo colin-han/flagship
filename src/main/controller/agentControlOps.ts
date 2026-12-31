@@ -115,7 +115,7 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
       archivePreview: () => h.lifecycle.archivePreview(ctx.cfg.slug),
       archiveViaRequest: () => ctx.cfg.sessions.some((s) => s.role === 'architect'),
       setArchived: async (archived) => {
-        // 有 architect 的项目先走归档前沟通（§11）：建归档请求与讨论，定论后弹确认框；没有 architect 才直接归档
+        // 有 Architect 的项目先走归档前沟通（§11）：建归档请求与话题，定论后弹确认框；没有 Architect 才直接归档
         if (archived && (await h.archiveRequests.start(undefined, ctx.cfg.slug)).kind === 'request') return
         await h.lifecycle.setProjectArchived(undefined, ctx.cfg.slug, archived, { skipConfirm: true })
       },

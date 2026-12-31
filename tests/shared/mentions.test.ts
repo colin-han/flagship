@@ -25,7 +25,7 @@ describe('parseMentionTargets（TK-149）', () => {
   const sn = { ...names, 'health-monitor': 'p-health-monitor' }
   const ctx = { monitors: ['health-monitor'], schedulers: ['daily-merge'], architect: 'p-architect' }
 
-  it('区分会话 / monitor / scheduler 三类：Monitor 的会话不收消息，architect 自动加入', () => {
+  it('区分会话 / monitor / 计划任务 三类：Monitor 的会话不收消息，Architect 自动加入', () => {
     expect(parseMentionTargets('@health-monitor 把阈值调高', sn, ctx)).toEqual({
       recipients: ['p-architect'],
       configTargets: [{ kind: 'monitor', name: 'health-monitor' }]
@@ -35,12 +35,12 @@ describe('parseMentionTargets（TK-149）', () => {
       configTargets: [{ kind: 'scheduler', name: 'daily-merge' }]
     })
   })
-  it('同时 @ 了别的会话：照常一起发，architect 不重复', () => {
+  it('同时 @ 了别的会话：照常一起发，Architect 不重复', () => {
     const r = parseMentionTargets('@worker-1 看下 @health-monitor 和 @architect', sn, ctx)
     expect(r.recipients).toEqual(['p-worker-1', 'p-architect'])
     expect(r.configTargets).toEqual([{ kind: 'monitor', name: 'health-monitor' }])
   })
-  it('配置对象去重；没有 architect 时只返回配置对象；未知名字忽略', () => {
+  it('配置对象去重；没有 Architect 时只返回配置对象；未知名字忽略', () => {
     const r = parseMentionTargets('@daily-merge @daily-merge @nobody', sn, { schedulers: ['daily-merge'] })
     expect(r).toEqual({ recipients: [], configTargets: [{ kind: 'scheduler', name: 'daily-merge' }] })
   })
@@ -53,7 +53,7 @@ describe('大小写不敏感（TK-230）', () => {
   it('@Architect / @WORKER-1 也能解析到收件会话', () => {
     expect(parseMentions('请 @Architect 和 @WORKER-1 看看', names)).toEqual(['p-architect', 'p-worker-1'])
   })
-  it('@ monitor / scheduler 名同样忽略大小写', () => {
+  it('@ monitor / 计划任务 名同样忽略大小写', () => {
     const r = parseMentionTargets('@Health-Monitor 调频率 @Nightly 也改', names, { monitors: ['health-monitor'], schedulers: ['nightly'], architect: 'p-architect' })
     expect(r.configTargets).toEqual([{ kind: 'monitor', name: 'health-monitor' }, { kind: 'scheduler', name: 'nightly' }])
     expect(r.recipients).toEqual(['p-architect'])

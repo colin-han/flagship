@@ -2,40 +2,40 @@ import { OPEN_TASK_STATUSES } from './taskStatus'
 import type { Discussion, BoardTask as Task, TaskStatus } from './types'
 
 /**
- * 讨论 ↔ 任务的关联与「结论」段（D-95 A + B，TK-468）。纯函数，主进程与界面共用。
+ * 话题 ↔ 任务的关联与「结论」段（D-95 A + B，TK-468）。纯函数，主进程与界面共用。
  *
- * - 任务的关联讨论 = `discussions` 字段 ∪ 挂起等待的讨论（`blockedOn.discussions`，waitFor 自动算关联）；
- * - 讨论主题末尾约定一段 `## 结论`：agent 定论（settled）前必须写好，定论时 app 把它附到关联的未收尾任务上。
+ * - 任务的关联话题 = `discussions` 字段 ∪ 挂起等待的话题（`blockedOn.discussions`，waitFor 自动算关联）；
+ * - 话题正文末尾约定一段 `## 结论`：agent 定论（settled）前必须写好，定论时 app 把它附到关联的未收尾任务上。
  */
 
-/** 讨论编号格式。 */
+/** 话题编号格式。 */
 export const DISCUSSION_ID_RE = /^D-\d+$/
 
-/** 未收尾的任务状态：用户在关联讨论里的回复 / 定论结论只同步到这些任务。 */
+/** 未收尾的任务状态：用户在关联话题里的回复 / 定论结论只同步到这些任务。 */
 
 export const isOpenTask = (status: TaskStatus): boolean => OPEN_TASK_STATUSES.includes(status)
 
-/** 任务关联的讨论（去重，`discussions` 在前，再补挂起等待的讨论）。 */
+/** 任务关联的话题（去重，`discussions` 在前，再补挂起等待的话题）。 */
 export function linkedDiscussionIds(t: Pick<Task, 'discussions' | 'blockedOn'>): string[] {
   return [...new Set([...(t.discussions ?? []), ...(t.blockedOn?.discussions ?? [])])]
 }
 
-/** 关联了某个讨论的任务（保持传入顺序）。 */
+/** 关联了某个话题的任务（保持传入顺序）。 */
 export function tasksLinkedTo<T extends Pick<Task, 'discussions' | 'blockedOn'>>(discussionId: string, tasks: readonly T[]): T[] {
   return tasks.filter((t) => linkedDiscussionIds(t).includes(discussionId))
 }
 
 /**
- * 规范化 `discussions` 参数：去首尾空白、`d-3` 转成 `D-3`、去重；格式不对或讨论不存在时抛错。
- * known = 项目里存在的讨论号。
+ * 规范化 `discussions` 参数：去首尾空白、`d-3` 转成 `D-3`、去重；格式不对或话题不存在时抛错。
+ * known = 项目里存在的话题号。
  */
 export function normalizeDiscussionIds(raw: readonly string[], known: ReadonlySet<string>): string[] {
   const out: string[] = []
   for (const r of raw) {
     const id = r.trim().toUpperCase()
     if (id === '') continue
-    if (!DISCUSSION_ID_RE.test(id)) throw new Error(`关联讨论的编号格式应为 D-n：${r}`)
-    if (!known.has(id)) throw new Error(`关联的讨论 ${id} 不存在`)
+    if (!DISCUSSION_ID_RE.test(id)) throw new Error(`关联话题的编号格式应为 D-n：${r}`)
+    if (!known.has(id)) throw new Error(`关联的话题 ${id} 不存在`)
     if (!out.includes(id)) out.push(id)
   }
   return out
@@ -43,7 +43,7 @@ export function normalizeDiscussionIds(raw: readonly string[], known: ReadonlySe
 
 // ---------- 结论段 ----------
 
-/** 结论段的标题（md 主题）。 */
+/** 结论段的标题（md 正文）。 */
 export const CONCLUSION_HEADING = '## 结论'
 
 const FENCE = /^\s*(```|~~~)/
@@ -51,7 +51,7 @@ const CONCLUSION_HEAD = /^##\s+结论\s*$/
 /** 结论段到下一个一级 / 二级标题为止（三级及以下标题属于结论内容）。 */
 const SECTION_END = /^#{1,2}\s/
 
-/** md 主题里 `## 结论` 段的内容（不含标题，去首尾空白）；没有这一段或内容为空返回 undefined。代码块里的标题不算。 */
+/** md 正文里 `## 结论` 段的内容（不含标题，去首尾空白）；没有这一段或内容为空返回 undefined。代码块里的标题不算。 */
 export function conclusionOfMarkdown(topic: string): string | undefined {
   const lines = topic.split(/\r?\n/)
   let inFence = false
@@ -75,7 +75,7 @@ export function conclusionOfMarkdown(topic: string): string | undefined {
 
 const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' }
 
-/** html 主题里 `<h2>结论</h2>` 之后、下一个 h1 / h2 之前的纯文本（去标签、合并空白）；没有或为空返回 undefined。 */
+/** html 正文里 `<h2>结论</h2>` 之后、下一个 h1 / h2 之前的纯文本（去标签、合并空白）；没有或为空返回 undefined。 */
 export function conclusionOfHtml(html: string): string | undefined {
   const head = /<h2\b[^>]*>\s*结论\s*<\/h2>/i.exec(html)
   if (!head) return undefined
@@ -95,7 +95,7 @@ export function conclusionOfHtml(html: string): string | undefined {
   return text === '' ? undefined : text
 }
 
-/** 同步到任务进展记录的原文上限（字符）：超出截断并提示到讨论里看全文。 */
+/** 同步到任务进展记录的原文上限（字符）：超出截断并提示到话题里看全文。 */
 export const SYNC_TEXT_LIMIT = 600
 
 /** 截断过长的原文。 */
@@ -112,9 +112,9 @@ export function quoteForLog(text: string): string {
     .join('\n')
 }
 
-/** 用户在关联讨论里回复 → 任务进展记录。 */
+/** 用户在关联话题里回复 → 任务进展记录。 */
 export const replySyncNote = (d: Pick<Discussion, 'id'>, body: string): string => `用户在 ${d.id} 回复：\n${quoteForLog(clipSyncText(body, d.id))}`
 
-/** 讨论定论 → 任务进展记录。 */
+/** 话题定论 → 任务进展记录。 */
 export const settledSyncNote = (d: Pick<Discussion, 'id'>, conclusion: string | undefined): string =>
-  conclusion ? `${d.id} 已定论，结论：\n${quoteForLog(clipSyncText(conclusion, d.id))}` : `${d.id} 已定论（主题里没有「结论」段，详见讨论主题）`
+  conclusion ? `${d.id} 已定论，结论：\n${quoteForLog(clipSyncText(conclusion, d.id))}` : `${d.id} 已定论（正文里没有「结论」段，详见话题正文）`

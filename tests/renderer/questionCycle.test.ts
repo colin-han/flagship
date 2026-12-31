@@ -3,8 +3,8 @@ import { buildQuestionOrder, isQuestionCycleKey, nextQuestionRef, type QuestionC
 
 const base = (over: Partial<QuestionCycleInput>): QuestionCycleInput => ({ asks: [], rightOrder: [], isUnread: () => false, current: null, cycle: null, ...over })
 
-describe('⌘D 逐个打开等你回答的讨论（TK-648）', () => {
-  it('没有等待回答的讨论：返回 null（调用方给提示、不跳转）', () => {
+describe('⌘D 逐个打开等你回答的话题（TK-648）', () => {
+  it('没有等待回答的话题：返回 null（调用方给提示、不跳转）', () => {
     expect(nextQuestionRef(base({ rightOrder: ['D-1'] }))).toBeNull()
   })
 
@@ -13,7 +13,7 @@ describe('⌘D 逐个打开等你回答的讨论（TK-648）', () => {
     expect(order).toEqual(['D-3', 'D-1', 'D-2'])
   })
 
-  it('没有打开的讨论时从第一个开始；之后逐个走，最后一个之后回到第一个', () => {
+  it('没有打开的话题时从第一个开始；之后逐个走，最后一个之后回到第一个', () => {
     const asks = ['D-1', 'D-2']
     const first = nextQuestionRef(base({ asks, rightOrder: asks }))
     expect(first?.ref).toBe('D-1')
@@ -41,13 +41,13 @@ describe('⌘D 逐个打开等你回答的讨论（TK-648）', () => {
     expect(visited).toEqual(['D-1', 'D-2', 'D-3'])
   })
 
-  it('等待回答的集合变化时重新取顺序；当前讨论已不在集合里则从第一个开始', () => {
+  it('等待回答的集合变化时重新取顺序；当前话题已不在集合里则从第一个开始', () => {
     const cycle = ['D-1', 'D-2']
     expect(nextQuestionRef(base({ asks: ['D-1', 'D-2', 'D-3'], rightOrder: ['D-1', 'D-2', 'D-3'], current: 'D-1', cycle }))?.ref).toBe('D-2')
     expect(nextQuestionRef(base({ asks: ['D-2'], rightOrder: ['D-2'], current: 'D-1', cycle }))?.ref).toBe('D-2')
   })
 
-  it('只有一个等待回答的讨论时，再按是它自己', () => {
+  it('只有一个等待回答的话题时，再按是它自己', () => {
     expect(nextQuestionRef(base({ asks: ['D-5'], rightOrder: ['D-5'], current: 'D-5', cycle: ['D-5'] }))?.ref).toBe('D-5')
   })
 

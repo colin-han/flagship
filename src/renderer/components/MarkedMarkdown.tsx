@@ -60,7 +60,7 @@ function measure(root: HTMLElement): Mark[] {
 }
 
 /**
- * 带改动标记的 markdown 主题（TK-570）：正文照常渲染，色条和三角叠加在左侧空白里，不占位、不改变换行。
+ * 带改动标记的 markdown 正文（TK-570）：正文照常渲染，色条和三角叠加在左侧空白里，不占位、不改变换行。
  * jump 变化时滚到第一处标记（讨论记录里的「查看改动」）。
  */
 export function MarkedMarkdown({ text, changes, jump = 0 }: { text: string; changes: TopicChanges | undefined; jump?: number }): React.JSX.Element {

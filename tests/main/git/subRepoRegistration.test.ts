@@ -84,7 +84,7 @@ async function check(s: Stub, repo: { path: string; branch?: string } = { path: 
 describe('设置页对子仓库的核对（TK-702 / TK-705）', () => {
   it('子仓库有工作分支，但 worker-2 目录缺这个仓库：只写明缺的 worker', async () => {
     await setup()
-    expect(await check(stub())).toEqual({ problems: ['这些 worker 目录里缺这个仓库：worker-2'] })
+    expect(await check(stub())).toEqual({ problems: ['这些 worker 会话目录里缺这个仓库：worker-2'] })
   })
 
   it('所有目录都有仓库、工作分支也在：没有问题，不显示提示', async () => {
@@ -99,7 +99,7 @@ describe('设置页对子仓库的核对（TK-702 / TK-705）', () => {
     expect(r.unknown).toBeUndefined()
   })
 
-  it('缺仓库的 worker 目录补得了：改为自动补建；目录还没建出来的同样（TK-706）', async () => {
+  it('缺仓库的 worker 会话目录补得了：改为自动补建；目录还没建出来的同样（TK-706）', async () => {
     await setup()
     await writeFile(join(w2, '.git'), 'gitdir: fake\n')
     expect(await check(stub())).toEqual({ problems: [], willMount: ['worker-2'] })
@@ -112,7 +112,7 @@ describe('设置页对子仓库的核对（TK-702 / TK-705）', () => {
     await writeFile(join(w2, '.git'), 'gitdir: fake\n')
     expect((await check(stub(), { path: REPO, branch: 'feat-x' })).willMount).toBeUndefined()
     await writeFile(join(w2, REPO, 'mine.txt'), '别动\n')
-    expect(await check(stub())).toEqual({ problems: ['这些 worker 目录里缺这个仓库：worker-2'] })
+    expect(await check(stub())).toEqual({ problems: ['这些 worker 会话目录里缺这个仓库：worker-2'] })
   })
 
   it('查询失败：显示「查不了」和原因，不当作没问题', async () => {
@@ -126,7 +126,7 @@ describe('设置页对子仓库的核对（TK-702 / TK-705）', () => {
   it('git 输出是其他语言时，缺仓库仍按缺处理，不显示成「查不了」', async () => {
     await setup()
     const r = await check(stub({ notRepoText: '致命错误：不是 git 仓库' }))
-    expect(r.problems).toEqual(['这些 worker 目录里缺这个仓库：worker-2'])
+    expect(r.problems).toEqual(['这些 worker 会话目录里缺这个仓库：worker-2'])
     expect(r.unknown).toBeUndefined()
   })
 

@@ -10,7 +10,7 @@ import { waitForMcpConfig } from './helpers/mcpConfig'
 /**
  * 联合申请的完整流程（TK-641，D-147 §7）：任务持有独占 → 中途要互斥资源 → 协调者先不给 → 任务挂起、释放全部资源、其他任务恢复
  * → 等的任务结束后两个一起再问 → 一起发放并派单。申请、批准、答复都走真实接口，不直接写锁文件。
- * 会话是 claude 桩：worker / architect 的工具调用由测试用各自的 MCP 配置代发，协调者的答复经它的对话发出。
+ * 会话是 claude 桩：worker / Architect 的工具调用由测试用各自的 MCP 配置代发，协调者的答复经它的对话发出。
  */
 
 let app: AppInstance

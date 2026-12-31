@@ -6,13 +6,13 @@
 import { glossaryEntries, type GlossaryKey } from './glossary'
 
 /**
- * 「一个项目如何运转」mermaid 流程图：主入口 → triage → architect 讨论 → 任务 → worker → reviewer 合并 → 发布。
+ * 「一个项目如何运转」mermaid 流程图：主入口 → triage → Architect 讨论 → 任务 → worker → reviewer 合并 → 发布。
  * 标 `user` 类的节点（黄色）是需要用户操作的地方。
  */
 export const PROJECT_FLOW_MERMAID = `flowchart TD
   U["你在主入口描述需求"]:::user --> T["triage 分诊"]
-  T --> A["architect 讨论、设计"]
-  A -->|"有问题"| Q["你在「讨论」里回答"]:::user
+  T --> A["Architect 讨论、设计"]
+  A -->|"有问题"| Q["你在「话题」里回答"]:::user
   Q --> A
   A -->|"定论后拆任务"| K["任务（待派单）"]
   K -->|"按难度派给空闲 worker"| W["worker 在独立 worktree 实现"]
@@ -23,7 +23,7 @@ export const PROJECT_FLOW_MERMAID = `flowchart TD
   classDef user fill:#fde68a,stroke:#b45309,color:#1f2937`
 
 /** 流程图下方的说明：黄色节点是需要你操作的。 */
-export const PROJECT_FLOW_NOTE = '黄色节点是需要你操作的：描述需求、回答讨论里的问题、确认发布。其余由团队自动完成，你可以放着不管；任务状态与优先级、难度的含义见下面的术语表。'
+export const PROJECT_FLOW_NOTE = '黄色节点是需要你操作的：描述需求、回答话题里的问题、确认发布。其余由团队自动完成，你可以放着不管；任务状态与优先级、难度的含义见下面的术语表。'
 
 export interface FaqItem {
   /** 帮助面板里的锚点（`help:<id>`） */
@@ -44,7 +44,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'faq-worker-idle',
     question: 'worker 为什么没动？',
     answer:
-      '按下面几项逐个排查：\n\n1. 任务还在「待派单」：app 按任务难度（L1–L5）派给能做的空闲 worker，所有能做的 worker 都忙时要排队；\n2. 运行模式与档位：运行模式决定 H / M / L 各档位能接哪些难度，worker 的档位接不了这个难度就不会被派；\n3. 任务「等待中」：还有条件没满足，任务行写明在等什么——前面的任务没合并、讨论没定论、没到时间、阶段没开始、资源被占用或额度用完，满足后自动继续；\n4. 不想等：打开任务点「现在就做」，可以跳过时间、每天时段和阶段，讨论与写明的原因要先确认；前面的任务、资源和额度不能跳过；\n5. worker 被临时禁用，或会话已休眠 / 出错（左栏能看到状态）。'
+      '按下面几项逐个排查：\n\n1. 任务还在「待派单」：app 按任务难度级别（L1–L5）派给能做的空闲 worker，所有能做的 worker 都忙时要排队；\n2. 运行模式与档位：运行模式决定 H / M / L 各档位能接哪些难度，worker 的档位接不了这个难度就不会被派；\n3. 任务「等待中」：还有条件没满足，任务行写明在等什么——前面的任务没合并、话题没定论、没到时间、阶段没开始、资源被占用或额度用完，满足后自动继续；\n4. 不想等：打开任务点「现在就做」，可以跳过时间、每天时段和阶段，话题与写明的原因要先确认；前面的任务、资源和额度不能跳过；\n5. worker 被临时禁用，或会话已休眠 / 出错（左栏能看到状态）。'
   },
   {
     id: 'faq-welcome',

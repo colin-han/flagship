@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * mermaid 语法错误不残留（TK-433）：讨论里语法有误的 mermaid 代码块回退显示源码与错误提示，
+ * mermaid 语法错误不残留（TK-433）：话题里语法有误的 mermaid 代码块回退显示源码与错误提示，
  * 窗口底部（body 直接子节点）不出现 mermaid 的错误图或临时节点。
  */
 
@@ -46,7 +46,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Psi 并播种含语法错误 mermaid 的讨论', async () => {
+test('创建项目 Psi 并播种含语法错误 mermaid 的话题', async () => {
   await createProjectViaUi(app.window, { name: 'Psi', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Psi')
   seed()

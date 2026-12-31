@@ -99,8 +99,8 @@ describe('project_ask 路由', () => {
     const b = await f.svc.ask('gamma', '甲', '另一个问题', 'request')
     expect(b.id).toBe('X-2')
     expect(f.delivered[0]).toMatchObject({ slug: 'beta', key: 'xp:X-1:1' })
-    expect(f.delivered[0].text).toContain('[flagship-event] 来自项目 甲 的 architect 的提问 X-1')
-    expect(f.delivered[1].text).toContain('来自项目 丙 的 architect 的请求 X-2')
+    expect(f.delivered[0].text).toContain('[flagship-event] 来自项目 甲 的 Architect 的提问 X-1')
+    expect(f.delivered[1].text).toContain('来自项目 丙 的 Architect 的请求 X-2')
     expect(f.timeline.filter((t) => t.ref === 'X-1').map((t) => t.slug).sort()).toEqual(['alpha', 'beta'])
     expect(JSON.parse(await readFile(f.file, 'utf8')).counter).toBe(2)
   })
@@ -181,7 +181,7 @@ describe('限流', () => {
   it('两个项目之间同时进行中的最多 3 个，结束一个后可再发起', async () => {
     const f = make()
     for (let i = 0; i < MAX_ACTIVE_PER_PAIR; i++) await f.svc.ask('alpha', 'beta', `q${i}`)
-    await expectFail(f.svc.ask('alpha', 'beta', 'q4'), /进行中的话题已有 3 个/)
+    await expectFail(f.svc.ask('alpha', 'beta', 'q4'), /进行中的跨项目消息已有 3 条/)
     // 与第三个项目不受影响
     await f.svc.ask('alpha', 'gamma', 'other')
     await f.svc.reply('beta', 'X-1', 'done', true)
@@ -246,7 +246,7 @@ describe('接收确认与超时作废', () => {
     expect(await f.svc.sweep()).toEqual([])
   })
 
-  it('对方没有 architect 会话（投递不到）同样由超时作废', async () => {
+  it('对方没有 Architect 会话（投递不到）同样由超时作废', async () => {
     const f = make()
     f.noArchitect.add('beta')
     await f.svc.ask('alpha', 'beta', 'q')
@@ -295,20 +295,20 @@ describe('project_peers 与工具权限', () => {
     }
   }
 
-  it('非 architect 调用三个工具一律被拒绝，且不产生记录', async () => {
+  it('非 Architect 调用三个工具一律被拒绝，且不产生记录', async () => {
     const f = make()
     for (const role of ['worker-1', 'triage', 'reviewer', 'task-manager']) {
       const call = await connect(role, f)
       for (const [tool, args] of [['project_ask', { project: 'beta', body: 'x' }], ['project_reply', { id: 'X-1', body: 'x' }], ['project_thread', { id: 'X-1' }]] as const) {
         const r = await call(tool, args)
         expect(r.isError).toBe(true)
-        expect(r.text).toContain('只有 architect')
+        expect(r.text).toContain('只有 Architect')
       }
     }
     expect(f.delivered).toHaveLength(0)
   })
 
-  it('architect 走通 ask → reply → thread，错误以 isError 返回', async () => {
+  it('Architect 走通 ask → reply → thread，错误以 isError 返回', async () => {
     const f = make()
     const a = await connect('architect', f, 'alpha')
     const b = await connect('architect', f, 'beta')
@@ -324,7 +324,7 @@ describe('project_peers 与工具权限', () => {
     expect(down.text).toContain('未运行')
   })
 
-  it('project_peers 的 architect 视图列出全部其他项目与运行状态', async () => {
+  it('project_peers 的 Architect 视图列出全部其他项目与运行状态', async () => {
     const f = make()
     const peers = await f.svc.peers('alpha')
     expect(peers.find((p) => p.slug === 'idle')?.running).toBe(false)

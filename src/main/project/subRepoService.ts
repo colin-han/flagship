@@ -170,7 +170,7 @@ export class SubRepoService {
   /** 各 worker 的会话目录里缺不缺、能不能补，哪些会话目录里是独立克隆（只读）。 */
   async checkDirs(all: readonly SubRepoConfig[]): Promise<Array<RegistrationCheck & { path: string }>> {
     const { mainBranch } = this.d.cfg()
-    // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
+    // 请求合并只由 worker 发出，缺仓库的只关心 worker 的会话目录（Architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
     const [places, sessions, workers] = await Promise.all([this.places(), this.sessionDirs(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
     const merge = (await this.mergeDirs()).map((m) => ({ ...m, role: MERGE_DIR_NAME }))

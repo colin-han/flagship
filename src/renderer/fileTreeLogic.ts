@@ -188,14 +188,14 @@ export function saveExpandedFor(storage: Pick<KvStorage, 'setItem'>, slug: strin
 export const isDirExpanded = (path: string, topLevel: boolean, saved: Record<string, boolean>, all?: AllDefault): boolean =>
   saved[path] ?? (all !== undefined ? all === 'open' : topLevel)
 
-/** 一次讨论引用的形状（store 里的 discussions 子集）。 */
+/** 一次话题引用的形状（store 里的 discussions 子集）。 */
 type DiscussionLike = { id: string; repoPath?: string }
 
 const normalizePath = (p: string): string => normalizeFileRef(p)?.path ?? p
 
 /**
- * 详情面板当前引用对应的文件：`file:<路径>` 直接取路径；引用是绑定了文件的讨论 id 时取该讨论的 repoPath。
- * 其余（普通讨论、任务、Git 引用、空）返回 undefined。
+ * 详情面板当前引用对应的文件：`file:<路径>` 直接取路径；引用是绑定了文件的话题 id 时取该话题的 repoPath。
+ * 其余（普通话题、任务、Git 引用、空）返回 undefined。
  */
 export function fileTreeTarget(ref: string | null | undefined, discussions: readonly DiscussionLike[]): { path: string; dirs: string[] } | undefined {
   let path: string | undefined
@@ -214,11 +214,11 @@ export function fileTreeTarget(ref: string | null | undefined, discussions: read
   return { path, dirs }
 }
 
-/** 该路径在树里是否应高亮：detailRef 直接指向它（file: 引用），或 detailRef 是绑定了它的讨论。 */
+/** 该路径在树里是否应高亮：detailRef 直接指向它（file: 引用），或 detailRef 是绑定了它的话题。 */
 export function isActiveFile(ref: string | null | undefined, path: string, discussions: readonly DiscussionLike[]): boolean {
   const t = fileTreeTarget(ref, discussions)
   return t?.path === path
 }
 
-/** detailRef 是直接的文件引用（不是经讨论）时返回它，供「点击文件 → 高亮」与现有 detailRef 判断复用。 */
+/** detailRef 是直接的文件引用（不是经话题）时返回它，供「点击文件 → 高亮」与现有 detailRef 判断复用。 */
 export const directFileRefPrefix = FILE_REF_PREFIX

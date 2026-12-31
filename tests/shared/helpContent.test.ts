@@ -3,8 +3,8 @@ import { FAQ, PROJECT_FLOW_MERMAID, elementIdForAnchor, glossaryElementId, searc
 import { GLOSSARY, glossaryEntries } from '../../src/shared/glossary'
 
 describe('帮助面板内容（TK-458）', () => {
-  it('流程图覆盖主入口 → triage → architect → 任务 → worker → reviewer → 发布，并标出用户节点', () => {
-    for (const s of ['主入口', 'triage', 'architect', '任务', 'worker', 'reviewer', '发布']) expect(PROJECT_FLOW_MERMAID).toContain(s)
+  it('流程图覆盖主入口 → triage → Architect → 任务 → worker → reviewer → 发布，并标出用户节点', () => {
+    for (const s of ['主入口', 'triage', 'Architect', '任务', 'worker', 'reviewer', '发布']) expect(PROJECT_FLOW_MERMAID).toContain(s)
     expect(PROJECT_FLOW_MERMAID).toContain(':::user')
   })
 

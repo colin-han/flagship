@@ -20,18 +20,18 @@ import {
 
 /**
  * 归档前沟通（用户 12-18，#22339；docs/requirements/project-archive.md §11）：
- * 有 architect 的项目点「归档」→ 建归档请求 AR-n 与项目看板上的「归档准备」讨论（订阅 architect 并通知它）
- * → architect 与用户确认清单、archive_plan_set 提交、讨论定论 → 在发起窗口（已关闭则总览窗口）弹确认框并发系统通知
- * → 用户确认才按清单归档；确认框里取消则请求保留，总览 / 侧栏显示「继续归档」。没有 architect 的项目退回原流程。
+ * 有 Architect 的项目点「归档」→ 建归档请求 AR-n 与项目看板上的「归档准备」话题（订阅 Architect 并通知它）
+ * → Architect 与用户确认清单、archive_plan_set 提交、话题定论 → 在发起窗口（已关闭则总览窗口）弹确认框并发系统通知
+ * → 用户确认才按清单归档；确认框里取消则请求保留，总览 / 侧栏显示「继续归档」。没有 Architect 的项目退回原流程。
  */
 
 /** 归档请求需要的项目能力（项目未运行时由宿主先在后台拉起）。 */
 export interface ArchiveProjectHandle {
   name: string
-  /** architect 的会话名；没有 architect 时缺省 */
+  /** Architect 的会话名；没有 Architect 时缺省 */
   architect?: string
   board: Pick<BoardStore, 'createDiscussion' | 'subscribe' | 'getDiscussion' | 'replyDiscussion'>
-  /** 给 architect 注入一条 app 事件（休眠则唤醒；同一 key 只注入一次） */
+  /** 给 Architect 注入一条 app 事件（休眠则唤醒；同一 key 只注入一次） */
   notifyArchitect: (key: string, text: string) => void
   /** 写项目时间线 */
   event: (text: string, ref?: string) => Promise<void>
@@ -102,8 +102,8 @@ export class ArchiveRequestService {
   }
 
   /**
-   * 点「归档」：没有 architect → direct（界面走原来的预检 + 确认）；已有进行中的请求 → 返回它（更新发起窗口）；
-   * 否则建请求与讨论，订阅并通知 architect。预检失败（如空间不足）直接抛错，不建请求。
+   * 点「归档」：没有 Architect → direct（界面走原来的预检 + 确认）；已有进行中的请求 → 返回它（更新发起窗口）；
+   * 否则建请求与话题，订阅并通知 Architect。预检失败（如空间不足）直接抛错，不建请求。
    */
   async start(windowId: number | undefined, slug: string): Promise<ArchiveStartResult> {
     await this.init()
@@ -118,7 +118,7 @@ export class ArchiveRequestService {
     if (!hasArchitect(cfg)) return { kind: 'direct' }
     const preview = await this.d.preview(slug)
     const h = await this.d.projectHandle(slug, { start: true })
-    if (!h) throw new Error(`项目 ${cfg.name} 没能启动，无法和 architect 沟通归档清单`)
+    if (!h) throw new Error(`项目 ${cfg.name} 没能启动，无法和 Architect 沟通归档清单`)
     let req = await this.d.store.create({ slug, ...(windowId !== undefined ? { origin: windowId } : {}) })
     try {
       const disc = await h.board.createDiscussion({ title: archiveDiscussionTitle(cfg.name), body: archiveDiscussionTopic(req, preview), needsUser: true, createdBy: 'flagship', pinned: true })
@@ -127,20 +127,20 @@ export class ArchiveRequestService {
         await h.board.subscribe(disc.id, h.architect)
         h.notifyArchitect(`archive-request:${req.id}`, archiveRequestMessage(req, cfg.name))
       }
-      await h.event(`归档请求 ${req.id}：已建讨论 ${disc.id}，由 architect 与用户确认打包 / 清理清单，定论后弹确认框`, disc.id)
+      await h.event(`归档请求 ${req.id}：已建话题 ${disc.id}，由 Architect 与用户确认打包 / 清理清单，定论后弹确认框`, disc.id)
     } catch (e) {
-      await this.d.store.update(req.id, { status: 'cancelled', cancelReason: `建讨论失败：${e instanceof Error ? e.message : String(e)}` }).catch(() => undefined)
+      await this.d.store.update(req.id, { status: 'cancelled', cancelReason: `建话题失败：${e instanceof Error ? e.message : String(e)}` }).catch(() => undefined)
       await this.changed()
       throw e
     }
-    this.log(`${slug}：新建 ${req.id}（讨论 ${req.discussionId ?? ''}）`)
+    this.log(`${slug}：新建 ${req.id}（话题 ${req.discussionId ?? ''}）`)
     await this.changed()
     return { kind: 'request', request: req }
   }
 
   /**
-   * architect 提交清单（archive_plan_set）：校验白名单，存进请求；讨论已定论则立即进入「待确认」并弹框。
-   * 返回给 architect 的说明文字。
+   * Architect 提交清单（archive_plan_set）：校验白名单，存进请求；话题已定论则立即进入「待确认」并弹框。
+   * 返回给 Architect 的说明文字。
    */
   async submitPlan(slug: string, id: string, input: { include: readonly ArchivePlanItem[]; cleanup: readonly ArchivePlanItem[] }, actor: string): Promise<string> {
     const req = await this.need(id)
@@ -160,13 +160,13 @@ export class ArchiveRequestService {
     const settled = req.discussionId && h ? (await h.board.getDiscussion(req.discussionId).catch(() => undefined))?.status === 'settled' : false
     if (next.status === 'confirming' || settled) {
       await this.toConfirming(next)
-      return `已保存归档请求 ${id} 的清单（${summary}）；讨论已定论，已弹出确认框，等用户确认后开始归档`
+      return `已保存归档请求 ${id} 的清单（${summary}）；话题已定论，已弹出确认框，等用户确认后开始归档`
     }
     await this.changed()
-    return `已保存归档请求 ${id} 的清单（${summary}）。把讨论 ${req.discussionId ?? ''} 定论（settled）后 app 会弹出确认框`
+    return `已保存归档请求 ${id} 的清单（${summary}）。把话题 ${req.discussionId ?? ''} 定论（settled）后 app 会弹出确认框`
   }
 
-  /** 讨论定论：有清单 → 待确认并弹框；没有清单 → 不弹框，提醒 architect 补交。 */
+  /** 话题定论：有清单 → 待确认并弹框；没有清单 → 不弹框，提醒 Architect 补交。 */
   async onDiscussionSettled(slug: string, discussionId: string): Promise<void> {
     await this.init()
     const req = await this.d.store.activeOf(slug)
@@ -177,18 +177,18 @@ export class ArchiveRequestService {
     }
     const h = await this.d.projectHandle(slug)
     h?.notifyArchitect(`archive-plan-missing:${req.id}:${Date.now()}`, missingPlanMessage(req))
-    await h?.event(`归档请求 ${req.id}：讨论 ${discussionId} 已定论但还没有提交清单，已提醒 architect 补交`, discussionId)
-    this.log(`${slug}：${req.id} 的讨论已定论但没有清单，不弹框`)
+    await h?.event(`归档请求 ${req.id}：话题 ${discussionId} 已定论但还没有提交清单，已提醒 Architect 补交`, discussionId)
+    this.log(`${slug}：${req.id} 的话题已定论但没有清单，不弹框`)
   }
 
-  /** 讨论被别人关闭（不是 app 取消时关的）：视为不归档了，取消请求。 */
+  /** 话题被别人关闭（不是 app 取消时关的）：视为不归档了，取消请求。 */
   async onDiscussionClosed(slug: string, discussionId: string, actor: string, reason: string): Promise<void> {
     await this.init()
     if (actor === 'flagship') return
     const req = await this.d.store.activeOf(slug)
     if (!req || req.discussionId !== discussionId || req.status === 'archiving') return
-    await this.d.store.update(req.id, { status: 'cancelled', cancelReason: `讨论 ${discussionId} 被 ${actor} 关闭：${reason}` })
-    this.log(`${slug}：${req.id} 因讨论被关闭而取消`)
+    await this.d.store.update(req.id, { status: 'cancelled', cancelReason: `话题 ${discussionId} 被 ${actor} 关闭：${reason}` })
+    this.log(`${slug}：${req.id} 因话题被关闭而取消`)
     await this.changed()
   }
 
@@ -249,7 +249,7 @@ export class ArchiveRequestService {
     }
   }
 
-  /** 取消请求（任何时候都可以，归档进行中除外）：讨论用 closed 关闭并写明原因。 */
+  /** 取消请求（任何时候都可以，归档进行中除外）：话题用 closed 关闭并写明原因。 */
   async cancel(id: string, reason = '用户取消了归档'): Promise<void> {
     const req = await this.need(id)
     if (!isActiveRequest(req)) return
@@ -257,7 +257,7 @@ export class ArchiveRequestService {
     await this.d.store.update(id, { status: 'cancelled', cancelReason: reason })
     const h = await this.d.projectHandle(req.slug)
     if (h && req.discussionId) {
-      await h.board.replyDiscussion(req.discussionId, 'flagship', `归档请求 ${id} 已取消：${reason}`, 'closed').catch((e: unknown) => this.log(`关闭讨论 ${req.discussionId ?? ''} 失败：${e instanceof Error ? e.message : String(e)}`))
+      await h.board.replyDiscussion(req.discussionId, 'flagship', `归档请求 ${id} 已取消：${reason}`, 'closed').catch((e: unknown) => this.log(`关闭话题 ${req.discussionId ?? ''} 失败：${e instanceof Error ? e.message : String(e)}`))
       await h.event(`归档请求 ${id} 已取消：${reason}`, req.discussionId)
     }
     this.log(`${req.slug}：${id} 已取消（${reason}）`)

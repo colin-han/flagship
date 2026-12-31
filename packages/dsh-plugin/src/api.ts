@@ -3,7 +3,7 @@ import type { WorkspaceBoard } from './board'
 import type { QuestionBridge } from './questions'
 import type { PluginDiscussion } from './types'
 
-// 讨论 tab ↔ host 的 HTTP 接口（D-108 M1，architect 定：插件自己的 HTTP 路由 `/flagship-board/*`，鉴权沿用页面的 required）。
+// 话题 tab ↔ host 的 HTTP 接口（D-108 M1，Architect 定：插件自己的 HTTP 路由 `/flagship-board/*`，鉴权沿用页面的 required）。
 // 这里是与传输无关的路由逻辑：每个请求带 workspaceId；写操作还要带 sessionId，且该会话必须属于这个 workspace。
 
 export const ROUTE_PREFIX = '/flagship-board/'
@@ -24,7 +24,7 @@ export interface ApiPorts {
   /** 会话所属的 workspace（遍历 workspaceRegistry 的 record.sessionIds）；找不到返回 undefined */
   workspaceOfSession(sessionId: string): { id: string; title?: string } | undefined
   workspaceExists(workspaceId: string): boolean
-  /** 用户在讨论里回复后通知订阅者会话（skip：已经直接收到答案的会话） */
+  /** 用户在话题里回复后通知订阅者会话（skip：已经直接收到答案的会话） */
   notifySubscribers(workspaceId: string, d: PluginDiscussion, text: string, skip?: string): Promise<void>
 }
 
@@ -84,7 +84,7 @@ export interface DiscussionSummary {
   updatedAt: string
 }
 
-/** 详情：主题 + 讨论记录（表单另给结构化数据，正文里去掉表单 markup）。 */
+/** 详情：正文 + 讨论记录（表单另给结构化数据，正文里去掉表单 markup）。 */
 export interface DiscussionDetail extends DiscussionSummary {
   topic: string
   createdBy: string

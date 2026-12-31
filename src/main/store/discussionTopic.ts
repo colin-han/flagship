@@ -6,7 +6,7 @@ import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_IMAGE_EXTS, TOPIC_MAIN_
 export { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_IMAGE_EXTS, TOPIC_MAX_FILES, TOPIC_SUMMARY_CHARS, TOPIC_TOTAL_MAX_BYTES, topicMainOf, topicSummary } from '@flagship/board-core'
 
 /**
- * 讨论的 html 主题存储（D-73，TK-382）：`<项目数据目录>/discussions/D-n/topic/` 下放 `index.html` 与资源文件。
+ * 话题的 html 正文存储（D-73，TK-382）：`<项目数据目录>/discussions/D-n/topic/` 下放 `index.html` 与资源文件。
  * 所有路径都视为不可信输入：只接受相对 topic 目录的普通路径（不含绝对路径、`..`、隐藏文件），并限制大小与数量。
  */
 
@@ -24,7 +24,7 @@ export interface TopicFile {
 
 /** 把入参读成待写入的文件列表并做全部校验（路径、大小、数量、必须含 index.html、fromPath 只接受本机图片）。 */
 export async function loadTopicFiles(inputs: readonly TopicFileInput[]): Promise<TopicFile[]> {
-  if (!Array.isArray(inputs) || inputs.length === 0) throw new Error('html 主题必须提供 files，且顶层包含主文件 index.html 或 index.slide.html')
+  if (!Array.isArray(inputs) || inputs.length === 0) throw new Error('html 正文必须提供 files，且顶层包含主文件 index.html 或 index.slide.html')
   if (inputs.length > TOPIC_MAX_FILES) throw new Error(`文件数量超出上限（${TOPIC_MAX_FILES}）`)
   const seen = new Set<string>()
   const out: TopicFile[] = []
@@ -108,7 +108,7 @@ export async function removeTopicDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true })
 }
 
-// ---------- 旧的 text 主题（D-151 起只读）：topic 目录里只有一个 index.txt ----------
+// ---------- 旧的 text 正文（D-151 起只读）：topic 目录里只有一个 index.txt ----------
 
 /** 读 topic 目录（当前版本或 history 里的副本）的 text 主文件；没有返回 undefined。 */
 export async function readTextTopicFile(topicDir: string): Promise<string | undefined> {

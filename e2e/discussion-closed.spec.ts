@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 讨论「已关闭」（TK-469）：详情菜单选「已关闭」必须填原因；关闭后归入「已归档」组并带灰色标签；用户回复自动重新打开。 */
+/** 话题「已关闭」（TK-469）：详情菜单选「已关闭」必须填原因；关闭后归入「已归档」组并带灰色标签；用户回复自动重新打开。 */
 
 let app: AppInstance
 
@@ -33,7 +33,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('关闭必须写原因；已关闭的讨论进入已归档组并带灰色标签；用户回复自动重新打开', async () => {
+test('关闭必须写原因；已关闭的话题进入已归档组并带灰色标签；用户回复自动重新打开', async () => {
   const { window } = app
   await createProjectViaUi(window, { name: 'Omega', repoPath: app.env.repoPath })
   seed('D-21', '过时的议题', 'needs-user')

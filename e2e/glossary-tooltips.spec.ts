@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
 import { screenshotPath } from './helpers/env'
 
-/** 概念 tooltip 与术语表（TK-454）：左栏「团队」组与 INFRA 副标题、任务状态图例、等待原因、讨论状态只读 + 「⋯」菜单。 */
+/** 概念 tooltip 与术语表（TK-454）：左栏「团队」组与 INFRA 副标题、任务状态图例、等待原因、话题状态只读 + 「⋯」菜单。 */
 
-// 用例之间有先后依赖（播种 → 左栏 → 任务 → 讨论）：串行执行，前面失败不再连带报出误导的错误
+// 用例之间有先后依赖（播种 → 左栏 → 任务 → 话题）：串行执行，前面失败不再连带报出误导的错误
 test.describe.configure({ mode: 'serial' })
 
 let app: AppInstance
@@ -27,7 +27,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目并播种讨论与任务', async () => {
+test('创建项目并播种话题与任务', async () => {
   await createProjectViaUi(app.window, { name: 'Glossary', repoPath: app.env.repoPath })
   const root = join(app.env.dataDir, 'projects', 'glossary')
   mkdirSync(join(root, 'discussions'), { recursive: true })
@@ -78,7 +78,7 @@ test('任务：状态 / 优先级 / 难度 tooltip；「？」图例；等待中
   await expect(window.locator('[data-testid="task-legend"]')).toHaveCount(0)
 })
 
-test('讨论详情：状态是只读徽标，元信息默认折叠，改状态经「⋯」菜单；绑定仓库文件有说明', async () => {
+test('话题详情：状态是只读徽标，元信息默认折叠，改状态经「⋯」菜单；绑定仓库文件有说明', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '术语讨论' }).click()
   const drawer = window.locator('[data-testid="detail-drawer"]')

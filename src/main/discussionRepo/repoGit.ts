@@ -9,7 +9,7 @@ import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import { normalizeTopicPath, TOPIC_FILE_MAX_BYTES, TOPIC_MAX_FILES, TOPIC_TOTAL_MAX_BYTES, type TopicFile } from '../store/discussionTopic'
 
 /**
- * 讨论绑定的仓库文件（D-74）的 git 读取：版本以**主工作分支的提交**为准（`<主工作分支>:<路径>`），内容从主工作目录（检出主工作分支的目录）读取。
+ * 话题绑定的仓库文件（D-74）的 git 读取：版本以**主工作分支的提交**为准（`<主工作分支>:<路径>`），内容从主工作目录（检出主工作分支的目录）读取。
  * - 单个文件：版本 = blob 哈希；
  * - 带资源的 html（主文件所在文件夹是专用文件夹：顶层只有这一个 md / html）：版本 = 文件夹内全部文件（路径 + blob）的哈希，前缀 `d:`。
  */
@@ -33,7 +33,7 @@ export interface RepoFileState {
 
 const ok = (r: { code: number }): boolean => r.code === 0
 
-/** 文件夹里算作文档资源的文件：不含以 `.` 开头的路径段、node_modules 与旧的 Artifact 讨论文件。 */
+/** 文件夹里算作文档资源的文件：不含以 `.` 开头的路径段、node_modules 与旧的 Artifact 话题文件。 */
 const isResource = (rel: string): boolean => !rel.split('/').some((p) => p.startsWith('.') || p === 'node_modules') && !rel.toLowerCase().endsWith('.discussion.json')
 
 function folderHash(entries: readonly FolderEntry[]): string {
@@ -43,8 +43,8 @@ function folderHash(entries: readonly FolderEntry[]): string {
 }
 
 /**
- * 主文件所在文件夹是否「专用文件夹」并可整体作为主题：顶层只有这一个 md / html，没有符号链接 / 子模块，
- * 文件数量与大小在讨论主题的限制之内，资源路径都能放进 topic 目录。不满足返回 undefined（只能绑定单个文件）。
+ * 主文件所在文件夹是否「专用文件夹」并可整体作为正文：顶层只有这一个 md / html，没有符号链接 / 子模块，
+ * 文件数量与大小在话题正文的限制之内，资源路径都能放进 topic 目录。不满足返回 undefined（只能绑定单个文件）。
  */
 async function dedicatedFolder(repo: string, branch: string, path: string, deps: ArtifactGitDeps): Promise<{ dir: string; entries: FolderEntry[] } | undefined> {
   const dir = repoDirOf(path)
@@ -142,7 +142,7 @@ export async function symlinkProblem(repo: string, path: string): Promise<string
 /**
  * 绑定一个已存在的文件前的内容检查（本机看板 D-7 / TK-36）：文件以主工作分支上的版本为准，内容从主工作目录读——
  * 读不到主工作目录里的这个文件时不检查（镜像时还会再检查一次）。
- * 含不可见字符的文件不能绑定：它不能预览，也不能作为主题显示。
+ * 含不可见字符的文件不能绑定：它不能预览，也不能作为话题正文显示。
  * 返回不能绑定的原因，可以绑定返回 undefined。
  */
 export async function textFileProblem(repo: string, path: string): Promise<string | undefined> {
@@ -175,7 +175,7 @@ export async function readRepoHtml(repo: string, path: string, state: RepoFileSt
 }
 
 /**
- * 主工作分支上被 git 跟踪、可以绑定讨论的文件（主工作目录的索引，D-74 §4 / 本机看板 D-7）：只有 md / html 文档，
+ * 主工作分支上被 git 跟踪、可以绑定话题的文件（主工作目录的索引，D-74 §4 / 本机看板 D-7）：只有 md / html 文档，
  * 路径规则不合法的（以 . 开头的路径段、node_modules 之内……）滤掉。
  */
 export async function listRepoDocs(repo: string, deps: ArtifactGitDeps): Promise<string[]> {

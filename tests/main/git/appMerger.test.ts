@@ -26,7 +26,7 @@ import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 import { both, isRealGroup, it, realOnly } from '../../helpers/realGit'
 
-/** app 自动合并（TK-557）；集成分支故意不叫 develop。 */
+/** app 自动合并（TK-557）；主工作分支故意不叫 develop。 */
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -58,7 +58,7 @@ const put = async (dir: string, rel: string, content: string): Promise<void> => 
   await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true })
   await fs.writeFile(path.join(dir, rel), content)
 }
-/** 在任务分支上提交一个文件（分支不存在就从集成分支建）；一次 fast-import，不检出、不触发钩子。 */
+/** 在任务分支上提交一个文件（分支不存在就从主工作分支建）；一次 fast-import，不检出、不触发钩子。 */
 const commitTo = (branch: string, rel: string, content: string): void => {
   const ref = `refs/heads/${branch}`
   const from = existsSync(path.join(repo, '.git', ref)) ? ref : `refs/heads/${MAIN}`
@@ -66,7 +66,7 @@ const commitTo = (branch: string, rel: string, content: string): void => {
   const input = `commit ${ref}\ncommitter test <test@example.invalid> ${Math.floor(Date.now() / 1000)} +0000\n${data(`改 ${rel}`)}from ${from}^0\nM 100644 inline ${rel}\n${data(content)}\n`
   execFileSync('git', ['fast-import', '--quiet'], { cwd: repo, input })
 }
-/** 集成分支往前走一个提交（检出在 repo 里）。 */
+/** 主工作分支往前走一个提交（检出在 repo 里）。 */
 const advance = async (rel: string, content: string): Promise<void> => {
   await put(repo, rel, content)
   git(repo, 'add', rel)
@@ -95,7 +95,7 @@ const reaches = (id: string, s: string): Promise<void> =>
     expect(await results(id)).toBeGreaterThan(0)
   })
 const reviewBranches = (): string => git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/review/')
-/** 合并目录干净、没有临时分支、没有登记的进程。 */
+/** 合并目录干净、没有合并临时分支、没有登记的进程。 */
 const expectClean = async (): Promise<void> => {
   await waitFor(async () => expect((JSON.parse(await fs.readFile(path.join(data, 'app-merge.json'), 'utf8').catch(() => '{}')) as { run?: unknown }).run).toBeUndefined())
   expect(reviewBranches()).toBe('')
@@ -249,7 +249,7 @@ afterEach(async () => {
 const mkDiscussion = async (): Promise<string> => (await board.createDiscussion({ title: '导出格式', body: '用哪种格式？', createdBy: 'user', status: 'discussing' } as Parameters<BoardStore['createDiscussion']>[0])).id
 
 describe('合并与检查', () => {
-  both('正常合并：按请求先后逐个处理，按改动选档，提交后快进，不留临时分支', async () => {
+  both('正常合并：按请求先后逐个处理，按改动选档，提交后快进，不留合并临时分支', async () => {
     const a = await reviewTask('src/b.ts', 'b\n')
     const b = await reviewTask('docs/x.md', 'x\n')
     await boot()
@@ -308,7 +308,7 @@ describe('合并与检查', () => {
     await reaches(t.id, 'merged')
   })
 
-  both('冲突：打回并列出文件，集成分支不动', async () => {
+  both('冲突：打回并列出文件，主工作分支不动', async () => {
     const t = await reviewTask('src/a.ts', 'export const a = 2\n')
     await advance('src/a.ts', 'export const a = 3\n')
     const before = main()
@@ -399,7 +399,7 @@ describe('合并与检查', () => {
 })
 
 describe('作废', () => {
-  both('集成分支前进：重新合并并验证后才合入', async () => {
+  both('主工作分支前进：重新合并并验证后才合入', async () => {
     checks = { commands: [HANG()] }
     const t = await reviewTask('src/b.ts', 'b\n')
     await boot()

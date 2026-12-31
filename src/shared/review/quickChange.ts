@@ -87,7 +87,7 @@ function changeKey(f: ReviewFile): unknown {
   ]
 }
 
-/** 两版的改动是否一样（合入最新的集成分支后，判断要不要请用户再看一遍）。 */
+/** 两版的改动是否一样（合入最新的主工作分支后，判断要不要请用户再看一遍）。 */
 export function sameChanges(a: readonly ReviewFile[], b: readonly ReviewFile[]): boolean {
   const key = (files: readonly ReviewFile[]): string => JSON.stringify([...files].sort((x, y) => (x.path < y.path ? -1 : 1)).map(changeKey))
   return key(a) === key(b)

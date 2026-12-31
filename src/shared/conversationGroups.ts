@@ -17,7 +17,7 @@ export const isMainEntryView = (v: unknown): v is MainEntryView => v === 'timeli
  * 回复 / 追问（TK-482）：带 `replyTo` 的 user_input 归入被引用消息所在的组，它与它的全部回应追加到该组、组内按时间（seq）排列；
  * 被引用消息不属于任何组（agent 主动汇报、app 事件）时以它为组首另起一组；链式回复递归归到根组；
  * 被引用消息不在 events 里（已归档 / 被过滤 / 已移走）时，这条输入照旧自成一组。
- * 带 `followUpOf`（TK-609，architect 标记的「接着上一条说」）的同样处理。
+ * 带 `followUpOf`（TK-609，Architect 标记的「接着上一条说」）的同样处理。
  *
  * 返回新数组（不修改入参），并给出被排到组内的消息 seq 集合 grouped（界面据此缩进、不折叠）、其中的追问输入 followUps（界面不再重复显示引用摘要），
  * 以及每条所在的位置 at（它或它的组排在入参的第几个）。入参需按时间升序。

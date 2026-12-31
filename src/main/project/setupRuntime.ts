@@ -1,6 +1,6 @@
 /**
  * 建项目助手的运行配置（TK-20）：按「系统默认 Model Profile」的 plan 槽位解析模型与 Model Provider
- * （助手的职责是读仓库、给项目配置建议，对应 architect 一档），复用普通会话同一套解析
+ * （助手的职责是读仓库、给项目配置建议，对应 Architect 一档），复用普通会话同一套解析
  * （resolveSessionRuntime）与 `--settings` 生成（buildSettings）。
  * 纯函数：profiles / defaults / 会话环境由调用方（appController）每次拉起进程时现取，
  * 默认 Profile 修改后下一次拉起即用新配置，已在运行的助手进程不受影响。

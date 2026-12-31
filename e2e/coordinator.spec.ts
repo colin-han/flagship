@@ -14,7 +14,7 @@ test.beforeAll(async () => {
   mkdirSync(dir, { recursive: true })
   const discussions = join(app.env.dataDir, 'projects', 'kappa', 'discussions')
   mkdirSync(discussions, { recursive: true })
-  // 等你回答的讨论：⌘D 打开它（TK-650）
+  // 等你回答的话题：⌘D 打开它（TK-650）
   writeFileSync(
     join(discussions, 'D-1-seed.md'),
     ['---', 'id: "D-1"', 'title: "要不要加深色主题"', 'status: "needs-user"', 'createdBy: "kappa-architect"', 'subscribers: ["kappa-architect"]', 'linkedDocs: []', 'createdAt: "2026-12-01T01:00:00.000Z"', 'updatedAt: "2026-12-01T02:00:00.000Z"', '---', '', '问题：要不要加深色主题', '', '## 讨论记录', '', '### 2026-12-01 10:00 · kappa-architect', '', '请回答'].join('\n')
@@ -274,7 +274,7 @@ test('焦点移走自动关闭：⌘D、⌘←/⌘→、⌘P、⌘W 关；输入
   }
   await reset()
 
-  // ⌘D 打开等你回答的讨论（两个之一，按顺序）：浮动窗口关闭
+  // ⌘D 打开等你回答的话题（两个之一，按顺序）：浮动窗口关闭
   await floatOpen()
   await input.focus()
   await main.keyboard.press('Meta+KeyD')

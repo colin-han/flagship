@@ -6,7 +6,7 @@ import { backupBeforeMigration } from './modelProviderRename'
  * watcher → Monitor 改名的数据迁移（TK-293，D-56 补充）。幂等，改写前备份。
  * 迁移范围：
  * - project.json：`sessions[].kind: 'watcher'` → `'monitor'`；
- * - 项目目录：`watchers/` → `monitors/`、`watchers.lock` 随之去掉、每个 Monitor 目录里 `watcher.json` → `monitor.json`
+ * - 项目数据目录：`watchers/` → `monitors/`、`watchers.lock` 随之去掉、每个 Monitor 目录里 `watcher.json` → `monitor.json`
  *   （新旧目录同时存在时以新目录为准，旧目录原样保留并返回说明）；
  * - events.jsonl：事件类型 `watcher_*` → `monitor_*`，`configTargets[].kind: 'watcher'` → `'monitor'`。
  * 会话名与 worktree 目录（如 `flagship-health-watcher`）不动。本文件与它的测试是仓库里唯一允许出现旧名 watcher 的地方。
@@ -63,7 +63,7 @@ export function migrateEventsFile(file: string): number {
   return changed
 }
 
-/** 项目目录迁移（同步）：返回人读的迁移说明（空 = 无需迁移）。 */
+/** 项目数据目录迁移（同步）：返回人读的迁移说明（空 = 无需迁移）。 */
 export function migrateMonitorDir(projectDir: string): string[] {
   const notes: string[] = []
   const oldDir = join(projectDir, 'watchers')

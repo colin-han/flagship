@@ -152,7 +152,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
           </span>
         ) : null}
         {phase.autoAdvance ? (
-          <span className="tag phase-auto-tag" data-testid="phase-auto-tag" title="完成后自动进入下一阶段：任务全部结束时由 architect 核对退出标准，达标即切换">
+          <span className="tag phase-auto-tag" data-testid="phase-auto-tag" title="完成后自动进入下一阶段：任务全部结束时由 Architect 核对退出标准，达标即切换">
             ⏭
           </span>
         ) : null}
@@ -188,7 +188,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
               {phase.goal.trim() ? <Markdown>{phase.goal}</Markdown> : <div className="hint">暂无目标说明</div>}
               <div className="row actions">
                 {act.start ? (
-                  <button type="button" className="btn small primary" disabled={busy || startBlocked !== null} title={startBlocked ?? '开始此阶段：其任务进入可派发状态'} onClick={() => void run(() => window.flagship.startPhase(phase.id))} data-testid="phase-start">
+                  <button type="button" className="btn small primary" disabled={busy || startBlocked !== null} title={startBlocked ?? '开始此阶段：其任务进入可派单状态'} onClick={() => void run(() => window.flagship.startPhase(phase.id))} data-testid="phase-start">
                     开始此阶段
                   </button>
                 ) : null}
@@ -217,7 +217,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
                     data-testid={`phase-auto-${phase.id}`}
                   />
                   <span>完成后自动进入下一阶段</span>
-                  <em className="hint">任务全部结束后由 architect 核对退出标准，达标才切换；不达标仍会问你</em>
+                  <em className="hint">任务全部结束后由 Architect 核对退出标准，达标才切换；不达标仍会问你</em>
                 </label>
               ) : null}
               <div className="phase-stats" data-testid="phase-stats">
@@ -283,7 +283,7 @@ function PhaseCard({ phase, phases, first, last, selected, onSelect }: { phase: 
   )
 }
 
-/** Roadmap 面板（TK-183）：阶段列表（状态、目标、日期、进度）、阶段小结与阶段操作；在详情抽屉里打开。 */
+/** 路线图面板（TK-183）：阶段列表（状态、目标、日期、进度）、阶段小结与阶段操作；在详情抽屉里打开。 */
 export function RoadmapPanel(): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const tasks = useStore((s) => s.tasks)
@@ -303,7 +303,7 @@ export function RoadmapPanel(): React.JSX.Element {
   const prompt = completionPrompt(tasks, phases)
   const [roadmapDismissed, dismissRoadmap] = useCardDismissed('roadmap')
   const setDraftFor = useStore((s) => s.setDraft)
-  /** 预填 Roadmap 输入框（不发送） */
+  /** 预填路线图输入框（不发送） */
   const setRoadmapDraft = (text: string): void => setDraftFor(ROADMAP_DRAFT_KEY, text)
 
   const advance = async (): Promise<void> => {
@@ -360,14 +360,14 @@ export function RoadmapPanel(): React.JSX.Element {
           onClose={dismissRoadmap}
           actions={
             <button type="button" className="btn small primary" data-testid="roadmap-plan-btn" onClick={() => setRoadmapDraft(ROADMAP_PLAN_PROMPT)}>
-              让 architect 帮我规划阶段
+              让 Architect 帮我规划阶段
             </button>
           }
         >
-          阶段是一批相关任务的里程碑，当前阶段之外的任务暂不开工，团队按阶段推进。你可以自己新建阶段，也可以让 architect 规划：点下面的按钮会把请求填进输入框，确认后发送。
+          阶段是一批相关任务的里程碑，当前阶段之外的任务暂不开工，团队按阶段推进。你可以自己新建阶段，也可以让 Architect 规划：点下面的按钮会把请求填进输入框，确认后发送。
         </OnboardingCard>
       ) : null}
-      {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派发。</div> : null}
+      {sorted.length === 0 ? <div className="empty-hint">还没有阶段。新建阶段后，任务可以归属到阶段；未来阶段的任务暂不派单。</div> : null}
       {sorted.map((p, i) => (
         <PhaseCard key={p.id} phase={p} phases={phases} first={i === 0} last={i === sorted.length - 1} selected={selectedPhase === p.id} onSelect={() => setSelectedPhase(selectedPhase === p.id ? undefined : p.id)} />
       ))}
@@ -379,8 +379,8 @@ export function RoadmapPanel(): React.JSX.Element {
 const ROADMAP_DRAFT_KEY = 'roadmap'
 
 /**
- * Roadmap 面板输入框（TK-233）：和讨论回复框同一套（Enter 发送 / 多行 ⌘Enter、粘贴图片、草稿存 store 不丢）。
- * 发给 architect：选了阶段首行 `[关于阶段 P-n]`，否则 `[关于 Roadmap]`；下方显示最近的往来与 architect 回执。
+ * 路线图面板输入框（TK-233）：和话题回复框同一套（Enter 发送 / 多行 ⌘Enter、粘贴图片、草稿存 store 不丢）。
+ * 发给 Architect：选了阶段首行 `[关于阶段 P-n]`，否则 `[关于 Roadmap]`；下方显示最近的往来与 Architect 回执。
  */
 function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onClearPhase(): void }): React.JSX.Element {
   const draft = useStore((s) => s.drafts[ROADMAP_DRAFT_KEY] ?? '')
@@ -418,7 +418,7 @@ function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onCl
               <div className="roadmap-ex-user">
                 <span className="tag tag-neutral">→ {x.target}</span> {x.text}
               </div>
-              <div className="roadmap-ex-reply hint">{x.reply ? `architect：${x.reply.text}` : '等待 architect 回执…'}</div>
+              <div className="roadmap-ex-reply hint">{x.reply ? `Architect：${x.reply.text}` : '等待 Architect 回执…'}</div>
             </div>
           ))}
         </div>
@@ -438,7 +438,7 @@ function RoadmapInput({ phase, onClearPhase }: { phase: string | undefined; onCl
         ref={ref}
         rows={3}
         value={draft}
-        placeholder="让 architect 调整路线图，例如「给 P-2 增加一个验证条件」「P-2 和 P-3 合并」（可粘贴图片，Enter 发送，Shift+Enter 换行）"
+        placeholder="让 Architect 调整路线图，例如「给 P-2 增加一个验证条件」「P-2 和 P-3 合并」（可粘贴图片，Enter 发送，Shift+Enter 换行）"
         onChange={(e) => att.onTextChange(e.target.value)}
         onKeyDown={(e) => {
           const action = composerKeyAction(composerKeyOf(e), false, draft) // 单行 Enter 发送，多行 ⌘/Ctrl+Enter 发送（TK-255）

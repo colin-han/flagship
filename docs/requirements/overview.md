@@ -121,7 +121,7 @@ Flagship 是一个**复杂任务开发驾驶舱**：一个桌面应用，为一�
 | 等到某时间 · 每天某时段（任务字段 `schedule`） | ⏰ 窗口 | **TK-103**：`schedule = {window: "HH:MM-HH:MM"（每天重复，可跨午夜）, tz?}`，仅 task-manager / Architect 可设。窗口外不派单（todo 进入窗口时触发一次派单）；窗口结束时若仍是 in_progress，app 向负责人注入暂停通知（5 分钟内找安全停点、提交、`task_update(todo)` 释放），10 分钟后仍未释放则告警并通知用户（不强制终止）；review 状态不处理。用户点「现在就做」时只跳过这一次等待（TK-613）：时段设置保留，记 `schedule.skipUntil` = 下一个窗口开始时间（按任务时区），在那之前派单与窗口结束通知都视为在时段内；过期自然失效，重新设置时段即去掉。界面：任务条目 / 详情 / 左栏任务号旁显示 ⏰ 窗口，窗口外的 todo 显示「等待中 · 到今天 18:00（每天时段 …）」 |
 | cancelled | 已取消 | |
 
-**任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 Architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 Architect 会话时退回「待认领后送达」，接受任务时在 `task_claim` 返回里提示。已送达 Architect 的留言不再在接受任务时提示，接受任务的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
+**任务留言路由**（TK-130，TK-508 修订）：用户在任务详情里留言，按任务当前状态立即送达——`in_progress` / `rejected` 且有负责人 → 注入负责人；其余可留言的状态（`todo`、`blocked`，以及没有负责人的 `in_progress` / `rejected`）→ **注入 Architect**，由它读 `task_get`、用 `task_comment(replyTo)` 回复，需要时用 `task_update` 改正文 / 优先级 / 级别、对执行者的要求写进 note；`review` 及之后留言关闭。留言的 `delivery` 记为「已送达 <会话名>」。项目里没有 Architect 会话时退回「待接受任务后送达」，接受任务时在 `task_claim` 返回里提示。已送达 Architect 的留言不再在接受任务时提示，接受任务的 worker 仍可在 `task_get` 看到全部留言；留言未回复时 `merge_request` 照旧被拒。留言框 placeholder 在任务未分配时写「任务尚未分配，将交给 <Architect 显示名> 处理」。
 
 **话题**：needs-user 等待回答 →（用户回复后自动）**answered 已回答** →（agent 确认无后续问题）settled 已定论；需要追问时回到 needs-user，会话之间继续讨论用 discussing（TK-71）。
 

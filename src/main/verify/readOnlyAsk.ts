@@ -1,6 +1,6 @@
 /**
  * 验证 agent 的一次性会话：给它一次改动和说明，要一份 JSON。选测试和分析漏选都用它。
- * 只有读文件和搜索的工具，不读任何设置与 MCP，不落会话记录；和一次性审查（review/decisionReview.ts）同一套运行方式。
+ * 只有读文件和搜索的工具，不读任何设置与 MCP，不落会话记录；和合并审查（review/decisionReview.ts）同一套运行方式。
  */
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'

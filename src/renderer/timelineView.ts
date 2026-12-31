@@ -15,7 +15,7 @@ export const CATEGORY_LABEL: Record<EventCategory, string> = {
   user: '用户消息',
   report: '对用户的汇报',
   task: '任务',
-  discussion: '讨论',
+  discussion: '话题',
   merge: '合并',
   session: '会话状态',
   alert: '告警',
@@ -95,7 +95,7 @@ export function criteriaOf(f: TimelineFilter): TimelineCriteria {
   }
 }
 
-/** 参与搜索的：用户消息、对用户的汇报 / 提问、讨论与任务（含合并）。 */
+/** 参与搜索的：用户消息、对用户的汇报 / 提问、话题与任务（含合并）。 */
 const SEARCHABLE: ReadonlySet<EventCategory> = new Set<EventCategory>(['user', 'report', 'task', 'discussion', 'merge'])
 
 /** 在当前过滤条件下搜索时的读取条件；没有可搜的类型时返回 undefined。 */
