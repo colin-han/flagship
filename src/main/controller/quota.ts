@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isWorker } from '../../shared/roles'
 import type { QuotaLimit } from '../../shared/quota'
@@ -11,6 +10,9 @@ import { createApiErrorReader } from '../session/contextUsage'
 import { APP_EVENT_ACTOR, USER, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { asObject, readDataFile } from '../store/dataFile'
+
+export const loadQuotaFile = async (file: string): Promise<QuotaFile | undefined> => (await readDataFile(file, asObject)) as QuotaFile | undefined
 
 /** QuotaService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type QuotaServiceHost = Pick<AppController, 'contexts' | 'deps' | 'injectorFor' | 'overview' | 'requeueUnroutedInputs'>
@@ -41,13 +43,7 @@ export class QuotaService {
       now: h.deps.quotaClock?.now ?? Date.now,
       setTimer: h.deps.quotaClock?.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
       clearTimer: h.deps.quotaClock?.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)),
-      load: async () => {
-        try {
-          return JSON.parse(await readFile(file, 'utf8')) as QuotaFile
-        } catch {
-          return undefined
-        }
-      },
+      load: () => loadQuotaFile(file),
       save: (f) => writeFileAtomic(file, JSON.stringify(f, null, 2) + '\n', { mode: 0o600 }),
       targets: () => this.targets(),
       readError: (t) => (t.sessionId && t.cwd ? readError(t.cwd, t.sessionId) : Promise.resolve(undefined)),

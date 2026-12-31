@@ -5,6 +5,7 @@ import { setupSlugOf } from '../../shared/projectDefaults'
 import type { SetupRuntimeConfig } from './setupRuntime'
 import setupPrompt from '../../../resources/setup/assistant.md?raw'
 import { tokenMatches, writeMcpConfig } from '../mcp/mcpServer'
+import { keepSecretsOffArgv } from '../session/settingsFile'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions, type SetupToolContext } from '../mcp/setupTools'
 import type { CreateProjectResult, RepoSettingsReadView } from '../../shared/ipc'
 import { settingsFileName } from '../../shared/projectSettingsFile'
@@ -83,6 +84,8 @@ export const setupDir = (dataDir: string, id: string): string => join(dataDir, '
 export interface SetupFiles {
   mcpConfigPath: string
   promptFile: string
+  /** `--settings` 里有密钥时写到这里 */
+  settingsPath: string
 }
 
 /** 写出助手会话的 MCP 配置与提示词。 */
@@ -90,7 +93,7 @@ export async function prepareSetupFiles(dir: string, opts: { port: number; id: s
   const mcpConfigPath = await writeMcpConfig(dir, { port: opts.port, project: SETUP_MCP_PROJECT, session: opts.id, token: opts.token })
   const promptFile = join(dir, 'assistant.md')
   await writeFile(promptFile, setupPrompt)
-  return { mcpConfigPath, promptFile }
+  return { mcpConfigPath, promptFile, settingsPath: join(dir, 'settings.json') }
 }
 
 /** 助手进程（stdin 写入、stdout 逐块读出） */
@@ -472,13 +475,16 @@ export class SetupAssistantService {
     }
     s.heldForNetwork = false
     const model = rt?.model
-    const args = setupAssistantArgs({
-      name: s.sessionName,
-      ...(model ? { model } : {}),
-      ...(rt?.settings ? { settings: rt.settings } : {}),
-      ...s.files,
-      ...(s.claudeSessionId ? { resume: s.claudeSessionId } : {})
-    })
+    const args = keepSecretsOffArgv(
+      setupAssistantArgs({
+        name: s.sessionName,
+        ...(model ? { model } : {}),
+        ...(rt?.settings ? { settings: rt.settings } : {}),
+        ...s.files,
+        ...(s.claudeSessionId ? { resume: s.claudeSessionId } : {})
+      }),
+      s.files.settingsPath
+    )
     if (rt?.fallback) this.emit(s, { t: 'notice', id: `n${++s.msgSeq}`, text: rt.fallback })
     const proc = this.deps.spawn(s.repoPath, args)
     s.proc = proc

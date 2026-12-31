@@ -1,8 +1,8 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { findGatewayRule, gatewayText, sameGateway, upsertGatewayRule, type GatewayId, type GatewayInfo, type GatewayRule, type SmartConfirmation, type SmartProfiles } from '../../shared/smartProfiles'
 import type { NetworkPrompt, NetworkStateView } from '../../shared/ipc/network'
 import { writeFileAtomic } from '../store/atomicFile'
+import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 智能 Profile 的网络确认（TK-333，docs/requirements/model-profiles.md「智能 Profile」）：
@@ -85,16 +85,13 @@ export class SmartProfileGate {
 
   private async load(): Promise<void> {
     if (this.loaded) return
+    const raw = (await readDataFile(this.file, asObject)) as Partial<StateFile> | undefined
     this.loaded = true
-    try {
-      const raw = JSON.parse(await readFile(this.file, 'utf8')) as Partial<StateFile>
-      if (raw && typeof raw.confirmations === 'object' && raw.confirmations !== null) this.confirmations = raw.confirmations
-      if (raw && typeof raw.known === 'object' && raw.known !== null) this.known = raw.known
-      // 旧文件只记了最近一次确认：把它也算作确认过
-      for (const [s, c] of Object.entries(this.confirmations)) this.remember(s, c.gateway, c.staticProfile)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.host.log(`[智能 Profile] 读取 ${SMART_STATE_FILE} 失败，按未确认处理：${e instanceof Error ? e.message : String(e)}`)
-    }
+    if (!raw) return
+    if (typeof raw.confirmations === 'object' && raw.confirmations !== null) this.confirmations = raw.confirmations
+    if (typeof raw.known === 'object' && raw.known !== null) this.known = raw.known
+    // 旧文件只记了最近一次确认：把它也算作确认过
+    for (const [s, c] of Object.entries(this.confirmations)) this.remember(s, c.gateway, c.staticProfile)
   }
 
   private async persist(): Promise<void> {

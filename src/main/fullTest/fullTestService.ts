@@ -1,4 +1,4 @@
-import { readFile, unlink } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   DEFAULT_NIGHTLY_AT,
@@ -32,6 +32,7 @@ import type { AutoRelease } from './autoRelease'
 import { blameTests, type BlameService } from './blameService'
 import type { FullTestDir } from './fullTestDir'
 import { takeStressMigrationNotice } from './stressMigration'
+import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * 全量测试（docs/requirements/merge-checks.md §6）：在单独的目录里固定测主工作分支的一个提交，合并照常进行。
@@ -385,18 +386,20 @@ export class FullTestService {
 
   private load(): Promise<void> {
     this.loading ??= (async () => {
-      try {
-        this.state = { seq: 0, ...(JSON.parse(await readFile(join(this.d.dir, FULL_TEST_FILE), 'utf8')) as Partial<State>) }
-      } catch {
-        this.state = { seq: 0 }
-      }
-    })()
+      const file = join(this.d.dir, FULL_TEST_FILE)
+      const saved = (await readDataFile(file, asObject, (raw) => saveCounter(file, maxNumber(raw, /"seq":\s*(\d+)/g)))) as Partial<State> | undefined
+      this.state = { ...saved, seq: await keptCounter(file, saved?.seq ?? 0) }
+    })().catch((e: unknown) => {
+      this.loading = undefined
+      throw e
+    })
     return this.loading
   }
 
   private async save(fn: (s: State) => void): Promise<void> {
     fn(this.state)
     const file = join(this.d.dir, FULL_TEST_FILE)
+    await saveCounter(file, this.state.seq)
     await withLock(`${file}.lock`, () => writeFileAtomic(file, JSON.stringify(this.state, null, 2)))
   }
 

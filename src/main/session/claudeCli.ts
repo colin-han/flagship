@@ -1,10 +1,12 @@
 import { execBounded, type BoundedExecError } from '../proc/boundedExec'
 import { execLabel, recordExec } from '../execStats'
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentListEntry } from '../../shared/types'
 import type { ModelProvider } from '../../shared/types'
 import { buildSettings, buildStartArgs, cleanEnv, type StartSpec } from './modelProvider'
+import { keepSecretsOffArgv, removeSettingsFile, sessionSettingsPath } from './settingsFile'
 
 export type ExecFn = (
   cmd: string,
@@ -66,14 +68,14 @@ const PROBE_TIMEOUT_MS = 90_000
 const BG_RE = /backgrounded · (\S+) · (.+)/
 
 /** `baseEnv`：已叠加登录 shell PATH/LANG/代理的环境（见 loginEnv.ts），默认 process.env；总会经 cleanEnv 过滤。 */
-export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?: NodeJS.ProcessEnv }): ClaudeCli {
+export function createClaudeCli(opts: { binary: string; settingsDir: string; exec?: ExecFn; baseEnv?: NodeJS.ProcessEnv }): ClaudeCli {
   const exec = opts.exec ?? defaultExec
   const run = (args: string[], cwd?: string, timeoutMs?: number): ReturnType<ExecFn> =>
     exec(opts.binary, args, { cwd, env: cleanEnv(opts.baseEnv ?? process.env), ...(timeoutMs ? { timeoutMs } : {}) })
 
   return {
     async start(spec) {
-      const r = await run(buildStartArgs(spec), spec.cwd)
+      const r = await run(keepSecretsOffArgv(buildStartArgs(spec), sessionSettingsPath(opts.settingsDir, spec.name)), spec.cwd)
       const m = BG_RE.exec(r.stdout)
       if (r.code !== 0 || !m) {
         if (r.stderr.includes('Workspace not trusted')) {
@@ -94,7 +96,8 @@ export function createClaudeCli(opts: { binary: string; exec?: ExecFn; baseEnv?:
     },
     async probe(profile) {
       // 与会话启动同一套 --settings env；输出只取首行摘要（不含参数，参数里可能有密钥）。
-      const r = await run(['-p', 'ping', '--settings', JSON.stringify(buildSettings(profile))], undefined, PROBE_TIMEOUT_MS)
+      const file = sessionSettingsPath(opts.settingsDir, `probe-${randomBytes(6).toString('hex')}`)
+      const r = await run(keepSecretsOffArgv(['-p', 'ping', '--settings', JSON.stringify(buildSettings(profile))], file), undefined, PROBE_TIMEOUT_MS).finally(() => removeSettingsFile(file))
       if (r.code === 0) return { ok: true }
       const first = (r.stderr.trim() || r.stdout.trim()).split('\n')[0]?.slice(0, 200)
       return { ok: false, detail: first ? `退出码 ${r.code}：${first}` : `退出码 ${r.code}` }

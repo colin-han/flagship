@@ -75,6 +75,9 @@ export function profileSpec(name: string): { clear: string[]; setKeys: string[] 
   return c ? { clear: c.clear, setKeys: [...new Set([...Object.keys(c.set), ...c.secretKeys])] } : undefined
 }
 
+/** 文本（JSON）里有没有密钥库里的值。 */
+export const containsSecret = (text: string): boolean => Object.values(loadSecrets()).some((v) => v !== '' && (text.includes(v) || text.includes(JSON.stringify(v).slice(1, -1))))
+
 /** 启动会话用的完整 profile：自定义 profile 的 secretKeys 从密钥库取值，缺失时抛出（指明缺哪些键）。 */
 export function resolveProfile(name: string): ModelProvider | undefined {
   if (isBuiltinProfile(name)) return BUILTIN_PROFILES[name]
