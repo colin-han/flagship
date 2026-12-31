@@ -100,7 +100,7 @@ describe('模型密钥不进进程命令行', () => {
     expect(users).toEqual([
       'coordinator/prompt.ts', // coordinatorService 启动前处理
       'project/setupAssistant.ts',
-      'research/prompt.ts', // 只有权限规则，没有 Provider
+      'session/oneShotClaude.ts', // 只读 agent 的禁读规则，没有 Provider
       'session/modelProvider.ts', // claudeCli 启动前处理
       'session/claudeCli.ts',
       'session/settingsFile.ts'

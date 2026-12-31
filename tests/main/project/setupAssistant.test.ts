@@ -14,6 +14,7 @@ import {
   SetupAssistantService,
   prepareSetupFiles,
   setupAssistantArgs,
+  handoffText,
   type ChatProcess,
   type SetupAssistantDeps
 } from '../../../src/main/project/setupAssistant'
@@ -273,11 +274,18 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     expect(h.spawns).toEqual([])
   })
 
-  it('未配置 Model Profile（无 runtime 依赖）时保持现状：不传 --model / --settings（TK-20）', async () => {
+  /** --settings 里除了禁读规则之外的内容 */
+  const settingsOf = (args: string[]): Record<string, unknown> => {
+    const { permissions, ...rest } = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { deny: string[] } }
+    expect(permissions.deny).toContain('Read(**/.env*)')
+    return rest
+  }
+
+  it('未配置 Model Profile（无 runtime 依赖）时不传 --model，--settings 只有禁读规则（TK-20）', async () => {
     const h = harness()
     await h.svc.start(1, '/repo/demo')
     expect(h.spawns[0].args).not.toContain('--model')
-    expect(h.spawns[0].args).not.toContain('--settings')
+    expect(settingsOf(h.spawns[0].args)).toEqual({})
   })
 
   it('按系统默认 Model Profile 运行：--model / --settings 用解析结果，只读约束不变；默认 Profile 改后下一次拉起用新配置（TK-20）', async () => {
@@ -301,7 +309,8 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     expect(h.spawns).toHaveLength(2)
     const next = h.spawns[1].args
     expect(next[next.indexOf('--model') + 1]).toBe('opus')
-    expect(next).not.toContain('--settings')
+    expect(settingsOf(next)).toEqual({})
+    expect(next[next.indexOf('--setting-sources') + 1]).toBe('')
     expect(next[next.indexOf('--resume') + 1]).toBe('sess-1')
   })
 
@@ -326,12 +335,12 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     }
   })
 
-  it('回退：--model 用默认模型、不带 --settings，聊天里一行提示回退原因（TK-20）', async () => {
+  it('回退：--model 用默认模型、不带 Provider 设置，聊天里一行提示回退原因（TK-20）', async () => {
     const h = harness({ runtime: () => ({ model: 'sonnet', fallback: '项目使用默认 Profile，但未设置默认 Profile，已回退到默认模型 sonnet + claude-official' }) })
     const { id } = await h.svc.start(1, '/repo/demo')
     const args = h.spawns[0].args
     expect(args[args.indexOf('--model') + 1]).toBe('sonnet')
-    expect(args).not.toContain('--settings')
+    expect(settingsOf(args)).toEqual({})
     expect(h.svc.chatOf(id)?.messages.some((m) => m.role === 'system' && m.text.includes('已回退到默认模型 sonnet'))).toBe(true)
   })
 
@@ -417,6 +426,23 @@ describe('助手参数与会话文件', () => {
     const noModel = setupAssistantArgs({ name: 'n', mcpConfigPath: '/m.json', promptFile: '/p.md', resume: 'sess-1' })
     expect(noModel).not.toContain('--model')
     expect(noModel.slice(-2)).toEqual(['--resume', 'sess-1'])
+  })
+
+  it('不加载个人与仓库设置（仓库里的放行规则、hooks 不生效）；禁读规则和 Provider 设置合成一份，续接时一致（TK-734）', () => {
+    const settings = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://demo.example' }, permissions: { deny: ['WebFetch'] } })
+    for (const resume of [undefined, 'sess-1']) {
+      const args = setupAssistantArgs({ name: 'n', settings, mcpConfigPath: '/m.json', promptFile: '/p.md', ...(resume ? { resume } : {}) })
+      expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+      expect(args.filter((a) => a === '--settings')).toHaveLength(1)
+      const merged = JSON.parse(args[args.indexOf('--settings') + 1]) as { env: object; permissions: { deny: string[] } }
+      expect(merged.env).toEqual({ ANTHROPIC_BASE_URL: 'https://demo.example' })
+      expect(merged.permissions.deny).toEqual(expect.arrayContaining(['WebFetch', 'Read(**/.env*)', 'Read(**/secrets.json)']))
+    }
+  })
+
+  it('CLAUDE.md 不再自动加载：开场指令让助手自己读', () => {
+    expect(SETUP_INITIAL_PROMPT).toContain('CLAUDE.md')
+    expect(handoffText('/a', '/b', '', { settings: {} } as SetupDraft, [])).toContain('CLAUDE.md')
   })
 
   it('写出 MCP 配置（项目段 _setup）与提示词', async () => {

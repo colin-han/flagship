@@ -57,11 +57,4 @@ export function checkVerdict(raw: ReturnType<typeof parseVerdict>, evidence: Evi
   return { violations, opinions }
 }
 
-/** 请求在到达 Anthropic 之前被网络环境拦下（换网络、VPN、代理切换时出现），这种 403 是网络原因，重试有用（TK-670）。 */
-const NETWORK_BLOCKED = /network this request came from|blocked before it reached|check your vpn or network/i
-
-/** claude 报错时值不值得重试：限额、过载、网络、超时重试有用；鉴权、模型、配置重试无用。 */
-export function retryableError(message: string): boolean {
-  if (NETWORK_BLOCKED.test(message)) return true
-  return !/\b(400|401|403|404)\b|authentication|invalid[ _-]?api[ _-]?key|unauthorized|forbidden|not_found|model.{0,40}(not exist|not found|not supported)|logged in|\/login|credit balance/i.test(message)
-}
+export { retryableError } from '../session/oneShotClaude'

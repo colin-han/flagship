@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { recordExec } from '../execStats'
 import { awakeTimeout } from '../proc/awakeClock'
 import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
-import { hasControlChar, secretSandboxRegexes } from './secretPaths'
+import { hasControlChar, secretSandboxRegexes } from '../session/secretPaths'
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 export const SCRIPT_TIMEOUT_MS = 2 * 60_000

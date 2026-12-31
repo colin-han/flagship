@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { denySecretsSettings } from '../session/oneShotClaude'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setupSlugOf } from '../../shared/projectDefaults'
@@ -38,9 +39,12 @@ export const SETUP_ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Bash(git log:*)', '
 /** 助手会话禁用的写入类工具：只读仓库 */
 export const SETUP_DENIED_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'EnterWorktree', 'ExitWorktree']
 
+/** CLAUDE.md 不随设置自动加载，让助手自己读 */
+const READ_CLAUDE_MD = '仓库根目录有 CLAUDE.md 的话先用 Read 读一下，当作项目资料参考。'
+
 /** 开场时 app 代发的指令（不显示在聊天里）：让助手先读仓库、给出第一轮建议 */
 export const SETUP_INITIAL_PROMPT =
-  '（app 代发）用户刚选好这个仓库进入对话，界面已经显示过开场介绍。请先读一下仓库（README、目录结构、git 分支），用几句话说明你看到了什么，给出项目名称与主工作分支的建议并请用户确认，同时把已经能确定的内容写进右侧预览。'
+  '（app 代发）用户刚选好这个仓库进入对话，界面已经显示过开场介绍。请先读一下仓库（README、目录结构、git 分支），用几句话说明你看到了什么，给出项目名称与主工作分支的建议并请用户确认，同时把已经能确定的内容写进右侧预览。' + READ_CLAUDE_MD
 
 /**
  * 助手会话的 claude 参数（TK-478）：非交互的 stream-json 多轮会话——stdin 逐条写入用户消息，stdout 逐行输出事件。
@@ -71,7 +75,11 @@ export function setupAssistantArgs(spec: { name: string; model?: string; setting
     '--mcp-config',
     spec.mcpConfigPath,
     '--strict-mcp-config',
-    ...(spec.settings ? ['--settings', spec.settings] : []),
+    // 不加载个人与仓库设置：所选仓库可能是第三方的，它的放行规则和 hooks 不在助手里生效（CLAUDE.md 由助手自己读，见开场指令）
+    '--setting-sources',
+    '',
+    '--settings',
+    denySecretsSettings(spec.settings),
     '--append-system-prompt-file',
     spec.promptFile,
     ...(spec.resume ? ['--resume', spec.resume] : [])
@@ -573,6 +581,7 @@ export function followRepo(draft: SetupDraft, oldRepo: string, newRepo: string):
 export function handoffText(oldRepo: string, newRepo: string, request: string, draft: SetupDraft, warnings: string[]): string {
   return [
     `（app 代发）用户把仓库目录从 ${oldRepo} 换成了 ${newRepo}。你的工作目录现在是新仓库，之前读到的旧仓库内容不再适用；聊天记录用户仍能看到。`,
+    READ_CLAUDE_MD,
     request,
     ...(warnings.length > 0 ? [`预检提示：${warnings.join('；')}`] : []),
     '',

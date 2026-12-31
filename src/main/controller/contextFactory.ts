@@ -45,7 +45,7 @@ import { AppData } from '../research/appData'
 import { commitRows } from '../research/gitRead'
 import { DEFAULT_RESEARCH_SLOT } from '../../shared/research'
 import { ResearchService } from '../research/researchService'
-import { oneShotRuntime } from '../session/oneShotClaude'
+import { ONE_SHOT_PROCS_DIR, oneShotRuntime } from '../session/oneShotClaude'
 import { mergeSessionConfig, reviewerAlive } from './roleSwitch'
 import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { IssuesService } from './issues'
@@ -660,6 +660,7 @@ export class ContextFactory {
       sessionEnv: () => this.h.sessionEnv,
       runtime: () => oneShotRuntime({ session: { profileSlot: ctx.cfg.mergeChecks?.verify?.slot ?? DEFAULT_VERIFY_SLOT, model: this.h.deps.settings.defaultModel ?? 'sonnet', modelProvider: '' }, profiles: this.h.deps.settings.modelProfiles, projectProfile: ctx.cfg.modelProfile, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults: this.h.smartNetwork.defaults() }),
       usageFile: reviewUsageFile(dir),
+      procDir: join(dir, ONE_SHOT_PROCS_DIR),
       log: (m) => console.log(m)
     }
     const verifyConfig = (): VerifyConfig | undefined => (appMergeOn() && ctx.cfg.mergeChecks?.verify?.enabled ? ctx.cfg.mergeChecks.verify : undefined)
@@ -793,6 +794,7 @@ export class ContextFactory {
         sessionEnv: () => this.h.sessionEnv,
         runtime: () => decisionReviewRuntime({ sessions: ctx.cfg.sessions, profiles: this.h.deps.settings.modelProfiles, projectProfile: ctx.cfg.modelProfile, defaultModel: this.h.deps.settings.defaultModel ?? 'sonnet', defaults: this.h.smartNetwork.defaults() }),
         usageFile: reviewUsageFile(dir),
+        procDir: join(dir, ONE_SHOT_PROCS_DIR),
         log: (m) => console.log(m)
       }),
       verifier,

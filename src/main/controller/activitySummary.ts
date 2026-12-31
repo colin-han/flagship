@@ -8,7 +8,7 @@ import { errMsg } from './constants'
 import type { AppController } from '../appController'
 
 /** ActivitySummaryService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ActivitySummaryServiceHost = Pick<AppController, 'baseEnv' | 'claudeRuntime' | 'contexts' | 'deps' | 'quota' | 'windowsOf'>
+export type ActivitySummaryServiceHost = Pick<AppController, 'baseEnv' | 'claudeRuntime' | 'contexts' | 'deps' | 'quota' | 'sessionEnv' | 'windowsOf'>
 
 /** 读记录末尾的字节数：够取最近几十条活动 */
 const TAIL_BYTES = 256 * 1024
@@ -27,7 +27,7 @@ export class ActivitySummaryService {
       limited: () => h.quota.engine.limitOf('official') !== undefined,
       members: () => this.members(),
       read: h.deps.readActivity ?? (async (cwd, sessionId): Promise<Activity | undefined> => extractActivity((await readTail(cwd, sessionId, TAIL_BYTES)) ?? '')),
-      summarize: h.deps.summarizeActivity ?? createClaudeSummarizer({ binary: () => h.claudeRuntime.claudeBinary(), baseEnv: () => h.baseEnv, cwd: join(h.deps.paths.dataDir, 'activity-cwd') }),
+      summarize: h.deps.summarizeActivity ?? createClaudeSummarizer({ binary: () => h.claudeRuntime.claudeBinary(), baseEnv: () => h.baseEnv, sessionEnv: () => h.sessionEnv, cwd: join(h.deps.paths.dataDir, 'activity-cwd') }),
       publish: (slug, name, activity) => h.contexts.get(slug)?.sessions.setActivity(name, activity),
       record: (slug, usage, at) => void appendActivityUsage(activityUsageFile(h.deps.paths.projectDir(slug)), { t: new Date(at).toISOString(), ...usage }),
       log: (m) => console.error(m)
