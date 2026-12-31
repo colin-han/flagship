@@ -4,7 +4,7 @@
  */
 import { readChanges, readFileAt } from '../review/decisionDiff'
 import { execBounded } from '../proc/boundedExec'
-import { hasControlChar, isSecretPath } from './secretPaths'
+import { hasControlChar, isSecretPath } from '../session/secretPaths'
 
 export type GitText = (cwd: string, args: string[]) => Promise<string>
 

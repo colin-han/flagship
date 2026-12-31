@@ -1266,7 +1266,7 @@ export class AppMerger {
     for (let i = 0; ; i++) {
       this.step(cur, i === 0 ? '核对用户决定' : `核对用户决定（第 ${i + 1} 次）`, key)
       cur.said = await this.saidOf(t.id)
-      const r = await this.cmds.tracked((onSpawn) => this.d.review({ taskId: t.id, cwd: dir, base: main, head, ...(subRepos.length > 0 ? { subRepos } : {}), onSpawn }, cur.ctl.signal))
+      const r = await this.d.review({ taskId: t.id, cwd: dir, base: main, head, ...(subRepos.length > 0 ? { subRepos } : {}) }, cur.ctl.signal)
       await this.check(cur)
       if (r.verdict === 'ok') return r.opinions
       if (r.verdict === 'violation') {

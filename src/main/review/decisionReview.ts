@@ -8,13 +8,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ModelDefaults, ModelProfiles, ModelSlot } from '../../shared/modelProfiles'
-import { appendActivityUsage } from '../cost/activityUsage'
-import { recordExec } from '../execStats'
-import { claudeFailure, maskValues, OneShotError, oneShotEnv, oneShotRuntime, parseClaudeOutput, profileSecrets, runClaude, usageOf, type OneShotRuntime } from '../session/oneShotClaude'
+import { maskValues, OneShotError, oneShotEnv, oneShotRuntime, parseClaudeOutput, profileSecrets, readOnlyArgs, recordUsage, requireResult, requireRuntime, runOneShot, usageOf, type runClaude, type OneShotRuntime } from '../session/oneShotClaude'
 import type { SummaryUsage } from '../activity/summarizer'
 import { readChanges, readFileAt, type ChangedFile } from './decisionDiff'
 import { collectEvidence, type Evidence, type EvidenceBoard, type Source } from './decisionEvidence'
-import { checkVerdict, parseVerdict, retryableError, type Violation } from './decisionVerdict'
+import { checkVerdict, parseVerdict, type Violation } from './decisionVerdict'
 
 export type { Violation } from './decisionVerdict'
 
@@ -52,10 +50,7 @@ export function decisionReviewRuntime(opts: {
   return oneShotRuntime({ session, profiles: opts.profiles, projectProfile: opts.projectProfile, defaultModel: opts.defaultModel, defaults: opts.defaults })
 }
 
-export const decisionReviewArgs = (model: string, addDir?: string): string[] => [
-  '-p', '--model', model, '--system-prompt', REVIEW_PROMPT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'default', '--setting-sources', '',
-  '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'json', ...(addDir ? ['--add-dir', addDir] : [])
-]
+export const decisionReviewArgs = (model: string, addDir?: string): string[] => readOnlyArgs({ model, system: REVIEW_PROMPT, ...(addDir !== undefined ? { addDir } : {}) })
 
 export type DecisionReviewResult = { opinions: string[]; usage: SummaryUsage[] } & (
   | { verdict: 'ok' }
@@ -71,8 +66,6 @@ export interface DecisionReviewInput {
   head: string
   /** 一起合入的子仓库（path 相对 cwd）；改动里的文件写成 path/文件 */
   subRepos?: { path: string; cwd: string; base: string; head: string }[]
-  /** 审查进程启动后立即回调（pid 也是进程组号） */
-  onSpawn?: (pid: number) => void
 }
 
 export interface DecisionReviewDeps {
@@ -87,6 +80,10 @@ export interface DecisionReviewDeps {
   log?: (message: string) => void
   timeoutMs?: number
   inlineDiffLimit?: number
+  /** 进程登记目录 */
+  procDir?: string
+  /** 测试注入 */
+  run?: typeof runClaude
 }
 
 export type DecisionReviewer = (input: DecisionReviewInput, signal: AbortSignal) => Promise<DecisionReviewResult>
@@ -111,7 +108,7 @@ function buildInput(evidence: Evidence, files: readonly ChangedFile[], opts: { d
 }
 
 export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReviewer {
-  return async ({ taskId, cwd, base, head, subRepos, onSpawn }, signal) => {
+  return async ({ taskId, cwd, base, head, subRepos }, signal) => {
     let usage: SummaryUsage[] = []
     let secrets: string[] = []
     let tmp: string | undefined
@@ -125,13 +122,7 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
       const evidence = await collectEvidence(deps.board, taskId, (path) => readFileAt(cwd, base, path))
       if (evidence.statements.length === 0 && evidence.docs.length === 0) return { verdict: 'ok', opinions: ['没有找到用户原话和需求文档，未做核对'], usage }
 
-      let runtime: DecisionRuntime
-      try {
-        runtime = deps.runtime()
-      } catch (e) {
-        throw new OneShotError(e instanceof Error ? e.message : String(e), false)
-      }
-      if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
+      const runtime = requireRuntime(deps.runtime)
       secrets = profileSecrets(runtime.profile)
 
       const bigDiff = files.reduce((n, f) => n + f.text.length, 0) > (deps.inlineDiffLimit ?? INLINE_DIFF_LIMIT)
@@ -145,21 +136,20 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
       const input = buildInput(evidence, files, { ...(bigDiff && tmp ? { diffDir: join(tmp, 'diff') } : {}), ...(bigDocs && tmp ? { docDir: join(tmp, 'doc') } : {}) })
 
       signal.throwIfAborted()
-      recordExec('claude:decision-review')
-      const run = await runClaude(deps.binary(), decisionReviewArgs(runtime.model, tmp), input, {
+      const run = await runOneShot(deps.binary(), decisionReviewArgs(runtime.model, tmp), input, {
+        source: 'decision-review',
+        ...(deps.procDir !== undefined ? { procDir: deps.procDir } : {}),
+        ...(deps.run ? { run: deps.run } : {}),
         cwd,
         env: oneShotEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
         timeoutMs: deps.timeoutMs ?? REVIEW_TIMEOUT_MS,
         signal,
-        what: '审查',
-        ...(onSpawn ? { onSpawn } : {})
+        what: '审查'
       })
       const out = parseClaudeOutput(run.stdout)
       usage = usageOf(out)
-      const t = new Date().toISOString()
-      for (const u of usage) await appendActivityUsage(deps.usageFile, { t, ...u })
-      const detail = claudeFailure(run, out)
-      if (detail !== undefined) throw new OneShotError(`claude -p 失败：${detail.slice(0, 300)}`, retryableError(detail))
+      await recordUsage(deps.usageFile, usage)
+      requireResult(run, out)
       let verdict: ReturnType<typeof parseVerdict>
       try {
         if (typeof out?.result !== 'string') throw new Error('claude -p 的输出不是预期的 JSON')

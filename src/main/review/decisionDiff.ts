@@ -3,6 +3,7 @@
  * 「文件和行确实在这次改动里」。新增 / 删除行标新文件里的行号；整个删掉的文件用旧行号。
  */
 import { execBounded } from '../proc/boundedExec'
+import { isSecretPath } from '../session/secretPaths'
 
 export interface ChangedFile {
   path: string
@@ -53,7 +54,9 @@ export function parseDiff(diff: string, prefix = ''): ChangedFile[] {
       if (mark !== '-') newLine++
     }
     const note = deleted ? '（整个文件被删除，行号是删除前的）' : head < 0 ? '（没有可显示的文本改动）' : ''
-    files.push({ path, text: [`=== ${path} ${note}`.trimEnd(), ...out].join('\n'), lines })
+    // 只读 agent 读不了的文件，改动里的内容也不给
+    if (isSecretPath(own)) files.push({ path, text: `=== ${path} （密钥或凭据文件，内容不提供）`, lines })
+    else files.push({ path, text: [`=== ${path} ${note}`.trimEnd(), ...out].join('\n'), lines })
   }
   return files
 }

@@ -10,12 +10,8 @@ import { canComment } from '@flagship/board-core'
 import { RESEARCH_ACTOR, RESEARCH_PARALLEL, researchHeading, type ResearchView } from '../../shared/research'
 import type { FlagshipEvent } from '../../shared/types'
 import type { SummaryUsage } from '../activity/summarizer'
-import { appendActivityUsage } from '../cost/activityUsage'
-import { recordExec } from '../execStats'
-import { awakeTimeout } from '../proc/awakeClock'
-import { retryableError } from '../review/decisionVerdict'
-import { clearMarker, killLeftover, markProcess } from '../review/leftoverProcess'
-import { claudeFailure, OneShotError, oneShotEnv, parseClaudeOutput, profileSecrets, runClaude, usageOf, type ClaudeOutput, type ClaudeRun, type OneShotRuntime } from '../session/oneShotClaude'
+import { clearMarker, markIn } from '../review/leftoverProcess'
+import { OneShotError, oneShotEnv, parseClaudeOutput, profileSecrets, recordUsage, recoverOneShots, requireResult, requireRuntime, runOneShot, usageOf, type runClaude, type ClaudeOutput, type ClaudeRun, type OneShotRuntime } from '../session/oneShotClaude'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { AppData } from './appData'
@@ -32,7 +28,6 @@ export const RESEARCH_TIMEOUT_MS = 10 * 60_000
 const MAX_ATTEMPTS = 2
 const MAX_PREVIOUS = 5
 const TMP_PREFIX = 'flagship-research-'
-const MARKER_CLAUDE = 'claude.json'
 
 export interface ResearchStartInput {
   question: string
@@ -228,7 +223,7 @@ export class ResearchService {
 
   private async killLeft(r: ResearchRecord): Promise<void> {
     const dir = this.markerDir(r.id)
-    for (const name of await readdir(dir).catch(() => [])) await killLeftover(join(dir, name), name === MARKER_CLAUDE ? (r.cwd ?? dir) : (r.tmp ?? dir))
+    await recoverOneShots(dir)
     await rm(dir, { recursive: true, force: true })
     // 只删自己建的临时目录
     if (r.tmp !== undefined && basename(r.tmp).startsWith(TMP_PREFIX) && dirname(r.tmp) === (await realpath(tmpdir()))) await removeTree(r.tmp).catch((e: unknown) => this.d.log(`[调研] 清理 ${r.tmp} 失败：${errText(e)}`))
@@ -281,8 +276,7 @@ export class ResearchService {
     let tmp: string | undefined
     let change: (x: ResearchRecord) => void
     try {
-      const runtime = this.d.runtime()
-      if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
+      const runtime = requireRuntime(this.d.runtime)
       secrets = [...secrets, ...profileSecrets(runtime.profile)]
       const cwd = await realpath(await this.d.codeDir())
       const dirNote = await this.d.codeDirNote?.(cwd)
@@ -314,40 +308,34 @@ export class ResearchService {
         })
       const deadline = this.now() + (this.d.timeoutMs ?? RESEARCH_TIMEOUT_MS)
       const attempt = async (resume?: string): Promise<{ run: ClaudeRun; out: ClaudeOutput | undefined }> => {
-        recordExec('claude:research')
-        const marker = join(this.markerDir(id), MARKER_CLAUDE)
-        try {
-          const run = await (this.d.run ?? runClaude)(this.d.binary(), researchArgs({ model: runtime.model, mcpConfig, ...(resume !== undefined ? { resume } : {}) }), input(resume !== undefined), {
+          const run = await runOneShot(this.d.binary(), researchArgs({ model: runtime.model, mcpConfig, ...(resume !== undefined ? { resume } : {}) }), input(resume !== undefined), {
+            source: 'research',
+            procDir: this.markerDir(id),
+            ...(this.d.run ? { run: this.d.run } : {}),
             cwd,
             // 工具不多，直接全部给出，不用先搜索工具
             env: { ...oneShotEnv(this.d.baseEnv(), this.d.sessionEnv(), runtime.profile), ENABLE_TOOL_SEARCH: 'false' },
             timeoutMs: Math.max(1, deadline - this.now()),
             signal,
-            what: '调研',
-            startTimer: awakeTimeout,
-            onSpawn: (pid) => markProcess(marker, pid, Date.now())
+            what: '调研'
           })
           const out = parseClaudeOutput(run.stdout)
           const total = usageOf(out)
           const usage = resume === undefined ? total : usageSince(total, last?.sessionUsage ?? [])
           const ref = await this.sourceRef(r)
-          for (const u of usage) await appendActivityUsage(this.d.usageFile, { t: this.iso(), ...u, ...(ref !== undefined ? { ref } : {}) })
+          await recordUsage(this.d.usageFile, usage, { at: this.iso(), ...(ref !== undefined ? { ref } : {}) })
           if (total.length > 0)
             await this.store.update(id, (x) => {
               x.usage.push(...usage)
               x.sessionUsage = total
             })
           return { run, out }
-        } finally {
-          clearMarker(marker)
-        }
       }
       let result = await attempt(canResume ? last?.sessionId : undefined)
       // 恢复不了上次的会话（记录损坏等）：没有产生任何输出就退出，带上之前的问答重新开始
       if (canResume && result.run.code !== 0 && usageOf(result.out).length === 0) result = await attempt()
       const { run, out } = result
-      const failed = claudeFailure(run, out)
-      if (failed !== undefined) throw new OneShotError(`claude 出错：${failed.slice(0, 300)}`, retryableError(failed))
+      requireResult(run, out, 'claude 出错')
       if (typeof out?.result !== 'string' || out.result.trim() === '') throw new OneShotError('claude 没有给出回答', true)
       const answer = parseAnswer(redact(out.result))
       const end = await git.resolve('HEAD').catch(() => commit)
@@ -387,10 +375,10 @@ export class ResearchService {
         track(
           (async () => {
             const at = this.iso()
-            const marker = join(this.markerDir(id), `script-${randomBytes(4).toString('hex')}.json`)
+            let marker: string | undefined
             const keep = (x: Omit<ScriptResult, 'truncated'>): Promise<unknown> => this.store.update(id, (r) => void r.scripts.push({ at, interpreter: req.interpreter, script: o.redact(req.script), ...x }))
             try {
-              const res = await (this.d.sandbox ?? runSandboxed)(req, { readDirs: [o.cwd, o.dirs.data], workDir: o.dirs.work, privateDir: o.dirs.priv, home: homedir(), signal: o.signal, onSpawn: (pid, token) => markProcess(marker, pid, Date.now(), token) })
+              const res = await (this.d.sandbox ?? runSandboxed)(req, { readDirs: [o.cwd, o.dirs.data], workDir: o.dirs.work, privateDir: o.dirs.priv, home: homedir(), signal: o.signal, onSpawn: (pid, token) => (marker = markIn(this.markerDir(id), { pid, cwd: o.dirs.work, token })) })
               const output = `${o.redact(res.output)}${res.truncated ? '\n…（输出超过 64 KB，已截断）' : ''}`
               await keep({ output, exitCode: res.exitCode, ms: res.ms, ...(res.stopped !== undefined ? { stopped: res.stopped } : {}) })
               return `${res.stopped !== undefined ? `没有跑完：${res.stopped}` : `退出码 ${res.exitCode}`}\n${output}`
@@ -398,7 +386,7 @@ export class ResearchService {
               await keep({ output: '', exitCode: null, ms: 0, stopped: o.redact(errText(e)) })
               throw e
             } finally {
-              clearMarker(marker)
+              if (marker !== undefined) clearMarker(marker)
             }
           })()
         )
