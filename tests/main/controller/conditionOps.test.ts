@@ -88,9 +88,8 @@ async function boot(): Promise<void> {
         return result
       }
     },
-    injectorFor: (ctx: ProjectContext, to: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ slug: ctx.cfg.slug, to, key, text }) }),
+    deliver: (ctx: ProjectContext, to: string, key: string, text: string) => void injected.push({ slug: ctx.cfg.slug, to, key, text }),
     notifyAssigned: (ctx: ProjectContext, id: string, to: string) => void injected.push({ slug: ctx.cfg.slug, to, key: `assigned:${id}`, text: id }),
-    wakeSession: () => true,
     reportWatchdog: (r: (typeof alerts)[number]) => void alerts.push(r),
     terminals: { writeOrQueue: () => undefined },
     notifier: { notify: (_p: string, n: { title: string }) => void notified.push(n.title) },

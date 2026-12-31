@@ -34,9 +34,10 @@ import { HANDOFF_GRACE_MS, MutexOps } from './mutexOps'
 import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'store' | 'taskCycle' | 'terminals' | 'wakeSession'>
+export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'deliver' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'store' | 'taskCycle' | 'terminals' | 'wakeSession'>
 
 /**
  * 中断后清空输入框（手工验证所得）：Claude Code 在一轮还没输出就被 Esc 打断时，会把原提示词放回输入框，
@@ -61,25 +62,25 @@ const untilText = (until: number | null): string => (until === null ? '' : `，�
 const resumeText = (def: ResourceDef): string => (availabilityOf(def) === 'never' ? '当前已禁止独占，解除后继续' : '等下一个可独占期继续')
 
 export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: ExclusiveRequest, until: number | null, graceMin: number): string =>
-  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。你执行中的 ${taskId} 已被 app 挂起。` +
+  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。你执行中的 ${taskId} 已被 app 挂起。` +
   `请在安全点停下：先关掉正在使用的互斥资源（如本地服务栈，app 会自动释放并在恢复后让你排最前），提交 WIP、停掉你自己启动的进程（压测、监视、长时间命令），用 task_update(id="${taskId}", note=…) 写明停在哪，然后结束本轮，不要再改代码。` +
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
 export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number | null, ids: readonly string[]): string =>
-  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
+  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
   `${ids.length > 0 ? `（${ids.join('、')} 已由 app 记为合并暂缓）` : ''}；资源回到共享后 app 会通知你继续。`
 
 export const expiryWarnMessage = (taskId: string, def: ResourceDef, until: number): string =>
-  `[flagship-event] 可独占期将于 ${formatHM(until)} 结束（${taskId} 持有${def.name}的独占锁）。不要再启动长时间运行的脚本，准备收尾，到点前提交 WIP；到期未完成的任务会被挂起，等下一个可独占期继续（优先派回你）。`
+  `${FLAGSHIP_EVENT} 可独占期将于 ${formatHM(until)} 结束（${taskId} 持有${def.name}的独占锁）。不要再启动长时间运行的脚本，准备收尾，到点前提交 WIP；到期未完成的任务会被挂起，等下一个可独占期继续（优先派回你）。`
 
 export const windowEndMessage = (taskId: string, def: ResourceDef): string =>
-  `[flagship-event] ${def.name}的可独占期已结束，${taskId} 已被 app 挂起（${resumeText(def)}，优先派回你）。请立即提交 WIP、停掉你自己启动的进程，用 task_update 写明停在哪，然后结束本轮。`
+  `${FLAGSHIP_EVENT} ${def.name}的可独占期已结束，${taskId} 已被 app 挂起（${resumeText(def)}，优先派回你）。请立即提交 WIP、停掉你自己启动的进程，用 task_update 写明停在哪，然后结束本轮。`
 
 export const pendingMissedMessage = (reqs: readonly ExclusiveRequest[]): string =>
-  `[flagship-event] 独占申请 ${reqs.map((r) => `${r.id}（${r.task}）`).join('、')} 在可独占期结束时仍未获用户批准，已顺延到下一个可独占期；不再需要的请用 resource_cancel 撤回。`
+  `${FLAGSHIP_EVENT} 独占申请 ${reqs.map((r) => `${r.id}（${r.task}）`).join('、')} 在可独占期结束时仍未获用户批准，已顺延到下一个可独占期；不再需要的请用 resource_cancel 撤回。`
 
 export const taskSkippedMessage = (req: ExclusiveRequest, detail: string, windowEnd: number | null): string =>
-  `[flagship-event] 独占申请 ${req.id}（${req.task}）对应的任务仍处于挂起（${detail}），${windowEnd === null ? '不会为它让出本机，解除挂起后自动排队执行' : '本可独占期不会为它让出本机，今晚未执行'}。` +
+  `${FLAGSHIP_EVENT} 独占申请 ${req.id}（${req.task}）对应的任务仍处于挂起（${detail}），${windowEnd === null ? '不会为它让出本机，解除挂起后自动排队执行' : '本可独占期不会为它让出本机，今晚未执行'}。` +
   `请解除挂起（task_update(status="todo")）或改用 waitFor.resources 等独占；不再需要独占的请用 resource_cancel 撤回申请。`
 
 export const interruptedNote = (session: string, why: string): string => `${why}：app 中断了 ${session} 的当前一轮（等同于按 Esc，会话进程保留，可继续接收消息）`
@@ -398,8 +399,7 @@ export class ResourceOps {
   }
 
   private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(key, text)
+    this.h.deliver(ctx, name, key, text, 'notice')
   }
 
   /** 执行锁状态机的副作用（不回调 ResourceService 的修改方法，避免与它的串行队列互等） */

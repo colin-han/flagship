@@ -55,7 +55,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'deliver' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
 /** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
 const AGENT_MESSAGE_MS = 30_000
@@ -758,10 +758,7 @@ export class ProjectLifecycleService {
           label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
           byApp,
           reviewerName: () => ctx.sessionNames.reviewer,
-          deliver: (name, key, text) => {
-            this.h.wakeSession(ctx, name)
-            this.h.injectorFor(ctx, name).enqueueOnce(key, text)
-          },
+          deliver: (name, key, text, kind) => void this.h.deliver(ctx, name, key, text, kind),
           resourceBusy: () => this.h.resources.service.busyText(),
           deferForResource: async (id, reason) => {
             ctx.mergeDefer.defer(id, 'resource', reason)

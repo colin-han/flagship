@@ -55,6 +55,49 @@
 - 除了表里写明的不一致，不改变现有行为。
 - 统一用词和改变量名的 TK-716、TK-718 排在第二批之后，免得同一处代码改两遍。
 
+## 模型 1：消息投递（TK-729）
+
+app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text, 类别)`（`src/main/controller/injection.ts`）。类别与三项行为定义在 `src/main/project/delivery.ts`，发送方只选类别：
+
+| 类别 | 用于 | 忙碌时也写出 | 唤醒 | 落盘（重启后仍送） |
+|---|---|---|---|---|
+| `user` | 用户的话 | 是 | 是 | 是 |
+| `notice` | 只发这一次、丢了没有别处会补的通知 | 否 | 是 | 是 |
+| `reminder` | 之后会再查再发，或过时就没有意义的提醒 | 否 | 是 | 否 |
+| `passive` | 捎带的知会，不值得为它唤醒 | 否 | 否 | 是 |
+| `report-urgent` / `report` | 调研报告：落盘与补送由调研记录负责 | 仅急件 | 仅急件 | 否 |
+
+- 拿不准选 `notice`。重启后补送的 `notice`、`passive` 不唤醒会话，等它醒来再写出。
+- 消息前缀只在 `src/shared/messagePrefix.ts`；「用户是否正在打字」只在 `src/main/session/inputGuard.ts`。
+- triage、外部消息、调研报告各有自己的时机规则，仍是各自的队列。
+- 「正在打字 / 有对话框就先不写」目前只有外部消息做：它不论忙闲都立即写，来源是外部程序，宁可晚到（`external-messages.md` 第 3 节）。注入队列只在空闲时写，停在提问 / 权限提示的会话状态是 `waiting`，不会写入；`user` 类忙碌时写出也要求状态是 `busy`。空闲或忙碌时输入框里的草稿没有检查，是否要补未定。
+- 守护测试 `tests/main/project/deliveryGuard.test.ts`：直接入队、直接写终端、自己传开关、手写前缀都会失败；确有理由的在测试里登记。
+
+## 模型 4：会话状态（TK-731）
+
+**在哪**：`src/shared/sessionState.ts`。
+
+**负责什么**：一个会话是否活着、在忙、异常，以及状态的显示名称。界面还需要知道会话是不是被手动停止或停用了：`SessionRuntime.expectedOffline`，由 main 推给界面前填（`src/main/controller/sessionViews.ts`）。
+
+| 判断 | 含哪些状态 | 用在哪 |
+|---|---|---|
+| `isAliveStatus` 活着 | busy / idle / waiting | 进程在运行，可以附着终端 |
+| `isRunningStatus` 在运行 | 活着的，加 starting | 停止、改配置要处理到它们；角色开关 |
+| `isBusyStatus` 在忙 | busy / starting / waiting | 重启、后台空闲关闭、关窗口、停项目前的确认 |
+| `isWorkingStatus` 手上有事 | busy / waiting | 巡检看负责人有没有在处理（启动中另有处理） |
+| `isFreeStatus` 空着 | idle / dormant | 派单 |
+| `isStoppedStatus` 停着 | dormant / offline | 项目是否已休眠 |
+| `isDownStatus` 掉线 | offline / failed | 巡检告警、断开终端 |
+| `isWritableStatus` 可写输入 | idle / busy | 投递消息 |
+
+**异常**（`sessionProblem`，左栏与总览共用）：巡检告警、需要登录、启动失败、环境自检不一致、疑似卡住、离线。手动停止或停用且确实没在运行的会话，只保留巡检告警。
+
+**`starting` 算不算忙**：算（重启、关闭会打断启动）。例外：角色开关要等会话空闲才停，启动中的会等到它空闲或超时；预唤醒的会话在启动阶段不打断项目的空闲计时。
+
+**和原来不同的地方**：等用户答复（waiting）现在也挡住后台空闲关闭、并出现在关窗口和停项目的确认里；停用的 worker 左栏不再标异常；总览把需要登录、疑似卡住也列为异常；状态名称以左栏为准（@ 列表、总协调者、搜索里的「启动中」「等待中」「等待」改为「连接中…」「等待应答」）。
+
+**自动检查**：`tests/main/sessionStateGuard.test.ts` 找出定义之外的状态集合、名称表和多状态比较；确实是另一种口径的登记在该测试的 `ALLOWED` 里并写明理由。`tests/shared/sessionState.test.ts` 按表核对每种状态。
+
 ## 需要统一的说法
 
 - **任务状态名称**：以任务列表现在的显示为准，即「待发布」和「已完成」，搜索和总协调者跟着改。

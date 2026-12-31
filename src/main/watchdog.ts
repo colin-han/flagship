@@ -10,6 +10,7 @@ import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './p
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
 import { needsConfirm } from '@flagship/board-core'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
+import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
@@ -485,7 +486,7 @@ export class Watchdog {
         if (quotaWait) reviewerNote = `（reviewer 所在账号额度用完，${quotaWait.replace(/^限额中，/, '')}，恢复后自动唤醒）`
         else reviewerNote = '（reviewer 休眠，已唤醒）'
         this.deps.wakeSession?.(p.slug, reviewer.name)
-        this.deps.notifyReviewer?.(p.slug, `review-wake:${x.id}:${x.updatedAt}`, `[flagship-event] ${x.id} 在 review，请合并${x.branch ? `，分支 ${x.branch}` : ''}（你休眠期间的合并请求没有送达）`)
+        this.deps.notifyReviewer?.(p.slug, `review-wake:${x.id}:${x.updatedAt}`, `${FLAGSHIP_EVENT} ${x.id} 在 review，请合并${x.branch ? `，分支 ${x.branch}` : ''}（你休眠期间的合并请求没有送达）`)
       }
       const age = this.awake(Date.parse(x.updatedAt), now)
       if (Number.isFinite(age) && age >= t.taskReviewStaleMin * MIN) {
@@ -737,7 +738,7 @@ export class Watchdog {
       if (manager) {
         const tm = p.sessions.find((x) => x.role === (p.stuckRole ?? 'task-manager'))
         if (tm && tm.name !== s.name) {
-          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
+          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `${FLAGSHIP_EVENT} 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
         }
       }
       if (user) {

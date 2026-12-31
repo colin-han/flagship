@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { discussionRecipients, discussionRepliedMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../../../src/main/project/discussionNotice'
+import type { MessageKind } from '../../../src/main/project/delivery'
 
 const names = { architect: 'p-architect', triage: 'p-triage', reviewer: 'p-reviewer', worker: 'p-worker', 'worker-2': 'p-worker-2' }
 const d = (subscribers: string[]) => ({ id: 'D-3', title: '方案', subscribers })
@@ -42,12 +43,12 @@ describe('讨论回复由 app 直接投递给订阅者（D-84 q1，TK-426）', (
     dispatchDiscussionReplied(deps, d(['p-worker']), 'b', 8)
     expect(new Set(sent.map((s) => s.key)).size).toBe(2)
   })
-  it('用户回复要求立即送达（忙碌时也写出、落盘）；answered 提醒仍等空闲（TK-582）', () => {
+  it('用户回复按用户消息投递；answered 提醒是可丢的提醒（TK-582）', () => {
     const opts: unknown[] = []
-    const deps = { sessionNames: names, deliver: (_to: string, _key: string, _text: string, o?: { immediate?: boolean }) => void opts.push(o) }
+    const deps = { sessionNames: names, deliver: (_to: string, _key: string, _text: string, kind: MessageKind) => void opts.push(kind) }
     dispatchDiscussionReplied(deps, d(['p-worker']), 'a', 7)
     dispatchAnsweredReminder(deps, d(['p-worker']), 35)
-    expect(opts).toEqual([{ immediate: true }, undefined])
+    expect(opts).toEqual(['user', 'reminder'])
   })
   it('answered 超时提醒也直接发给订阅者（回退 architect），key 按讨论号', () => {
     const { sent, deps } = setup()

@@ -10,6 +10,7 @@ import {
   type QuotaLimit
 } from '../shared/quota'
 import type { TranscriptApiError } from './session/contextUsage'
+import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
 /** 限额引擎看到的一个会话（跨项目；profile 键为 `official` 或第三方 profile 名）。 */
 export interface QuotaTarget {
@@ -258,7 +259,7 @@ export class QuotaEngine {
         this.deps.wake(t)
         if (!t.isWorker) continue
         for (const task of await this.deps.activeTasks(t)) {
-          this.deps.continueTask(t, task.id, `[flagship-event] 限额已重置，继续 ${task.id}`)
+          this.deps.continueTask(t, task.id, `${FLAGSHIP_EVENT} 限额已重置，继续 ${task.id}`)
         }
       }
       // 限额期间被跳过的自动唤醒（TK-275）：目标会话没有因限额休眠（之前就空闲休眠），不在 sessions 里，这里补唤醒；积压的注入消息随 flush 投递
