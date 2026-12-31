@@ -1,4 +1,5 @@
 
+import { isDownStatus } from '../../shared/sessionState'
 import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
 import { replayDecision, taskIdOfNoticeKey } from '../project/noticeReplay'
@@ -225,7 +226,7 @@ export class InjectionService {
         rt = stateOf(role)
       }
       const pending = rt?.status === 'dormant' || rt?.status === 'starting' || (rt?.status === 'offline' && woken.has(role))
-      const dead = rt?.status === 'offline' || rt?.status === 'failed'
+      const dead = rt !== undefined && isDownStatus(rt.status)
       lines.push(rt ? `${rt.name}：${pending ? `仍在唤醒中（${rt.status}），稍后再发消息` : dead ? `未能启动（${rt.status}${rt.status === 'offline' ? '，手动停止或需要登录的会话不会自动拉起' : ''}）` : `已就绪（${rt.status}）`}` : `${role}：不存在`)
     }
     return lines.join('\n')

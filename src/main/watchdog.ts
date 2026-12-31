@@ -1,3 +1,4 @@
+import { isBusyStatus, isDownStatus, isFreeStatus, isWorkingStatus } from '../shared/sessionState'
 import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
@@ -407,11 +408,11 @@ export class Watchdog {
       if (!name.startsWith(`${p.slug}:`)) continue
       const s = name.slice(p.slug.length + 1)
       const st = status.get(s)
-      if (!owners.has(s) || (st !== 'offline' && st !== 'failed')) this.ownerDownSince.delete(name)
+      if (!owners.has(s) || st === undefined || !isDownStatus(st)) this.ownerDownSince.delete(name)
     }
     for (const owner of owners) {
       const st = status.get(owner)
-      if (st !== 'offline' && st !== 'failed') continue
+      if (st === undefined || !isDownStatus(st)) continue
       const key = `${p.slug}:${owner}`
       const since = this.ownerDownSince.get(key) ?? now
       this.ownerDownSince.set(key, since)
@@ -573,17 +574,17 @@ export class Watchdog {
     for (const s of p.sessions) {
       const k = `${p.slug}:${s.name}`
       if (held.has(s.name)) this.idleSince.delete(k)
-      else if (s.status === 'idle' || s.status === 'dormant') {
+      else if (isFreeStatus(s.status)) {
         if (!this.idleSince.has(k)) this.idleSince.set(k, now)
-      } else if (s.status === 'busy' || s.status === 'waiting') this.idleSince.delete(k)
+      } else if (isWorkingStatus(s.status)) this.idleSince.delete(k)
     }
     const live = new Set<string>()
     for (const x of tasks) {
       if ((x.status !== 'in_progress' && x.status !== 'rejected') || !x.assignee) continue
       const key = `${p.slug}:${x.id}`
       const st = statusOf.get(x.assignee)
-      if (st === 'busy' || st === 'waiting' || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
-      if (st !== 'idle' && st !== 'dormant') {
+      if ((st !== undefined && isWorkingStatus(st)) || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
+      if (st === undefined || !isFreeStatus(st)) {
         if (this.idleNudged.has(key)) live.add(key) // starting 等过渡状态：保留已催办的记录
         continue
       }
@@ -622,7 +623,7 @@ export class Watchdog {
     const architect = p.sessions.find((s) => s.role === 'architect')
     const since = this.waitCheckedAt.get(p.slug) ?? now
     this.waitCheckedAt.set(p.slug, now)
-    const blocked = !architect || architect.status === 'busy' || architect.status === 'waiting' || architect.status === 'starting' || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
+    const blocked = !architect || isBusyStatus(architect.status) || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
     const { escalate } = await waits.advance(tasks, blocked ? 0 : this.awake(since, now))
     for (const e of escalate) {
       this.deps.report({
@@ -656,7 +657,7 @@ export class Watchdog {
         if (!this.busySince.has(s.name)) this.busySince.set(s.name, now)
       } else this.busySince.delete(s.name)
       // 离线 / 失败起点（手动停止不算）
-      const down = (s.status === 'offline' || s.status === 'failed') && !p.manuallyStopped.has(s.name)
+      const down = isDownStatus(s.status) && !p.manuallyStopped.has(s.name)
       if (down) {
         if (!this.offlineSince.has(s.name)) this.offlineSince.set(s.name, now)
       } else this.offlineSince.delete(s.name)
@@ -764,7 +765,7 @@ export class Watchdog {
     const exclude = this.deps.longRunExclude?.() ?? DEFAULT_LONGRUN_EXCLUDE
     const active = new Set<string>()
     for (const s of p.sessions) {
-      const cmds = s.pid !== undefined && s.status !== 'offline' && s.status !== 'failed' ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
+      const cmds = s.pid !== undefined && !isDownStatus(s.status) ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
       this.longByName.set(s.name, cmds)
       this.deps.setLongRunning(p.slug, s.name, cmds.length > 0 ? cmds : undefined)
       for (const c of cmds) {
@@ -867,7 +868,7 @@ export class Watchdog {
     // 分开判定时用另一个键，免得 reviewer 目录的状态清掉主工作目录的计时
     const key = dirtyAlert ? `dirty:${p.slug}` : `reviewer-dirty:${p.slug}`
     this.mergingProjects.delete(p.slug)
-    if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
+    if (!reviewer || !reviewer.cwd || isDownStatus(reviewer.status)) {
       this.dirtySince.delete(key)
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { SessionActivity, SessionRuntime, SessionStatus } from '@shared/types'
+import type { SessionActivity, SessionRuntime } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
 import { AvailabilitySelect } from './AvailabilitySelect'
 import { isWorker } from '@shared/roles'
@@ -50,22 +50,13 @@ import { progressText } from '../restartDialogLogic'
 import { useFitProjectName } from '../useFitProjectName'
 import { isEmptyDraft } from '../mainDraft'
 import { Who, useLabel } from '../useNames'
+import { SESSION_STATUS_LABEL } from '@shared/sessionState'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
 import { glossaryHint } from '@shared/glossary'
 import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
 import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, groupSubtitle, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 import { activateRootHeadFrom, useStickyRootHeads } from '../stickyRootHeads'
-
-const STATUS_LABEL: Record<SessionStatus, string> = {
-  busy: '忙碌',
-  idle: '空闲',
-  offline: '离线',
-  dormant: '休眠',
-  starting: '连接中…',
-  failed: '失败',
-  waiting: '等待应答'
-}
 
 interface MenuState {
   session: SessionRuntime
@@ -201,7 +192,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const disabledView = disabled ? disabledLabel(disabled) : undefined
   // 行高固定（两行）：状态 / 异常用行内小图标与徽标表示，专长摘要并入第二行；完整内容放 title 悬停提示。
   const labelOfName = useLabel()
-  const tooltip = [`${labelOfName(session.role).full}（${session.role}）：${STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.profileFallback && `⚠ ${session.profileFallback}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
+  const tooltip = [`${labelOfName(session.role).full}（${session.role}）：${SESSION_STATUS_LABEL[session.status]}`, session.error, session.setupError && `worktree 初始化失败：${session.setupError}`, session.alert && `⚠ ${session.alert}`, session.taskAlert && `⚠ ${session.taskAlert}`, session.profileFallback && `⚠ ${session.profileFallback}`, session.merging && mergingText(session.merging), session.authRequired && '需要重新登录', session.strays && session.strays.length > 0 && '发现同名游离会话', session.stuckMinutes !== undefined && stuckLabel(session.stuckMinutes), hint && (hint.kind === 'auto' ? hint.label : '提示词已更新，需重启')].filter(Boolean).join('\n') || undefined
   const activity = session.status === 'busy' ? session.activity : undefined
   return (
     <div

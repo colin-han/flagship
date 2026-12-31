@@ -428,6 +428,8 @@ export interface SessionRuntime {
   bgId?: string
   sessionId?: string
   status: SessionStatus
+  /** 手动停止或停用：它离线不算异常（TK-731，推给界面时由 main 填） */
+  expectedOffline?: boolean
   envOk?: boolean
   error?: string
   /** worktree 初始化钩子失败的原因；成功或重跑成功后清除 */

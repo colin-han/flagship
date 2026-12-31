@@ -1,3 +1,4 @@
+import { isWritableStatus } from '../../shared/sessionState'
 import { attachmentSection } from '../../shared/attachments'
 import type { Attachment, ConfigTarget, SessionStatus } from '../../shared/types'
 import { APP_ACTOR } from '../../shared/actors'
@@ -188,7 +189,7 @@ export class TriageBridge {
       while (this.queue.length > 0) {
         const status = this.opts.getStatus()
         if (status === 'dormant') this.opts.wake?.()
-        if (status !== 'idle' && status !== 'busy') return
+        if (!isWritableStatus(status)) return
         if (this.hold.active(status)) return
         if (this.opts.isReady && !this.opts.isReady()) return
         try {

@@ -1,4 +1,5 @@
 
+import { isBusyStatus } from '../../shared/sessionState'
 import { fullTestLine } from '../../shared/fullTest'
 import type { Task } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -134,7 +135,7 @@ export class WindowStateService {
     return this.h.restartBlocked.size > 0
   }
 
-  /** 窗口的关闭信息：打开的项目与忙碌（busy / starting）的会话及其当前任务；窗口没有项目时为 null。 */
+  /** 窗口的关闭信息：打开的项目与在忙的会话（见 isBusyStatus）及其当前任务；窗口没有项目时为 null。 */
   async closeInfo(windowId: WindowId): Promise<CloseInfo | null> {
     const slug = this.h.bindings.get(windowId)
     const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
@@ -152,7 +153,7 @@ export class WindowStateService {
   }
 
   private async infoOf(ctx: ProjectContext, windowId?: WindowId): Promise<CloseInfo> {
-    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting')
+    const busy = ctx.sessions.list().filter((s) => isBusyStatus(s.status))
     const merging = ctx.appMerge.activity
     let tasks: Task[] = []
     if (busy.length > 0) {

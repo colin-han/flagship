@@ -1,3 +1,5 @@
+import { isRunningStatus, isStoppedStatus } from '../../shared/sessionState'
+import { sessionViews } from './sessionViews'
 import { rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 
@@ -52,7 +54,7 @@ function withSubRepos(cfg: ProjectConfig, list: SubRepoConfig[]): ProjectConfig 
 const limitText = (v: number | undefined): string => (v === undefined || v <= 0 ? '不限' : formatLimit(v))
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../../shared/restartPlan'
 import { defaultSessions, REQUIRED_DEFAULT_ROLES } from '../store/projectStore'
-import { USER, APP_EVENT_ACTOR, ALIVE, errMsg } from './constants'
+import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
@@ -153,7 +155,7 @@ export class WorkerConfigService {
       if (a.awaitingNetwork === undefined && b.awaitingNetwork === undefined && a.model === b.model && a.modelProvider === b.modelProvider && a.contextLimit === b.contextLimit) continue
       const rt = ctx.sessions.list().find((r) => r.role === s.role)
       // starting 也算：它可能在旧配置读到一半，标记后下一次启动会用新配置（最多多重启一次）
-      if (!rt || (!ALIVE.has(rt.status) && rt.status !== 'starting')) continue // 休眠 / 离线的会话下次启动自然用新配置
+      if (!rt || !isRunningStatus(rt.status)) continue // 休眠 / 离线的会话下次启动自然用新配置
       await ctx.sessions.markFreshOnNextStart(s.role)
       await ctx.events
         .append({
@@ -470,7 +472,7 @@ export class WorkerConfigService {
     if (profileChanged) await this.h.quota.syncBadges().catch((e: unknown) => console.error('[限额] 同步徽标失败：', errMsg(e))) // TK-276：旧 profile 的限额徽标随之清掉
     if (patch.model !== undefined) void this.h.settingsOps.recordCustomModel(patch.model) // TK-217
     const rt = ctx.sessions.list().find((r) => r.role === role)
-    return { running: rt !== undefined && (ALIVE.has(rt.status) || rt.status === 'starting') }
+    return { running: rt !== undefined && isRunningStatus(rt.status) }
   }
 
   // ---- 项目设置保存到 git 仓库（D-6 / TK-21）----
@@ -672,6 +674,8 @@ export class WorkerConfigService {
     await ctx.events.append({ actor, kind: 'session_status', ref: name, text }).catch((e: unknown) => console.error('[禁用] 写入事件失败：', errMsg(e)))
     if (disabled) await this.enforceDisabled(ctx, now)
     else await this.resumeSession(ctx, role)
+    // 停用标记变了但会话状态可能没变（本来就离线 / 仍在做任务）：也要推给界面
+    this.h.pushProject(ctx.cfg.slug, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     return { text }
   }
 
@@ -702,7 +706,7 @@ export class WorkerConfigService {
       }
       ctx.manuallyStopped.add(name)
       const rt = ctx.sessions.list().find((r) => r.name === name)
-      if (rt && rt.status !== 'offline' && rt.status !== 'dormant') {
+      if (rt && !isStoppedStatus(rt.status)) {
         try {
           await ctx.sessions.stop(s.role, { persistStopped: true })
           await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ref: name, text: `${name} 已禁用且手上没有任务，已下线` }).catch(() => undefined)

@@ -1,4 +1,5 @@
 
+import { sessionViews } from './sessionViews'
 import type { ReviewService } from '../review/reviewService'
 import { reviewSubmitHint } from '../review/reviewText'
 import type { ReviewAction, ReviewMode, ReviewView } from '../../shared/review/types'
@@ -21,7 +22,6 @@ import { isIgnoredFile, listDirs, treeStatus } from '../files/fileTreeFs'
 import type { DirListing, FileTreeStatus } from '../../shared/fileRefs'
 import { defaultGit } from '../update/selfUpdate'
 import { USER, errMsg } from './constants'
-import { visibleRuntimes } from '../../shared/roleSwitches'
 import type { WindowId, ProjectContext } from './types'
 import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
@@ -42,7 +42,7 @@ export class SessionIoService {
   async getSessions(windowId: WindowId): Promise<SessionRuntime[]> {
     const slug = this.h.bindings.get(windowId)
     const ctx = slug === undefined ? undefined : this.h.contexts.get(slug)
-    return ctx ? visibleRuntimes(ctx.cfg, ctx.sessions.list()) : []
+    return ctx ? sessionViews(ctx, ctx.sessions.list()) : []
   }
 
   async sessionAction(windowId: WindowId, role: string, action: SessionAction): Promise<void> {

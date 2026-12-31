@@ -2,6 +2,7 @@
  * 跨项目总览（TK-211）：主进程汇总各项目的看板与会话状态（只读），界面按项目分块显示，点击条目跳到对应项目的详情。
  * 这里是主进程与界面共用的类型和纯函数（便于单测）。
  */
+import { isRunningStatus, sessionProblem } from './sessionState'
 import type { Discussion, Phase, PhaseStatus, Scheduler, SessionRuntime, Task, TaskStatus } from './types'
 import { isDiscussionUnread, phaseProgress, sortPhases, type DiscussionReads } from '@flagship/board-core'
 import type { QuotaUsage } from './quotaUsage'
@@ -142,15 +143,6 @@ const ACTIVE: ReadonlySet<TaskStatus> = new Set(['in_progress', 'review', 'rejec
 
 export const NOT_RUNNING_REASON = '项目未运行，不派单'
 
-/** 会话的异常说明；正常返回 undefined。被手动停止 / 禁用的会话离线不算异常。 */
-export function sessionProblem(s: Pick<SessionRuntime, 'status' | 'envOk' | 'alert'>, expectedOffline: boolean): string | undefined {
-  if (s.alert) return s.alert
-  if (s.status === 'failed') return '启动失败'
-  if (s.envOk === false) return '环境自检不一致'
-  if (s.status === 'offline' && !expectedOffline) return '离线'
-  return undefined
-}
-
 /** Monitor 的问题说明：未批准 / 出错；已归档、已停用的不计。 */
 export function monitorProblem(w: Pick<MonitorView, 'config' | 'status'>): string | undefined {
   if (w.config.archived || !w.config.enabled) return undefined
@@ -225,7 +217,7 @@ export function enabledSchedulersOf(schedulers: readonly Scheduler[]): OverviewB
 /** 后台运行的项目里还在跑的东西：运行中的会话（不含休眠 / 离线）、脚本在跑的 Monitor、启用的 scheduler、执行中的任务数。 */
 export function buildBackgroundRun(i: Pick<OverviewInput, 'sessions' | 'labels' | 'monitors' | 'schedulers' | 'tasks' | 'discussions' | 'discussionReads'>): OverviewBackgroundRun {
   return {
-    sessions: i.sessions.filter((s) => s.status !== 'offline' && s.status !== 'dormant').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
+    sessions: i.sessions.filter((s) => isRunningStatus(s.status) || s.status === 'failed').map((s) => ({ name: s.name, label: i.labels?.[s.name] ?? s.role, status: s.status })),
     monitors: liveMonitorsOf(i.monitors),
     schedulers: enabledSchedulersOf(i.schedulers ?? []),
     activeTasks: i.tasks.filter((t) => ACTIVE.has(t.status)).length,
@@ -304,7 +296,7 @@ export function buildOverviewProject(i: OverviewInput): OverviewProject {
     state === 'closed'
       ? []
       : i.sessions.flatMap((s) => {
-          const problem = sessionProblem(s, i.expectedOffline.has(s.name))
+          const problem = sessionProblem(i.expectedOffline.has(s.name) ? { ...s, expectedOffline: true } : s)
           return problem ? [{ name: s.name, role: s.role, status: s.status, problem }] : []
         })
   const monitors = i.monitors.flatMap((w) => {

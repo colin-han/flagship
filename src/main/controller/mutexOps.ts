@@ -1,3 +1,4 @@
+import { isWorkingStatus } from '../../shared/sessionState'
 import { mutexClaims, isYieldReason, type ExclusiveRequest } from '../../shared/resources'
 import {
   dequeueWaiter,
@@ -514,7 +515,7 @@ export class MutexOps {
     if (t.status !== 'blocked' || !t.lastAssignee || !t.unassignedAt) return false
     const until = Date.parse(t.unassignedAt) + HANDOFF_GRACE_MS
     const st = ctx.sessions.list().find((r) => r.name === t.lastAssignee)?.status
-    if (now >= until || (st !== 'busy' && st !== 'waiting') || input.tasks.some((x) => x.assignee === t.lastAssignee && OCCUPYING.has(x.status))) return false
+    if (now >= until || (st === undefined || !isWorkingStatus(st)) || input.tasks.some((x) => x.assignee === t.lastAssignee && OCCUPYING.has(x.status))) return false
     this.graceUntil = Math.min(this.graceUntil ?? until, until)
     return true
   }
