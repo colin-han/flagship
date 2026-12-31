@@ -64,7 +64,7 @@ export function DiscussionLinkedTasks({ d }: { d: Pick<Discussion, 'id'> }): Rea
 export function ConclusionCard({ d }: { d: Pick<Discussion, 'body' | 'topicFormat' | 'status'> }): React.JSX.Element | null {
   const humanize = useHumanize()
   // html / text 正文没有「## 结论」段（html 在 iframe 里；text 是源代码原文）：都不显示结论卡（TK-37）
-  const conclusion = useMemo(() => (d.topicFormat === 'html' || d.topicFormat === 'text' ? undefined : conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')), [d.body, d.topicFormat])
+  const conclusion = useMemo(() => (d.topicFormat === 'html' || d.topicFormat === 'text' ? undefined : conclusionOfMarkdown(splitDiscussionBody(d.body)?.topic ?? '')), [d.body, d.topicFormat])
   if (!conclusion) return null
   return (
     <div className={`discussion-conclusion${d.status === 'settled' ? ' settled' : ''}`} data-testid="discussion-conclusion">

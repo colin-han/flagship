@@ -4,7 +4,7 @@
 .task-fold-btn, .task-item { outline-offset: -2px; }
 .task-fold-btn:focus-visible, .task-item:focus-visible { outline: 2px solid var(--accent); }
 .task-children { margin-left: 7px; padding-left: 7px; border-left: 1px solid var(--border); min-width: 0; }
-.task-main-tentative { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.task-parent-tentative { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .subtask-list { margin-bottom: 10px; }
 .subtask-list ul { margin: 4px 0 0; padding: 0; list-style: none; }
 .subtask-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; justify-content: space-between; padding: 3px 0; }

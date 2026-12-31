@@ -6,7 +6,7 @@ import { foundProblem, scoreView, type MemoryChange, type MissReview, type Verif
 import type { GitResult } from '../artifacts/artifactGit'
 import type { FoundMiss } from '../fullTest/blameService'
 import type { FullTestDir } from '../fullTest/fullTestDir'
-import type { ChangedFile } from '../review/decisionDiff'
+import type { ChangedFile } from '../review/mergeReviewDiff'
 import { filesOfTests } from '../review/testFailures'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { NewEvent } from '../store/eventLog'

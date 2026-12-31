@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { fileRefOf, normalizeFileRef, type DirListing, type FileTreeStatus, type SubRepoInfo } from '@shared/fileRefs'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { useIntegrationDir } from '../integrationDir'
+import { useMainWorkDir } from '../mainWorkDir'
 import { buildRows, changesByDir, dirChangesTitle, fileTreeTarget, filterFiles, GIT_CHANGE_LABEL, isActiveFile, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor, type AllDefault, type FileTreeRow } from '../fileTreeLogic'
 import { dirIconKindOf, fileIconKindOfPath } from '../fileIconLogic'
 import { FileTypeIcon } from './FileTypeIcon'
@@ -25,7 +25,7 @@ const ROW_BATCH = 500
  */
 export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): React.JSX.Element {
   const slug = useStore((s) => s.currentSlug) ?? ''
-  const info = useIntegrationDir(slug, refreshToken)
+  const info = useMainWorkDir(slug, refreshToken)
   if (info === undefined) return <div className="file-tree-location file-tree-location-pending" data-testid="file-tree-location" />
   const label = info.exists ? `主工作分支 ${info.branch}` : `主工作分支 ${info.branch} · 主工作目录尚未创建`
   const differs = info.dir !== info.repoPath

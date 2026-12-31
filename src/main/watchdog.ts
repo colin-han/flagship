@@ -2,9 +2,9 @@ import { isBusyStatus, isDownStatus, isFreeStatus, isWorkingStatus } from '../sh
 import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
-import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
+import { MAIN_WORK_DIR_DIRTY_LABEL } from '../shared/mainWorkDirDirty'
 import type { AppMergeView } from '../shared/appMerge'
-import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
+import { mergeBranchStartedAt, taskOfMergeBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
@@ -62,7 +62,7 @@ export interface WatchdogProject {
   /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 Architect（TK-555） */
   stuckRole?: string
   /** 主工作目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「主工作目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
-  integrationDir?: string
+  mainWorkDir?: string
   /** 打开「app 自动合并」（TK-557）时 app 的合并状态：没有 reviewer 会话，合并进度以它为准 */
   appMerge?: AppMergeView
 }
@@ -214,7 +214,7 @@ export class Watchdog {
   }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
-  /** 本轮 integrationProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
+  /** 本轮 mainWorkDirProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
   private readonly mergingProjects = new Set<string>()
   private readonly lastReported = new Map<string, number>()
   /** 长时间运行的命令连续几次巡检在占用 CPU（`slug:longcmd:会话名:pid`） */
@@ -284,7 +284,7 @@ export class Watchdog {
       const problems: Problem[] = [...this.sessionProblems(p, now, t)]
       this.checkLongRunning(p, procs, now, t)
       try {
-        const dirty = await this.integrationProblem(p, now, t)
+        const dirty = await this.mainWorkDirProblem(p, now, t)
         if (dirty) problems.push(dirty)
       } catch (e) {
         this.deps.onError?.(`检查主工作目录失败：${e instanceof Error ? e.message : String(e)}`)
@@ -815,9 +815,9 @@ export class Watchdog {
    * reviewer 在自己的 worktree 里合并（TK-514）时：合并进行中的状态看 reviewer 的工作目录，
    * 「主工作目录不干净」看真正的主工作目录（只有 app 的快进会动它）；两者是同一目录（旧项目）时按原逻辑一起判定。
    */
-  private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
+  private async mainWorkDirProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
-    const integ = p.integrationDir
+    const integ = p.mainWorkDir
     if (p.appMerge) {
       const busy = this.appMergeProblem(p, p.appMerge, now, t)
       if (busy || !integ) return busy
@@ -836,7 +836,7 @@ export class Watchdog {
     return {
       key,
       session: reviewer?.name ?? p.anchor,
-      label: INTEGRATION_DIRTY_LABEL,
+      label: MAIN_WORK_DIR_DIRTY_LABEL,
       detail: `${integ} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（主工作分支的快进会被暂缓，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
@@ -911,7 +911,7 @@ export class Watchdog {
     return {
       key,
       session: reviewer.name,
-      label: INTEGRATION_DIRTY_LABEL,
+      label: MAIN_WORK_DIR_DIRTY_LABEL,
       detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
@@ -931,11 +931,11 @@ export class Watchdog {
   /** reviewer 目录停在某任务的合并临时分支上、该任务仍在 review 且快进没有暂缓；任务号以分支名为准。 */
   private async reviewingTask(p: WatchdogProject, cwd: string): Promise<{ taskId: string; startedAt?: number } | undefined> {
     const branch = await this.deps.currentBranch?.(cwd)
-    const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
+    const taskId = branch === undefined ? undefined : taskOfMergeBranch(branch)
     if (branch === undefined || taskId === undefined || !this.deps.tasks) return undefined
     if (this.deps.mergeDeferred?.(p.slug, taskId)) return undefined
     if (!(await this.deps.tasks(p.slug)).some((x) => x.id === taskId && x.status === 'review')) return undefined
-    const startedAt = reviewBranchStartedAt(branch)
+    const startedAt = mergeBranchStartedAt(branch)
     return { taskId, ...(startedAt === undefined ? {} : { startedAt }) }
   }
 

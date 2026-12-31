@@ -17,7 +17,7 @@ import {
 } from '../../shared/projectPreflight'
 import { createBranch, ensureWorktree } from '../git/gitService'
 import type { MainBranchSetup } from './mainBranchSetup'
-import { integrationLocationOf } from '../git/integrationDir'
+import { mainWorkDirLocationOf } from '../git/mainWorkDir'
 
 async function git(cwd: string, args: string[]): Promise<string> {
   return (await execBounded('git', args, { cwd, timeout: gitTimeout(args) })).stdout
@@ -36,7 +36,7 @@ function failText(e: unknown): string {
  */
 async function filesDirOf(root: string, input: PreflightInput, currentBranch: string | undefined): Promise<string> {
   if (!currentBranch || currentBranch === (input.mainBranch.trim() || 'main')) return root
-  const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
+  const loc = await mainWorkDirLocationOf(input, (cwd, args) => git(cwd, [...args]))
   return loc.exists ? loc.dir : root
 }
 
@@ -266,21 +266,21 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   // 补全落在哪个目录（本机看板 TK-50）：仓库目录检出主工作分支时就在仓库目录；否则提交会落到仓库目录当前检出的分支上，
   // 所以改到主工作目录（检出主工作分支的目录）里写文件、提交，仓库目录的工作区与当前分支不动
   let fixDir = root
-  let viaIntegration = false
+  let viaMainWorkDir = false
   if (facts.currentBranch !== main && (wanted.has('gitignore') || wanted.has('claudeMd'))) {
     // 主工作分支还不存在：没有它建不出 worktree，先按 createMainBranch 的规则从基线建分支（只建分支，不检出）
     if (!facts.branches.includes(main)) {
       await createMain(base)
     }
     try {
-      const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
+      const loc = await mainWorkDirLocationOf(input, (cwd, args) => git(cwd, [...args]))
       // 主工作目录还没创建 → 从主工作分支建 worktree；已存在但不是主工作分支的 worktree → 同样报错（ensureWorktree 校验）
       if (!loc.exists || !loc.checkedOut) await ensureWorktree(input.repoPath, loc.dir, { branch: main })
       fixDir = loc.dir
     } catch (e) {
       throw new Error(`无法准备主工作目录（主工作分支 ${main} 的 worktree），没有补全 .gitignore / CLAUDE.md，仓库目录 ${root} 没有改动：${failText(e)}`, { cause: e })
     }
-    viaIntegration = true
+    viaMainWorkDir = true
   }
   // 写之前按补全目录里的实际情况重新判断（主工作分支上可能已经有这些文件；已有就不写，与仓库目录里补全时一样）
   const gitignoreText = await fs.readFile(path.join(fixDir, '.gitignore'), 'utf8').catch(() => undefined)
@@ -306,12 +306,12 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   if (toCommit.length > 0) {
     const sha = await commitFiles(fixDir, toCommit)
     // 在主工作目录里提交：说明提交落在主工作分支上
-    const where = viaIntegration ? `，在主工作分支 ${main} 上` : ''
+    const where = viaMainWorkDir ? `，在主工作分支 ${main} 上` : ''
     for (const w of written) if (toCommit.includes(w.file)) done.push(`${w.line}（已提交 ${sha}${where}）`)
   }
 
   // 新建分支的基线：补全提交落在主工作目录（主工作分支）时，发布分支从主工作分支切出才包含这次提交；其余情形仍是用户选的 / 预检建议的基线
-  const branchBase = viaIntegration && toCommit.length > 0 ? main : base
+  const branchBase = viaMainWorkDir && toCommit.length > 0 ? main : base
   const branches = (await git(input.repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])).split('\n').map((l) => l.trim()).filter(Boolean)
   for (const id of ['createMainBranch', 'createReleaseBranch'] as const) {
     if (!wanted.has(id)) continue

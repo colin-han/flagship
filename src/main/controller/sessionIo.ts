@@ -6,7 +6,7 @@ import type { ReviewAction, ReviewMode, ReviewView } from '../../shared/review/t
 import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
-import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
+import type { DiscussionReads, TopicVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,8 +14,8 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
 import type { FilePreview, RepoTreeResult } from '../../shared/fileRefs'
-import type { IntegrationDirInfo } from '../../shared/integrationDir'
-import { integrationLocationOfCtx, projectFileRoot } from './integration'
+import type { MainWorkDirInfo } from '../../shared/mainWorkDir'
+import { mainWorkDirLocationOfCtx, projectFileRoot } from './mainWorkDir'
 import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
 import { listSubRepos, subRepoOf, subRepoTree } from '../files/subRepos'
 import { isIgnoredFile, listDirs, treeStatus } from '../files/fileTreeFs'
@@ -123,8 +123,8 @@ export class SessionIoService {
   }
 
   /** 话题正文的历史版本（TK-131，只读）。 */
-  async discussionQuestionHistory(windowId: WindowId, id: string): Promise<QuestionVersion[]> {
-    return this.h.requireBound(windowId).board.questionHistory(id)
+  async discussionTopicHistory(windowId: WindowId, id: string): Promise<TopicVersion[]> {
+    return this.h.requireBound(windowId).board.topicHistory(id)
   }
 
   /** html 正文的预览信息（D-73）：地址、主文件、布局、版本；version 缺省 = 当前版本。正文不是 html / 该历史版本没有 html 副本返回 null。 */
@@ -187,15 +187,15 @@ export class SessionIoService {
   }
 
   // ---------- 文件引用与预览（TK-488，只读，限定在项目主工作目录内） ----------
-  // 这里的根目录都是主工作目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./integration.ts
+  // 这里的根目录都是主工作目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./mainWorkDir.ts
 
   /**
    * 主工作目录的信息（界面据此显示正在浏览的目录与分支、识别文件引用的根目录）：主工作分支已经检出时是它所在的 worktree，
    * 还没有检出时是它应该在的位置（此时 exists = false）。界面不自己拼这个路径。
    */
-  async integrationDirInfo(windowId: WindowId): Promise<IntegrationDirInfo> {
+  async mainWorkDirInfo(windowId: WindowId): Promise<MainWorkDirInfo> {
     const ctx = this.h.requireBound(windowId)
-    const loc = await integrationLocationOfCtx(ctx)
+    const loc = await mainWorkDirLocationOfCtx(ctx)
     // 仓库目录也给真实路径：界面用它判断「是不是同一个目录」（dir 是真实路径， macOS 上 /tmp 与 /private/var 这类符号链接要归一）
     const repoPath = await realpath(ctx.cfg.repoPath).catch(() => ctx.cfg.repoPath)
     return { slug: ctx.cfg.slug, dir: loc.dir, branch: loc.branch, exists: loc.exists, repoPath }
@@ -258,7 +258,7 @@ export class SessionIoService {
   /** 在系统文件管理器中显示该文件。 */
   async fileReveal(windowId: WindowId, path: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const f = await resolveProjectFile((await integrationLocationOfCtx(ctx)).dir, path)
+    const f = await resolveProjectFile((await mainWorkDirLocationOfCtx(ctx)).dir, path)
     if (!f) throw new Error('文件不存在')
     this.h.deps.host.revealPath?.(f.real)
   }
@@ -267,7 +267,7 @@ export class SessionIoService {
   async projectFileBaseDir(slug: string, docId: string): Promise<string | undefined> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx || !docId.startsWith('file:')) return undefined
-    return projectFileBaseDir((await integrationLocationOfCtx(ctx)).dir, docId.slice('file:'.length))
+    return projectFileBaseDir((await mainWorkDirLocationOfCtx(ctx)).dir, docId.slice('file:'.length))
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {

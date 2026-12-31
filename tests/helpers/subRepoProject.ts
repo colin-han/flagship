@@ -74,7 +74,7 @@ export async function subRepoProject(): Promise<SubRepoProject> {
     paths: { projectDir: () => data } as unknown as AppPaths,
     run: (o) => p.script(o.cwd),
     env: {},
-    prepare: async (cfg, _role, root, integration) => void (await mountBeforeSetup(realGit(), { root, integration, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places: await p.svc.places() }))
+    prepare: async (cfg, _role, root, isMainWorkDir) => void (await mountBeforeSetup(realGit(), { root, isMainWorkDir, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places: await p.svc.places() }))
   })
   p.deps = {
     gate: p.setups.gate,

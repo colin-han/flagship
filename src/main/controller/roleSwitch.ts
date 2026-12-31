@@ -6,7 +6,7 @@ import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, swit
 import type { SessionConfig, SessionStatus } from '../../shared/types'
 import { labelOfSessionName } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
-import { taskOfReviewBranch } from '../git/reviewLanding'
+import { taskOfMergeBranch } from '../git/reviewLanding'
 import { mergeRequestMessage } from '../project/mergeNotice'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
@@ -277,7 +277,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     drained: async (ctx) => {
       cancelQueued(ctx)
       const branch = await ctx.mergeWorktreeBranch()
-      const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
+      const taskId = branch === undefined ? undefined : taskOfMergeBranch(branch)
       if (taskId === undefined || ctx.mergeDefer.landings.includes(taskId)) return true
       return (await ctx.board.getTask(taskId).catch(() => undefined))?.status !== 'review'
     },

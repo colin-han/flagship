@@ -103,9 +103,9 @@ describe('html 正文读写与版本（D-73）', () => {
     expect(got.body).toContain('· worker-1\n\n已更新正文（v2）：改成 html')
     const raw = await readFile(join(dir, 'discussions', (await readdir(join(dir, 'discussions'))).find((n) => n.endsWith('.md')) as string), 'utf8')
     expect(raw).toContain('topicFormat: html')
-    const h = await board.questionHistory('D-1')
+    const h = await board.topicHistory('D-1')
     expect(h).toHaveLength(1)
-    expect(h[0]).toMatchObject({ version: 1, question: '原主题' })
+    expect(h[0]).toMatchObject({ version: 1, topic: '原主题' })
     expect(h[0]?.format).toBeUndefined()
   })
 
@@ -120,7 +120,7 @@ describe('html 正文读写与版本（D-73）', () => {
     expect(await readFile(join(v2 as string, 'index.html'), 'utf8')).toContain('two')
     expect(await readFile(join(v2 as string, 'old.css'), 'utf8')).toBe('x')
     expect(await board.topicVersionDir('D-1', 1)).toBeUndefined() // v1 是 md，没有 topic 副本
-    const h = await board.questionHistory('D-1')
+    const h = await board.topicHistory('D-1')
     expect(h.map((v) => [v.version, v.format ?? 'md'])).toEqual([
       [1, 'md'],
       [2, 'html']
@@ -136,7 +136,7 @@ describe('html 正文读写与版本（D-73）', () => {
     expect(await exists(board.topicDir('D-1'))).toBe(false)
     expect((await board.getDiscussion('D-1')).body.startsWith('又改回 md')).toBe(true)
     expect(await exists(join((await board.topicVersionDir('D-1', 2)) as string, 'index.html'))).toBe(true)
-    expect((await board.questionHistory('D-1')).map((v) => v.format ?? 'md')).toEqual(['md', 'html'])
+    expect((await board.topicHistory('D-1')).map((v) => v.format ?? 'md')).toEqual(['md', 'html'])
   })
 
   it('校验失败时话题一字不改：路径越界 / 缺 index.html / reason 为空', async () => {
@@ -149,7 +149,7 @@ describe('html 正文读写与版本（D-73）', () => {
     expect(now.body).toBe(before)
     expect(now.topicFormat).toBeUndefined()
     expect(await exists(board.topicDir('D-1'))).toBe(false)
-    expect(await board.questionHistory('D-1')).toEqual([])
+    expect(await board.topicHistory('D-1')).toEqual([])
     expect((await readdir(join(dir, 'discussions'))).filter((n) => n.includes('.new-'))).toEqual([])
   })
 
@@ -171,7 +171,7 @@ describe('旧的 text 正文（D-151 起只读）', () => {
     await expect(board.updateTopic('D-1', 'w', { format: 'text', content: 'x' } as unknown as { format: 'md'; content: string }, '写 text')).rejects.toThrow('只支持 md / html')
     await board.updateTopic('D-1', 'w', { format: 'md', content: '改成 md' }, '转 md')
     expect(await board.textTopic('D-1', 1)).toBe('旧原文\n')
-    expect((await board.questionHistory('D-1')).map((v) => v.format)).toEqual(['text'])
+    expect((await board.topicHistory('D-1')).map((v) => v.format)).toEqual(['text'])
   })
 })
 

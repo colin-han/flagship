@@ -9,8 +9,8 @@ import { recordExec } from '../execStats'
 import type { ProjectConfig } from '../../shared/types'
 import type { ResolvedPlan } from './archivePlan'
 import type { GitDeps } from './gitStatus'
-import { scanNestedRisks } from './nestedRisk'
-import { lostRisks, nestedRiskError, nestedRiskTitle, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import { scanSubRepoRisks } from './subRepoRisk'
+import { lostRisks, subRepoRiskError, subRepoRiskTitle, unconfirmedRisks, type SubRepoRisk } from '../../shared/subRepoRisk'
 import { closeTimeline, sealTimeline, TIMELINE_FILE, TIMELINE_MARKER } from '../store/timeline/timelineStore'
 import {
   archiveFileName,
@@ -243,9 +243,9 @@ async function scanWorktrees(cfg: ProjectConfig, projectDir: string): Promise<Sc
 }
 
 /** 要删除的 worktree 里子仓库会丢的内容 */
-export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = [], removals: readonly string[] = []): Promise<NestedRisk[]> {
+export async function archiveRisks(cfg: ProjectConfig, projectDir: string, gitDeps?: GitDeps, packed: readonly string[] = [], removals: readonly string[] = []): Promise<SubRepoRisk[]> {
   const dirs = (await scanWorktrees(cfg, projectDir)).filter((w) => w.exists).map((w) => w.dir)
-  return scanNestedRisks(cfg.repoPath, dirs, { packed, removals, dataDir: projectDir, ...(gitDeps ? { deps: gitDeps } : {}) })
+  return scanSubRepoRisks(cfg.repoPath, dirs, { packed, removals, dataDir: projectDir, ...(gitDeps ? { deps: gitDeps } : {}) })
 }
 
 /** 时间线数据库的附属文件：归档前内容已并入主文件 */
@@ -351,7 +351,7 @@ export async function previewArchive(cfg: ProjectConfig, ops: ArchiveOps, packed
   const archivePath = path.join(ops.archiveDir, archiveFileName(cfg.slug, (ops.now ?? (() => new Date()))()))
   const freeBytes = await (ops.freeBytes ?? volumeFreeBytes)(ops.archiveDir)
   if (freeBytes < estimatedArchiveBytes) throw new Error(`压缩包目录 ${ops.archiveDir} 所在卷剩余空间不足：需要约 ${estimatedArchiveBytes} 字节，剩余 ${freeBytes} 字节`)
-  const risks = lostRisks(await scanNestedRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, removals, dataDir: ops.projectDir, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
+  const risks = lostRisks(await scanSubRepoRisks(cfg.repoPath, scanned.filter((w) => w.exists).map((w) => w.dir), { packed, removals, dataDir: ops.projectDir, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }))
   return {
     ...(risks.length > 0 ? { risks } : {}),
     slug: cfg.slug,
@@ -450,9 +450,9 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   // 清理项也会删：不论在 worktree 还是主仓库目录里，里面的子仓库一样检查（TK-675）
   const removals = (plan?.cleanup ?? []).map((c) => c.path)
   const scanOpts = { doomed, removals, packed: (plan?.include ?? []).map((i) => i.path), dataDir: ops.projectDir, ...(ops.gitDeps ? { deps: ops.gitDeps } : {}) }
-  const found = await scanNestedRisks(cfg.repoPath, doomed, scanOpts)
+  const found = await scanSubRepoRisks(cfg.repoPath, doomed, scanOpts)
   const unconfirmed = unconfirmedRisks(found, ops.discard)
-  if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+  if (unconfirmed.length > 0) throw new Error(subRepoRiskError(unconfirmed))
   const risks = lostRisks(found)
   // 复查按「开始时见过的内容」比对：已打包的项在打包期间又改了，也算变了
   const seen = new Set(found.map((r) => r.id))
@@ -464,8 +464,8 @@ export async function archiveProjectData(cfg: ProjectConfig, ops: ArchiveOps, pl
   const gone: string[] = []
   const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`)
   const assertUnchanged = async (dirs: readonly string[], cleanups: readonly string[]): Promise<void> => {
-    const changed = (await scanNestedRisks(cfg.repoPath, dirs, { ...scanOpts, removals: cleanups })).filter((r) => !seen.has(r.id))
-    if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(nestedRiskTitle).join('、')}`)
+    const changed = (await scanSubRepoRisks(cfg.repoPath, dirs, { ...scanOpts, removals: cleanups })).filter((r) => !seen.has(r.id))
+    if (changed.length > 0) throw new Error(`子仓库内容在归档期间变了，未删除：${changed.map(subRepoRiskTitle).join('、')}`)
     // 打包清单里、接下来要删的内容：复制之后改过的不在压缩包里
     for (const [src, copied] of signatures) {
       if ([...dirs, ...cleanups].some((d) => overlaps(src, d)) && signatureOf(await treeEntries(src), gone) !== signatureOf(copied, gone)) throw new Error(`打包清单里的内容在复制之后又变了，未删除：${src}`)

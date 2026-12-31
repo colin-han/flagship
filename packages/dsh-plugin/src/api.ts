@@ -116,7 +116,7 @@ export function createApi(ports: ApiPorts): (req: ApiRequest) => Promise<ApiResp
     const byIndex = new Map(comments.map((c) => [c.index, c]))
     return {
       ...summaryOf(d),
-      topic: parsed?.question ?? d.body,
+      topic: parsed?.topic ?? d.body,
       createdBy: d.createdBy,
       subscribers: d.subscribers,
       questionVersion: d.questionVersion ?? 1,

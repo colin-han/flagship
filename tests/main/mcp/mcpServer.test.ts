@@ -840,8 +840,8 @@ describe('mcp server', () => {
     expect(d.body).toContain('两个方案都可行。')
     // TK-223：旧 options 参数转成一道单选题（可读 markdown + 隐藏表单数据）；D-73：正文里不放表单，另起一条提问评论
     const parsed = parseDiscussionBody(d.body)
-    expect(parsed?.question).toBe('两个方案都可行。')
-    expect(parseForm(parsed?.question ?? '')).toBeNull()
+    expect(parsed?.topic).toBe('两个方案都可行。')
+    expect(parseForm(parsed?.topic ?? '')).toBeNull()
     expect(parsed?.entries).toHaveLength(1)
     expect(parsed?.entries[0]).toMatchObject({ author: 'p-worker' })
     expect(parsed?.entries[0]?.body).toContain('1. 方案 A\n2. 方案 B')
@@ -862,7 +862,7 @@ describe('mcp server', () => {
     const d = await board.getDiscussion('D-1')
     expect(d.body).toContain('（可多选）')
     const parsed = parseDiscussionBody(d.body)
-    expect(parseForm(parsed?.question ?? '')).toBeNull() // 正文里没有表单
+    expect(parseForm(parsed?.topic ?? '')).toBeNull() // 正文里没有表单
     expect(parseForm(parsed?.entries[0]?.body ?? '')).toMatchObject([{ id: 'q1' }, { id: 'q2' }])
     expect((await call(w, 'discussion_reply', { id: 'D-1', body: '追问', status: 'needs-user', questions: qs })).isError).toBeFalsy()
     expect(questionComments((await board.getDiscussion('D-1')).body)).toHaveLength(2)
@@ -1364,7 +1364,7 @@ describe('session_restart（TK-61）', () => {
       expect(body).toContain('· p-mon\n\n已更新正文（v3）：p-mon 的依据')
       const bad = await call(arch, 'discussion_edit_question', { id: 'D-1', question: '又改', reason: '  ' })
       expect(bad.isError).toBe(true)
-      expect((await board.questionHistory('D-1')).map((v) => v.version)).toEqual([1, 2])
+      expect((await board.topicHistory('D-1')).map((v) => v.version)).toEqual([1, 2])
     })
 
     it('triage / reviewer / task-manager 不可用；settled 的话题允许更新（D-73）', async () => {
@@ -1397,7 +1397,7 @@ describe('session_restart（TK-61）', () => {
       expect(r.content[0].text).toContain('needs-user')
       const d = await board.getDiscussion('D-1')
       const parsed = parseDiscussionBody(d.body)
-      expect(parsed?.question).toBe('核心内容')
+      expect(parsed?.topic).toBe('核心内容')
       expect(parsed?.entries).toHaveLength(1)
       expect(parsed?.entries[0]?.author).toBe('p-architect')
       expect(d.status).toBe('needs-user')

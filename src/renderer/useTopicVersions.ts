@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { questionRevisions, type QuestionRevision, type QuestionVersion } from '@flagship/board-core'
+import { topicRevisions, type TopicRevision, type TopicVersion } from '@flagship/board-core'
 import type { TopicSource } from '@shared/discussionRepo'
 import { useBaseline } from './useBaseline'
 
@@ -7,9 +7,9 @@ export type TopicFormat = 'md' | 'html' | 'text'
 
 /** 一个话题正文的版本状态（TK-570）：历史版本、对比基准、正在看的旧版本、并排对比与下拉列表的开合。 */
 export interface TopicVersions {
-  history: QuestionVersion[]
+  history: TopicVersion[]
   loading: boolean
-  revisions: QuestionRevision[]
+  revisions: TopicRevision[]
   baseline: number | null
   setBaseline(baseline: number | 'none'): void
   /** 正在查看全文的旧版本；null = 当前版本 */
@@ -25,12 +25,12 @@ export interface TopicVersions {
 
 export function useTopicVersions(id: string, version: number, currentFormat: TopicFormat, current: string, currentSource?: TopicSource): TopicVersions {
   const key = `${id}:${version}`
-  const [loaded, setLoaded] = useState<{ key: string; items: QuestionVersion[] } | null>(null)
+  const [loaded, setLoaded] = useState<{ key: string; items: TopicVersion[] } | null>(null)
   useEffect(() => {
     if (version <= 1) return
     let alive = true
     window.flagship
-      .discussionQuestionHistory(id)
+      .discussionTopicHistory(id)
       .then((items) => alive && setLoaded({ key, items }))
       .catch(() => alive && setLoaded({ key, items: [] }))
     return () => {
@@ -46,7 +46,7 @@ export function useTopicVersions(id: string, version: number, currentFormat: Top
   return {
     history,
     loading: version > 1 && loaded?.key !== key,
-    revisions: questionRevisions(history, current, currentSource),
+    revisions: topicRevisions(history, current, currentSource),
     baseline,
     setBaseline,
     viewing: state.viewing,

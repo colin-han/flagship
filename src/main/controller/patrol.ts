@@ -1,9 +1,9 @@
 import { join } from 'node:path'
-import { findNestedRepos, realDeps } from '../git/gitStatus'
+import { findSubRepos, realDeps } from '../git/gitStatus'
 import { DEFAULT_WATCHDOG, STUCK_USER_LABEL, WATCHDOG_PREFIX } from '../watchdog'
 import { defaultGit } from '../update/selfUpdate'
 import { errMsg } from './constants'
-import { integrationLocationOfCtx } from './integration'
+import { mainWorkDirLocationOfCtx } from './mainWorkDir'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 
@@ -56,12 +56,12 @@ export class PatrolService {
    */
   private async repoDirs(ctx: ProjectContext): Promise<{ repos: Repo[]; unknown: boolean }> {
     const main = ctx.cfg.mainBranch
-    const loc = await integrationLocationOfCtx(ctx)
+    const loc = await mainWorkDirLocationOfCtx(ctx)
     const root = loc.exists ? loc.dir : ctx.cfg.repoPath
     // 登记过的子仓库按它自己的工作分支查，主工作目录里挂没挂上都能查到（TK-667）
     const registered = ctx.cfg.subRepos?.length ? await ctx.subRepos.repoDirs().catch(() => undefined) : []
     const paths = new Set((ctx.cfg.subRepos ?? []).map((r) => r.path))
-    const nested = loc.exists ? await findNestedRepos(loc.dir, this.h.deps.gitDeps ?? realDeps).catch(() => []) : []
+    const nested = loc.exists ? await findSubRepos(loc.dir, this.h.deps.gitDeps ?? realDeps).catch(() => []) : []
     return {
       repos: [
         { dir: root, mainBranch: main },

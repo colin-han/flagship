@@ -1,7 +1,7 @@
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ARTIFACT_LOCK, LAND_LOCK_MARK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
-import { parseWorktreeList } from './integrationDir'
+import { parseWorktreeList } from './mainWorkDir'
 
 /**
  * reviewer 的合并落地（TK-514）：reviewer（或 app）在合并目录里从主工作分支最新提交切出合并临时分支 `review/TK-n-<时间戳>`，
@@ -74,18 +74,18 @@ export async function checkoutBlock(deps: LandingDeps, dir: string, from: string
 }
 
 /** 合并临时分支的名字：`review/TK-n-<yyyymmddHHMMSS>`。 */
-export function reviewBranchName(taskId: string, now: Date): string {
+export function mergeBranchName(taskId: string, now: Date): string {
   const p = (n: number): string => String(n).padStart(2, '0')
   return `${REVIEW_BRANCH_PREFIX}${taskId}-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
 }
 
 /** 合并临时分支对应的任务号；不是合并临时分支返回 undefined。 */
-export function taskOfReviewBranch(branch: string): string | undefined {
+export function taskOfMergeBranch(branch: string): string | undefined {
   return /^review\/(TK-\d+)-/.exec(branch)?.[1]
 }
 
 /** 合并临时分支名里的时间戳（本机时间）= 开始合并的时间（毫秒）；取不到返回 undefined。 */
-export function reviewBranchStartedAt(branch: string): number | undefined {
+export function mergeBranchStartedAt(branch: string): number | undefined {
   const m = /^review\/TK-\d+-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(branch)
   if (!m) return undefined
   const [y, mo, d, h, mi, s] = m.slice(1).map(Number)
@@ -96,7 +96,7 @@ export function reviewBranchStartedAt(branch: string): number | undefined {
  * 删除一个合并临时分支：检出它的 worktree 先回到 detached（停在 `detachAt`），工作区不干净时不动它（返回 false）。
  * force：未合入的分支也删（`-D`）。
  */
-export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
+export async function dropMergeBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
   if (checkedOutIn) {
     if ((await out(deps, checkedOutIn, ['status', '--porcelain', '--untracked-files=no'])) !== '') return false
     if (!(await ok(deps, checkedOutIn, ['switch', '--detach', detachAt]))) return false
@@ -160,7 +160,7 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   } finally {
     await unlink(lock).catch(() => undefined)
   }
-  const removed = await cleanupReviewBranches(repo, mainBranch, deps, { mergedOnly: true }).catch(() => [])
+  const removed = await cleanupMergeBranches(repo, mainBranch, deps, { mergedOnly: true }).catch(() => [])
   return { kind: 'landed', commit: landed, removed }
 }
 
@@ -170,7 +170,7 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
  * - 未合入、且 `taskStatus` 给出的任务状态不是 review 的（任务已合并 / 打回 / 取消、或查不到）：也删除；
  * mergedOnly 时只做第一种。检出它的 worktree 工作区不干净时跳过（下次再清）。返回删掉的分支。
  */
-export async function cleanupReviewBranches(
+export async function cleanupMergeBranches(
   repo: string,
   mainBranch: string,
   deps: LandingDeps,
@@ -185,10 +185,10 @@ export async function cleanupReviewBranches(
     const merged = await ok(deps, repo, ['merge-base', '--is-ancestor', branch, main])
     let drop = merged
     if (!drop && !opts.mergedOnly && opts.taskStatus) {
-      const task = taskOfReviewBranch(branch)
+      const task = taskOfMergeBranch(branch)
       drop = task === undefined || (await opts.taskStatus(task)) !== 'review'
     }
-    if (drop && (await dropReviewBranch(deps, repo, branch, main, checkedOut.get(branch)))) removed.push(branch)
+    if (drop && (await dropMergeBranch(deps, repo, branch, main, checkedOut.get(branch)))) removed.push(branch)
   }
   return removed
 }

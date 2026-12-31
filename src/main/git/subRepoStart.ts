@@ -1,5 +1,5 @@
 import { subRepoBranch, type SubRepoConfig } from '../../shared/subRepos'
-import type { GitResultFn } from './integrationDir'
+import type { GitResultFn } from './mainWorkDir'
 
 /**
  * 子仓库的起点（docs/requirements/multi-repo.md §2）：任务从哪个提交开始。有本地工作分支就是它，否则是远端默认分支。

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { NestedRisks, useDiscard } from './NestedRisks'
+import { SubRepoRisks, useDiscard } from './SubRepoRisks'
 import { archiveInfoText, archiveResultLines, branchText, groupWorktrees, progressText, restoreResultLines } from '../archiveLogic'
 import { formatBytes, type ArchiveInfo, type ArchivePreview, type ArchiveProgress } from '@shared/projectArchive'
 import type { ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '@shared/archiveRequest'
@@ -300,7 +300,7 @@ function PlanConfirmView({ slug, requestId }: { slug: string; requestId: string 
           </div>
         ) : null}
         {v?.request.lastError ? <div className="form-error">上次归档没有完成：{v.request.lastError}</div> : null}
-        <NestedRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
+        <SubRepoRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
         {v ? (
           <>
             <h4>打包（{includeRows.length} 项）</h4>
@@ -405,7 +405,7 @@ function DirectArchiveView({ slug }: { slug: string }): React.JSX.Element {
             无法归档：{preview.message}
           </div>
         ) : null}
-        <NestedRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
+        <SubRepoRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
         {groups && preview.state === 'ready' ? (
           <>
             {groups.dirty.length > 0 ? (

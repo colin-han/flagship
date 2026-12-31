@@ -135,7 +135,7 @@ describe('作答', () => {
     expect(parsed).not.toBeNull()
     const answered = answeredForms(parsed?.entries ?? [])
     expect([...answered.keys()]).toEqual(['entry-0'])
-    expect(parseForm(parsed?.question ?? '')).toEqual(QS) // 正文里的表单仍未作答
+    expect(parseForm(parsed?.topic ?? '')).toEqual(QS) // 正文里的表单仍未作答
     expect(parseForm(parsed?.entries[0]?.body ?? '')).toEqual(QS)
   })
 })

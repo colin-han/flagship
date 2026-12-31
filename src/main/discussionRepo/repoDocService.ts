@@ -18,8 +18,8 @@ import { USER_AUTHOR } from '@flagship/board-core'
 import type { Discussion } from '../../shared/types'
 import type { ArtifactKind } from '../../shared/artifacts'
 import { commitPaths, gitMove, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
-import { gitFnRunner, integrationLocationOf, type IntegrationCfg, type IntegrationLocation } from '../git/integrationDir'
-import { integrationDirMissing } from '../../shared/integrationDir'
+import { gitFnRunner, mainWorkDirLocationOf, type MainWorkDirCfg, type MainWorkDirLocation } from '../git/mainWorkDir'
+import { mainWorkDirMissing } from '../../shared/mainWorkDir'
 import type { BoardStore, MainInput } from '../store/boardStore'
 import { topicMainOfDir, type TopicFile, type TopicFileInput } from '../store/discussionTopic'
 import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, symlinkProblem, textFileProblem, worktreeBlocked, type RepoFileState } from './repoGit'
@@ -31,8 +31,8 @@ import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, 
  * - 改路径由 app `git mv` 并提交；解除绑定后话题保留当时的正文。
  * 文件版本以主工作分支的提交为准，内容从**主工作目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
  * 主工作目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
- * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/integrationDir.ts），主工作分支换了位置下一次操作就跟过去。
- * 主工作目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开话题）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「主工作目录尚未创建」，轮询只记日志。
+ * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/mainWorkDir.ts），主工作分支换了位置下一次操作就跟过去。
+ * 主工作目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开话题）经 ensureMainWorkDir 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「主工作目录尚未创建」，轮询只记日志。
  * 主工作目录检出的不是主工作分支这类不会自己消失的原因，withArtifactLock 立即报错，不退避等待。
  *
  * 只能绑定 md / html 文档（D-151）。旧话题里绑定的其他文件只能查看和解除绑定：不跟随文件、不写回。
@@ -48,7 +48,7 @@ export const REPO_ACTOR = 'flagship'
 
 export interface RepoDocDeps {
   /** worktreeRoot 可省略：省略时主工作分支没有检出的项目直接用仓库目录（老项目 / 测试） */
-  cfg: () => IntegrationCfg
+  cfg: () => MainWorkDirCfg
   board: BoardStore
   git: ArtifactGitDeps
   now: () => number
@@ -62,7 +62,7 @@ export interface RepoDocDeps {
    * 创建主工作目录（TK-531）：主工作分支没有在任何 worktree 检出、`<worktreeRoot>/integration` 也不存在时，写操作（绑定 / 入库 / 移动）先调它
    * 建出检出主工作分支的 worktree（复用 ensureWorktree）；失败抛带 git 真实原因的错误。不提供时不自动创建（读路径、老测试）。
    */
-  ensureIntegration?: (loc: IntegrationLocation) => Promise<void>
+  ensureMainWorkDir?: (loc: MainWorkDirLocation) => Promise<void>
 }
 
 export type TopicInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] }
@@ -119,18 +119,18 @@ export class RepoDocService {
   /** 有没有已绑定的话题（没有时轮询什么都不做，不起 git 进程） */
   private hasBound = false
   /** 本次操作解析出的主工作目录（串行操作入口、files / repoVersion 开始时刷新） */
-  private loc: IntegrationLocation | undefined
+  private loc: MainWorkDirLocation | undefined
 
   constructor(private readonly d: RepoDocDeps) {}
 
   /** 重新解析主工作目录（每个操作开始时调用，不缓存到下一次）。 */
-  private async locate(create = false): Promise<IntegrationLocation> {
-    const resolve = (): Promise<IntegrationLocation> => integrationLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
+  private async locate(create = false): Promise<MainWorkDirLocation> {
+    const resolve = (): Promise<MainWorkDirLocation> => mainWorkDirLocationOf(this.d.cfg(), gitFnRunner(this.d.git.git))
     this.loc = await resolve()
     // 写操作：主工作目录还不存在就按需创建（只读路径继续提示「尚未创建」，不为读取去建 worktree）
-    if (create && !this.loc.exists && this.d.ensureIntegration) {
+    if (create && !this.loc.exists && this.d.ensureMainWorkDir) {
       try {
-        await this.d.ensureIntegration(this.loc)
+        await this.d.ensureMainWorkDir(this.loc)
       } catch (e) {
         throw new Error(`无法创建主工作目录（${this.loc.dir}，主工作分支 ${this.branch} 的 worktree）：${errText(e)}`, { cause: e })
       }
@@ -142,7 +142,7 @@ export class RepoDocService {
 
   /** 主工作目录；还没创建时抛错说明原因（不报路径错误）。调用前须先 locate()（串行操作里由 serial 代劳）。 */
   private get repo(): string {
-    if (!this.loc?.exists) throw new Error(integrationDirMissing({ dir: this.loc?.dir ?? this.d.cfg().repoPath, branch: this.branch }))
+    if (!this.loc?.exists) throw new Error(mainWorkDirMissing({ dir: this.loc?.dir ?? this.d.cfg().repoPath, branch: this.branch }))
     return this.loc.dir
   }
 
@@ -289,7 +289,7 @@ export class RepoDocService {
       this.hasBound = bound.length > 0
       // 主工作目录还没创建（项目刚建、worktree 还没建）：现在没有文件可跟，等它出现后的下一次主工作分支变化再检查
       if (!this.loc?.exists) {
-        this.d.log?.(`[话题入库] ${integrationDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
+        this.d.log?.(`[话题入库] ${mainWorkDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
         return 0
       }
       let n = 0

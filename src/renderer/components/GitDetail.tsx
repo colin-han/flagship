@@ -154,7 +154,7 @@ export function GitDetail({ gitRef }: { gitRef: string }): React.JSX.Element {
   }
   const entry = snap.sessions.find((e) => e.session === target.session)
   if (!entry) return <div className="empty-hint">未找到该会话的 worktree</div>
-  const repo = target.rel === undefined ? entry.status : entry.status.nested.find((n) => n.rel === target.rel)
+  const repo = target.rel === undefined ? entry.status : entry.status.subRepos.find((n) => n.rel === target.rel)
   if (!repo) return <div className="empty-hint">未找到该子仓库</div>
   return <RepoDetail s={repo} mainBranch={snap.mainBranch} />
 }

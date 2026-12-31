@@ -250,4 +250,4 @@ flowchart TD
 - 归档时确认的项记进 `manifest.json` 与 `archive.json` 的 `discardedNested`。
 - `flagship_project_archive`（agent 直接归档）遇到这类内容时拒绝提交，由用户在界面上归档；有 Architect 的项目在归档确认框里逐项确认。
 
-代码：`src/main/git/nestedRisk.ts`（检查），`src/shared/nestedRisk.ts`（类型与文案），`src/renderer/components/NestedRisks.tsx`（逐项确认）。
+代码：`src/main/git/subRepoRisk.ts`（检查），`src/shared/subRepoRisk.ts`（类型与文案），`src/renderer/components/SubRepoRisks.tsx`（逐项确认）。

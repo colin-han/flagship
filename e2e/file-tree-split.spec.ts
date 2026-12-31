@@ -94,9 +94,9 @@ test('文件页：主工作分支检出在别的 worktree 时只看主工作目�
   await expect(window.getByTestId('file-tree-location-branch')).toHaveText('主工作分支 feature/x')
   // 目录是主进程解析的真实路径（macOS 上 /tmp 是 /private/tmp 的符号链接），悬停提示里是同一个路径，
   // 并注明项目的仓库目录（两者不同：文件页不浏览它）
-  const [realIntegration, realRepo] = await Promise.all([realpath(integration), realpath(repoPath)])
-  await expect(window.locator('.file-tree-location-dir')).toHaveText(realIntegration)
-  await expect(window.getByTestId('file-tree-location')).toHaveAttribute('title', `主工作分支 feature/x\n${realIntegration}\n（项目的仓库目录是 ${realRepo}，文件页不浏览它）`)
+  const [realMainWorkDir, realRepo] = await Promise.all([realpath(integration), realpath(repoPath)])
+  await expect(window.locator('.file-tree-location-dir')).toHaveText(realMainWorkDir)
+  await expect(window.getByTestId('file-tree-location')).toHaveAttribute('title', `主工作分支 feature/x\n${realMainWorkDir}\n（项目的仓库目录是 ${realRepo}，文件页不浏览它）`)
   // 点开 v6/a.md（md：渲染显示）：读到的是 feature/x 上的内容
   await window.locator('[data-path="v6/a.md"]').click()
   await expect(window.getByTestId('detail-drawer').getByTestId('file-path')).toHaveText('v6/a.md')
@@ -147,7 +147,7 @@ test('不同目录布局：项目设置「保存到仓库」提交在主工作�
   await expect(candidates).toHaveAttribute('title', 'resources/logo.svg')
   await candidates.click()
   await expect(form.locator('.icon-file-preview img').first()).toBeVisible()
-  await window.screenshot({ path: screenshotPath('integration-dir-icon-picker') })
+  await window.screenshot({ path: screenshotPath('main-work-dir-icon-picker') })
   // 手填一个只在 main 上有的路径：对主工作分支来说这个文件不存在
   await form.getByLabel('仓库内图片路径').fill('only-main-logo.svg')
   await expect(form.getByTestId('icon-file-reason')).toContainText('文件不存在：only-main-logo.svg')

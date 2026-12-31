@@ -52,7 +52,7 @@ function setup(repos: Record<string, RepoState>, registered?: Array<{ path: stri
   const host = {
     // 主工作目录（子仓库到这里的工作区里找，本机看板 TK-48）：这里的假项目两个目录是同一个
     contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', ...(registered ? { subRepos: registered === 'throw' ? [{ path: 'libs/core' }] : registered.map((r) => ({ path: r.path })) } : {}) },
-      subRepos: { repoDirs: () => (registered === 'throw' || !registered ? Promise.reject(new Error('boom')) : Promise.resolve(registered.map((r) => ({ ...r, branch: 'main' })))) }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
+      subRepos: { repoDirs: () => (registered === 'throw' || !registered ? Promise.reject(new Error('boom')) : Promise.resolve(registered.map((r) => ({ ...r, branch: 'main' })))) }, mainWorkDirLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }) }]]),
     deps: { update: { git }, gitDeps },
     watchdog: {}
   } as unknown as PatrolServiceHost
@@ -134,7 +134,7 @@ describe('登记了子仓库的项目（TK-667）', () => {
       throw new Error(`unexpected git ${args.join(' ')}`)
     }
     const host = {
-      contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', subRepos: [{ path: 'libs/web', branch: 'release' }] }, integrationLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }), subRepos: { repoDirs: async () => [{ path: 'libs/web', dir: '/elsewhere/web', branch: 'release' }] } }]]),
+      contexts: new Map([['p', { cfg: { repoPath: ROOT, mainBranch: 'main', subRepos: [{ path: 'libs/web', branch: 'release' }] }, mainWorkDirLocation: () => Promise.resolve({ dir: ROOT, branch: 'main', checkedOut: true, exists: true }), subRepos: { repoDirs: async () => [{ path: 'libs/web', dir: '/elsewhere/web', branch: 'release' }] } }]]),
       deps: { update: { git }, gitDeps: { run: () => Promise.reject(new Error('unused')), fs: { subdirs: async () => [], exists: async () => false, mtimeMs: async () => undefined } } },
       watchdog: {}
     } as unknown as PatrolServiceHost

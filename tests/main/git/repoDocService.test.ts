@@ -51,7 +51,7 @@ async function setup(artifactDir?: string) {
     r.git('commit', '-q', '-m', message)
     return r.git('rev-parse', '--short', 'HEAD').trim()
   }
-  const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.question ?? ''
+  const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.topic ?? ''
   const subjects = (): string[] => r.git('log', '--format=%s').trim().split('\n')
   const newDiscussion = async (title: string, body = ''): Promise<string> => (await board.createDiscussion({ title, body, needsUser: false, createdBy: ARCH })).id
   const migrate = () => migrateArtifacts({ cfg: () => ({ repoPath: r.repo, mainBranch: 'develop', artifactDir }), dataDir: r.dataDir, board, repoDocs: svc, git, architect: () => ARCH, now: () => now, log: (m) => logs.push(m) })
@@ -89,8 +89,8 @@ describe('话题绑定仓库文件（D-74，TK-390）', () => {
       expect(await t.svc.sync()).toBe(0)
       expect((await t.board.getDiscussion(id)).questionVersion).toBe(v1 + 1)
       // 被替换的旧版本留在历史里，带来源
-      const hist = await t.board.questionHistory(id)
-      expect(hist.at(-1)).toMatchObject({ question: '# 计划\n\n第一版', source: { kind: 'repo' } })
+      const hist = await t.board.topicHistory(id)
+      expect(hist.at(-1)).toMatchObject({ topic: '# 计划\n\n第一版', source: { kind: 'repo' } })
     },
     T
   )
@@ -455,7 +455,7 @@ describe('话题绑定仓库文件（D-74，TK-390）', () => {
       expect(r1).toMatchObject({ created: true, fileExists: true })
       const d1 = r1.discussion
       expect(d1).toMatchObject({ title: '发布计划', status: 'discussing', subscribers: [ARCH], repoPath: 'docs/plan.md', createdBy: 'user' })
-      expect(parseDiscussionBody(d1.body)).toMatchObject({ question: '# 发布计划\n正文', entries: [{ author: 'user', body: '风险一节再展开一些' }] })
+      expect(parseDiscussionBody(d1.body)).toMatchObject({ topic: '# 发布计划\n正文', entries: [{ author: 'user', body: '风险一节再展开一些' }] })
       expect(d1.repoDraft).toBeUndefined()
 
       const r2 = await t.svc.openForFile('./docs/plan.md', '再问一句', ARCH)
@@ -465,7 +465,7 @@ describe('话题绑定仓库文件（D-74，TK-390）', () => {
       const r3 = await t.svc.openForFile('docs/new-doc.md', '帮我起草一份', ARCH)
       expect(r3).toMatchObject({ created: true, fileExists: false })
       expect(r3.discussion).toMatchObject({ title: 'new-doc', repoPath: 'docs/new-doc.md', repoDraft: true })
-      expect(parseDiscussionBody(r3.discussion.body)?.question).toBe('')
+      expect(parseDiscussionBody(r3.discussion.body)?.topic).toBe('')
       await expect(t.svc.openForFile('img/logo.png', 'x', ARCH)).rejects.toThrow('只能绑定 md / html 文档')
       await expect(t.svc.openForFile('docs/plan.discussion.json', 'x', ARCH)).rejects.toThrow('不能绑定')
       expect(await t.board.listDiscussions()).toHaveLength(2) // 被拒绝的两次没有留下话题
@@ -562,7 +562,7 @@ describe('Artifact 迁移为文档话题（D-74 §7）', () => {
       expect(plan).toMatchObject({ title: '计划', status: 'settled', subscribers: [ARCH] })
       expect(plan?.repoDraft).toBeUndefined()
       expect(parseDiscussionBody(plan?.body ?? '')).toMatchObject({
-        question: '# 计划\n正文',
+        topic: '# 计划\n正文',
         entries: [
           { author: 'user', body: '历史问题' },
           { author: 'p-architect', body: '历史回答' },
@@ -640,12 +640,12 @@ describe('主工作目录与仓库目录不是同一个目录（本机看板 TK-
       clearTimer: () => undefined,
       onChange: () => undefined,
       log: (m) => logs.push(m),
-      ensureIntegration: async (loc) => {
+      ensureMainWorkDir: async (loc) => {
         await ensureWorktree(r.repo, loc.dir, { branch: loc.branch })
       }
     })
     board.beforeSettle = (id) => svc.commitDraft(id)
-    const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.question ?? ''
+    const topicOf = async (id: string): Promise<string> => parseDiscussionBody((await board.getDiscussion(id)).body)?.topic ?? ''
     const newDiscussion = (title: string, body = ''): Promise<string> => board.createDiscussion({ title, body, needsUser: false, createdBy: ARCH }).then((d) => d.id)
     /** 仓库目录（main）现在的样子：HEAD、工作区状态、全部提交、README 的内容 */
     const mainSnapshot = (): { head: string; status: string; log: string[]; readme: string } => ({

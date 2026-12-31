@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import type { ProjectConfig } from '../../shared/types'
 import { DISCUSSION_SUFFIX, mergeMessages, type ArtifactDiscussionFile, type ArtifactMessage } from '../../shared/artifacts'
 import { commitPaths, withArtifactLock, type ArtifactGitDeps } from '../artifacts/artifactGit'
-import { gitFnRunner, integrationLocationOf, type IntegrationCfg } from '../git/integrationDir'
-import { integrationDirMissing } from '../../shared/integrationDir'
+import { gitFnRunner, mainWorkDirLocationOf, type MainWorkDirCfg } from '../git/mainWorkDir'
+import { mainWorkDirMissing } from '../../shared/mainWorkDir'
 import { scanArtifacts } from '../artifacts/scan'
 import type { BoardStore } from '../store/boardStore'
 import { writeFileAtomic } from '../store/atomicFile'
@@ -24,7 +24,7 @@ const USER = 'user'
 
 export interface ArtifactMigrationDeps {
   /** worktreeRoot 可省略：省略时主工作分支没有检出的项目直接用仓库目录 */
-  cfg: () => IntegrationCfg & Pick<ProjectConfig, 'artifactDir'>
+  cfg: () => MainWorkDirCfg & Pick<ProjectConfig, 'artifactDir'>
   /** 项目数据目录 */
   dataDir: string
   board: BoardStore
@@ -67,8 +67,8 @@ export async function migrateArtifacts(d: ArtifactMigrationDeps): Promise<Artifa
   const { mainBranch, artifactDir } = d.cfg()
   const markerPath = join(d.dataDir, 'artifacts', MIGRATION_MARKER)
   if (!artifactDir || (await stat(markerPath).catch(() => undefined))) return { created: [], removed: 0, skipped: true }
-  const loc = await integrationLocationOf(d.cfg(), gitFnRunner(d.git.git))
-  if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: mainBranch }))
+  const loc = await mainWorkDirLocationOf(d.cfg(), gitFnRunner(d.git.git))
+  if (!loc.exists) throw new Error(mainWorkDirMissing({ dir: loc.dir, branch: mainBranch }))
   const repo = loc.dir
   const root = join(repo, artifactDir)
   const statePath = join(d.dataDir, 'artifacts', 'state.json')

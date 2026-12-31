@@ -15,7 +15,7 @@ export interface DiscussionEntry {
 }
 
 export interface ParsedDiscussion {
-  question: string
+  topic: string
   entries: DiscussionEntry[]
 }
 
@@ -37,15 +37,15 @@ function findLogStart(lines: readonly string[]): number {
  * 把话题正文切成正文与讨论记录区（`## 讨论记录` 标题起的全部原文，一字不改）；没有标题（格式异常）返回 null。
  * 改正文（TK-131）只能替换 question，log 原样保留。
  */
-export function splitDiscussionBody(body: string): { question: string; log: string } | null {
+export function splitDiscussionBody(body: string): { topic: string; log: string } | null {
   const lines = body.split(/\r?\n/)
   const logStart = findLogStart(lines)
   if (logStart < 0) return null
-  return { question: lines.slice(0, logStart).join('\n').trim(), log: lines.slice(logStart).join('\n') }
+  return { topic: lines.slice(0, logStart).join('\n').trim(), log: lines.slice(logStart).join('\n') }
 }
 
 /** 正文的一个历史版本（被改掉的旧版本，TK-131）。 */
-export interface QuestionVersion {
+export interface TopicVersion {
   /** 版本号：被替换掉的那一版（原始正文为 v1） */
   version: number
   /** 这个版本被改掉的时间（ISO） */
@@ -55,7 +55,7 @@ export interface QuestionVersion {
   /** 修改原因（即同次追加的讨论记录里的说明） */
   reason: string
   /** 该版本的正文全文；html 正文版本为自动摘要 */
-  question: string
+  topic: string
   /** 该版本的正文格式（D-73）：缺省 = md；html / text 版本为自动摘要，原文在 history/D-n/v<k>-<时间戳>.topic/ 里 */
   format?: 'md' | 'html' | 'text'
   /** 该版本的来源（D-74，绑定仓库文件的话题）：来自仓库提交 / 草稿 / 已入库 */
@@ -63,7 +63,7 @@ export interface QuestionVersion {
 }
 
 /** 修改正文时自动追加的讨论记录正文；界面据此识别更新正文的留言，并取出版本号。 */
-export const questionEditedText = (version: number, reason: string): string => `已更新正文（v${version}）：${reason.trim()}`
+export const topicEditedText = (version: number, reason: string): string => `已更新正文（v${version}）：${reason.trim()}`
 /** 新留言「已更新正文（v<n>）」，兼容已有数据里的「已更新主题（v<n>）」和「已修改问题陈述（v<n>）」（D-73 前写入的）。 */
 const EDITED_RE = /^已(?:更新正文|更新主题|修改问题陈述)（v(\d+)）：/
 /** 留言是更新正文的说明时返回新版本号 n，否则 undefined。 */
@@ -96,7 +96,7 @@ export function parseDiscussionBody(body: string): ParsedDiscussion | null {
     } else if (cur) cur.lines.push(line)
   }
   flush()
-  return { question, entries }
+  return { topic: question, entries }
 }
 
 /** 是否用户的发言（作者名为 user）。 */
@@ -200,7 +200,7 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 }
 
 /** 正文的一次修改（TK-297）：第 n 次修改把 before 改成 after；n 即被替换版本的版本号（历史版本 v1 → 第 1 次修改）。 */
-export interface QuestionRevision {
+export interface TopicRevision {
   n: number
   editedAt: string
   editedBy: string
@@ -218,16 +218,16 @@ export interface QuestionRevision {
  * 第 k 次修改的「修改后」是下一个历史版本的全文，最后一次修改的「修改后」是当前版本。
  * 历史为空（未修改过 / 还没加载）返回空数组。
  */
-export function questionRevisions(history: readonly QuestionVersion[], current: string, currentSource?: TopicSource): QuestionRevision[] {
+export function topicRevisions(history: readonly TopicVersion[], current: string, currentSource?: TopicSource): TopicRevision[] {
   const sorted = [...history].sort((a, b) => a.version - b.version)
   return sorted.map((h, k) => {
     const afterSource = k + 1 < sorted.length ? sorted[k + 1]?.source : currentSource
-    return { n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.question, after: sorted[k + 1]?.question ?? current, ...(afterSource ? { afterSource } : {}), ...(h.source ? { beforeSource: h.source } : {}) }
+    return { n: h.version, editedAt: h.editedAt, editedBy: h.editedBy, reason: h.reason, before: h.topic, after: sorted[k + 1]?.topic ?? current, ...(afterSource ? { afterSource } : {}), ...(h.source ? { beforeSource: h.source } : {}) }
   })
 }
 
 /** 更新正文的留言（含旧版「已修改问题陈述」）里的原因；不是这种留言返回 undefined。 */
-export function questionEditedReason(entryBody: string): string | undefined {
+export function topicEditedReason(entryBody: string): string | undefined {
   const m = EDITED_RE.exec(entryBody)
   return m ? entryBody.slice(m[0].length).trim() : undefined
 }

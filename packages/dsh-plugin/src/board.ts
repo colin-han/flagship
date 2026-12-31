@@ -8,7 +8,7 @@ import {
   markdownConclusion,
   parseDiscussionBody,
   questionComments,
-  questionEditedText,
+  topicEditedText,
   quickUpgradeNote,
   renderFormBlock,
   replyStatus,
@@ -158,13 +158,13 @@ export class WorkspaceBoard {
       const parts = splitDiscussionBody(doc.body)
       if (!parts) throw new Error(`话题 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改正文`)
       const next = content.replace(/\r\n/g, '\n').trim()
-      if (next === parts.question) throw new Error('新的正文与当前内容相同，没有修改')
-      if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
+      if (next === parts.topic) throw new Error('新的正文与当前内容相同，没有修改')
+      if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.topic !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = this.now()
-      doc.history = [...(doc.history ?? []), { version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), content: parts.question }]
-      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${discussionEntry(now, author, questionEditedText(version, reason))}`
+      doc.history = [...(doc.history ?? []), { version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), content: parts.topic }]
+      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${discussionEntry(now, author, topicEditedText(version, reason))}`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
       await this.save(doc)
@@ -187,7 +187,7 @@ export class WorkspaceBoard {
     }
     if (markdownConclusion(d) === undefined) {
       if (text === '') throw new Error('定论前要写结论：正文里还没有「结论」段')
-      const topic = splitDiscussionBody(d.body)?.question ?? ''
+      const topic = splitDiscussionBody(d.body)?.topic ?? ''
       await this.updateTopic(id, USER_AUTHOR, `${topic.trimEnd()}\n\n${CONCLUSION_HEADING}\n\n${text}`, '用户在话题 tab 里写下结论并定论')
     }
     return (await this.reply(id, USER_AUTHOR, note.trim() || '定论。', 'settled')).discussion

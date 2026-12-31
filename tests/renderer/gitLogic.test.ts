@@ -4,7 +4,7 @@ import { cwdSignature, entryTone, fetchedLabel, formatDiff, gitAttention, gitSes
 
 const zero = { staged: 0, modified: 0, untracked: 0, conflicted: 0 }
 const repo = (o: Partial<RepoStatus> = {}): RepoStatus => ({ path: '/w', branch: 'b', counts: zero, files: [], ...o })
-const entry = (o: Partial<WorktreeStatus> = {}, cwdKind: GitSessionEntry['cwdKind'] = 'worktree'): GitSessionEntry => ({ session: 's', role: 'r', cwdKind, status: { ...repo(), nested: [], ...o } })
+const entry = (o: Partial<WorktreeStatus> = {}, cwdKind: GitSessionEntry['cwdKind'] = 'worktree'): GitSessionEntry => ({ session: 's', role: 'r', cwdKind, status: { ...repo(), subRepos: [], ...o } })
 
 describe('summarizeCounts', () => {
   it('干净为 ✓，否则列出非零项', () => {
@@ -31,7 +31,7 @@ describe('行颜色', () => {
     expect(rowTone(repo({ counts: { ...zero, modified: 1 } }), 'worktree')).toBe('normal')
     expect(rowTone(repo(), 'integration')).toBe('normal')
     const nested = { ...repo({ counts: { ...zero, conflicted: 2 } }), rel: 'backend/x' }
-    expect(entryTone(entry({ nested: [nested] }))).toBe('conflict')
+    expect(entryTone(entry({ subRepos: [nested] }))).toBe('conflict')
     expect(gitAttention([entry(), entry({ counts: { ...zero, conflicted: 1 } }), entry({ error: 'e' })])).toBe(2)
   })
 })

@@ -44,7 +44,7 @@ const REAL_PROCESS_FILES = [
   // `flagship events`：真实磁盘上只读打开数据库
   'tests/main/external/events.test.ts',
   // 一次性审查：真实 git + 假 claude 进程（TK-556）
-  'tests/main/review/decisionReview.test.ts',
+  'tests/main/review/mergeReview.test.ts',
   // 调研助手的脚本沙箱与 git 只读查询：真实 sandbox-exec、真实 git
   'tests/main/research/sandbox.test.ts',
   // 建项目助手的受限 git 查询读不出已提交的密钥文件：真实 git（TK-740）
@@ -72,17 +72,17 @@ const BOTH_GROUPS_FILES = [
   'tests/main/git/appMerger.test.ts',
   'tests/main/git/appMergerSubRepos.test.ts',
   'tests/main/git/branchPush.test.ts',
-  'tests/main/git/nestedRisk.test.ts',
+  'tests/main/git/subRepoRisk.test.ts',
   'tests/main/git/subRepoMerge.test.ts',
   'tests/main/git/subRepoMounts.test.ts',
   'tests/main/git/subRepoSessions.test.ts',
   'tests/main/git/subRepoClone.test.ts',
   'tests/main/git/repoBranch.test.ts',
-  'tests/main/git/mainTasks.test.ts',
+  'tests/main/git/parentTasks.test.ts',
   'tests/main/git/quickChange.test.ts',
   'tests/main/git/repoDocService.test.ts',
-  'tests/main/git/integrationFiles.test.ts',
-  'tests/main/git/integrationDir.test.ts',
+  'tests/main/git/mainWorkDirFiles.test.ts',
+  'tests/main/git/mainWorkDir.test.ts',
   'tests/main/git/reviewLanding.test.ts',
   'tests/main/git/reviewService.test.ts',
   'tests/main/git/artifactGit.test.ts',

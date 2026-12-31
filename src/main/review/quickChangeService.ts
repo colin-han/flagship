@@ -7,7 +7,7 @@ import { tierOf } from '../../shared/mergeChecks'
 import { checksBlockMerge, FILES_PLACEHOLDER, filesPlaceholderQuoted, fillFiles, QUICK_LINE_LIMIT, QUICK_MAX_FILES, quickSizeOf, sameChanges, testsToRun } from '../../shared/review/quickChange'
 import type { ReviewApproval, ReviewCheckRun, ReviewChecks, ReviewFileInfo, ReviewVersion } from '../../shared/review/types'
 import type { GitResult } from '../artifacts/artifactGit'
-import { dropReviewBranch, worktreeBranches, type LandingResult } from '../git/reviewLanding'
+import { dropMergeBranch, worktreeBranches, type LandingResult } from '../git/reviewLanding'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import { mergeHeadOf, mergeLatest, undoMerge, type SyncRecord } from './branchSync'
@@ -198,7 +198,7 @@ export class QuickChangeService {
   /** 改动分支不再需要了：检出它的目录停到 at 上（有未提交改动就不动它），再删掉分支。失败不影响结果。 */
   private async dropBranch(branch: string, at: string): Promise<void> {
     try {
-      await dropReviewBranch({ git: this.d.git, exists: async () => false, now: this.d.now }, this.d.repo().path, branch, at, await this.dirOf(branch))
+      await dropMergeBranch({ git: this.d.git, exists: async () => false, now: this.d.now }, this.d.repo().path, branch, at, await this.dirOf(branch))
     } catch (e) {
       this.d.log(`[直改] 清理分支 ${branch} 失败：${errText(e)}`)
     }

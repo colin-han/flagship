@@ -57,7 +57,7 @@ export function assertCloseReason(body: string): void {
 }
 
 /** md 正文里的结论段（`## 结论` 下的非空文字）；没有返回 undefined。html 正文由宿主读主文件后用 conclusionOfHtml。 */
-export const markdownConclusion = (d: Pick<Discussion, 'body'>): string | undefined => conclusionOfMarkdown(splitDiscussionBody(d.body)?.question ?? '')
+export const markdownConclusion = (d: Pick<Discussion, 'body'>): string | undefined => conclusionOfMarkdown(splitDiscussionBody(d.body)?.topic ?? '')
 
 /**
  * 定论（settled，D-95）前正文末尾必须有非空的结论段；已经是 settled 的再次定论不检查。
