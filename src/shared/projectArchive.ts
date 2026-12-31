@@ -2,10 +2,10 @@
  * 项目归档：释放磁盘空间（D-69，docs/requirements/project-archive.md）——主进程与界面共用的类型与纯函数。
  */
 
-import type { NestedRisk } from './nestedRisk'
+import type { SubRepoRisk } from './subRepoRisk'
 
 /** 归档时用户确认「不要了」的子仓库内容（记进清单与 archive.json）。 */
-export type ArchiveDiscardedNested = Pick<NestedRisk, 'worktree' | 'repo' | 'kind' | 'count' | 'details'>
+export type ArchiveDiscardedSubRepo = Pick<SubRepoRisk, 'worktree' | 'repo' | 'kind' | 'count' | 'details'>
 
 /** 预检时一个 worktree 的情况。 */
 export interface ArchiveWorktreeInfo {
@@ -44,7 +44,7 @@ export interface ArchivePreview {
   /** 目标卷剩余空间（字节） */
   freeBytes: number
   /** 子仓库里删除 worktree 会丢的内容（TK-665）；逐项确认后才能归档 */
-  risks?: NestedRisk[]
+  risks?: SubRepoRisk[]
 }
 
 /** 归档时保存下来的未提交改动（TK-521；路径都是压缩包内的相对路径）。 */
@@ -116,7 +116,7 @@ export interface ArchiveManifest {
   /** 归档时要清理（删除）的路径（version 3 起，只作记录，恢复时不重建） */
   cleanup?: Array<{ path: string; reason: string }>
   /** 子仓库里用户确认不要了的内容（没有时缺省） */
-  discardedNested?: ArchiveDiscardedNested[]
+  discardedNested?: ArchiveDiscardedSubRepo[]
 }
 
 /** 归档后项目数据目录里的 archive.json（界面展示用，不必解包）。 */
@@ -139,7 +139,7 @@ export interface ArchiveInfo {
   /** 已清理（删除）的路径 */
   cleaned?: string[]
   /** 子仓库里用户确认不要了的内容 */
-  discardedNested?: ArchiveDiscardedNested[]
+  discardedNested?: ArchiveDiscardedSubRepo[]
 }
 
 export interface ArchiveResult {

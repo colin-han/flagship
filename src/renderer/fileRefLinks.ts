@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { absPathRegex, extractFileCandidates, fileRefOf, normalizeFileRef } from '@shared/fileRefs'
 import { REF_HREF_PREFIX } from './refLinks'
 import { useStore } from './store'
-import { fileRootOf, useIntegrationDir } from './integrationDir'
+import { fileRootOf, useMainWorkDir } from './mainWorkDir'
 
 /**
  * Markdown 里的文件引用（TK-488）：行内代码 / 链接地址 / 主工作目录绝对路径指向「主工作目录里真实存在的文件」时变成可点击链接，
  * 点击在详情面板预览（`file:<相对路径>[:行号]`）。存在性由主进程批量校验并缓存（只读，限定在主工作目录内），校验通过前保持原样文字。
- * 「主工作目录的绝对路径」的根目录由主进程解析后给出（integrationDir.ts，本机看板 TK-47）：它是检出主工作分支的目录，
+ * 「主工作目录的绝对路径」的根目录由主进程解析后给出（mainWorkDir.ts，本机看板 TK-47）：它是检出主工作分支的目录，
  * 不一定是项目的仓库目录 repoPath（仓库目录检出的是仓库默认分支时两者不同）。
  */
 
@@ -60,7 +60,7 @@ export interface FileRefContext {
 export function useFileRefContext(markdown: string): FileRefContext {
   const slug = useStore((s) => s.currentSlug)
   const projectRepoPath = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.repoPath)
-  useIntegrationDir(slug ?? '')
+  useMainWorkDir(slug ?? '')
   const repoRoot = slug === null ? undefined : fileRootOf(slug, projectRepoPath)
   const [version, setVersion] = useState(0)
   const candidates = useMemo(() => (slug === null ? [] : extractFileCandidates(markdown, repoRoot)), [markdown, repoRoot, slug])

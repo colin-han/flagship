@@ -1,4 +1,4 @@
-import { IntegrationSetupRow } from './IntegrationSetupRow'
+import { MainWorkDirSetupRow } from './MainWorkDirSetupRow'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
 import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
 import { useEffect, useRef, useState } from 'react'
@@ -348,7 +348,7 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1；在主工作目录里运行时另有 FLAGSHIP_INTEGRATION=1（子仓库的同名分支可能已被别的目录检出，此时可改用 git worktree add --detach）。主工作目录新建后自动执行；已存在而没执行过的，打开项目时补跑一次（仓库目录除外），失败不自动重试。"
               />
-              <IntegrationSetupRow />
+              <MainWorkDirSetupRow />
             </section>
           ) : null}
 

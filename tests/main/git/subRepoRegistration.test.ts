@@ -2,11 +2,11 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { GitResultFn } from '../../../src/main/git/integrationDir'
+import type { GitResultFn } from '../../../src/main/git/mainWorkDir'
 import { registrationCheck, type SubRepoPlaces } from '../../../src/main/git/subRepoMerge'
 
 /**
- * 设置页对子仓库的核对（TK-702 / TK-705）：只提示，复用 mounted / sharedRepo 的规则。假 git，不启动真实进程。
+ * 设置页对子仓库的核对（TK-702 / TK-705）：只提示，复用 mounted / subRepoSource 的规则。假 git，不启动真实进程。
  * 目录与路径都是占位的（/repo、worker 名 worker-1 / worker-2），不写任何真实项目。
  */
 

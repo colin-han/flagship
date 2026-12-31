@@ -312,7 +312,7 @@ export class TaskCycleService {
    * 正在同步时给它留着 worker，同步完马上派；短时间内同步不了的，worker 先去做别的。
    */
   private async planWithMains(ctx: ProjectContext, input: DispatchInput): Promise<DispatchPlan> {
-    await ctx.mainTasks.check()
+    await ctx.parentTasks.check()
     const skipped = new Map<string, string>()
     const passed = new Set<string>()
     for (;;) {
@@ -321,7 +321,7 @@ export class TaskCycleService {
       const before = skipped.size
       for (const { taskId } of plan.assignments) {
         if (passed.has(taskId)) continue
-        const hold = await ctx.mainTasks.gate({ id: taskId })
+        const hold = await ctx.parentTasks.gate({ id: taskId })
         if (!hold) passed.add(taskId)
         else if (hold.skip) skipped.set(taskId, hold.reason)
         else held.set(taskId, hold.reason)

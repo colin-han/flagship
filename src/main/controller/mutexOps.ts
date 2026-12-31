@@ -734,7 +734,7 @@ export class MutexOps {
 
   /** 父任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
   private async taskHeld(c: Candidate): Promise<boolean> {
-    return c.held === undefined && (await c.ctx.mainTasks.gate(c.task)) !== undefined
+    return c.held === undefined && (await c.ctx.parentTasks.gate(c.task)) !== undefined
   }
 
   private async fifoPass(): Promise<void> {

@@ -140,19 +140,29 @@
 | **模型 Profile** | Model Profile | `profile` | 一套命名的模型配置 | |
 | **模型槽位** | Model Slot | `profileSlot` | Profile 里给某类会话用的位置 | |
 
-## 9. 和英文名对不上、要改的变量名
+## 9. 已改名的变量名（查旧提交用）
 
-| 现在 | 改成 | 说明 |
+TK-718 改过的名字。左边是旧名，右边是现在的名字；文件名同样改过（如 `git/integrationDir.ts` → `git/mainWorkDir.ts`）。
+
+| 旧名 | 现在 | 说明 |
 |---|---|---|
-| `integrationDir`、`integrationLocation`、`integrationSetup`、`integrationDirty` 等约 60 个 | `mainWorkDir…` | 「集成目录」已改名为主工作目录 |
-| `mainTasks`、`MainTaskInfo`、`assertMainTaskSetter` 等约 10 个 | `parentTask…` | 「主任务」已改名为父任务 |
-| `reviewBranch`、`reviewBranchName`、`cleanupReviewBranches` 等 | `mergeBranch…` | 指合并临时分支，和「审查」无关 |
-| `questionVersion` 等指话题正文的 | `topicVersion…` | 正文原来叫「问题陈述」；指提问评论的 `question` 不改 |
-| `decisionReview` 等指合并审查的 | `mergeReview…` | |
+| `integrationDir`、`integrationLocation`、`integrationSetup`、`integrationDirty` 等 | `mainWorkDir…` | 「集成目录」已改名为主工作目录 |
+| `mainTasks`、`MainTaskInfo`、`assertMainTaskSetter`、`mainStepOf`、`planMainReconcile`、`MainTaskLine`、`mainTag` 等 | `parentTask…`、`parentStepOf`、`planParentReconcile`、`ParentTaskStatusLine`、`parentTag` | 「主任务」已改名为父任务 |
+| `reviewBranchName`、`cleanupReviewBranches`、`taskOfReviewBranch`、`dropReviewBranch` 等 | `mergeBranch…` | 指合并临时分支，和「审查」无关 |
+| `QuestionVersion`、`questionRevisions`、`questionHistory`、`questionEditedText`、`editQuestion`、解析结果的 `question` 字段等 | `TopicVersion`、`topic…` | 正文原来叫「问题陈述」；指提问评论的 `question` 不改 |
+| `decisionReview`、`decisionDiff`、`decisionEvidence`、`decisionVerdict` 等 | `mergeReview…` | 都属于合并审查 |
 | `sharedRepo` | `subRepoSource` | |
-| `nestedRisk`、`findNestedRepos` 等指子仓库的 | `subRepo…` | |
+| `nestedRisk`、`findNestedRepos`、`NestedRepoStatus`、状态里的 `nested` 字段等 | `subRepoRisk`、`findSubRepos`、`SubRepoStatus`、`subRepos` | |
 
-统一时会再逐个核对，新发现的按同样规则处理。
+下面这些旧写法还在，是因为会写进磁盘，属于固定标识：
+
+| 名字 | 写在哪里 |
+|---|---|
+| 话题的 `questionVersion` 字段（DSH 插件接口同名） | 话题数据文件 |
+| `app-merge.json` 里的 `reviewBranch`、`shared`（读写它们的代码里，同名变量也保留） | 合并进度文件 |
+| 归档清单的 `discardedNested` 字段 | 归档清单 |
+| 任务的 `main` 字段（父任务信息） | 任务数据文件 |
+| 事件的 `integration_setup`、通知键 `integration-setup`、记录文件 `integration-setup.json` | 时间线、通知、数据目录 |
 
 ## 10. 不改的固定标识
 

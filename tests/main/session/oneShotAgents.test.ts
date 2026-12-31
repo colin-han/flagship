@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { researchArgs } from '../../../src/main/research/prompt'
-import { parseDiff } from '../../../src/main/review/decisionDiff'
+import { parseDiff } from '../../../src/main/review/mergeReviewDiff'
 import { readOnlyArgs, recoverOneShots, requireResult, runClaude, runningOneShots, runOneShot, type ClaudeSpawn } from '../../../src/main/session/oneShotClaude'
 
 // 重启后清理要查 ps、结束进程：换成假的

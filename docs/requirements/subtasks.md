@@ -113,7 +113,7 @@ flowchart TD
 
 ## 6. 实现说明（TK-573）
 
-**数据**：`BoardTask` 上加 `parentId`（所属父任务）、`main`（父任务：是否尝试性、确认话题、同步问题）、`syncFix`（子任务要先解决的同步问题）。父任务所处的步骤不单独存，由它和子任务的状态推算（`packages/board-core/src/mainTasks.ts` 的 `mainStepOf`），重启后不会对不上：
+**数据**：`BoardTask` 上加 `parentId`（所属父任务）、`main`（父任务：是否尝试性、确认话题、同步问题）、`syncFix`（子任务要先解决的同步问题）。父任务所处的步骤不单独存，由它和子任务的状态推算（`packages/board-core/src/parentTasks.ts` 的 `mainStepOf`），重启后不会对不上：
 
 ```mermaid
 stateDiagram-v2
@@ -134,7 +134,7 @@ stateDiagram-v2
 
 **同步主工作分支**
 
-- 派单前过一道门槛（`src/main/review/mainTasks.ts` 的 `gate`）：父任务分支已含主工作分支最新提交就直接派；否则交给合并队列同步，这一轮先不派。父任务分支在第一次派子任务时建立。
+- 派单前过一道门槛（`src/main/review/parentTasks.ts` 的 `gate`）：父任务分支已含主工作分支最新提交就直接派；否则交给合并队列同步，这一轮先不派。父任务分支在第一次派子任务时建立。
 - 同步与合并在同一个队列里逐个处理，互不覆盖。同步在父任务目录里做（见下文），不占用合并目录。检查用项目设置里的「直改检查」（没有设置时按改动选档），flagship 是 lint 和类型检查。
 - 有冲突或检查没过：记在接手的子任务上（`syncFix`），其他子任务等它。worker 在任务分支上合入主工作分支、解决后先请求合并一次；合入后任务回到执行中，接着做本来的内容。验收前遇到的，由验收人直接在父任务分支上解决。
 

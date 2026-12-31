@@ -17,7 +17,7 @@ import type {
 import { isTaskLevel, legacyLevel, levelOf, levelText, type TaskLevel } from '../../shared/dispatchRules'
 import { commentClosedReason, isDeliveryPending } from '../../shared/comments'
 import { setTaskStatus, unassign } from './taskStatus'
-import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, mainStepOf, needsConfirm, planMainReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, questionEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type QuestionVersion, type StoragePort, isTaskClosed, hasUnfinishedWork, isTaskFinished, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
+import { DISCUSSION_READS_FILE, InvalidTransitionError, USER_AUTHOR, activePhase, answeredForms, assertAcceptsSubtask, isUntouched, parentStepOf, needsConfirm, planParentReconcile, readyToVerify, parseAnswer, parseDiscussionBody, assertBlockedCondition, assertCloseReason, assertTransition, canComment, dependencyState, discussionEntry, formatMinute, initialReads, isHeldByPhase, normalizeDiscussionIds, normalizeTargetDate, parseEntryTime, parseNotBefore, parseReadsFile, noteSuffix, planBlockedReconcile, topicEditedText, quickUpgradeNote, readValueAfterMarkRead, readValueAfterMarkUnread, replyStatus, requireReleaseReason, serializeReadsFile, slugify, sortPhases, splitDiscussionBody, validateDependsOn, waitingText, withPendingQuestions, type DiscussionReads, type TopicVersion, type StoragePort, isTaskClosed, hasUnfinishedWork, isTaskFinished, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
 import { isAppActor } from '../../shared/actors'
 import type { TopicSource } from '../../shared/discussionRepo'
 import { copyTopicDir, dirExists, loadTopicFiles, readTextTopicFile, removeTopicDir, replaceTopicDir, topicMainOf, topicMainOfDir, topicSummary, type TopicFile, type TopicFileInput } from './discussionTopic'
@@ -387,7 +387,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     })
   }
 
-  private questionHistoryDir(id: string): string {
+  private topicHistoryDir(id: string): string {
     return join(this.discussionsDir, 'history', id)
   }
 
@@ -413,14 +413,14 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   /** 历史版本里 html 正文的目录（`history/D-n/v<k>-<时间戳>.topic/`）；找不到返回 undefined。 */
   async topicVersionDir(id: string, version: number): Promise<string | undefined> {
-    const dir = this.questionHistoryDir(id)
+    const dir = this.topicHistoryDir(id)
     const names = await readdir(dir).catch(() => [] as string[])
     const name = names.filter((n) => n.startsWith(`v${version}-`) && n.endsWith('.topic')).sort().at(-1)
     return name === undefined ? undefined : join(dir, name)
   }
 
   /**
-   * 修改话题的正文（D-73，原 editQuestion，TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
+   * 修改话题的正文（D-73，原 editTopic，TK-131）：只替换 `## 讨论记录` 之前的部分，讨论记录区原样保留；
    * 同一次写入里以 author 的身份追加一条「已更新正文（v<n>）：<reason>」留言；旧版本先存入 history（不入仓库）。
    * - md：`content` 是新的正文全文；
    * - html：`files` 是完整的 topic 目录内容（须含 index.html，整体替换旧目录）；文件里正文部分写自动摘要，frontmatter 记 `topicFormat: html`；
@@ -459,22 +459,22 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         next = topicSummary((files.find((f) => f.path === main) as { data: Buffer }).data.toString('utf8'))
       } else {
         next = input.format === 'md' ? input.content.replace(/\r\n/g, '\n').trim() : ''
-        if (prevFormat === 'md' && next === parts.question) throw new Error('新的正文与当前内容相同，没有修改')
+        if (prevFormat === 'md' && next === parts.topic) throw new Error('新的正文与当前内容相同，没有修改')
         // md 正文里不能有会被当成「讨论记录」起点的内容（如未闭合的代码块、单独一行的同名标题），否则全文无法再切分
-        if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
+        if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.topic !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
       }
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = new Date()
       // 先保存旧版本（失败则不改话题）：v<被替换的版本号>-<时间戳>.md 是该版本的元数据与正文（html / 旧的 text 为摘要），它们另存整个 topic 目录
-      const hist = this.questionHistoryDir(id)
+      const hist = this.topicHistoryDir(id)
       await mkdir(hist, { recursive: true })
       const stamp = now.toISOString().replace(/[-:.]/g, '')
       const topicDir = this.topicDir(id)
       if (prevFormat !== 'md' && (await dirExists(topicDir))) await copyTopicDir(topicDir, join(hist, `v${prev}-${stamp}.topic`))
       await writeFileAtomic(
         join(hist, `v${prev}-${stamp}.md`),
-        serializeDoc(stripUndefined({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat, source: doc.topicSource }), parts.question)
+        serializeDoc(stripUndefined({ version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), format: prevFormat, source: doc.topicSource }), parts.topic)
       )
       if (files) {
         await mkdir(join(this.discussionsDir, id), { recursive: true })
@@ -485,7 +485,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         delete doc.topicFormat
       }
       const prior = `${next}\n\n${parts.log.trimEnd()}\n`
-      const note = { at: formatMinute(now), author, body: questionEditedText(version, reason) }
+      const note = { at: formatMinute(now), author, body: topicEditedText(version, reason) }
       doc.body = opts.silent ? prior : `${prior}\n### ${note.at} · ${author}\n\n${note.body}\n`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
@@ -499,29 +499,29 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   }
 
   /** 旧名：修改话题正文 = 更新 md 正文（discussion_edit_question 别名）。 */
-  editQuestion(id: string, author: string, question: string, reason: string): Promise<Discussion> {
-    return this.updateTopic(id, author, { format: 'md', content: question }, reason)
+  editTopic(id: string, author: string, topic: string, reason: string): Promise<Discussion> {
+    return this.updateTopic(id, author, { format: 'md', content: topic }, reason)
   }
 
   /** 正文的历史版本（被改掉的旧版本），按版本号升序；没有修改过返回空数组。 */
-  async questionHistory(id: string): Promise<QuestionVersion[]> {
+  async topicHistory(id: string): Promise<TopicVersion[]> {
     await this.readDiscussion(id) // 话题不存在时报错
     let names: string[]
     try {
-      names = await readdir(this.questionHistoryDir(id))
+      names = await readdir(this.topicHistoryDir(id))
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw err
     }
-    const out: QuestionVersion[] = []
+    const out: TopicVersion[] = []
     for (const n of names.filter((x) => /^v\d+-.*\.md$/.test(x))) {
-      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string; format?: string; source?: TopicSource }>(await readFile(join(this.questionHistoryDir(id), n), 'utf8'))
+      const { meta, body } = parseDoc<{ version: number; editedAt: string; editedBy: string; reason: string; format?: string; source?: TopicSource }>(await readFile(join(this.topicHistoryDir(id), n), 'utf8'))
       out.push({
         version: Number(meta.version),
         editedAt: String(meta.editedAt),
         editedBy: String(meta.editedBy),
         reason: String(meta.reason ?? ''),
-        question: body.trim(),
+        topic: body.trim(),
         ...(meta.format === 'html' || meta.format === 'text' ? { format: meta.format } : {}),
         ...(meta.source ? { source: meta.source } : {})
       })
@@ -590,7 +590,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     const d = await this.getDiscussion(id)
     if (d.topicFormat === 'html') return { format: 'html', dir: this.topicDir(id) }
     if (d.topicFormat === 'text') return { format: 'text', dir: this.topicDir(id), content: (await readTextTopicFile(this.topicDir(id))) ?? '' }
-    return { format: 'md', content: splitDiscussionBody(d.body)?.question ?? '' }
+    return { format: 'md', content: splitDiscussionBody(d.body)?.topic ?? '' }
   }
 
   /**
@@ -921,7 +921,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     await mkdir(this.tasksDir, { recursive: true })
     return withLock(this.lockFile, async () => {
       const parentId = input.parentId?.trim() || undefined
-      if (parentId !== undefined || input.tentative !== undefined) this.assertMainTasksAllowed()
+      if (parentId !== undefined || input.tentative !== undefined) this.assertParentTasksAllowed()
       if (parentId !== undefined && input.tentative !== undefined) throw new Error('只有一层：子任务不能同时是父任务，尝试性标记只用于父任务')
       if (input.selfAssign && (parentId !== undefined || input.tentative !== undefined)) throw new Error('父任务和子任务都由 app 派单，不能用 selfAssign')
       if (parentId !== undefined) assertAcceptsSubtask(parentId, await this.listTasks())
@@ -971,10 +971,10 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
   /** 父任务取消、或验收途中加了子任务，从负责人手里收回的任务；由宿主设置，通知负责人 */
   onTaskWithdrawn?: (id: string, owner: string, why: string) => void
   /** 不能用父任务 / 子任务的原因（没有打开「app 自动合并」）；由宿主设置 */
-  mainTasksUnsupported?: () => string | undefined
+  parentTasksUnsupported?: () => string | undefined
 
-  private assertMainTasksAllowed(): void {
-    const why = this.mainTasksUnsupported?.()
+  private assertParentTasksAllowed(): void {
+    const why = this.parentTasksUnsupported?.()
     if (why !== undefined) throw new Error(why)
   }
 
@@ -1372,12 +1372,12 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
     if (doc.main) {
       if (doc.main.tentative === tentative) return undefined
       if (!tentative && actor !== USER_AUTHOR) throw new Error(`${doc.id} 是尝试性的父任务，只有用户可以改回普通`)
-      const step = mainStepOf(doc, await this.listTasks())
+      const step = parentStepOf(doc, await this.listTasks())
       if (step === 'landing' || step === 'merged' || step === 'cancelled') throw new Error(`父任务 ${doc.id} ${step === 'landing' ? '正在合回主工作分支' : '已收尾'}，不能再改尝试性标记`)
       doc.main.tentative = tentative
       return tentative ? '改为尝试性：合回主工作分支前要由用户确认' : '改为普通：验收通过后自动合回主工作分支'
     }
-    this.assertMainTasksAllowed()
+    this.assertParentTasksAllowed()
     if (doc.parentId !== undefined) throw new Error(`${doc.id} 是 ${doc.parentId} 的子任务，尝试性标记只用于父任务`)
     if (!isUntouched(doc)) throw new Error(`${doc.id} 已经开工，不能再改成父任务`)
     doc.main = { tentative }
@@ -1386,7 +1386,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   /** 把还没开工的普通任务改成子任务；返回父任务号。须在锁内调用。 */
   private async applyParent(doc: Task, parentId: string, dependsOn: readonly string[] | undefined): Promise<string> {
-    this.assertMainTasksAllowed()
+    this.assertParentTasksAllowed()
     if (parentId === '' || doc.parentId !== undefined) throw new Error(`${doc.id} ${doc.parentId === undefined ? '不是子任务' : `已经是 ${doc.parentId} 的子任务，不能改到别处`}`)
     if (doc.main) throw new Error(`${doc.id} 是父任务，不能再做别人的子任务（只有一层）`)
     if (!isUntouched(doc)) throw new Error(`${doc.id} 已经开工，不能再改成子任务`)
@@ -1580,7 +1580,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
 
   /** 父任务与子任务之间跟着变的状态；返回改动的任务号。须在锁内调用。 */
   private async reconcileMains(actor: string): Promise<string[]> {
-    const actions = planMainReconcile(await this.listTasks())
+    const actions = planParentReconcile(await this.listTasks())
     for (const a of actions) {
       const { path, doc } = await this.readTask(a.id)
       const now = new Date()

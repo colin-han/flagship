@@ -2,8 +2,8 @@ import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { SubRepoConfig } from '../../shared/subRepos'
 import type { DirGate } from './dirGate'
-import { parseWorktreeList, type GitResultFn } from './integrationDir'
-import { CLONE_HINT, dirtyFiles, dirtyText, planFill, sharedRepo, type FillTarget, type SubRepoPlaces } from './subRepoMerge'
+import { parseWorktreeList, type GitResultFn } from './mainWorkDir'
+import { CLONE_HINT, dirtyFiles, dirtyText, planFill, subRepoSource, type FillTarget, type SubRepoPlaces } from './subRepoMerge'
 import { mountSubRepo, onRef } from './subRepoMounts'
 import { startPoint, type StartPoint } from './subRepoStart'
 
@@ -71,7 +71,7 @@ export interface KnownDir {
 export async function releaseTaskBranch(git: GitResultFn, gate: DirGate, o: { mine: string; dirs: readonly KnownDir[]; places: SubRepoPlaces; all: readonly SubRepoConfig[]; taskBranch: string }): Promise<Record<string, string>> {
   const problems: Record<string, string> = {}
   for (const repo of o.all) {
-    const shared = await sharedRepo(git, o.places.base, o.places.sessions, repo.path)
+    const shared = await subRepoSource(git, o.places.base, o.places.sessions, repo.path)
     if (shared === undefined) continue
     const at = parseWorktreeList((await git(shared, ['worktree', 'list', '--porcelain'])).stdout).find((w) => w.branch === o.taskBranch)?.dir
     if (at === undefined || at === path.join(o.mine, repo.path)) continue

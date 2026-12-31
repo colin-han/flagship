@@ -15,9 +15,9 @@ import type { ProjectConfig } from '../shared/types'
 import { tokenMatches, type ToolContext } from './mcp/mcpServer'
 
 import { WorktreeSetupService } from './git/worktreeSetup'
-import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
-import { IntegrationSetupOps } from './controller/integrationSetupOps'
-import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
+import { MainWorkDirDirtyOps } from './controller/mainWorkDirDirtyOps'
+import { MainWorkDirSetupOps } from './controller/mainWorkDirSetupOps'
+import { collectDirtyDetail, formatDirtyDetail } from './git/mainWorkDirDirty'
 import { realArtifactGitDeps, realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
@@ -171,8 +171,8 @@ export class AppController {
   readonly backgroundIdle: BackgroundIdleCloser
   readonly contexts_: ContextFactory
   /** 主工作目录不干净的明细与隔离区（TK-487） */
-  readonly integrationDirty: IntegrationDirtyOps
-  readonly integrationSetup: IntegrationSetupOps
+  readonly mainWorkDirDirty: MainWorkDirDirtyOps
+  readonly mainWorkDirSetup: MainWorkDirSetupOps
   readonly ptyHub: PtyHub
   /** 「去信任」临时终端（TK-254） */
   readonly trustTerminals: TrustTerminalService
@@ -317,8 +317,8 @@ export class AppController {
     })
     // 总览的“状态变化”通知覆盖任务 / 计划任务 / Monitor / 会话 / 窗口开关：不新增轮询
     this.overview.onChange(() => void this.backgroundIdle.check())
-    this.integrationDirty = new IntegrationDirtyOps(this)
-    this.integrationSetup = new IntegrationSetupOps(this)
+    this.mainWorkDirDirty = new MainWorkDirDirtyOps(this)
+    this.mainWorkDirSetup = new MainWorkDirSetupOps(this)
     this.contexts_ = new ContextFactory(this)
     this.baseEnv = deps.baseEnv ?? process.env
     const sessionEnv = buildSessionEnv(this.baseEnv, deps.settings.sessionEnv)
@@ -367,12 +367,12 @@ export class AppController {
       paths: deps.paths,
       run: deps.worktreeSetup,
       env: this.baseEnv,
-      prepare: async (cfg, role, dir, integration) => {
+      prepare: async (cfg, role, dir, isMainWorkDir) => {
         // 父任务目录、全量测试目录、验证目录只支持主仓库
-        if (!integration && role !== MERGE_DIR_NAME && !cfg.sessions.some((s) => s.role === role)) return
+        if (!isMainWorkDir && role !== MERGE_DIR_NAME && !cfg.sessions.some((s) => s.role === role)) return
         // 正在创建的项目还没有上下文，子仓库的本体都在仓库目录里
         const places = (await this.contexts.get(cfg.slug)?.subRepos.places()) ?? { base: [cfg.repoPath], sessions: [] }
-        const r = await mountBeforeSetup((deps.artifactGit ?? realArtifactGitDeps()).git, { root: dir, integration, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places })
+        const r = await mountBeforeSetup((deps.artifactGit ?? realArtifactGitDeps()).git, { root: dir, isMainWorkDir: isMainWorkDir, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places })
         for (const [path, why] of Object.entries(r.problems)) console.warn(`[子仓库] ${dir} 里的 ${path}：${why}`)
       }
     })
@@ -480,7 +480,7 @@ export class AppController {
       projects: () =>
         [...this.contexts.values()]
           .filter((ctx) => ctx.activated)
-          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(switchOn(ctx.cfg, 'appMerge') ? { appMerge: ctx.appMerge.view() } : {}), ...(ctx.integrationDir ? { integrationDir: ctx.integrationDir } : {}) })),
+          .map((ctx) => ({ slug: ctx.cfg.slug, sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()), manuallyStopped: ctx.manuallyStopped, ...(switchOn(ctx.cfg, 'directToArchitect') ? { anchor: ctx.sessionNames['architect'] ?? ctx.triageName, stuckRole: 'architect' } : { anchor: ctx.triageName }), ...(switchOn(ctx.cfg, 'appMerge') ? { appMerge: ctx.appMerge.view() } : {}), ...(ctx.mainWorkDir ? { mainWorkDir: ctx.mainWorkDir } : {}) })),
       lastOutputAt: (name) => this.ptyHub.lastOutputAt(name),
       probeMcp: () => deps.probeMcp?.() ?? probeLocalMcp(deps.paths.mcpPort),
       gitDirty: async (cwd) => (await (deps.update?.git ?? defaultGit)(cwd, ['status', '--porcelain'])).trim() !== '',
@@ -886,7 +886,7 @@ export class AppController {
     this.updater.stop()
     this.restartGate.dispose()
     // 正在跑的主工作目录初始化是独立进程组，app 退出要结束它
-    this.setup.integration.abortAll()
+    this.setup.mainWorkDirSetup.abortAll()
     for (const ctx of this.contexts.values()) {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
@@ -1226,10 +1226,10 @@ export class AppController {
   repoSubTree(...a: Parameters<SessionIoService['repoSubTree']>): ReturnType<SessionIoService['repoSubTree']> { return this.sessionIo.repoSubTree(...a) }
   fileTreeList(...a: Parameters<SessionIoService['fileTreeList']>): ReturnType<SessionIoService['fileTreeList']> { return this.sessionIo.fileTreeList(...a) }
   fileTreeStatus(...a: Parameters<SessionIoService['fileTreeStatus']>): ReturnType<SessionIoService['fileTreeStatus']> { return this.sessionIo.fileTreeStatus(...a) }
-  integrationDirInfo(...a: Parameters<SessionIoService['integrationDirInfo']>): ReturnType<SessionIoService['integrationDirInfo']> { return this.sessionIo.integrationDirInfo(...a) }
+  mainWorkDirInfo(...a: Parameters<SessionIoService['mainWorkDirInfo']>): ReturnType<SessionIoService['mainWorkDirInfo']> { return this.sessionIo.mainWorkDirInfo(...a) }
   fileReveal(...a: Parameters<SessionIoService['fileReveal']>): ReturnType<SessionIoService['fileReveal']> { return this.sessionIo.fileReveal(...a) }
   projectFileBaseDir(...a: Parameters<SessionIoService['projectFileBaseDir']>): ReturnType<SessionIoService['projectFileBaseDir']> { return this.sessionIo.projectFileBaseDir(...a) }
-  discussionQuestionHistory(...a: Parameters<SessionIoService['discussionQuestionHistory']>): ReturnType<SessionIoService['discussionQuestionHistory']> { return this.sessionIo.discussionQuestionHistory(...a) }
+  discussionTopicHistory(...a: Parameters<SessionIoService['discussionTopicHistory']>): ReturnType<SessionIoService['discussionTopicHistory']> { return this.sessionIo.discussionTopicHistory(...a) }
   listTasks(...a: Parameters<SessionIoService['listTasks']>): ReturnType<SessionIoService['listTasks']> { return this.sessionIo.listTasks(...a) }
   reviewView(...a: Parameters<SessionIoService['reviewView']>): ReturnType<SessionIoService['reviewView']> { return this.sessionIo.reviewView(...a) }
   reviewSaveDraft(...a: Parameters<SessionIoService['reviewSaveDraft']>): ReturnType<SessionIoService['reviewSaveDraft']> { return this.sessionIo.reviewSaveDraft(...a) }

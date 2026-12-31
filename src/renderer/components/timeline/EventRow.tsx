@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { diagramAt, HostedDiagramMenu, useCopyDiagram } from '../useCopyDiagram'
-import { editedVersionOf, isUserAuthor, questionEditedReason, stripForm } from '@flagship/board-core'
+import { editedVersionOf, isUserAuthor, topicEditedReason, stripForm } from '@flagship/board-core'
 import type { InputStatus } from '@shared/inputStatus'
 import { canMoveInput } from '@shared/moveInput'
 import { isReplyable } from '@shared/reply'
@@ -146,7 +146,7 @@ function TopicUpdateRow({ event, now }: { event: TimelineEntry; now?: number }):
     view.hold()
     setExpanded((v) => !v)
   }
-  const reason = questionEditedReason(entryBody(event)) ?? ''
+  const reason = topicEditedReason(entryBody(event)) ?? ''
   const version = editedVersionOf(entryBody(event))
   return (
     <div className={`topic-update${view.highlight === event.seq ? ' reply-highlight' : ''}`} id={`${view.idPrefix}${event.seq}`} data-row={event.seq} data-seq={event.seq} data-testid="question-edit-note" data-author={event.actor}>

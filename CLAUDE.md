@@ -146,7 +146,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
 - Node 包管理统一用 `volta run yarn`。
 - 渲染层样式按领域放在 `src/renderer/styles/NN-<领域>.css`，入口 `src/renderer/styles.css` 只保留有序的 `@import`（层叠顺序 = 导入顺序，不要调整已有顺序）：新功能的样式写进对应领域的文件，没有合适的领域就新建一个文件并追加到入口末尾，不要往入口里直接写规则（避免并行任务在同一个文件上冲突）。
 - TypeScript 不使用 `any`；每次改代码后跑 `volta run yarn lint`，errors 必须为 0（warnings 可暂留，`yarn lint:fix` 可自动修复）。
-- **仓库目录与主工作目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**主工作目录**（检出主工作分支的目录，解析见 `src/main/git/integrationDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用主工作目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
+- **仓库目录与主工作目录**：除发布与项目创建 / 预检外，Flagship 不读写仓库目录（项目配置的 `repoPath`）的工作区；按主工作分支读写文件、提交一律在**主工作目录**（检出主工作分支的目录，解析见 `src/main/git/mainWorkDir.ts`）里进行——两者可能不是同一个目录。新增用到 `repoPath` 的代码时先判断它是否读写工作区：是就改用主工作目录，不是就在 `tests/helpers/repoPathRegistry.ts` 登记并写明理由（守护测试会核对）。
 - **时间线事件按 `action` 识别**（TK-730）：写事件时填 `FlagshipEvent.action`，读取时用 `src/shared/eventAction.ts` 的 `eventAction(e)`；不匹配 `text`（守护测试 `tests/main/eventTextGuard.test.ts`），见 `docs/requirements/domain-models.md`。
 - **给会话发消息一律用 `InjectionService.deliver`，只选消息类别**（用户的话 / 必须送达的通知 / 可以丢的提醒等，`src/main/project/delivery.ts`），用法见 `docs/requirements/domain-models.md`「模型 1」（TK-729）。
 - **app 管理的目录**（合并、全量测试、验证、试跑、父任务目录）的登记、重名、列目录、依赖重装判断只在 `src/main/git/appDirs.ts`：不要在别处拼这些路径或登记文件名（守护测试 `tests/main/appDirsGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 5」。

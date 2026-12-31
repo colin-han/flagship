@@ -23,7 +23,7 @@ import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { scanSkills, SkillCache } from './skills/scanSkills'
-import { integrationLocationOf } from './git/integrationDir'
+import { mainWorkDirLocationOf } from './git/mainWorkDir'
 import { defaultGit } from './update/selfUpdate'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -378,7 +378,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
   handle(IPC.discussionTopicInfo, (e, id: unknown, version: unknown) => c.discussionTopicInfo(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
   handle(IPC.discussionTopicHtml, (e, id: unknown, version: unknown) => c.discussionTopicHtml(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
-  handle(IPC.discussionQuestionHistory, (e, id: unknown) => c.discussionQuestionHistory(e.sender.id, parse(discussionId, id, 'id')))
+  handle(IPC.discussionTopicHistory, (e, id: unknown) => c.discussionTopicHistory(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
   handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
     c.replyDiscussion(
@@ -447,9 +447,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.switchToInstalled, () => c.switchToInstalled())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
-  handle(IPC.integrationSetupView, (e) => c.integrationSetup.view(e.sender.id))
-  handle(IPC.rerunIntegrationSetup, (e) => c.integrationSetup.rerun(e.sender.id))
-  handle(IPC.revealIntegrationSetupLog, (e) => c.integrationSetup.revealLog(e.sender.id))
+  handle(IPC.mainWorkDirSetupView, (e) => c.mainWorkDirSetup.view(e.sender.id))
+  handle(IPC.rerunMainWorkDirSetup, (e) => c.mainWorkDirSetup.rerun(e.sender.id))
+  handle(IPC.revealMainWorkDirSetupLog, (e) => c.mainWorkDirSetup.revealLog(e.sender.id))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
   handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
@@ -459,9 +459,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
-  handle(IPC.integrationDirtyView, (e) => c.integrationDirty.view(e.sender.id))
-  handle(IPC.integrationQuarantine, (e) => c.integrationDirty.quarantine(e.sender.id))
-  handle(IPC.integrationRestore, (e, id: unknown) => c.integrationDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
+  handle(IPC.mainWorkDirDirtyView, (e) => c.mainWorkDirDirty.view(e.sender.id))
+  handle(IPC.mainWorkDirQuarantine, (e) => c.mainWorkDirDirty.quarantine(e.sender.id))
+  handle(IPC.mainWorkDirRestore, (e, id: unknown) => c.mainWorkDirDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
   handle(IPC.welcomeShouldShow, () => c.welcomeShouldShow())
   handle(IPC.welcomeDismiss, () => c.welcomeDismiss())
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
@@ -488,7 +488,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     if (!p) return []
     // 项目级 skill 是主工作分支上的文件：在主工作目录（检出主工作分支的目录）里扫，不读仓库目录的工作区；
     // 主工作目录还没创建时只有用户级与插件的
-    const loc = await integrationLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
+    const loc = await mainWorkDirLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
     return scanSkills({ repoPath: p.repoPath, projectDir: loc.exists ? loc.dir : null, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) })
   })
   handle(IPC.listSkills, async (_e, slug: unknown) => skillCache.list(slugArg(slug)))
@@ -610,7 +610,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.repoSubTree, (e, repo) => c.repoSubTree(e.sender.id, String(repo)))
   handle(IPC.fileTreeList, (e, dirs) => c.fileTreeList(e.sender.id, Array.isArray(dirs) ? dirs.map(String) : []))
   handle(IPC.fileTreeStatus, (e) => c.fileTreeStatus(e.sender.id))
-  handle(IPC.integrationDirInfo, (e) => c.integrationDirInfo(e.sender.id))
+  handle(IPC.mainWorkDirInfo, (e) => c.mainWorkDirInfo(e.sender.id))
   handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
     c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))

@@ -55,7 +55,7 @@ import { SESSION_STATUS_LABEL } from '@shared/sessionState'
 import { dotStatus, networkHoldTitle, staleHint, stuckLabel } from '../sessionStatusLogic'
 import { longRunBadge, mergingText } from '../loadLogic'
 import { glossaryHint } from '@shared/glossary'
-import { INTEGRATION_DIRTY_LABEL } from '@shared/integrationDirty'
+import { MAIN_WORK_DIR_DIRTY_LABEL } from '@shared/mainWorkDirDirty'
 import { GROUP_HINT, GROUP_LABEL, GROUP_ORDER, groupSubtitle, groupAddRef, groupSessions, loadCollapsed, saveCollapsed, summarize } from '../sessionGroups'
 import { activateRootHeadFrom, useStickyRootHeads } from '../stickyRootHeads'
 
@@ -312,7 +312,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
               ⚠
             </span>
           ) : null}
-          {session.alert?.includes(INTEGRATION_DIRTY_LABEL) ? (
+          {session.alert?.includes(MAIN_WORK_DIR_DIRTY_LABEL) ? (
             <button type="button" className="btn session-dirty-btn" data-testid="session-alert-dirty" title="查看主工作目录不干净的文件明细，可把未跟踪文件移到隔离区" onClick={() => openQuarantineDialog()}>
               处理
             </button>

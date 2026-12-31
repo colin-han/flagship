@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { ensureWorktree } from '../../src/main/git/gitService'
-import { scanNestedRisks } from '../../src/main/git/nestedRisk'
-import { nestedRiskTitle } from '../../src/shared/nestedRisk'
+import { scanSubRepoRisks } from '../../src/main/git/subRepoRisk'
+import { subRepoRiskTitle } from '../../src/shared/subRepoRisk'
 import { createDetached } from '../../src/main/git/appDirs'
 import { ParentDirs, type ParentDirsDeps } from '../../src/main/review/parentDirs'
 
@@ -16,7 +16,7 @@ export function makeParentDirs(o: { data: string; repo: string; root: string; gi
     pathOf: async (name) => path.join(root, name),
     git,
     exists: async (p) => existsSync(p),
-    nestedRisk: async (dir) => (await scanNestedRisks(repo, [dir])).map(nestedRiskTitle).join('；') || undefined,
+    subRepoRisk: async (dir) => (await scanSubRepoRisks(repo, [dir])).map(subRepoRiskTitle).join('；') || undefined,
     inUse: async () => undefined,
     create: (name, branch) => createDetached({ git, ensure: ensureWorktree, repo, dir: path.join(root, name), parking: `demo/${name}`, branch }),
     setup: async () => undefined,

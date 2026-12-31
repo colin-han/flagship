@@ -1,4 +1,4 @@
-import type { IntegrationSetupView } from '../integrationSetup'
+import type { MainWorkDirSetupView } from '../mainWorkDirSetup'
 import type { WorkerTier } from '../dispatchRules'
 import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
@@ -7,10 +7,10 @@ import type { RunStats, RunStatsQuery } from '../runStats'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, ConfigTarget, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
-import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
+import type { DiscussionReads, PhaseSummaryStats, TopicVersion } from '@flagship/board-core'
 import type { ReviewAction, ReviewAnchor, ReviewMode, ReviewView } from '../review/types'
 import type { DiscussionTopicInfo } from '../discussionTopic'
-import type { IntegrationDirInfo } from '../integrationDir'
+import type { MainWorkDirInfo } from '../mainWorkDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
@@ -28,7 +28,7 @@ import type { TimelineCriteria, TimelineCursor, TimelinePage, TimelinePageReques
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
-import type { IntegrationDirtyView, QuarantineBatch, QuarantineResult } from '../integrationDirty'
+import type { MainWorkDirDirtyView, QuarantineBatch, QuarantineResult } from '../mainWorkDirDirty'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
@@ -101,7 +101,7 @@ export interface FlagshipApi {
   /** 总览窗口取走待弹的确认框（发起窗口已关闭时）；没有为 null */
   takeArchiveConfirm(): Promise<ArchiveConfirmPush | null>
   /** 删除各 worktree 会丢的子仓库内容（TK-665） */
-  deletePreview(slug: string): Promise<import('../nestedRisk').NestedRisk[]>
+  deletePreview(slug: string): Promise<import('../subRepoRisk').SubRepoRisk[]>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
@@ -155,7 +155,7 @@ export interface FlagshipApi {
   timelineActors(): Promise<string[]>
   listDiscussions(): Promise<Discussion[]>
   /** 话题正文被改掉的历史版本（TK-131），按版本号升序 */
-  discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
+  discussionTopicHistory(id: string): Promise<TopicVersion[]>
   /** html 正文的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；正文不是 html / 版本不存在时为 null */
   discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
   /** html 正文主文件的源码（TK-569，复制页面文字用）；取不到返回 null */
@@ -212,7 +212,7 @@ export interface FlagshipApi {
    * 文件页正在浏览的目录：主工作目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
    * 主工作目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。主工作目录还没创建时 exists = false。
    */
-  integrationDirInfo(): Promise<IntegrationDirInfo>
+  mainWorkDirInfo(): Promise<MainWorkDirInfo>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
@@ -381,11 +381,11 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 主工作目录的 worktree 初始化状态 */
-  integrationSetupView(): Promise<IntegrationSetupView>
+  mainWorkDirSetupView(): Promise<MainWorkDirSetupView>
   /** 对主工作目录重新运行 worktree 初始化；失败以 ok=false 返回 */
-  rerunIntegrationSetup(): Promise<{ ok: boolean; error?: string }>
+  rerunMainWorkDirSetup(): Promise<{ ok: boolean; error?: string }>
   /** 在文件管理器里定位主工作目录上次初始化的日志 */
-  revealIntegrationSetupLog(): Promise<void>
+  revealMainWorkDirSetupLog(): Promise<void>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */
@@ -616,11 +616,11 @@ export interface FlagshipApi {
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** 主工作目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
-  integrationDirtyView(): Promise<IntegrationDirtyView>
+  mainWorkDirDirtyView(): Promise<MainWorkDirDirtyView>
   /** 把主工作目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
-  integrationQuarantine(): Promise<QuarantineResult>
+  mainWorkDirQuarantine(): Promise<QuarantineResult>
   /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
-  integrationRestore(batchId: string): Promise<QuarantineBatch>
+  mainWorkDirRestore(batchId: string): Promise<QuarantineBatch>
   /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
   welcomeShouldShow(): Promise<boolean>
   welcomeDismiss(): Promise<void>

@@ -9,7 +9,7 @@ import { truncateCheckOutput } from '../../shared/rejection'
 import type { Rejection, Task } from '../../shared/types'
 import type { TaskVerifyView } from '../../shared/verify'
 import type { GitResult } from '../artifacts/artifactGit'
-import { dropReviewBranch, reviewBranchName, taskOfReviewBranch, worktreeBranches, type LandingDeps, type LandingGroup, type LandingResult } from '../git/reviewLanding'
+import { dropMergeBranch, mergeBranchName, taskOfMergeBranch, worktreeBranches, type LandingDeps, type LandingGroup, type LandingResult } from '../git/reviewLanding'
 import { subRepoLanding, targetState, type RepoTarget } from '../git/subRepoLanding'
 import { onRef } from '../git/subRepoMounts'
 import { mergedAction, mergedText, recordMerged } from '../project/mergeRecord'
@@ -17,9 +17,9 @@ import type { PendingLanding } from '../project/mergeNotice'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
-import { collectEvidence } from './decisionEvidence'
-import type { DecisionReviewInput, DecisionReviewer } from './decisionReview'
-import type { Violation } from './decisionVerdict'
+import { collectEvidence } from './mergeReviewEvidence'
+import type { MergeReviewInput, MergeReviewer } from './mergeReview'
+import type { Violation } from './mergeReviewVerdict'
 import { killLeftover } from './leftoverProcess'
 import { LoggedCommands, tail, type CommandResult, type ExecCommand } from './loggedCommands'
 import { MERGE_HISTORY_FILE, RunProgress, addHistory, readHistory, stepKey, type StepHistory } from './mergeProgress'
@@ -62,6 +62,7 @@ export const SYNC_RETRY_MS = 5 * 60_000
 interface RunState {
   kind: 'merge' | 'sync'
   taskId?: string
+  /** 合并临时分支；字段名写在 app-merge.json 里，是固定标识 */
   reviewBranch?: string
   /** 验证通过、准备快进的提交 */
   commit?: string
@@ -139,7 +140,7 @@ export interface AppMergerDeps {
   /** 新项目的合并检查还没配置好（TK-723）：全部任务先等着，返回说明；可以合并返回 undefined */
   gate?: () => Promise<string | undefined>
   exec: ExecCommand
-  review: DecisionReviewer
+  review: MergeReviewer
   /** 合并前验证；生命周期跟着合并器 */
   verifier: Verifier
   /** 快进；被锁挡住时登记等待，原因解除后自动重试（MergeDeferTracker.landOrDefer） */
@@ -763,7 +764,7 @@ export class AppMerger {
   private async prepareWorktree(dir: string): Promise<void> {
     if (!(await this.d.exists(dir))) throw new NotReady(`合并目录 ${dir} 不存在`)
     const branch = (await this.out(dir, ['branch', '--show-current']).catch(() => '')) || undefined
-    if (branch !== undefined && taskOfReviewBranch(branch) !== undefined) await this.cleanWorktree(dir, { kind: 'merge', reviewBranch: branch })
+    if (branch !== undefined && taskOfMergeBranch(branch) !== undefined) await this.cleanWorktree(dir, { kind: 'merge', reviewBranch: branch })
     const left = await this.dirty(dir)
     if (left !== '') throw new NotReady(`合并目录 ${dir} 有未提交的改动：${left.split('\n').slice(0, 5).join('、')}`)
   }
@@ -783,20 +784,20 @@ export class AppMerger {
   }
 
   /** repo 用来查和删临时分支；做完停在 stop。 */
-  private async cleanDir(repo: string, dir: string, reviewBranch: string | undefined, stop: string): Promise<void> {
+  private async cleanDir(repo: string, dir: string, mergeBranch: string | undefined, stop: string): Promise<void> {
     const inGitDir = (name: string): Promise<string> => this.out(dir, ['rev-parse', '--path-format=absolute', '--git-path', name])
     if (await this.d.exists(await inGitDir('rebase-merge'))) await this.d.git(dir, ['rebase', '--abort'])
     const at = await this.out(dir, ['branch', '--show-current'])
-    if (at === (reviewBranch ?? '')) {
+    if (at === (mergeBranch ?? '')) {
       // 提交途中被强制结束会留下索引锁；这个目录只有 app 在用，执行中的命令也已结束
       await unlink(await inGitDir('index.lock')).catch(() => undefined)
       if (await this.d.exists(await inGitDir('MERGE_HEAD'))) await this.d.git(dir, ['merge', '--abort'])
       if ((await this.dirty(dir)) !== '') await this.out(dir, ['reset', '--hard', '--quiet', 'HEAD'])
       await this.out(dir, ['switch', '--quiet', '--detach', stop])
     }
-    if (reviewBranch !== undefined && (await this.d.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${reviewBranch}`])).code === 0) {
-      const where = (await worktreeBranches(this.landing, repo)).find((w) => w.branch === reviewBranch)?.dir
-      await dropReviewBranch(this.landing, repo, reviewBranch, stop, where)
+    if (mergeBranch !== undefined && (await this.d.git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${mergeBranch}`])).code === 0) {
+      const where = (await worktreeBranches(this.landing, repo)).find((w) => w.branch === mergeBranch)?.dir
+      await dropMergeBranch(this.landing, repo, mergeBranch, stop, where)
     }
   }
 
@@ -807,14 +808,14 @@ export class AppMerger {
     if (skipped.length > 0) await appendFile(cur.logFile, `合并目录里这些没改过的子仓库没有准备好：${skipped.join('；')}\n`)
     for (const r of repos) {
       const at = await this.out(r.dir, ['branch', '--show-current'])
-      if (taskOfReviewBranch(at) !== undefined) await this.cleanDir(r.shared, r.dir, at, r.start.commit)
+      if (taskOfMergeBranch(at) !== undefined) await this.cleanDir(r.shared, r.dir, at, r.start.commit)
       const left = await this.dirty(r.dir)
       if (left !== '') throw new NotReady(`合并目录里的子仓库 ${r.dir} 有未提交的改动：${left.split('\n').slice(0, 5).join('、')}`)
       const head = await this.out(r.dir, ['rev-parse', 'HEAD'])
       if (!(await onRef(this.d.git, r.dir, head))) throw new NotReady(`合并目录里的子仓库 ${r.dir} 停在不属于任何分支的提交 ${head.slice(0, 7)} 上`)
       cur.untracked?.set(r.dir, new Set(await this.untracked(r.dir)))
     }
-    run.subs = repos.map((r) => ({ path: r.path, dir: r.dir, shared: r.shared, start: r.start.commit, ...(subs.some((x) => x.config.path === r.path) && run.taskId !== undefined ? { reviewBranch: reviewBranchName(run.taskId, new Date(this.d.now())) } : {}) }))
+    run.subs = repos.map((r) => ({ path: r.path, dir: r.dir, shared: r.shared, start: r.start.commit, ...(subs.some((x) => x.config.path === r.path) && run.taskId !== undefined ? { reviewBranch: mergeBranchName(run.taskId, new Date(this.d.now())) } : {}) }))
     await this.save((s) => void (s.run = { ...run, dir }))
     for (const r of run.subs) await this.out(r.dir, ['switch', '--quiet', '--detach', r.start])
   }
@@ -872,8 +873,8 @@ export class AppMerger {
   }
 
   /** 在合并目录里试合并，不提交。返回冲突文件；没有冲突返回 undefined。 */
-  private async tryMerge(dir: string, base: string, reviewBranch: string, what: string, message?: string): Promise<string[] | undefined> {
-    await this.out(dir, ['switch', '--quiet', '-c', reviewBranch, base])
+  private async tryMerge(dir: string, base: string, mergeBranch: string, what: string, message?: string): Promise<string[] | undefined> {
+    await this.out(dir, ['switch', '--quiet', '-c', mergeBranch, base])
     const m = await this.d.git(dir, ['merge', '--no-ff', '--no-commit', ...(message !== undefined ? ['-m', message] : []), what])
     if (m.code === 0) return undefined
     const conflicts = lines((await this.d.git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout)
@@ -882,8 +883,8 @@ export class AppMerger {
   }
 
   /** 从任务分支变基到 base 上。返回冲突文件；没有冲突返回 undefined。 */
-  private async tryRebase(dir: string, base: string, reviewBranch: string, head: string): Promise<string[] | undefined> {
-    await this.out(dir, ['switch', '--quiet', '-c', reviewBranch, head])
+  private async tryRebase(dir: string, base: string, mergeBranch: string, head: string): Promise<string[] | undefined> {
+    await this.out(dir, ['switch', '--quiet', '-c', mergeBranch, head])
     // 不受用户 git 配置影响：尤其不能顺带移动任务分支（updateRefs）或保留合并提交
     const off = ['updateRefs', 'autoStash', 'rebaseMerges', 'autoSquash'].flatMap((k) => ['-c', `rebase.${k}=false`])
     const m = await this.d.git(dir, [...off, 'rebase', '--quiet', '--no-fork-point', base])
@@ -932,8 +933,8 @@ export class AppMerger {
 
     const tryKey = stepKey('merge', '', '试合并')
     this.step(cur, fix ? '合入主工作分支冲突的解决' : '试合并', tryKey)
-    const reviewBranch = mainHead === undefined ? undefined : reviewBranchName(taskId, new Date(this.d.now()))
-    const run: RunState = { kind: 'merge', taskId, ...(reviewBranch !== undefined ? { reviewBranch } : {}), ...(target !== undefined ? { target } : {}), ...(fix ? { fix } : {}) }
+    const mergeBranch = mainHead === undefined ? undefined : mergeBranchName(taskId, new Date(this.d.now()))
+    const run: RunState = { kind: 'merge', taskId, ...(mergeBranch !== undefined ? { reviewBranch: mergeBranch } : {}), ...(target !== undefined ? { target } : {}), ...(fix ? { fix } : {}) }
     await this.save((s) => void (s.run = { ...run, dir }))
     if (target === undefined) await this.prepareSubs(cur, dir, subs, run)
 
@@ -945,9 +946,9 @@ export class AppMerger {
       if (files) conflicts.push({ path: x.config.path, files, ...(x.config.landing === 'rebase' ? { rebase: true as const } : {}) })
       this.alive(cur)
     }
-    if (mainHead === undefined || reviewBranch === undefined) await this.out(dir, ['switch', '--quiet', '--detach', main])
+    if (mainHead === undefined || mergeBranch === undefined) await this.out(dir, ['switch', '--quiet', '--detach', main])
     else {
-      const files = await this.tryMerge(dir, main, reviewBranch, t.branch)
+      const files = await this.tryMerge(dir, main, mergeBranch, t.branch)
       if (files) conflicts.push({ files })
       else {
         if ((await this.out(dir, ['rev-parse', 'MERGE_HEAD'])) !== mainHead) this.abort(cur, 'moved')
@@ -1151,9 +1152,9 @@ export class AppMerger {
   private async openSync(cur: Current, taskId: string, o: { branch: string; head: string; main: string; tryKey: string }): Promise<{ dir: string; own: boolean; files: string[] | undefined }> {
     const attempt = async (dir: string, own: boolean): Promise<{ dir: string; own: boolean; files: string[] | undefined }> => {
       this.step(cur, '同步主工作分支', o.tryKey)
-      const reviewBranch = reviewBranchName(taskId, new Date(this.d.now()))
-      await this.save((s) => void (s.run = { kind: 'sync', taskId, reviewBranch, target: o.branch, dir, ...(own ? { own } : {}) }))
-      const files = await this.tryMerge(dir, o.head, reviewBranch, o.main, `Merge branch '${this.d.repo().mainBranch}' into ${o.branch}`)
+      const mergeBranch = mergeBranchName(taskId, new Date(this.d.now()))
+      await this.save((s) => void (s.run = { kind: 'sync', taskId, reviewBranch: mergeBranch, target: o.branch, dir, ...(own ? { own } : {}) }))
+      const files = await this.tryMerge(dir, o.head, mergeBranch, o.main, `Merge branch '${this.d.repo().mainBranch}' into ${o.branch}`)
       return { dir, own, files }
     }
     let unusable: string
@@ -1263,7 +1264,7 @@ export class AppMerger {
     // 合并还没提交：用暂存内容造一个不属于任何分支的提交给审查用
     const headOf = async (u: Unit): Promise<string> => u.commit ?? this.out(u.dir, ['commit-tree', u.tree, '-p', u.base, '-m', `review ${t.id}`])
     let head = main
-    const subRepos: NonNullable<DecisionReviewInput['subRepos']> = []
+    const subRepos: NonNullable<MergeReviewInput['subRepos']> = []
     for (const u of units) {
       if (u.path === undefined) head = await headOf(u)
       else subRepos.push({ path: u.path, cwd: u.dir, base: u.base, head: await headOf(u) })

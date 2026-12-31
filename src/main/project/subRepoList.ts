@@ -1,8 +1,8 @@
 import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { newSubRepos, normalizeSubRepos, type SubRepoAddCheck } from '../../shared/subRepos'
-import { findNestedRepos } from '../git/gitStatus'
-import type { GitResultFn } from '../git/integrationDir'
+import { findSubRepos } from '../git/gitStatus'
+import type { GitResultFn } from '../git/mainWorkDir'
 
 /**
  * 找子仓库（docs/requirements/multi-repo.md §1）：扫描以仓库目录为准，向下两层；更深的由用户手工添加。
@@ -47,7 +47,7 @@ async function kindOf(git: GitResultFn, dir: string, mainCommon: string | undefi
 export async function scanSubRepos(git: GitResultFn, at: SubRepoRoot): Promise<string[]> {
   const root = await real(at.root)
   const worktrees = at.worktreeRoot ? await real(at.worktreeRoot) : undefined
-  const candidates = (await findNestedRepos(root)).filter((rel) => worktrees === undefined || !within(path.join(root, rel), worktrees))
+  const candidates = (await findSubRepos(root)).filter((rel) => worktrees === undefined || !within(path.join(root, rel), worktrees))
   if (candidates.length === 0) return []
   const common = await commonDirOf(git, root)
   const kinds = await Promise.all(candidates.map((rel) => kindOf(git, path.join(root, rel), common)))

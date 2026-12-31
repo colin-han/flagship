@@ -1,8 +1,8 @@
 import type { SubRepoConfig, SubRepoChange } from '../../shared/subRepos'
 import { subRepoBranch } from '../../shared/subRepos'
 import type { Task } from '../../shared/types'
-import type { GitResultFn } from '../git/integrationDir'
-import { mounted, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
+import type { GitResultFn } from '../git/mainWorkDir'
+import { mounted, subRepoSource, type SubRepoPlaces } from '../git/subRepoMerge'
 import { startPoint, type StartPoint } from '../git/subRepoStart'
 
 /** app 合并多仓库项目的任务时，关于子仓库的查询和准备（docs/requirements/multi-repo.md §3）。合并的流程在 appMerger.ts。 */
@@ -76,7 +76,7 @@ export class MergeSubRepos {
     for (const config of this.list) {
       const at = `子仓库 ${config.path}`
       const old = recorded.find((c) => c.path === config.path)
-      const shared = await sharedRepo(this.d.git, places.base, places.sessions, config.path)
+      const shared = await subRepoSource(this.d.git, places.base, places.sessions, config.path)
       if (shared === undefined) {
         if (old) throw new Error(`${at}：仓库目录和主工作目录里都没有它，合不了`)
         continue
@@ -131,7 +131,7 @@ export class MergeSubRepos {
     // 外层在前
     for (const config of [...this.list].sort((a, b) => a.path.length - b.path.length)) {
       const m = await mounted(this.d.git, root, config.path)
-      const shared = await sharedRepo(this.d.git, places.base, places.sessions, config.path)
+      const shared = await subRepoSource(this.d.git, places.base, places.sessions, config.path)
       const start = shared === undefined ? undefined : await startPoint(this.d.git, shared, config, mainBranch)
       const why = 'problem' in m ? (problems[config.path] ?? m.problem) : m.own ? '是独立克隆，请在项目设置 → 合并检查 → 子仓库里把它换成 worktree' : start === undefined ? '仓库目录和主工作目录里都没有它' : 'problem' in start ? start.problem : undefined
       if (why === undefined && !('problem' in m) && shared !== undefined && start !== undefined && !('problem' in start)) repos.push({ path: config.path, dir: m.dir, shared, start })

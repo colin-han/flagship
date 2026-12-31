@@ -1,8 +1,8 @@
 /**
  * 验证 agent（docs/requirements/verification-agent.md 第 2 节）：一次性的 `claude -p`，按改动选要跑的测试。
- * 只有读文件和搜索的工具，不读任何设置与 MCP，不落会话记录；和合并审查（review/decisionReview.ts）同一套运行方式。
+ * 只有读文件和搜索的工具，不读任何设置与 MCP，不落会话记录；和合并审查（review/mergeReview.ts）同一套运行方式。
  */
-import type { ChangedFile } from '../review/decisionDiff'
+import type { ChangedFile } from '../review/mergeReviewDiff'
 import type { VerifyUsage } from '../../shared/verify'
 import { changeText, createReadOnlyAsk, tagger, type ReadOnlyAskDeps } from './readOnlyAsk'
 import { parseSelection, type RawSelection, type TestList } from './selection'

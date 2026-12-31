@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffRows, questionEditedReason, questionRevisions, shortTime, wordDiff, defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, questionEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../src'
+import { diffRows, topicEditedReason, topicRevisions, shortTime, wordDiff, defaultExpanded, editedVersionOf, isEntryExpanded, lineDiff, parseDiscussionBody, topicEditedText, splitDiscussionBody, previewText, setAllOverrides, relativeTime, scrollTargetIndex } from '../src'
 
 const body = (q: string, ...entries: string[]): string => `${q}\n\n## 讨论记录\n\n${entries.join('\n\n')}\n`
 const entry = (at: string, author: string, text: string): string => `### ${at} · ${author}\n\n${text}`
@@ -8,7 +8,7 @@ describe('parseDiscussionBody', () => {
   it('正文 + 多条记录', () => {
     const r = parseDiscussionBody(body('问题正文', entry('2026-11-17 10:00', 'flagship-architect', '提问'), entry('2026-11-17 10:05', 'user', '回答')))
     expect(r).toEqual({
-      question: '问题正文',
+      topic: '问题正文',
       entries: [
         { at: '2026-11-17 10:00', author: 'flagship-architect', body: '提问' },
         { at: '2026-11-17 10:05', author: 'user', body: '回答' }
@@ -25,7 +25,7 @@ describe('parseDiscussionBody', () => {
   })
 
   it('没有记录：只有问题，entries 为空', () => {
-    expect(parseDiscussionBody('Q\n\n## 讨论记录\n')).toEqual({ question: 'Q', entries: [] })
+    expect(parseDiscussionBody('Q\n\n## 讨论记录\n')).toEqual({ topic: 'Q', entries: [] })
   })
 
   it('格式异常（没有讨论记录标题）返回 null 供兜底', () => {
@@ -109,15 +109,15 @@ describe('正文修改相关（TK-131）', () => {
   it('splitDiscussionBody：问题与讨论记录区分开，记录区原文保留；代码块里的标题不算；没有标题返回 null', () => {
     const b = body('问题\n\n```\n## 讨论记录\n```\n结尾', entry('2026-11-17 10:00', 'a', '留言'))
     const r = splitDiscussionBody(b)
-    expect(r?.question).toBe('问题\n\n```\n## 讨论记录\n```\n结尾')
+    expect(r?.topic).toBe('问题\n\n```\n## 讨论记录\n```\n结尾')
     expect(r?.log.startsWith('## 讨论记录\n')).toBe(true)
     expect(r?.log).toContain('### 2026-11-17 10:00 · a')
     expect(splitDiscussionBody('没有标题')).toBeNull()
   })
 
-  it('questionEditedText / editedVersionOf 互逆；普通留言不是修改说明', () => {
-    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已更新正文（v3）：子问题已解决')
-    expect(editedVersionOf(questionEditedText(3, 'x'))).toBe(3)
+  it('topicEditedText / editedVersionOf 互逆；普通留言不是修改说明', () => {
+    expect(topicEditedText(3, ' 子问题已解决 ')).toBe('已更新正文（v3）：子问题已解决')
+    expect(editedVersionOf(topicEditedText(3, 'x'))).toBe(3)
     expect(editedVersionOf('我觉得已更新正文（v2）：')).toBeUndefined()
     expect(editedVersionOf('已更新主题（v4）：旧留言')).toBe(4) // 改名前写入的旧留言仍能识别
     expect(editedVersionOf('已修改问题陈述（v2）：旧留言')).toBe(2) // D-73 前写入的旧留言仍能识别
@@ -136,22 +136,22 @@ describe('正文修改相关（TK-131）', () => {
 })
 
 describe('正文修改记录（TK-297）', () => {
-  const h = (version: number, question: string, reason = `原因${version}`) => ({ version, editedAt: '2026-11-24T02:05:00.000Z', editedBy: 'p-architect', reason, question })
+  const h = (version: number, topic: string, reason = `原因${version}`) => ({ version, editedAt: '2026-11-24T02:05:00.000Z', editedBy: 'p-architect', reason, topic })
 
-  it('questionRevisions：每次修改的前后两版——「修改后」是下一个历史版本，最后一次是当前版本', () => {
-    const r = questionRevisions([h(2, 'B'), h(1, 'A')], 'C')
+  it('topicRevisions：每次修改的前后两版——「修改后」是下一个历史版本，最后一次是当前版本', () => {
+    const r = topicRevisions([h(2, 'B'), h(1, 'A')], 'C')
     expect(r.map((x) => [x.n, x.before, x.after, x.reason])).toEqual([
       [1, 'A', 'B', '原因1'],
       [2, 'B', 'C', '原因2']
     ])
   })
-  it('questionRevisions：没有历史（未修改 / 未加载）返回空；只有一次修改时 after 是当前版本', () => {
-    expect(questionRevisions([], 'X')).toEqual([])
-    expect(questionRevisions([h(1, 'A')], 'B')).toMatchObject([{ n: 1, before: 'A', after: 'B' }])
+  it('topicRevisions：没有历史（未修改 / 未加载）返回空；只有一次修改时 after 是当前版本', () => {
+    expect(topicRevisions([], 'X')).toEqual([])
+    expect(topicRevisions([h(1, 'A')], 'B')).toMatchObject([{ n: 1, before: 'A', after: 'B' }])
   })
-  it('questionEditedReason：取出留言里的原因；其他留言返回 undefined', () => {
-    expect(questionEditedReason(questionEditedText(3, '  子问题 2 已解决 '))).toBe('子问题 2 已解决')
-    expect(questionEditedReason('普通留言')).toBeUndefined()
+  it('topicEditedReason：取出留言里的原因；其他留言返回 undefined', () => {
+    expect(topicEditedReason(topicEditedText(3, '  子问题 2 已解决 '))).toBe('子问题 2 已解决')
+    expect(topicEditedReason('普通留言')).toBeUndefined()
   })
   it('shortTime：本地 MM-DD HH:mm；非法时间原样返回', () => {
     expect(shortTime('2026-11-24T02:05:00.000Z')).toMatch(/^11-2[34] \d{2}:05$/)

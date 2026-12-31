@@ -9,7 +9,7 @@ import type { AppPaths } from '../paths'
 import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
 import { clearMarker, killLeftoversIn, markIn } from '../review/leftoverProcess'
 import { DirGate } from './dirGate'
-import { IntegrationSetup, type IntegrationSetupOptions } from './integrationSetup'
+import { MainWorkDirSetup, type MainWorkDirSetupOptions } from './mainWorkDirSetup'
 import { logName, withToolPath } from '../update/selfUpdate'
 
 export const DEFAULT_SETUP_TIMEOUT_SEC = 900
@@ -123,10 +123,10 @@ export interface WorktreeSetupServiceOptions {
   /** 透传给 runSetupCommand 的 bash 参数；缺省为登录 shell（见 DEFAULT_SETUP_SHELL_ARGS）。 */
   shellArgs?: readonly string[]
   /** 主工作目录初始化读 git 公共目录（放文档锁）；测试注入 */
-  git?: IntegrationSetupOptions['git']
-  sleep?: IntegrationSetupOptions['sleep']
+  git?: MainWorkDirSetupOptions['git']
+  sleep?: MainWorkDirSetupOptions['sleep']
   /** 初始化脚本执行之前先建好子仓库（docs/requirements/multi-repo.md §6）；失败不影响脚本执行 */
-  prepare?: (cfg: ProjectConfig, role: string, dir: string, integration: boolean) => Promise<void>
+  prepare?: (cfg: ProjectConfig, role: string, dir: string, isMainWorkDir: boolean) => Promise<void>
 }
 
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
@@ -137,10 +137,10 @@ export class WorktreeSetupService {
   /** 按目录独占：往 worktree 里补建子仓库时用它和新建、初始化错开（TK-707） */
   readonly gate = new DirGate()
   /** 主工作目录的初始化：独立的执行记录、并发合并与文档锁 */
-  readonly integration: IntegrationSetup
+  readonly mainWorkDirSetup: MainWorkDirSetup
 
   constructor(private readonly opts: WorktreeSetupServiceOptions) {
-    this.integration = new IntegrationSetup({
+    this.mainWorkDirSetup = new MainWorkDirSetup({
       paths: opts.paths,
       exec: (cfg, role, dir, signal) => this.exec(cfg, role, dir, true, signal),
       ...(opts.git ? { git: opts.git } : {}),
@@ -176,13 +176,13 @@ export class WorktreeSetupService {
     }
   }
 
-  private async prepare(cfg: ProjectConfig, role: string, dir: string, integration: boolean): Promise<void> {
+  private async prepare(cfg: ProjectConfig, role: string, dir: string, isMainWorkDir: boolean): Promise<void> {
     if (!cfg.subRepos?.length) return
-    await this.opts.prepare?.(cfg, role, dir, integration).catch((e: unknown) => console.warn(`[子仓库] ${role} 初始化前没有建好子仓库：${e instanceof Error ? e.message : String(e)}`))
+    await this.opts.prepare?.(cfg, role, dir, isMainWorkDir).catch((e: unknown) => console.warn(`[子仓库] ${role} 初始化前没有建好子仓库：${e instanceof Error ? e.message : String(e)}`))
   }
 
-  private async exec(cfg: ProjectConfig, role: string, dir: string, integration: boolean, signal?: AbortSignal): Promise<SetupResult> {
-    await this.prepare(cfg, role, dir, integration)
+  private async exec(cfg: ProjectConfig, role: string, dir: string, isMainWorkDir: boolean, signal?: AbortSignal): Promise<SetupResult> {
+    await this.prepare(cfg, role, dir, isMainWorkDir)
     const setup = cfg.worktreeSetup as WorktreeSetup
     const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${role}`, (this.opts.now ?? (() => new Date()))()))
     const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
@@ -193,7 +193,7 @@ export class WorktreeSetupService {
       repo: cfg.repoPath
     })
     // 脚本靠它分辨自己是不是在主工作目录里（会话触发时 FLAGSHIP_ROLE 是会话角色，不能靠角色判断）
-    if (integration) env.FLAGSHIP_INTEGRATION = '1'
+    if (isMainWorkDir) env.FLAGSHIP_INTEGRATION = '1'
     else delete env.FLAGSHIP_INTEGRATION
     let marker: string | undefined
     return (this.opts.run ?? runSetupCommand)({
@@ -231,7 +231,7 @@ export class WorktreeSetupService {
       })
     if (session.cwd === 'integration') {
       if ((await create()) !== 'created') return { created: false }
-      const setup = await this.integration.run(cfg, resolved.dir, session.role)
+      const setup = await this.mainWorkDirSetup.run(cfg, resolved.dir, session.role)
       return { created: true, ...(setup ? { setup } : {}) }
     }
     // 目录已经在的不占用：手动重跑初始化期间会话照常启动

@@ -48,7 +48,7 @@ export function answerSummary(questions: readonly FormQuestion[], answers: FormA
 export function questionComments(body: string): QuestionComment[] {
   const parsed = parseDiscussionBody(body)
   if (!parsed) return []
-  return questionCommentsOf(parsed.question, parsed.entries)
+  return questionCommentsOf(parsed.topic, parsed.entries)
 }
 
 export function questionCommentsOf(topic: string, entries: readonly DiscussionEntry[]): QuestionComment[] {

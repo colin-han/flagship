@@ -56,7 +56,7 @@ export function rowTone(s: RepoStatus, cwdKind?: GitSessionEntry['cwdKind']): Ro
 
 /** 整条会话行（含嵌套子仓库）的颜色：任一子仓库冲突也标红。 */
 export function entryTone(e: GitSessionEntry): RowTone {
-  const tones = [rowTone(e.status, e.cwdKind), ...e.status.nested.map((n) => rowTone(n))]
+  const tones = [rowTone(e.status, e.cwdKind), ...e.status.subRepos.map((n) => rowTone(n))]
   return tones.includes('conflict') ? 'conflict' : tones.includes('error') ? 'error' : tones.includes('warn') ? 'warn' : 'normal'
 }
 

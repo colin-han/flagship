@@ -8,7 +8,7 @@ import { copyValueItems, taskBodyItems } from '../boardMenu'
 import { quoteInto } from '../quoteInto'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, taskStatusName, unmergedToMain, isTaskUnstarted } from '@flagship/board-core'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type TopicVersion, taskStatusName, unmergedToMain, isTaskUnstarted } from '@flagship/board-core'
 import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -54,7 +54,7 @@ import { formatMergedAt, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { TASK_STATUS_LABEL } from './labels'
 import { taskStatusText } from '../mainView'
-import { MainConfirmCard, MainTaskLine, ParentTaskLine, SubtaskList } from './MainTaskSection'
+import { ParentConfirmCard, ParentTaskStatusLine, ParentTaskLine, SubtaskList } from './ParentTaskSection'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -189,7 +189,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const version = d.questionVersion ?? 1
   // html / 文本正文不在话题正文组件里渲染，版本与对比基准在这里管（TK-570）
   const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
-  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
+  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as TopicVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
       <>
@@ -339,7 +339,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           ref={topicRef}
           id={d.id}
           body={d.body}
-          questionVersion={d.questionVersion ?? 1}
+          topicVersion={d.questionVersion ?? 1}
           htmlTopic={d.topicFormat === 'html' || d.topicFormat === 'text'}
           topicSlot={
             <>
@@ -491,8 +491,8 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · ${dep.cancelled.join('、')} 已取消，等 Architect 处理` : ` · 还差 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <ParentTaskStatusLine t={t} />
         <ParentTaskLine t={t} />
-        <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
         <TaskWaitCard key={t.id} t={t} />
       </div>
@@ -537,7 +537,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           </div>
         ) : null}
         <TaskSubRepos key={`sub-repos:${t.id}`} t={t} />
-        <MainConfirmCard t={t} />
+        <ParentConfirmCard t={t} />
         <SubtaskList t={t} />
         <MenuZone build={() => taskBodyItems(t.body)}>
           <div data-testid="task-body">

@@ -51,7 +51,7 @@ export function TopicVersionBody({ d, topic, version, currentMd, testid }: { d: 
     if (text === undefined) return <div className="hint">加载中…</div>
     return text === null ? <div className="empty-hint">该版本的内容读不到。</div> : <CodeView text={text} testid={testid ?? 'text-topic-version-code'} language={codeLanguageOf(d.repoPath ?? '', text)} />
   }
-  const md = version === current ? currentMd : topic.history.find((h) => h.version === version)?.question
+  const md = version === current ? currentMd : topic.history.find((h) => h.version === version)?.topic
   return md === undefined ? <div className="hint">加载中…</div> : <pre className="topic-compare-md">{copyableBody(md)}</pre>
 }
 
@@ -61,7 +61,7 @@ export function TopicVersionCopy({ d, topic, version, currentMd, label }: { d: D
   const current = d.questionVersion ?? 1
   const text = useTextTopic(d, version === current ? undefined : version, format === 'text')
   if (format === 'html') return <CopyButton text={() => topicPageText(d.id, version === current ? undefined : version)} label={label} className="copy-head" />
-  const content = format === 'text' ? text : version === current ? currentMd : topic.history.find((h) => h.version === version)?.question
+  const content = format === 'text' ? text : version === current ? currentMd : topic.history.find((h) => h.version === version)?.topic
   return typeof content === 'string' && content !== '' ? <CopyButton text={format === 'md' ? copyableBody(content) : content} label={label} className="copy-head" /> : null
 }
 

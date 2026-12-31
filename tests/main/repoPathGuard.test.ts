@@ -53,7 +53,7 @@ function problems(actual: Record<string, number>, registry: Record<string, RepoP
 
 const HOW_TO_FIX = [
   `新增的那一处如果在读写工作区文件、列目录、创建 / 修改 / 删除文件或提交：已有项目一律在主工作目录（检出主工作分支的目录）里做，`,
-  `  不要用仓库目录 repoPath——见 src/main/controller/integration.ts（integrationLocationOfCtx / projectFileRoot）与 src/main/git/integrationDir.ts。`,
+  `  不要用仓库目录 repoPath——见 src/main/controller/mainWorkDir.ts（mainWorkDirLocationOfCtx / projectFileRoot）与 src/main/git/mainWorkDir.ts。`,
   `确实需要用到仓库目录（只走 git 对象、只是路径字符串、讨论的绑定路径、发布或项目创建的例外）：在 tests/helpers/repoPathRegistry.ts 里登记或更新个数，并在理由里写清楚它做什么。`,
   `归类含义：${Object.entries(REPO_PATH_CATEGORIES)
     .map(([k, v]) => `${k} = ${v}`)

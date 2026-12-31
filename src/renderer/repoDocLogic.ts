@@ -36,7 +36,7 @@ export const canCompareWithRepo = (d: Pick<Discussion, 'repoPath' | 'repoDraft' 
 }
 
 /** 话题的当前正文文本（正文，不含讨论记录）；解析不出来时取全文。 */
-export const topicTextOf = (d: Pick<Discussion, 'body'>): string => parseDiscussionBody(d.body)?.question ?? d.body
+export const topicTextOf = (d: Pick<Discussion, 'body'>): string => parseDiscussionBody(d.body)?.topic ?? d.body
 
 /** 绑定 / 改路径对话框的校验：空串提示填写；改路径时没变化也提示。合法的校验交给后端（符号链接、已被别的话题绑定等）。 */
 export function bindPathProblem(input: string, current: string | undefined): string | null {

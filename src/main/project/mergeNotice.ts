@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Task } from '../../shared/types'
-import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
+import { collectDirtyDetail, formatDirtyDetail } from '../git/mainWorkDirDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { LandingGroup, LandingResult } from '../git/reviewLanding'
 import type { MessageKind } from './delivery'

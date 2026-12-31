@@ -236,7 +236,7 @@ test('等确认：验收结果与整体改动，选「还要改」，再验收�
 
   await choose('合回主工作分支')
   await expect.poll(() => statusOf(landId), { timeout: 120_000 }).toBe('merged')
-  await expect(drawer().getByTestId('task-main-step')).toContainText('已合回主工作分支')
+  await expect(drawer().getByTestId('task-parent-step')).toContainText('已合回主工作分支')
 })
 
 test('放弃前再确认一次，写明取消哪些子任务、分支保留', async () => {
@@ -271,7 +271,7 @@ test('详情里可以切换是否尝试性', async () => {
   await page.keyboard.press('Escape')
   const main = await create('整理日志', { tentative: true })
   await row(main).click()
-  const box = drawer().getByTestId('task-main-tentative')
+  const box = drawer().getByTestId('task-parent-tentative')
   await expect(box).toBeChecked()
   await box.click()
   await expect.poll(async () => (await taskOf(main))?.main?.tentative).toBe(false)

@@ -4,7 +4,7 @@ import type { RepoBranchCheck } from '../../shared/repoBranch'
 import { validBranch } from '../../shared/subRepos'
 import { recordExec } from '../execStats'
 import { execBounded, type BoundedExecError } from '../proc/boundedExec'
-import { parseWorktreeList, type GitResultFn } from './integrationDir'
+import { parseWorktreeList, type GitResultFn } from './mainWorkDir'
 
 /**
  * 一个仓库的工作分支：联网查远端有没有、和本地比，再按结果建出或快进本地分支（docs/requirements/multi-repo.md §1.3）。

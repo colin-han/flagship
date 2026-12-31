@@ -26,7 +26,7 @@ export interface SplitRepo {
 
 export async function makeSplitRepo(): Promise<SplitRepo> {
   // 取真实路径：macOS 上 /tmp 是 /private/tmp 的符号链接，解析结果也是真实路径，两边才好比
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'integration-dir-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'main-work-dir-')))
   const repo = join(root, 'repo')
   const worktreeRoot = join(root, 'wt')
   const integration = join(worktreeRoot, 'integration')

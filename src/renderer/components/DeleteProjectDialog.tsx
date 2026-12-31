@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { NestedRisk } from '@shared/nestedRisk'
-import { NestedRisks, useDiscard } from './NestedRisks'
+import type { SubRepoRisk } from '@shared/subRepoRisk'
+import { SubRepoRisks, useDiscard } from './SubRepoRisks'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { deleteConfirmed, summarizeDelete, type ProjectDeleteReport } from '@shared/projectRemoval'
@@ -21,7 +21,7 @@ export function DeleteProjectDialog(): React.JSX.Element | null {
   const [error, setError] = useState<string | null>(null)
   const [report, setReport] = useState<{ report: ProjectDeleteReport; failed: string[] } | null>(null)
   // 勾选删除 worktree 后检查子仓库（TK-665）；null = 还没查完。失败后重新查
-  const [checked, setChecked] = useState<{ slug: string; attempt: number; risks: NestedRisk[] } | null>(null)
+  const [checked, setChecked] = useState<{ slug: string; attempt: number; risks: SubRepoRisk[] } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const current = checked && checked.slug === slug && checked.attempt === attempt ? checked : null
   const risks = worktrees ? current?.risks : undefined
@@ -113,7 +113,7 @@ export function DeleteProjectDialog(): React.JSX.Element | null {
           <span>同时删除 task/* 分支（只删已合入主工作分支的，未合入的列出并跳过）</span>
         </label>
         {worktrees && !current && !error ? <p className="hint">正在检查子仓库…</p> : null}
-        <NestedRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
+        <SubRepoRisks risks={risks} ids={discard.ids} toggle={discard.toggle} disabled={busy} />
         <label className="form-field">
           输入项目名 <span className="mono">{label}</span> 以确认
           <input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} aria-label="输入项目名确认删除" data-testid="delete-project-name" onKeyDown={(e) => e.key === 'Enter' && void submit()} />

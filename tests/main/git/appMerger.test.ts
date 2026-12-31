@@ -11,8 +11,8 @@ import { recordMerged } from '../../../src/main/project/mergeRecord'
 import { APP_MERGE_TICK_MS, AppMerger, REVIEW_RETRY_MS, type AppMergerDeps } from '../../../src/main/review/appMerger'
 import { MergeDirectory } from '../../../src/main/review/mergeDir'
 import { processesIn } from '../../../src/main/review/leftoverProcess'
-import type { DecisionReviewer, DecisionReviewResult } from '../../../src/main/review/decisionReview'
-import { retryableError } from '../../../src/main/review/decisionVerdict'
+import type { MergeReviewer, MergeReviewResult } from '../../../src/main/review/mergeReview'
+import { retryableError } from '../../../src/main/review/mergeReviewVerdict'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 import type { MergeChecks } from '../../../src/shared/mergeChecks'
@@ -47,7 +47,7 @@ let enabled: boolean
 let busy: string | undefined
 let gate: string | undefined
 let reviewCalls: number
-let review: DecisionReviewer
+let review: MergeReviewer
 let apps: App[]
 /** 每次推送时界面能看到的进度预估 */
 let pushed: unknown[]
@@ -94,11 +94,11 @@ const reaches = (id: string, s: string): Promise<void> =>
     expect(await status(id)).toBe(s)
     expect(await results(id)).toBeGreaterThan(0)
   })
-const reviewBranches = (): string => git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/review/')
+const mergeBranches = (): string => git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/review/')
 /** 合并目录干净、没有合并临时分支、没有登记的进程。 */
 const expectClean = async (): Promise<void> => {
   await waitFor(async () => expect((JSON.parse(await fs.readFile(path.join(data, 'app-merge.json'), 'utf8').catch(() => '{}')) as { run?: unknown }).run).toBeUndefined())
-  expect(reviewBranches()).toBe('')
+  expect(mergeBranches()).toBe('')
   expect(git(wt, 'status', '--porcelain')).toBe('')
   expect(git(wt, 'branch', '--show-current')).toBe('')
   expect(existsSync(path.join(data, 'app-merge-proc.json'))).toBe(false)
@@ -627,7 +627,7 @@ describe('退出后恢复', () => {
 })
 
 describe('审查', () => {
-  const verdict = (r: DecisionReviewResult): DecisionReviewer => async () => r
+  const verdict = (r: MergeReviewResult): MergeReviewer => async () => r
   it('明确违背：打回，附原话和位置；审查看到的正是要合入的内容', async () => {
     const t = await reviewTask('src/b.ts', 'b\n', { discussions: [await mkDiscussion()] })
     let seen = ''

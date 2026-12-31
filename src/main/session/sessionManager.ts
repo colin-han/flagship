@@ -182,7 +182,7 @@ export class SessionManager extends EventEmitter {
   private readonly staleResumeTried = new Set<string>()
   private readonly inStart = new Set<string>()
   private reconcileFlight: Promise<{ starting: Promise<void> }> | undefined
-  private warnedSharedIntegration = false
+  private warnedSharedMainWorkDir = false
   /** 工作目录被迁移过的角色（TK-514）：对账时工作目录不一致按「需重启」处理 */
   private readonly relocated = new Set<string>()
   private lastPollError: string | undefined
@@ -221,11 +221,11 @@ export class SessionManager extends EventEmitter {
    * git 不允许同一分支检出在两个 worktree：dev 版发现主工作分支已检出在别处（正式版或用户的目录）时只能沿用它，
    * 写一条警告事件（每个实例一次）。
    */
-  private async warnSharedIntegration(name: string, dir: string): Promise<void> {
+  private async warnSharedMainWorkDir(name: string, dir: string): Promise<void> {
     const { paths, project } = this.deps
-    if (!paths.isDev || this.warnedSharedIntegration) return
+    if (!paths.isDev || this.warnedSharedMainWorkDir) return
     if (resolve(dir) === resolve(project.worktreeRoot, 'integration')) return
-    this.warnedSharedIntegration = true
+    this.warnedSharedMainWorkDir = true
     await this.logEvent(
       'session_status',
       name,
@@ -495,7 +495,7 @@ export class SessionManager extends EventEmitter {
     if (!this.deps.setup) throw new Error('worktree 初始化不可用')
     if (!this.deps.project.worktreeSetup) throw new Error('项目未配置 worktree 初始化命令')
     const resolved = await this.resolveCwd(cfg)
-    const r = cfg.cwd === 'integration' ? await this.deps.setup.integration.run(this.deps.project, resolved.dir, role) : await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
+    const r = cfg.cwd === 'integration' ? await this.deps.setup.mainWorkDirSetup.run(this.deps.project, resolved.dir, role) : await this.deps.setup.run(this.deps.project, cfg, resolved.dir)
     if (!r) throw new Error('项目未配置 worktree 初始化命令')
     await this.reportSetup(role, r)
     return r
@@ -856,7 +856,7 @@ export class SessionManager extends EventEmitter {
       const git = this.deps.git ?? { resolveSessionCwd: realResolveSessionCwd, ensureWorktree: realEnsureWorktree }
       const ensureTrusted = this.deps.ensureTrusted ?? ((d: string) => realEnsureTrusted(d))
       const resolved = await this.resolveCwd(cfg)
-      if (cfg.cwd === 'integration') await this.warnSharedIntegration(name, resolved.dir)
+      if (cfg.cwd === 'integration') await this.warnSharedMainWorkDir(name, resolved.dir)
       if (cfg.cwd === 'repo') {
         await ensureTrusted(this.deps.project.repoPath)
       } else {

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { shortTime, type QuestionRevision } from '@flagship/board-core'
+import { shortTime, type TopicRevision } from '@flagship/board-core'
 import type { TopicSource } from '@shared/discussionRepo'
 import { topicSourceLabel } from '../repoDocLogic'
 import { Who } from '../useNames'
@@ -16,7 +16,7 @@ const sourceMeta = (source: TopicSource | undefined): React.ReactNode => {
  * 选某次修改 = 与那次修改之前的版本比较；每项可「看全文」；另有「不比较」。
  */
 export function BaselineSelect({ revisions, baseline, open, onOpenChange, onSelect, onView, loading, currentSource }: {
-  revisions: readonly QuestionRevision[]
+  revisions: readonly TopicRevision[]
   baseline: number | null
   open: boolean
   onOpenChange(open: boolean): void
@@ -54,13 +54,13 @@ export function BaselineSelect({ revisions, baseline, open, onOpenChange, onSele
         {baseline === null ? '不比较' : `对比 v${baseline}`} ▾
       </button>
       {open && anchor ? (
-        <FloatingPanel anchor={anchor} onClose={close} className="qhistory topic-history-menu" label="修改记录" testid="question-history">
+        <FloatingPanel anchor={anchor} onClose={close} className="qhistory topic-history-menu" label="修改记录" testid="topic-versions-menu">
           <div className="qhistory-head">
             <strong>修改记录</strong>
             <span className="hint">选一项作为对比基准</span>
           </div>
           {loading ? <div className="hint">加载中…</div> : null}
-          <ol className="qh-list" data-testid="question-history-list">
+          <ol className="qh-list" data-testid="topic-versions-list">
             {item('current', false, () => onView(null), '当前版本', sourceMeta(currentSource))}
             {[...revisions].reverse().map((r) =>
               item(

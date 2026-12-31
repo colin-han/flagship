@@ -253,7 +253,7 @@ export async function setupWorktree({ cwd, replace = false }, deps) {
   }
 
   try {
-    const inIntegration = deps.env.FLAGSHIP_INTEGRATION === '1' || source === worktree
+    const inMainWorkDir = deps.env.FLAGSHIP_INTEGRATION === '1' || source === worktree
     const seconds = (value, fallback) => (value === undefined || value === '' ? fallback : Number(value))
     const release = await step('排队', () =>
       acquireLock(join(commonDir, LOCK_NAME), deps, {
@@ -263,7 +263,7 @@ export async function setupWorktree({ cwd, replace = false }, deps) {
     )
     if (!release) return await plain('等锁超时')
     try {
-      if (inIntegration) return await plain('当前目录是主工作目录')
+      if (inMainWorkDir) return await plain('当前目录是主工作目录')
       return await run()
     } finally {
       await release()

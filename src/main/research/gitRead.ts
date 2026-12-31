@@ -2,7 +2,7 @@
  * 调研助手的 git 只读查询：参数由 app 拼，助手只能给提交、路径、作者这类值，给不了选项。
  * 只读提交里的内容，不看工作区；命中密钥清单的文件一律不给。
  */
-import { readChanges, readFileAt } from '../review/decisionDiff'
+import { readChanges, readFileAt } from '../review/mergeReviewDiff'
 import { execBounded } from '../proc/boundedExec'
 import { hasControlChar, isSecretPath } from '../session/secretPaths'
 

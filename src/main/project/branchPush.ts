@@ -3,7 +3,7 @@ import { pushedText, pushProblemText, type BranchPushResult, type BranchPushView
 import type { ProjectConfig } from '../../shared/types'
 import { RELEASE_LOCK } from '../artifacts/artifactGit'
 import { checkRepoBranch, gitReason, type RepoBranchDeps, type RepoBranchPlan } from '../git/repoBranch'
-import { sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
+import { subRepoSource, type SubRepoPlaces } from '../git/subRepoMerge'
 import { writeFileAtomic } from '../store/atomicFile'
 import { asObject, readDataFile } from '../store/dataFile'
 import type { NewEvent } from '../store/eventLog'
@@ -191,7 +191,7 @@ export class BranchPush {
     const subs = subRepos.map(async (r): Promise<Checked> => {
       const repo = { path: r.path }
       if (r.branch !== undefined) return { repo: { ...repo, state: 'skipped', detail: `以前填的工作分支 ${r.branch} 还等你决定怎么处理` } }
-      const dir = places && (await sharedRepo(this.d.git, places.base, places.sessions, r.path))
+      const dir = places && (await subRepoSource(this.d.git, places.base, places.sessions, r.path))
       return dir === undefined ? { repo: { ...repo, state: 'failed', detail: '仓库目录和主工作目录里都没有它' } } : this.checkOne(repo, dir, r.remote, true)
     })
     return Promise.all([this.checkOne({}, repoPath, remote, false), ...subs])

@@ -2,7 +2,7 @@ import { needsConfirm, TASK_STATUSES, isTaskUnstarted } from '@flagship/board-co
 import { waitLookup, type TaskWait } from '../../shared/taskWait'
 import type { ResearchStartInput } from '../research/researchService'
 import { freeBranchName } from '../git/branchName'
-import { mainClaimText, mainTag, mainTaskLines } from './mainTaskText'
+import { parentClaimText, parentTag, parentTaskLines } from './parentTaskText'
 import { relatedText } from './relatedMessages'
 import type { ArchitectWaits } from '../project/architectWait'
 import { activeSessionConfigs, activeSessionNames, retiredRoles, switchOn } from '../../shared/roleSwitches'
@@ -224,7 +224,7 @@ const updatableStatus = taskStatus.exclude(['released'])
 /** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
 export const WORKER_DEPRECATED_NOTICE = '\n指定 worker 已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
-const MAIN_TASK_HELP = '父任务与子任务（仅 Architect / task-manager）：传 tentative 建父任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入父任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖父任务'
+const PARENT_TASK_HELP = '父任务与子任务（仅 Architect / task-manager）：传 tentative 建父任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入父任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖父任务'
 
 const ACK_HELP = 'true = 只是先回一句（说明接下来要做什么），还没给结果；给结果时不传'
 
@@ -806,13 +806,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定 worker）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 Architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常派单；schedule（可选，仅 task-manager / Architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 Architect 可传，其他角色传了报错）：Architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定 worker）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 Architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常派单；schedule（可选，仅 task-manager / Architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 Architect 可传，其他角色传了报错）：Architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；${DISCUSSIONS_HELP}；${PARENT_TASK_HELP}`,
       inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 Architect：自己执行，创建即 in_progress、不进派单'), resources: resourcesInput.describe('仅 Architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
       guarded(async () => {
         assertFollowUp(inputSeq, followUp)
-        if (parent?.trim() || tentative !== undefined) assertMainTaskSetter()
+        if (parent?.trim() || tentative !== undefined) assertParentTaskSetter()
         const claims = checkedClaims(resources)
         if (claims?.some((c) => !isMutexId(c.resource) && !isConditionId(c.resource))) throw new Error('建任务时只能声明互斥资源（MX-n）或条件资源（CD-n）；要独占本机计算资源，建好任务后用 resource_request 申请')
         if (selfAssign && callerRole() !== 'architect') throw new Error('只有 Architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
@@ -870,7 +870,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（Architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${parentTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（Architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
               )
               .join('\n')
       })
@@ -886,7 +886,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           `# ${t.id} ${t.title}`,
           `状态：${t.status} 优先级：${t.priority} 创建：${labelOf(t.createdBy)}`
         ]
-        if (t.main || t.parentId) lines.push(...mainTaskLines(t, await board.listTasks()))
+        if (t.main || t.parentId) lines.push(...parentTaskLines(t, await board.listTasks()))
         if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
         else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
         lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}）`)
@@ -942,7 +942,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const parent = t.parentId === undefined ? undefined : await board.getTask(t.parentId)
         // 接受已经记下；整理子仓库做不成也只是写进返回
         const reminder = `${(await ctx.subRepos?.prepareClaim?.(t, session)) ?? ''}${conditionReminder(ctx.resources, t, 'claim')}`
-        if (t.main || parent) return `已确认任务 ${t.id}（in_progress，开始执行）。${mainClaimText(t, parent, ctx.project, current.branch !== undefined)}${hint}${reminder}`
+        if (t.main || parent) return `已确认任务 ${t.id}（in_progress，开始执行）。${parentClaimText(t, parent, ctx.project, current.branch !== undefined)}${hint}${reminder}`
         if (current.branch) {
           return `已确认任务 ${t.id}（in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支${hint}${reminder}`
         }
@@ -977,7 +977,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     },
     ({ id, status, note, priority, title, level, complexity, clarity, expedite, notBefore, schedule, dependsOn, phase, resources, discussions, parent, tentative, waitFor, worker }) =>
       guarded(async () => {
-        if (parent !== undefined || tentative !== undefined) assertMainTaskSetter()
+        if (parent !== undefined || tentative !== undefined) assertParentTaskSetter()
         const claims = checkedClaims(resources)
         assertMutexExists(ctx.resources, waitFor?.resources ?? [])
         if (schedule) assertScheduleSetter()
@@ -1075,7 +1075,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       return { resource: c.resource, mode: c.mode ?? (isConditionId(c.resource) ? 'shared' : 'exclusive') }
     })
   }
-  const assertMainTaskSetter = (): void => {
+  const assertParentTaskSetter = (): void => {
     const me = callerRole()
     if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 Architect 与 task-manager 可以建父任务和子任务')
   }
@@ -1290,7 +1290,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     server.registerTool(
       `${prefix}_create`,
       {
-        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为该 Monitor 的数据目录，读仓库用 $FLAGSHIP_INTEGRATION_DIR 即主工作目录、不要往里写，另有其他 FLAGSHIP_* 环境变量），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 Architect / worker / Monitor 可用',
+        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为该 Monitor 的数据目录，读仓库用 $FLAGSHIP_MAIN_WORK_DIR 即主工作目录、不要往里写，另有其他 FLAGSHIP_* 环境变量），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 Architect / worker / Monitor 可用',
         inputSchema: {
           name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),
