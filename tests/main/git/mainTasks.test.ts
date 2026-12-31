@@ -408,6 +408,7 @@ describe('用户确认', () => {
     const t = await board.getTask(id)
     expect([t.status, t.assignee, t.main?.confirm]).toEqual(['rejected', 'demo-worker-2', undefined])
     expect(t.lastRejection?.note).toContain('按钮再大一点')
+    expect(t.rejectionCount).toBe(1)
     expect(notices.join()).toContain('按钮再大一点')
     const withdrawn: string[] = []
     board.onTaskWithdrawn = (x, owner) => void withdrawn.push(`${x} ${owner}`)

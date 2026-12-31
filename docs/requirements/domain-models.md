@@ -97,6 +97,31 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **不在范围内**：`packages/dsh-plugin` 的事件存在插件自己的存储里，Flagship 不读，没有按文字识别它们的地方，所以不填 `action`。
 
+## 模型 3：任务状态（TK-732）
+
+**在哪**：`packages/board-core/src/taskStatus.ts`（分类、名称、是否已进主工作分支）、`taskRules.ts`（迁移表）、`src/main/store/taskStatus.ts`（改状态的唯一入口 `setTaskStatus`）。
+
+| 判断 | 含哪些状态 |
+|---|---|
+| `isTaskClosed` 已收尾 | merged / released / done / cancelled |
+| `isTaskFinished` 已完成 | merged / released / done |
+| `isTaskLanded` 已合进目标分支 | merged / released |
+| `occupiesWorker` 占着 worker | in_progress / rejected |
+| `hasUnfinishedWork` 名下还有活（含待合并） | in_progress / review / rejected |
+| `isTaskPending` 还有要推进的事 | todo / in_progress / review / rejected |
+| `isTaskUnstarted` 没在进行 | todo / blocked |
+| `isTaskUnsubmitted` 还没提交合并、没挂起 | todo / in_progress / rejected |
+
+`occupiesWorker` 与 `hasUnfinishedWork` 含义不同，不要合并。
+
+**显示名称**：`taskStatusName(任务, 全部任务, 有没有发布分支)`：只合入了父任务分支的显示「已合入父任务」，合并后有发布分支显示「待发布」，否则「已完成」。任务列表的「打回」是小标签的简写。
+
+**父任务取消后**：已合入它分支的子任务不算完成（不进完成数和小结），但阶段按收尾算，阶段仍能完成。
+
+**改状态**：一律 `setTaskStatus(任务, 目标状态, 时间)`。它按迁移表校验，并清负责人、清等待条件、计打回次数、记合并与发布时间；进展和事件由调用方写。只有 app 能做的迁移在 `APP_TRANSITIONS`，调用时传 `'app'`。父任务、子任务不能用 `task_update` 手动标为已合并。
+
+**自动检查**：`tests/main/taskStatusGuard.test.ts` 找出定义之外的状态集合、名称表、多状态比较和直接给 `status` 赋值；确实特殊的登记在 `ALLOWED` 里并写明理由。`tests/shared/taskStatus.test.ts` 按表核对分类和名称。
+
 ## 模型 4：会话状态（TK-731）
 
 **在哪**：`src/shared/sessionState.ts`。
@@ -119,6 +144,8 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 **`starting` 算不算忙**：算（重启、关闭会打断启动）。例外：角色开关要等会话空闲才停，启动中的会等到它空闲或超时；预唤醒的会话在启动阶段不打断项目的空闲计时。
 
 **和原来不同的地方**：等用户答复（waiting）现在也挡住后台空闲关闭、并出现在关窗口和停项目的确认里；停用的 worker 左栏不再标异常；总览把需要登录、疑似卡住也列为异常；状态名称以左栏为准（@ 列表、总协调者、搜索里的「启动中」「等待中」「等待」改为「连接中…」「等待应答」）。
+
+**限额休眠是例外**：额度用完时的强制休眠（`hibernate` 的 `force`，只由 `src/main/controller/quota.ts` 使用）会休眠 `waiting` 的会话，因为这时会话已无法工作；其他路径不得使用 `force`。
 
 **自动检查**：`tests/main/sessionStateGuard.test.ts` 找出定义之外的状态集合、名称表和多状态比较；确实是另一种口径的登记在该测试的 `ALLOWED` 里并写明理由。`tests/shared/sessionState.test.ts` 按表核对每种状态。
 

@@ -1,3 +1,4 @@
+import { isTaskLanded } from '@flagship/board-core'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isWorker, MERGE_DIR_NAME } from '../../shared/roles'
@@ -228,7 +229,7 @@ export class SubRepoService {
     const changes = t.subRepoChanges ?? []
     if (changes.length === 0) return []
     // 登记时已经核对过（旧任务可能是 reviewer 放行的），不随仓库以后的变化改变
-    if (t.status === 'merged' || t.status === 'released') return changes.map((c) => ({ ...c, state: t.subRepoWaiver !== undefined ? 'waived' : 'merged' }))
+    if (isTaskLanded(t)) return changes.map((c) => ({ ...c, state: t.subRepoWaiver !== undefined ? 'waived' : 'merged' }))
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
   }
 

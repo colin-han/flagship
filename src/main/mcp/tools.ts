@@ -1,4 +1,5 @@
-import { needsConfirm } from '@flagship/board-core'
+import { needsConfirm, TASK_STATUSES, isTaskUnstarted } from '@flagship/board-core'
+import { waitLookup, type TaskWait } from '../../shared/taskWait'
 import type { ResearchStartInput } from '../research/researchService'
 import { freeBranchName } from '../git/branchName'
 import { mainClaimText, mainTag, mainTaskLines } from './mainTaskText'
@@ -35,7 +36,7 @@ import { resolveRejectionReason, truncateCheckOutput } from '../../shared/reject
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
 import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
-import { type BoardStore, slugify, waitingText } from '../store/boardStore'
+import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -216,17 +217,7 @@ const DISCUSSIONS_HELP =
 const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
 const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的讨论恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
-const taskStatus = z.enum([
-  'todo',
-  'in_progress',
-  'review',
-  'rejected',
-  'blocked',
-  'merged',
-  'released',
-  'done',
-  'cancelled'
-])
+const taskStatus = z.enum(TASK_STATUSES)
 /** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
 const updatableStatus = taskStatus.exclude(['released'])
 
@@ -855,6 +846,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  /** 等待原因与界面同一份判断（shared/taskWait.ts） */
+  const waits = async (tasks: readonly Task[], discussions: readonly Discussion[]): Promise<(t: Task) => TaskWait | undefined> =>
+    waitLookup({ now: Date.now(), project: ctx.resources?.project ?? null, tasks, discussions, phases: await board.listPhases(), resources: ctx.resources?.snapshot() ?? null })
+
   server.registerTool(
     'task_list',
     {
@@ -868,13 +863,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const full = await board.listTasks(status)
         const list = since === undefined ? full : full.filter((t) => Date.parse(t.updatedAt) > since)
         const all = status === undefined ? full : await board.listTasks()
-        const discussions = list.some((t) => t.status === 'blocked') ? await board.listDiscussions() : []
+        const discussions = list.some(isTaskUnstarted) ? await board.listDiscussions() : []
+        const waitOf = await waits(all, discussions)
         return list.length === 0
           ? '（无任务）'
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
               )
               .join('\n')
       })
@@ -901,7 +897,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.subRepoChanges?.length) lines.push(await subRepoLines(t))
         if (t.schedule) lines.push(`每天时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停${t.schedule.skipUntil && Date.parse(t.schedule.skipUntil) > Date.now() ? `；用户要求跳过本次等待，${t.schedule.skipUntil} 前视为在时段内` : ''}`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
-        if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).resources.length > 0 ? `（${mutexWaitOf(ctx.resources, t.id) ?? conditionWaitOf(ctx.resources, waitingFor(t).resources) ?? '等独占申请'}；轮到时由 app 自动解除）` : waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
+        const waiting = isTaskUnstarted(t) ? { tasks: await board.listTasks(), discussions: await board.listDiscussions() } : undefined
+        const wait = waiting ? (await waits(waiting.tasks, waiting.discussions))(t) : undefined
+        if (t.status === 'todo' && wait) lines.push(`等待中：${waitItems(wait)}`)
+        if (t.status === 'blocked' && waiting) lines.push(`挂起：${blockedSummary(t, wait, waiting.tasks, waiting.discussions)}${waitingFor(t).resources.length > 0 ? `（${mutexWaitOf(ctx.resources, t.id) ?? conditionWaitOf(ctx.resources, waitingFor(t).resources) ?? '等独占申请'}；轮到时由 app 自动解除）` : waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         const linkedIds = linkedDiscussionIds(t)
@@ -1005,7 +1004,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
         if (status === 'done' && ctx.discussionGate) await ctx.discussionGate(id, 'task_update')
         // 手动标「已合并」同样要核对子仓库；放行只能由 reviewer 用 merge_result
-        if (status === 'merged') await assertSubReposMerged(await board.getTask(id))
+        if (status === 'merged') {
+          const cur = await board.getTask(id)
+          // 父任务要验收后由 app 合回，子任务要由 app 合进父任务分支：手动标记会绕过这两步（TK-732）
+          if ((cur.main || cur.parentId !== undefined) && cur.status !== 'merged') throw new Error(`${id} 是${cur.main ? '父任务' : '子任务'}，不能手动标为已合并：用 merge_request 请求合并`)
+          await assertSubReposMerged(cur)
+        }
         const t = await board.updateTask(id, session, {
           ...(waitFor !== undefined ? { waitFor } : {}),
           notBefore,
@@ -1738,9 +1742,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 }
 
 /** 挂起摘要：正在等什么 + 已满足的条件（TK-283）。 */
-function blockedSummary(t: Task, tasks: readonly Task[], discussions: readonly Discussion[]): string {
+const waitItems = (wait: TaskWait): string => wait.items.map((i) => i.text).join('；')
+
+function blockedSummary(t: Task, wait: TaskWait | undefined, tasks: readonly Task[], discussions: readonly Discussion[]): string {
   const st = waitingStatus(t, tasks, discussions)
-  const waiting = waitingText(t, { tasks, discussions })
   const done = [...st.doneTasks, ...st.doneDiscussions]
-  return `等待 ${waiting || '（无）'}${done.length > 0 ? `；已满足：${done.join('、')}` : ''}`
+  return `${wait ? waitItems(wait) : '（无）'}${done.length > 0 ? `；已满足：${done.join('、')}` : ''}`
+}
+
+/** 任务列表里的等待原因：挂起的总是写；待派单的只在确实在等什么时写。 */
+function waitSuffix(t: Task, wait: TaskWait | undefined, tasks: readonly Task[], discussions: readonly Discussion[]): string {
+  if (t.status === 'blocked') return `（挂起：${blockedSummary(t, wait, tasks, discussions)}）`
+  return wait ? `（等待中：${waitItems(wait)}）` : ''
 }

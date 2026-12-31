@@ -8,7 +8,7 @@ import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
-import { needsConfirm } from '@flagship/board-core'
+import { needsConfirm, isTaskLanded, occupiesWorker } from '@flagship/board-core'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
 import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
@@ -403,7 +403,7 @@ export class Watchdog {
     const problems: Problem[] = []
 
     // 1. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
-    const owners = new Set(tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee).map((x) => x.assignee as string))
+    const owners = new Set(tasks.filter((x) => occupiesWorker(x) && x.assignee).map((x) => x.assignee as string))
     for (const name of [...this.ownerDownSince.keys()]) {
       if (!name.startsWith(`${p.slug}:`)) continue
       const s = name.slice(p.slug.length + 1)
@@ -417,7 +417,7 @@ export class Watchdog {
       const since = this.ownerDownSince.get(key) ?? now
       this.ownerDownSince.set(key, since)
       if (this.awake(since, now) < t.taskOwnerOfflineMin * MIN) continue
-      const ids = tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee === owner).map((x) => x.id)
+      const ids = tasks.filter((x) => occupiesWorker(x) && x.assignee === owner).map((x) => x.id)
       problems.push({
         key: `task-owner-offline:${owner}`,
         session: owner,
@@ -508,7 +508,7 @@ export class Watchdog {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
       const parent = x.parentId === undefined ? undefined : tasks.find((p) => p.id === x.parentId)?.status
-      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在父任务分支上
+      if (x.parentId !== undefined && (parent === undefined || !isTaskLanded({ status: parent }))) continue // 还在父任务分支上
       // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
@@ -580,7 +580,7 @@ export class Watchdog {
     }
     const live = new Set<string>()
     for (const x of tasks) {
-      if ((x.status !== 'in_progress' && x.status !== 'rejected') || !x.assignee) continue
+      if (!occupiesWorker(x) || !x.assignee) continue
       const key = `${p.slug}:${x.id}`
       const st = statusOf.get(x.assignee)
       if ((st !== undefined && isWorkingStatus(st)) || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
@@ -729,7 +729,7 @@ export class Watchdog {
       // 先记下再 await：下一轮巡检与本轮重叠时不重复发
       state.manager = true
       if (user) state.user = true
-      const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && (x.status === 'in_progress' || x.status === 'rejected'))
+      const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && occupiesWorker(x))
       const label = d.sessionLabel?.(p.slug, s.name) ?? s.name
       const userLabel = d.userLabel?.(p.slug, s.name) ?? s.name
       const minutes = Math.floor(silent / MIN)

@@ -1,17 +1,11 @@
-import type { BoardTask as Task, TaskStatus } from './types'
+import { hasUnfinishedWork, isTaskClosed, isTaskFinished, isTaskUnstarted, occupiesWorker } from './taskStatus'
+import type { BoardTask as Task } from './types'
 
 /**
  * 父任务与子任务（docs/requirements/subtasks.md）的规则：只有一层；子任务合入父任务分支，全部收尾并验收后父任务一次合回主工作分支。
  *
  * 父任务所处的步骤由任务状态推算，不另存：两边不会对不上，app 重启后也不用恢复。
  */
-
-/** 已收尾的状态。 */
-const CLOSED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done', 'cancelled'])
-/** 算数的收尾（不含取消）。 */
-const FINISHED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done'])
-/** 已经在主工作分支里的状态。 */
-const LANDED: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released'])
 
 export type MainStep = 'subtasks' | 'verify' | 'verifying' | 'confirm' | 'landing' | 'merged' | 'cancelled'
 
@@ -28,14 +22,12 @@ export const MAIN_STEP_LABEL: Record<MainStep, string> = {
 type Node = Pick<Task, 'id' | 'status' | 'parentId'>
 type MainNode = Node & Pick<Task, 'main'>
 
-export const isTaskClosed = (t: Pick<Task, 'status'>): boolean => CLOSED.has(t.status)
-
 export const subtasksOf = <T extends Pick<Task, 'parentId'>>(id: string, all: readonly T[]): T[] => all.filter((t) => t.parentId === id)
 
 /** 子任务完成情况：取消的不计入总数。 */
 export function subtaskProgress(id: string, all: readonly Node[]): { finished: number; total: number } {
   const own = subtasksOf(id, all).filter((t) => t.status !== 'cancelled')
-  return { finished: own.filter((t) => FINISHED.has(t.status)).length, total: own.length }
+  return { finished: own.filter(isTaskFinished).length, total: own.length }
 }
 
 /** 可以验收：子任务全部收尾，且至少有一个真的做完了。 */
@@ -47,30 +39,14 @@ export function readyToVerify(id: string, all: readonly Node[]): boolean {
 export function mainStepOf(t: MainNode, all: readonly Node[]): MainStep | undefined {
   if (!t.main) return undefined
   if (t.status === 'cancelled') return 'cancelled'
-  if (LANDED.has(t.status) || t.status === 'done') return 'merged'
+  if (isTaskFinished(t)) return 'merged'
   if (!readyToVerify(t.id, all)) return 'subtasks'
   if (t.status === 'review') return needsConfirm(t) ? 'confirm' : 'landing'
-  return t.status === 'in_progress' || t.status === 'rejected' ? 'verifying' : 'verify'
+  return occupiesWorker(t) ? 'verifying' : 'verify'
 }
 
 /** 尝试性的父任务还没有得到用户确认：不能合回。 */
 export const needsConfirm = (t: Pick<Task, 'main'>): boolean => t.main?.tentative === true && !t.main.confirmed
-
-/** 子任务已合入父任务分支，但父任务还没合回主工作分支：对外不算完成。父任务已取消的不再等。 */
-export function pendingInMain(t: Node, all: readonly Node[]): boolean {
-  if (t.parentId === undefined || t.status !== 'merged') return false
-  const main = all.find((x) => x.id === t.parentId)
-  return main !== undefined && !isTaskClosed(main)
-}
-
-/** 子任务合进了父任务分支、但没进主工作分支（父任务没合回，取消了的也算）：界面上不能显示成已合并 / 待发布。 */
-export function unmergedToMain(t: Node, all: readonly Pick<Task, 'id' | 'status'>[]): boolean {
-  if (t.parentId === undefined || t.status !== 'merged') return false
-  const main = all.find((x) => x.id === t.parentId)
-  return main !== undefined && !LANDED.has(main.status) && main.status !== 'done'
-}
-
-export const IN_MAIN_LABEL = '已合入父任务'
 
 /** 尝试性父任务确认表单里的题号与「放弃」的选项下标。 */
 export const CONFIRM_QUESTION_ID = 'decision'
@@ -78,7 +54,7 @@ export const CONFIRM_ABANDON_PICK = 2
 
 /** 还没开工：没有分支、没有派过。 */
 export const isUntouched = (t: Pick<Task, 'status' | 'assignee' | 'lastAssignee'> & { branch?: string }): boolean =>
-  (t.status === 'todo' || t.status === 'blocked') && t.assignee === undefined && t.lastAssignee === undefined && t.branch === undefined
+  isTaskUnstarted(t) && t.assignee === undefined && t.lastAssignee === undefined && t.branch === undefined
 
 /** 能不能往父任务里加子任务；不能则抛错。 */
 export function assertAcceptsSubtask(parentId: string, all: readonly MainNode[]): void {
@@ -103,7 +79,7 @@ export function planMainReconcile(all: readonly MainNode[]): MainAction[] {
   const out: MainAction[] = []
   for (const t of all) {
     if (t.parentId !== undefined && !isTaskClosed(t) && mains.get(t.parentId)?.status === 'cancelled') out.push({ id: t.id, to: 'cancelled', note: `父任务 ${t.parentId} 已取消，一起取消；分支保留` })
-    if (t.main && (t.status === 'in_progress' || t.status === 'rejected' || t.status === 'review') && !readyToVerify(t.id, all)) out.push({ id: t.id, to: 'todo', note: '有没完成的子任务，停止验收；子任务全部完成后重新验收' })
+    if (t.main && hasUnfinishedWork(t) && !readyToVerify(t.id, all)) out.push({ id: t.id, to: 'todo', note: '有没完成的子任务，停止验收；子任务全部完成后重新验收' })
   }
   return out
 }

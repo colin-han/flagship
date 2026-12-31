@@ -81,7 +81,6 @@ import { classifyEvent, needsUserCandidate } from '../notifier'
 import { recordExec } from '../execStats'
 import { currentToolsVersion } from '../mcp/toolsVersion'
 import { MemoryStore } from '../store/memoryStore'
-import { OCCUPYING } from '../project/dispatch'
 import { LoginFlow } from '../loginFlow'
 import { StaleRestarter } from '../staleRestart'
 import { OfflineRecoverer } from '../offlineRecover'
@@ -99,7 +98,7 @@ import { MonitorStore } from '../monitor/monitorStore'
 import { EventLog } from '../store/eventLog'
 import { freeBranchName } from '../git/branchName'
 import { MainTasks } from '../review/mainTasks'
-import { slugify } from '@flagship/board-core'
+import { slugify, isTaskClosed, occupiesWorker } from '@flagship/board-core'
 import { USER, APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import { migrateLegacyMonitorData } from '../migrations/monitorRename'
@@ -228,7 +227,7 @@ export class ContextFactory {
       },
       initialPromptFor,
       startup: this.h.deps.startup,
-      hasActiveTasks: async (sessionName) => (await ctx.board.listTasks()).some((t) => t.assignee === sessionName && OCCUPYING.has(t.status)),
+      hasActiveTasks: async (sessionName) => (await ctx.board.listTasks()).some((t) => t.assignee === sessionName && occupiesWorker(t)),
       sessionEnv: this.h.sessionEnv,
       followUserStatusLine: () => this.h.deps.settings.backgroundStatusLine === true,
       disabledPlugins: () => disabledSessionPlugins(this.h.deps.settings.disabledSessionPlugins),
@@ -285,7 +284,7 @@ export class ContextFactory {
       enabled: () => this.h.deps.settings.autoRestartStaleSessions ?? true,
       sessions: async () => {
         const tasks = await ctx.board.listTasks().catch(() => [])
-        const occupied = new Set(tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee).map((t) => t.assignee as string))
+        const occupied = new Set(tasks.filter((t) => occupiesWorker(t) && t.assignee).map((t) => t.assignee as string))
         // 停用中的角色不重启：它正在收尾，做完就停（TK-557）
         return visibleRuntimes(ctx.cfg, ctx.sessions.list()).map((s) => ({
           name: s.name,
@@ -335,7 +334,7 @@ export class ContextFactory {
       events,
       taskOpen: async (id) => {
         const t = await board.getTask(id)
-        return !(t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled')
+        return !isTaskClosed(t)
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })

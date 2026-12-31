@@ -1,4 +1,5 @@
 
+import { isTaskClosed } from '@flagship/board-core'
 import { isBusyStatus } from '../../shared/sessionState'
 import { fullTestLine } from '../../shared/fullTest'
 import type { Task } from '../../shared/types'
@@ -169,7 +170,7 @@ export class WindowStateService {
       projectName: ctx.cfg.name,
       busy: [
         ...busy.map((s) => {
-          const t = tasks.find((x) => x.assignee === s.name && !['merged', 'released', 'done', 'cancelled'].includes(x.status))
+          const t = tasks.find((x) => x.assignee === s.name && !isTaskClosed(x))
           return { session: s.name, ...(t ? { task: `${t.id} ${t.title}` } : {}) }
         }),
         ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),

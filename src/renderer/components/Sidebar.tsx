@@ -1,3 +1,4 @@
+import { occupiesWorker } from '@flagship/board-core'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SessionActivity, SessionRuntime } from '@shared/types'
 import type { RoleGroup } from '@shared/roles'
@@ -184,7 +185,7 @@ function SessionRow({ session, menuOpen, onMenu, modelProvider }: { session: Ses
   const modelInfo = modelView(session, modelProvider === undefined ? undefined : profileInfoOf(modelProvider, customProfiles))
   const autoRestart = useStore((st) => st.settings?.settings.autoRestartStaleSessions ?? true)
   const sessionAction = useStore((st) => st.sessionAction)
-  const occupied = tasks.some((t) => t.assignee === session.name && (t.status === 'in_progress' || t.status === 'rejected'))
+  const occupied = tasks.some((t) => t.assignee === session.name && occupiesWorker(t))
   const hint = staleHint(session, autoRestart, occupied)
   const reportError = useStore((st) => st.reportError)
   const openQuarantineDialog = useStore((st) => st.openQuarantineDialog)

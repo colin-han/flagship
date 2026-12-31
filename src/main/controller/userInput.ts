@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { OpenProjects } from '../../shared/ipc'
 import type { Attachment, ConfigTarget, FlagshipEvent, ReplyTo } from '../../shared/types'
-import { canComment } from '@flagship/board-core'
+import { canComment, isTaskClosed } from '@flagship/board-core'
 import { commentClosedReason } from '../../shared/comments'
 import { repoFileMessagePrefix } from '../../shared/discussionRepo'
 import { fileMessagePrefix, fileRefTitle, isBindableFile, previewKindByExt } from '../../shared/fileRefs'
@@ -225,7 +225,7 @@ export class UserInputService {
       .filter((e) => e.kind === 'user_input' && e.seq < seq)
       .slice(-3)
       .map((e) => ({ text: e.text, recipients: (routes.get(e.seq) ?? []).map((r) => r.target).filter((t) => t !== '') }))
-    const board = (await ctx.board.listTasks()).filter((t) => !['merged', 'released', 'done', 'cancelled'].includes(t.status)).map((t) => ({ id: t.id, title: t.title }))
+    const board = (await ctx.board.listTasks()).filter((t) => !isTaskClosed(t)).map((t) => ({ id: t.id, title: t.title }))
     const fetchFn: JevFetch = this.h.deps.jevFetch ?? ((url, init) => fetch(url, init))
     const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
     const settings = this.h.deps.settings

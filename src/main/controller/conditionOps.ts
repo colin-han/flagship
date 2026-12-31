@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { dependencyState } from '@flagship/board-core'
+import { dependencyState, isTaskClosed } from '@flagship/board-core'
 import {
   CONDITION_CONFIRM,
   CONDITION_FAIL_NOTIFY,
@@ -37,7 +37,6 @@ interface LastCheck {
   detail?: string
 }
 
-const FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 
 const markKey = (ctx: ProjectContext, t: Task): string => `${ctx.cfg.slug}:${t.id}:${t.unassignedAt ?? ''}`
 
@@ -204,7 +203,7 @@ export class ConditionOps {
   private async assertUnused(id: string, slug: string, board?: BoardStore): Promise<void> {
     const dir = this.h.deps.paths.projectDir(slug)
     const tasks = await (board ?? new BoardStore(dir, new EventLog(dir))).listTasks()
-    const user = tasks.find((t) => !FINISHED.has(t.status) && conditionsOfTask(t).includes(id))
+    const user = tasks.find((t) => !isTaskClosed(t) && conditionsOfTask(t).includes(id))
     if (user) throw new Error(`${slug} ${user.id} 还依赖它，不能删除`)
   }
 
@@ -319,7 +318,7 @@ export class ConditionOps {
       const tasks = await ctx.board.listTasks()
       boards.push({ ctx, tasks })
       for (const t of tasks) {
-        if (FINISHED.has(t.status)) continue
+        if (isTaskClosed(t)) continue
         if (t.status === 'blocked') {
           const key = markKey(ctx, t)
           marks.set(key, this.marks.get(key) ?? this.started)

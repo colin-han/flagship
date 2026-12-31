@@ -1,7 +1,7 @@
 import { noWait, type WaitOf } from './taskRowLogic'
-import type { Discussion, FlagshipEvent, Phase, Scheduler, Task, TaskStatus } from '@shared/types'
+import type { Discussion, FlagshipEvent, Phase, Scheduler, Task } from '@shared/types'
 import type { MonitorView } from '@shared/monitor'
-import { canComment } from '@flagship/board-core'
+import { canComment, isTaskPending } from '@flagship/board-core'
 import { splitDiscussions } from './discussionArchive'
 import { splitTasks } from './rightPanelLogic'
 import { childrenOf } from './mainView'
@@ -27,7 +27,6 @@ export interface ShortcutTarget {
 }
 
 /** 编号用的任务状态：进行中 / 已打回 / 待审查 / 待认领（不含待发布、已完成；D-18：review 也算）。 */
-const NUMBERED_TASK_STATUS: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['in_progress', 'rejected', 'review', 'todo'])
 
 /**
  * ⌘数字的编号目标：右栏"讨论"区的活跃讨论（Pin 在前，不含已归档）在前，其后是进行中 / 待认领的任务（按右栏顺序），
@@ -40,7 +39,7 @@ export function primaryTargets(discussions: readonly Discussion[], events: reado
   const open = top.flatMap((t) => [t, ...(expanded(t) ? childrenOf(t.id, tasks) : [])])
   const out: ShortcutTarget[] = [
     ...active.map((d) => ({ ref: d.id, focus: true })),
-    ...open.filter((t) => NUMBERED_TASK_STATUS.has(t.status)).map((t) => ({ ref: t.id, focus: canComment(t.status) }))
+    ...open.filter((t) => isTaskPending(t)).map((t) => ({ ref: t.id, focus: canComment(t.status) }))
   ]
   return out.slice(0, MAX_SHORTCUT_NUMBER)
 }

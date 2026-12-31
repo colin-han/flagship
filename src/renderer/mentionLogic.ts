@@ -2,7 +2,7 @@ import { SESSION_STATUS_LABEL } from '@shared/sessionState'
 import { WAITING_LABEL } from '@shared/taskWait'
 import { rowWait, type WaitOf } from './taskRowLogic'
 import type { ConfigTarget, Discussion, Phase, Scheduler, SessionRuntime, Task } from '@shared/types'
-import { canComment, PHASE_STATUS_LABEL, sortPhases, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
+import { canComment, PHASE_STATUS_LABEL, sortPhases, isTaskClosed, taskStatusName, unmergedToMain } from '@flagship/board-core'
 import type { RepoFileSearch } from '@shared/discussionRepo'
 import type { MentionObjectKind } from '@shared/mentionObject'
 import type { MonitorView } from '@shared/monitor'
@@ -12,7 +12,7 @@ import { searchKeysOf } from './workerNames'
 import { workerRef } from '@shared/workerIdentity'
 import { monitorRef } from '@shared/monitorIdentity'
 import { cronToText } from './schedulerLogic'
-import { DISCUSSION_STATUS_LABEL, TASK_STATUS_LABEL } from './components/labels'
+import { DISCUSSION_STATUS_LABEL } from './components/labels'
 
 export interface MentionTrigger {
   /** `@` 在文本中的下标 */
@@ -61,6 +61,8 @@ export interface MentionObjects {
   phases?: readonly Phase[]
   /** 任务的等待状态 */
   waitOf?: WaitOf
+  /** 项目设置了发布分支：已合并的任务显示「待发布」 */
+  hasRelease?: boolean
 }
 
 /** 内置 infra 角色的职责一句话（没有编号，描述写职责）。 */
@@ -78,7 +80,6 @@ function sessionDescription(tier: string | undefined, status: SessionRuntime['st
 }
 
 const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
-const TASK_FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 
 /** 对象候选：讨论（进行中在前、已定论在后）、任务（未收尾在前）、阶段（进行中 / 未来期在前）；组内编号大的在前。 */
 export function objectCandidates(o: MentionObjects): MentionCandidate[] {
@@ -89,9 +90,9 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
     out.push({ kind: 'discussion', role: d.id, name: d.id, status: 'offline', title: d.title, display: d.title, ref: d.id, summary: DISCUSSION_STATUS_LABEL[d.status] })
   }
   const ts = [...(o.tasks ?? [])].sort(byNum)
-  for (const t of [...ts.filter((x) => !TASK_FINISHED.has(x.status)), ...ts.filter((x) => TASK_FINISHED.has(x.status))]) {
+  for (const t of [...ts.filter((x) => !isTaskClosed(x)), ...ts.filter(isTaskClosed)]) {
     const closed = !canComment(t.status)
-    const status = unmergedToMain(t, ts) ? IN_MAIN_LABEL : rowWait(t, o.waitOf?.(t)) ? WAITING_LABEL : TASK_STATUS_LABEL[t.status]
+    const status = !unmergedToMain(t, ts) && rowWait(t, o.waitOf?.(t)) ? WAITING_LABEL : taskStatusName(t, ts, o.hasRelease === true)
     const owner = t.parentId === undefined ? status : `${t.parentId} 的子任务 · ${status}`
     out.push({ kind: 'task', role: t.id, name: t.id, status: 'offline', title: t.title, display: t.title, ref: t.id, summary: closed ? `${owner}（留言已关闭）` : owner, ...(closed ? { disabled: true } : {}) })
   }

@@ -8,7 +8,7 @@ import { copyValueItems, taskBodyItems } from '../boardMenu'
 import { quoteInto } from '../quoteInto'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, taskStatusName, unmergedToMain, isTaskUnstarted } from '@flagship/board-core'
 import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -441,7 +441,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
   const dep = t.dependsOn?.length ? dependencyState(t, allTasks) : undefined
   const depStatusText = (id: string, status: Task['status']): string => {
     const x = allTasks.find((a) => a.id === id)
-    return x && unmergedToMain(x, allTasks) ? IN_MAIN_LABEL : TASK_STATUS_LABEL[status]
+    return x ? taskStatusName(x, allTasks, releaseBranch !== undefined) : TASK_STATUS_LABEL[status]
   }
   const phases = useStore((s) => s.phases)
   const phaseNote = taskPhaseNote(t, phases)
@@ -650,7 +650,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const labelOfName = useLabel()
   const architect = architectSession ? labelOfName(architectSession).text : undefined
   // 没有负责人的可留言任务（TK-508）：留言由 architect 处理
-  const unassigned = t.status === 'todo' || t.status === 'blocked' || !t.assignee
+  const unassigned = isTaskUnstarted(t) || !t.assignee
   useFocusRequest(t.id, inputRef, open)
   const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
   if (!open) {
