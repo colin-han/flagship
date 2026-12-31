@@ -18,6 +18,7 @@
 - **手动运行**：在要准备的 worktree 里 `bash scripts/worktree-setup.sh`。已有 `node_modules` 时只安装；加 `--replace` 才换成克隆的——旧的先移到 worktree 外，克隆、安装、`yarn typecheck` 都通过才删，失败或中断就移回来；有进程正在使用时拒绝并列出 pid。`--replace` 在主工作目录里无效（只安装）。
 - **会动主工作目录**：克隆前先在主工作目录运行 `yarn install --immutable`（只改被忽略的文件）。
 - **不能克隆时**（不是 macOS、不在同一个 APFS 卷、主工作目录安装或克隆失败、等锁超时）照常安装，输出里写明原因。同一台电脑同时只运行一个（锁在 git common dir）。
+- **合并检查先核对依赖（TK-720）**：`yarn check:merge` 开始前（`--list`、`--names` 除外）按内容核对 `yarn.lock`、`package.json`、`patches/` 与 `node_modules` 是否一致（`scripts/deps-check-lib.mjs`）；不一致就先 `yarn install --immutable`，失败就停下。安装记录在 `node_modules/.flagship-deps`，手动 `yarn install` 之后下次检查会再装一次。一致时核对只用毫秒级。
 - **清理磁盘时保留 yarn 缓存**：安装靠它才能在几十秒内完成、不重新下载。`du` 会把克隆共享的数据重复计算，不代表实际占用。
 
 ## 合并前必须通过的检查
