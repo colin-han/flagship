@@ -122,6 +122,11 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **自动检查**：`tests/main/taskStatusGuard.test.ts` 找出定义之外的状态集合、名称表、多状态比较和直接给 `status` 赋值；确实特殊的登记在 `ALLOWED` 里并写明理由。`tests/shared/taskStatus.test.ts` 按表核对分类和名称。
 
+**行为对照补充**：
+
+- `rejectionCount` 按「状态变为已打回」计数，手动打回和不带原因的驳回也算；只用于「多次被打回」的提醒。
+- MCP 的 `task_list` / `task_get` 对待派单的任务也显示等待原因，和界面用同一份判断。
+
 ## 模型 4：会话状态（TK-731）
 
 **在哪**：`src/shared/sessionState.ts`。
@@ -169,6 +174,35 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 **进程残留**：直改检查和初始化脚本也登记进程，app 意外退出后打开项目时结束。直改检查连同后代一起结束；初始化脚本只结束还没跑完的脚本的进程组，脚本已经跑完的、单独成组的后台服务都不动。直改检查重启后重跑时，资源被独占就等空出来。
 
 **自动检查**：`tests/main/appDirsGuard.test.ts` 找出 `appDirs.ts` 之外写登记文件名或拼这些目录路径的代码。
+
+## 模型 6：一次性 agent 的启动（TK-734）
+
+**在哪**：`src/main/session/oneShotClaude.ts`（唯一启动处），禁读密钥清单 `session/secretPaths.ts`。合并审查、验证（含 memory 改进）、调研、活动总结都走这里。失败归因只运行测试命令，不启动 claude。
+
+| 事情 | 用什么 |
+|---|---|
+| 只读参数（含禁读密钥，不读个人与仓库设置、不连别的 MCP） | `readOnlyArgs` |
+| 在已有的 `--settings` 内容上并入禁读密钥规则 | `denySecretsSettings` |
+| 模型与 Provider、进程环境 | `oneShotRuntime` + `requireRuntime`、`oneShotEnv` |
+| 启动、超时（不算电脑休眠）、取消、结束整个进程组 | `runOneShot`（内部 `runClaude`） |
+| 进程登记、app 重启后清理 | `procDir`、`recoverOneShots` |
+| 在跑列表、执行计数 | `runningOneShots`、`source` |
+| 读输出、错误分类、记用量 | `parseClaudeOutput`、`requireResult` / `retryableError`、`usageOf` + `recordUsage` |
+
+**新增一种**：写提示词和输出格式，在 `OneShotSource` 加一个来源名，然后：
+
+1. `requireRuntime(() => oneShotRuntime(…))` 取模型与 Provider；
+2. `runOneShot(binary, readOnlyArgs({ model, system }), input, { cwd, env: oneShotEnv(…), timeoutMs, signal, what, source, procDir })`；
+3. `parseClaudeOutput` → `usageOf` → `recordUsage` → `requireResult`，再按自己的格式读 `result`。
+
+超时时长、重试次数和重试间隔由调用方决定。
+
+**不并入的**：
+
+- 活动总结有意用最小环境和空工作目录、不带任何工具，只共用启动、超时、取消、进程组清理和代理设置。
+- 总协调者和建项目助手是对话式的。建项目助手的参数自己拼，但只读和禁读密钥的规则与这一层相同（`--setting-sources ''` + `denySecretsSettings`），仓库根的 `CLAUDE.md` 由它自己用 Read 读。它放行了 `git show`、`git log`，已经提交进仓库的密钥文件仍能这样读出来。
+
+**自动检查**：`tests/main/oneShotGuard.test.ts` 找出这一层之外启动 `claude -p` 的代码，例外登记在 `ALLOWED` 里；`tests/main/session/oneShotAgents.test.ts` 逐个断言每种只读 agent 的禁读规则。
 
 ## 模型 7：合并检查的字段定义（TK-723）
 

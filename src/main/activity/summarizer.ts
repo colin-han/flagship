@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { cleanEnv } from '../session/modelProvider'
-import { recordExec } from '../execStats'
+import { ensureLoopbackNoProxy, PROXY_KEYS } from '../session/loginEnv'
+import { runOneShot, type runClaude } from '../session/oneShotClaude'
 
 /**
  * 用官方 Claude 的 Haiku 把活动记录总结成一行（TK-540 / D-118）。
@@ -52,48 +52,27 @@ export function parseSummaryOutput(stdout: string): SummaryResult {
   }
 }
 
-/** 真实实现：cwd 用一个空目录（不带上任何项目的 CLAUDE.md）；超时 / 取消结束进程。 */
-export function createClaudeSummarizer(opts: { binary: () => string; baseEnv: () => NodeJS.ProcessEnv; cwd: string; timeoutMs?: number }): Summarize {
+/**
+ * 真实实现：cwd 用一个空目录（不带上任何项目的 CLAUDE.md）。环境有意保持最小，只带上会话环境里的代理设置；
+ * 超时 / 取消结束整个进程组。
+ */
+export function createClaudeSummarizer(opts: { binary: () => string; baseEnv: () => NodeJS.ProcessEnv; sessionEnv?: () => Record<string, string>; cwd: string; timeoutMs?: number; run?: typeof runClaude }): Summarize {
   return async (lines, signal) => {
     await mkdir(opts.cwd, { recursive: true })
     signal.throwIfAborted()
-    recordExec('claude:activity-summary')
-    return new Promise((resolve, reject) => {
-      const child = spawn(opts.binary(), summaryArgs(), { cwd: opts.cwd, env: cleanEnv(opts.baseEnv()), stdio: ['pipe', 'pipe', 'ignore'] })
-      let stdout = ''
-      let failure: string | undefined
-      const kill = (reason: string): void => {
-        failure = reason
-        child.kill('SIGKILL')
-        child.stdout.destroy() // 孙进程还拿着管道时也能等到 close
-      }
-      const timer = setTimeout(() => kill('超时'), opts.timeoutMs ?? SUMMARY_TIMEOUT_MS)
-      const onAbort = (): void => kill('已取消')
-      signal.addEventListener('abort', onAbort, { once: true })
-      const done = (): void => {
-        clearTimeout(timer)
-        signal.removeEventListener('abort', onAbort)
-      }
-      child.stdout.on('data', (d: Buffer) => {
-        stdout += d.toString('utf8')
-      })
-      child.stdin.on('error', () => undefined) // 进程已退出时写 stdin 的 EPIPE
-      child.on('error', (e) => {
-        done()
-        reject(e)
-      })
-      child.on('close', (code) => {
-        done()
-        if (failure !== undefined) return reject(new Error(`活动总结${failure}`))
-        if (code !== 0) return reject(new Error(`claude -p 退出码 ${code}`))
-        try {
-          resolve(parseSummaryOutput(stdout))
-        } catch (e) {
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
-      child.stdin.end(summaryInput(lines))
+    const session = opts.sessionEnv?.() ?? {}
+    const proxy = Object.fromEntries(PROXY_KEYS.flatMap((k) => (session[k] !== undefined ? [[k, session[k]]] : [])))
+    const run = await runOneShot(opts.binary(), summaryArgs(), summaryInput(lines), {
+      source: 'activity-summary',
+      what: '活动总结',
+      cwd: opts.cwd,
+      env: ensureLoopbackNoProxy({ ...cleanEnv(opts.baseEnv()), ...proxy }),
+      timeoutMs: opts.timeoutMs ?? SUMMARY_TIMEOUT_MS,
+      signal,
+      ...(opts.run ? { run: opts.run } : {})
     })
+    if (run.code !== 0) throw new Error(`claude -p 退出码 ${run.code}`)
+    return parseSummaryOutput(run.stdout)
   }
 }
 

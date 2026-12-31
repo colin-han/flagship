@@ -7,11 +7,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { VerifyUsage } from '../../shared/verify'
-import { appendActivityUsage } from '../cost/activityUsage'
-import { recordExec } from '../execStats'
 import { readChanges, type ChangedFile } from '../review/decisionDiff'
-import { retryableError } from '../review/decisionVerdict'
-import { claudeFailure, maskValues, OneShotError, oneShotEnv, parseClaudeOutput, profileSecrets, runClaude, usageOf, type OneShotRuntime } from '../session/oneShotClaude'
+import { maskValues, OneShotError, oneShotEnv, parseClaudeOutput, profileSecrets, readOnlyArgs, recordUsage, requireResult, requireRuntime, runOneShot, usageOf, type runClaude, type OneShotRuntime } from '../session/oneShotClaude'
 
 /** 一次的时长上限。 */
 const TIMEOUT_MS = 10 * 60_000
@@ -28,6 +25,10 @@ export interface ReadOnlyAskDeps {
   usageFile: string
   log?: (message: string) => void
   timeoutMs?: number
+  /** 进程登记目录 */
+  procDir?: string
+  /** 测试注入 */
+  run?: typeof runClaude
 }
 
 export interface Ask<T> {
@@ -42,8 +43,6 @@ export interface Ask<T> {
   /** 输入；dir = 改动太大时写成文件的目录 */
   text: (files: readonly ChangedFile[], dir?: string) => string
   parse: (reply: string) => T
-  /** 进程启动后立即回调（pid 也是进程组号） */
-  onSpawn?: (pid: number) => void
 }
 
 export type AskResult<T> = { usage: VerifyUsage[] } & ({ ok: true; value: T } | { ok: false; reason: string; retryable: boolean })
@@ -59,11 +58,6 @@ export const changeText = (files: readonly ChangedFile[], dir?: string): string 
     ? `改动太大，没有放在这里。下面是全部 ${files.length} 个改动文件，每个的改动内容在对应的文件里，请逐个读相关的：\n${files.map((f, n) => `${f.path} → ${join(dir, `${n + 1}.diff`)}`).join('\n')}`
     : files.map((f) => f.text).join('\n\n')
 
-const askArgs = (model: string, system: string, addDir?: string): string[] => [
-  '-p', '--model', model, '--system-prompt', system, '--tools', 'Read,Grep,Glob', '--permission-mode', 'default', '--setting-sources', '',
-  '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'json', ...(addDir ? ['--add-dir', addDir] : [])
-]
-
 export function createReadOnlyAsk(deps: ReadOnlyAskDeps): <T>(a: Ask<T>, signal: AbortSignal) => Promise<AskResult<T>> {
   return async <T>(a: Ask<T>, signal: AbortSignal): Promise<AskResult<T>> => {
     let usage: VerifyUsage[] = []
@@ -71,13 +65,7 @@ export function createReadOnlyAsk(deps: ReadOnlyAskDeps): <T>(a: Ask<T>, signal:
     let tmp: string | undefined
     try {
       signal.throwIfAborted()
-      let runtime: OneShotRuntime
-      try {
-        runtime = deps.runtime()
-      } catch (e) {
-        throw new OneShotError(e instanceof Error ? e.message : String(e), false)
-      }
-      if ('awaitingNetwork' in runtime) throw new OneShotError(`等待网络确认（智能 Profile ${runtime.awaitingNetwork}）`, true)
+      const runtime = requireRuntime(deps.runtime)
       secrets = profileSecrets(runtime.profile)
 
       const files = await readChanges(a.cwd, a.base, a.head, signal)
@@ -86,21 +74,21 @@ export function createReadOnlyAsk(deps: ReadOnlyAskDeps): <T>(a: Ask<T>, signal:
         await Promise.all(files.map((f, n) => writeFile(join(dir, `${n + 1}.diff`), f.text)))
       }
       signal.throwIfAborted()
-      recordExec('claude:verify-select')
-      const run = await runClaude(deps.binary(), askArgs(runtime.model, a.system, tmp), a.text(files, tmp), {
+      const args = readOnlyArgs({ model: runtime.model, system: a.system, ...(tmp !== undefined ? { addDir: tmp } : {}) })
+      const run = await runOneShot(deps.binary(), args, a.text(files, tmp), {
+        source: 'verify-select',
+        ...(deps.procDir !== undefined ? { procDir: deps.procDir } : {}),
+        ...(deps.run ? { run: deps.run } : {}),
         cwd: a.cwd,
         env: oneShotEnv(deps.baseEnv(), deps.sessionEnv?.() ?? {}, runtime.profile),
         timeoutMs: deps.timeoutMs ?? TIMEOUT_MS,
         signal,
-        what: a.what,
-        ...(a.onSpawn ? { onSpawn: a.onSpawn } : {})
+        what: a.what
       })
       const out = parseClaudeOutput(run.stdout)
       usage = usageOf(out)
-      const t = new Date().toISOString()
-      for (const u of usage) await appendActivityUsage(deps.usageFile, { t, ...u })
-      const detail = claudeFailure(run, out)
-      if (detail !== undefined) throw new OneShotError(`claude -p 失败：${detail.slice(0, 300)}`, retryableError(detail))
+      await recordUsage(deps.usageFile, usage)
+      requireResult(run, out)
       try {
         if (typeof out?.result !== 'string') throw new Error('claude -p 的输出不是预期的 JSON')
         return { ok: true, value: a.parse(out.result), usage }

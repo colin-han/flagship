@@ -1,6 +1,6 @@
 /**
- * 调研助手读不到的文件（docs/requirements/readonly-agents.md §4）：密钥与凭据，不分大小写。
- * 同一份清单用在三处：app 的 git 工具、内置 Read / Grep / Glob 的拒绝规则、脚本沙箱。
+ * 只读 agent 读不到的文件（docs/requirements/readonly-agents.md §4）：密钥与凭据，不分大小写。
+ * 同一份清单用在四处：内置 Read / Grep / Glob 的拒绝规则（oneShotClaude.ts）、给审查与验证的改动、调研的 git 工具、脚本沙箱。
  */
 
 /** 任意一级目录或文件名命中就算；`*` 匹配不含 `/` 的任意字符 */

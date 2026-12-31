@@ -1,4 +1,5 @@
 import { isBusyStatus } from '../../shared/sessionState'
+import { ONE_SHOT_PROCS_DIR, recoverOneShots } from '../session/oneShotClaude'
 import { sessionViews } from './sessionViews'
 import { MERGE_DIR_NAME } from '../../shared/roles'
 import { isMergedTransition } from '../project/mergeRecord'
@@ -561,6 +562,8 @@ export class ProjectLifecycleService {
     const slug = ctx.cfg.slug
     let starting: Promise<void>
     // app 自动合并（TK-557）：先结束上次留下的进程、补上没记录的合并；没有遗留时什么也不做
+    // 审查、验证等一次性 agent 可能还在合并目录里读文件，先结束
+    await recoverOneShots(join(ctx.dir, ONE_SHOT_PROCS_DIR)).catch((e: unknown) => console.error(`[一次性 agent] 项目 ${slug} 清理残留进程失败：`, errMsg(e)))
     await ctx.appMerge.recover().catch((e: unknown) => console.error(`[app 合并] 项目 ${slug} 恢复失败：`, errMsg(e)))
     await this.h.setup.recover(slug).catch((e: unknown) => console.error(`[初始化] 项目 ${slug} 清理残留进程失败：`, errMsg(e)))
     try {

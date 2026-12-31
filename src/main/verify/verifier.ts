@@ -349,9 +349,7 @@ export class Verifier {
     const started = this.d.now()
     for (let i = 0; ; i++) {
       this.step(cur, i === 0 ? '选择测试' : `选择测试（第 ${i + 1} 次）`)
-      const r = await this.cmds.tracked((onSpawn) =>
-        this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, staleInMemory, tests, reference: draft.reference, failedBefore, onSpawn }, cur.ctl.signal)
-      )
+      const r = await this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, staleInMemory, tests, reference: draft.reference, failedBefore }, cur.ctl.signal)
       draft.usage.push(...r.usage)
       this.alive(cur)
       if (r.ok) {

@@ -150,6 +150,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--no-sync-develop] [--no-pu
 - **时间线事件按 `action` 识别**（TK-730）：写事件时填 `FlagshipEvent.action`，读取时用 `src/shared/eventAction.ts` 的 `eventAction(e)`；不匹配 `text`（守护测试 `tests/main/eventTextGuard.test.ts`），见 `docs/requirements/domain-models.md`。
 - **给会话发消息一律用 `InjectionService.deliver`，只选消息类别**（用户的话 / 必须送达的通知 / 可以丢的提醒等，`src/main/project/delivery.ts`），用法见 `docs/requirements/domain-models.md`「模型 1」（TK-729）。
 - **app 管理的目录**（合并、全量测试、验证、试跑、父任务目录）的登记、重名、列目录、依赖重装判断只在 `src/main/git/appDirs.ts`：不要在别处拼这些路径或登记文件名（守护测试 `tests/main/appDirsGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 5」。
+- **一次性 `claude -p` 只在 `src/main/session/oneShotClaude.ts` 启动**（只读参数、禁读密钥、超时、进程清理、记用量都在这里，TK-734；守护测试 `tests/main/oneShotGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 6」。
 - **会话状态只用 `src/shared/sessionState.ts` 判断**（是否活着 / 在忙 / 异常、状态名称，TK-731）：不要另写状态集合或名称表（守护测试 `tests/main/sessionStateGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 4」。
 - **任务状态只用 `packages/board-core/src/taskStatus.ts` 判断和命名，改状态只走 `src/main/store/taskStatus.ts` 的 `setTaskStatus`**（TK-732，守护测试 `tests/main/taskStatusGuard.test.ts`），见 `docs/requirements/domain-models.md`「模型 3」。
 - **合并检查（`mergeChecks`）有哪些字段只在 `src/shared/mergeCheckFields.ts` 定义**（TK-723）：校验和 MCP 工具的参数都由它得出，不要另写一份，见 `docs/requirements/domain-models.md`「模型 7」。
