@@ -14,6 +14,7 @@ import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { EventLog } from '../store/eventLog'
 import type { ClaudeCli } from './claudeCli'
 import { profileSpec, resolveProfile, type StartSpec } from './modelProvider'
+import { removeSettingsFile, sessionSettingsDir, sessionSettingsPath } from './settingsFile'
 import { matchByName, toStrayInfo } from './strays'
 import type { AgentsFeed, AgentsResult } from './agentsPoller'
 import { applySessionPatch, type SessionPatch } from '../project/workers'
@@ -462,6 +463,7 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     const name = rt.name
     await this.stop(role)
+    removeSettingsFile(sessionSettingsPath(sessionSettingsDir(this.deps.paths.dataDir), name))
     await this.loadRecords()
     await withLock(this.lockFile, async () => {
       const all = await this.readRecords()

@@ -87,7 +87,7 @@ describe('claude CLI 不返回', () => {
   it('读会话列表带上限：卡住时轮询会报错并继续，而不是永远停住', async () => {
     let timeoutMs: number | undefined
     const cli = createClaudeCli({
-      binary: 'claude',
+      settingsDir: '/nonexistent/settings', binary: 'claude',
       exec: async (_c, _a, o) => {
         timeoutMs = o.timeoutMs
         return { stdout: '[]', stderr: '', code: 0 }

@@ -6,6 +6,7 @@ import { COORDINATOR_IDLE_MS, CoordinatorService, NETWORK_RETRY_MS } from '../..
 import type { CoordinatorQueries } from '../../../src/main/coordinator/queries'
 import { COORDINATOR_MCP_SESSION, COORDINATOR_MEMORY, COORDINATOR_TOOLS } from '../../../src/main/coordinator/tools'
 import { deliveryOf } from '../../../src/main/coordinator/transcript'
+import { configureProfiles } from '../../../src/main/session/modelProvider'
 import type { SetupRuntimeConfig } from '../../../src/main/project/setupRuntime'
 import type { CoordinatorPush } from '../../../src/shared/coordinator'
 import { manualClock, type ManualClock } from '../../helpers/clock'
@@ -82,6 +83,22 @@ const resting = (): Promise<void> => waitFor(() => expect(clock.pending()).toBe(
 const token = async (): Promise<string> => /Bearer ([0-9a-f]+)/.exec(await readFile(join(dir, 'mcp', `${COORDINATOR_MCP_SESSION}.json`), 'utf8'))?.[1] ?? ''
 
 describe('开关与启动', () => {
+  it('Provider 带密钥时：参数里只有文件路径，进程退出后删掉文件', async () => {
+    const key = 'fake-key-0123456789'
+    configureProfiles({ loadSecrets: () => ({ ANTHROPIC_AUTH_TOKEN: key }) })
+    runtime = { model: 'model-a', settings: JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: key } }) }
+    const s = make()
+    await s.send(Q1, '在吗')
+    await lineCount(1)
+    const file = join(dir, 'settings.json')
+    expect(procs[0].args.join(' ')).not.toContain(key)
+    expect(procs[0].arg('--settings')).toBe(file)
+    expect(await readFile(file, 'utf8')).toContain(key)
+    procs[0].exit(0)
+    await expect(readFile(file, 'utf8')).rejects.toThrow()
+    configureProfiles({ loadSecrets: () => ({}) })
+  })
+
   it('关着时不启动进程、不收消息；打开后收到消息才启动', async () => {
     enabled = false
     const s = make()
