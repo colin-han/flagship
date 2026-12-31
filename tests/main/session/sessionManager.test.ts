@@ -208,8 +208,11 @@ describe('SessionManager', () => {
         return r.ok ? { ok: true as const, logFile: '/l2.log' } : { ok: false as const, logFile: '/l2.log', error: 'x', timedOut: false }
       }
     } as unknown as SessionManagerDeps['setup']
-    const m = make({ setup, project: { ...project, worktreeSetup: { command: './b.sh' } } })
+    let created = 0
+    const m = make({ setup, onWorktreeCreated: () => created++, project: { ...project, worktreeSetup: { command: './b.sh' } } })
     await m.start('worker-1')
+    // 新建了 worktree 会通知一次（补子仓库，TK-706）
+    expect(created).toBe(1)
     // 会话照常启动
     expect(starts.map((s) => s.name)).toContain('flagship-worker-1')
     expect(m.list().find((s) => s.role === 'worker-1')).toMatchObject({ setupError: '退出码 1' })

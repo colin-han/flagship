@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { MergeDeferTracker, type PendingLanding } from '../../../src/main/project/mergeNotice'
+import { DirGate } from '../../../src/main/git/dirGate'
 import { SubRepoService } from '../../../src/main/project/subRepoService'
 import type { NewEvent } from '../../../src/main/store/eventLog'
 import type { ProjectConfig, SessionConfig, Task } from '../../../src/shared/types'
@@ -63,6 +64,7 @@ beforeEach(async () => {
   await mkdir(join(tmp, 'data'), { recursive: true })
   cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', goal: '', worktreeRoot: join(tmp, 'wts'), subRepos: [{ path: 'libs/web' }], sessions: [session('worker-1')] }
   svc = new SubRepoService({
+    gate: new DirGate(),
     cfg: () => cfg,
     dir: join(tmp, 'data'),
     git: realGit(),
@@ -163,7 +165,7 @@ describe('请求合并时记录改动', () => {
 
   it('子仓库缺失、不是仓库、工作分支不存在：拒绝，不当作没改', async () => {
     cfg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'release' }] }
-    await expect(collect()).rejects.toThrow('没有工作分支 release')
+    await expect(collect()).rejects.toThrow('没有本地工作分支 release')
     cfg = { ...cfg, subRepos: [{ path: 'libs/gone' }, { path: 'plain' }] }
     await mkdir(join(worker, 'plain'))
     const e = await collect().catch((x: Error) => x.message)
@@ -208,9 +210,9 @@ describe('独立克隆', () => {
     await expect(collect()).rejects.toThrow('现在是分支 `develop`')
   })
 
-  it('只有会话自己的克隆、找不到共用的仓库：拒绝', async () => {
+  it('只有会话自己的克隆、仓库目录和主工作目录里都没有：拒绝', async () => {
     await rm(web(repo), { recursive: true })
-    await expect(collect()).rejects.toThrow('找不到共用的仓库')
+    await expect(collect()).rejects.toThrow('仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆')
   })
 })
 

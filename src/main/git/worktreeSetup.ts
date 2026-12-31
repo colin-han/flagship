@@ -1,12 +1,13 @@
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { recordExec } from '../execStats'
-import { mkdir, open } from 'node:fs/promises'
+import { mkdir, open, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import path, { join } from 'node:path'
 import type { ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
+import { DirGate } from './dirGate'
 import { IntegrationSetup, type IntegrationSetupOptions } from './integrationSetup'
 import { logName, withToolPath } from '../update/selfUpdate'
 
@@ -128,6 +129,8 @@ export interface WorktreeSetupServiceOptions {
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
 export class WorktreeSetupService {
   private readonly running = new Set<string>()
+  /** 按目录独占：往 worktree 里补建子仓库时用它和新建、初始化错开（TK-707） */
+  readonly gate = new DirGate()
   /** 主工作目录的初始化：独立的执行记录、并发合并与文档锁 */
   readonly integration: IntegrationSetup
 
@@ -153,7 +156,7 @@ export class WorktreeSetupService {
     if (this.running.has(key)) throw new Error(`${session.role} 的 worktree 初始化正在运行`)
     this.running.add(key)
     try {
-      return await this.exec(cfg, session.role, dir, false, signal)
+      return await this.gate.run(dir, () => this.exec(cfg, session.role, dir, false, signal))
     } finally {
       this.running.delete(key)
     }
@@ -190,15 +193,32 @@ export class WorktreeSetupService {
     session: Pick<SessionConfig, 'role' | 'cwd'>,
     resolved: { dir: string; branch?: string; createFrom?: string }
   ): Promise<{ created: boolean; setup?: SetupResult }> {
-    const r = await git.ensureWorktree(cfg.repoPath, resolved.dir, {
-      branch: resolved.branch ?? cfg.mainBranch,
-      createFrom: resolved.createFrom,
-      // agent 自己的 worktree 可能已切到任务分支（C1）；主工作目录必须仍在主工作分支上。
-      requireBranch: session.cwd !== 'worktree'
+    const create = (): Promise<'created' | 'reused'> =>
+      git.ensureWorktree(cfg.repoPath, resolved.dir, {
+        branch: resolved.branch ?? cfg.mainBranch,
+        createFrom: resolved.createFrom,
+        // agent 自己的 worktree 可能已切到任务分支（C1）；主工作目录必须仍在主工作分支上。
+        requireBranch: session.cwd !== 'worktree'
+      })
+    if (session.cwd === 'integration') {
+      if ((await create()) !== 'created') return { created: false }
+      const setup = await this.integration.run(cfg, resolved.dir, session.role)
+      return { created: true, ...(setup ? { setup } : {}) }
+    }
+    // 目录已经在的不占用：手动重跑初始化期间会话照常启动
+    const present = await stat(path.join(resolved.dir, '.git')).then(() => true, () => false)
+    const early = present ? await create() : undefined
+    if (early === 'reused') return { created: false }
+    // 建和初始化占着这个目录，期间不往里面补子仓库
+    return this.gate.run(resolved.dir, async () => {
+      if ((early ?? (await create())) !== 'created') return { created: false }
+      if (!cfg.worktreeSetup) return { created: true }
+      // 记成正在运行：这时手动重跑和以前一样直接报错
+      const key = `${cfg.slug}/${session.role}`
+      this.running.add(key)
+      const setup = await this.exec(cfg, session.role, resolved.dir, false).finally(() => this.running.delete(key))
+      return { created: true, setup }
     })
-    if (r !== 'created') return { created: false }
-    const setup = session.cwd === 'integration' ? await this.integration.run(cfg, resolved.dir, session.role) : await this.run(cfg, session, resolved.dir)
-    return { created: true, ...(setup ? { setup } : {}) }
   }
 }
 

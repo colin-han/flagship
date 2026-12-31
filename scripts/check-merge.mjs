@@ -8,6 +8,7 @@
 // 主工作分支默认 develop，用环境变量 FLAGSHIP_CHECK_BASE 改。
 import { spawn } from 'node:child_process'
 import process from 'node:process'
+import { checkDependencies, depsRootFor } from './deps-check-lib.mjs'
 import { changedFiles, openSelector, relatedUnitTests, repoRoot, resolveBase, SCAN_GUARD_TESTS, SLOW_PROJECT } from './check-merge-lib.mjs'
 import { gitInfo, writeRecord } from './test-timings-lib.mjs'
 
@@ -84,6 +85,14 @@ const STATIC = [
   ['类型检查（主进程与测试）', ['tsc', '--noEmit', '-p', 'tsconfig.node.json']],
   ['类型检查（界面）', ['tsc', '--noEmit', '-p', 'tsconfig.web.json']]
 ]
+// 依赖核对（TK-720）：已安装的依赖与当前 yarn.lock / package.json / .yarnrc.yml / patches/ 不一致就先安装；安装失败就停下
+// 核对的目录只有测试模式（FLAGSHIP_TEST_MODE=1）能用 FLAGSHIP_DEPS_ROOT 改，生产永远是本脚本所在的仓库（TK-722）
+const deps = await checkDependencies(depsRootFor(root), { install: () => yarn(['install', '--immutable'], { quiet: true }), warn: print })
+if (!deps.ok) {
+  print(`\n===== 依赖安装（${deps.reason}）=====\n${deps.output.trim()}`)
+  fail(['依赖安装'])
+}
+print(deps.installed ? `[check:merge] 依赖：${deps.reason}，已重新安装` : '[check:merge] 依赖与当前 yarn.lock 一致，不安装')
 print('[check:merge] lint 与类型检查')
 const results = await Promise.all(
   STATIC.map(async ([name, args]) => {

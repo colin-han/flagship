@@ -494,6 +494,7 @@ export interface FlagshipApi {
   onResearch(cb: (view: import('../research').ResearchView) => void): Unsubscribe
   /** 扫描主工作目录和各会话目录里的子仓库 */
   subReposScan(): Promise<import('../subRepos').SubRepoCandidate[]>
+  subReposCheck(repos: { path: string; branch?: string }[]): Promise<import('../subRepos').SubRepoRegistrationCheck[]>
   /** 任务改过的子仓库，以及各自是否已合入 */
   taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
