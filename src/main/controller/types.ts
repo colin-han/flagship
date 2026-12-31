@@ -24,6 +24,7 @@ import { PendingInjectionStore } from '../project/pendingInjections'
 import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
+import type { BranchPush } from '../project/branchPush'
 import type { SubRepoService } from '../project/subRepoService'
 import type { SubRepoRegistry } from '../project/subRepoRegistry'
 import type { ResearchService } from '../research/researchService'
@@ -322,6 +323,8 @@ export interface ProjectContext {
   fullTest: FullTestService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */
   appMerge: AppMerger
+  /** 合入后推送工作分支 */
+  branchPush: BranchPush
   /** 验证 agent 的 memory；没写过时先用仓库里的初始内容 */
   verifyMemory: () => Promise<MemorySnapshot>
   /** 验证 agent 的漏选记录、考核和 memory 改进 */

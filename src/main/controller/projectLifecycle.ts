@@ -700,6 +700,7 @@ export class ProjectLifecycleService {
     void ctx.subRepoList.open().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
     void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
+    void ctx.branchPush.start().catch((e: unknown) => console.error('[推送] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
@@ -715,6 +716,7 @@ export class ProjectLifecycleService {
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
       if (isMergedTransition(e)) void ctx.subRepos.syncMounts()
+      if (isMergedTransition(e) && e.ref) void this.pushMerged(ctx, e.ref)
       // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
@@ -786,6 +788,15 @@ export class ProjectLifecycleService {
     }
   }
 
+  /** 合入主工作分支后推送（设置打开时）；子任务只是合入父任务的分支，不推。 */
+  private async pushMerged(ctx: ProjectContext, taskId: string): Promise<void> {
+    try {
+      if ((await ctx.board.getTask(taskId)).parentId === undefined) await ctx.branchPush.request()
+    } catch (e) {
+      console.error(`[推送] ${taskId} 合入后没能开始推送：`, errMsg(e))
+    }
+  }
+
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
   private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
     try {
@@ -837,6 +848,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
+    ctx.branchPush.stop()
     ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
@@ -896,6 +908,7 @@ export class ProjectLifecycleService {
       }
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
+      await ctx.branchPush.settled()
       await ctx.fullTest.stopped()
       await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))

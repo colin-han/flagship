@@ -512,6 +512,10 @@ export interface FlagshipApi {
   subRepoConvert(path: string, role: string): Promise<void>
   /** 任务改过的子仓库，以及各自是否已合入 */
   taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
+  /** 合入后推送工作分支：正在推和最近一次的结果；没有打开项目时为 null */
+  branchPushView(): Promise<import('../branchPush').BranchPushView | null>
+  branchPushRetry(): Promise<void>
+  onBranchPush(cb: (view: import('../branchPush').BranchPushView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
   appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>

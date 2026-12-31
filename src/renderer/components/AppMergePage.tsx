@@ -7,6 +7,7 @@ import { errMsg } from '../newProjectLogic'
 import { useStore } from '../store'
 import { useNow } from '../useNow'
 import { AppMergeBar } from './AppMergeBar'
+import { BranchPushStatus } from './BranchPushStatus'
 import { CommandLog } from './CommandLog'
 import { TaskLink } from './TaskLink'
 import { VerifyScore } from './VerifyScore'
@@ -97,6 +98,7 @@ function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => Pro
 
 function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
+  const slug = useStore((s) => s.currentSlug)
   const c = view.current
   const waits = view.held.filter((h) => h.auto)
   const held = view.held.filter((h) => !h.auto)
@@ -157,6 +159,7 @@ function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
           </ul>
         </>
       ) : null}
+      {slug ? <BranchPushStatus slug={slug} onlyProblem /> : null}
       <CommandLog load={window.flagship.appMergeLog} running={c !== undefined} step={`${c?.kind}:${c?.taskId}:${c?.step}`} testId="app-merge-log" />
       {error ? <div className="form-error">{error}</div> : null}
     </section>

@@ -29,6 +29,7 @@ export interface ProjectUpdateInput {
   mergeChecks?: MergeChecks | null
   directToArchitect?: boolean | null
   appMerge?: boolean | null
+  pushAfterMerge?: boolean | null
   subRepos?: SubRepoConfig[] | null
 }
 
@@ -54,6 +55,7 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   mergeChecks: '合并前检查',
   directToArchitect: '消息直达 Architect',
   appMerge: 'app 自动合并',
+  pushAfterMerge: '合入后推送工作分支',
   subRepos: '子仓库'
 }
 export const PROJECT_FIELDS = Object.keys(FIELD_LABEL) as ProjectField[]
@@ -99,6 +101,7 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
       return normalizeMergeChecks(v) as unknown as JsonValue
     case 'directToArchitect':
     case 'appMerge':
+    case 'pushAfterMerge':
       return v === true ? true : null // 关闭 = 不设置
     case 'subRepos':
       return (normalizeSubRepos(v, deps.project().mainBranch) ?? null) as unknown as JsonValue
@@ -108,10 +111,10 @@ function normalized(f: ProjectField, v: JsonValue, deps: ProjectUpdateDeps): Jso
   }
 }
 
-/** 会执行命令的字段：整个请求升为 R2，确认弹窗里标红。 */
-const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks', 'appMerge', 'subRepos']
+/** 会执行命令、或把代码发到远端的字段：整个请求升为 R2，确认弹窗里标红。 */
+const COMMAND_FIELDS: readonly ProjectField[] = ['worktreeSetup', 'mergeChecks', 'appMerge', 'pushAfterMerge', 'subRepos']
 
-/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks / appMerge / subRepos 为 R2。参数不合法抛错，不进入确认。 */
+/** 生成改动（只含真正变化的字段）与级别：含 worktreeSetup / mergeChecks / appMerge / pushAfterMerge / subRepos 为 R2。参数不合法抛错，不进入确认。 */
 export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateInput): { ops: AgentOp[]; level: AgentLevel } {
   const p = deps.project()
   const ops: AgentOp[] = []

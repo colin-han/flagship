@@ -121,6 +121,7 @@ export interface ProjectSettingsForm {
   researchSlot: ModelSlot
   /** app 自动合并（TK-557） */
   appMerge: boolean
+  pushAfterMerge: boolean
   /** 子仓库列表 */
   subRepos: SubRepoForm[]
 }
@@ -143,6 +144,7 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     research: cfg.research === true,
     researchSlot: cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT,
     appMerge: cfg.appMerge === true,
+    pushAfterMerge: cfg.pushAfterMerge === true,
     subRepos: subReposFormOf(cfg.subRepos)
   }
 }
@@ -221,6 +223,7 @@ export function settingsPatchOf(
   if (f.research !== (cfg.research === true)) patch.research = f.research ? true : null
   if (f.researchSlot !== (cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT)) patch.researchSlot = f.researchSlot === DEFAULT_RESEARCH_SLOT ? null : f.researchSlot
   if (f.appMerge !== (cfg.appMerge === true)) patch.appMerge = f.appMerge ? true : null
+  if (f.pushAfterMerge !== (cfg.pushAfterMerge === true)) patch.pushAfterMerge = f.pushAfterMerge ? true : null
   if (JSON.stringify(f.subRepos) !== JSON.stringify(subReposFormOf(cfg.subRepos))) {
     const next = subReposPatch(f.subRepos, cfg.mainBranch)
     // 待决定的原工作分支由 app 维护，不随表单提交

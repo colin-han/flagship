@@ -98,6 +98,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/renderer/components/SubReposEditor.tsx': { count: 2, category: 'label', reason: '把项目的仓库目录传给手工添加子仓库的核对' },
   'src/main/project/mainBranchSetup.ts': { count: 3, category: 'exception-create', reason: '创建项目时主工作分支的远端检查；建分支或快进主工作分支（快进在检出它的目录里 merge --ff-only，有改动时不动）' },
   'src/main/project/subRepoRegistry.ts': { count: 1, category: 'git-objects', reason: '子仓库列表以仓库目录为准（D-169）：只列目录找 .git，不读写主仓库的工作区文件；子仓库的本体在仓库目录里，只建分支或快进' },
+  'src/main/project/branchPush.ts': { count: 3, category: 'git-objects', reason: '合入后推送工作分支（D-169）：查发布锁所在的 git 目录，查远端、fetch 和 push 都是仓库级操作，不读写工作区文件' },
   'src/renderer/components/PreflightPanel.tsx': { count: 2, category: 'exception-create', reason: '新建项目预检' },
   'src/renderer/components/SetupAssistant.tsx': { count: 15, category: 'exception-create', reason: '建项目助手' },
   'src/renderer/components/SetupTrustCard.tsx': { count: 4, category: 'exception-create', reason: '新建项目：去信任卡片' },

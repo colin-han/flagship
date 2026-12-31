@@ -13,6 +13,7 @@ import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
 import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
+import { BranchPushStatus } from './BranchPushStatus'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
 import { useFullTest } from '../fullTestStore'
@@ -363,6 +364,16 @@ export function ProjectSettings(): React.JSX.Element | null {
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />}
               {unchecked.length > 0 ? <div className="hint warn" data-testid="app-merge-unchecked">还没设置检查命令：{unchecked.join('、')}。改了它们的任务会停在待合并，设置好后自动继续；子仓库在下面设置，也可以选「不需要检查」。</div> : null}
+              <h3>推送</h3>
+              <label className="row" data-setting-id="pushAfterMerge">
+                <input type="checkbox" checked={form.pushAfterMerge} onChange={(e) => patch({ pushAfterMerge: e.target.checked })} disabled={saving} data-testid="setting-push-after-merge" />
+                <span>{projectSettingLabel('pushAfterMerge')}</span>
+              </label>
+              <Hint
+                short={`任务合入后，app 把主仓库和全部子仓库的工作分支（${project.mainBranch}）推到远端，远端没有的就新建。关闭时都不推。`}
+                more="推送前先查一遍：有一个仓库的远端有本地没有的提交，或连不上，就都不推并告诉你。从不强制推送，只推工作分支，不推任务分支和标签。没有远端的仓库跳过。推送失败不影响已合入的结果，下次合入时会补推。"
+              />
+              {project.pushAfterMerge ? <BranchPushStatus slug={project.slug} /> : null}
               <h3 data-setting-id="subRepos">{projectSettingLabel('subRepos')}</h3>
               <Hint
                 short={`仓库目录里的其他 git 仓库（向下两层）自动列在这里，工作分支一律和主工作分支同名（${project.mainBranch}）。合并时，任务改过的仓库各跑各的检查，都通过才一起合入各自的工作分支。`}

@@ -17,6 +17,8 @@ const LIMITS: Record<string, number> = {
   'tests/main/git/appMerger.test.ts': 750,
   // 三个仓库一起合入、变基、冲突全部不动、中途退出后恢复：每条都要准备、合并、检查三个仓库，实际约 905 次
   'tests/main/git/appMergerSubRepos.test.ts': 950,
+  // 三个仓库各带一个裸仓库当远端，两条关键用例：新建并补推、一个分叉则都不推；实际约 290 次
+  'tests/main/git/branchPush.test.ts': 300,
   // 父任务全程（建分支、两次合入、验收、合回）、冲突解决、合入后重启、父任务目录：每条含多次真实合并，合入后还要建父任务目录
   'tests/main/git/mainTasks.test.ts': 700,
   'tests/main/git/quickChange.test.ts': 350,
