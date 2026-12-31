@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
 import type { GitResultFn } from './integrationDir'
@@ -18,6 +18,13 @@ interface Mounted {
 }
 
 const FILES_SHOWN = 5
+
+/** 目录里有没有 `.git`（目录或 worktree 的文件）；没有就不是任何仓库的根。 */
+const hasGitEntry = (dir: string): Promise<boolean> =>
+  lstat(path.join(dir, '.git')).then(
+    () => true,
+    () => false
+  )
 
 const within = (p: string, root: string): boolean => {
   const rel = path.relative(root, p)
@@ -39,8 +46,8 @@ export async function mounted(git: GitResultFn, root: string, rel: string): Prom
   const [top, common] = r.stdout.trim().split('\n')
   if (r.code !== 0 || !top || !common) {
     const err = r.stderr.trim()
-    // 目录不在任何仓库里：不是查询失败，而是没有这个仓库
-    if (/not a git repository/i.test(err)) return { problem: `读不了 git 信息：${err}`, notRepo: true }
+    // 目录里没有 .git：不在任何仓库里，是没有这个仓库而不是查询失败。不看 git 的输出文案，语言环境无关
+    if (!(await hasGitEntry(dir))) return { problem: `读不了 git 信息：${err || '没有输出'}`, notRepo: true }
     return { problem: `读不了 git 信息：${err || '没有输出'}`, unknown: true }
   }
   // `.git` 不存在或损坏时，git 会向上找到主仓库
