@@ -11,10 +11,12 @@ import { afterAll, expect } from 'vitest'
  */
 const DEFAULT_LIMIT = 200
 const LIMITS: Record<string, number> = {
-  // 每一步都要真 git 跑一遍，才能与假 git 对照；TK-711 加了远端一组（remote / ls-remote / fetch / submodule），实际约 348 次
-  'tests/main/git/fakeGit.test.ts': 360,
+  // 每一步都要真 git 跑一遍，才能与假 git 对照；TK-711 加了远端一组（remote / ls-remote / fetch / submodule），TK-713 加了 rebase 一组，实际约 397 次
+  'tests/main/git/fakeGit.test.ts': 420,
   // 合并、超时、崩溃恢复等关键用例：每条是一次完整的真实合并
   'tests/main/git/appMerger.test.ts': 750,
+  // 三个仓库一起合入、变基、冲突全部不动、中途退出后恢复：每条都要准备、合并、检查三个仓库，实际约 905 次
+  'tests/main/git/appMergerSubRepos.test.ts': 950,
   // 父任务全程（建分支、两次合入、验收、合回）、冲突解决、合入后重启、父任务目录：每条含多次真实合并，合入后还要建父任务目录
   'tests/main/git/mainTasks.test.ts': 700,
   'tests/main/git/quickChange.test.ts': 350,

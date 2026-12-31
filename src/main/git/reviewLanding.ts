@@ -1,6 +1,6 @@
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ARTIFACT_LOCK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
+import { ARTIFACT_LOCK, LAND_LOCK_MARK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
 import { parseWorktreeList } from './integrationDir'
 
 /**
@@ -36,6 +36,14 @@ export type LandingResult =
   /** 提交不存在等参数问题：直接报给 reviewer */
   | { kind: 'invalid'; message: string }
 
+/** 和主仓库一起合入的子仓库（docs/requirements/multi-repo.md §3）：先全部确认能前进，再先于主仓库前进。 */
+export interface LandingGroup {
+  /** 每个仓库都能前进时返回 undefined；只读 */
+  check: () => Promise<LandingResult | undefined>
+  /** 前进；中途停下返回原因，已经前进的下次不重复 */
+  move: () => Promise<LandingResult | undefined>
+}
+
 async function out(deps: LandingDeps, cwd: string, args: readonly string[]): Promise<string> {
   const r = await deps.git(cwd, args)
   if (r.code !== 0) throw new Error(`git ${args.join(' ')} 失败：${r.stderr.trim() || r.stdout.trim()}`)
@@ -47,6 +55,21 @@ const ok = async (deps: LandingDeps, cwd: string, args: readonly string[]): Prom
 /** `git worktree list --porcelain` → 每个 worktree 的目录与检出的分支（detached 时没有 branch）。 */
 export async function worktreeBranches(deps: LandingDeps, repo: string): Promise<{ dir: string; branch?: string }[]> {
   return parseWorktreeList(await out(deps, repo, ['worktree', 'list', '--porcelain']))
+}
+
+/** 检出着这个分支的目录现在能不能从 from 快进到 to；不能时返回原因。只读。 */
+export async function checkoutBlock(deps: LandingDeps, dir: string, from: string, to: string): Promise<string | undefined> {
+  const mergeHead = await out(deps, dir, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])
+  if (await deps.exists(mergeHead)) return `${dir} 正在合并（MERGE_HEAD）`
+  const list = async (args: readonly string[]): Promise<string[]> => {
+    const r = await deps.git(dir, args)
+    if (r.code !== 0) throw new Error(`git ${args[0]} 失败：${r.stderr.trim()}`)
+    return r.stdout.split('\0').filter((f) => f !== '')
+  }
+  const incoming = await list(['diff', '--name-only', '--no-renames', '-z', from, to])
+  const local = [...(await list(['diff', '--name-only', '--no-renames', '-z', 'HEAD'])), ...(await list(['ls-files', '--others', '--exclude-standard', '-z']))].map((f) => f.replace(/\/$/, ''))
+  const hit = local.filter((l) => incoming.some((f) => f === l || f.startsWith(`${l}/`) || l.startsWith(`${f}/`)))
+  return hit.length > 0 ? `${dir} 里没提交的改动会被覆盖：${hit.slice(0, 5).join('、')}${hit.length > 5 ? ' 等' : ''}` : undefined
 }
 
 /** 临时分支的名字：`review/TK-n-<yyyymmddHHMMSS>`。 */
@@ -83,8 +106,9 @@ export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: 
 /**
  * 把主工作分支快进到 commit（reviewer 临时分支验证通过后的 HEAD）。不抛错：所有结果都在返回值里。
  * 成功后删除已合入主工作分支的临时分支，检出它的合并目录回到 detached。
+ * group：一起合入的子仓库。确认全部仓库（含主仓库）都能前进之后，先前进它们，最后才是主工作分支。
  */
-export async function landReviewedCommit(repo: string, mainBranch: string, commit: string, deps: LandingDeps): Promise<LandingResult> {
+export async function landReviewedCommit(repo: string, mainBranch: string, commit: string, deps: LandingDeps, group?: LandingGroup): Promise<LandingResult> {
   let sha: string
   try {
     sha = await out(deps, repo, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])
@@ -94,7 +118,7 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   const commonDir = await out(deps, repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (await deps.exists(join(commonDir, RELEASE_LOCK))) return { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
   const lock = join(commonDir, ARTIFACT_LOCK)
-  if (!(await tryAcquire(lock, deps.now()))) {
+  if (!(await tryAcquire(lock, deps.now(), LAND_LOCK_MARK))) {
     const detail = (await heldBySetup(lock)) ? '主工作目录正在执行 worktree 初始化' : 'app 正在主工作目录写入文档'
     return { kind: 'blocked', block: 'artifact_lock', detail: `${detail}（flagship-artifact.lock）` }
   }
@@ -103,13 +127,21 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
     // 先取 artifact 锁再复查发布锁：与 release.sh「先写发布锁再等 artifact 锁」配对，不会互相卡死
     if (await deps.exists(join(commonDir, RELEASE_LOCK))) return { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
     const main = await out(deps, repo, ['rev-parse', '--verify', `refs/heads/${mainBranch}`])
-    if (main !== sha) {
+    if (main === sha) {
+      const stopped = (await group?.check()) ?? (await group?.move())
+      if (stopped) return stopped
+    } else {
       if (!(await ok(deps, repo, ['merge-base', '--is-ancestor', main, sha]))) {
         const base = await out(deps, repo, ['merge-base', main, sha]).catch(() => '')
         const files = base ? (await out(deps, repo, ['diff', '--name-only', base, main])).split('\n').filter((f) => f !== '') : []
         return { kind: 'stale', main, files }
       }
       const dir = (await worktreeBranches(deps, repo)).find((w) => w.branch === mainBranch)?.dir
+      if (group) {
+        const why = dir === undefined ? undefined : await checkoutBlock(deps, dir, main, sha)
+        const stopped = why !== undefined ? { kind: 'blocked' as const, block: 'dirty' as const, detail: `主工作目录 ${why}` } : ((await group.check()) ?? (await group.move()))
+        if (stopped) return stopped
+      }
       if (dir) {
         const mergeHead = await out(deps, dir, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'])
         if (await deps.exists(mergeHead)) return { kind: 'blocked', block: 'dirty', detail: '主工作目录正在合并（MERGE_HEAD）' }

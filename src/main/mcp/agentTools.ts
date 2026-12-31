@@ -161,8 +161,8 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
         mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
         directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
-        appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开；有子仓库时不能打开'),
-        subRepos: z.array(z.object({ path: z.string().min(1), checks: z.union([z.array(z.string()), z.literal('none')]).optional(), landing: z.enum(['merge', 'rebase']).optional(), remote: z.string().optional() })).nullable().optional().describe('R2：子仓库列表，整体替换，改一项时把其余的一起传（先用 flagship_project_get 读）。path = 相对仓库目录的路径；checks = 改了它的任务合并时在它目录里依次执行的检查命令，"none" = 明确不需要检查；landing = 合入方式，缺省 merge，不允许合并提交的仓库用 rebase；remote = 用哪个远端，缺省 origin。自动找到的子仓库都在列表里、不能去掉；可以加更深目录里的（必须是独立的 git 仓库，不能是 submodule），加的可以去掉。工作分支一律和主工作分支同名，不能单独设置'),
+        appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开。有子仓库的项目一律由 app 合并，这一项不起作用'),
+        subRepos: z.array(z.object({ path: z.string().min(1), checks: z.union([z.array(z.string()), z.literal('none')]).optional(), landing: z.enum(['merge', 'rebase']).optional(), remote: z.string().optional() })).nullable().optional().describe('R2：子仓库列表，整体替换，改一项时把其余的一起传（先用 flagship_project_get 读）。path = 相对仓库目录的路径；checks = 改了它的任务合并时在它目录里依次执行的检查命令，"none" = 明确不需要检查；landing = 合入方式，缺省 merge，不允许合并提交的仓库用 rebase；remote = 用哪个远端，缺省 origin。改了它而没有设 checks 的任务会等着，设好后自动继续。自动找到的子仓库都在列表里、不能去掉；可以加更深目录里的（必须是独立的 git 仓库，不能是 submodule），加的可以去掉。工作分支一律和主工作分支同名，不能单独设置'),
         reason: reasonParam,
         project: projectParam
       }

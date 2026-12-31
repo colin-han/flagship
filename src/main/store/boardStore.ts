@@ -1188,9 +1188,8 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
       lastRejection?: Rejection
       reviewNote?: string
       mergeCommit?: string
-      /** 请求合并时记下的子仓库改动：整体替换（同时清掉上次的放行理由）；null 清除 */
+      /** 请求合并时记下的子仓库改动：整体替换（同时清掉旧数据里的放行理由）；null 清除 */
       subRepoChanges?: SubRepoChange[] | null
-      subRepoWaiver?: string
       /** 关联的讨论（D-95 B，TK-468）：整体替换；空数组清除；不传不变 */
       discussions?: string[]
       /** 把还没开工的普通任务改成这个父任务的子任务 */
@@ -1278,7 +1277,6 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         else delete doc.subRepoChanges
         delete doc.subRepoWaiver
       }
-      if (patch.subRepoWaiver !== undefined) doc.subRepoWaiver = patch.subRepoWaiver
       const now = new Date()
       const trace: string[] = []
       const fromPriority = doc.priority

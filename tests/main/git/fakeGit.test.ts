@@ -138,7 +138,7 @@ describe('假 git 与真 git 结果一致', () => {
       g('branch'), g('branch --list', 'feat/*'), g('rev-list --count main..dev'), g('rev-list --left-right --count main...dev'), g('rev-list main..dev'), g('merge-base main dev'), g('merge-base --is-ancestor main dev'), g('merge-base --is-ancestor dev main'),
       g('for-each-ref --format=%(refname:short)%09%(objectname) refs/heads'), g('for-each-ref --contains dev --format=%(refname) refs/heads'),
       g('branch -d dev'), g('branch -D dev'), g('branch -D dev'), g('branch -D main'), g('switch -q --detach HEAD'), g('branch --show-current'), g('rev-parse --abbrev-ref HEAD'), g('symbolic-ref -q HEAD'), g('switch -q main'), g('symbolic-ref --short HEAD'),
-      g('update-ref refs/keep/a HEAD'), g('update-ref refs/keep/a HEAD nope'), g('rev-parse refs/keep/a'), g('update-ref -d refs/keep/a'), g('rev-parse --verify -q refs/keep/a'), g('branch -m main trunk'), g('branch --show-current'),
+      g('update-ref refs/keep/a HEAD'), g('update-ref refs/keep/a HEAD nope'), g('rev-parse refs/keep/a'), g('update-ref refs/keep/a HEAD 0000000000000000000000000000000000000000'), g('update-ref -d refs/keep/a'), g('update-ref refs/keep/b HEAD 0000000000000000000000000000000000000000'), g('rev-parse refs/keep/b'), g('update-ref -d refs/keep/b'), g('rev-parse --verify -q refs/keep/a'), g('branch -m main trunk'), g('branch --show-current'),
       g('config user.x v'), g('config user.x'), g('config --unset user.x'), g('config user.x'), g('branch --no-track other trunk'), g('switch --quiet --detach'), g('branch --show-current'), g('switch -q trunk'), g('switch nope'), g('checkout nope'), g('rev-parse --abbrev-ref @{upstream}')
     ])
   })
@@ -178,6 +178,20 @@ describe('假 git 与真 git 结果一致', () => {
       // 撤销合并提交：不动没提交的改动，会盖掉时拒绝
       put('run.log', '没跟踪\n'), put('t5', '改过\n'), g('reset --keep --quiet HEAD~1'), g('status --porcelain'), g('checkout -q -- t5'), put('t1.txt', '无关的改动\n'), g('diff --name-only --diff-filter=D -z'), { del: 't1.txt' }, g('diff --name-only --diff-filter=D -z'), put('t1.txt', '无关的改动\n'), g('reset --keep --quiet HEAD~1'), g('status --porcelain'), g('log -1 --format=%s'), g('checkout -q -- t1.txt'),
       g('merge --no-ff --no-commit t5'), g('reset --keep --quiet HEAD~1'), g('merge --abort')
+    ])
+  })
+
+  it('变基：重放、变空的丢掉、冲突后中止', () => {
+    const off = ['updateRefs', 'autoStash', 'rebaseMerges', 'autoSquash'].flatMap((k) => ['-c', `rebase.${k}=false`])
+    const rebase = (...more: string[]): string[] => [...off, 'rebase', '--quiet', ...more]
+    compare([
+      ...start,
+      g('switch -q -c t1'), put('a.txt', lines(12, { 1: 't1' })), g('commit -q -am', 't1 改'), put('t1.txt', 't1\n'), g('add -A'), g('commit -q -m', 't1 加'),
+      g('switch -q -c r1'), rebase('--no-fork-point', 'main'), g('rev-parse HEAD'),
+      g('switch -q main'), put('a.txt', lines(12, { 12: 'main' })), g('commit -q -am', 'main 前进'),
+      g('switch -q r1'), rebase('--no-fork-point', 'main'), g('log --format=%H%x20%P%x20%s'), g('status --porcelain=v2 --branch'), g('branch'), g('rev-parse t1'),
+      g('switch -q -c c1 t1'), put('a.txt', lines(12, { 1: 't1', 12: 'c1' })), g('commit -q -am', 'c1 冲突'), rebase('--no-fork-point', 'main'), g('diff --name-only --diff-filter=U -z'), g('branch --show-current'), g('rebase --abort'), g('branch --show-current'), g('status --porcelain'), g('log --format=%s'), g('rebase --abort'),
+      g('switch -q -c same t1~2'), put('a.txt', lines(12, { 12: 'main' })), g('commit -q -am', '和 main 一样'), rebase('--no-fork-point', 'main'), g('rev-parse HEAD main'), g('status --porcelain')
     ])
   })
 

@@ -166,7 +166,7 @@ export interface Task extends BoardTask {
   mergeUnknown?: boolean
   /** 最近一次请求合并时记下的子仓库改动；空数组 = 查过、没有改动，缺省 = 当时没有子仓库 */
   subRepoChanges?: import('./subRepos').SubRepoChange[]
-  /** reviewer 没按提交号核对、写明理由放行 */
+  /** 只有旧数据才有：以前 reviewer 没按提交号核对、写明理由放行 */
   subRepoWaiver?: string
   /** 已进入发布分支的时间（ISO；merged → released 时写入） */
   releasedAt?: string

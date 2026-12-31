@@ -98,6 +98,8 @@ function VerifyBlock({ v, act }: { v: VerifyView; act: (p: Promise<void>) => Pro
 function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const c = view.current
+  const waits = view.held.filter((h) => h.auto)
+  const held = view.held.filter((h) => !h.auto)
 
   const act = (p: Promise<void>): Promise<void> => {
     setError(null)
@@ -114,11 +116,24 @@ function AppMergeContent({ view }: { view: AppMergeView }): React.JSX.Element {
       ) : (
         <p className="hint">{view.waiting ?? '现在没有在合并。'}</p>
       )}
-      {view.held.length > 0 ? (
+      {waits.length > 0 ? (
+        <>
+          <h4>等你处理</h4>
+          <ul className="app-merge-list">
+            {waits.map((h) => (
+              <li key={h.taskId} data-testid={`app-merge-wait-${h.taskId}`}>
+                <TaskLink id={h.taskId} />
+                <span className="hint">{h.reason}。处理好后自动继续。</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {held.length > 0 ? (
         <>
           <h4>已停下</h4>
           <ul className="app-merge-list">
-            {view.held.map((h) => (
+            {held.map((h) => (
               <li key={h.taskId} data-testid={`app-merge-held-${h.taskId}`}>
                 <TaskLink id={h.taskId} />
                 <span className="hint">{h.reason}</span>

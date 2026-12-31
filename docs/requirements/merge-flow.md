@@ -1,6 +1,6 @@
 # 合并流程的 app 通知（D-81 q5，TK-422）
 
-> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查和提交都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
+> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查和提交都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。有子仓库的项目一律如此，几个仓库怎么一起合入见 [multi-repo.md §3](multi-repo.md)。
 
 ## 背景
 以前 `merge_request` 之后要 worker 自己 SendMessage reviewer，`merge_result` 之后要 reviewer 自己 SendMessage 负责人：app 只唤醒 reviewer、不投递消息，巡检多次报「reviewer 可能没收到合并请求」。reviewer 遇到发布锁 / 文档锁 / 主工作目录不干净会暂缓合并，锁释放后没人唤醒它，项目因此停过很久。现在三件事都由 app 做。
@@ -83,7 +83,7 @@ sequenceDiagram
 
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`（含快进暂缓与重试）；
-- `src/main/git/reviewLanding.ts`：快进（`landReviewedCommit`）、临时分支命名与遗留清理（`cleanupReviewBranches`）；
+- `src/main/git/reviewLanding.ts`：快进（`landReviewedCommit`；带子仓库时先确认全部能前进，再先子仓库、后主仓库）、临时分支命名与遗留清理（`cleanupReviewBranches`）；
 - `src/main/project/mergeRecord.ts`：记录「已合并」（`merge_result` 与暂缓快进完成后共用）；
 - `src/main/controller/projectLifecycle.ts`：事件监听里调用 `notifyMergeEvent`，激活 / 停用时启停 tracker，激活时清理遗留临时分支；打开项目时迁移 reviewer 的工作目录；
 - `src/main/review/appMerger.ts`：app 自动合并（TK-557），复用上面的快进、暂缓与记录；

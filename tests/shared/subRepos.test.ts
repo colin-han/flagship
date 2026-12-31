@@ -55,31 +55,25 @@ describe('列表怎么改', () => {
 })
 
 describe('提示词', () => {
-  it('没有子仓库时为空；worker 与 reviewer 各写各的；待决定的原工作分支单独注明', () => {
-    expect(subReposSection(undefined, 'worker', 'develop')).toBe('')
-    const repos = [{ path: 'libs/web' }, { path: 'api', branch: 'next' }]
-    const w = subReposSection(repos, 'worker', 'develop')
-    const r = subReposSection(repos, 'reviewer', 'develop')
-    for (const s of [w, r]) {
-      expect(s).toContain('一律和主工作分支同名（`develop`）')
-      expect(s).toContain('- `libs/web`\n')
-      expect(s).toContain('`api`（原工作分支 `next`，等用户决定')
-      expect(Buffer.byteLength(s)).toBeLessThan(1800)
-    }
-    expect(w).toContain('同名任务分支')
-    expect(w).toContain('第一次要改某个子仓库时')
-    expect(w).toContain('没改的不用建分支')
-    expect(r).toContain('先合子仓库，后登记')
-    expect(r).toContain('subRepoWaiver')
+  it('没有子仓库时为空；写明各仓库的检查、合入方式和待决定的原工作分支', () => {
+    expect(subReposSection(undefined, 'develop')).toBe('')
+    const s = subReposSection([{ path: 'libs/web', checks: ['make check'], landing: 'rebase' }, { path: 'docs', checks: 'none' }, { path: 'api', branch: 'next' }], 'develop')
+    expect(s).toContain('一律和主工作分支同名（`develop`）')
+    expect(s).toContain('- `libs/web`：检查：`make check`；按变基合入\n')
+    expect(s).toContain('- `docs`：不需要检查\n')
+    expect(s).toMatch(/- `api`：还没设检查命令.*（原工作分支 `next`，等用户决定/)
+    expect(s).toContain('同名任务分支')
+    expect(s).toContain('第一次要改某个子仓库时')
+    expect(s).toContain('没改的不用建分支')
+    expect(Buffer.byteLength(s)).toBeLessThan(2400)
   })
 })
 
 describe('flagship_project_update', () => {
   const plan = (over: Partial<ProjectConfig>, input: Parameters<typeof planProjectUpdate>[1]): ReturnType<typeof planProjectUpdate> =>
     planProjectUpdate({ project: () => ({ slug: 'demo', name: 'Demo', mainBranch: 'develop', ...over }) as ProjectConfig, hasProfile: () => true, update: async () => undefined } satisfies ProjectUpdateDeps, input)
-  it('改子仓库会执行命令，要更严格的确认；有子仓库时不能打开「app 自动合并」；待决定的原工作分支不算改动', () => {
+  it('改子仓库会执行命令，要更严格的确认；待决定的原工作分支不算改动', () => {
     expect(plan({}, { subRepos: [{ path: 'libs/web/', checks: ['make check'] }] })).toMatchObject({ level: 'R2', ops: [{ field: 'subRepos', before: null, after: [{ path: 'libs/web', checks: ['make check'] }] }] })
-    expect(() => plan({ subRepos: [{ path: 'a' }] }, { appMerge: true })).toThrow('不能打开「app 自动合并」')
     expect(() => plan({ subRepos: [{ path: 'a', branch: 'next' }] }, { subRepos: [{ path: 'a' }] })).toThrow('没有任何改动')
     expect(() => plan({}, { subRepos: [{ path: '../a' }] })).toThrow('不能超出')
   })

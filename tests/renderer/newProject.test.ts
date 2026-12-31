@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
 import { fillMissingIdentities } from '../../src/shared/workerIdentity'
 import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
-import { applyStartupIntent, baseChoicesOf, buildProjectConfig, defaultBaseOf, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { applyStartupIntent, baseChoicesOf, buildProjectConfig, defaultBaseOf, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, formAppMerge, reposWithoutChecks, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
@@ -157,7 +157,7 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsFormProblem({ ...settingsFormOf(bare), appMerge: true })).toContain('需要先设置合并检查')
     expect(settingsFormProblem({ ...settingsFormOf({ ...cfg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toBeNull()
   })
-  it('子仓库：检查命令、合入方式、手工添加随表单保存；待决定的原工作分支不提交；有子仓库时不能打开 app 自动合并', () => {
+  it('子仓库：检查命令、合入方式、手工添加随表单保存；待决定的原工作分支不提交；有子仓库时一律由 app 合并，可以先不设合并检查', () => {
     const reg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'next' }] }
     const f = settingsFormOf(reg)
     expect(settingsPatchOf(reg, f)).toBeUndefined()
@@ -167,9 +167,12 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     })
     expect(settingsPatchOf(reg, { ...f, subRepos: [] })).toEqual({ subRepos: null })
     expect(settingsFormProblem({ ...f, subRepos: [{ ...web, checks: 'x'.repeat(501) }] })).toContain('超过 500 字符')
-    const on = { ...settingsFormOf({ ...reg, mergeChecks: { commands: ['make check'] } }), appMerge: true }
-    expect(settingsFormProblem(on, reg)).toContain('不能打开「app 自动合并」')
-    expect(settingsFormProblem(on, { ...reg, appMerge: true })).toBeNull() // 已经打开的不挡住改别的设置
+    expect([formAppMerge(f), formAppMerge(settingsFormOf(cfg))]).toEqual([true, false])
+    expect(settingsFormProblem({ ...f, appMerge: true })).toBeNull()
+    expect(settingsPatchOf(reg, { ...f, name: 'x' })).toEqual({ name: 'x' }) // 不顺带改开关
+    expect(reposWithoutChecks(f)).toEqual(['主仓库', 'libs/web'])
+    expect(reposWithoutChecks({ ...settingsFormOf({ ...reg, mergeChecks: { commands: ['make check'] } }), subRepos: [web] })).toEqual([])
+    expect(reposWithoutChecks(settingsFormOf(cfg))).toEqual([]) // 没有子仓库的项目不提示
   })
   it('子仓库：重新扫描等操作改了列表后，没保存的修改还在', () => {
     const prev = [{ path: 'api' }, { path: 'old', manual: true as const }]

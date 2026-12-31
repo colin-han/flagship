@@ -5004,7 +5004,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
-  it('子仓库：手工添加后写进 reviewer 与 worker 的提示词，移除后去掉', async () => {
+  it('子仓库：手工添加后写进 worker 的提示词，并改由 app 合并；移除后都恢复', async () => {
     const repo = join(tmp, 'sub-root')
     const lib = join(repo, 'deep/x/lib')
     await mkdir(lib, { recursive: true })
@@ -5016,21 +5016,37 @@ describe('app 自动合并的开关（TK-557）', () => {
     await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x' }] })).rejects.toThrow('不是独立的 git 仓库')
     await controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x/lib/', checks: ['make check'] }] })
     expect(ctxOf().cfg.subRepos).toEqual([{ path: 'deep/x/lib', manual: true, checks: ['make check'] }])
-    expect(await prompt('reviewer')).toContain('先合子仓库，后登记')
+    expect(await prompt('reviewer')).not.toContain('## 子仓库（项目设置）')
+    expect([await roles(), ctxOf().appMerge.view().enabled]).toEqual([ROLES.filter((r) => r !== 'reviewer'), true]) // 不用先设合并检查
     expect(await prompt('worker-1')).toContain('同名任务分支')
     expect(await prompt('architect')).not.toContain('## 子仓库（项目设置）')
     await controller.updateProjectSettings(1, { subRepos: [] })
     expect(ctxOf().cfg.subRepos).toBeUndefined()
-    expect(await prompt('reviewer')).not.toContain('## 子仓库（项目设置）')
+    expect(await prompt('worker-1')).not.toContain('## 子仓库（项目设置）')
+    expect([await roles(), ctxOf().appMerge.view().enabled]).toEqual([ROLES, false])
   })
 
-  it('有子仓库时不能打开「app 自动合并」', async () => {
+  it('升级前就有子仓库、由 reviewer 合并的：第一次打开时改由 app 合并，reviewer 做完手上的再停；不看它有没有自己的 worktree', async () => {
+    const repo = join(tmp, 'sub-root')
+    const lib = join(repo, 'libs/web')
+    await mkdir(lib, { recursive: true })
+    for (const d of [repo, lib]) execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d })
     const store = new ProjectStore(paths)
     const cfg = await store.get('alpha')
     if (!cfg) throw new Error('no cfg')
-    await store.save({ ...cfg, subRepos: [{ path: 'libs/web' }] })
+    await store.save({ ...cfg, repoPath: repo, subRepos: [{ path: 'libs/web' }], sessions: cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
     await controller.openProject(1, 'alpha')
-    await expect(controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })).rejects.toThrow('有子仓库的项目不能打开「app 自动合并」')
+    const switched = async (): Promise<number> => (await controller.listEvents(1)).filter((e) => e.text.startsWith('已打开「app 自动合并」')).length
+    await waitFor(async () => expect(await switched()).toBe(1))
+    expect(await roles()).toEqual(ROLES.filter((r) => r !== 'reviewer'))
+    expect(ctxOf().cfg.appMerge).toBeUndefined() // 用户自己的开关不动
+    // 只在第一次切换
+    await ctxOf().subRepoList.open()
+    expect(await switched()).toBe(1)
+    // 关不掉：开关只记下用户的选择
+    await controller.updateProjectSettings(1, { appMerge: true })
+    await controller.updateProjectSettings(1, { appMerge: null })
+    expect([ctxOf().appMerge.view().enabled, await switched()]).toEqual([true, 1])
   })
 
   it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {

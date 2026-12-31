@@ -156,6 +156,15 @@ describe('一次性审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
     expect(r.opinions).toEqual(['命名可以更清楚'])
   })
 
+  it('一起合入的子仓库：改动写成「子仓库路径/文件」，不带路径的对不上', async () => {
+    const only = (): Promise<unknown> => reviewer()({ taskId: 'TK-1', cwd: repo, base: head, head, subRepos: [{ path: 'libs/web', cwd: repo, base, head }] }, new AbortController().signal)
+    await answer(claudeResult(violationJson({ file: 'libs/web/src/export.ts' })))
+    expect(await only()).toMatchObject({ verdict: 'violation', violations: [{ file: 'libs/web/src/export.ts', line: 5 }] })
+    expect(await read('stdin')).toContain('libs/web/src/export.ts')
+    await answer(claudeResult(violationJson()))
+    expect(await only()).toMatchObject({ verdict: 'ok' })
+  })
+
   it('需求文档里的原话也算', async () => {
     await answer(claudeResult(violationJson({ quote: '导出文件必须用 UTF-8 编码', source: 'R1' })))
     const r = await run()

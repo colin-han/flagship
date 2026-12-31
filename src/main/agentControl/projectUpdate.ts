@@ -4,7 +4,7 @@ import type { AutoHibernate } from '../../shared/hibernate'
 import { USE_DEFAULT } from '../../shared/modelProfiles'
 import type { ProjectIcon } from '../../shared/projectIcon'
 import { normalizeMergeChecks, type MergeChecks } from '../../shared/mergeChecks'
-import { normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE, withoutLegacyBranch, type SubRepoConfig } from '../../shared/subRepos'
+import { normalizeSubRepos, withoutLegacyBranch, type SubRepoConfig } from '../../shared/subRepos'
 import type { ExtraPrompts, ProjectConfig, WorktreeSetup } from '../../shared/types'
 import type { AgentToolHandler } from './agentControlService'
 
@@ -123,9 +123,6 @@ export function planProjectUpdate(deps: ProjectUpdateDeps, input: ProjectUpdateI
     if (JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(after))) continue
     ops.push({ target: p.slug, targetLabel: `项目 ${p.name}`, field: f, fieldLabel: FIELD_LABEL[f], before, after, ...(COMMAND_FIELDS.includes(f) ? { warn: true } : {}) })
   }
-  // 注定失败的请求不进入确认
-  const after = (f: ProjectField): JsonValue => ops.find((o) => o.field === f)?.after ?? null
-  if (after('appMerge') === true && p.subRepos?.length) throw new Error(SUB_REPOS_BLOCK_APP_MERGE)
   if (ops.length === 0) throw new Error('没有任何改动（传入的值与当前值相同）')
   return { ops, level: ops.some((o) => (COMMAND_FIELDS as readonly string[]).includes(o.field)) ? 'R2' : 'R1' }
 }

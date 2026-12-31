@@ -434,7 +434,6 @@ describe('mcp server', () => {
   describe('子仓库（docs/requirements/multi-repo.md）', () => {
     const change = { path: 'libs/web', branch: 'develop', commit: 'abcdef1234567' }
     let missing: string | undefined
-    const gates: unknown[] = []
     const inReview = async (): Promise<{ w: Client; r: Client }> => {
       const w = await connect('p-worker')
       const r = await connect('p-reviewer')
@@ -445,13 +444,9 @@ describe('mcp server', () => {
     beforeEach(() => {
       projectOver = { subRepos: [{ path: 'libs/web' }] }
       missing = undefined
-      gates.length = 0
       subRepos = {
         collect: async () => [change],
-        gate: async (t, o) => {
-          gates.push([t.id, o])
-          return o?.waiver !== undefined ? undefined : missing
-        },
+        gate: async () => missing,
         view: async (t) => (t.subRepoChanges ?? []).map((c) => ({ ...c, state: 'missing' as const, detail: '还没合入' }))
       }
     })
@@ -504,29 +499,12 @@ describe('mcp server', () => {
       expect((await board.getTask('TK-1')).status).toBe('merged')
     })
 
-    it('放行：只有 reviewer 能用，理由必填；理由记进进展；带 commit 时交给快进前的核对', async () => {
-      const { w, r } = await inReview()
-      await call(w, 'merge_request', { taskId: 'TK-1' })
-      missing = 'libs/web 还没合入'
-      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: ' ' })).content[0].text).toContain('必须写明放行的理由')
-      expect((await call(w, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: '压缩' })).content[0].text).toContain('只有 reviewer')
-      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: false, subRepoWaiver: '压缩' })).isError).toBe(true)
-      expect((await board.getTask('TK-1')).status).toBe('review')
-      landNext = { kind: 'landed', commit: 'f00dfeed', removed: [] }
-      await call(r, 'merge_result', { taskId: 'TK-1', merged: true, commit: 'c0ffee', note: '意见', subRepoWaiver: '压缩提交合入' })
-      expect(landCalls.at(-1)?.[1]).toMatchObject({ subRepoWaiver: '压缩提交合入' })
-      const t = await board.getTask('TK-1')
-      expect(t).toMatchObject({ status: 'merged', subRepoWaiver: '压缩提交合入', reviewNote: '意见' })
-      expect(t.body).toContain('由 reviewer 放行：压缩提交合入')
-    })
-
-    it('没登记的项目：不接受放行，任务上不出现子仓库字段', async () => {
+    it('没登记的项目：任务上不出现子仓库字段', async () => {
       projectOver = {}
       subRepos = { ...subRepos!, collect: async () => undefined }
       const { w, r } = await inReview()
       expect((await call(w, 'merge_request', { taskId: 'TK-1' })).content[0].text).toBe('已请求合并 TK-1')
       expect((await board.getTask('TK-1')).subRepoChanges).toBeUndefined()
-      expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true, subRepoWaiver: 'x' })).content[0].text).toContain('本项目没有子仓库')
       expect((await call(r, 'merge_result', { taskId: 'TK-1', merged: true })).isError).toBeFalsy()
     })
   })
