@@ -820,7 +820,7 @@ export class MutexOps {
       return { tellUser, stale }
     })
     const ctx = stale ? this.openProject(stale.project) : undefined
-    if (stale && ctx && Object.values(ctx.sessionNames).includes(stale.worker)) this.notify(ctx, stale.worker, `mutex-still-busy:${def.id}:${stale.releasedAt}`, mutexStillBusyMessage(stale.task, def, r.detail))
+    if (stale && ctx && Object.values(ctx.sessionNames).includes(stale.worker)) this.notify(ctx, stale.worker, `mutex-still-busy:${def.id}:${stale.releasedAt}`, mutexStillBusyMessage(stale.task, def, r.detail), 'reminder')
     if (tellUser) this.tellUser(project, def.id, '占用检查连续失败', `「${def.name}」的占用检查命令连续失败${outputText(r.detail)}，暂不授予，等它的任务会一直排队。请到「设置 → 资源」检查命令`)
     return r
   }

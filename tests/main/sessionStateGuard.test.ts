@@ -16,7 +16,7 @@ const STATUSES = new Set(['busy', 'idle', 'waiting', 'starting', 'dormant', 'off
 
 /** 文件 → 允许的处数与理由。 */
 const ALLOWED: Record<string, { count: number; why: string }> = {
-  'src/shared/routineEvent.ts': { count: 1, why: '旧时间线记录的文案通配符：按当时写过的文字匹配，不是判断会话状态' },
+  'src/shared/eventAction.ts': { count: 1, why: '旧时间线记录的文案通配符：按当时写过的文字匹配，不是判断会话状态' },
   'src/main/loginFlow.ts': { count: 1, why: '登录成功后要重启的那几种（启动中卡在登录、或已下线）' },
   'src/main/project/triageBridge.ts': { count: 1, why: '刚醒来开始忙：只认从启动中 / 休眠进入 busy' },
   'src/main/session/sessionManager.ts': { count: 3, why: '状态轮询与日志降噪：忙闲互转不记、失败 / 休眠的不再按进程表改状态、哪些变化算例行' },

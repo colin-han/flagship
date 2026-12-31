@@ -155,7 +155,7 @@ export function createAgentControl(ctx: ProjectContext, h: AgentControlHost): Ag
     handler: (tool) => agentToolHandler(h.writeDeps(ctx), tool),
     inject: (session, key, text) => h.deliver(ctx, session, key, text),
     timeline: async (e) => {
-      await ctx.events.append({ actor: e.actor, kind: e.kind, ref: e.ref, text: e.text })
+      await ctx.events.append({ actor: e.actor, kind: e.kind, ref: e.ref, text: e.text, ...(e.action ? { action: e.action } : {}) })
     },
     onChange: () => h.pushProject(ctx.cfg.slug, IPC_PUSH.agentRequestsChanged),
     // 会话本次运行的标识：后台会话 id（重启即变化），没有时退回进程号

@@ -1,5 +1,6 @@
+import { eventAction, type ActionSource } from '../../shared/eventAction'
 import { formatMinute, linkedDiscussionIds, parseDiscussionBody, type DiscussionEntry } from '@flagship/board-core'
-import type { Discussion, FlagshipEvent, Task } from '../../shared/types'
+import type { Discussion, Task } from '../../shared/types'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
@@ -72,10 +73,11 @@ export const architectFinishMessage = (t: Pick<Task, 'id' | 'title'> & Partial<P
   `${FLAGSHIP_EVENT} ${finishRecord(t, kind)}：它关联的讨论 ${finished.join('、')} 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`
 
 /** 这条看板事件对应哪个终态：merge_result → merged（打回的由任务状态排除）；task_updated 只认状态迁入 done 的那一次（给已完成任务追加进展不算）。 */
-export function finishKindOfEvent(e: Pick<FlagshipEvent, 'kind' | 'text'>): FinishKind | undefined {
+export function finishKindOfEvent(e: ActionSource): FinishKind | undefined {
   if (e.kind === 'merge_result') return 'merged'
-  if (e.kind === 'task_updated' && /状态 \S+ → done/.test(e.text)) return 'done'
-  return undefined
+  if (e.kind !== 'task_updated') return undefined
+  const a = eventAction(e)
+  return a?.type === 'task_status' && a.to === 'done' ? 'done' : undefined
 }
 
 export interface TaskDiscussionSyncDeps {

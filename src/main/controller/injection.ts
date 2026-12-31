@@ -2,6 +2,7 @@
 import { isDownStatus } from '../../shared/sessionState'
 import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { replayDecision, taskIdOfNoticeKey } from '../project/noticeReplay'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
@@ -89,7 +90,7 @@ export class InjectionService {
 
   /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */
   private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean, why?: string): Promise<void> {
-    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq, action: { type: 'route', target, ...(busy ? { busy: true } : {}) } }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
   }
 
   /** 落盘的用户消息其实已经送达：有送达记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */
@@ -127,7 +128,17 @@ export class InjectionService {
             await ctx.pending.remove(e.session, e.key)
             continue
           }
-          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}) })
+          // notice 补送前核对：过时的丢弃；仍然成立的，只有项目已启动才唤醒（TK-735）
+          const taskId = e.kind === 'notice' ? taskIdOfNoticeKey(e.key) : undefined
+          const task = taskId === undefined ? undefined : await ctx.board.getTask(taskId).catch(() => undefined)
+          const decision = replayDecision(e, task, ctx.activated)
+          if (!decision.keep) {
+            await ctx.pending.remove(e.session, e.key)
+            console.error(`[待投递注入] 丢弃过时的 ${e.key}（发给 ${e.session}）：${decision.reason}`)
+            continue
+          }
+          const kind = e.kind === 'notice' ? (decision.wake ? 'notice' : 'passive') : e.kind
+          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}), ...(kind !== undefined ? { kind } : {}) })
         }
       }
     } catch (e) {

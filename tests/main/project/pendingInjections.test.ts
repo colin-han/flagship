@@ -114,3 +114,52 @@ describe('SessionInjector 持久化 wake:false 条目（TK-140）', () => {
     expect(h.removed).toEqual(['moved:1'])
   })
 })
+
+describe('SessionInjector 的消息类别（TK-735）', () => {
+  function setupKinds(initial: SessionStatus) {
+    let status = initial
+    const writes: string[] = []
+    const wakes: number[] = []
+    const added: { key: string; kind?: string }[] = []
+    const removed: string[] = []
+    const inj = new SessionInjector({
+      write: (_n, text) => void writes.push(text),
+      sessionName: 'p-worker-1',
+      getStatus: () => status,
+      wake: () => void wakes.push(1),
+      persist: { add: (e) => void added.push({ key: e.key, ...(e.kind !== undefined ? { kind: e.kind } : {}) }), remove: (k) => void removed.push(k) },
+      now: () => 5000
+    })
+    return { inj, writes, wakes, added, removed, setStatus: (s: SessionStatus) => void (status = s) }
+  }
+
+  it('落盘时记下类别；提醒（reminder）不落盘，重启后不补送', () => {
+    const h = setupKinds('idle')
+    h.inj.enqueueOnce('mutex-granted:TK-1:r', 'granted', 'notice')
+    h.inj.enqueueOnce('resource-expiry:r', 'expiring', 'reminder')
+    expect(h.added).toEqual([{ key: 'mutex-granted:TK-1:r', kind: 'notice' }])
+  })
+
+  it('restore 带 notice 类别：休眠的收件人被唤醒，醒来后投递一次', () => {
+    const h = setupKinds('dormant')
+    h.inj.restore({ key: 'mutex-granted:TK-1:r', text: 'granted', createdAt: 1, kind: 'notice' })
+    expect(h.wakes).toHaveLength(1)
+    expect(h.writes).toEqual([])
+    h.setStatus('idle')
+    h.inj.flush()
+    expect(h.writes).toEqual([wrapInput('granted')])
+    expect(h.removed).toEqual(['mutex-granted:TK-1:r']) // 送达后从落盘记录删除，不会重复补送
+  })
+
+  it('restore 带 passive 类别：不唤醒休眠的收件人', () => {
+    const h = setupKinds('dormant')
+    h.inj.restore({ key: 'discussion-closed:D-3', text: 'closed', createdAt: 1, kind: 'passive' })
+    expect(h.wakes).toEqual([])
+  })
+
+  it('旧条目没有类别：按原来的方式恢复，不唤醒', () => {
+    const h = setupKinds('dormant')
+    h.inj.restore({ key: 'mutex-granted:TK-1:r', text: 'granted', createdAt: 1 })
+    expect(h.wakes).toEqual([])
+  })
+})

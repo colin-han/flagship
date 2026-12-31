@@ -1,5 +1,6 @@
 import { isWorkingStatus } from '../../shared/sessionState'
 import { switchOn } from '../../shared/roleSwitches'
+import type { MessageKind } from '../project/delivery'
 import { dependencyState, waitingFor } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import {
@@ -398,8 +399,9 @@ export class ResourceOps {
     await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${note}${waiting ? `；还在等 ${waiting}，拿到后派单` : ''}` })
   }
 
-  private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
-    this.h.deliver(ctx, name, key, text, 'notice')
+  /** 资源通知：一次性的（让出、到期、顺延、缺席）用 reminder，重启后不补送（过时就没有意义，TK-735）；其余默认 notice */
+  private notify(ctx: ProjectContext, name: string, key: string, text: string, kind: MessageKind = 'notice'): void {
+    this.h.deliver(ctx, name, key, text, kind)
   }
 
   /** 执行锁状态机的副作用（不回调 ResourceService 的修改方法，避免与它的串行队列互等） */
@@ -426,7 +428,7 @@ export class ResourceOps {
             const set = this.yielders.get(slug) ?? new Set<string>()
             set.add(owner)
             this.yielders.set(slug, set)
-            this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin))
+            this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin), 'reminder')
           }
           ctx.fullTest.yieldResource()
           if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
@@ -436,7 +438,7 @@ export class ResourceOps {
           const busy = this.service.busyText(e.resource) ?? '资源让出中'
           for (const id of reviewIds) ctx.mergeDefer.defer(id, 'resource', busy)
           if (reviewer && (reviewIds.length > 0 || this.sessionRunning(ctx, reviewer))) {
-            this.notify(ctx, reviewer, `resource-yield:reviewer:${e.request.id}`, reviewerYieldMessage(def, e.request, until(), reviewIds))
+            this.notify(ctx, reviewer, `resource-yield:reviewer:${e.request.id}`, reviewerYieldMessage(def, e.request, until(), reviewIds), 'reminder')
           }
         }
         return
@@ -482,7 +484,7 @@ export class ResourceOps {
       case 'expiryWarn': {
         const ctx = this.h.contexts.get(e.request.project)
         const t = ctx ? await ctx.board.getTask(e.request.task).catch(() => undefined) : undefined
-        if (ctx && t?.assignee) this.notify(ctx, t.assignee, `resource-expiry:${e.request.id}:${e.windowEnd}`, expiryWarnMessage(t.id, def, e.windowEnd))
+        if (ctx && t?.assignee) this.notify(ctx, t.assignee, `resource-expiry:${e.request.id}:${e.windowEnd}`, expiryWarnMessage(t.id, def, e.windowEnd), 'reminder')
         return
       }
       case 'handedBack': {
@@ -501,7 +503,7 @@ export class ResourceOps {
         const owner = t.assignee
         await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { reason: `${WINDOW_END_REASON}：${resumeText(def)}（${e.request.id}）` }, note: `${def.name}的可独占期已结束，任务挂起，${resumeText(def)}` })
         if (owner) {
-          this.notify(ctx, owner, `resource-window-end:${e.request.id}:${Date.now()}`, windowEndMessage(t.id, def))
+          this.notify(ctx, owner, `resource-window-end:${e.request.id}:${Date.now()}`, windowEndMessage(t.id, def), 'reminder')
           if (this.sessionRunning(ctx, owner)) this.interruptSession(ctx, owner, `${def.name}的可独占期已结束`)
         }
         return
@@ -525,7 +527,7 @@ export class ResourceOps {
       case 'taskSkipped': {
         const ctx = this.h.contexts.get(e.request.project)
         const a = ctx?.sessionNames.architect
-        if (ctx && a) this.notify(ctx, a, `resource-skipped:${e.request.id}:${e.windowEnd}`, taskSkippedMessage(e.request, e.detail, e.windowEnd))
+        if (ctx && a) this.notify(ctx, a, `resource-skipped:${e.request.id}:${e.windowEnd}`, taskSkippedMessage(e.request, e.detail, e.windowEnd), 'reminder')
         return
       }
       case 'pendingMissed': {
@@ -534,7 +536,7 @@ export class ResourceOps {
         for (const [slug, reqs] of byProject) {
           const ctx = this.h.contexts.get(slug)
           const a = ctx?.sessionNames.architect
-          if (ctx && a) this.notify(ctx, a, `resource-missed:${reqs.map((r) => r.id).join(',')}:${Date.now()}`, pendingMissedMessage(reqs))
+          if (ctx && a) this.notify(ctx, a, `resource-missed:${reqs.map((r) => r.id).join(',')}:${Date.now()}`, pendingMissedMessage(reqs), 'reminder')
         }
         return
       }

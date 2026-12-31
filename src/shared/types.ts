@@ -1,3 +1,4 @@
+import type { EventAction } from './eventAction'
 import type { ProjectIcon } from './projectIcon'
 import type { BoardTask, Priority } from '@flagship/board-core'
 import type { ModelPrice } from './cost'
@@ -301,6 +302,8 @@ export interface FlagshipEvent {
   actor: string
   kind: EventKind
   ref?: string
+  /** 发生了什么（TK-730）：读取方经 shared/eventAction.ts 读它，`text` 只用于显示 */
+  action?: EventAction
   /** routed 事件：被转发的那条 user_input 的 seq（输入 id）；message_to_user / question_to_user / discussion_created / task_created：回应的是哪条用户输入（D-96 M3） */
   inputSeq?: number
   /** message_to_user / discussion_replied / task_commented：只是先说接下来要做什么，还没给结果（TK-567） */

@@ -75,6 +75,7 @@ export const SCAN_GUARD_TESTS = [
   'packages/board-core/tests/boundary.test.ts',
   'tests/main/project/deliveryGuard.test.ts',
   'tests/main/project/prompts.test.ts',
+  'tests/main/eventTextGuard.test.ts',
   'tests/main/repoPathGuard.test.ts',
   'tests/main/sessionStateGuard.test.ts',
   'tests/main/session/settingsFile.test.ts',
