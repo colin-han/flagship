@@ -282,7 +282,7 @@ export class BoardStore implements StoragePort<Task, Discussion, Phase, NewEvent
         title: input.title,
         status: input.status ?? (input.needsUser ? 'needs-user' : 'discussing'),
         createdBy: input.createdBy,
-        // app 自己建的话题（阶段完成、需求讨论等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
+        // app 自己建的话题（阶段完成、需求话题等）不把 app 当订阅者：订阅者只写会话，由 app 另行订阅（TK-412）
         subscribers: input.subscribers ?? (isAppActor(input.createdBy) ? [] : [input.createdBy]),
         linkedDocs: input.linkedDocs ?? [],
         ...(input.pinned ? { pinned: true } : {}),

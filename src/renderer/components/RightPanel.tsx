@@ -134,7 +134,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         {hasDraft ? <span className="restart-dot" title="有未发送的草稿，会阻止更新重启" /> : null}
         {unread ? <span className="unread-dot" role="img" aria-label="有未读的 agent 消息" title="有未读的 agent 消息" data-testid="discussion-unread" /> : null}
         <span className="mono item-id">{d.id}</span>
-        <span className="item-text" title={d.id === 'D-1' ? '系统为你开的需求讨论：先在这里把想做的事说清楚' : undefined}>{d.title}</span>
+        <span className="item-text" title={d.id === 'D-1' ? '系统为你开的需求话题：先在这里把想做的事说清楚' : undefined}>{d.title}</span>
         {n === undefined ? null : <KbdHint keys={`⌘${n}`} />}
         <button
           type="button"
@@ -164,7 +164,7 @@ function DiscussionItem({ d, n }: { d: Discussion; n?: number }): React.JSX.Elem
         ) : null}
         {d.id === 'D-1' ? (
           <span className="hint" data-testid="d1-note">
-            系统为你开的需求讨论
+            系统为你开的需求话题
           </span>
         ) : null}
       </div>

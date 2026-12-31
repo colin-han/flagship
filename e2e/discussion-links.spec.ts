@@ -28,7 +28,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-/** Architect 建的话题号（新项目自带一个需求讨论，编号由创建结果决定） */
+/** Architect 建的话题号（新项目自带一个需求话题，编号由创建结果决定） */
 let DID = ''
 
 const drawer = () => app.window.getByTestId('detail-drawer')
