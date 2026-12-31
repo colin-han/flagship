@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
+import { asArray, readDataFile } from '../store/dataFile'
 
 /** 待投递条目的保留时长：超过的直接丢弃（收件人长期不醒来，通知早已没有意义）。 */
 export const PENDING_MAX_AGE_MS = 7 * 24 * 60 * 60_000
@@ -39,23 +39,18 @@ export class PendingInjectionStore {
   }
 
   private async read(): Promise<PendingInjection[]> {
-    let raw: string
+    let parsed: unknown[]
     try {
-      raw = await readFile(this.file, 'utf8')
-    } catch {
+      parsed = (await readDataFile(this.file, asArray)) ?? []
+    } catch (e) {
+      // 读不出来按空处理（不影响内存队列）；写会被拒绝，原文件不动
+      this.onError(e instanceof Error ? e.message : String(e))
       return []
     }
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return []
-      return parsed.filter(
-        (e): e is PendingInjection =>
-          typeof e === 'object' && e !== null && typeof e.session === 'string' && typeof e.key === 'string' && typeof e.text === 'string' && typeof e.createdAt === 'number'
-      )
-    } catch {
-      this.onError('pending-injections.json 已损坏，按空处理')
-      return []
-    }
+    return parsed.filter((v): v is PendingInjection => {
+      const e = v as Partial<PendingInjection> | null
+      return typeof e === 'object' && e !== null && typeof e.session === 'string' && typeof e.key === 'string' && typeof e.text === 'string' && typeof e.createdAt === 'number'
+    })
   }
 
   /** 串行修改：读 → 改 → 原子写。 */

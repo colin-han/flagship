@@ -1,8 +1,8 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Task } from '../../shared/types'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import { parseTaskLog } from './zombieTasks'
+import { asArray, readDataFile } from '../store/dataFile'
 
 /** 通知送达后这么久还没处理，再提醒 architect 一次（TK-563）。 */
 export const REMIND_MS = 15 * 60_000
@@ -78,15 +78,13 @@ export class ArchitectWaits {
   }
 
   private async read(): Promise<Wait[]> {
-    try {
-      const v: unknown = JSON.parse(await readFile(this.file, 'utf8'))
-      if (!Array.isArray(v)) return []
-      return v.filter(
-        (w): w is Wait => typeof w === 'object' && w !== null && typeof w.task === 'string' && typeof w.by === 'string' && typeof w.reason === 'string' && typeof w.since === 'number' && typeof w.waitedMs === 'number'
-      )
-    } catch {
-      return [] // 不存在或损坏：按没有处理
-    }
+    const v = (await readDataFile(this.file, asArray)) ?? []
+    return v.filter(
+      (w): w is Wait => {
+        const x = w as Partial<Wait> | null
+        return typeof x === 'object' && x !== null && typeof x.task === 'string' && typeof x.by === 'string' && typeof x.reason === 'string' && typeof x.since === 'number' && typeof x.waitedMs === 'number'
+      }
+    )
   }
 
   /** 串行修改；fn 返回的列表写回。 */

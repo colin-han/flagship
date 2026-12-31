@@ -24,6 +24,7 @@ import { draftBlockReason, draftSummary, repoFileFields, type SetupAssistantEndR
 import { parseProjectSettings } from '../../../src/shared/projectSettingsFile'
 import type { RepoSettingsReadView } from '../../../src/shared/ipc'
 import type { CreateProjectResult } from '../../../src/shared/ipc'
+import { configureProfiles } from '../../../src/main/session/modelProvider'
 import type { SetupRuntimeConfig } from '../../../src/main/project/setupRuntime'
 
 /** 假的 stream-json 进程：记录 stdin，测试里手动吐 stdout / 退出 */
@@ -90,7 +91,7 @@ function harness(over: Partial<SetupAssistantDeps> = {}) {
   const timers: (() => void)[] = []
   let createResult: CreateProjectResult = { ok: true }
   const svc: SetupAssistantService = new SetupAssistantService({
-    prepare: async () => ({ mcpConfigPath: '/m.json', promptFile: '/p.md' }),
+    prepare: async () => ({ mcpConfigPath: '/m.json', promptFile: '/p.md', settingsPath: '/settings.json' }),
     spawn: (cwd, args) => {
       spawns.push({ cwd, args })
       const p = new FakeProc()
@@ -302,6 +303,27 @@ describe('SetupAssistantService（stream-json 聊天）', () => {
     expect(next[next.indexOf('--model') + 1]).toBe('opus')
     expect(next).not.toContain('--settings')
     expect(next[next.indexOf('--resume') + 1]).toBe('sess-1')
+  })
+
+  it('Provider 带密钥时：参数里只有会话目录里的文件路径（随会话文件一起删除）', async () => {
+    const key = 'fake-key-0123456789'
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'setup-settings-'))
+    const settingsPath = path.join(dir, 'settings.json')
+    configureProfiles({ loadSecrets: () => ({ ANTHROPIC_AUTH_TOKEN: key }) })
+    try {
+      const h = harness({
+        prepare: async () => ({ mcpConfigPath: '/m.json', promptFile: '/p.md', settingsPath }),
+        runtime: () => ({ model: 'glm-5.3', settings: JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: key } }) })
+      })
+      await h.svc.start(1, '/repo/demo')
+      const args = h.spawns[0].args
+      expect(args.join(' ')).not.toContain(key)
+      expect(args[args.indexOf('--settings') + 1]).toBe(settingsPath)
+      expect(await fs.readFile(settingsPath, 'utf8')).toContain(key)
+    } finally {
+      configureProfiles({ loadSecrets: () => ({}) })
+      await fs.rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('回退：--model 用默认模型、不带 --settings，聊天里一行提示回退原因（TK-20）', async () => {

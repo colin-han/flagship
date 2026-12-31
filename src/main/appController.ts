@@ -39,6 +39,7 @@ import { InterventionTracker } from './session/intervention'
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater } from './update/selfUpdate'
 import { whenLocksIdle } from './store/atomicFile'
+import { setDataFileNotifier } from './store/dataFile'
 import { RestartGate } from './restartGate'
 import { DEFAULT_LONGRUN_EXCLUDE } from './procScan'
 import { BoardStore } from './store/boardStore'
@@ -213,8 +214,11 @@ export class AppController {
   private readonly appErrorSeen = new Map<string, { count: number; at: number }>()
   readonly baseEnv: NodeJS.ProcessEnv
   readonly sessionEnv: Record<string, string>
+  private readonly disposeDataFileNotifier: () => void
 
   constructor(readonly deps: AppControllerDeps) {
+    // 数据文件损坏改名留底时告诉用户（TK-726）
+    this.disposeDataFileNotifier = setDataFileNotifier((m) => this.reportAppError(m))
     this.sessionIo = new SessionIoService(this)
     this.timeline = new TimelineOps(this)
     this.injection = new InjectionService(this)
@@ -879,6 +883,7 @@ export class AppController {
 
   dispose(): void {
     this.stopMonitorsForExit()
+    this.disposeDataFileNotifier()
     this.resources.dispose()
     this.external.service.dispose()
     this.smartNetwork.dispose()

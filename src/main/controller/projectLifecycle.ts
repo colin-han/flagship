@@ -24,6 +24,7 @@ import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
+import { removeSettingsFile, sessionSettingsDir, sessionSettingsPath } from '../session/settingsFile'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
 import type { ApplyFixesRequest, PreflightRequest, RepoBranchRequest, RepoSettingsReadView } from '../../shared/ipc'
@@ -1016,6 +1017,7 @@ export class ProjectLifecycleService {
         if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
+        this.removeSessionSettings(cfg)
         const ops = { ...this.archiveOps(cfg, 'archive'), ...(opts.discard ? { discard: opts.discard } : {}) }
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
@@ -1130,6 +1132,12 @@ export class ProjectLifecycleService {
    * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
    * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
    */
+  /** 归档、删除后会话不会再用原来的参数重启：删掉带密钥的设置文件（settingsFile.ts）。 */
+  private removeSessionSettings(cfg: ProjectConfig): void {
+    const dir = sessionSettingsDir(this.h.deps.paths.dataDir)
+    for (const s of cfg.sessions) removeSettingsFile(sessionSettingsPath(dir, this.h.deps.paths.sessionName(cfg.slug, s.role)))
+  }
+
   async deleteProject(windowId: WindowId, slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult> {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
@@ -1141,6 +1149,7 @@ export class ProjectLifecycleService {
       if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
     }
     const { failed } = await this.closeNow(slug)
+    this.removeSessionSettings(cfg)
     closeTimeline(this.h.deps.paths.projectDir(slug))
     const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts, this.h.deps.gitDeps))
     const skipped = report.items.filter((i) => !i.ok)

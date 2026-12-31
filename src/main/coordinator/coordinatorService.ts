@@ -8,6 +8,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { keepSecretsOffArgv, removeSettingsFile } from '../session/settingsFile'
 import { answerIdOf, coordinatorToolStatus, type CoordinatorMessage, type CoordinatorPush, type CoordinatorStatus, type CoordinatorView } from '../../shared/coordinator'
 import type { MemoryView, SaveMemoryResult } from '../../shared/ipc'
 import { applyChatEvent, emptyChat, StreamJsonParser, type ChatEvent, type ChatState } from '../../shared/setupChat'
@@ -428,7 +429,8 @@ export class CoordinatorService {
   }
 
   private start(cwd: string, args: string[]): void {
-    const proc = this.d.spawn(cwd, args)
+    const settingsFile = join(this.d.dir, 'settings.json')
+    const proc = this.d.spawn(cwd, keepSecretsOffArgv(args, settingsFile))
     const parser = new StreamJsonParser()
     this.proc = proc
     this.stderr = ''
@@ -440,6 +442,8 @@ export class CoordinatorService {
       if (this.proc === proc) this.stderr = (this.stderr + chunk).slice(-STDERR_TAIL)
     })
     proc.onExit((code) => {
+      // 新进程要等旧进程退出后才启动，不会删到它的文件
+      if (this.proc === proc || this.proc === undefined) removeSettingsFile(settingsFile)
       if (this.proc !== proc) return
       this.proc = undefined
       const turn = this.turn

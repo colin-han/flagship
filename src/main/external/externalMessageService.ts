@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   cleanBody,
@@ -25,6 +24,7 @@ import {
 import type { AgentListEntry, SessionStatus } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
 import { wrapInput } from '../project/triageBridge'
+import { asObject, readDataFile } from '../store/dataFile'
 
 export const STATE_FILE = 'external-messages.json'
 /** 命令最多等这么久看能不能写入；等不到就回「已排队」（命令整体上限 5 秒） */
@@ -150,15 +150,15 @@ export class ExternalMessageService {
   }
 
   async start(): Promise<void> {
-    const raw = await readFile(join(this.deps.dataDir, STATE_FILE), 'utf8').catch(() => undefined)
-    if (raw !== undefined) {
-      try {
-        const f = JSON.parse(raw) as Partial<StateFile>
+    try {
+      const f = (await readDataFile(join(this.deps.dataDir, STATE_FILE), asObject)) as Partial<StateFile> | undefined
+      if (f) {
         this.state = { sources: f.sources ?? [], queue: f.queue ?? [], reminders: f.reminders ?? [], ...(f.cliTarget ? { cliTarget: f.cliTarget } : {}) }
         this.nextId = Math.max(0, ...this.state.queue.map((q) => q.id)) + 1
-      } catch {
-        this.log(`${STATE_FILE} 不是合法 JSON，按空状态处理（所有来源需重新确认）`)
       }
+    } catch (e) {
+      // 不拦住启动：本次按空状态运行，保存会被拒绝，原文件不动
+      this.log(errMsg(e))
     }
     this.schedule()
   }

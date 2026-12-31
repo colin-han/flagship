@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
@@ -9,6 +8,7 @@ import { writeFileAtomic } from '../store/atomicFile'
 
 import { COORDINATOR_NAME } from '../../shared/coordinator'
 import { COORDINATOR_PEER, type XFollowUp, type XKind, type XMessage, type XThread } from '../../shared/crossProject'
+import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 export type { XKind, XStatus, XMessage, XThread } from '../../shared/crossProject'
 
 interface XFile {
@@ -101,17 +101,16 @@ export class CrossProjectService {
 
   private async load(): Promise<XFile> {
     if (this.data) return this.data
-    try {
-      const parsed = JSON.parse(await readFile(this.file, 'utf8')) as Partial<XFile>
-      this.data = { counter: typeof parsed.counter === 'number' ? parsed.counter : 0, threads: Array.isArray(parsed.threads) ? parsed.threads : [] }
-    } catch {
-      this.data = { counter: 0, threads: [] }
-    }
+    const parsed = (await readDataFile(this.file, asObject, (raw) => saveCounter(this.file, Math.max(maxNumber(raw, /"counter":\s*(\d+)/g), maxNumber(raw, /"X-(\d+)"/g))))) as Partial<XFile> | undefined
+    const counter = await keptCounter(this.file, typeof parsed?.counter === 'number' ? parsed.counter : 0)
+    this.data = { counter, threads: Array.isArray(parsed?.threads) ? parsed.threads : [] }
     return this.data
   }
 
   private async save(): Promise<void> {
-    if (this.data) await writeFileAtomic(this.file, JSON.stringify(this.data, null, 2))
+    if (!this.data) return
+    await saveCounter(this.file, this.data.counter)
+    await writeFileAtomic(this.file, JSON.stringify(this.data, null, 2))
   }
 
   /** 该项目当前是否在「处理收到的 X-n」：作为接收方、有进行中的 X-n，且最后一条是对方发来的（还没回复） */

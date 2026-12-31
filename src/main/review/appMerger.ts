@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFile, readFile, unlink } from 'node:fs/promises'
+import { appendFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { isTaskClosed, linkedDiscussionIds, needsConfirm, type MainSyncProblem } from '@flagship/board-core'
 import { currentLine, verifyLine, type AppMergeCurrent, type AppMergeLog, type AppMergeView } from '../../shared/appMerge'
@@ -25,6 +25,7 @@ import { MERGE_HISTORY_FILE, RunProgress, addHistory, readHistory, stepKey, type
 import type { MergeSubRepos, PendingSubRepo } from './mergeSubRepos'
 import type { ParentDirs } from './parentDirs'
 import type { Verifier } from '../verify/verifier'
+import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * app 自动合并（docs/requirements/lead-slot.md §5）：打开开关后代替常驻 reviewer 会话，在合并目录（mergeDir.ts）里一次处理一个任务。
@@ -474,15 +475,12 @@ export class AppMerger {
   }
 
   private async read(): Promise<State> {
-    try {
-      // 旧版本的压力段记在 stress 里，更早的记在 run 里
-      const s = JSON.parse(await readFile(this.file, 'utf8')) as Omit<Partial<State>, 'run'> & { run?: Omit<RunState, 'kind'> & { kind: RunState['kind'] | 'stress' }; stress?: { dir?: string } }
-      const { run } = s
-      const oldStress = s.oldStress ?? s.stress ?? (run?.kind === 'stress' ? run : undefined)
-      return { ...(run && run.kind !== 'stress' ? { run: { ...run, kind: run.kind } } : {}), ...(oldStress ? { oldStress: { ...(oldStress.dir !== undefined ? { dir: oldStress.dir } : {}) } } : {}), held: s.held ?? {}, ...(s.waits ? { waits: s.waits } : {}), ...(s.fallbackTold ? { fallbackTold: s.fallbackTold } : {}) }
-    } catch {
-      return { held: {} }
-    }
+    // 旧版本的压力段记在 stress 里，更早的记在 run 里
+    const s = (await readDataFile(this.file, asObject)) as (Omit<Partial<State>, 'run'> & { run?: Omit<RunState, 'kind'> & { kind: RunState['kind'] | 'stress' }; stress?: { dir?: string } }) | undefined
+    if (s === undefined) return { held: {} }
+    const { run } = s
+    const oldStress = s.oldStress ?? s.stress ?? (run?.kind === 'stress' ? run : undefined)
+    return { ...(run && run.kind !== 'stress' ? { run: { ...run, kind: run.kind } } : {}), ...(oldStress ? { oldStress: { ...(oldStress.dir !== undefined ? { dir: oldStress.dir } : {}) } } : {}), held: s.held ?? {}, ...(s.waits ? { waits: s.waits } : {}), ...(s.fallbackTold ? { fallbackTold: s.fallbackTold } : {}) }
   }
 
   private async save(fn: (s: State) => void): Promise<void> {
