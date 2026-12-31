@@ -1,5 +1,5 @@
 import type { Discussion, Phase, Task } from './types'
-import { dependencyState, isHeldByPhase, readyToVerify, subtaskProgress, waitingStatus } from '@flagship/board-core'
+import { dependencyState, isHeldByPhase, readyToVerify, subtaskProgress, waitingStatus, isTaskUnstarted } from '@flagship/board-core'
 import { conditionsOfTask, isConditionId } from './conditionResources'
 import { isMutexId, mutexWaiterText, waiterKey, type MutexView } from './mutexResources'
 import { grantOf, grantText } from './resourceGrants'
@@ -288,7 +288,7 @@ const rankOf = (i: WaitItem): number => (i.needsUser ? 0 : SKIP_RANK[i.skip])
 
 /** 任务的等待状态；不在等任何条件（待派单，或已经开工 / 收尾）返回 undefined。 */
 export function taskWaitOf(t: Task, ctx: WaitContext): TaskWait | undefined {
-  if (t.status !== 'todo' && t.status !== 'blocked') return undefined
+  if (!isTaskUnstarted(t)) return undefined
   const items = [...readinessItems(t, ctx.tasks, ctx.now, ctx.phases), ...resourceItems(t, ctx), ...blockedItems(t, ctx)]
   if (t.status === 'todo' && ctx.dispatch?.kind === 'quota') items.push({ kind: 'quota', key: 'quota', text: ctx.dispatch.text.replace(/^限额中/, '额度用完'), skip: 'never' })
   if (items.length === 0) {

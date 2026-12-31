@@ -1,14 +1,13 @@
-import { pendingInMain } from './mainTasks'
+import { isTaskClosed, isTaskFinished, pendingInMain, unmergedToMain } from './taskStatus'
 import type { Phase, PhaseStatus, BoardTask as Task } from './types'
-
-/** 任务已收尾的状态：阶段完成判定用（cancelled 也算收尾）。 */
-const FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
-/** 任务"完成"的状态：计入阶段的完成数（不含 cancelled）。 */
-const COMPLETED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done'])
 
 export const PHASE_STATUS_LABEL: Record<PhaseStatus, string> = { planned: '未来期', active: '进行中', done: '已完成', archived: '已归档' }
 
-export const isCompleted = (t: Pick<Task, 'status'>): boolean => COMPLETED.has(t.status)
+/** 任务"完成"：计入阶段的完成数与小结（不含取消，也不含没进主工作分支的子任务）。 */
+export const isCompleted = (t: Pick<Task, 'id' | 'status' | 'parentId'>, all: readonly Pick<Task, 'id' | 'status'>[]): boolean => isTaskFinished(t) && !unmergedToMain(t, all)
+
+/** 任务"收尾"：阶段完成判定用（取消也算；父任务取消后，已合入它分支的子任务按收尾算）。 */
+const isSettled = (t: Task, all: readonly Task[]): boolean => isTaskClosed(t) && !pendingInMain(t, all)
 
 /**
  * 任务是否被阶段挡住（TK-182）：属于 planned 阶段的任务不派单、不可认领，**P0 与用户放行过的例外**。
@@ -39,9 +38,7 @@ export interface PhaseProgress {
 
 export function phaseProgress(phaseId: string, tasks: readonly Task[]): PhaseProgress {
   const own = tasks.filter((t) => t.phase === phaseId)
-  // 只合入了父任务分支的还不在主工作分支里，不算收尾
-  const landed = own.filter((t) => !pendingInMain(t, tasks))
-  return { total: own.length, finished: landed.filter((t) => FINISHED.has(t.status)).length, completed: landed.filter((t) => COMPLETED.has(t.status)).length }
+  return { total: own.length, finished: own.filter((t) => isSettled(t, tasks)).length, completed: own.filter((t) => isCompleted(t, tasks)).length }
 }
 
 /** 阶段是否完成：明确属于该阶段的任务全部收尾，且至少有一个任务；"随时"通道的任务不影响判定。 */
@@ -67,9 +64,9 @@ export interface PhaseSummaryStats {
 /** 阶段小结统计（TK-182）：计划内完成 / 计划外修复（数量、列表、占比）与遗留任务。 */
 export function phaseSummaryStats(phaseId: string, tasks: readonly Task[]): PhaseSummaryStats {
   const brief = (t: Task): { id: string; title: string } => ({ id: t.id, title: t.title })
-  const planned = tasks.filter((t) => t.phase === phaseId && isCompleted(t)).map(brief)
-  const unplanned = tasks.filter((t) => t.doneDuringPhase === phaseId && !t.phase && isCompleted(t)).map(brief)
-  const leftover = tasks.filter((t) => t.phase === phaseId && !FINISHED.has(t.status)).map(brief)
+  const planned = tasks.filter((t) => t.phase === phaseId && isCompleted(t, tasks)).map(brief)
+  const unplanned = tasks.filter((t) => t.doneDuringPhase === phaseId && !t.phase && isCompleted(t, tasks)).map(brief)
+  const leftover = tasks.filter((t) => t.phase === phaseId && !isSettled(t, tasks)).map(brief)
   const all = planned.length + unplanned.length
   return { phaseId, planned, unplanned, plannedCount: planned.length, unplannedCount: unplanned.length, unplannedRatio: all === 0 ? 0 : unplanned.length / all, leftover }
 }

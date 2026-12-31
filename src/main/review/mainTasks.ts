@@ -1,3 +1,4 @@
+import { setTaskStatus } from '../store/taskStatus'
 import { answeredForms, CONFIRM_QUESTION_ID, entryFormKey, formatMinute, isTaskClosed, mainStepOf, parseAnswer, parseDiscussionBody, parseForm, renderFormBlock, subtasksOf, type DiscussionEntry, type FormQuestion } from '@flagship/board-core'
 import type { Discussion, Rejection, Task } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
@@ -185,9 +186,9 @@ export class MainTasks {
       delete x.main.confirm
       if (choice === 'land') x.main.confirmed = { at, discussion }
       else if (choice === 'rework') {
-        x.status = 'rejected'
+        setTaskStatus(x, 'rejected', new Date(at))
         x.lastRejection = { reason: 'other', at, note: text } satisfies Rejection
-      } else x.status = 'cancelled'
+      } else setTaskStatus(x, 'cancelled', new Date(at))
       applied = true
       return true
     })

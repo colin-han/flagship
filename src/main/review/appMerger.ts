@@ -1,3 +1,4 @@
+import { setTaskStatus } from '../store/taskStatus'
 import { createHash } from 'node:crypto'
 import { appendFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -1200,7 +1201,7 @@ export class AppMerger {
     if (t.parentId !== undefined) await this.syncProblem(t.parentId, undefined)
     this.d.onFixLanded(
       await this.d.board.editTask(taskId, this.d.appActor, `主工作分支已同步进父任务 ${t.parentId ?? ''} 的分支，继续做这个子任务`, (x) => {
-        x.status = 'in_progress'
+        setTaskStatus(x, 'in_progress', new Date(this.d.now()), 'app')
         delete x.syncFix
       })
     )

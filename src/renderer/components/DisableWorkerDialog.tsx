@@ -1,3 +1,4 @@
+import { occupiesWorker } from '@flagship/board-core'
 import { useState } from 'react'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
@@ -19,7 +20,7 @@ export function DisableWorkerDialog(): React.JSX.Element | null {
   const [error, setError] = useState<string | null>(null)
   if (!role) return null
   const name = sessions.find((s) => s.role === role)?.name ?? role
-  const own = tasks.filter((t) => t.assignee === name && (t.status === 'in_progress' || t.status === 'rejected')).map((t) => t.id)
+  const own = tasks.filter((t) => t.assignee === name && occupiesWorker(t)).map((t) => t.id)
   const now = new Date()
   const presets = disablePresets(now)
 

@@ -1,6 +1,6 @@
-import type { DiscussionStatus, TaskStatus } from '@shared/types'
+import type { DiscussionStatus } from '@shared/types'
 import { FILE_REF_PREFIX } from '@shared/fileRefs'
-import { REVIEW_STATUS_LABEL } from '@flagship/board-core'
+import { REVIEW_STATUS_LABEL, TASK_STATUS_NAME } from '@flagship/board-core'
 
 export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
   'needs-user': '等待回答',
@@ -13,17 +13,7 @@ export const DISCUSSION_STATUS_LABEL: Record<DiscussionStatus, string> = {
 /** 讨论状态的说法：审查讨论（D-122）用自己的一套（等你审查 / 修改中 / 已合入 / 已放弃）。 */
 export const discussionStatusLabel = (d: { status: DiscussionStatus; review?: boolean }): string => (d.review ? REVIEW_STATUS_LABEL : DISCUSSION_STATUS_LABEL)[d.status]
 
-export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: '待派单',
-  in_progress: '执行中',
-  review: '待合并',
-  rejected: '已打回',
-  blocked: '等待中',
-  merged: '已合并',
-  released: '已完成',
-  done: '已完成',
-  cancelled: '已取消'
-}
+export const TASK_STATUS_LABEL = TASK_STATUS_NAME
 
 /** 详情抽屉里的"新增 worker"表单。 */
 export const NEW_WORKER_REF = 'new-worker'

@@ -1,3 +1,4 @@
+import { TASK_STATUSES } from '@flagship/board-core'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { XThread } from '../../shared/crossProject'
@@ -76,7 +77,7 @@ export function registerCoordinatorTools(server: McpServer, ctx: CoordinatorTool
 
   server.registerTool('project_list', { description: '所有项目的摘要：是否在运行、执行中和待派单的任务数、等用户回答的讨论数、异常会话数、当前阶段', inputSchema: {} }, () => run(() => q.projectList()))
   server.registerTool('waiting_list', { description: '等用户处理的事，按项目列出：待回答的问题、待批准的申请、等待中的任务和它们在等什么、很久没有进展的任务', inputSchema: { project: anyProject } }, (i) => run(() => q.waitingList(i.project)))
-  server.registerTool('task_list', { description: '任务列表（只有摘要）。不给 status 时列没有完成的', inputSchema: { project: anyProject, status: z.enum(['todo', 'in_progress', 'review', 'rejected', 'blocked', 'merged', 'released', 'done', 'cancelled']).optional().describe('todo 待派单、review 待合并、rejected 已打回、blocked 等待中（等讨论、前置任务或某件事；其他等待中的任务状态是 todo）、merged 已合并未发布'), limit } }, (i) => run(() => q.taskList(i)))
+  server.registerTool('task_list', { description: '任务列表（只有摘要）。不给 status 时列没有完成的', inputSchema: { project: anyProject, status: z.enum(TASK_STATUSES).optional().describe('todo 待派单、review 待合并、rejected 已打回、blocked 等待中（等讨论、前置任务或某件事；其他等待中的任务状态是 todo）、merged 已合并未发布'), limit } }, (i) => run(() => q.taskList(i)))
   server.registerTool('task_get', { description: '一个任务的全文，含进展记录与留言', inputSchema: { project, id: z.string().regex(/^TK-\d+$/), page } }, (i) => run(() => q.task(i.project, i.id, i.page)))
   server.registerTool('discussion_list', { description: '讨论列表（只有摘要）。不给 status 时列进行中的', inputSchema: { project: anyProject, status: z.enum(['needs-user', 'answered', 'discussing', 'settled', 'closed']).optional().describe('needs-user 等用户回答、settled 已定论'), limit } }, (i) => run(() => q.discussionList(i)))
   server.registerTool('discussion_get', { description: '一个讨论的全文：主题与讨论记录', inputSchema: { project, id: z.string().regex(/^D-\d+$/), page } }, (i) => run(() => q.discussion(i.project, i.id, i.page)))

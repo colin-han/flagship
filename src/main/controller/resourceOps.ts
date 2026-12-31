@@ -1,7 +1,7 @@
 import { isWorkingStatus } from '../../shared/sessionState'
 import { switchOn } from '../../shared/roleSwitches'
 import type { MessageKind } from '../project/delivery'
-import { dependencyState, waitingFor } from '@flagship/board-core'
+import { dependencyState, waitingFor, isTaskClosed, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import {
   availabilityOf,
@@ -49,7 +49,6 @@ export const INTERRUPT_CLEAR_DELAY_MS = 1_500
 export const CLEAR_INPUT = '\x15'.repeat(20)
 
 /** 已结束的任务状态：不能再申请独占 */
-const FINISHED = new Set(['merged', 'released', 'done', 'cancelled'])
 
 /** 会话当前一轮仍在运行（忙碌 / 等待确认） */
 
@@ -180,7 +179,7 @@ export class ResourceOps {
       board = new BoardStore(dir, new EventLog(dir))
     }
     const t = await board.getTask(task).catch(() => undefined)
-    return t && (FINISHED.has(t.status) ? 'ended' : 'open')
+    return t && (isTaskClosed(t) ? 'ended' : 'open')
   }
 
   private resourceFree(id: string): boolean | undefined {
@@ -257,7 +256,7 @@ export class ResourceOps {
     await ctx.board.validateTaskIds(ids)
     for (const id of ids) {
       const t = await ctx.board.getTask(id)
-      if (FINISHED.has(t.status)) throw new Error(`${id} 已结束（${t.status}），不能申请独占`)
+      if (isTaskClosed(t)) throw new Error(`${id} 已结束（${t.status}），不能申请独占`)
     }
     for (const id of ids) {
       const t = await ctx.board.getTask(id)
@@ -320,7 +319,7 @@ export class ResourceOps {
       if (!ctx) continue
       const t = await ctx.board.getTask(r.task).catch(() => undefined)
       if (!t) continue
-      if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
+      if (isTaskClosed(t)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
         if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
@@ -462,7 +461,7 @@ export class ResourceOps {
         }
         const end = e.windowEnd === null ? '' : `，至 ${formatHM(e.windowEnd)}`
         const t = await ctx.board.getTask(e.request.task).catch(() => undefined)
-        if (t && (t.status === 'todo' || t.status === 'blocked')) {
+        if (t && isTaskUnstarted(t)) {
           // 互斥资源刚被抢走 / 检查报忙：不能占着整机独占空等（TK-592）
           if (!this.mutex.free(e.request.project, t)) {
             await this.service.requeue(e.request.id, '授锁时互斥资源不可用')
@@ -499,7 +498,7 @@ export class ResourceOps {
       case 'windowEnd': {
         const ctx = this.h.contexts.get(e.request.project)
         const t = ctx ? await ctx.board.getTask(e.request.task).catch(() => undefined) : undefined
-        if (!ctx || !t || (t.status !== 'in_progress' && t.status !== 'rejected')) return
+        if (!ctx || !t || !occupiesWorker(t)) return
         const owner = t.assignee
         await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { reason: `${WINDOW_END_REASON}：${resumeText(def)}（${e.request.id}）` }, note: `${def.name}的可独占期已结束，任务挂起，${resumeText(def)}` })
         if (owner) {

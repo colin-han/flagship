@@ -1,3 +1,4 @@
+import { isTaskClosed, occupiesWorker } from '@flagship/board-core'
 import path from 'node:path'
 import { withExecScope } from '../execStats'
 import type { StartNowResult, TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
@@ -103,7 +104,7 @@ export class ReleaseGitService {
   async updateTaskDispatch(windowId: WindowId, taskId: string, patch: TaskDispatchPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const t = await ctx.board.getTask(taskId)
-    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
+    if (isTaskClosed(t)) throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.level !== undefined ? { level: patch.level } : {}),
       ...(patch.tentative !== undefined ? { tentative: patch.tentative } : {})
@@ -119,7 +120,7 @@ export class ReleaseGitService {
     const before = await ctx.board.getTask(taskId)
     await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
     const owner = before.assignee
-    if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
+    if (owner && occupiesWorker(before)) {
       this.h.deliver(
         ctx,
         owner,
@@ -139,7 +140,7 @@ export class ReleaseGitService {
   async addTaskComment(windowId: WindowId, taskId: string, body: string, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
+    const target = task.assignee && occupiesWorker(task) ? task.assignee : undefined
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
     const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })

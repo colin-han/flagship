@@ -1,3 +1,5 @@
+import type { TaskStatus } from '../../shared/types'
+import { occupiesWorker } from '@flagship/board-core'
 import type { CostCategory } from '../../shared/cost'
 import type { FlagshipEvent } from '../../shared/types'
 import { taskFlowStep } from '../../shared/taskFlow'
@@ -27,7 +29,6 @@ export interface AttributionDeps {
   ignoreActors?: readonly string[]
 }
 
-const CLOSING: ReadonlySet<string> = new Set(['review', 'done', 'cancelled', 'merged', 'todo', 'blocked', 'released'])
 
 /**
  * 基于 events.jsonl 的任务事件构建归集器：
@@ -71,7 +72,7 @@ export function buildAttributor(deps: AttributionDeps): (session: string, t: num
         // 打回后重新置为 in_progress 等情形：没有开着的窗口时才开
         const role = deps.roleOf(e.actor)
         if (role && !deps.isInfra(role)) open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
-      } else if (CLOSING.has(step.to)) close(workerOpen, e.ref, ts)
+      } else if (!occupiesWorker({ status: step.to as TaskStatus })) close(workerOpen, e.ref, ts)
     } else if (step?.kind === 'reclaim') {
       // 收回派单：原负责人的窗口结束，之后的消息不再计入
       close(workerOpen, e.ref, ts)

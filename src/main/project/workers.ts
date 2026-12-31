@@ -1,7 +1,8 @@
+import { hasUnfinishedWork } from '@flagship/board-core'
 import { DEFAULT_WORKER_RE } from '../../shared/roles'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import type { ModelSlot } from '../../shared/modelProfiles'
-import type { SessionConfig, Task, TaskStatus, WorkerDisabled } from '../../shared/types'
+import type { SessionConfig, Task, WorkerDisabled } from '../../shared/types'
 
 /** 默认命名 `worker-N` 的角色。 */
 export const WORKER_ROLE_RE = DEFAULT_WORKER_RE
@@ -41,9 +42,8 @@ export function applySessionPatch(s: SessionConfig, patch: SessionPatch): Sessio
 }
 
 /** 有这些状态任务的 worker 不能删除。 */
-export const UNFINISHED_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['in_progress', 'review', 'rejected'])
 
 /** 该会话名名下尚未完成的任务（执行中 / 待审查 / 被打回）。 */
 export function unfinishedTasksOf(tasks: readonly Task[], sessionName: string): Task[] {
-  return tasks.filter((t) => t.assignee === sessionName && UNFINISHED_TASK_STATUSES.has(t.status))
+  return tasks.filter((t) => t.assignee === sessionName && hasUnfinishedWork(t))
 }
