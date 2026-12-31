@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { diagramAt, HostedDiagramMenu, useCopyDiagram } from '../useCopyDiagram'
 import { editedVersionOf, isUserAuthor, questionEditedReason, stripForm } from '@flagship/board-core'
 import type { InputStatus } from '@shared/inputStatus'
 import { canMoveInput } from '@shared/moveInput'
@@ -57,9 +58,11 @@ function Highlighted({ text }: { text: string }): React.JSX.Element {
 }
 
 /** 右键菜单（TK-301）：打开期间跟随所在行；选中了文字、或在输入控件里时交给原生菜单。 */
-function useRowMenu(): { rowRef: React.RefObject<HTMLDivElement | null>; menu: { x: number; y: number } | null; close(): void; handlers: Pick<React.HTMLAttributes<HTMLDivElement>, 'onContextMenu' | 'onMouseDownCapture'> } {
+function useRowMenu(): { rowRef: React.RefObject<HTMLDivElement | null>; menu: { x: number; y: number } | null; diagram: SVGSVGElement | null; close(): void; handlers: Pick<React.HTMLAttributes<HTMLDivElement>, 'onContextMenu' | 'onMouseDownCapture'> } {
   const { menuOpened, menuClosed } = useTimelineView()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  /** 右键点在图上时的那张图：菜单里加「复制图片」 */
+  const [diagram, setDiagram] = useState<SVGSVGElement | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   // 菜单打开期间跟随所在行（本机看板 TK-35）：记下相对行的偏移，逐帧按行的当前位置重算锚点
   const menuOffset = useRef<MenuAnchorOffset | null>(null)
@@ -103,7 +106,9 @@ function useRowMenu(): { rowRef: React.RefObject<HTMLDivElement | null>; menu: {
     if (e.button === 2) hadSelection.current = (window.getSelection()?.toString().trim() ?? '') !== ''
   }
   const onContextMenu = (e: React.MouseEvent): void => {
-    if (hadSelection.current) return
+    const svg = diagramAt(e.target)
+    if (hadSelection.current && !svg) return
+    setDiagram(svg)
     if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return
     e.preventDefault()
     window.getSelection()?.removeAllRanges()
@@ -114,7 +119,7 @@ function useRowMenu(): { rowRef: React.RefObject<HTMLDivElement | null>; menu: {
     menuOpened()
     setMenu(menuAnchor.current)
   }
-  return { rowRef, menu, close, handlers: { onContextMenu, onMouseDownCapture } }
+  return { rowRef, menu, diagram, close, handlers: { onContextMenu, onMouseDownCapture } }
 }
 
 /** agent 发给用户的消息：回复按钮显示为「追问」，发出后直达发送者（D-96 M4） */
@@ -169,7 +174,8 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
   const humanize = useHumanize()
   // 「知道了」（本机看板 TK-28）：点了之后该行立即改为非告警显示（文案保留），之后同一问题的重复报告由主进程按 notice 写
   const [acked, setAcked] = useState(false)
-  const { rowRef, menu, close, handlers } = useRowMenu()
+  const { rowRef, menu, diagram, close, handlers } = useRowMenu()
+  const diagramCopy = useCopyDiagram()
   const jumpIdx = useRef(0)
   const asked = useQuestion(event)
 
@@ -309,7 +315,8 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
       </div>
       {event.attachments && event.attachments.length > 0 ? <SentAttachments attachments={event.attachments} /> : null}
       {fromUser && movedTo === undefined && state.inputStatus ? <InputStatusLine status={state.inputStatus} /> : null}
-      {body()}
+      {/* 图的右键菜单并进本行的消息菜单（TK-738） */}
+      <HostedDiagramMenu.Provider value>{body()}</HostedDiagramMenu.Provider>
       {repeatList.length > 0 ? (
         <div className="notice-repeat" data-testid="notice-repeat" title={repeatList.map((r) => `${formatEventTime(r.ts)} ${humanize(r.text).split('\n')[0]}`).join('\n')}>
           {repeatLabel(event, repeatList)}（{[event, ...repeatList].map((r) => formatEventTime(r.ts)).join('、')}）
@@ -318,6 +325,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
       {menu ? (
         <MessageMenu
           anchor={menu}
+          extra={diagram ? [{ key: 'copy-image', label: '复制图片', testId: 'diagram-copy-image', onClick: () => diagramCopy.copy(diagram, menu) }] : undefined}
           event={event}
           moved={movedTo !== undefined}
           canMove={canMove}
@@ -329,6 +337,7 @@ function Row({ event, state = {}, level, repeats }: RowProps): React.JSX.Element
           onClose={close}
         />
       ) : null}
+      {diagramCopy.hint}
     </div>
   )
 }
