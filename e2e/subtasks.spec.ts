@@ -185,13 +185,15 @@ test('搜索命中子任务时带着它的父任务', async () => {
   const page = app.window
   await app.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('flagship:push:openSearch')))
   const box = page.getByTestId('search-palette')
-  if ((await box.count()) === 0) await page.keyboard.press('Meta+p')
+  await expect(box).toBeVisible()
   await box.locator('input').fill('界面接上新模块')
-  await expect(box).toContainText(`父任务：${landId}`)
-  // 父任务排在前面，子任务缩在它下面
+  // 父任务排在前面，子任务缩在它下面。结果返回前列表里是「最近访问」（没有 └），先等到结果
   const rows = box.getByTestId('search-row')
-  await expect(rows.first()).toContainText(landId)
   await expect(rows.nth(1)).toContainText('└ TK-')
+  await expect(rows.first()).toContainText(landId)
+  // 默认高亮父任务；移到子任务上，它的预览里写着父任务
+  await page.keyboard.press('ArrowDown')
+  await expect(box.getByTestId('search-preview')).toContainText(`父任务：${landId}`)
   await shoot('574-search')
   await page.keyboard.press('Escape')
 })
