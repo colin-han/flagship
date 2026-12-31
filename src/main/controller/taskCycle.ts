@@ -73,6 +73,7 @@ export class TaskCycleService {
       void this.checkDispatch()
       void this.checkPhases()
       // 全量测试：每晚到点、等待的原因解除
+      for (const ctx of this.h.contexts.values()) if (ctx.activated) void ctx.checkSetup.tick().catch((e: unknown) => console.error(`[合并检查] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e)))
       for (const ctx of this.h.contexts.values()) if (ctx.activated) void ctx.fullTest.tick().catch((e: unknown) => console.error(`[全量测试] 项目 ${ctx.cfg.slug} 检查失败：`, errMsg(e)))
       void this.h.checkAutoFetch()
       void this.h.checkHibernate()

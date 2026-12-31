@@ -1,12 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { MODEL_SLOTS } from '../../shared/modelProfiles'
+import { CHECK_ITEM_IDS } from '../../shared/checkSetup'
+import { MERGE_CHECKS_DESC } from '../../shared/mergeCheckFields'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../../shared/projectSettingsFile'
 import type { CreateProjectOptions, CreateProjectResult } from '../../shared/ipc'
 import { MAIN_REPO } from '../../shared/repoBranch'
 import { baseBranchAsk } from '../../shared/projectPreflight'
 import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
+import { mergeChecksParam } from './mergeChecksParam'
 
 /**
  * 建项目助手（D-96 场景一，TK-472）的专用 MCP 工具：只改窗口里的预览草案，绝不写看板。
@@ -47,16 +49,6 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
   )
 
   const icon = z.union([z.object({ kind: z.literal('library').optional(), name: z.string(), color: z.string() }).strict(), z.object({ kind: z.literal('file'), path: z.string() }).strict()])
-  const mergeChecks = z
-    .object({
-      commands: z.array(z.string()),
-      tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()), commands: z.array(z.string()) }).strict()).optional(),
-      full: z.object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() }).strict()), nightly: z.boolean().optional(), nightlyAt: z.string().optional() }).strict().optional(),
-      verify: z.object({ enabled: z.boolean().optional(), required: z.array(z.string()), groups: z.array(z.object({ name: z.string(), files: z.array(z.string()), run: z.string() }).strict()), reference: z.string().optional(), slot: z.enum(MODEL_SLOTS).optional() }).strict().optional(),
-      notes: z.string().optional(),
-      quick: z.object({ commands: z.array(z.string()).optional(), testCommand: z.string().optional(), testFiles: z.array(z.string()).optional() }).strict().optional()
-    })
-    .strict()
   // 主题色 / Artifact 目录 / 附加提示词 / 自动休眠 / 会话列表（TK-23）：结构与限制和仓库的项目设置文件同一套，交给共享的解析器校验
   const portable = <K extends PortableExtraKey>(key: K): z.ZodType<NonNullable<PortableProjectSettings[K]>> =>
     z.unknown().transform((v, ctx) => {
@@ -82,7 +74,9 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         '- icon：项目图标，{name, color}（图标库键名与预设底色）或 {kind:"file", path}（仓库内图片的相对路径）；默认按名称与标识自动生成。',
         '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
         '- worktreeSetup：每个新 worktree 创建后执行一次的初始化命令（bash -lc，相对仓库根或绝对路径）；默认不配置。',
-        '- mergeChecks：合并前检查 {commands（默认档，至少一条）, tiers?[{name, when[glob], commands[]}], full?{commands[{run, retry?}], nightly?, nightlyAt?}（全量测试：阶段完成前自动跑，nightly=true 时每晚也跑，默认 20:00；retry 里 {files} 换成失败的测试文件）, verify?{enabled?, required[], groups[{name, files[glob], run}], reference?, slot?}（合并前验证：由验证 agent 选测试，要打开 app 自动合并才生效，新项目一般不设）, notes?, quick?{commands[], testCommand, testFiles[glob]}（小改动直改用的检查，由 app 执行，命令里 {files} 换成相关文件；都可不填）}；默认不设置，reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」。',
+        '- mergeChecks：合并前检查，字段见参数说明；默认不填，创建后由 Architect 配置。填了就要同时传 mergeChecksSummary。',
+        '- mergeChecksSummary：一两句话说明 mergeChecks 会跑什么，给用户看（用户不懂命令，不要写命令原文）。',
+        '- checkSwitches：创建后让 Architect 配置哪几项检查：merge（合并检查）、verify（合并前验证）、nightly（每晚全量测试）、quick（小改动直改的检查）；默认 ["merge"]。mergeChecks 里已经填了的不会再配置；merge 没配置好之前任务不能合并。',
         '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。',
         '- themeColor：主题色（#rrggbb），字符串传空串 = 自动分配。',
         '- artifactDir：Artifact 目录（仓库内相对路径），传空串 = 不启用。',
@@ -101,7 +95,9 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         icon: icon.nullable().optional(),
         worktreeRoot: z.string().optional(),
         worktreeSetup: z.string().optional(),
-        mergeChecks: mergeChecks.nullable().optional(),
+        mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
+        mergeChecksSummary: z.string().max(500).optional(),
+        checkSwitches: z.array(z.enum(CHECK_ITEM_IDS)).optional(),
         modelProfile: z.string().optional(),
         themeColor: z.string().optional(),
         artifactDir: z.string().optional(),
@@ -110,7 +106,11 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         sessions: portable('sessions').nullable().optional()
       }
     },
-    (patch) => run(() => ctx.apply({ op: 'settings', patch }))
+    (patch) =>
+      run(() => {
+        if (patch.mergeChecks && !patch.mergeChecksSummary?.trim()) throw new Error('填 mergeChecks 要同时传 mergeChecksSummary：一两句给用户看的说明')
+        return ctx.apply({ op: 'settings', patch })
+      })
   )
 
   server.registerTool(

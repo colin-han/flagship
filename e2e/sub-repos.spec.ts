@@ -75,6 +75,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；app �
   await expect(rowOf('deep/a/lib')).toContainText('没有远端')
   await panel.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('sub-repos-new-project'), animations: 'disabled' })
+  await page.getByTestId('new-check-merge').uncheck()
   await page.locator('form.new-project button[type="submit"]').click()
   await expect(page.locator('form.new-project')).toHaveCount(0, { timeout: 60_000 })
 

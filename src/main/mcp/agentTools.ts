@@ -27,6 +27,11 @@ import {
 import type { AgentWriteDeps } from '../controller/agentControlOps'
 import { MODEL_SLOTS } from '../../shared/modelProfiles'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
+import { changedChecks, type CheckConfig } from '../../shared/checkSetup'
+import type { MergeChecks } from '../../shared/mergeChecks'
+import type { SubRepoConfig } from '../../shared/subRepos'
+import { MERGE_CHECKS_DESC } from '../../shared/mergeCheckFields'
+import { mergeChecksParam } from './mergeChecksParam'
 
 /**
  * agent 操控 Flagship 的 MCP 工具（D-67 / TK-356）。写入类工具：
@@ -64,16 +69,26 @@ export function assertAgentWriter(ctx: AgentToolContext, project: string | undef
   }
 }
 
+const summaryParam = z.string().trim().max(500).optional().describe('改了 mergeChecks 或子仓库的 checks 时必填：一两句话告诉用户以后会跑什么、大约多久。用户不看命令，不要写命令原文')
+const SUMMARY_MISSING = '改了检查命令，要同时传 summary：一两句给用户看的说明（会跑什么、大约多久，不写命令原文）'
+/** 这次改动动了检查命令 */
+const changesChecks = (ops: readonly AgentOp[]): boolean => {
+  const at = (side: 'before' | 'after'): CheckConfig => {
+    const v = (f: string): unknown => ops.find((o) => o.field === f)?.[side] ?? undefined
+    return { mergeChecks: v('mergeChecks') as MergeChecks | undefined, subRepos: v('subRepos') as SubRepoConfig[] | undefined }
+  }
+  return changedChecks(at('before'), at('after')).length > 0
+}
 const reasonParam = z.string().trim().min(1).describe('为什么要改（必填，显示在用户的确认弹窗里）')
 const projectParam = z.string().optional().describe('目标项目（slug 或名字）；缺省 = 你所在的项目。只能是你所在的项目')
 
 export function registerAgentTools(server: McpServer, ctx: AgentToolContext): void {
   /** 提交请求并组织返回文本 */
-  const submit = async (tool: string, level: AgentLevel, ops: AgentOp[], reason: string): Promise<string> => {
+  const submit = async (tool: string, level: AgentLevel, ops: AgentOp[], reason: string, summary?: string): Promise<string> => {
     const svc = ctx.agentControl
     if (!svc) throw new Error('当前环境不支持 agent 操控')
     const callerLabel = labelOfSessionName(ctx.session, ctx.project.sessions, ctx.sessionNames)
-    const r = await svc.submit({ caller: ctx.session, callerLabel, tool, level, ops, reason })
+    const r = await svc.submit({ caller: ctx.session, callerLabel, tool, level, ops, reason, ...(summary?.trim() ? { summary: summary.trim() } : {}) })
     if (r.status !== 'pending') return agentResultMessage(r).replace(/^\[flagship-event\] /, '')
     return [
       `已提交 ${r.id}（${tool}，${level}），等用户在界面确认：`,
@@ -129,21 +144,6 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
     if (!ctx.agentWrite) throw new Error('当前环境不支持 agent 写入类工具')
     return ctx.agentWrite
   }
-  // 合并前检查（TK-421）：形状在这里声明，细节（单行、条数、重名等）由 normalizeMergeChecks 校验
-  const mergeChecksParam = z.object({
-    commands: z.array(z.string()),
-    tiers: z.array(z.object({ name: z.string(), when: z.array(z.string()).min(1), commands: z.array(z.string()) })).optional(),
-    full: z
-      .object({ commands: z.array(z.object({ run: z.string(), retry: z.string().optional() })).min(1), nightly: z.boolean().optional(), nightlyAt: z.string().optional(), autoRelease: z.boolean().optional() })
-      .optional(),
-    verify: z
-      .object({ enabled: z.boolean().optional(), required: z.array(z.string()), groups: z.array(z.object({ name: z.string(), files: z.array(z.string()), run: z.string() })), reference: z.string().optional(), slot: z.enum(MODEL_SLOTS).optional() })
-      .optional(),
-    notes: z.string().optional(),
-    quick: z.object({ commands: z.array(z.string()).optional(), testCommand: z.string().optional(), testFiles: z.array(z.string()).optional() }).optional()
-  })
-  const MERGE_CHECKS_DESC =
-    'R2：合并前检查，写进 reviewer / worker 提示词。commands = 默认档命令（按顺序，任一失败打回）；tiers = 分档（改动文件全部命中 when 里的 glob 时改用该档 commands，按顺序取第一个命中的；commands 为空 = 该档不跑检查）；full = 全量测试（由 app 在单独的目录里测主工作分支，阶段完成前自动跑，也可以手动开始）：commands 至少一条，run 是命令，retry（可选）是只重跑失败测试的命令，{files} 换成失败的测试文件，不填就重跑整条命令；nightly=true 每晚自动跑，默认关闭；nightlyAt 是时间 HH:mm（本机时区），默认 20:00；verify = 合并前验证（要先打开 appMerge）：任务请求合并后，验证 agent 按改动选测试，由 app 在单独的目录里运行；enabled=true 打开，默认关闭；required 是验证通过后合并时仍要跑的命令（lint、类型检查等）；groups 是可选的测试：name 名称、files 哪些文件是测试（glob）、run 运行选中文件的命令（要有 {files}）；reference（可选）是列出现有规则会选哪些测试的命令，输出每行一个文件；slot（可选）是模型槽位，默认 reviewer；notes = 补充说明；quick = 小改动直改的检查（由 app 执行）：commands 直改检查、testCommand 运行单元测试的命令、testFiles 哪些文件是单元测试（glob，不填按常见写法），命令里的 {files} 换成相关文件，不能放在引号里；只设 quick 或 full 时 commands 可为空数组。整体替换，改一项时把其余的一起传。null = 清除（回退读仓库 CLAUDE.md）'
   const COMMON = '需用户在界面确认后由 app 执行（仅 architect）；立即返回待确认编号 C-n，结果以 [flagship-event] C-n 通知，发起后结束本轮。'
 
   server.registerTool(
@@ -160,21 +160,23 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         autoHibernate: z.object({ enabled: z.boolean().optional(), idleMin: z.number().int().positive().optional() }).nullable().optional(),
         modelProfile: z.string().nullable().optional(),
         worktreeSetup: z.object({ command: z.string().min(1), timeoutSec: z.number().int().positive().optional() }).nullable().optional().describe('R2：新建 worktree 后执行的命令'),
-        mergeChecks: mergeChecksParam.nullable().optional().describe(MERGE_CHECKS_DESC),
+        mergeChecks: mergeChecksParam.nullable().optional().describe(`R2：${MERGE_CHECKS_DESC}（回退读仓库 CLAUDE.md）。要同时传 summary；怎么看仓库、怎么填见 guide(merge-checks)`),
         directToArchitect: z.boolean().nullable().optional().describe('「消息直达 Architect」：true = 停用 triage 与 task-manager，用户消息直接送给 architect'),
         appMerge: z.boolean().nullable().optional().describe('R2：「app 自动合并」：true = 停用 reviewer，由 app 在本机合并并执行合并检查；必须先设置 mergeChecks，合并后还要部署或验证的项目不适合打开。有子仓库的项目一律由 app 合并，这一项不起作用'),
         pushAfterMerge: z.boolean().nullable().optional().describe('R2：「合入后推送工作分支」：true = 任务合入主工作分支后，app 把主仓库和全部子仓库的工作分支推到远端（不强制推送）；缺省关闭'),
         subRepos: z.array(z.object({ path: z.string().min(1), checks: z.union([z.array(z.string()), z.literal('none')]).optional(), landing: z.enum(['merge', 'rebase']).optional(), remote: z.string().optional() })).nullable().optional().describe('R2：子仓库列表，整体替换，改一项时把其余的一起传（先用 flagship_project_get 读）。path = 相对仓库目录的路径；checks = 改了它的任务合并时在它目录里依次执行的检查命令，"none" = 明确不需要检查；landing = 合入方式，缺省 merge，不允许合并提交的仓库用 rebase；remote = 用哪个远端，缺省 origin。改了它而没有设 checks 的任务会等着，设好后自动继续。自动找到的子仓库都在列表里、不能去掉；可以加更深目录里的（必须是独立的 git 仓库，不能是 submodule），加的可以去掉。工作分支一律和主工作分支同名，不能单独设置'),
+        summary: summaryParam,
         reason: reasonParam,
         project: projectParam
       }
     },
-    ({ reason, project, ...input }) =>
+    ({ reason, summary, project, ...input }) =>
       guarded(async () => {
         assertAgentWriter(ctx, project)
         const patch = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined))
         const { ops, level } = planProjectUpdate(need().project, patch)
-        return submit(PROJECT_UPDATE_TOOL, level, ops, reason)
+        if (!summary?.trim() && changesChecks(ops)) throw new Error(SUMMARY_MISSING)
+        return submit(PROJECT_UPDATE_TOOL, level, ops, reason, summary)
       })
   )
 
@@ -237,14 +239,16 @@ export function registerAgentTools(server: McpServer, ctx: AgentToolContext): vo
         createMainBranchFrom: z.string().optional().describe('主工作分支本地和远端都不存在时从该分支创建；远端已有时直接用远端的'),
         remote: z.string().optional().describe('主仓库用哪个远端查主工作分支，缺省 origin'),
         useLastFetch: z.boolean().optional().describe('连不上远端时按上次拉取的结果继续；只在用户明确同意时传'),
+        summary: summaryParam,
         reason: reasonParam
       }
     },
-    ({ reason, ...input }) =>
+    ({ reason, summary, ...input }) =>
       guarded(async () => {
         assertAgentWriter(ctx, undefined)
         const clean = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as unknown as ProjectCreateInput
-        return submit(PROJECT_CREATE_TOOL, 'R2', await planProjectCreate(need().misc, clean), reason)
+        if (!summary?.trim() && clean.mergeChecks) throw new Error(SUMMARY_MISSING)
+        return submit(PROJECT_CREATE_TOOL, 'R2', await planProjectCreate(need().misc, clean), reason, summary)
       })
   )
 

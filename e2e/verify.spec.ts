@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, openChecksAdvanced, type AppInstance } from './helpers/app'
 import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
@@ -58,6 +58,7 @@ test('打开、验证、合并、查看结果；失败打回；memory 可以修�
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
+  await openChecksAdvanced(form)
   await expect(form.getByTestId('verify-enabled')).toBeDisabled()
   await form.getByTestId('setting-app-merge').setChecked(true)
   await form.getByTestId('merge-checks-commands').fill(`echo 完整检查 >> "${at('ran')}"`)
@@ -120,6 +121,7 @@ test('漏选的测试在全量里失败：查到是哪个任务，改进 memory�
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
+  await openChecksAdvanced(form)
   await form.getByTestId('full-test-add').click()
   await form.getByLabel('全量测试第 1 条命令', { exact: true }).fill('if [ -f tall.ts ]; then echo " FAIL  list.test.ts > 乙"; exit 1; fi')
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()

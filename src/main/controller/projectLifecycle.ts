@@ -32,7 +32,8 @@ import type { PreflightItem, PreflightProviderProbe } from '../../shared/project
 import type { ApplyFixesRequest, PreflightRequest, RepoBranchRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
-import type { ProjectSeed } from '../../shared/setupDraft'
+import type { CheckItem } from '../../shared/checkSetup'
+import { draftCheckSwitches, type ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
@@ -196,6 +197,7 @@ export class ProjectLifecycleService {
    */
   async createFromSetup(windowId: WindowId, setupId: string, opts: SetupCreateOptions = {}): Promise<CreateProjectResult> {
     let cfg: ProjectConfig
+    let checkSwitches: CheckItem[]
     try {
       const { draft, repoPath } = this.h.setupAssistants.seedFor(windowId, setupId)
       const slug = setupSlugOf(draft.settings.name, repoPath, draft.settings.slug)
@@ -207,11 +209,12 @@ export class ProjectLifecycleService {
       const modelProfile = profileChoiceOf(draft.settings.modelProfile ?? '', profiles, settings.defaultModelProfile)
       if (modelProfile === '') throw new Error('还没有模型 Profile：请先在设置页的「模型」页创建')
       const worktreeRoot = draft.settings.worktreeRoot?.trim() || this.defaultWorktreeRoot(slug)
+      checkSwitches = draftCheckSwitches(draft.settings)
       cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot, modelProfile }, defaultSessions())
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
-    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId })
+    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId, checkSwitches })
   }
 
   /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
@@ -287,6 +290,7 @@ export class ProjectLifecycleService {
               }
               for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
               await this.startTeam(ctx, { background: windowId === undefined })
+              if (opts?.checkSwitches?.length) await ctx.checkSetup.created(opts.checkSwitches).catch((e: unknown) => console.error(`[合并检查] 项目 ${cfg.slug} 没能交给 Architect 配置：`, errMsg(e)))
               if (windowId === undefined) {
                 this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
                 this.h.overview.changed()
@@ -702,6 +706,7 @@ export class ProjectLifecycleService {
     void ctx.subRepoList.open().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
     void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
+    void ctx.checkSetup.start().catch((e: unknown) => console.error('[合并检查] 启动失败：', errMsg(e)))
     void ctx.branchPush.start().catch((e: unknown) => console.error('[推送] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
@@ -818,6 +823,11 @@ export class ProjectLifecycleService {
           byApp,
           reviewerName: () => ctx.sessionNames.reviewer,
           deliver: (name, key, text, kind) => void this.h.deliver(ctx, name, key, text, kind),
+          checksPending: () => ctx.checkSetup.gateReason(),
+          deferForChecks: async (id, reason) => {
+            ctx.mergeDefer.defer(id, 'checks', reason)
+            await ctx.board.updateTask(id, APP_EVENT_ACTOR, { note: `暂不能合并：${reason}。任务仍在待合并，配置好后自动继续` })
+          },
           resourceBusy: () => this.h.resources.service.busyText(),
           deferForResource: async (id, reason) => {
             ctx.mergeDefer.defer(id, 'resource', reason)
@@ -848,6 +858,7 @@ export class ProjectLifecycleService {
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
     ctx.branchPush.stop()
+    ctx.checkSetup.stop()
     ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
@@ -863,6 +874,7 @@ export class ProjectLifecycleService {
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => isBusyStatus(s.status)).map((s) => s.name)
     if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
+    if (ctx.checkSetup.working) busy.push('合并检查：正在试跑')
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
@@ -909,6 +921,7 @@ export class ProjectLifecycleService {
       await ctx.appMerge.stopped()
       await ctx.branchPush.settled()
       await ctx.fullTest.stopped()
+      await ctx.checkSetup.stopped()
       await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
       ctx.login.dispose()

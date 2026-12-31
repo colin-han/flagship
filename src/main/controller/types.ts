@@ -25,6 +25,7 @@ import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
 import type { BranchPush } from '../project/branchPush'
+import type { CheckSetupService } from '../checkSetup/checkSetupService'
 import type { SubRepoService } from '../project/subRepoService'
 import type { SubRepoRegistry } from '../project/subRepoRegistry'
 import type { ResearchService } from '../research/researchService'
@@ -325,6 +326,8 @@ export interface ProjectContext {
   appMerge: AppMerger
   /** 合入后推送工作分支 */
   branchPush: BranchPush
+  /** 「合并检查」的开关与配置流程（TK-723） */
+  checkSetup: CheckSetupService
   /** 验证 agent 的 memory；没写过时先用仓库里的初始内容 */
   verifyMemory: () => Promise<MemorySnapshot>
   /** 验证 agent 的漏选记录、考核和 memory 改进 */

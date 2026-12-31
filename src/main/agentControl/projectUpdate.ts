@@ -40,6 +40,8 @@ export interface ProjectUpdateDeps {
   /** 某个模型 Profile（静态或智能）是否存在 */
   hasProfile: (name: string) => boolean
   update: (patch: ProjectUpdateInput) => Promise<void>
+  /** 检查命令先试跑再生效（TK-723） */
+  hold?: AgentToolHandler['hold']
 }
 
 const FIELD_LABEL: Record<ProjectField, string> = {
@@ -143,6 +145,7 @@ export function projectUpdateHandler(deps: ProjectUpdateDeps): AgentToolHandler 
   }
   return {
     tool: PROJECT_UPDATE_TOOL,
+    ...(deps.hold ? { hold: deps.hold } : {}),
     read: async (op) => projectFieldValue(deps.project(), known(op.field)),
     write: async (op, value) => {
       await deps.update({ [known(op.field)]: value } as ProjectUpdateInput)

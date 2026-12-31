@@ -50,6 +50,7 @@ test('只有第三方 provider、没有官方登录：预检按默认 Profile �
   await expect(panel).not.toContainText('claude-official')
   await expect(panel).not.toContainText('凭据无效')
   await page.screenshot({ path: screenshotPath('70-preflight-provider-probe') })
+  await page.getByTestId('new-check-merge').uncheck()
   await page.getByRole('button', { name: '创建项目' }).click()
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('GlmOnly', { timeout: 90_000 })
   await page.screenshot({ path: screenshotPath('71-preflight-provider-probe-created') })

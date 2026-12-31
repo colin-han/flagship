@@ -35,6 +35,8 @@ export interface AgentToolHandler {
   read: (op: AgentOp) => Promise<JsonValue>
   /** 写入 value；actor 为发起请求的会话名（写进时间线等） */
   write: (op: AgentOp, value: JsonValue, actor: string) => Promise<void>
+  /** 用户允许后接管其中一些字段：自己写入，或试跑之后再写（TK-723）。返回接管了哪些、要告诉调用者的话；不接管返回 undefined */
+  hold?: (ops: readonly AgentOp[], request: string) => Promise<{ fields: readonly string[]; text: string } | undefined>
 }
 
 export interface AgentSubmit {
@@ -44,6 +46,7 @@ export interface AgentSubmit {
   level: AgentLevel
   ops: AgentOp[]
   reason: string
+  summary?: string
 }
 
 export interface AgentControlDeps {
@@ -54,6 +57,8 @@ export interface AgentControlDeps {
   inject: (session: string, key: string, text: string) => void
   /** 写时间线事件（kind：agent_request = 请求卡片；agent_result = 结果） */
   timeline: (e: { kind: 'agent_request' | 'agent_result'; actor: string; ref: string; text: string; action?: EventAction }) => Promise<void>
+  /** 请求提交了或有了结果；在串行队列里调用，不能等本服务的其他操作 */
+  onRequest?: (req: AgentRequest) => Promise<void>
   /** 请求 / 授权变化（推给界面） */
   onChange: () => void
   /** 会话本次运行的标识（重启后变化）：授权时记下，变了即失效；会话不存在返回 undefined */
@@ -207,6 +212,7 @@ export class AgentControlService {
         projectName: project.name,
         ops: s.ops,
         reason: s.reason,
+        ...(s.summary ? { summary: s.summary } : {}),
         status: 'pending',
         createdAt: new Date(now).toISOString(),
         expiresAt: new Date(now + AGENT_REQUEST_TTL_MS).toISOString()
@@ -226,6 +232,7 @@ export class AgentControlService {
         return { ...req }
       }
       await this.save(f)
+      await this.tellWatcher(req)
       this.start() // 项目没有窗口（只服务 MCP）时也要按时作废
       this.log(`${req.id} ${s.caller} 请求 ${s.tool}（${s.level}）：${summary}`)
       await this.deps.timeline({ kind: 'agent_request', actor: s.caller, ref: req.id, text: `${AGENT_CONFIRM_PREFIX}${s.tool}（${s.level}）：${summary}；理由：${s.reason}`, action: { type: 'agent_confirm' } })
@@ -307,7 +314,16 @@ export class AgentControlService {
     }
     // 2. 执行；失败回滚
     const applied: AgentOp[] = []
-    for (const op of req.ops) {
+    let held: Awaited<ReturnType<NonNullable<AgentToolHandler['hold']>>>
+    try {
+      held = await handler.hold?.(req.ops, req.id)
+    } catch (e) {
+      req.status = 'failed'
+      req.error = e instanceof Error ? e.message : String(e)
+      return
+    }
+    const rest = req.ops.filter((op) => !held?.fields.includes(op.field))
+    for (const op of rest) {
       try {
         await handler.write(op, op.after, req.caller)
         applied.push(op)
@@ -327,7 +343,8 @@ export class AgentControlService {
       }
     }
     req.status = 'approved'
-    req.result = `已生效：${req.ops.map(agentOpLine).join('；')}`
+    if (held) req.held = held.text
+    req.result = [...(held ? [held.text] : []), ...(rest.length > 0 ? [`已生效：${rest.map(agentOpLine).join('；')}`] : [])].join('。')
   }
 
   /** 收尾：写结果事件、通知调用会话、推给界面 */
@@ -335,9 +352,14 @@ export class AgentControlService {
     const msg = agentResultMessage(req)
     this.log(`${req.id} → ${req.status}${req.error ? `：${req.error}` : req.result ? `：${req.result}` : ''}`)
     await this.deps.timeline({ kind: 'agent_result', actor: 'flagship', ref: req.id, text: msg.replace(/^\[flagship-event\] /, '') }).catch((e: unknown) => this.log(`写时间线失败：${e instanceof Error ? e.message : String(e)}`))
+    await this.tellWatcher(req)
     // 免确认执行的结果已同步返回给调用者，不再注入
     if (notifyCaller) this.deps.inject(req.caller, `agent-request:${req.id}`, msg)
     this.deps.onChange()
+  }
+
+  private async tellWatcher(req: AgentRequest): Promise<void> {
+    await this.deps.onRequest?.(req).catch((e: unknown) => this.log(`${req.id} 的后续处理失败：${e instanceof Error ? e.message : String(e)}`))
   }
 
   /** 作废超时的待确认请求 */

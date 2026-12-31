@@ -40,7 +40,7 @@ export const PROJECT_SETTING_ITEMS = [
   { id: 'extraPrompts', section: 'prompts', label: '附加提示词（项目约定）', hint: '追加到会话提示词，可按通用、worker、角色分别写', fields: ['extra'], words: ['提示词', '约定', 'prompt', 'memory', '记忆', '规则'] },
   { id: 'worktreeSetup', section: 'worktree', label: 'worktree 初始化命令', hint: '新建 worktree 后运行', fields: ['worktreeSetup'], words: ['初始化', '脚本', '命令行'] },
   { id: 'worktreeTimeout', section: 'worktree', label: '初始化超时', hint: 'worktree 初始化命令的超时秒数', fields: ['timeoutSec'], words: ['超时', 'timeout'] },
-  { id: 'mergeChecks', section: 'merge', label: '合并前检查', hint: '合并前运行的检查命令，可按改动文件分档', fields: ['mergeChecks'], words: ['检查命令', '测试', 'lint'] },
+  { id: 'mergeChecks', section: 'merge', label: '合并前检查', hint: '四项检查的开关，命令由 Architect 填，也可以自己填', fields: ['mergeChecks'], words: ['检查命令', '测试', 'lint', '试跑', '开关'] },
   { id: 'fullTest', section: 'merge', label: '全量测试', hint: '每晚和阶段完成前由 app 运行，稳定失败时拦住发布；可选通过后自动发布', fields: ['mergeChecks'], words: ['每晚', '定时', 'nightly', '重跑', '测试', '自动发布', 'release'] },
   { id: 'verify', section: 'merge', label: '合并前验证', hint: '验证 agent 按改动选测试，由 app 在合并前运行', fields: ['mergeChecks'], words: ['验证 agent', '选测试', '测试', 'verify'] },
   { id: 'appMerge', section: 'merge', label: 'app 自动合并', hint: '停用 reviewer，由 app 合并和执行检查', fields: ['appMerge'], words: ['reviewer', '合并'] },

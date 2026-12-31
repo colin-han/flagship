@@ -88,6 +88,8 @@ export interface CreateProjectOptions {
   lastFetch?: string[]
   /** 创建页上的子仓库列表（手工添加的和各自的设置）；自动找到的不传也会带上 */
   subRepos?: import('../subRepos').SubRepoConfig[]
+  /** 打开了哪些检查：没配置好的创建后交给 Architect，合并检查配置好之前任务不能合并；不传 = 不配置 */
+  checkSwitches?: import('../checkSetup').CheckItem[]
 }
 export type CreateProjectResult =
   | { ok: true }

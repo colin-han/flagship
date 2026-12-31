@@ -12,13 +12,14 @@ import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
 import { cleanupReviewBranches, landReviewedCommit, type LandingGroup, type LandingResult } from '../git/reviewLanding'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { BranchPush } from '../project/branchPush'
+import { CheckSetupService } from '../checkSetup/checkSetupService'
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
 import { migrateArtifacts } from '../discussionRepo/artifactMigration'
 import { realArtifactGitDeps, withArtifactLock } from '../artifacts/artifactGit'
 import { MergeDeferTracker } from '../project/mergeNotice'
 import { discussionClosedMessage } from '../project/discussionNotice'
-import { FullTestDir, VERIFY_DIR } from '../fullTest/fullTestDir'
+import { FullTestDir, TRIAL_DIR, VERIFY_DIR } from '../fullTest/fullTestDir'
 import { Releaser } from '../update/release'
 import { DEFAULT_RELEASE_BRANCH } from '../settings'
 import { blockingFixesText } from '../../shared/fullTest'
@@ -63,7 +64,7 @@ import { sessionNamesOf } from '../project/createProject'
 import { initialPromptFor, promptFilePath, promptVarsFor, readPromptVersion, writePromptFiles, type PromptVars } from '../project/prompts'
 import { monitorLabel } from '../../shared/monitorIdentity'
 import { BatchSessionGate } from '../monitor/batchSessionGate'
-import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup, VERIFY_DIR_NAME } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, MERGE_DIR_NAME, roleGroup, TRIAL_DIR_NAME, VERIFY_DIR_NAME } from '../../shared/roles'
 import { TriageBridge } from '../project/triageBridge'
 import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
@@ -339,7 +340,7 @@ export class ContextFactory {
       },
       discussionOpen: async (id) => (await board.getDiscussion(id)).status !== 'settled'
     })
-    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, verifyMemory: undefined as unknown as ProjectContext['verifyMemory'], verifyCoach: undefined as unknown as MemoryCoach, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, quick: undefined as unknown as QuickChangeService, branchPush: undefined as unknown as BranchPush, subRepos: undefined as unknown as SubRepoService, subRepoList: undefined as unknown as SubRepoRegistry, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
+    const ctx: ProjectContext = { cfg, dir, sessionNames, triageName, configChain: Promise.resolve(), events, architectWaits: undefined as unknown as ArchitectWaits, verifyMemory: undefined as unknown as ProjectContext['verifyMemory'], verifyCoach: undefined as unknown as MemoryCoach, runLog: new RunLogWriter(dir), links, agentMessages, issues, board, schedulers: new SchedulerService(dir, events, board, Date.now, async () => [...workerDisplayNames(ctx), ...(await ctx.monitors.list()).map((m) => m.config.displayName ?? m.name)]), monitors: undefined as unknown as MonitorService, sessions, bridge, activated: false, injectors: new Map(), pending: new PendingInjectionStore(dir, (m) => console.error(`[待投递注入] ${m}`)), memory: new MemoryStore(dir), repoDocs: undefined as unknown as RepoDocService, reviews: undefined as unknown as ReviewService, checkSetup: undefined as unknown as CheckSetupService, quick: undefined as unknown as QuickChangeService, branchPush: undefined as unknown as BranchPush, subRepos: undefined as unknown as SubRepoService, subRepoList: undefined as unknown as SubRepoRegistry, migrateArtifacts: async () => ({ created: [], removed: 0, skipped: true }), agentControl: undefined as unknown as AgentControlService, mergeDefer: undefined as unknown as MergeDeferTracker, fullTest: undefined as unknown as FullTestService, appMerge: undefined as unknown as AppMerger, research: undefined as unknown as ResearchService, mainTasks: undefined as unknown as MainTasks, mergeWorktreeBranch: async () => undefined, manuallyStopped: new Set(), login, stale, recover }
     mark('monitors / repoDocs 等其余服务')
     ctx.monitors = this.buildMonitors(ctx)
     const docGit = this.h.deps.artifactGit ?? realArtifactGitDeps(() => this.h.baseEnv)
@@ -465,7 +466,8 @@ export class ContextFactory {
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
       land: landMain,
-      gate: async (taskId) => ctx.subRepos.gate(await board.getTask(taskId)),
+      gate: async (taskId) => (await ctx.checkSetup.gateReason()) ?? ctx.subRepos.gate(await board.getTask(taskId)),
+      checksPending: () => ctx.checkSetup.gateReason(),
       onLanded: async (taskId, landing, commit) => {
         await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
       },
@@ -783,6 +785,7 @@ export class ContextFactory {
         clonesWith: (t, branch) => ctx.subRepos.clonesWith(t, branch)
       }),
       mergeChecks: () => ctx.cfg.mergeChecks,
+      gate: () => ctx.checkSetup.gateReason(),
       exec: execCheck,
       review: createDecisionReviewer({
         board,
@@ -815,6 +818,47 @@ export class ContextFactory {
       now: Date.now,
       setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
       clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      log: (m) => console.log(m)
+    })
+    // 「合并检查」的开关与配置流程（TK-723）
+    ctx.checkSetup = new CheckSetupService({
+      dir,
+      cfg: () => ctx.cfg,
+      update: (patch) => this.h.workers.updateProjectSettingsOnCtx(ctx, patch),
+      tellArchitect: (key, text) => {
+        if (ctx.sessionNames['architect'] === undefined) return false
+        notifyArchitect(key, text)
+        return true
+      },
+      tellUser: (text) => notifyUser(text),
+      requests: { get: (id) => ctx.agentControl.get(id), reject: (id, note) => ctx.agentControl.decide(id, { approve: false, note }) },
+      git: docGit.git,
+      workdir: new FullTestDir({
+        kind: TRIAL_DIR,
+        dir,
+        mainBranch: () => ctx.cfg.mainBranch,
+        taken: () => ctx.cfg.sessions.some((s) => s.role.toLowerCase() === TRIAL_DIR_NAME),
+        path: async () => (await parentCwd(TRIAL_DIR_NAME)).dir,
+        git: docGit.git,
+        exists: pathExists,
+        create: () => createDetachedDir(TRIAL_DIR_NAME, ctx.cfg.mainBranch),
+        setup: (cwd, signal) => setupOwnDir(TRIAL_DIR_NAME, cwd, signal)
+      }),
+      fillSubRepos: (d) => ctx.subRepos.fillMergeDir(d),
+      exec: execCheck,
+      busy: () => this.h.resources.service.busyText(),
+      onChange: () => {
+        void ctx.checkSetup.view().then((v) => this.h.pushProject(cfg.slug, IPC_PUSH.checkSetup, v)).catch((e: unknown) => console.error('[合并检查] 推送状态失败：', errMsg(e)))
+      },
+      onReady: () => {
+        if (appMergeOn()) return ctx.appMerge.kick()
+        // 重启后暂缓记录不在了，按看板补上，一起通知 reviewer
+        void (async () => {
+          for (const t of await board.listTasks()) if (t.status === 'review') ctx.mergeDefer.defer(t.id, 'checks')
+          await ctx.mergeDefer.tick()
+        })().catch((e: unknown) => console.error('[合并检查] 恢复等着的合并失败：', errMsg(e)))
+      },
+      now,
       log: (m) => console.log(m)
     })
     // 调研助手（docs/requirements/readonly-agents.md）：在主工作目录里只读地查

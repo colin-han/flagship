@@ -382,7 +382,7 @@ export class ResourceOps {
         if (this.sessionRunning(ctx, name)) n += 1
         else this.yielders.get(slug)?.delete(name)
       }
-      n += (ctx.appMerge.active ? 1 : 0) + (ctx.appMerge.verifying ? 1 : 0) + (ctx.fullTest.working ? 1 : 0)
+      n += (ctx.appMerge.active ? 1 : 0) + (ctx.appMerge.verifying ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0)
       const reviewer = ctx.sessionNames.reviewer
       if (reviewer && tasks.some((t) => t.status === 'review') && this.sessionRunning(ctx, reviewer)) n += 1
     }
@@ -431,6 +431,7 @@ export class ResourceOps {
             this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin), 'reminder')
           }
           ctx.fullTest.yieldResource()
+          ctx.checkSetup.yieldResource()
           if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
           // 已交给 reviewer 的合并请求：记为合并暂缓（资源回到共享后由暂缓机制通知继续），并让 reviewer 做完手上这个就停
           const reviewIds = (await ctx.board.listTasks('review')).map((t) => t.id)
@@ -518,6 +519,7 @@ export class ResourceOps {
             await this.resumeFromLock(ctx, t, `${def.name}已回到共享状态，自动解除挂起（优先派回原负责人）`).catch((err: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(err)))
           }
           void ctx.mergeDefer.tick().catch((err: unknown) => console.error('[资源] 恢复暂缓的合并失败：', errMsg(err)))
+          void ctx.checkSetup.tick().catch((err: unknown) => console.error('[资源] 恢复试跑失败：', errMsg(err)))
           void ctx.fullTest.tick().catch((err: unknown) => console.error('[资源] 恢复全量测试失败：', errMsg(err)))
         }
         await this.h.checkDispatch()

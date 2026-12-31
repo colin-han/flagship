@@ -84,6 +84,7 @@ async function createBetaWindow(): Promise<Page> {
   await ensureManualNewProjectForm(win2)
   await win2.locator('input[placeholder="例如 Flagship"]').fill('Beta')
   await win2.locator('input[placeholder="~/projects/demo"]').fill(cur().env.repoPath)
+  await win2.getByTestId('new-check-merge').uncheck()
   await win2.getByRole('button', { name: '创建项目' }).click()
   await expect(win2.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
   await expect(win2.locator('[data-testid="project-switch"]')).toContainText('Beta')

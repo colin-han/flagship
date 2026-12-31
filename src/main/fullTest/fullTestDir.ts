@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs'
 import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { FULL_TEST_DIR_NAME, VERIFY_DIR_NAME } from '../../shared/roles'
+import { FULL_TEST_DIR_NAME, TRIAL_DIR_NAME, VERIFY_DIR_NAME } from '../../shared/roles'
 import type { ProjectConfig } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
 import { changesDependencies } from '../review/parentDirs'
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
- * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`。
+ * app 跑测试的目录：全量测试用 `<worktreeRoot>/full-test`，合并前验证用 `<worktreeRoot>/verify`，试跑检查命令用 `<worktreeRoot>/check-trial`。
  * 只检出要测的提交（detached），合并、同步都不用它们。
  * 数据目录里的登记文件表示它是 app 建的；没有登记而目录已经存在，就是别人的，不碰。
  */
@@ -20,6 +20,7 @@ export interface TestDirKind {
 }
 export const FULL_TEST_DIR: TestDirKind = { name: FULL_TEST_DIR_NAME, label: '全量测试目录', file: 'full-test-dir.json' }
 export const VERIFY_DIR: TestDirKind = { name: VERIFY_DIR_NAME, label: '合并前验证目录', file: 'verify-dir.json' }
+export const TRIAL_DIR: TestDirKind = { name: TRIAL_DIR_NAME, label: '试跑目录', file: 'check-trial-dir.json' }
 
 interface Entry {
   /** 依赖是按哪个提交装的；没有 = 还没初始化完 */
@@ -49,7 +50,7 @@ export interface FullTestDirDeps {
 
 /** app 建的测试目录（清理、归档用）；没有建过的不列。 */
 export function ownedTestDirs(projectDir: string, cfg: Pick<ProjectConfig, 'worktreeRoot' | 'sessions'>): Array<{ role: string; dir: string }> {
-  return [FULL_TEST_DIR, VERIFY_DIR]
+  return [FULL_TEST_DIR, VERIFY_DIR, TRIAL_DIR]
     .filter((k) => !cfg.sessions.some((s) => s.role === k.name) && existsSync(join(projectDir, k.file)))
     .map((k) => ({ role: k.name, dir: join(cfg.worktreeRoot, k.name) }))
 }

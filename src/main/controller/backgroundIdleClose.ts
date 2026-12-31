@@ -33,7 +33,7 @@ export async function inspectBackground(ctx: ProjectContext): Promise<Background
     openTasks: tasks.filter((t) => OPEN_TASK.has(t.status)).length,
     schedulers: schedulers.filter((x) => x.enabled && !x.archived).length + (ctx.cfg.mergeChecks?.full?.nightly ? 1 : 0),
     monitors: monitors.filter((m) => m.config.enabled && !m.config.archived).length,
-    busySessions: ctx.sessions.list().filter((s) => isBusyStatus(s.status)).length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
+    busySessions: ctx.sessions.list().filter((s) => isBusyStatus(s.status)).length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
   }
 }
 

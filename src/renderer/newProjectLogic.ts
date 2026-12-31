@@ -15,6 +15,7 @@ import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecks
 
 export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
 import { SLUG_RE } from '@shared/projectDefaults'
+import { checkConfigured, DEFAULT_CHECK_SWITCHES, type CheckConfig, type CheckItem } from '@shared/checkSetup'
 
 export interface NewProjectFormValues {
   name: string
@@ -31,6 +32,8 @@ export interface NewProjectFormValues {
   worktreeSetup?: string
   /** 合并前检查（TK-421，选填；全部留空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
   mergeChecks?: MergeChecksForm
+  /** 打开了哪几项检查；没填命令的创建后由 Architect 配置。缺省 = 只有合并检查 */
+  checkSwitches?: readonly CheckItem[]
   /** 引用的模型 Profile（TK-298 起必选；空串 = 还没选，表单按 {@link defaultProfileName} 取默认） */
   modelProfile?: string
   /** 各档 worker 数量的原文（TK-619）；缺省 = 用默认会话里的 worker */
@@ -44,6 +47,14 @@ export function defaultProfileOptionText(defaultProfile: string | undefined): st
   return defaultProfile === undefined ? '默认 Profile（未设置）' : `默认 Profile（当前：${defaultProfile}）`
 }
 
+
+/** 新建项目表单里已经填好的检查 */
+export function formChecks(form: Pick<NewProjectFormValues, 'mergeChecks'>): CheckConfig {
+  const r = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined
+  return r?.ok && r.value ? { mergeChecks: r.value } : {}
+}
+/** 创建后要交给 Architect 配置的检查 */
+export const formCheckSwitches = (form: Pick<NewProjectFormValues, 'mergeChecks' | 'checkSwitches'>): CheckItem[] => (form.checkSwitches ?? DEFAULT_CHECK_SWITCHES).filter((k) => !checkConfigured(formChecks(form), k))
 
 export function buildProjectConfig(form: NewProjectFormValues, baseSessions: SessionConfig[]): ProjectConfig {
   const checks = form.mergeChecks ? mergeChecksOfForm(form.mergeChecks) : undefined

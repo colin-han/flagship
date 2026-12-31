@@ -32,6 +32,7 @@ test('只有 master 的仓库：不存在的主工作分支从 master 创建，�
   await page.locator('input[placeholder="例如 Flagship"]').fill('Delta')
   await page.locator('input[placeholder="~/projects/demo"]').fill(app.env.repoPath)
   await page.locator('label', { hasText: '主工作分支' }).locator('input').fill('feature/demo')
+  await page.getByTestId('new-check-merge').uncheck()
   await page.getByRole('button', { name: '创建项目' }).click()
 
   const confirm = page.getByTestId('base-branch-confirm')

@@ -31,7 +31,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
   const setup = (opts: { status?: Task['status'] } = {}) => {
     const clock = manualClock(1_000_000)
     const files = new Set<string>()
-    const state = { branch: 'develop', status: '', mergeHead: false, taskStatus: (opts.status ?? 'review') as Task['status'] | undefined, busy: undefined as string | undefined }
+    const state = { branch: 'develop', status: '', mergeHead: false, taskStatus: (opts.status ?? 'review') as Task['status'] | undefined, busy: undefined as string | undefined, checks: undefined as string | undefined }
     const reviewer: { key: string; text: string }[] = []
     const architect: { key: string; text: string }[] = []
     const tracker = new MergeDeferTracker({
@@ -52,7 +52,8 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
       taskStatus: async () => state.taskStatus,
       notifyReviewer: (key, text) => reviewer.push({ key, text }),
       notifyArchitect: (key, text) => architect.push({ key, text }),
-      resourceBusy: () => state.busy
+      resourceBusy: () => state.busy,
+      checksPending: async () => state.checks
     })
     return { clock, files, state, reviewer, architect, tracker }
   }
@@ -91,6 +92,17 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     s.state.busy = undefined
     await s.tracker.tick()
     expect(s.reviewer).toEqual([{ key: expect.stringContaining('merge-resume:TK-7'), text: resumeMergeMessage(['TK-7']) }])
+  })
+
+  it('新项目的合并检查还没配置好（TK-723）：配置好后通知 reviewer 继续', async () => {
+    const s = setup()
+    s.state.checks = '合并检查还没配置好'
+    s.tracker.defer('TK-7', 'checks', s.state.checks)
+    await s.tracker.tick()
+    expect(s.reviewer).toEqual([])
+    s.state.checks = undefined
+    await s.tracker.tick()
+    expect(s.reviewer).toHaveLength(1)
   })
 
   it('文档锁：同样等锁文件消失；多个任务解除时合并成一条通知', async () => {
@@ -189,6 +201,16 @@ describe('notifyMergeEvent：合并请求 / 结果由 app 通知（TK-422）', (
     expect(deferred).toEqual([{ id: 'TK-7', reason: '资源被独占至 08:00' }])
     await notifyMergeEvent({ ...deps, resourceBusy: () => undefined }, 'merge_requested', 'TK-7', 2)
     expect(sent).toHaveLength(1)
+  })
+
+  it('合并请求时合并检查还没配置好（TK-723）：不交给 reviewer，记下原因', async () => {
+    const sent: string[] = []
+    const deferred: string[] = []
+    const deps = { getTask: async () => task(), label: (n: string) => n, reviewerName: () => 'p-reviewer', deliver: (to: string) => void sent.push(to), deferForChecks: async (_id: string, reason: string) => void deferred.push(reason) }
+    await notifyMergeEvent({ ...deps, checksPending: async () => '还没配置好' }, 'merge_requested', 'TK-7', 1)
+    expect([sent, deferred]).toEqual([[], ['还没配置好']])
+    await notifyMergeEvent({ ...deps, checksPending: async () => undefined }, 'merge_requested', 'TK-7', 2)
+    expect(sent).toEqual(['p-reviewer'])
   })
 
   it('合并请求 → reviewer，key 按任务号（排队中重复不重复注入由 enqueueOnce 保证）', async () => {

@@ -1,6 +1,7 @@
 import type { Priority } from './types'
 import type { ChatState } from './setupChat'
 import { isTaskLevel, type TaskLevel } from './dispatchRules'
+import { CHECK_ITEM_IDS, checkConfigured, checkLabel, DEFAULT_CHECK_SWITCHES, type CheckItem } from './checkSetup'
 import { normalizeMergeChecks, type MergeChecks } from './mergeChecks'
 import { normalizeIcon, type ProjectIcon } from './projectIcon'
 import { setupSlugOf, SLUG_RE } from './projectDefaults'
@@ -36,6 +37,10 @@ export interface SetupDraftSettings {
   worktreeSetup?: string
   /** 合并前检查（选填；空 = 不设置，reviewer 回退读仓库 CLAUDE.md） */
   mergeChecks?: MergeChecks
+  /** 助手对合并检查的说明，一两句，给用户看 */
+  mergeChecksSummary?: string
+  /** 创建后让 Architect 配置哪几项检查；不设 = 只有合并检查 */
+  checkSwitches?: CheckItem[]
   /** 模型 Profile（选填；空 / @default = 全局默认 Profile） */
   modelProfile?: string
   // 以下五项表单式的新建项目里没有，只来自仓库的项目设置文件（TK-23），或助手按用户要求修改
@@ -65,6 +70,8 @@ export interface SetupSettingsPatch {
   worktreeRoot?: string
   worktreeSetup?: string
   mergeChecks?: MergeChecks | null
+  mergeChecksSummary?: string
+  checkSwitches?: CheckItem[]
   modelProfile?: string
   /** 以下五项传 null = 恢复默认 */
   themeColor?: string
@@ -74,6 +81,10 @@ export interface SetupSettingsPatch {
   sessions?: PortableSessionSettings[] | null
   workers?: WorkerCounts
 }
+
+/** 创建后要交给 Architect 配置的检查：已经填好的不用 */
+export const draftCheckSwitches = (s: Pick<SetupDraftSettings, 'mergeChecks' | 'checkSwitches'>): CheckItem[] =>
+  (s.checkSwitches ?? DEFAULT_CHECK_SWITCHES).filter((k) => !checkConfigured({ ...(s.mergeChecks ? { mergeChecks: s.mergeChecks } : {}) }, k))
 
 export interface DraftDiscussion {
   /** 草案内的编号（d1、d2…），用于编辑 / 删除 */
@@ -179,7 +190,11 @@ function applySettingsPatch(target: SetupDraftSettings, patch: SetupSettingsPatc
     const mc = patch.mergeChecks === null ? undefined : normalizeMergeChecks(patch.mergeChecks)
     if (mc) out.mergeChecks = mc
     else delete out.mergeChecks
+    // 命令变了，原来的说明就不对了
+    delete out.mergeChecksSummary
+    if (mc && patch.mergeChecksSummary?.trim()) out.mergeChecksSummary = patch.mergeChecksSummary.trim()
   }
+  if (patch.checkSwitches !== undefined) out.checkSwitches = CHECK_ITEM_IDS.filter((k) => patch.checkSwitches?.includes(k))
   if (patch.themeColor !== undefined) {
     if (patch.themeColor.trim() === '') delete out.themeColor
     else out.themeColor = parsePortableField('themeColor', patch.themeColor.trim())
@@ -423,7 +438,8 @@ export function draftSummary(d: SetupDraft): string {
     `Artifact 目录：${s.artifactDir || '（默认：不启用）'}${mark('artifactDir')}`,
     `worktree 根目录：${s.worktreeRoot || '（默认：~/.flagship/worktrees/<标识>）'}`,
     `worktree 初始化命令：${s.worktreeSetup || '（不配置）'}${mark('worktreeSetup')}`,
-    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.full ? `、全量测试 ${s.mergeChecks.full.commands.length} 条命令` : ''}${s.mergeChecks.verify ? `、合并前验证${s.mergeChecks.verify.enabled ? '（打开）' : '（没打开）'}` : ''}${s.mergeChecks.quick ? '、有直改检查设置' : ''}` : '（不设置：reviewer 读仓库 CLAUDE.md）'}${mark('mergeChecks')}`,
+    `合并前检查：${s.mergeChecks ? `默认档 ${s.mergeChecks.commands.length} 条命令${s.mergeChecks.tiers?.length ? `、${s.mergeChecks.tiers.length} 个分档` : ''}${s.mergeChecks.full ? `、全量测试 ${s.mergeChecks.full.commands.length} 条命令` : ''}${s.mergeChecks.verify ? `、合并前验证${s.mergeChecks.verify.enabled ? '（打开）' : '（没打开）'}` : ''}${s.mergeChecks.quick ? '、有直改检查设置' : ''}` : '（没填）'}${mark('mergeChecks')}`,
+    `创建后由 Architect 配置的检查：${draftCheckSwitches(s).map(checkLabel).join('、') || '无'}`,
     `附加提示词：${s.extraPrompts ? Object.keys(s.extraPrompts).join('、') : '（无）'}${mark('extraPrompts')}`,
     `自动休眠：${s.autoHibernate ? describeAutoHibernate(s.autoHibernate) : '（默认：开启，空闲 10 分钟）'}${mark('autoHibernate')}`,
     `模型 Profile：${s.modelProfile || '（默认：全局默认 Profile）'}${mark('modelProfile')}`,

@@ -10,6 +10,7 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
+import { CHECK_ITEM_IDS, isCheckKey, type CheckKey } from '../shared/checkSetup'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { MAX_SUB_REPOS } from '../shared/subRepos'
 import { defaultSessions, validateSlug } from './store/projectStore'
@@ -69,6 +70,7 @@ export const worktreeSetup = z
   })
   .strict()
 // 合并前检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+const checkKey = z.custom<CheckKey>((v) => typeof v === 'string' && isCheckKey(v), '没有这一项')
 const mergeChecksSchema = z.unknown().transform((v, ctx) => {
   try {
     const mc = normalizeMergeChecks(v)
@@ -179,7 +181,7 @@ const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40)
 const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
-  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional(), remote: remoteName.optional(), lastFetch: z.array(subRepoPath).max(MAX_SUB_REPOS + 1).optional(), subRepos: subReposSchema.optional() })
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional(), remote: remoteName.optional(), lastFetch: z.array(subRepoPath).max(MAX_SUB_REPOS + 1).optional(), subRepos: subReposSchema.optional(), checkSwitches: z.array(z.enum(CHECK_ITEM_IDS)).optional() })
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
@@ -217,6 +219,7 @@ const draftOp = z.discriminatedUnion('op', [
       worktreeRoot: z.string().max(2000).optional(),
       worktreeSetup: z.string().max(1000).optional(),
       mergeChecks: mergeChecksSchema.nullable().optional(),
+      checkSwitches: z.array(z.enum(CHECK_ITEM_IDS)).optional(),
       modelProfile: z.string().max(100).optional(),
       // 来自仓库项目设置文件的可移植设置（TK-23）：结构与限制和设置文件同一套，交给共享的解析器校验
       themeColor: z.string().max(20).optional(),
@@ -530,6 +533,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.researchView, (e) => c.researchView(e.sender.id))
   handle(IPC.researchCancel, (e, id: unknown) => c.researchCancel(e.sender.id, parse(z.string().regex(/^R-\d+$/), id, 'id')))
   handle(IPC.branchPushView, (e) => c.branchPushView(e.sender.id))
+  handle(IPC.checkSetupView, (e) => c.checkSetupView(e.sender.id))
+  handle(IPC.checkSetupSwitch, (e, key, on, opts) => c.checkSetupSwitch(e.sender.id, parse(checkKey, key, 'key'), parse(z.boolean(), on, 'on'), parse(z.object({ appMerge: z.boolean().optional() }).strict().optional(), opts ?? undefined, 'opts')))
+  handle(IPC.checkSetupConfigure, (e, key, ask) => c.checkSetupConfigure(e.sender.id, parse(checkKey, key, 'key'), parse(z.string().max(500).optional(), ask ?? undefined, 'ask')))
+  handle(IPC.checkSetupAct, (e, key, action) => c.checkSetupAct(e.sender.id, parse(checkKey, key, 'key'), parse(z.enum(['cancel', 'retry', 'open', 'keep']), action, 'action')))
   handle(IPC.branchPushRetry, (e) => c.branchPushRetry(e.sender.id))
   handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
   handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))

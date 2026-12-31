@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, openChecksAdvanced, type AppInstance } from './helpers/app'
 import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
@@ -39,6 +39,7 @@ test('设置命令后左栏出现「全量测试」；开始、取消、通过',
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
+  await openChecksAdvanced(form)
   await form.getByTestId('full-test-add').click()
   const command = `echo 开始测试; while [ -f "${flag('hold')}" ]; do sleep 0.1; done; if [ -f "${flag('fail')}" ]; then echo " FAIL  tests/a.test.ts > 甲"; exit 1; fi`
   await form.getByLabel('全量测试第 1 条命令', { exact: true }).fill(command)

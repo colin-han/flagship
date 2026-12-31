@@ -45,6 +45,7 @@ let notices: string[]
 let told: string[]
 let enabled: boolean
 let busy: string | undefined
+let gate: string | undefined
 let reviewCalls: number
 let review: DecisionReviewer
 let apps: App[]
@@ -178,6 +179,7 @@ async function boot(over: { worktree?: AppMergerDeps['worktree']; timeoutSec?: n
     enabled: () => enabled,
     hold: () => undefined,
     busy: () => busy,
+    gate: async () => gate,
     notifyArchitect: (_k, t) => void notices.push(t),
     notifyUser: async (_id, t) => void told.push(t),
     onChange: () => void pushed.push(ref.merger?.view().current?.progress),
@@ -231,6 +233,7 @@ beforeEach(async () => {
   pushed = []
   enabled = true
   busy = undefined
+  gate = undefined
   reviewCalls = 0
   review = async () => ({ verdict: 'ok', opinions: [], usage: [] })
 })
@@ -291,6 +294,18 @@ describe('合并与检查', () => {
     for (const t of [a, b, c, d]) await reaches(t.id, 'merged')
     const order = (await events.list()).filter((e) => e.kind === 'merge_result').map((e) => e.ref)
     expect(order).toEqual([d.id, c.id, a.id, b.id])
+  })
+
+  it('合并检查还没配置好（TK-723）：任务等着，不合入也不跑命令；配置好后自动继续', async () => {
+    gate = '合并检查还没配置好'
+    const t = await reviewTask('src/a.ts', 'a\n')
+    const before = main()
+    const a = await boot()
+    await waitFor(() => expect(JSON.stringify(a.merger.view())).toContain('合并检查还没配置好'))
+    expect([await status(t.id), main(), await ran()]).toEqual(['review', before, []])
+    gate = undefined
+    a.merger.kick()
+    await reaches(t.id, 'merged')
   })
 
   both('冲突：打回并列出文件，集成分支不动', async () => {
