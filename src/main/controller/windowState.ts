@@ -119,7 +119,7 @@ export class WindowStateService {
     await this.h.revealProject(slug, taskId)
   }
 
-  /** 状态窗口里点某条消息：在对应项目窗口打开任务 / 讨论，或滚动到主入口的那条消息（`#seq`）。 */
+  /** 状态窗口里点某条消息：在对应项目窗口打开任务 / 话题，或滚动到主入口的那条消息（`#seq`）。 */
   async openRunStatMessage(slug: string, ref: string): Promise<void> {
     validateSlug(slug)
     await this.h.revealProject(slug, ref)

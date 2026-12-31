@@ -28,7 +28,7 @@ test('分页：一次只显示一个分区，导航切页；设置页不显示�
   const page = app.window
   await openSettings()
   await expect(page.locator('.settings-panel')).toBeVisible()
-  // 右栏（讨论 / 任务 / Git）隐藏，内容区占满（TK-327）
+  // 右栏（话题 / 任务 / Git）隐藏，内容区占满（TK-327）
   await expect(page.locator('[data-testid="board-slot"]')).toHaveCount(0)
   // 说明不再重复「留空 = 2；留空 = 2」
   await expect(page.locator('[data-setting-id="sleepGuardNotBeforeHours"]')).not.toContainText('留空 = 2；留空 = 2')

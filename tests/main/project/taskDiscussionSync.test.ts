@@ -36,7 +36,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** 建讨论并推到指定状态（缺省 discussing / needs-user）。 */
+/** 建话题并推到指定状态（缺省 discussing / needs-user）。 */
 async function discussionIn(id: string, status?: DiscussionStatus): Promise<Discussion> {
   const n = Number(id.slice(2))
   const d = (await board.listDiscussions()).length >= n ? await board.getDiscussion(id) : await board.createDiscussion({ title: `讨论 ${id}`, body: '主题', needsUser: false, createdBy: 'p-architect' })
@@ -66,15 +66,15 @@ async function taskIn(status: Task['status'], assignee: string, discussions: str
 
 const appEntries = async (id: string): Promise<string[]> => bodiesBy(await board.getDiscussion(id), 'flagship')
 
-describe('任务 → 讨论同步：把关（本机看板 D-10 / TK-62）', () => {
-  it('关联着开着的讨论、负责人没回复过：拒绝，信息写明去哪条讨论回复、回复什么、之后再做什么', async () => {
+describe('任务 → 话题同步：把关（本机看板 D-10 / TK-62）', () => {
+  it('关联着开着的话题、负责人没回复过：拒绝，信息写明去哪条话题回复、回复什么、之后再做什么', async () => {
     await discussionIn('D-1')
     const t = await taskIn('in_progress', 'w', ['D-1'])
-    await expect(sync.assertAssigneeReplied(t, 'merge_request')).rejects.toThrow(/TK-\d+ 关联着开着的讨论 D-1，但任务负责人 w 回复过。请先用 discussion_reply\(D-1, …\) 写明结果.*再 merge_request/)
+    await expect(sync.assertAssigneeReplied(t, 'merge_request')).rejects.toThrow(/TK-\d+ 关联着开着的话题 D-1，但任务负责人 w 回复过。请先用 discussion_reply\(D-1, …\) 写明结果.*再 merge_request/)
     await expect(sync.assertAssigneeReplied(t, 'task_update')).rejects.toThrow(/再 task_update\(status="done"\)/)
   })
 
-  it('在其中一条开着的关联讨论里回复过就通过；别人的回复、接手之前的回复不算', async () => {
+  it('在其中一条开着的关联话题里回复过就通过；别人的回复、接手之前的回复不算', async () => {
     await discussionIn('D-1')
     await discussionIn('D-2', 'answered')
     const t = await taskIn('in_progress', 'w', ['D-1', 'D-2'])
@@ -94,7 +94,7 @@ describe('任务 → 讨论同步：把关（本机看板 D-10 / TK-62）', () =
     )
   })
 
-  it('只关联已定论 / 已关闭的讨论，或没有关联讨论：不设关（讨论里没有任何回复也通过）', async () => {
+  it('只关联已定论 / 已关闭的话题，或没有关联话题：不设关（话题里没有任何回复也通过）', async () => {
     await discussionIn('D-1', 'settled')
     await discussionIn('D-2', 'closed')
     const d3 = await discussionIn('D-3', 'discussing')
@@ -102,17 +102,17 @@ describe('任务 → 讨论同步：把关（本机看板 D-10 / TK-62）', () =
     await expect(sync.assertAssigneeReplied(t, 'merge_request')).resolves.toBeUndefined()
     await expect(sync.assertAssigneeReplied(t, 'task_update')).resolves.toBeUndefined()
     await expect(sync.assertAssigneeReplied(await taskIn('in_progress', 'w', []), 'merge_request')).resolves.toBeUndefined()
-    // 挂起等待的讨论也算关联
+    // 挂起等待的话题也算关联
     const blocked = await board.createTask({ title: '挂起', body: 'b', priority: 'P1', createdBy: 'p-architect' })
     await board.updateTask(blocked.id, 'p-architect', { status: 'blocked', waitFor: { discussions: [d3.id] } })
     const cur = await board.getTask(blocked.id)
-    // 挂起等待的讨论也算关联；挂起后负责人被清空，没有人算「回复过」，照常把关
+    // 挂起等待的话题也算关联；挂起后负责人被清空，没有人算「回复过」，照常把关
     await expect(sync.assertAssigneeReplied(cur, 'merge_request')).rejects.toThrow(/D-3，但任务还没有负责人，也没有人在里面回复过。请先用 discussion_reply\(D-3, …\)/)
   })
 })
 
-describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息（本机看板 D-10 / TK-62）', () => {
-  it('合并 / 标记完成：任何状态的关联讨论里都不写消息、状态不变；重复的事件不重复叫醒', async () => {
+describe('任务 → 话题同步：叫醒 Architect，不往话题里写消息（本机看板 D-10 / TK-62）', () => {
+  it('合并 / 标记完成：任何状态的关联话题里都不写消息、状态不变；重复的事件不重复叫醒', async () => {
     await discussionIn('D-1')
     await discussionIn('D-2', 'settled')
     await discussionIn('D-3', 'closed')
@@ -130,7 +130,7 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
     expect((await board.getDiscussion('D-3')).status).toBe('closed')
   })
 
-  it('叫醒 Architect：发一条消息，列出全部已定论 / 已关闭的关联讨论；开着的讨论不列入', async () => {
+  it('叫醒 Architect：发一条消息，列出全部已定论 / 已关闭的关联话题；开着的话题不列入', async () => {
     await discussionIn('D-1')
     await discussionIn('D-2', 'settled')
     await discussionIn('D-3', 'settled')
@@ -140,10 +140,10 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
     expect(calls).toEqual([
       `send p-architect task-discussion-finish:${t.id}:merged ${architectFinishMessage(t, 'merged', ['D-2', 'D-3', 'D-4'])}`
     ])
-    expect(calls[0]).toContain(`[flagship-event] ${t.id}《调研结论》已合并：它关联的讨论 D-2、D-3、D-4 已定论或已关闭。请在每条讨论里用 discussion_reply 回一句执行结果（不改变讨论状态、不改主题）。`)
+    expect(calls[0]).toContain(`[flagship-event] ${t.id}《调研结论》已合并：它关联的话题 D-2、D-3、D-4 已定论或已关闭。请在每条话题里用 discussion_reply 回一句执行结果（不改变话题状态、不改正文）。`)
   })
 
-  it('只关联开着的讨论：不叫醒 Architect', async () => {
+  it('只关联开着的话题：不叫醒 Architect', async () => {
     await discussionIn('D-1', 'needs-user')
     const t = await taskIn('done', 'w', ['D-1'])
     await sync.onFinished(t, 'done')
@@ -165,7 +165,7 @@ describe('任务 → 讨论同步：叫醒 Architect，不往讨论里写消息�
     expect(calls).toEqual([])
   })
 
-  it('被取消的任务不叫醒；被打回、没有关联讨论的同样什么都不做', async () => {
+  it('被取消的任务不叫醒；被打回、没有关联话题的同样什么都不做', async () => {
     await discussionIn('D-1', 'settled')
     const cancelled = await taskIn('cancelled', 'w', ['D-1'])
     expect(await sync.onFinished(cancelled, 'merged')).toEqual([])

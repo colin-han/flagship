@@ -6,7 +6,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 
-/** 小改动直改（D-122，TK-552）：Architect 用 MCP 工具发起并提交 → app 跑单元测试、开审查 → 用户点「合入」→ 主工作分支快进、讨论定论 → 可撤销。 */
+/** 小改动直改（D-122，TK-552）：Architect 用 MCP 工具发起并提交 → app 跑单元测试、开审查 → 用户点「合入」→ 主工作分支快进、话题定论 → 可撤销。 */
 
 let app: AppInstance
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
@@ -24,7 +24,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('发起直改 → 审查 → 合入 → 主工作分支快进、讨论定论，不产生任务', async () => {
+test('发起直改 → 审查 → 合入 → 主工作分支快进、话题定论，不产生任务', async () => {
   const page = app.window
   const repo = app.env.repoPath
   await createProjectViaUi(page, { name: 'Tau', repoPath: repo })

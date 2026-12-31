@@ -80,7 +80,7 @@ describe('previewKindByExt / isBindableFile', () => {
     expect(isImageFile('a.json')).toBe(false)
   })
 
-  it('能绑定讨论的文件（D-74 / D-151）：只有 md / html', () => {
+  it('能绑定话题的文件（D-74 / D-151）：只有 md / html', () => {
     expect(isBindableFile('a.md')).toBe(true)
     expect(isBindableFile('a.htm')).toBe(true)
     for (const p of ['a.ts', 'package.json', 'Makefile', 'a.png', 'a.svg']) expect(isBindableFile(p), p).toBe(false)
@@ -126,13 +126,13 @@ describe('不可见字符检查（D-7）', () => {
   })
 })
 
-describe('boundDiscussionOf（TK-489：点击已绑定讨论的文件直接打开讨论）', () => {
+describe('boundDiscussionOf（TK-489：点击已绑定话题的文件直接打开话题）', () => {
   const ds = [
     { id: 'D-1', repoPath: 'docs/a.md' },
     { id: 'D-2' },
     { id: 'D-3', repoPath: '' },
   ]
-  it('已绑定的文件引用 → 讨论 id；带行号也一样', () => {
+  it('已绑定的文件引用 → 话题 id；带行号也一样', () => {
     expect(boundDiscussionOf(fileRefOf('docs/a.md'), ds)).toBe('D-1')
     expect(boundDiscussionOf(fileRefOf('docs/a.md', 12), ds)).toBe('D-1')
   })
@@ -144,7 +144,7 @@ describe('boundDiscussionOf（TK-489：点击已绑定讨论的文件直接打�
     expect(boundDiscussionOf('file:./docs/a.md', ds)).toBe('D-1')
     expect(boundDiscussionOf(fileRefOf('docs/a.md'), [{ id: 'D-4', repoPath: './docs/a.md' }])).toBe('D-4')
   })
-  it('不是文件引用的 ref（讨论、任务等）→ undefined', () => {
+  it('不是文件引用的 ref（话题、任务等）→ undefined', () => {
     expect(boundDiscussionOf('D-1', ds)).toBeUndefined()
     expect(boundDiscussionOf('TK-3', ds)).toBeUndefined()
   })

@@ -288,7 +288,7 @@ export async function compareBranches(repo: string, a: string, b: string, deps: 
   return { a, b, ahead: left, behind: right, onlyA, onlyB }
 }
 
-/** 本地与远端分支名（供选择 git 主分支）；去掉 `origin/HEAD`。 */
+/** 本地与远端分支名（供选择 git 主工作分支）；去掉 `origin/HEAD`。 */
 export async function listBranches(repo: string, deps: GitDeps = realDeps): Promise<string[]> {
   const out = await deps.run(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])
   return out.split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.endsWith('/HEAD'))

@@ -11,7 +11,7 @@ import { USER } from './constants'
 
 /**
  * 「现在就做」（D-150，docs/requirements/dispatch.md §4.8）：用户要求跳过任务的等待。
- * 一律按提交时的最新状态重新核对：有不能跳过的就不动任务；讨论和写明的原因要用户确认过才跳过。
+ * 一律按提交时的最新状态重新核对：有不能跳过的就不动任务；话题和写明的原因要用户确认过才跳过。
  */
 export interface StartNowDeps {
   board: BoardStore
@@ -57,7 +57,7 @@ function applySkip(t: Task, items: readonly WaitItem[], schedule: TaskSchedule |
   if (kinds.has('phase')) t.phaseReleased = t.phase
   if (t.status === 'blocked') {
     const pending = items.filter((i) => i.kind === 'discussion').flatMap((i) => i.ref ?? [])
-    // 讨论之后的回复和结论仍要送到任务上
+    // 话题之后的回复和结论仍要送到任务上
     if (pending.length > 0) t.discussions = [...new Set([...(t.discussions ?? []), ...pending])]
     const keep = (t.blockedOn?.resources ?? []).filter((id) => items.some((i) => i.skip === 'auto' && i.key === `mutex:${id}`))
     if (keep.length > 0) t.blockedOn = { resources: keep }

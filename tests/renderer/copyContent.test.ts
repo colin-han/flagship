@@ -5,7 +5,7 @@ import { eventCopyMarkdown } from '../../src/renderer/messageMenu'
 
 const questions: FormQuestion[] = [{ id: 'q1', prompt: '用哪种颜色？', type: 'single', options: ['红', '蓝'], recommended: [1] }]
 
-describe('讨论内容的复制（TK-569）', () => {
+describe('话题内容的复制（TK-569）', () => {
   it('markdown：原文保留格式，图片保持引用写法', () => {
     const md = '## 标题\n\n    缩进代码\n\n- a\n- b\n\n![图 1](attachments/a.png)'
     expect(copyableBody(md)).toBe(md)
@@ -25,7 +25,7 @@ describe('讨论内容的复制（TK-569）', () => {
   })
 })
 
-describe('html 主题复制页面文字（TK-569）', () => {
+describe('html 正文复制页面文字（TK-569）', () => {
   it('不含标签、脚本、样式、注释和 head', () => {
     const html = '<!doctype html><html><head><title>标题栏</title><style>p{color:red}</style></head><body><!-- 注释 --><h1>方案</h1><p data-x="a>b">第一段 <b>加粗</b></p><script>const x = "<p>不要</p>"</script><ul><li>甲</li><li>乙</li></ul></body></html>'
     expect(htmlToText(html)).toBe('方案\n第一段 加粗\n甲\n乙')

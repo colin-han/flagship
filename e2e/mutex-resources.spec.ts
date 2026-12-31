@@ -11,7 +11,7 @@ import { waitForMcpConfig } from './helpers/mcpConfig'
  * 互斥资源界面（D-119，TK-545，docs/requirements/mutex-resources.md §5）：设置页新建 → 编辑 → 试运行 → 删除，
  * 以及一次完整流程：任务甲占用 → 任务乙申请后挂起、界面显示在等 → 甲释放 → 乙自动恢复并派单、显示正在使用。
  *
- * 会话是 claude 桩；worker / architect 调用 MCP 工具由测试用各会话的 --mcp-config 直接连 app 的 MCP 服务来代替。
+ * 会话是 claude 桩；worker / Architect 调用 MCP 工具由测试用各会话的 --mcp-config 直接连 app 的 MCP 服务来代替。
  */
 
 let app: AppInstance
@@ -35,7 +35,7 @@ async function mcp(session: string, tool: string, args: Record<string, unknown>)
   }
 }
 
-/** architect 的会话名（取它的 MCP 配置文件名）；配置随会话启动写出，等它出现 */
+/** Architect 的会话名（取它的 MCP 配置文件名）；配置随会话启动写出，等它出现 */
 async function architect(): Promise<string> {
   const dir = join(projectDir(), 'mcp')
   const find = (): string | undefined => (existsSync(dir) ? readdirSync(dir).find((f) => f.endsWith('architect.json')) : undefined)

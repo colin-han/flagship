@@ -4,7 +4,7 @@ import { DEFAULT_VERIFY_SLOT } from '@shared/verify'
 import { EMPTY_TIER_FORM, type VerifyGroupForm, type FullTestCommandForm, type MergeCheckTierForm, type MergeChecksForm } from '../mergeChecksLogic'
 
 /**
- * 合并前检查编辑器（TK-421）：默认命令、分档（名称 / glob / 命令）、补充说明。
+ * 合并检查编辑器（TK-421）：默认命令、分档（名称 / glob / 命令）、补充说明。
  * 项目设置页与新建项目表单共用；校验与提交由调用方处理（mergeChecksOfForm）。
  */
 export function MergeChecksEditor({ value, onChange, disabled, autoRelease, appMerge }: {

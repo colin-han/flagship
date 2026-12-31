@@ -19,7 +19,7 @@ export interface RunStatsDeps {
   listProjects: () => Promise<ProjectConfig[]>
   sessionName: (slug: string, role: string) => string
   eventLog: (projectDir: string) => Pick<EventLog, 'list'>
-  /** 讨论正文（判断「只答了表单」）；读不到返回 undefined */
+  /** 话题全文（判断「只答了表单」）；读不到返回 undefined */
   discussionBody: (slug: string, id: string) => Promise<string | undefined>
   now?: () => number
 }
@@ -66,13 +66,13 @@ export class RunStatsService {
         }
         out.push(...hit.threads)
       } catch {
-        // 没有审查数据的讨论目录，或正在写入
+        // 没有审查数据的话题目录，或正在写入
       }
     }
     return out
   }
 
-  /** 读讨论正文，返回「这条用户留言只答了表单」的判定。 */
+  /** 读话题全文，返回「这条用户留言只答了表单」的判定。 */
   private async formOnly(slug: string, messages: readonly StatMessage[]): Promise<NonNullable<MessageInput['isFormOnly']>> {
     const ids = new Set(messages.filter((m) => m.source === 'discussion' && m.repliedAt === undefined && m.noReply !== 'closed').map((m) => m.ref))
     const minutes = new Map<string, number[]>()

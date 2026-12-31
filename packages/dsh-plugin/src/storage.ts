@@ -43,7 +43,7 @@ export class DomainStorage implements StoragePort<BoardTask, PluginDiscussion, P
     return rowsWithPrefix(this.tables.discussions, this.prefix).sort(byId)
   }
   async getDiscussion(id: string): Promise<PluginDiscussion> {
-    return this.get(this.tables.discussions, id, '讨论')
+    return this.get(this.tables.discussions, id, '话题')
   }
   async putDiscussion(d: PluginDiscussion): Promise<void> {
     await this.tables.discussions.put(this.prefix + d.id, d)

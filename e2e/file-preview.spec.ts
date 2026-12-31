@@ -10,8 +10,8 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 文件引用与预览（TK-488）：任务正文 / 主入口时间线里指向主工作目录文件的引用可点击，详情面板只读预览；
- * 预览下输入即创建（或续到）与该文件关联的讨论。
- * 只有 md / html 能绑定讨论（D-151）；代码、图片等预览下输入新建带文件路径的普通讨论。
+ * 预览下输入即创建（或续到）与该文件关联的话题。
+ * 只有 md / html 能绑定话题（D-151）；代码、图片等预览下输入新建带文件路径的普通话题。
  */
 
 let app: AppInstance
@@ -89,7 +89,7 @@ test('其他文本文件：代码块预览并高亮指定行；点后退回到�
   await window.screenshot({ path: screenshotPath('488-file-preview-code-line') })
 })
 
-test('md 文件预览下输入：新建绑定该文件的讨论并切过去；再打开预览显示「已关联 D-n」', async () => {
+test('md 文件预览下输入：新建绑定该文件的话题并切过去；再打开预览显示「已关联 D-n」', async () => {
   const { window } = app
   await drawer().getByTestId('drawer-nav-back').click()
   await drawer().getByTestId('task-body').locator('a[data-ref="file:docs/spec.md"]').click()
@@ -107,7 +107,7 @@ test('md 文件预览下输入：新建绑定该文件的讨论并切过去；�
   await window.screenshot({ path: screenshotPath('488-file-preview-bound') })
 })
 
-test('代码文件预览下输入：新建带路径与行号的普通讨论，不绑定（D-151）', async () => {
+test('代码文件预览下输入：新建带路径与行号的普通话题，不绑定（D-151）', async () => {
   const { window } = app
   await drawer().getByTestId('drawer-nav-back').click()
   await drawer().getByTestId('task-body').locator('a[data-ref="file:src/code.ts:12"]').click()
@@ -121,7 +121,7 @@ test('代码文件预览下输入：新建带路径与行号的普通讨论，�
   await window.screenshot({ path: screenshotPath('638-code-file-plain-discussion') })
 })
 
-test('图片预览内联显示；图片预览下输入：新建引用它的普通讨论（图片不能绑定）', async () => {
+test('图片预览内联显示；图片预览下输入：新建引用它的普通话题（图片不能绑定）', async () => {
   const { window } = app
   await drawer().getByTestId('drawer-nav-back').click()
   await drawer().getByTestId('drawer-nav-back').click()
@@ -133,19 +133,19 @@ test('图片预览内联显示；图片预览下输入：新建引用它的普�
   await input.fill('这张图要不要更新')
   await input.press('Enter')
   await expect(drawer().locator('.drawer-title')).toContainText('这张图要不要更新', { timeout: 20_000 })
-  await expect(drawer()).toContainText('用户在预览文件 docs/diagram.png') // 主题引用图片路径（markdown 渲染后的行内代码）
+  await expect(drawer()).toContainText('用户在预览文件 docs/diagram.png') // 正文引用图片路径（markdown 渲染后的行内代码）
   await expect(drawer().getByTestId('repo-bar')).toHaveAttribute('data-bound', 'false')
   await window.screenshot({ path: screenshotPath('488-plain-discussion-created') })
 })
 
-test('主入口时间线：agent 消息里的文件引用可点击；文件已绑定讨论时直接打开该讨论（TK-489）', async () => {
+test('主入口时间线：agent 消息里的文件引用可点击；文件已绑定话题时直接打开该话题（TK-489）', async () => {
   const { window } = app
   const m = await callAsArchitect('message_to_user', { markdown: '规格在 `docs/spec.md`，请看。' })
   expect(m.isError, m.text).toBe(false)
   const link = window.getByTestId('timeline').locator('a[data-ref="file:docs/spec.md"]').last()
   await expect(link).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('488-timeline-file-link') })
-  // 上一个用例已把 docs/spec.md 绑定到讨论：点击直接打开讨论，不经过文件预览
+  // 上一个用例已把 docs/spec.md 绑定到话题：点击直接打开话题，不经过文件预览
   await link.click()
   await expect(drawer().getByTestId('discussion-meta-bar')).toBeVisible()
   await expect(drawer().locator('.drawer-title')).toContainText(/D-\d+/)
@@ -235,7 +235,7 @@ test('含不可见字符的文件：只显示原因与信息，没有输入框�
   await window.locator('[data-path="src/blob.ts"]').click()
   await expect(window.getByTestId('file-info-only')).toContainText('不可见字符')
   await expect(window.getByTestId('file-reply-input')).toHaveCount(0)
-  // 绑定条不会出现「发起讨论」相关输入；meta 区仍显示文件名与大小
+  // 绑定条不会出现「发起话题」相关输入；meta 区仍显示文件名与大小
   await expect(window.getByTestId('file-path')).toHaveText('src/blob.ts')
   await window.screenshot({ path: screenshotPath('488-binary-no-preview') })
 })

@@ -76,7 +76,7 @@ const UPGRADES: Readonly<Record<number, string>> = {}
 
 export type NewEvent = Omit<FlagshipEvent, 'seq' | 'ts'>
 
-/** 一次写入里的一条：只有事件、只有记录（讨论创建时自带的第一条），或两者合成一条。 */
+/** 一次写入里的一条：只有事件、只有记录（话题创建时自带的第一条），或两者合成一条。 */
 export interface NewItem {
   event?: NewEvent
   record?: Omit<LogRecord, 'replyTo'> & { replyToNo?: number }
@@ -154,7 +154,7 @@ const ROUTINE = `(${EVENT_KIND} = 'session_started' OR (${EVENT_KIND} = 'session
 
 /**
  * o 这一行就是消息「在哪里说的」（与 {@link homeOf} 同一规则）。
- * 提问新建讨论时，题目那条记录并进提问卡片（{@link IN_CARD}），不另算一条。
+ * 提问新建话题时，题目那条记录并进提问卡片（{@link IN_CARD}），不另算一条。
  */
 const IN_CARD = `(e.kind = 'question' AND o.no = 1 AND json_extract(e.data, '$.event') IS NULL
   AND EXISTS (SELECT 1 FROM entry_objects c JOIN entries q ON q.seq = c.seq WHERE c.object = o.object AND q.kind = 'question_to_user'))`
@@ -674,7 +674,7 @@ export class TimelineDb {
     return out
   }
 
-  /** 讨论记录：给编号只读这一个讨论，不给读全部。 */
+  /** 讨论记录：给编号只读这一个话题，不给读全部。 */
   discussionLogs(id?: string): Map<string, SplitLog['entries']> {
     return TimelineDb.group(this.logRows(id === undefined ? 'o.object GLOB ?' : 'o.object = ?', id ?? 'D-*'), (r: Row) => {
       const d = JSON.parse(r.data) as EntryData
@@ -694,7 +694,7 @@ export class TimelineDb {
 
   /**
    * 属于该对象、但不在它自己的讨论记录或留言里的消息：在别处的答复、促成它的对话、发给计划任务和 Monitor 的话。按时间先后。
-   * 用户从主入口发到讨论、任务里的话在记录里已有一份，不重复列出。
+   * 用户从主入口发到话题、任务里的话在记录里已有一份，不重复列出。
    */
   relatedMessages(object: string): { seq: number; ts: string; author: string; body: string; role: ObjectRole }[] {
     const rows = this.sql(
@@ -801,7 +801,7 @@ export class TimelineDb {
     const base: FlagshipEvent = event
       ? this.withLinks(event)
       : { seq: r.seq, ts: r.ts, actor: r.author, kind: record?.object.startsWith('TK-') ? 'task_commented' : 'discussion_replied', ...(record ? { ref: record.object } : {}), text: body }
-    // 提问卡片也放进它那个讨论的组
+    // 提问卡片也放进它那个话题的组
     const inCard = r.kind === 'question' && this.sql(`SELECT 1 FROM entry_objects o JOIN entries e ON e.seq = o.seq WHERE o.seq = ? AND ${IN_CARD}`).get(r.seq) !== undefined
     const home = r.type === 'message' ? homeOf(objects) : r.kind === 'question_to_user' ? objects.find((o) => o.role === 'about')?.object : undefined
     return {

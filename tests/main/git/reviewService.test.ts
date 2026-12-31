@@ -119,7 +119,7 @@ describe('读取改动', () => {
     expect(by['big.txt']).toMatchObject({ kind: 'large', note: expect.stringContaining('1 MB') })
     expect(by['big.txt']?.newText).toBeUndefined()
   })
-  it('分支不存在、没有改动时说明原因，不建讨论', async () => {
+  it('分支不存在、没有改动时说明原因，不建话题', async () => {
     const s = service()
     await expect(s.create({ title: 'x', body: '', branch: 'nope', actor: ARCH })).rejects.toThrow('分支 nope 不存在')
     await expect(s.create({ title: 'x', body: '', branch: 'quick/fix', actor: ARCH })).rejects.toThrow('没有改动')
@@ -127,7 +127,7 @@ describe('读取改动', () => {
   })
 })
 
-describe('审查讨论', () => {
+describe('审查话题', () => {
   it('建立后等用户；目标分支读项目设置；改动分两组；时间线只有一条事件', async () => {
     const { s, id } = await seed()
     const d = await board.getDiscussion(id)

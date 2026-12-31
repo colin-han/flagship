@@ -16,7 +16,7 @@ import { makeSplitRepo } from './splitRepo'
 
 /**
  * 「除发布与项目创建外，Flagship 不动仓库目录」的回归用例（本机看板 TK-48）：
- * 项目设置文件、图标、项目级 skill、巡检找嵌套仓库、自动更新的脚本，在「仓库目录检出 main、主工作分支 feature/x 在另一个 worktree」
+ * 项目设置文件、图标、项目级 skill、巡检找子仓库、自动更新的脚本，在「仓库目录检出 main、主工作分支 feature/x 在另一个 worktree」
  * 的项目里都只读写主工作目录，仓库目录的工作区与当前分支不变。真实 git 仓库上的用例，见 tests/helpers/timeouts.ts。
  */
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
@@ -203,14 +203,14 @@ describe('V3 项目级 skill：在主工作目录里扫', () => {
   })
 })
 
-describe('V4 巡检找嵌套仓库：在主工作目录里找', () => {
+describe('V4 巡检找子仓库：在主工作目录里找', () => {
   const service = (t: Rig): PatrolService => new PatrolService({ contexts: new Map([['demo', t.ctx]]), deps: {}, watchdog: { report: () => undefined } } as unknown as PatrolServiceHost)
 
   it(
-    '只在主工作分支的 worktree 里有的嵌套子仓库也参与「任务分支是否已合入」的判断',
+    '只在主工作分支的 worktree 里有的子仓库也参与「任务分支是否已合入」的判断',
     async () => {
       const t = await split()
-      // 嵌套子仓库只在主工作目录里（主工作分支的目录结构）；嵌套仓库与根仓库用同名的主工作分支，它的 task/x 还没合入
+      // 子仓库只在主工作目录里（主工作分支的目录结构）；子仓库与根仓库用同名的主工作分支，它的 task/x 还没合入
       const sub = join(t.integration, 'v6', 'sub')
       await fs.mkdir(sub, { recursive: true })
       const g = (...args: string[]): string => t.git(sub, ...args)

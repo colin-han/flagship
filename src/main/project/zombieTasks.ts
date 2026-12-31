@@ -15,7 +15,7 @@ export interface TaskLogEntry {
   text: string
 }
 
-/** 进展记录行：`- 2026-11-18 17:44 · flagship-worker-1：认领并开始执行`（本地时间，分钟精度）。 */
+/** 进展记录行：`- 2026-11-18 17:44 · flagship-worker-1：接受任务并开始执行`（本地时间，分钟精度）。 */
 const LOG_LINE = /^- (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) · ([^：\n]+)：(.*)$/
 
 export function parseTaskLog(body: string): TaskLogEntry[] {
@@ -47,7 +47,7 @@ const fmt = (ms: number): string => {
  * 找出疑似"僵尸"的执行中任务（TK-146）：某负责人名下有多个 in_progress 任务，其中有任务
  * "最近 quietMs 内既没有负责人自己的进展记录，也没有任务分支的新提交"，
  * 且负责人会话当前是 busy / idle（在做别的任务或空闲，不是离线）。
- * 活动只认负责人自己的记录：watchdog、task-manager、architect 写的备注不算（否则告警本身会让任务显得"活跃"）。
+ * 活动只认负责人自己的记录：watchdog、task-manager、Architect 写的备注不算（否则告警本身会让任务显得"活跃"）。
  */
 export function findZombieSuspects(opts: {
   tasks: readonly Task[]

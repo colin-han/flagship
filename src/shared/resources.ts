@@ -340,7 +340,7 @@ export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: str
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
 /**
- * 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含独占申请，或没有讨论 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。
+ * 挂起的任务是否「只在等这个资源」：结构化的 waitFor.resources 含独占申请，或没有话题 / 依赖未满足、自由文本原因里引用了该 XR 编号（旧任务）。
  * 本机计算资源只有一个，所以任务同时写着几个 XR-n 时拿到任意一个有效申请即可（已结束 / 撤回的不再挡住任务，TK-592）。
  * 同时在等的条件资源、互斥资源由调用方判断此刻是否满足 / 可取得。
  */
@@ -430,9 +430,9 @@ export type LockEffect =
   | { kind: 'windowEnd'; resource: string; request: ExclusiveRequest }
   /** 回到共享状态：因让出而挂起的任务恢复、暂缓的合并 / 停下的全量测试重新跑 */
   | { kind: 'release'; resource: string }
-  /** 可独占期结束时仍未批准的申请：顺延，通知申请方 architect */
+  /** 可独占期结束时仍未批准的申请：顺延，通知申请方 Architect */
   | { kind: 'pendingMissed'; resource: string; requests: ExclusiveRequest[] }
-  /** 申请对应的任务因别的原因挂起：本可独占期不为它让出机器，通知申请方 architect（每个可独占期一次，TK-509） */
+  /** 申请对应的任务因别的原因挂起：本可独占期不为它让出机器，通知申请方 Architect（每个可独占期一次，TK-509） */
   | { kind: 'taskSkipped'; resource: string; request: ExclusiveRequest; detail: string; windowEnd: number | null }
   /** 申请对应的任务已结束：申请收尾（done / cancelled），不让出（TK-509） */
   | { kind: 'requestEnded'; resource: string; request: ExclusiveRequest; taskStatus: string }

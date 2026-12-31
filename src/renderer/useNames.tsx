@@ -56,7 +56,7 @@ export function Who({ name, plain }: { name: string; plain?: boolean }): React.J
   )
 }
 
-/** 编号（`W-n` / `M-n` / `S-n`）→ 当前显示名：时间线 / 讨论里把 `@W-1` 渲染成 `@显示名 (W-1)`（TK-294）。 */
+/** 编号（`W-n` / `M-n` / `S-n`）→ 当前显示名：时间线 / 话题里把 `@W-1` 渲染成 `@显示名 (W-1)`（TK-294）。 */
 export function useMentionDisplay(): (id: string) => string | undefined {
   const projects = useStore((s) => s.projects)
   const slug = useStore((s) => s.currentSlug)
@@ -81,7 +81,7 @@ export function useHumanize(): (text: string) => string {
   }, [book, displayOf])
 }
 
-/** 当前项目里可被引用的对象（任务 / 讨论 / 阶段 / 计划任务 / worker / Monitor / 绑定文件）→ Markdown 引用链接用（TK-459）。 */
+/** 当前项目里可被引用的对象（任务 / 话题 / 阶段 / 计划任务 / worker / Monitor / 绑定文件）→ Markdown 引用链接用（TK-459）。 */
 export function useRefIndex(): RefIndex {
   const tasks = useStore((s) => s.tasks)
   const discussions = useStore((s) => s.discussions)

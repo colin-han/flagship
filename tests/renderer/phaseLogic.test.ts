@@ -96,9 +96,9 @@ describe('completionPrompt：阶段完成提示', () => {
 })
 
 describe('任务详情的阶段字段', () => {
-  it('P0 不受阶段限制；未来阶段的非 P0 暂不派发；其余无提示', () => {
+  it('P0 不受阶段限制；未来阶段的非 P0 暂不派单；其余无提示', () => {
     expect(taskPhaseNote(task('a', 'todo', 'P-3', 'P0'), phases)?.text).toBe('P0 不受阶段限制')
-    expect(taskPhaseNote(task('a', 'todo', 'P-3'), phases)?.text).toBe('未来期，暂不派发')
+    expect(taskPhaseNote(task('a', 'todo', 'P-3'), phases)?.text).toBe('未来期，暂不派单')
     expect(taskPhaseNote({ ...task('a', 'todo', 'P-3'), phaseReleased: 'P-3' }, phases)?.text).toBe('未来期，这个任务已放行')
     expect(taskPhaseNote(task('a', 'todo', 'P-2'), phases)).toBeNull()
     expect(taskPhaseNote(task('a', 'todo'), phases)).toBeNull()

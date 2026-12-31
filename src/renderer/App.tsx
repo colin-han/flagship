@@ -86,7 +86,7 @@ function Center(): React.JSX.Element {
             <ol className="onboarding-steps">
               <li>选一个本地 git 仓库，创建项目（确认主工作分支，团队的改动都合并到这里）。</li>
               <li>在主入口告诉团队你要做什么。</li>
-              <li>在右侧「讨论」里回答问题，在「任务」里看进度。</li>
+              <li>在右侧「话题」里回答问题，在「任务」里看进度。</li>
             </ol>
             <p className="hint">前提：已安装并登录 claude 命令行，仓库是 git 仓库。</p>
           </OnboardingCard>
@@ -132,7 +132,7 @@ export function App(): React.JSX.Element {
   useGlobalShortcuts()
   const projects = useStore((s) => s.projects)
   const currentSlug = useStore((s) => s.currentSlug)
-  // 全局设置页占满中栏与右栏（TK-327）：讨论 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
+  // 全局设置页占满中栏与右栏（TK-327）：话题 / 任务 / Git 与设置无关，隐藏后内容区放得下键值表格
   const settingsOpen = useStore((s) => s.settingsOpen)
   // 新建项目页：左右两栏完全不渲染（不是收起），中栏占满窗口；离开后按原来的折叠状态恢复（panelsCollapsed 不动）
   const newProjectOpen = useStore((s) => s.newProjectOpen)

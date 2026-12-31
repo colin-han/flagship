@@ -11,7 +11,7 @@ import { useHumanize } from '../useNames'
 import { DiscussionForm } from './DiscussionForm'
 import { Markdown } from './Markdown'
 
-/** 打开另一个任务 / 讨论的链接。 */
+/** 打开另一个任务 / 话题的链接。 */
 function RefLink({ id, children }: { id: string; children?: React.ReactNode }): React.JSX.Element {
   const openDetail = useStore((s) => s.openDetail)
   return (
@@ -100,7 +100,7 @@ export function SubtaskList({ t }: { t: Task }): React.JSX.Element | null {
   )
 }
 
-/** 尝试性父任务等确认时：验收结果、整体改动和三个选择（与确认讨论里是同一张表单）。 */
+/** 尝试性父任务等确认时：验收结果、整体改动和三个选择（与确认话题里是同一张表单）。 */
 export function MainConfirmCard({ t }: { t: Task }): React.JSX.Element | null {
   const tasks = useStore((s) => s.tasks)
   const discussion = useStore((s) => (t.main?.confirm === undefined ? undefined : s.discussions.find((d) => d.id === t.main?.confirm)))
@@ -112,7 +112,7 @@ export function MainConfirmCard({ t }: { t: Task }): React.JSX.Element | null {
       <div className="main-confirm-head">
         <span className="tag tag-needs-user">等你确认</span>
         <span>
-          确认讨论 <RefLink id={discussion.id} />
+          确认话题 <RefLink id={discussion.id} />
         </span>
       </div>
       {parsed.topic ? <Markdown>{humanize(parsed.topic)}</Markdown> : null}

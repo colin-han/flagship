@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 describe('文档识别（TK-339）', () => {
-  it('单文件、文件夹文档、多 md 文件夹递归、讨论文件排除、隐藏文件忽略', async () => {
+  it('单文件、文件夹文档、多 md 文件夹递归、话题文件排除、隐藏文件忽略', async () => {
     await put('top.md', '# 顶层文档')
     await put('top.discussion.json', '{}')
     await put('report/index.html', '<title>周报</title>')
@@ -42,7 +42,7 @@ describe('文档识别（TK-339）', () => {
     ])
   })
 
-  it('文件夹里只有一个 md（没有其他资源）也算文件夹文档；加上讨论文件后 id 不变', async () => {
+  it('文件夹里只有一个 md（没有其他资源）也算文件夹文档；加上话题文件后 id 不变', async () => {
     await put('guide/intro.md', '# 入门')
     expect((await scanArtifacts(root)).map((d) => d.id)).toEqual(['guide'])
     await put('guide/intro.discussion.json', '{}')

@@ -40,8 +40,8 @@ export function saveDismissed(storage: KvStorage | undefined, slug: string, id: 
 /** 「开始吧」卡片的示例输入：点击只填入主入口输入框，不发送。 */
 export const START_EXAMPLES = ['做一个待办事项应用，支持添加、完成和删除', '先读一下仓库，告诉我它现在能做什么、还缺什么', '把 README 里的安装步骤补完整'] as const
 
-/** Roadmap 为空时「让 architect 帮我规划阶段」预填的内容。 */
-export const ROADMAP_PLAN_PROMPT = '请根据项目目标和现有讨论，帮我把工作规划成几个阶段，每个阶段写清目标和完成标准。'
+/** 路线图为空时「让 Architect 帮我规划阶段」预填的内容。 */
+export const ROADMAP_PLAN_PROMPT = '请根据项目目标和现有话题，帮我把工作规划成几个阶段，每个阶段写清目标和完成标准。'
 
 /** 用户已经发过输入（有了第一条真实数据）：「开始吧」卡片自动消失。 */
 export const hasUserInput = (events: readonly Pick<FlagshipEvent, 'kind'>[]): boolean => events.some((e) => e.kind === 'user_input')
@@ -49,7 +49,7 @@ export const hasUserInput = (events: readonly Pick<FlagshipEvent, 'kind'>[]): bo
 /** 是否显示「开始吧」卡片：事件已加载、用户还没发过输入、没手动关闭。 */
 export const showStartCard = (loaded: boolean, events: readonly Pick<FlagshipEvent, 'kind'>[], dismissed: boolean): boolean => loaded && !hasUserInput(events) && !dismissed
 
-/** 是否显示 Roadmap 空态卡片：没有任何阶段、没手动关闭。 */
+/** 是否显示路线图空态卡片：没有任何阶段、没手动关闭。 */
 export const showRoadmapCard = (phaseCount: number, dismissed: boolean): boolean => phaseCount === 0 && !dismissed
 
 export interface WelcomeStep {
@@ -69,7 +69,7 @@ export const WELCOME_STEPS: readonly WelcomeStep[] = [
     title: '欢迎使用 Flagship',
     pose: 'wave',
     lines: [
-      'Flagship 把一个 git 仓库变成一支 Claude 团队：architect 负责设计，worker 写代码，reviewer 合并代码，triage 负责分诊。你只需要和「主入口」说话，不用盯着终端。',
+      'Flagship 把一个 git 仓库变成一支 Claude 团队：Architect 负责设计，worker 写代码，reviewer 合并代码，triage 负责分诊。你只需要和「主入口」说话，不用盯着终端。',
       '开始之前请确认：已经安装并登录 claude 命令行，并且有一个本地 git 仓库。'
     ]
   },
@@ -82,8 +82,8 @@ export const WELCOME_STEPS: readonly WelcomeStep[] = [
     title: '说出需求，回答问题',
     pose: 'think',
     lines: [
-      '在主入口用大白话描述你想做的事，triage 会交给合适的成员：需求和设计给 architect，看板上的简单操作给 task-manager。',
-      'architect 不确定时会在右侧「讨论」里向你提问（红色「等待回答」），点开回答即可。定论之后才会拆成任务，这是你最主要的操作。'
+      '在主入口用大白话描述你想做的事，triage 会交给合适的成员：需求和设计给 Architect，看板上的简单操作给 task-manager。',
+      'Architect 不确定时会在右侧「话题」里向你提问（红色「等待回答」），点开回答即可。定论之后才会拆成任务，这是你最主要的操作。'
     ]
   },
   {
@@ -91,7 +91,7 @@ export const WELCOME_STEPS: readonly WelcomeStep[] = [
     pose: 'celebrate',
     lines: [
       '右侧「任务」按 待派单 → 执行中 → 待合并 → 待发布 → 已完成 流转。你可以在任务详情里留言，worker 会逐条回复。',
-      '用 Roadmap 把相关任务归到「阶段」，当前阶段之外的任务暂不开工。需要你操作的事（回答讨论、批准 Monitor、确认配置修改）会以红色标签和角标提示，其余时间可以放着不管。'
+      '用路线图把相关任务归到「阶段」，当前阶段之外的任务暂不开工。需要你操作的事（回答话题、批准 Monitor、确认配置修改）会以红色标签和角标提示，其余时间可以放着不管。'
     ]
   }
 ]

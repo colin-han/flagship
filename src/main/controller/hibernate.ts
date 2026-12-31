@@ -132,7 +132,7 @@ export class HibernateService {
   }
 
   /**
-   * 用户在主入口 / 讨论回复框开始输入（窗口 → 项目）：预唤醒休眠中的 triage / architect / task-manager（TK-295）。
+   * 用户在主入口 / 话题回复框开始输入（窗口 → 项目）：预唤醒休眠中的 triage / Architect / task-manager（TK-295）。
    * 同项目 2 分钟内只触发一次；已在运行、被临时禁用、因额度限制挂起的会话不处理；失败只写日志。
    * 返回被唤醒的会话名。
    */

@@ -18,7 +18,7 @@ export interface DependencyState {
   satisfied: boolean
   /** 未满足的依赖（含不存在的），不含已取消的 */
   unmet: string[]
-  /** 已取消的依赖：视为阻塞，需 task-manager 上报 architect 裁决 */
+  /** 已取消的依赖：视为挂起，需 task-manager 上报 Architect 裁决 */
   cancelled: string[]
   /** 每个依赖的状态（不存在的为 undefined） */
   items: { id: string; status: TaskStatus | undefined }[]
@@ -42,7 +42,7 @@ export function dependencyState(task: Pick<Task, 'dependsOn'> & Partial<Pick<Tas
 export function dependencyLabel(task: Pick<Task, 'dependsOn'> & Partial<Pick<Task, 'parentId'>>, all: readonly DepInfo[]): string | undefined {
   if (!task.dependsOn?.length) return undefined
   const s = dependencyState(task, all)
-  const state = s.cancelled.length > 0 ? `已阻塞：${s.cancelled.join('、')} 已取消` : s.satisfied ? '已满足' : `未满足：等待 ${s.unmet.join('、')}`
+  const state = s.cancelled.length > 0 ? `已挂起：${s.cancelled.join('、')} 已取消` : s.satisfied ? '已满足' : `未满足：等待 ${s.unmet.join('、')}`
   return `⛓ 依赖 ${task.dependsOn.join(', ')}（${state}）`
 }
 

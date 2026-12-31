@@ -34,7 +34,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** 用真实的写入函数走一遍任务与讨论的流转，返回记下的事件。 */
+/** 用真实的写入函数走一遍任务与话题的流转，返回记下的事件。 */
 async function boardEvents(): Promise<FlagshipEvent[]> {
   const events: FlagshipEvent[] = []
   log.on('event', (e) => void events.push(e))
@@ -117,7 +117,9 @@ function conclusions(events: FlagshipEvent[]) {
   }
 }
 
-const textOnly = (events: FlagshipEvent[]): FlagshipEvent[] => events.map((e) => ({ ...e, action: undefined }))
+/** 只有文字的记录是旧版本写的：当时「话题」叫「讨论」。 */
+const oldWording = (text: string): string => text.replace(/^创建话题：/, '创建讨论：').replace(/^回复话题 /, '回复讨论 ')
+const textOnly = (events: FlagshipEvent[]): FlagshipEvent[] => events.map((e) => ({ ...e, text: oldWording(e.text), action: undefined }))
 /** 带 action 的事件把显示文字全换掉。 */
 const reworded = (events: FlagshipEvent[]): FlagshipEvent[] => events.map((e) => (e.action ? { ...e, text: `改过的文案 ${e.seq}` } : e))
 
@@ -132,7 +134,7 @@ describe('事件的结构化动作', () => {
     const withAction = events.filter((e) => e.action)
     expect(withAction.length).toBeGreaterThan(25)
     for (const e of withAction) {
-      const legacy = eventAction({ kind: e.kind, text: e.text })
+      const legacy = eventAction({ kind: e.kind, text: oldWording(e.text) })
       expect({ text: e.text, action: legacy }).toEqual({ text: e.text, action: e.action })
     }
   })

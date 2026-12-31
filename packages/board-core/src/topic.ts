@@ -1,18 +1,18 @@
-// 讨论主题（html 主题）的纯规则（D-108 M0，自 Flagship 的 discussionTopic 抽出）：主文件与布局、路径校验、大小上限、摘要。
+// 话题正文（html 正文）的纯规则（D-108 M0，自 Flagship 的 discussionTopic 抽出）：主文件与布局、路径校验、大小上限、摘要。
 // 读写目录由宿主负责。
 
 /**
- * html 主题的主文件与布局（D-73，TK-382 / TK-384）：topic/ 顶层有且只有一个主文件，扩展名决定布局。
+ * html 正文的主文件与布局（D-73，TK-382 / TK-384）：topic/ 顶层有且只有一个主文件，扩展名决定布局。
  * - `index.slide.html`：固定 16:9（钉在详情面板顶部，宽度撑满、高度 = 宽 × 9/16）；
  * - `index.html`：流式（高度自动等于内容高度，由 app 在提供时注入上报高度的脚本）。
- * md 主题一律是流式，没有主文件。
+ * md 正文一律是流式，没有主文件。
  */
 export const TOPIC_MAIN_FLOW = 'index.html'
 export const TOPIC_MAIN_SLIDE = 'index.slide.html'
 export const TOPIC_MAIN_FILES: readonly string[] = [TOPIC_MAIN_FLOW, TOPIC_MAIN_SLIDE]
 
 /**
- * 旧的 text 主题（D-151 起只读）：主题是一份文本文件的原文，topic/ 里只有一个 `index.txt`。
+ * 旧的 text 正文（D-151 起只读）：正文是一份文本文件的原文，topic/ 里只有一个 `index.txt`。
  */
 export const TOPIC_MAIN_TEXT = 'index.txt'
 
@@ -72,8 +72,8 @@ const decodeEntities = (s: string): string =>
 const oneLine = (s: string): string => decodeEntities(s).replace(/\s+/g, ' ').trim()
 
 /**
- * html 主题在讨论正文主题位置的自动摘要：`<title>` 加去掉标签后的前 500 字（纯文本，单行）。
- * 以「【html 主题】」开头，保证任何情况下都不会在行首出现 markdown 标题而干扰 `## 讨论记录` 的切分。
+ * html 正文时话题 `body` 正文位置的自动摘要：`<title>` 加去掉标签后的前 500 字（纯文本，单行）。
+ * 以「【html 正文】」开头，保证任何情况下都不会在行首出现 markdown 标题而干扰 `## 讨论记录` 的切分。
  */
 export function topicSummary(html: string): string {
   const title = oneLine(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '')
@@ -85,5 +85,5 @@ export function topicSummary(html: string): string {
   )
   const chars = Array.from(text)
   const body = chars.length > TOPIC_SUMMARY_CHARS ? `${chars.slice(0, TOPIC_SUMMARY_CHARS).join('')}…` : text
-  return `【html 主题】${title}${body ? `\n\n${body}` : ''}`.trim()
+  return `【html 正文】${title}${body ? `\n\n${body}` : ''}`.trim()
 }

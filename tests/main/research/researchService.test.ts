@@ -127,7 +127,7 @@ beforeEach(async () => {
 })
 
 describe('派出与送达', () => {
-  it('立即返回编号；用户在主入口收到一份完整回答，Lead 的报告随下一条用户消息一起、排在前面，各只有一份', async () => {
+  it('立即返回编号；用户在主入口收到一份完整回答，Architect 的报告随下一条用户消息一起、排在前面，各只有一份', async () => {
     const seq = await ask('这个功能怎么实现的')
     expect(await service.start({ question: '功能怎么实现的', background: '看 src', inputSeq: seq })).toContain('已派出 R-1')
     const c = await until(1)
@@ -155,7 +155,7 @@ describe('派出与送达', () => {
     expect(await leftovers()).toEqual([])
   })
 
-  it('在讨论、任务里提的问题：回到原处，不改讨论状态；任务不能留言时发到主入口', async () => {
+  it('在话题、任务里提的问题：回到原处，不改话题状态；任务不能留言时发到主入口', async () => {
     const d = await board.createDiscussion({ title: '议题', body: 'b', createdBy: 'demo-architect', needsUser: true })
     const t = await board.createTask({ title: 't', body: 'b', priority: 'P1', createdBy: 'demo-architect', level: 3 } as Parameters<BoardStore['createTask']>[0])
     await service.start({ question: '讨论里的问题', inputSeq: await ask('q', d.id) })
@@ -172,7 +172,7 @@ describe('派出与送达', () => {
     expect(await readFile(join(dir, 'research-usage.jsonl'), 'utf8')).toContain(`"ref":"${t.id}"`)
   })
 
-  it('要 Lead 决定的、没查成的、没有用户消息的：立即送达 Lead；没查成时用户收到「已转」的先行答复', async () => {
+  it('要 Architect 决定的、没查成的、没有用户消息的：立即送达 Architect；没查成时用户收到「已转」的先行答复', async () => {
     await service.start({ question: 'a', inputSeq: await ask('a') })
     ;(await until(1)).finish(answer({ needs: '要不要改默认值' }))
     await waitFor(() => expect(written.at(-1)).toContain('需要你处理：要不要改默认值'))
@@ -307,7 +307,7 @@ it('恢复的会话报累计用量：只记这一次多出来的', () => {
 })
 
 describe('取消、超时、重启', () => {
-  it('用户取消：运行结束，用户那条消息有答复，Lead 随下一条消息知道；Lead 自己取消的不再通知', async () => {
+  it('用户取消：运行结束，用户那条消息有答复，Architect 随下一条消息知道；Architect 自己取消的不再通知', async () => {
     await service.start({ question: 'a', inputSeq: await ask('a') })
     const c = await until(1)
     await service.cancel('R-1', 'user')
@@ -326,7 +326,7 @@ describe('取消、超时、重启', () => {
     expect(await leftovers()).toEqual([])
   })
 
-  it('超时：Lead 收到原因', async () => {
+  it('超时：Architect 收到原因', async () => {
     await service.start({ question: 'a', inputSeq: await ask('a') })
     ;(await until(1)).fail(new OneShotError('调研超时（超过 600 秒）', true))
     await waitFor(() => expect(written.at(-1)).toContain('调研超时'))

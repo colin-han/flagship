@@ -25,17 +25,17 @@ import { topicMainOfDir, type TopicFile, type TopicFileInput } from '../store/di
 import { lastCommitOf, listRepoDocs, readRepoHtml, readRepoText, repoFileState, symlinkProblem, textFileProblem, worktreeBlocked, type RepoFileState } from './repoGit'
 
 /**
- * 讨论入库（D-74，docs/requirements/discussion-repo.md）：讨论绑定仓库里的一个文件。
- * - 没有草稿时主题跟随文件：app 发现文件版本变化就把内容镜像成讨论的一个新主题版本（来源写提交号），数据目录里因此始终留有最后一版；
- * - agent 改主题只存本机并标记草稿，**定论时**由 app 在主工作目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
- * - 改路径由 app `git mv` 并提交；解除绑定后讨论保留当时的主题。
+ * 话题入库（D-74，docs/requirements/discussion-repo.md）：话题绑定仓库里的一个文件。
+ * - 没有草稿时正文跟随文件：app 发现文件版本变化就把内容镜像成话题的一个新正文版本（来源写提交号），数据目录里因此始终留有最后一版；
+ * - agent 改正文只存本机并标记草稿，**定论时**由 app 在主工作目录持锁写文件并提交一次；文件被别人改过则不覆盖、定论失败；
+ * - 改路径由 app `git mv` 并提交；解除绑定后话题保留当时的正文。
  * 文件版本以主工作分支的提交为准，内容从**主工作目录**（检出主工作分支的目录，本机看板 TK-47）读写；写入沿用 Artifact 的锁（artifactGit）。
  * 主工作目录不一定是 `repoPath`：仓库目录检出的是仓库默认分支、主工作分支检出在另一个 worktree 的项目里两者不同，
  * 所以每个操作开始时都重新解析一次（`git worktree list --porcelain`，见 git/integrationDir.ts），主工作分支换了位置下一次操作就跟过去。
- * 主工作目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开讨论）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「主工作目录尚未创建」，轮询只记日志。
+ * 主工作目录还没创建时（TK-531）：写操作（绑定 / 入库 / 移动 / 按文件开话题）经 ensureIntegration 按需建出它（复用 ensureWorktree）；读路径（@ 补全、路径检查、轮询）报「主工作目录尚未创建」，轮询只记日志。
  * 主工作目录检出的不是主工作分支这类不会自己消失的原因，withArtifactLock 立即报错，不退避等待。
  *
- * 只能绑定 md / html 文档（D-151）。旧讨论里绑定的其他文件只能查看和解除绑定：不跟随文件、不写回。
+ * 只能绑定 md / html 文档（D-151）。旧话题里绑定的其他文件只能查看和解除绑定：不跟随文件、不写回。
  */
 
 export const REPO_POLL_MS = 5000
@@ -43,7 +43,7 @@ export const REPO_POLL_MS = 5000
 export const REPO_RETRY_MS = 30_000
 /** 还没能读到文件内容时 repoSeen 的占位值（不等于任何哈希，下次检查时会镜像） */
 export const SEEN_PENDING = 'pending'
-/** app 以这个身份记录来自仓库的主题版本 */
+/** app 以这个身份记录来自仓库的正文版本 */
 export const REPO_ACTOR = 'flagship'
 
 export interface RepoDocDeps {
@@ -54,7 +54,7 @@ export interface RepoDocDeps {
   now: () => number
   setTimer: (fn: () => void, ms: number) => unknown
   clearTimer: (t: unknown) => void
-  /** 讨论的主题 / 绑定状态有变化（推给界面刷新看板） */
+  /** 话题的正文 / 绑定状态有变化（推给界面刷新看板） */
   onChange: () => void
   log?: (m: string) => void
   pollMs?: number
@@ -67,7 +67,7 @@ export interface RepoDocDeps {
 
 export type TopicInput = { format: 'md'; content: string } | { format: 'html'; files: readonly TopicFileInput[] }
 
-const unsupported = (id: string, path: string): string => `讨论 ${id} 绑定的 ${path} 不是 md / html 文档，只能查看（D-151）；要继续用这个讨论，先解除绑定`
+const unsupported = (id: string, path: string): string => `话题 ${id} 绑定的 ${path} 不是 md / html 文档，只能查看（D-151）；要继续用这个话题，先解除绑定`
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const exists = (p: string): Promise<boolean> =>
   stat(p).then(
@@ -97,7 +97,7 @@ function clearRepoFields(doc: Discussion): void {
   delete doc.topicSource
 }
 
-/** 进入草稿：已定论的讨论重新打开（保持「已定论 ⇒ 没有未入库的草稿」）。 */
+/** 进入草稿：已定论的话题重新打开（保持「已定论 ⇒ 没有未入库的草稿」）。 */
 function enterDraft(doc: Discussion, base: string): void {
   doc.repoDraft = true
   doc.repoBase = base
@@ -116,7 +116,7 @@ export class RepoDocService {
   /** 上次建立索引时的主工作目录 */
   private indexRepo: string | undefined
   private retryAt: number | undefined
-  /** 有没有已绑定的讨论（没有时轮询什么都不做，不起 git 进程） */
+  /** 有没有已绑定的话题（没有时轮询什么都不做，不起 git 进程） */
   private hasBound = false
   /** 本次操作解析出的主工作目录（串行操作入口、files / repoVersion 开始时刷新） */
   private loc: IntegrationLocation | undefined
@@ -134,7 +134,7 @@ export class RepoDocService {
       } catch (e) {
         throw new Error(`无法创建主工作目录（${this.loc.dir}，主工作分支 ${this.branch} 的 worktree）：${errText(e)}`, { cause: e })
       }
-      this.d.log?.(`[讨论入库] 已创建主工作目录 ${this.loc.dir}（主工作分支 ${this.branch}）`)
+      this.d.log?.(`[话题入库] 已创建主工作目录 ${this.loc.dir}（主工作分支 ${this.branch}）`)
       this.loc = await resolve()
     }
     return this.loc
@@ -155,7 +155,7 @@ export class RepoDocService {
     return this.d.cfg().mainBranch
   }
 
-  /** 串行执行（同一讨论的绑定 / 镜像 / 入库不交错） */
+  /** 串行执行（同一话题的绑定 / 镜像 / 入库不交错） */
   private serial<T>(fn: () => Promise<T>, opts: { create?: boolean } = {}): Promise<T> {
     const run = async (): Promise<T> => {
       await this.locate(opts.create)
@@ -182,7 +182,7 @@ export class RepoDocService {
   // ---------- 路径校验 ----------
 
   /**
-   * 校验绑定路径（规则 + 符号链接 + 一份文件只能绑定一个讨论 + 内容里的不可见字符）；selfId = 正在改路径的讨论（不算冲突）。
+   * 校验绑定路径（规则 + 符号链接 + 一份文件只能绑定一个话题 + 内容里的不可见字符）；selfId = 正在改路径的话题（不算冲突）。
    * 绑定、改路径、discussion_create(repoPath)、主入口 @ 文件都经过这里。
    */
   async checkPath(raw: string, selfId?: string): Promise<{ path: string; kind: ArtifactKind }> {
@@ -197,31 +197,31 @@ export class RepoDocService {
     if (problem) throw new Error(problem)
     if ((await subRepoOf(this.repo, norm.path)) !== undefined) throw new Error(`${norm.path}：${SUB_REPO_NO_DISCUSSION}`)
     if ((await this.d.git.git(this.repo, ['check-ignore', '-q', '--', norm.path])).code === 0) throw new Error(`${norm.path}：${IGNORED_NO_DISCUSSION}`)
-    // 含不可见字符的文件不能作为主题。文件不存在 = 新建
+    // 含不可见字符的文件不能作为正文。文件不存在 = 新建
     const content = await textFileProblem(this.repo, norm.path)
-    if (content) throw new Error(`${norm.path} ${content}，不能转为讨论`)
+    if (content) throw new Error(`${norm.path} ${content}，不能转为话题`)
     const other = await this.boundTo(norm.path)
-    if (other && other.id !== selfId) throw new Error(`${norm.path} 已绑定讨论 ${other.id}《${other.title}》：一份文件只对应一个讨论，请在 ${other.id} 里继续`)
+    if (other && other.id !== selfId) throw new Error(`${norm.path} 已绑定话题 ${other.id}《${other.title}》：一份文件只对应一个话题，请在 ${other.id} 里继续`)
     return norm
   }
 
-  /** 绑定了这个文件的讨论（路径比较不区分大小写：macOS 文件系统默认不区分）。 */
+  /** 绑定了这个文件的话题（路径比较不区分大小写：macOS 文件系统默认不区分）。 */
   async boundTo(path: string): Promise<Discussion | undefined> {
     const key = path.toLowerCase()
     return (await this.d.board.listDiscussions()).find((x) => x.repoPath?.toLowerCase() === key)
   }
 
-  // ---------- 镜像：主题跟随文件 ----------
+  // ---------- 镜像：正文跟随文件 ----------
 
   /**
-   * 把仓库里的文件内容写成讨论的一个新主题版本（来源写提交号）。主工作目录现在读不了时返回 false（稍后重试）。
+   * 把仓库里的文件内容写成话题的一个新正文版本（来源写提交号）。主工作目录现在读不了时返回 false（稍后重试）。
    * patch 在同一次写入里修改绑定字段。
    */
   private async mirror(id: string, path: string, kind: ArtifactKind, st: RepoFileState, reason: string, opts: { patch: (doc: Discussion) => void; silent: boolean; actor: string }): Promise<boolean> {
     const paths = this.pathsOf(path, st)
     const blocked = await worktreeBlocked(this.repo, this.branch, paths, this.d.git)
     if (blocked) {
-      this.d.log?.(`[讨论入库] ${id} 暂时读不了 ${path}：${blocked}`)
+      this.d.log?.(`[话题入库] ${id} 暂时读不了 ${path}：${blocked}`)
       return false
     }
     const commit = await lastCommitOf(this.repo, this.branch, paths, this.d.git)
@@ -252,7 +252,7 @@ export class RepoDocService {
     return true
   }
 
-  /** 检查一个已绑定讨论的文件版本，有变化就处理（§3.1 / §3.2）；返回讨论是否有变化。 */
+  /** 检查一个已绑定话题的文件版本，有变化就处理（§3.1 / §3.2）；返回话题是否有变化。 */
   private async syncOne(d: Discussion): Promise<boolean> {
     const path = d.repoPath
     if (!path) return false
@@ -260,7 +260,7 @@ export class RepoDocService {
     if (!kind) return false
     const st = await this.state(path, kind)
     if (st.hash === (d.repoSeen ?? '')) return false
-    // 文件已不在：主题保留最后一版；草稿期间文件变了：只记下新版本（界面提示「仓库里的文件已有更新」）
+    // 文件已不在：正文保留最后一版；草稿期间文件变了：只记下新版本（界面提示「仓库里的文件已有更新」）
     if (!st.exists || d.repoDraft) {
       await this.d.board.patchDiscussion(d.id, (doc) => {
         doc.repoSeen = st.hash
@@ -268,18 +268,18 @@ export class RepoDocService {
       return true
     }
     try {
-      const done = await this.mirror(d.id, path, kind, st, '主题随仓库文件更新', { patch: () => undefined, silent: true, actor: REPO_ACTOR })
+      const done = await this.mirror(d.id, path, kind, st, '正文随仓库文件更新', { patch: () => undefined, silent: true, actor: REPO_ACTOR })
       if (!done) this.retryAt = this.d.now() + REPO_RETRY_MS
       return done
     } catch (e) {
-      this.d.log?.(`[讨论入库] ${d.id} 镜像 ${path} 失败：${errText(e)}`)
+      this.d.log?.(`[话题入库] ${d.id} 镜像 ${path} 失败：${errText(e)}`)
       return false
     }
   }
 
   /**
    * 检查全部已绑定的文件（项目打开时、主工作分支前进后——合并 / 发布同步 / app 自己写入——都会走到这里）。
-   * 返回有变化的讨论数。
+   * 返回有变化的话题数。
    */
   sync(): Promise<number> {
     return this.serial(async () => {
@@ -289,7 +289,7 @@ export class RepoDocService {
       this.hasBound = bound.length > 0
       // 主工作目录还没创建（项目刚建、worktree 还没建）：现在没有文件可跟，等它出现后的下一次主工作分支变化再检查
       if (!this.loc?.exists) {
-        this.d.log?.(`[讨论入库] ${integrationDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
+        this.d.log?.(`[话题入库] ${integrationDirMissing({ dir: this.loc?.dir ?? '', branch: this.branch })}`)
         return 0
       }
       let n = 0
@@ -297,7 +297,7 @@ export class RepoDocService {
         try {
           if (await this.syncOne(x)) n++
         } catch (e) {
-          this.d.log?.(`[讨论入库] 检查 ${x.id} 的文件失败：${errText(e)}`)
+          this.d.log?.(`[话题入库] 检查 ${x.id} 的文件失败：${errText(e)}`)
         }
       }
       if (n > 0) this.d.onChange()
@@ -305,14 +305,14 @@ export class RepoDocService {
     })
   }
 
-  /** 读取前刷新单个讨论（discussion_get：没有草稿时主题取文件内容）。失败只记日志。 */
+  /** 读取前刷新单个话题（discussion_get：没有草稿时正文取文件内容）。失败只记日志。 */
   refresh(id: string): Promise<void> {
     return this.serial(async () => {
       try {
         const d = await this.d.board.getDiscussion(id)
         if (await this.syncOne(d)) this.d.onChange()
       } catch (e) {
-        this.d.log?.(`[讨论入库] 刷新 ${id} 失败：${errText(e)}`)
+        this.d.log?.(`[话题入库] 刷新 ${id} 失败：${errText(e)}`)
       }
     })
   }
@@ -327,15 +327,15 @@ export class RepoDocService {
       const d = await this.d.board.getDiscussion(id)
       let text: string
       if (rawPath === null) {
-        if (!d.repoPath) throw new Error(`讨论 ${id} 没有绑定仓库文件`)
+        if (!d.repoPath) throw new Error(`话题 ${id} 没有绑定仓库文件`)
         await this.d.board.patchDiscussion(id, clearRepoFields, { touch: true })
-        text = `已解除 ${id} 与 ${d.repoPath} 的绑定：文件留在仓库，讨论保留当前主题，不再同步`
+        text = `已解除 ${id} 与 ${d.repoPath} 的绑定：文件留在仓库，话题保留当前正文，不再同步`
       } else {
-        if (d.review) throw new Error(`${id} 是审查讨论，不能绑定仓库文件`)
+        if (d.review) throw new Error(`${id} 是审查话题，不能绑定仓库文件`)
         const { path, kind } = await this.checkPathIn(rawPath, id)
         this.hasBound = true
         if (!d.repoPath) text = await this.bindFresh(d, path, kind, actor)
-        else if (d.repoPath === path) throw new Error(`讨论 ${id} 已经绑定 ${path}`)
+        else if (d.repoPath === path) throw new Error(`话题 ${id} 已经绑定 ${path}`)
         else text = await this.changePath(d, path, kind)
       }
       this.index = undefined
@@ -350,11 +350,11 @@ export class RepoDocService {
     const topic = await this.d.board.currentTopic(d.id)
     const empty = topic.format === 'md' && topic.content.trim() === ''
     if (!empty && topic.format !== kind) {
-      const how = `请换一个扩展名相符的路径，或先把主题改成 ${kind} 格式`
-      throw new Error(`讨论 ${d.id} 的主题是 ${topic.format} 格式，不能绑定 ${kind} 文件 ${path}；${how}`)
+      const how = `请换一个扩展名相符的路径，或先把正文改成 ${kind} 格式`
+      throw new Error(`话题 ${d.id} 的正文是 ${topic.format} 格式，不能绑定 ${kind} 文件 ${path}；${how}`)
     }
     if (!st.exists) {
-      // 文件不存在：现有主题（可以为空）成为草稿，定论时新建文件
+      // 文件不存在：现有正文（可以为空）成为草稿，定论时新建文件
       await this.d.board.patchDiscussion(
         d.id,
         (doc) => {
@@ -366,11 +366,11 @@ export class RepoDocService {
       )
       // 文件在主工作目录里但没提交到主工作分支：按「不存在」处理（定论时不会覆盖它），把原因说清楚
       if (await exists(join(this.repo, ...path.split('/'))))
-        return `已绑定 ${path}：主工作目录里有这个文件，但还没有提交到 ${this.branch}，主题暂时不能显示它的内容。请先把它提交到 ${this.branch}，再用 discussion_update_topic(discardDraft=true) 让主题回到文件；在那之前当前主题是草稿，定论不会覆盖未提交的文件`
-      return `已绑定 ${path}（文件还不存在）：当前主题是草稿，定论时由 app 新建文件并提交`
+        return `已绑定 ${path}：主工作目录里有这个文件，但还没有提交到 ${this.branch}，正文暂时不能显示它的内容。请先把它提交到 ${this.branch}，再用 discussion_update_topic(discardDraft=true) 让正文回到文件；在那之前当前正文是草稿，定论不会覆盖未提交的文件`
+      return `已绑定 ${path}（文件还不存在）：当前正文是草稿，定论时由 app 新建文件并提交`
     }
     if (empty) {
-      // 文件存在、讨论还没有主题：主题直接显示文件内容，没有草稿
+      // 文件存在、话题还没有正文：正文直接显示文件内容，没有草稿
       const setPath = (doc: Discussion): void => {
         doc.repoPath = path
         delete doc.repoDraft
@@ -385,11 +385,11 @@ export class RepoDocService {
           doc.repoSeen = SEEN_PENDING
         })
         this.retryAt = this.d.now() + REPO_RETRY_MS
-        return `已绑定 ${path}：主工作目录暂时读不了（正在合并或有未提交的改动），主题稍后自动显示文件内容`
+        return `已绑定 ${path}：主工作目录暂时读不了（正在合并或有未提交的改动），正文稍后自动显示文件内容`
       }
-      return `已绑定 ${path}：主题显示文件内容，没有草稿`
+      return `已绑定 ${path}：正文显示文件内容，没有草稿`
     }
-    // 文件存在、讨论已有主题：内容相同则直接跟随文件，否则现有主题成为草稿
+    // 文件存在、话题已有正文：内容相同则直接跟随文件，否则现有正文成为草稿
     if (topic.format === 'md' && !(await worktreeBlocked(this.repo, this.branch, [path], this.d.git))) {
       const file = (await readRepoText(this.repo, path)).replace(/\r\n/g, '\n').trim()
       if (file === topic.content) {
@@ -403,7 +403,7 @@ export class RepoDocService {
           },
           { touch: true }
         )
-        return `已绑定 ${path}：主题与文件内容相同，没有草稿`
+        return `已绑定 ${path}：正文与文件内容相同，没有草稿`
       }
     }
     await this.d.board.patchDiscussion(
@@ -415,7 +415,7 @@ export class RepoDocService {
       },
       { touch: true }
     )
-    return `已绑定 ${path}（文件已存在）：当前主题成为草稿（未入库），定论时写进文件；定论前请确认草稿包含了文件里要保留的内容`
+    return `已绑定 ${path}（文件已存在）：当前正文成为草稿（未入库），定论时写进文件；定论前请确认草稿包含了文件里要保留的内容`
   }
 
   /** 改路径（§2.4）：文件存在时在主工作分支上 git mv 并立即提交；文件不在时只改指向。 */
@@ -489,7 +489,7 @@ export class RepoDocService {
   // ---------- 草稿 ----------
 
   /**
-   * 更新主题（discussion_update_topic）：没绑定的讨论照旧；绑定了的只存本机并标记草稿（第一次进入草稿时记下 repoBase）。
+   * 更新正文（discussion_update_topic）：没绑定的话题照旧；绑定了的只存本机并标记草稿（第一次进入草稿时记下 repoBase）。
    * 上次定论因文件被别人改过而失败后，这次更新表示「已把两边合到一起」：比较基准改为当时告知的文件版本（内容没变也接受）。
    */
   async updateTopic(id: string, author: string, input: TopicInput, reason: string): Promise<{ discussion: Discussion; draft: boolean; reopened: boolean }> {
@@ -501,7 +501,7 @@ export class RepoDocService {
       if (!path) return { discussion: await this.d.board.updateTopic(id, author, input, reason), draft: false, reopened: false }
       const kind = repoDocKind(path)
       if (!kind) throw new Error(unsupported(id, path))
-      if (input.format !== kind) throw new Error(`讨论 ${id} 绑定的是 ${kind} 文件 ${path}，主题必须用 ${kind} 格式（要换格式请先用 discussion_bind 改到扩展名相符的路径）`)
+      if (input.format !== kind) throw new Error(`话题 ${id} 绑定的是 ${kind} 文件 ${path}，正文必须用 ${kind} 格式（要换格式请先用 discussion_bind 改到扩展名相符的路径）`)
       const base = d.repoConflict ?? (d.repoDraft ? (d.repoBase ?? '') : (d.repoSeen ?? ''))
       const reopened = d.status === 'settled'
       const patch = (doc: Discussion): void => enterDraft(doc, base)
@@ -521,18 +521,18 @@ export class RepoDocService {
     })
   }
 
-  /** 放弃草稿（§3.2）：主题回到跟随文件。文件不存在时没有可回到的版本，拒绝。 */
+  /** 放弃草稿（§3.2）：正文回到跟随文件。文件不存在时没有可回到的版本，拒绝。 */
   discardDraft(id: string, actor: string): Promise<Discussion> {
     return this.serial(async () => {
       const d = await this.d.board.getDiscussion(id)
       const path = d.repoPath
-      if (!path) throw new Error(`讨论 ${id} 没有绑定仓库文件`)
-      if (!d.repoDraft) throw new Error(`讨论 ${id} 没有草稿`)
+      if (!path) throw new Error(`话题 ${id} 没有绑定仓库文件`)
+      if (!d.repoDraft) throw new Error(`话题 ${id} 没有草稿`)
       const kind = repoDocKind(path)
       if (!kind) throw new Error(unsupported(id, path))
       const st = await this.state(path, kind)
       if (!st.exists) throw new Error(`${path} 在仓库里不存在，没有可以回到的版本；要放弃这份草稿请解除绑定（discussion_bind(id, null)）或改路径`)
-      const done = await this.mirror(id, path, kind, st, '放弃草稿，主题回到仓库文件', {
+      const done = await this.mirror(id, path, kind, st, '放弃草稿，正文回到仓库文件', {
         patch: (doc) => {
           delete doc.repoDraft
           delete doc.repoBase
@@ -552,11 +552,11 @@ export class RepoDocService {
   /**
    * 定论前入库（§3.3，由 BoardStore.beforeSettle 调用）：没有绑定或没有草稿时什么都不做。
    * 取写入锁 → 比较文件当前版本与 repoBase（不同则不覆盖，抛错）→ 写文件 → 只提交涉及的路径 → 清除草稿标记。
-   * 任何一步失败都抛错：讨论不进入 settled，草稿保留。
+   * 任何一步失败都抛错：话题不进入 settled，草稿保留。
    */
   async commitDraft(id: string): Promise<void> {
     const d0 = await this.d.board.getDiscussion(id)
-    // 旧讨论绑定了其他文件（D-151）：照常定论，但不写回文件
+    // 旧话题绑定了其他文件（D-151）：照常定论，但不写回文件
     if (!d0.repoPath || !d0.repoDraft || !repoDocKind(d0.repoPath)) return
     await this.serial(() =>
       this.withLock(async () => {
@@ -574,12 +574,12 @@ export class RepoDocService {
           this.d.onChange()
           if (!st.exists) {
             throw new Error(
-              `定论失败，草稿没有入库：${path} 在草稿期间已被删除或移走，讨论状态未变、草稿保留。下一步三选一：① 仍按草稿重新创建这个文件——再调用一次 discussion_update_topic（内容不变也可以）确认后重新定论；② 文件被移到了别处——discussion_bind 改到新路径；③ 不再入库——discussion_bind(id, null) 解除绑定`
+              `定论失败，草稿没有入库：${path} 在草稿期间已被删除或移走，话题状态未变、草稿保留。下一步三选一：① 仍按草稿重新创建这个文件——再调用一次 discussion_update_topic（内容不变也可以）确认后重新定论；② 文件被移到了别处——discussion_bind 改到新路径；③ 不再入库——discussion_bind(id, null) 解除绑定`
             )
           }
           const commit = await lastCommitOf(repo, this.branch, this.pathsOf(path, st), this.d.git)
           throw new Error(
-            `定论失败，草稿没有入库：${path} 在草稿期间已被${commit ? `提交 ${commit} ` : '别的提交'}修改，为避免覆盖没有写入；讨论状态未变、草稿保留。下一步：① 读取主工作目录里最新的 ${path}（主工作分支 ${this.branch}）；② 把文件里的修改合进主题，调用 discussion_update_topic（草稿已经包含这些修改时内容不变也要调用一次，表示已合并）；③ 重新定论`
+            `定论失败，草稿没有入库：${path} 在草稿期间已被${commit ? `提交 ${commit} ` : '别的提交'}修改，为避免覆盖没有写入；话题状态未变、草稿保留。下一步：① 读取主工作目录里最新的 ${path}（主工作分支 ${this.branch}）；② 把文件里的修改合进正文，调用 discussion_update_topic（草稿已经包含这些修改时内容不变也要调用一次，表示已合并）；③ 重新定论`
           )
         }
         const title = oneLine(d.title)
@@ -595,7 +595,7 @@ export class RepoDocService {
           commitList.push(rel)
         }
         const topic = await this.d.board.currentTopic(id)
-        if (topic.format !== kind) throw new Error(`定论失败：讨论 ${id} 的主题是 ${topic.format} 格式，与绑定的 ${kind} 文件 ${path} 不符`)
+        if (topic.format !== kind) throw new Error(`定论失败：话题 ${id} 的正文是 ${topic.format} 格式，与绑定的 ${kind} 文件 ${path} 不符`)
         const problem = await symlinkProblem(repo, path)
         if (problem) throw new Error(`定论失败：${problem}`)
         // 绑定之后这个位置才挂上子仓库的情况：不能往子仓库里写，也不能把它加进主仓库
@@ -607,10 +607,10 @@ export class RepoDocService {
         if (topic.format === 'md') {
           mainData = `${topic.content}\n`
         } else {
-          // 走到这里只可能是 html：上面已核对主题格式与文件类型一致（md / html）
-          if (topic.format !== 'html') throw new Error(`定论失败：讨论 ${id} 的主题格式不受支持`)
+          // 走到这里只可能是 html：上面已核对正文格式与文件类型一致（md / html）
+          if (topic.format !== 'html') throw new Error(`定论失败：话题 ${id} 的正文格式不受支持`)
           const main = await topicMainOfDir(topic.dir)
-          if (!main) throw new Error(`定论失败：讨论 ${id} 的 html 主题缺少主文件`)
+          if (!main) throw new Error(`定论失败：话题 ${id} 的 html 正文缺少主文件`)
           const files = await readDirFiles(topic.dir)
           mainData = (files.find((f) => f.path === main.main) as TopicFile).data
           resources = files.filter((f) => f.path !== main.main)
@@ -620,7 +620,7 @@ export class RepoDocService {
             const dirTaken = dir === '' || (await this.d.git.git(repo, ['rev-parse', '--verify', '-q', `${this.branch}:${dir}`])).code === 0 || (await exists(join(repo, dir)))
             if (st.exists || dirTaken) {
               throw new Error(
-                `定论失败，草稿没有入库：主题带 ${resources.length} 个资源文件，但 ${dir || '仓库根目录'} 不是这份文档的专用文件夹（带资源的 html 要独占一个文件夹，顶层只有这一个 md / html）。请用 discussion_bind 把路径改到一个新的文件夹（如 ${dir ? `${dir}/` : ''}${repoBaseName(path).replace(/\.[^.]+$/, '').replace(/\.slide$/, '')}/${repoBaseName(path)}），或去掉资源后再定论`
+                `定论失败，草稿没有入库：正文带 ${resources.length} 个资源文件，但 ${dir || '仓库根目录'} 不是这份文档的专用文件夹（带资源的 html 要独占一个文件夹，顶层只有这一个 md / html）。请用 discussion_bind 把路径改到一个新的文件夹（如 ${dir ? `${dir}/` : ''}${repoBaseName(path).replace(/\.[^.]+$/, '').replace(/\.slide$/, '')}/${repoBaseName(path)}），或去掉资源后再定论`
               )
             }
           }
@@ -629,7 +629,7 @@ export class RepoDocService {
         }
         const scope = st.folder || resources.length > 0 ? [repoDirOf(path)] : [path]
         const blocked = await worktreeBlocked(repo, this.branch, scope, this.d.git)
-        if (blocked) throw new Error(`定论失败，草稿没有入库：${blocked}。请先处理主工作目录里的这些改动（或稍后重试），讨论状态未变、草稿保留`)
+        if (blocked) throw new Error(`定论失败，草稿没有入库：${blocked}。请先处理主工作目录里的这些改动（或稍后重试），话题状态未变、草稿保留`)
         let commit: string | undefined
         try {
           await put(path, mainData)
@@ -642,7 +642,7 @@ export class RepoDocService {
           commit = await commitPaths(repo, commitList, `docs(discussion): ${id} ${title}`, this.d.git)
         } catch (e) {
           await this.rollback(written, created, removals)
-          throw new Error(`定论失败，草稿没有入库：写入或提交 ${path} 出错：${errText(e)}。讨论状态未变、草稿保留`, { cause: e })
+          throw new Error(`定论失败，草稿没有入库：写入或提交 ${path} 出错：${errText(e)}。话题状态未变、草稿保留`, { cause: e })
         }
         const after = await this.state(path, kind)
         await this.d.board.patchDiscussion(id, (doc) => {
@@ -667,7 +667,7 @@ export class RepoDocService {
       if (written.length + removed.length > 0) await this.d.git.git(repo, ['--literal-pathspecs', 'reset', '-q', '--', ...written, ...removed])
       if (tracked.length > 0) await this.d.git.git(repo, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', ...tracked])
     } catch (e) {
-      this.d.log?.(`[讨论入库] 回滚主工作目录失败：${errText(e)}`)
+      this.d.log?.(`[话题入库] 回滚主工作目录失败：${errText(e)}`)
     }
   }
 
@@ -688,7 +688,7 @@ export class RepoDocService {
 
   // ---------- @ 文件 ----------
 
-  /** 主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（缓存；主工作分支前进或主工作目录换位置后失效）。索引取自主工作目录的 `git ls-files`（本机看板 TK-47）。 */
+  /** 主工作分支上被 git 跟踪、可以绑定话题的 md / html 文档（缓存；主工作分支前进或主工作目录换位置后失效）。索引取自主工作目录的 `git ls-files`（本机看板 TK-47）。 */
   async files(): Promise<string[]> {
     // 主工作目录换了位置（主工作分支被检出到别的 worktree）后缓存作废：与上次解析结果不同就重读
     const repo = await this.locateRepo()
@@ -698,7 +698,7 @@ export class RepoDocService {
     return this.index
   }
 
-  /** @ 文件补全：按路径模糊匹配；已绑定讨论的带上 D-n 与状态；输入像一个新文件的路径（looksLikeNewFilePath）但文件不存在时给出「新建文档」项。 */
+  /** @ 文件补全：按路径模糊匹配；已绑定话题的带上 D-n 与状态；输入像一个新文件的路径（looksLikeNewFilePath）但文件不存在时给出「新建文档」项。 */
   async searchFiles(query: string, limit = 30): Promise<RepoFileSearch> {
     const q = query.trim()
     const all = await this.files()
@@ -718,8 +718,8 @@ export class RepoDocService {
   }
 
   /**
-   * 用户 @ 了一个文件（§4）：已绑定讨论 → 返回它；否则新建讨论并绑定（标题取文档标题，用户的话是第一条评论，状态 discussing，订阅者为 architect）。
-   * 文件不存在时主题为空，由 architect 起草。
+   * 用户 @ 了一个文件（§4）：已绑定话题 → 返回它；否则新建话题并绑定（标题取文档标题，用户的话是第一条评论，状态 discussing，订阅者为 Architect）。
+   * 文件不存在时正文为空，由 Architect 起草。
    */
   async openForFile(rawPath: string, comment: string, subscriber: string, input?: MainInput): Promise<{ discussion: Discussion; created: boolean; /** 新建时，用户那条话的编号 */ seq: number; fileExists: boolean; uncommitted?: boolean; bindError?: string }> {
     const norm = normalizeRepoPath(rawPath)
@@ -731,7 +731,7 @@ export class RepoDocService {
       const st = await this.state(path, kind)
       // 标题：md 第一个一级标题 / html <title>
       let title = repoDocTitle(path, '')
-      // 文件在主工作目录里但还没提交到主工作分支：标题照样取文档标题，主题要等它提交后才能显示
+      // 文件在主工作目录里但还没提交到主工作分支：标题照样取文档标题，正文要等它提交后才能显示
       const uncommitted = !st.exists && (await exists(join(this.repo, ...path.split('/'))))
       if (st.exists || uncommitted) {
         const text = await readRepoText(this.repo, path).catch(() => undefined)
@@ -749,7 +749,7 @@ export class RepoDocService {
         onSaved: (n) => (seq = n)
       })
       this.hasBound = true
-      // 讨论已建好（用户的话已记下）：绑定失败不丢讨论，把原因带给 architect 处理
+      // 话题已建好（用户的话已记下）：绑定失败不丢话题，把原因带给 Architect 处理
       const bindError = await this.bindFresh(created, path, kind, REPO_ACTOR).then(
         () => undefined,
         (e: unknown) => errText(e)
@@ -766,12 +766,12 @@ export class RepoDocService {
   start(): void {
     if (this.started) return
     this.started = true
-    void this.sync().catch((e: unknown) => this.d.log?.(`[讨论入库] 启动检查失败：${errText(e)}`))
+    void this.sync().catch((e: unknown) => this.d.log?.(`[话题入库] 启动检查失败：${errText(e)}`))
     const pollMs = Math.max(this.d.pollMs ?? REPO_POLL_MS, 1000)
     const poll = (): void => {
       this.pollTimer = this.d.setTimer(() => {
         void this.tick()
-          .catch((e: unknown) => this.d.log?.(`[讨论入库] 轮询失败：${errText(e)}`))
+          .catch((e: unknown) => this.d.log?.(`[话题入库] 轮询失败：${errText(e)}`))
           .finally(() => {
             if (this.started) poll()
           })

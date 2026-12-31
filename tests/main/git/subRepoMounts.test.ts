@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: HEAVY_GIT_TIMEOUT_MS, hookTimeout: HEAVY_GIT_TIMEOUT
 
 /**
  * 主工作目录里补齐登记过的子仓库（TK-667）。子仓库本体在 reviewer 目录之外的仓库目录里没有时，从会话目录找它的本体：
- * 这里本体是 shared/web，worker 目录里是它的 worktree，工作分支 develop 被 reviewer 目录占着；主工作目录 repo 里没有它。
+ * 这里本体是 shared/web，worker 会话目录里是它的 worktree，工作分支 develop 被 reviewer 目录占着；主工作目录 repo 里没有它。
  */
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 

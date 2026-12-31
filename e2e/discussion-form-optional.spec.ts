@@ -6,7 +6,7 @@ import { screenshotPath } from './helpers/env'
 import { readTimeline } from './helpers/timeline'
 
 /**
- * 讨论表单的选填题（TK-404）：一道必答单选 + 一道选填 text 题，只答必答题就能提交；
+ * 话题表单的选填题（TK-404）：一道必答单选 + 一道选填 text 题，只答必答题就能提交；
  * 选填题题干带「（选填）」、没作答不标红；提交后的答复里选填题显示「（未作答）」，已作答表单只读回显。
  */
 

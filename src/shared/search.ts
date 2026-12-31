@@ -1,6 +1,6 @@
 /**
  * ⌘P 全局搜索（D-59 / TK-320）：主进程与界面共用的类型和纯函数。
- * 主进程把当前项目的任务、讨论、agent、Monitor、scheduler、阶段整理成 {@link SearchDoc}（含拼音首字母，见 main/search），
+ * 主进程把当前项目的任务、话题、agent、Monitor、计划任务、阶段整理成 {@link SearchDoc}（含拼音首字母，见 main/search），
  * 查询时调用 {@link searchDocs} 得到分组、排序后的结果与命中片段。这里不依赖拼音库，界面只引用类型与常量。
  */
 
@@ -9,7 +9,7 @@ export const SEARCH_KINDS = ['task', 'discussion', 'agent', 'monitor', 'schedule
 export const SEARCH_TABS = ['all', ...SEARCH_KINDS] as const
 export type SearchKind = (typeof SEARCH_KINDS)[number]
 export type SearchTab = (typeof SEARCH_TABS)[number]
-export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '讨论', agent: 'agent', monitor: 'Monitor', scheduler: 'scheduler', phase: '阶段', doc: '文档', setting: '设置', command: '操作' }
+export const SEARCH_KIND_LABEL: Record<SearchTab, string> = { all: '全部', task: '任务', discussion: '话题', agent: 'agent', monitor: 'Monitor', scheduler: '计划任务', phase: '阶段', doc: '文档', setting: '设置', command: '操作' }
 
 /** 「全部」页签下每组最多显示的条数 */
 export const GROUP_LIMIT = 5
@@ -19,7 +19,7 @@ export const TAB_LIMIT = 200
 export const RECENT_LIMIT = 10
 
 /**
- * 动作：detail = 在详情抽屉打开 target（任务 / 讨论 / 设置 / scheduler / 阶段）；terminal = 中栏打开会话终端（target 为会话名）；
+ * 动作：detail = 在详情抽屉打开 target（任务 / 话题 / 设置 / 计划任务 / 阶段）；terminal = 中栏打开会话终端（target 为会话名）；
  * setting = 打开设置页定位到 target（`global:<id>` / `project:<id>`）；command = 执行操作 target（commandCatalog 的 id）
  */
 export interface SearchAction {
@@ -28,7 +28,7 @@ export interface SearchAction {
   target: string
 }
 
-/** 历史记录的一条（进展记录 / 留言 / 讨论回复）：label 如“进展记录 · 11-25” */
+/** 历史记录的一条（进展记录 / 留言 / 话题回复）：label 如“进展记录 · 11-25” */
 export interface SearchHistoryEntry {
   label: string
   text: string
@@ -41,7 +41,7 @@ const TIER_RANK: Record<SearchTier, number> = { id: 0, name: 1, title: 2, conten
 /** 一个可搜索对象（主进程构建）。 */
 export interface SearchDoc {
   kind: SearchKind
-  /** 唯一键（同类内）：任务 / 讨论 / scheduler / 阶段为编号，agent / Monitor 为会话名 */
+  /** 唯一键（同类内）：任务 / 话题 / 计划任务 / 阶段为编号，agent / Monitor 为会话名 */
   key: string
   /** 显示用编号：TK-1 / D-2 / W-3 / M-1 / S-2 / P-1；没有编号的 infra 会话为角色名 */
   label: string
@@ -49,20 +49,20 @@ export interface SearchDoc {
   num?: number
   /** 子任务所属父任务的 key：命中子任务时父任务一起列出 */
   parentKey?: string
-  /** 名字（agent / Monitor / scheduler 显示名、阶段名）与其拼音首字母（小写） */
+  /** 名字（agent / Monitor / 计划任务显示名、阶段名）与其拼音首字母（小写） */
   name?: string
   nameInitials?: string
-  /** 标题（任务 / 讨论）与其拼音首字母（小写） */
+  /** 标题（任务 / 话题）与其拼音首字母（小写） */
   title?: string
   titleInitials?: string
-  /** 内容（任务正文、讨论问题陈述、Monitor 处理要求、scheduler 模板）与其位置名（如“正文”） */
+  /** 内容（任务正文、话题正文、Monitor 处理要求、计划任务模板）与其位置名（如“正文”） */
   content?: string
   contentLabel?: string
   /** 只参与匹配、不显示的词（说明、同义词及其拼音首字母） */
   keywords?: string
   /** 结果行右侧显示的位置或快捷键 */
   location?: string
-  /** 历史记录（进展记录、留言、讨论回复） */
+  /** 历史记录（进展记录、留言、话题回复） */
   history?: SearchHistoryEntry[]
   /** 已结束（已完成 / 已合并 / 已发布 / 已取消 / 已归档 / 已定论）：同档内排在后面 */
   done: boolean

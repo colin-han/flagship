@@ -7,7 +7,7 @@ import { MONITOR_REF_PREFIX, WORKER_REF_PREFIX } from './components/labels'
 
 /**
  * 详情里的对象引用（TK-459）：把 Markdown 文本里出现的 `TK-n` / `D-n` / `P-n` / `W-n` / `M-n` / `S-n`、
- * worker 与 Monitor 的当前显示名、已绑定讨论的仓库文件路径识别出来，变成可点击的链接。
+ * worker 与 Monitor 的当前显示名、已绑定话题的仓库文件路径识别出来，变成可点击的链接。
  * 只链接**当前项目里实际存在**的对象；代码块 / 行内代码 / 已有链接里的文本不处理（见 remarkRefLinks）。
  * 纯函数，数据由调用方（useRefIndex）从 store 里取。
  */
@@ -29,7 +29,7 @@ export interface RefIndex {
   ids: ReadonlyMap<string, RefTarget>
   /** 显示名（区分大小写，按长度降序）→ 目标 */
   names: readonly { name: string; target: RefTarget }[]
-  /** 绑定讨论的仓库文件路径 → 目标（点击打开绑定的讨论） */
+  /** 绑定话题的仓库文件路径 → 目标（点击打开绑定的话题） */
   files: readonly { path: string; target: RefTarget }[]
 }
 

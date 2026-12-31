@@ -6,7 +6,7 @@ import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 
 /**
- * 合并前检查（TK-421 / D-81 q1）：新建项目表单里可选填写，项目设置「合并检查」分区可读回、修改、清空；
+ * 合并检查（TK-421 / D-81 q1）：新建项目表单里可选填写，项目设置「合并检查」分区可读回、修改、清空；
  * 保存后写进 project.json，并渲染进 reviewer 提示词。
  * 开关（TK-723）：打开后由 Architect 提交命令，用户在确认卡上允许、app 试跑通过才写进设置。
  */
@@ -34,7 +34,7 @@ const projectFile = (): string => join(app.env.dataDir, 'projects', 'mu', 'proje
 const readCfg = (): Saved => JSON.parse(readFileSync(projectFile(), 'utf8')) as Saved
 const reviewerPrompt = (): string => readFileSync(join(app.env.dataDir, 'projects', 'mu', 'prompts', 'reviewer.md'), 'utf8')
 
-test('新建项目：填写合并前检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
+test('新建项目：填写合并检查（含一个分档）后创建，写入配置与 reviewer 提示词', async () => {
   const page = app.window
   await page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' }).click()
   await ensureManualNewProjectForm(page)
@@ -61,7 +61,7 @@ test('新建项目：填写合并前检查（含一个分档）后创建，写�
 
   expect(readCfg().mergeChecks).toEqual({ commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: ['yarn lint'] }] })
   const prompt = reviewerPrompt()
-  expect(prompt).toContain('## 合并前检查（项目设置）')
+  expect(prompt).toContain('## 合并检查（项目设置）')
   expect(prompt).toContain('yarn lint\nyarn test')
   expect(prompt).toContain('分档「docs-only」')
 })
@@ -142,7 +142,7 @@ test('项目设置：读回已有的合并检查，修改后保存，再清空�
   await bar.getByRole('button', { name: '保存' }).click()
   await expect(bar).toContainText('✓ 已保存')
   await expect.poll(() => readCfg().mergeChecks).toBeUndefined()
-  await expect.poll(() => reviewerPrompt()).toContain('**未声明**合并前检查')
+  await expect.poll(() => reviewerPrompt()).toContain('**未声明**合并检查')
 })
 
 test('打开开关：Architect 提交，用户允许后试跑；没跑起来保持关闭，改好后才生效', async () => {

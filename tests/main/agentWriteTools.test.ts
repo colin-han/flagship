@@ -192,12 +192,12 @@ describe('调用方校验（全部写入类工具）', () => {
     ['flagship_model_upsert', { defaultModelProvider: 'claude-official' }],
     ['flagship_secret_set', { name: 'GLM_TOKEN', value: SECRET }]
   ]
-  it('非 architect 一律被拒，不进入确认；架构师传其他项目也被拒', async () => {
+  it('非 Architect 一律被拒，不进入确认；Architect 传其他项目也被拒', async () => {
     const e = make()
     for (const [tool, args] of tools) {
       const denied = await e.call(tool, { ...args, reason: R }, 'alpha-worker-2')
       expect(denied.isError, tool).toBe(true)
-      expect(denied.text, tool).toContain('仅 architect 可用')
+      expect(denied.text, tool).toContain('仅 Architect 可用')
       if (tool !== 'flagship_project_create') {
         const cross = await e.call(tool, { ...args, reason: R, project: 'beta' })
         expect(cross.isError, tool).toBe(true)
@@ -257,7 +257,7 @@ describe('flagship_project_update', () => {
   })
 })
 
-describe('flagship_project_update：合并前检查（TK-421）', () => {
+describe('flagship_project_update：合并检查（TK-421）', () => {
   const mergeChecks = { commands: [' yarn lint ', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: [] }], notes: 'n' }
 
   const S = '合并前跑 lint 和测试。'
@@ -283,7 +283,7 @@ describe('flagship_project_update：合并前检查（TK-421）', () => {
     expect(req.level).toBe('R2')
     const op = req.ops.find((o) => o.field === 'mergeChecks')
     expect(op?.warn).toBe(true)
-    expect(op?.fieldLabel).toBe('合并前检查')
+    expect(op?.fieldLabel).toBe('合并检查')
     expect(op?.after).toEqual({ commands: ['yarn lint', 'yarn test'], tiers: [{ name: 'docs-only', when: ['docs/**'], commands: [] }], notes: 'n' })
     expect((await e.decide(req.id, true, true)).status).toBe('approved')
     expect(e.svc.grants()).toHaveLength(0)
@@ -581,7 +581,7 @@ describe('SecretVault', () => {
 })
 
 describe('flagship_project_archive：归档前沟通（§11）', () => {
-  it('有 architect 的项目：确认弹窗写明只发起归档请求、不会立即归档；没有 architect 照旧', async () => {
+  it('有 Architect 的项目：确认弹窗写明只发起归档请求、不会立即归档；没有 Architect 照旧', async () => {
     const base = { project: () => ({ slug: 'alpha', name: 'Alpha' }) as ProjectConfig, isClosedOrArchived: () => ({ closed: false, archived: false }) }
     const via = await planProjectArchive({ ...base, archiveViaRequest: () => true } as unknown as MiscDeps, true)
     expect(via[0].after).toContain('发起归档请求（不会立即归档）')

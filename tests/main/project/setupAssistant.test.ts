@@ -652,7 +652,7 @@ describe('setup_* MCP 工具', () => {
       // 全部设置（TK-481）：成功后摘要带出；格式不合法返回错误且不改草案
       const all = await call('setup_settings', { releaseBranch: 'release', worktreeRoot: '/wt/demo', worktreeSetup: './boot.sh', modelProfile: '', slug: 'demo-x', icon: { name: 'Rocket', color: '#3b6fd8' }, mergeChecks: { commands: ['yarn lint'] }, mergeChecksSummary: '合并前跑 lint。' })
       expect(all.isError).toBeFalsy()
-      expect(all.content[0].text).toMatch(/发布分支：release[\s\S]*worktree 根目录：\/wt\/demo[\s\S]*合并前检查：默认档 1 条命令/)
+      expect(all.content[0].text).toMatch(/发布分支：release[\s\S]*worktree 根目录：\/wt\/demo[\s\S]*合并检查：默认档 1 条命令/)
       expect(h.svc.get(1, id).settings).toMatchObject({ releaseBranch: 'release', worktreeRoot: '/wt/demo', worktreeSetup: './boot.sh', slug: 'demo-x', mergeChecks: { commands: ['yarn lint'] } })
       const bad = await call('setup_settings', { slug: 'Bad Slug' })
       expect(bad.isError).toBe(true)

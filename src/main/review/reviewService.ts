@@ -13,13 +13,13 @@ import type { ReviewSnapshot } from './reviewSnapshot'
 import { checksText, repliesText, reviewSummaryText, shortSha, submittedText, versionText, type SubmittedItem } from './reviewText'
 
 /**
- * 「审查」讨论（docs/requirements/quick-change.md §3）：改动的各个版本、检查结果、按行意见与草稿。
+ * 「审查」话题（docs/requirements/quick-change.md §3）：改动的各个版本、检查结果、按行意见与草稿。
  *
- * 存放在讨论的数据目录 `discussions/D-n/review/`：
+ * 存放在话题的数据目录 `discussions/D-n/review/`：
  * - `review.json`：分支、版本清单、意见；
  * - `v<n>.json`：该版本全部改动文件的内容——不依赖改动分支还在不在；
  * - `drafts.json`：用户没提交的意见。
- * 状态沿用讨论的状态：等用户 needs-user / 修改中 answered、discussing / 已合入 settled / 已放弃 closed。
+ * 状态沿用话题的状态：等用户 needs-user / 修改中 answered、discussing / 已合入 settled / 已放弃 closed。
  *
  * 直改（quickChangeService.ts）经由 create / addVersion / setChecks / setState / setApproval / finish 使用它，并用 setActions 接上合入等按钮。
  */
@@ -77,7 +77,7 @@ export class ReviewService {
   // ---------- 文件 ----------
 
   private dirOf(id: string): string {
-    if (!/^D-\d+$/.test(id)) throw new Error(`讨论编号不合法：${id}`)
+    if (!/^D-\d+$/.test(id)) throw new Error(`话题编号不合法：${id}`)
     return join(this.d.dir, 'discussions', id, 'review')
   }
 
@@ -89,7 +89,7 @@ export class ReviewService {
     try {
       return JSON.parse(await readFile(join(this.dirOf(id), 'review.json'), 'utf8')) as ReviewData
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${id} 不是审查讨论，或它的改动数据不在了`, { cause: e })
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${id} 不是审查话题，或它的改动数据不在了`, { cause: e })
       throw e
     }
   }
@@ -115,18 +115,18 @@ export class ReviewService {
     return writeFileAtomic(join(this.dirOf(id), 'drafts.json'), JSON.stringify(drafts))
   }
 
-  /** 审查还没结束才能继续；返回讨论。 */
+  /** 审查还没结束才能继续；返回话题。 */
   private async assertOpen(id: string): Promise<Discussion> {
     const disc = await this.d.board.getDiscussion(id)
-    if (!disc.review) throw new Error(`${id} 不是审查讨论`)
+    if (!disc.review) throw new Error(`${id} 不是审查话题`)
     if (!OPEN.has(disc.status)) throw new Error(`${id} 的审查已经结束，不能再修改`)
     return disc
   }
 
   // ---------- 直改用的接口 ----------
 
-  /** 创建审查：读取改动、建讨论（等用户）。body 写改了什么、为什么改。 */
-  async create(input: { title: string; body: string; branch: string; actor: string; note?: string; checks?: ReviewChecks; inputSeq?: number; /** 预留的讨论编号（BoardStore.reserveDiscussionId） */ id?: string; /** 已经读好的改动（检查过的就是它）；缺省现读 */ snapshot?: ReviewSnapshot }): Promise<Discussion> {
+  /** 创建审查：读取改动、建话题（等用户）。body 写改了什么、为什么改。 */
+  async create(input: { title: string; body: string; branch: string; actor: string; note?: string; checks?: ReviewChecks; inputSeq?: number; /** 预留的话题编号（BoardStore.reserveDiscussionId） */ id?: string; /** 已经读好的改动（检查过的就是它）；缺省现读 */ snapshot?: ReviewSnapshot }): Promise<Discussion> {
     const targetBranch = this.d.targetBranch()
     const snap = input.snapshot ?? await this.d.snapshot(targetBranch, input.branch)
     if (snap.files.length === 0) throw new Error(`分支 ${input.branch} 相对 ${targetBranch} 没有改动`)
@@ -233,7 +233,7 @@ export class ReviewService {
     await this.onWithdraw(id)
   }
 
-  /** 记下用户要求撤销（discussion 为反向改动的审查讨论）；undefined = 清除。 */
+  /** 记下用户要求撤销（discussion 为反向改动的审查话题）；undefined = 清除。 */
   async setUndo(id: string, undo: ReviewData['undo']): Promise<void> {
     await this.locked(id, async () => {
       const rest = omit(await this.read(id), 'undo')
@@ -252,7 +252,7 @@ export class ReviewService {
   }
 
   /**
-   * 结束审查。合入：把最终版本、分支、提交号和检查结果写进主题的结论段并定论；放弃 / 转为任务：关闭讨论并写明原因。
+   * 结束审查。合入：把最终版本、分支、提交号和检查结果写进正文的结论段并定论；放弃 / 转为任务：关闭话题并写明原因。
    * 只记录结果，不动 git；commit 是合入后目标分支上的提交。
    */
   async finish(id: string, outcome: { kind: 'merged'; version: number; commit: string } | { kind: 'converted'; taskId: string } | { kind: 'abandoned'; reason: string }): Promise<void> {
@@ -366,7 +366,7 @@ export class ReviewService {
 
   /**
    * 把全部草稿和整体意见一次提交：记进意见与讨论记录，状态变为修改中，清空草稿。
-   * 返回更新后的讨论与提交的全文（由调用方发给 Architect）。写讨论记录失败时意见与草稿都恢复原样。
+   * 返回更新后的话题与提交的全文（由调用方发给 Architect）。写讨论记录失败时意见与草稿都恢复原样。
    */
   async submit(id: string, overall: string): Promise<{ discussion: Discussion; text: string; seq: number }> {
     const r = await this.locked(id, async () => {

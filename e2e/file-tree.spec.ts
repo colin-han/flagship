@@ -7,7 +7,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * 右栏「文件」页（TK-32）：主工作目录文件树（已跟踪 + 未跟踪未忽略）、点击文件在详情面板预览、
- * 已绑定讨论的 md 点击直接打开该讨论、当前文件在树里高亮并自动定位。
+ * 已绑定话题的 md 点击直接打开该话题、当前文件在树里高亮并自动定位。
  */
 
 let app: AppInstance
@@ -31,12 +31,12 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('文件页：文件树、点击预览、绑定讨论直开、当前文件高亮', async () => {
+test('文件页：文件树、点击预览、绑定话题直开、当前文件高亮', async () => {
   const { window } = app
   await createProjectViaUi(window, { name: 'Files', repoPath: app.env.repoPath })
   await expect(window.getByTestId('project-switch')).toContainText('Files', { timeout: 30_000 })
 
-  // 主工作目录里造文件：未跟踪的普通文本 + 将要绑定讨论的 md（docs 一级默认展开）；再种两条绑定讨论
+  // 主工作目录里造文件：未跟踪的普通文本 + 将要绑定话题的 md（docs 一级默认展开）；再种两条绑定话题
   // src/main/controller 是连续单目录链（TK-39 合并行）；notes.md 用来验证自动定位展开链
   writeFileSync(join(app.env.repoPath, 'notes.txt'), '普通文本内容\n')
   mkdirSync(join(app.env.repoPath, 'docs', 'guide'), { recursive: true })
@@ -66,7 +66,7 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await expect(window.locator('[data-path="notes.txt"]')).toBeVisible()
   await expect(window.locator('[data-path="node_modules"]')).toHaveCount(0)
 
-  // 一级目录 docs 默认展开（bound.md 直接可见，行尾有讨论号标记）；二级目录 docs/guide 默认折叠
+  // 一级目录 docs 默认展开（bound.md 直接可见，行尾有话题号标记）；二级目录 docs/guide 默认折叠
   const boundRow = window.locator('[data-path="docs/bound.md"]')
   await expect(boundRow).toBeVisible()
   await expect(boundRow.locator('.file-tree-bound')).toHaveText('D-11')
@@ -86,7 +86,7 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await expect(window.getByTestId('file-code')).toBeVisible()
   await window.screenshot({ path: screenshotPath('file-tree-preview') })
 
-  // 点已绑定讨论的 md：详情面板直接打开那个讨论（抽屉标题是讨论标题，不是文件预览）；文件树里该文件高亮（detailRef 是讨论 id 也能定位）
+  // 点已绑定话题的 md：详情面板直接打开那个话题（抽屉标题是话题标题，不是文件预览）；文件树里该文件高亮（detailRef 是话题 id 也能定位）
   await boundRow.click()
   await expect(window.getByTestId('discussion-meta-bar')).toBeVisible({ timeout: 15_000 })
   await expect(window.locator('.drawer-title')).toHaveText('D-11 绑定文档讨论')
@@ -133,7 +133,7 @@ test('文件页：文件树、点击预览、绑定讨论直开、当前文件�
   await chainRow.click()
   await expect(window.locator('[data-path="src/main/controller/app.ts"]')).toBeVisible()
 
-  // ── 自动定位到链中间：从看板打开绑定链内文件的讨论 → 切回文件页时链自动展开、文件行高亮 ──
+  // ── 自动定位到链中间：从看板打开绑定链内文件的话题 → 切回文件页时链自动展开、文件行高亮 ──
   await chainRow.click() // 先收起，验证自动定位能重新展开
   await expect(window.locator('[data-path="src/main/controller/notes.md"]')).toHaveCount(0)
   await window.getByTestId('panel-tab-board').click()
@@ -374,10 +374,10 @@ test('文件页：子仓库、被忽略的文件与 git 状态（TK-610）', asy
   await expect(win2.locator('[data-path="services/api/out.txt"]')).toHaveClass(/dimmed/)
   await win2.screenshot({ path: screenshotPath('file-tree-subrepo') })
 
-  // 子仓库文件的预览：最后提交来自子仓库，不能发起讨论
+  // 子仓库文件的预览：最后提交来自子仓库，不能发起话题
   await win2.locator('[data-path="services/api/main.ts"]').click()
   await expect(win2.getByTestId('file-commit')).toContainText('init services/api')
-  await expect(win2.getByTestId('file-sub-repo')).toContainText('不能发起讨论')
+  await expect(win2.getByTestId('file-sub-repo')).toContainText('不能发起话题')
   await expect(win2.getByTestId('file-reply')).toHaveCount(0)
   await win2.screenshot({ path: screenshotPath('file-tree-subrepo-preview') })
 

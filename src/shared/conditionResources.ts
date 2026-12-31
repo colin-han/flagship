@@ -13,7 +13,7 @@ export const CONDITION_CONFIRM = 2
 export const CONDITION_FAIL_NOTIFY = 3
 export const CONDITION_SCRIPT_MAX = 8000
 export const CONDITION_USAGE_MAX = 300
-/** 建任务 / 认领时附带的资源列表总长上限 */
+/** 建任务 / 接受任务时附带的资源列表总长上限 */
 export const CONDITION_HINT_MAX = 1200
 
 /** 说明会进入其他会话的上下文：控制字符与换行都压成一个空格 */

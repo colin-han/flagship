@@ -213,7 +213,7 @@ describe('worker 在任务边界重启（TK-107）', () => {
     expect(await h2.r.tick()).toBeUndefined()
   })
 
-  it('architect 与其他 worker 同样处理；占用中的 worker 不阻塞其他空闲的落后会话', async () => {
+  it('Architect 与其他 worker 同样处理；占用中的 worker 不阻塞其他空闲的落后会话', async () => {
     const h = setup([worker({ occupied: true }), c('worker-2', { isWorker: true, occupied: false }), c('reviewer')])
     await h.r.tick()
     h.clock.t += IDLE_MIN_MS

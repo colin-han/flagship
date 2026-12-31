@@ -10,7 +10,7 @@ import type { AppController } from '../appController'
 /** BoardIpcService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type BoardIpcServiceHost = Pick<AppController, 'checkDispatch' | 'requireBound'>
 
-/** monitor / 计划任务（scheduler）的界面 IPC（TK-120） */
+/** monitor / 计划任务的界面 IPC（TK-120） */
 export class BoardIpcService {
   private readonly h: BoardIpcServiceHost
 

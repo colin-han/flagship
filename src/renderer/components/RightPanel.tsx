@@ -41,7 +41,7 @@ interface SectionProps {
   attention: number
   collapsed: boolean
   onToggle(): void
-  /** 组头右侧的小入口（任务区放 Roadmap） */
+  /** 组头右侧的小入口（任务区放路线图） */
   action?: React.ReactNode
   children: React.ReactNode
 }
@@ -80,7 +80,7 @@ function GroupHead({ title, count, collapsed, onToggle, extra, percent, hint }: 
   )
 }
 
-/** 讨论组头右上角的「收藏」入口（TK-474）：Pin 的讨论久未更新时折入这里，点开列出，可打开或取消 Pin。 */
+/** 话题组头右上角的「收藏」入口（TK-474）：Pin 的话题久未更新时折入这里，点开列出，可打开或取消 Pin。 */
 function FavoritesMenu({ items }: { items: Discussion[] }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const openDetail = useStore((s) => s.openDetail)
@@ -423,7 +423,7 @@ function PhaseGroup({ hint, title, tasks, groupKey, defaultCollapsed, persist, t
   )
 }
 
-/** Roadmap 入口（TK-183 / TK-200）：放在“任务”组头右侧，显示当前阶段与进度，点击在详情抽屉打开 Roadmap 面板。 */
+/** 路线图入口（TK-183 / TK-200）：放在“任务”组头右侧，显示当前阶段与进度，点击在详情抽屉打开路线图面板。 */
 function RoadmapEntry(): React.JSX.Element {
   const phases = useStore((s) => s.phases)
   const tasks = useStore((s) => s.tasks)
@@ -432,10 +432,10 @@ function RoadmapEntry(): React.JSX.Element {
   const closeDetail = useStore((s) => s.closeDetail)
   const cur = activePhase(phases)
   const pr = cur ? groupTasksByPhase(tasks, phases).current?.progress : undefined
-  const full = cur && pr ? `Roadmap：${cur.id} ${cur.title} · ${pr.finished}/${pr.total}` : phases.length > 0 ? 'Roadmap：无进行中的阶段' : 'Roadmap：暂无阶段'
+  const full = cur && pr ? `路线图：${cur.id} ${cur.title} · ${pr.finished}/${pr.total}` : phases.length > 0 ? '路线图：无进行中的阶段' : '路线图：暂无阶段'
   return (
     <button type="button" className={`roadmap-link${open ? ' active' : ''}`} title={full} aria-label={full} onClick={() => (open ? closeDetail() : openDetail(ROADMAP_REF))} data-testid="roadmap-entry">
-      <span>🗺 {cur && pr ? `${cur.id} ${pr.finished}/${pr.total}` : 'Roadmap'}</span>
+      <span>🗺 {cur && pr ? `${cur.id} ${pr.finished}/${pr.total}` : '路线图'}</span>
       <KbdHint keys={shortcutKeys('roadmap')} />
     </button>
   )
@@ -522,12 +522,12 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
   const waitOf = useWaitOf(now)
   const taskGroups = splitTasks(tasks, now, releaseBranch !== undefined, waitOf)
   const phaseView = useMemo(() => phaseSections(tasks, phases, now, releaseBranch !== undefined, waitOf), [tasks, phases, now, releaseBranch, waitOf])
-  // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档讨论在前、进行中 / 待认领任务在后。
+  // ⌘数字的编号（与 useGlobalShortcuts 同一函数）：未归档话题在前、进行中 / 待派单任务在后。
   const folds = useStore((s) => s.mainFolds[slug]) ?? loadMainFoldsFor(localStorage, slug)
   const numbers = useMemo(() => numberMap(primaryTargets(discussions, events, tasks, now, releaseBranch !== undefined, phases, (t) => mainExpanded(t, folds), waitOf)), [discussions, events, tasks, now, releaseBranch, phases, folds, waitOf])
   const unreadDiscussions = countUnreadDiscussions(discussionGroups.active, discussionReads)
   const attentionTasks = tasks.filter((t) => !isTaskDone(t) && isAttention(t, now)).length
-  // 页签角标（TK-31）：看板 = 未读讨论 + 需关注任务；Git 与段头同源；快照没拉过不显示、也不为此刷新
+  // 页签角标（TK-31）：看板 = 未读话题 + 需关注任务；Git 与段头同源；快照没拉过不显示、也不为此刷新
   const tabBadge: Record<PanelTab, number> = {
     board: unreadDiscussions + attentionTasks,
     git: gitSnapshot ? gitAttention(gitSnapshot.sessions) : 0,
@@ -564,14 +564,14 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
       {/* 未激活的页保持挂载（折叠状态 / 滚动位置不丢），只是不可见且不参与键盘聚焦 / 无障碍树 */}
       <div className="right-panel-page board-page" hidden={tab !== 'board'} data-testid="right-page-board">
         <Section
-          title="讨论"
+          title="话题"
           total={discussionGroups.active.length}
           attention={unreadDiscussions}
           collapsed={collapsed.discussions}
           onToggle={() => toggle('discussions')}
           action={discussionGroups.favorites.length > 0 ? <FavoritesMenu items={discussionGroups.favorites} /> : undefined}
         >
-          {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有讨论：在主入口描述你想做的事，architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
+          {discussions.length === 0 ? <div className="empty-hint" data-testid="empty-discussions">还没有话题：在主入口描述你想做的事，Architect 有疑问时会在这里向你提问，你回答后才会拆成任务。</div> : null}
           {discussionGroups.active.map((d) => (
             <DiscussionItem key={d.id} d={d} n={numbers.get(d.id)} />
           ))}
@@ -580,7 +580,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
               <GroupHead title="已归档" count={archivedShown.length === discussionGroups.archived.length ? archivedShown.length : `${archivedShown.length}/${discussionGroups.archived.length}`} collapsed={collapsed.archivedDiscussions} onToggle={() => toggle('archivedDiscussions')} />
               {collapsed.archivedDiscussions ? null : (
                 <>
-                  <div className="archive-filter" role="group" aria-label="按类别筛选已归档讨论" data-testid="archive-filter">
+                  <div className="archive-filter" role="group" aria-label="按类别筛选已归档话题" data-testid="archive-filter">
                     {ARCHIVE_KIND_FILTERS.map((f) => (
                       <button key={f} type="button" className={`archive-filter-chip${archiveFilter === f ? ' on' : ''}`} aria-pressed={archiveFilter === f} title={archiveFilter === undefined ? '默认显示「文档 + 讨论」，确认类收起' : undefined} data-testid={`archive-filter-${f}`} onClick={() => pickArchiveFilter(f)}>
                         {ARCHIVE_FILTER_LABEL[f]}
@@ -611,7 +611,7 @@ function RightPanelBody({ slug }: { slug: string }): React.JSX.Element {
           }
         >
           {legendOpen ? <TaskLegend /> : null}
-          {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：讨论定论后，architect 会把需求拆成任务，由 worker 认领执行，进度显示在这里。</div> : null}
+          {tasks.length === 0 ? <div className="empty-hint" data-testid="empty-tasks">还没有任务：话题定论后，Architect 会把需求拆成任务，由 worker 接受并执行，进度显示在这里。</div> : null}
           {hasPhases(phases) ? (
             <>
               {phaseView.sections.map((sec) =>

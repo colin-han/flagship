@@ -125,7 +125,7 @@ export class TaskCycleService {
     }
   }
 
-  /** 开始定期检查到期的计划任务（scheduler）；第一次检查就处理 app 关闭期间错过的触发（只补一次）。 */
+  /** 开始定期检查到期的计划任务；第一次检查就处理 app 关闭期间错过的触发（只补一次）。 */
   startSchedulers(): void {
     if (this.schedulerTimer) return
     this.schedulerTimer = setInterval(() => void this.checkSchedulers(), SCHEDULER_CHECK_MS)
@@ -180,7 +180,7 @@ export class TaskCycleService {
 
   /**
    * 派单（D-32）：app 按规则直接派单，不再经 task-manager。触发：状态变化 / worker 空闲 / 上下线（调用方），以及定时兜底。
-   * 每轮先收回超时未确认的派单，再按计划派发；没有可派的任务时静默。检查进行中又被触发的，当前轮结束后再跑一轮。
+   * 每轮先收回超时未确认的派单，再按计划派单；没有可派的任务时静默。检查进行中又被触发的，当前轮结束后再跑一轮。
    */
   async checkDispatch(now: number = this.now()): Promise<void> {
     if (this.checkingDispatch) {
@@ -201,7 +201,7 @@ export class TaskCycleService {
           try {
             await this.dispatchOf(ctx, now)
           } catch (e) {
-            console.error(`[调度] 项目 ${ctx.cfg.slug} 派单失败：`, errMsg(e))
+            console.error(`[派单] 项目 ${ctx.cfg.slug} 派单失败：`, errMsg(e))
           }
         }
       } while (this.dispatchAgain)
@@ -211,8 +211,8 @@ export class TaskCycleService {
   }
 
   /**
-   * 阶段完成检测（TK-182）：当前 active 阶段下的任务（仅显式归属该阶段的）全部结束 → 建一条等待用户的讨论
-   * 「P-n 已完成，是否开始下一阶段」，由 architect 在用户确认后收尾；completionNotifiedAt 防止重复通知。
+   * 阶段完成检测（TK-182）：当前 active 阶段下的任务（仅显式归属该阶段的）全部结束 → 建一条等待用户的话题
+   * 「P-n 已完成，是否开始下一阶段」，由 Architect 在用户确认后收尾；completionNotifiedAt 防止重复通知。
    */
   private checkingPhases = false
   async checkPhases(): Promise<void> {
@@ -238,7 +238,7 @@ export class TaskCycleService {
     if (!active) return
     const tasks = await ctx.board.listTasks()
     if (active.completionNotifiedAt) {
-      // autoAdvance 阶段核对后 architect 发现未达标、在本阶段补了新任务（TK-237）：阶段又有未结束的任务，
+      // autoAdvance 阶段核对后 Architect 发现未达标、在本阶段补了新任务（TK-237）：阶段又有未结束的任务，
       // 清掉"已通知"标记，等这些任务全部结束后再次注入核对事件（开关关闭的阶段保持只通知一次）
       if (active.autoAdvance && !isPhaseComplete(active.id, tasks)) await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: null })
       return
@@ -249,12 +249,12 @@ export class TaskCycleService {
     const next = sortPhases(phases).find((p) => p.status === 'planned')
     const { finished: done, total } = phaseProgress(active.id, tasks)
     if (active.autoAdvance) {
-      // 开启了"完成后自动进入下一阶段"：不建讨论，交给 architect 核对退出标准（达标才切换，否则由 architect 询问用户）
+      // 开启了"完成后自动进入下一阶段"：不建话题，交给 Architect 核对退出标准（达标才切换，否则由 Architect 询问用户）
       const architect = ctx.sessionNames.architect
       if (!architect) return
       this.h.deliver(ctx, architect, `phase-auto:${active.id}`, autoAdvanceMessage(active, next, phaseSummaryStats(active.id, tasks)), 'notice')
       await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: new Date().toISOString() })
-      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'phase_updated', ref: active.id, text: `${active.id} 任务已全部结束（${done}/${total}）：已开启自动进入下一阶段，已通知 architect 核对退出标准` })
+      await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'phase_updated', ref: active.id, text: `${active.id} 任务已全部结束（${done}/${total}）：已开启自动进入下一阶段，已通知 Architect 核对退出标准` })
       return
     }
     const body = [
@@ -263,7 +263,7 @@ export class TaskCycleService {
       next ? `下一阶段：**${next.id} ${next.title}**。` : '当前没有后续的计划中阶段。',
       '',
       '请确认：',
-      next ? `1. 开始下一阶段 ${next.id}（architect 会先写 ${active.id} 总结并同步 roadmap，再切换）` : '1. 结束本阶段（architect 写总结并同步 roadmap）',
+      next ? `1. 开始下一阶段 ${next.id}（Architect 会先写 ${active.id} 总结并同步路线图，再切换）` : '1. 结束本阶段（Architect 写总结并同步路线图）',
       '2. 暂不切换，继续当前阶段'
     ].join('\n')
     const d = await ctx.board.createDiscussion({ title: `${active.id} 已完成，是否开始下一阶段？`, body, needsUser: true, createdBy: APP_EVENT_ACTOR, quick: true })
@@ -295,14 +295,14 @@ export class TaskCycleService {
       this.h.deps.host.broadcast(IPC_PUSH.dispatchWaits, { slug, waits })
       this.h.overview.changed()
     }
-    // 3. 派发：app 代 worker 认领，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
+    // 3. 派单：app 代 worker 接受任务，休眠的先唤醒；没有可派任务时静默（board.dispatchTask 自带时间线事件）
     for (const a of plan.assignments) {
       try {
         await ctx.board.dispatchTask(a.taskId, a.worker, a.text)
         this.idleSince.delete(key(a.worker))
         this.h.notifyAssigned(ctx, a.taskId, a.worker)
       } catch (e) {
-        console.error(`[调度] 派发 ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
+        console.error(`[派单] ${a.taskId} → ${a.worker} 失败：`, errMsg(e))
       }
     }
   }
@@ -386,7 +386,7 @@ export class TaskCycleService {
     }
   }
 
-  /** 依赖检查（TK-555）：打开「消息直达 Architect」后代替例行走查；发现新问题才通知 architect。 */
+  /** 依赖检查（TK-555）：打开「消息直达 Architect」后代替例行走查；发现新问题才通知 Architect。 */
   private async checkDependencies(ctx: ProjectContext): Promise<void> {
     const architect = ctx.sessionNames['architect']
     if (architect === undefined) return

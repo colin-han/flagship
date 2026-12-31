@@ -56,7 +56,7 @@ describe('任务留言路由（TK-508）', () => {
     expect(h.injected[0].text).not.toContain('未分配任务')
   })
 
-  it('项目里没有 architect 会话：退回「待认领后送达」，不注入', async () => {
+  it('项目里没有 Architect 会话：退回「待接受后送达」，不注入', async () => {
     const h = harness({ status: 'todo' }, { 'worker-1': 'demo-worker-1' })
     await h.svc.addTaskComment(1 as never, 'TK-1', 'hi')
     expect(h.deliveries).toEqual([DELIVERY_PENDING])
@@ -64,10 +64,10 @@ describe('任务留言路由（TK-508）', () => {
   })
 })
 
-describe('认领提示（TK-508）', () => {
+describe('接受提示（TK-508）', () => {
   const c = (n: number, delivery: string): TaskComment => ({ n, author: 'user', at: 't', body: `q${n}`, delivery })
 
-  it('已送达 architect 的未处理留言不再提示；待认领后送达的仍提示', () => {
+  it('已送达 Architect 的未处理留言不再提示；待接受后送达的仍提示', () => {
     const arch = new Set([deliveredTo('demo-architect')])
     expect(claimCommentHint('TK-1', [c(1, deliveredTo('demo-architect'))], arch)).toBe('')
     expect(claimCommentHint('TK-1', [c(1, deliveredTo('demo-architect')), c(2, DELIVERY_PENDING)], arch)).toContain('1 条未处理')
@@ -83,7 +83,7 @@ describe('认领提示（TK-508）', () => {
 })
 
 /**
- * 用户在任务上留言，负责人正忙（TK-724）：留言是用户的话，要像讨论回复一样忙碌时也立即写出，并落盘（app 重启不丢）。
+ * 用户在任务上留言，负责人正忙（TK-724）：留言是用户的话，要像话题回复一样忙碌时也立即写出，并落盘（app 重启不丢）。
  * 这里用真实的 SessionInjector，看的是实际写出与落盘。
  */
 describe('任务留言的投递（TK-724）', () => {

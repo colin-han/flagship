@@ -69,7 +69,7 @@ export function monitorMenuItems(v: { approved: boolean; enabled: boolean; archi
   ]
 }
 
-// ---------- scheduler 菜单（TK-282，D-52） ----------
+// ---------- 计划任务菜单（TK-282，D-52） ----------
 
 export type SchedulerMenuAction = 'config' | 'run-now' | 'enable' | 'disable' | 'archive'
 

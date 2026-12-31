@@ -147,8 +147,8 @@ export const QUIET_STATUS_LINE = { type: 'command', command: 'true', refreshInte
 
 /**
  * 禁止会话调用的内置工具（TK-324）：Claude Code 后台会话的系统提示要求"改代码前先 EnterWorktree 隔离"，
- * 但该工具固定在主仓库根目录（= reviewer 的主工作目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏主工作目录、卡住合并。
- * Flagship 的 worktree 本身就是隔离，所以对所有会话（worker / architect / triage / reviewer / task-manager / Monitor）一律禁用。
+ * 但该工具固定在主仓库目录（= reviewer 的主工作目录）的 `.claude/worktrees/` 下建游离 worktree，会弄脏主工作目录、卡住合并。
+ * Flagship 的 worktree 本身就是隔离，所以对所有会话（worker / Architect / triage / reviewer / task-manager / Monitor）一律禁用。
  * 实测（Claude Code 2.1.330，`--permission-mode bypassPermissions` + `--settings`）：deny 生效时 init 的工具列表里没有这两个工具（不加则有）；
  * `--settings` 的 deny 与用户级 / 项目级 settings 的 deny 取并集，不会覆盖用户原有配置。
  */

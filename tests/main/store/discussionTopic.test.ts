@@ -76,7 +76,7 @@ describe('路径校验（D-73）', () => {
 describe('摘要', () => {
   it('title + 去掉标签 / script / style 后的纯文本，单行，最多 500 字', () => {
     const s = topicSummary(html('方案 A', '这是&nbsp;正文 &amp; 说明'))
-    expect(s).toBe('【html 主题】方案 A\n\n方案 A 这是 正文 & 说明')
+    expect(s).toBe('【html 正文】方案 A\n\n方案 A 这是 正文 & 说明')
     expect(s).not.toContain('alert')
     expect(s).not.toContain('p{}')
     const long = topicSummary(html('t', '字'.repeat(800)))
@@ -85,12 +85,12 @@ describe('摘要', () => {
   })
 
   it('摘要不会在行首产生 markdown 标题（不干扰 ## 讨论记录 的切分）', () => {
-    expect(topicSummary('<title>## 讨论记录</title>').startsWith('【html 主题】')).toBe(true)
+    expect(topicSummary('<title>## 讨论记录</title>').startsWith('【html 正文】')).toBe(true)
   })
 })
 
-describe('html 主题读写与版本（D-73）', () => {
-  it('md → html：topic 目录落盘、frontmatter 记 topicFormat、正文主题位置是摘要、追加留言、旧 md 存历史', async () => {
+describe('html 正文读写与版本（D-73）', () => {
+  it('md → html：topic 目录落盘、frontmatter 记 topicFormat、话题文件里正文位置是摘要、追加留言、旧 md 存历史', async () => {
     await mkD()
     const d = await board.updateTopic('D-1', 'worker-1', { format: 'html', files: [{ path: 'index.html', content: html('方案', '内容一') }, { path: 'css/a.css', content: 'body{}' }] }, '改成 html')
     expect(d.topicFormat).toBe('html')
@@ -99,8 +99,8 @@ describe('html 主题读写与版本（D-73）', () => {
     expect(await readFile(join(board.topicDir('D-1'), 'css', 'a.css'), 'utf8')).toBe('body{}')
     const got = await board.getDiscussion('D-1')
     expect(got.topicFormat).toBe('html')
-    expect(got.body.startsWith('【html 主题】方案')).toBe(true)
-    expect(got.body).toContain('· worker-1\n\n已更新主题（v2）：改成 html')
+    expect(got.body.startsWith('【html 正文】方案')).toBe(true)
+    expect(got.body).toContain('· worker-1\n\n已更新正文（v2）：改成 html')
     const raw = await readFile(join(dir, 'discussions', (await readdir(join(dir, 'discussions'))).find((n) => n.endsWith('.md')) as string), 'utf8')
     expect(raw).toContain('topicFormat: html')
     const h = await board.questionHistory('D-1')
@@ -128,7 +128,7 @@ describe('html 主题读写与版本（D-73）', () => {
     expect((await board.getDiscussion('D-1')).questionVersion).toBe(3)
   })
 
-  it('html → md：旧 topic 存进历史，当前 topic 目录与 topicFormat 清除，主题是新 md', async () => {
+  it('html → md：旧 topic 存进历史，当前 topic 目录与 topicFormat 清除，正文是新 md', async () => {
     await mkD()
     await board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: 'index.html', content: html('h', 'body') }] }, '转 html')
     const d = await board.updateTopic('D-1', 'w', { format: 'md', content: '又改回 md' }, '转回 md')
@@ -139,7 +139,7 @@ describe('html 主题读写与版本（D-73）', () => {
     expect((await board.questionHistory('D-1')).map((v) => v.format ?? 'md')).toEqual(['md', 'html'])
   })
 
-  it('校验失败时讨论一字不改：路径越界 / 缺 index.html / reason 为空', async () => {
+  it('校验失败时话题一字不改：路径越界 / 缺 index.html / reason 为空', async () => {
     await mkD()
     const before = (await board.getDiscussion('D-1')).body
     await expect(board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: '../evil.html', content: 'x' }, { path: 'index.html', content: 'y' }] }, 'r')).rejects.toThrow('..')
@@ -153,7 +153,7 @@ describe('html 主题读写与版本（D-73）', () => {
     expect((await readdir(join(dir, 'discussions'))).filter((n) => n.includes('.new-'))).toEqual([])
   })
 
-  it('已定论的讨论也能更新 html 主题；html 主题讨论不会被当成多个讨论', async () => {
+  it('已定论的话题也能更新 html 正文；html 正文话题不会被当成多个话题', async () => {
     await mkD()
     await board.setDiscussionStatus('D-1', 'architect', 'settled')
     const d = await board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: 'index.html', content: html('结论', '最终') }] }, '写最终结论')
@@ -162,7 +162,7 @@ describe('html 主题读写与版本（D-73）', () => {
   })
 })
 
-describe('旧的 text 主题（D-151 起只读）', () => {
+describe('旧的 text 正文（D-151 起只读）', () => {
   it('能读到原文；不能再写成 text；改成 md 后旧版本仍可读', async () => {
     await mkD()
     await seedTextTopic(board, 'D-1', '旧原文\n')
@@ -191,7 +191,7 @@ describe('预览地址（D-73）：复用 flagship-artifact 协议，docId = dis
     expect(cur.status).toBe(200)
     const curText = await cur.text()
     expect(curText).toContain('three')
-    expect(curText).toContain('flagship-topic-height') // 流式主题注入高度上报脚本
+    expect(curText).toContain('flagship-topic-height') // 流式正文注入高度上报脚本
     const old = await serveArtifact(artifactUrl('demo', 'discussion:D-1@v2', 'index.html'), lookup)
     expect(await old.text()).toContain('two')
     expect((await serveArtifact(artifactUrl('demo', 'discussion:D-1@v2', 'img/a.svg'), lookup)).status).toBe(200)
@@ -200,7 +200,7 @@ describe('预览地址（D-73）：复用 flagship-artifact 协议，docId = dis
     expect((await serveArtifact(artifactUrl('demo', 'discussion:D-9', 'index.html'), lookup)).status).toBe(404)
   })
 
-  it('index.slide.html（固定 16:9）不注入高度脚本；主题信息带布局与主文件', async () => {
+  it('index.slide.html（固定 16:9）不注入高度脚本；正文信息带布局与主文件', async () => {
     await mkD()
     await board.updateTopic('D-1', 'w', { format: 'html', files: [{ path: 'index.slide.html', content: html('s', 'slide') }] }, '幻灯片')
     const res = await serveArtifact(artifactUrl('demo', 'discussion:D-1', 'index.slide.html'), lookup)

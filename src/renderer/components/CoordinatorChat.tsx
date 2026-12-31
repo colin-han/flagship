@@ -108,7 +108,7 @@ function CoordinatorChat({ onClose }: { onClose(): void }): React.JSX.Element {
           >
             {messages.length === 0 ? (
               <div className="setup-msg assistant intro">
-                <p>我能看到所有项目的任务、讨论、会话、资源和额度，但不能改动任何项目，也看不到代码。要改项目或了解代码，请找那个项目的 Architect。</p>
+                <p>我能看到所有项目的任务、话题、会话、资源和额度，但不能改动任何项目，也看不到代码。要改项目或了解代码，请找那个项目的 Architect。</p>
                 <div className="setup-examples">
                   {EXAMPLES.map((x) => (
                     <button key={x} type="button" className="btn small setup-example" onClick={() => setDraft(x)}>

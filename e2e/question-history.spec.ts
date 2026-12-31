@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论主题的修改记录与改动标记（TK-297 / TK-570）：卡片上说明改了几次与最近原因；正文左侧标出与所选基准的差异，
+ * 话题正文的修改记录与改动标记（TK-297 / TK-570）：卡片上说明改了几次与最近原因；正文左侧标出与所选基准的差异，
  * 悬停 / 点击弹出修改前后对比；修改记录在基准下拉列表里；讨论记录里的「更新了主题」可把基准设为那次修改之前。
  */
 
@@ -22,7 +22,7 @@ test.beforeAll(async () => {
   app = await launchApp()
 })
 
-/** 播种一个带 3 个版本的讨论（项目创建之后写入，创建流程要求讨论目录为空）。 */
+/** 播种一个带 3 个版本的话题（项目创建之后写入，创建流程要求话题目录为空）。 */
 function seedDiscussion(): void {
   const dir = join(app.env.dataDir, 'projects', 'kappa', 'discussions')
   const hist = join(dir, 'history', 'D-9')
@@ -72,7 +72,7 @@ const revision = (dir: string, id: string, name: string, body: string, extra: Re
 
 const paragraphs = (label: (i: number) => string): string => Array.from({ length: 1000 }, (_, i) => label(i)).join('\n\n')
 
-/** 删除标记、html 主题、2000 行主题 */
+/** 删除标记、html 正文、2000 行正文 */
 function seedOthers(dir: string): void {
   const log = '\n\n## 讨论记录\n'
   writeFileSync(join(dir, 'D-10-delete.md'), doc(meta('D-10', '删除播种讨论'), `保留的段落\n\n新增的段落${log}`))
@@ -88,7 +88,7 @@ function seedOthers(dir: string): void {
   // 代码块、表格、mermaid
   writeFileSync(join(dir, 'D-13-blocks.md'), doc(meta('D-13', '代码表格播种讨论'), `${blocks('2', 'b = 20', 'B')}${log}`))
   revision(dir, 'D-13', 'v1-20261124T014500000Z', blocks('1', 'b = 2', 'C'))
-  // 文本文件主题
+  // 文本文件正文
   writeFileSync(join(dir, 'D-14-text.md'), doc(meta('D-14', '文本主题播种讨论', { topicFormat: 'text' }), `文本主题摘要${log}`))
   mkdirSync(join(dir, 'D-14', 'topic'), { recursive: true })
   writeFileSync(join(dir, 'D-14', 'topic', 'index.txt'), 'one\ntwo changed\nthree\nfive\nsix\n')
@@ -122,7 +122,7 @@ test('创建项目 Kappa', async () => {
   await createProjectViaUi(app.window, { name: 'Kappa', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Kappa')
   seedDiscussion()
-  await app.window.reload() // 重新加载看板，读到播种的讨论
+  await app.window.reload() // 重新加载看板，读到播种的话题
   await expect(app.window.locator('.discussion-item', { hasText: '修改记录播种讨论' })).toBeVisible({ timeout: 30_000 })
 })
 
@@ -130,7 +130,7 @@ test('默认与上一版本比较：左侧标出改动，卡片说明修改次�
   const { window } = app
   await window.locator('.discussion-item', { hasText: '修改记录播种讨论' }).click()
   const bar = window.locator('[data-testid="question-edited"]')
-  await expect(bar).toContainText('主题已更新 2 次')
+  await expect(bar).toContainText('正文已更新 2 次')
   await expect(bar).toContainText('子问题 2 已解决，补充发布时间')
   const card = window.locator('[data-testid="question-card"]')
   await expect(card.locator('[data-testid="topic-version"]')).toHaveText('v3')
@@ -224,7 +224,7 @@ test('Esc 先收起下拉列表（详情面板保持打开）；讨论记录里�
 
   const notes = window.locator('[data-testid="question-edit-note"]')
   await expect(notes).toHaveCount(2)
-  await expect(notes.first()).toContainText('更新了主题：方案 A 改为方案 B')
+  await expect(notes.first()).toContainText('更新了正文：方案 A 改为方案 B')
   await window.screenshot({ path: screenshotPath('94-question-edit-note') })
   // 系统提示行保持一行高：时间与「查看改动」不竖排（TK-483）
   const note = notes.first()
@@ -242,7 +242,7 @@ test('Esc 先收起下拉列表（详情面板保持打开）；讨论记录里�
   await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
 })
 
-test('删除处是小三角；切换讨论再回来保持所选基准', async () => {
+test('删除处是小三角；切换话题再回来保持所选基准', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '删除播种讨论' }).click()
   const card = window.locator('[data-testid="question-card"]')
@@ -257,7 +257,7 @@ test('删除处是小三角；切换讨论再回来保持所选基准', async ()
   await expect(window.locator('[data-testid="baseline-select"]')).toContainText('对比 v1')
 })
 
-test('2000 行主题：打开与切换基准的耗时', async () => {
+test('2000 行正文：打开与切换基准的耗时', async () => {
   const { window } = app
   const marks = window.locator('[data-testid="topic-mark"]')
   let started = Date.now()
@@ -272,12 +272,12 @@ test('2000 行主题：打开与切换基准的耗时', async () => {
   await window.locator('[data-testid="qh-rev-1"]').click()
   await expect(marks).toHaveCount(10)
   const switched = Date.now() - started
-  console.log(`2000 行主题：打开 ${opened} ms，关掉再开启标记 ${switched} ms`)
+  console.log(`2000 行正文：打开 ${opened} ms，关掉再开启标记 ${switched} ms`)
   expect(opened).toBeLessThan(5000)
   expect(switched).toBeLessThan(5000)
 })
 
-test('html 主题：下拉列表选基准后左右并排对比', async () => {
+test('html 正文：下拉列表选基准后左右并排对比', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '网页版本播种讨论' }).click()
   await window.locator('[data-testid="baseline-select"]').click()
@@ -326,7 +326,7 @@ test('表格行、代码行、mermaid 的标记对准位置；有无标记时正
   expect(await positions()).toBe(marked)
 })
 
-test('旧的文本主题只读：能看当前原文与历史版本（D-151）', async () => {
+test('旧的文本正文只读：能看当前原文与历史版本（D-151）', async () => {
   const { window } = app
   await window.locator('.discussion-item', { hasText: '文本主题播种讨论' }).click()
   const box = window.locator('[data-testid="text-topic-box"]')

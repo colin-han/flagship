@@ -32,7 +32,7 @@ describe('currentTasksOf', () => {
     expect(currentTasksOf([], W)).toEqual([])
   })
 
-  it('状态优先级：执行中 > 被打回 > 已认领 > 待合并', () => {
+  it('状态优先级：执行中 > 被打回 > 已接受 > 待合并', () => {
     const tasks = [task('TK-1', 'review', W), task('TK-3', 'rejected', W), task('TK-4', 'in_progress', W)]
     expect(currentTasksOf(tasks, W).map((t) => t.id)).toEqual(['TK-4', 'TK-3', 'TK-1'])
   })

@@ -35,11 +35,11 @@ async function pressCmdW(): Promise<void> {
   })
 }
 
-test('创建项目 Pin1，打开讨论详情（浮动）', async () => {
+test('创建项目 Pin1，打开话题详情（浮动）', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Pin1', repoPath: app.env.repoPath })
   await expect(page.locator('.sidebar-list .row').first()).toBeVisible({ timeout: 30_000 })
-  // 讨论列表是看板数据，项目刚打开时可能还没推送到位；等第一条讨论渲染出来再按 ⌘1（见 detail-close-unpin.spec.ts，TK-541）
+  // 话题列表是看板数据，项目刚打开时可能还没推送到位；等第一条话题渲染出来再按 ⌘1（见 detail-close-unpin.spec.ts，TK-541）
   await expect(page.locator('.discussion-item').first()).toBeVisible({ timeout: 30_000 })
   await page.keyboard.press('Meta+1')
   await expect(drawer(page)).toBeVisible()
@@ -84,12 +84,12 @@ test('⌥⌘→ / ⌥⌘← 在两栏间切换焦点；Esc 只把焦点移回左
 
 test('钉住时打开别的详情：替换右栏内容，保持分屏', async () => {
   const page = app.window
-  await page.keyboard.press('Meta+Shift+M') // Roadmap 面板
-  await expect(drawer(page)).toContainText('Roadmap')
+  await page.keyboard.press('Meta+Shift+M') // 路线图面板
+  await expect(drawer(page)).toContainText('路线图')
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'true')
   await expect(page.getByTestId('center-split')).toBeVisible()
-  await page.keyboard.press('Meta+1') // 回到讨论
-  await expect(drawer(page)).not.toContainText('Roadmap')
+  await page.keyboard.press('Meta+1') // 回到话题
+  await expect(drawer(page)).not.toContainText('路线图')
   await expect(drawer(page)).toHaveAttribute('data-pinned', 'true')
 })
 

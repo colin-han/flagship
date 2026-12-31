@@ -123,8 +123,8 @@ function normalizePath(raw: unknown): string {
   const text = raw.trim()
   if (text.startsWith('/') || text.startsWith('~') || text.includes('\\') || [...text].some((c) => c < ' ')) throw new Error(`子仓库路径必须是相对路径：${text}`)
   const seg = text.split('/').filter((s) => s !== '' && s !== '.')
-  if (seg.length === 0) throw new Error(`子仓库路径不能是项目目录本身：${text}`)
-  if (seg.includes('..')) throw new Error(`子仓库路径不能超出项目目录：${text}`)
+  if (seg.length === 0) throw new Error(`子仓库路径不能是仓库目录本身：${text}`)
+  if (seg.includes('..')) throw new Error(`子仓库路径不能超出仓库目录：${text}`)
   if (seg.some((s) => s.toLowerCase() === '.git')) throw new Error(`子仓库路径不能在 .git 里：${text}`)
   return seg.join('/')
 }

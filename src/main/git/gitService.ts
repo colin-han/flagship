@@ -340,7 +340,7 @@ export async function resolveSessionCwd(
         createFrom: cfg.mainBranch
       }
     case 'integration': {
-      // 主工作目录（检出主工作分支的目录，本机看板 TK-47）：与文件树 / 预览 / 讨论入库用的是同一个解析，保证会话和它们看的是同一个目录
+      // 主工作目录（检出主工作分支的目录，本机看板 TK-47）：与文件树 / 预览 / 话题入库用的是同一个解析，保证会话和它们看的是同一个目录
       const dir = await integrationDirOf(cfg, (cwd, args) => git(cwd, [...args]))
       return { dir, branch: cfg.mainBranch }
     }

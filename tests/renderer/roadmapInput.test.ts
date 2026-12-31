@@ -3,13 +3,13 @@ import { roadmapExchanges, roadmapTargetLabel } from '../../src/renderer/phaseLo
 
 const ev = (seq: number, kind: string, actor: string, text: string, targetRef?: string): { seq: number; ts: string; actor: string; kind: string; text: string; targetRef?: string } => ({ seq, ts: `2026-11-20T10:00:0${seq % 10}Z`, actor, kind, text, ...(targetRef ? { targetRef } : {}) })
 
-describe('Roadmap 面板输入框逻辑（TK-233）', () => {
+describe('路线图 面板输入框逻辑（TK-233）', () => {
   it('目标提示：选了阶段 / 没选', () => {
     expect(roadmapTargetLabel('P-2')).toBe('→ 关于 P-2')
-    expect(roadmapTargetLabel(undefined)).toBe('→ 关于 Roadmap')
+    expect(roadmapTargetLabel(undefined)).toBe('→ 关于路线图')
   })
 
-  it('往来：只取发给 Roadmap / 阶段的用户消息，回执取其后到下一条之前 architect 的第一条 message_to_user', () => {
+  it('往来：只取发给路线图 / 阶段的用户消息，回执取其后到下一条之前 Architect 的第一条 message_to_user', () => {
     const events = [
       ev(1, 'user_input', 'user', '无关消息'),
       ev(2, 'user_input', 'user', '给 P-2 加验证条件', 'P-2'),

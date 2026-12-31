@@ -22,7 +22,7 @@ export interface TimelineScroll {
 
 /**
  * 时间线的滚动（docs/requirements/unified-timeline.md §12）：在底部时跟着新消息走；
- * 否则内容怎么增减，看得到的第一行都留在原处。list 是时间线本身，scrollerRef 是包着它的滚动区（详情里上面还有主题等内容）。
+ * 否则内容怎么增减，看得到的第一行都留在原处。list 是时间线本身，scrollerRef 是包着它的滚动区（详情里上面还有正文等内容）。
  */
 export function useTimelineScroll(scrollerRef: React.RefObject<HTMLElement | null>, listRef: React.RefObject<HTMLElement | null>, o: { startAtBottom: boolean; onMove(up: boolean): void }): TimelineScroll {
   const st = useRef({ stick: o.startAtBottom, rows: [] as { key: string; top: number }[], top: 0, up: false, glide: undefined as ReturnType<typeof setTimeout> | undefined })

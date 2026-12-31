@@ -298,7 +298,7 @@ describe('snapshotProject：引用没动就不重复算差异与最近提交 (TK
     expect(second.vsRelease).toEqual(first.vsRelease)
   })
 
-  it('工作区改动每次都读最新；主分支或 HEAD 一动立即重算', async () => {
+  it('工作区改动每次都读最新；主工作分支或 HEAD 一动立即重算', async () => {
     const { state, calls, snap, count } = setup()
     await snap()
     state.dirty = '? new.txt\n'

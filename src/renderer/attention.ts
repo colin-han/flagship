@@ -82,7 +82,7 @@ export function isRejectionAlert(t: Task, now: number): boolean {
   return Number.isFinite(age) && age >= REJECTED_NEGLECT_MS
 }
 
-/** 需要用户关注：待回复的讨论、待审查的任务；传入 now 时，停滞的任务与需要提示的打回也算。普通打回不算。 */
+/** 需要用户关注：待回复的话题、待审查的任务；传入 now 时，停滞的任务与需要提示的打回也算。普通打回不算。 */
 export function isAttention(item: Discussion | Task, now?: number): boolean {
   if ('subscribers' in item) return item.status === 'needs-user'
   return item.status === 'review' || (now !== undefined && (isStalled(item, now) || isRejectionAlert(item, now)))

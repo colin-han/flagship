@@ -21,7 +21,7 @@ const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac/i.test(nav
 /**
  * 全局快捷键（TK-154），挂在 App 上、每个窗口各自响应：
  * ⌘J / ⌘K / ⇧F12 收放左栏 / 右栏 / 两边（TK-405）；⇧⌘B / ⇧⌘G / ⇧⌘F 切换右栏页签（再按一次收起，TK-512）；
- * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开讨论 / 任务并聚焦输入框、⌥⌘1~9 打开 Monitor / scheduler 详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
+ * ⌘E 聚焦主入口（不在主入口页时先切回）、⌘1~9 打开话题 / 任务并聚焦输入框、⌥⌘1~9 打开 Monitor / 计划任务详情、⌃1~9 切换到第 n 个已启动的项目（TK-180）；
  * 同时检测修饰键按住，驱动 {@link useStore} 的 heldMods（快捷键提示）。
  * 捕获阶段处理，终端（xterm）与输入框都不会先吃掉这些组合键。状态窗口 ⌘⇧C 在应用菜单里注册（见 appMenu.ts）。
  */
@@ -33,7 +33,7 @@ export function useGlobalShortcuts(): void {
     })
     // ⌘D（TK-648）：上一次按键取定的循环顺序；连续按时沿用，打开即已读不改变顺序
     let questionCycle: string[] | null = null
-    // 上一次 ⌘D 打开的讨论：关闭详情后再按，仍从它的下一个继续
+    // 上一次 ⌘D 打开的话题：关闭详情后再按，仍从它的下一个继续
     let lastQuestion: string | null = null
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.isComposing) return
@@ -89,7 +89,7 @@ export function useGlobalShortcuts(): void {
         return
       }
       if (isRoadmapKey(e, mac)) {
-        // ⇧⌘M：打开 / 关闭 Roadmap 面板（TK-183）
+        // ⇧⌘M：打开 / 关闭路线图面板（TK-183）
         e.preventDefault()
         e.stopPropagation()
         const st = useStore.getState()
@@ -113,7 +113,7 @@ export function useGlobalShortcuts(): void {
         return
       }
       if (isQuestionCycleKey(e, mac)) {
-        // ⌘D（TK-648）：逐个打开等你回答的讨论；输入框、讨论回复框里也生效（草稿保留）；有确认框或干预终端时不响应，按键照常交给对方
+        // ⌘D（TK-648）：逐个打开等你回答的话题；输入框、话题回复框里也生效（草稿保留）；有确认框或干预终端时不响应，按键照常交给对方
         const st = useStore.getState()
         if (st.currentSlug === null || st.intervening !== null || document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
         e.preventDefault()
@@ -131,7 +131,7 @@ export function useGlobalShortcuts(): void {
           cycle: questionCycle
         })
         if (res === null) {
-          st.setQuestionHint('没有等你回答的讨论')
+          st.setQuestionHint('没有等你回答的话题')
           return
         }
         questionCycle = res.cycle

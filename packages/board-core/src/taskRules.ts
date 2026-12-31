@@ -19,7 +19,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatu
 }
 
 /**
- * 只有 app 能做的迁移（在上表之外）：派单、父任务停止验收退回等待、子任务解决完主线冲突接着做。
+ * 只有 app 能做的迁移（在上表之外）：派单、父任务停止验收退回等待、子任务解决完主工作分支冲突接着做。
  * 会话经 task_update 不能走这些。
  */
 export const APP_TRANSITIONS: Readonly<Partial<Record<TaskStatus, readonly TaskStatus[]>>> = {
@@ -49,11 +49,11 @@ export function assertTransition(task: Pick<Task, 'id' | 'status' | 'reviewed'>,
   if (to === 'done' && task.reviewed) throw new Error(`任务 ${task.id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
 }
 
-/** 挂起（blocked）必须至少有一项等待条件（前置任务 / 讨论 / 原因），否则抛错。 */
+/** 挂起（blocked）必须至少有一项等待条件（前置任务 / 话题 / 原因），否则抛错。 */
 export function assertBlockedCondition(id: string, deps: readonly string[], waitFor: { discussions?: readonly string[]; resources?: readonly string[]; reason?: string; note?: string }): void {
   if (!hasWaitCondition({ tasks: [...deps], discussions: [...(waitFor.discussions ?? [])], resources: waitFor.resources, reason: waitFor.reason })) {
-    if (waitFor.note) throw new Error(`挂起任务 ${id} 只写了说明（waitFor.note），app 没法判断什么时候恢复：补上前置任务（dependsOn）、讨论（waitFor.discussions）或资源（waitFor.resources）；确实有 app 判断不了的事就改写成 waitFor.reason`)
-    throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的讨论（waitFor.discussions）、等待的独占申请或互斥资源（waitFor.resources）或原因（waitFor.reason）至少一项`)
+    if (waitFor.note) throw new Error(`挂起任务 ${id} 只写了说明（waitFor.note），app 没法判断什么时候恢复：补上前置任务（dependsOn）、话题（waitFor.discussions）或资源（waitFor.resources）；确实有 app 判断不了的事就改写成 waitFor.reason`)
+    throw new Error(`挂起任务 ${id} 必须说明等什么：前置任务（dependsOn）、待拍板的话题（waitFor.discussions）、等待的独占申请或互斥资源（waitFor.resources）或原因（waitFor.reason）至少一项`)
   }
 }
 
@@ -89,7 +89,7 @@ function resourcesText(ids: readonly string[]): string {
 
 export function waitingText(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<Pick<Task, 'parentId'>>, ctx?: { tasks: readonly DepInfo[]; discussions: readonly Pick<Discussion, 'id' | 'status'>[] }): string {
   const w = ctx ? { tasks: waitingStatus(t, ctx.tasks, ctx.discussions).pendingTasks, discussions: waitingStatus(t, ctx.tasks, ctx.discussions).pendingDiscussions, resources: t.blockedOn?.resources ?? [], reason: t.blockedOn?.reason } : waitingFor(t)
-  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `讨论 ${w.discussions.join('、')}` : '', resourcesText(w.resources), w.reason ?? ''].filter(Boolean).join('；')
+  return [w.tasks.length ? `任务 ${w.tasks.join('、')}` : '', w.discussions.length ? `话题 ${w.discussions.join('、')}` : '', resourcesText(w.resources), w.reason ?? ''].filter(Boolean).join('；')
 }
 
 /** 由标题生成文件名 / 分支名用的 slug：小写字母数字与 `-`，最长 40；全是非 ASCII 时为 `item`。 */

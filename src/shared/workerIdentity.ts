@@ -1,8 +1,8 @@
 /**
  * Worker 编号与显示名（D-56，TK-290，docs/requirements/worker-identity.md）。
  *
- * - 只有 architect（固定 `W-0`）和各 worker 有编号；triage / reviewer / task-manager / Monitor 仍用角色名。
- * - 编号项目内自增（`ProjectConfig.nextWorkerId`），删除后不复用；`W-n` 只用于会话之间与工具参数；**对用户**（消息、讨论、通知、时间线）一律用显示名，不写编号 / 会话名（TK-446，见 humanizeNames）。
+ * - 只有 Architect（固定 `W-0`）和各 worker 有编号；triage / reviewer / task-manager / Monitor 仍用角色名。
+ * - 编号项目内自增（`ProjectConfig.nextWorkerId`），删除后不复用；`W-n` 只用于会话之间与工具参数；**对用户**（消息、话题、通知、时间线）一律用显示名，不写编号 / 会话名（TK-446，见 humanizeNames）。
  * - 内部角色名 / 会话名 / worktree 目录不变（旧 worker 保留 `worker-1` 等，新 worker 用 `w-<编号>`）。
  *
  * 纯函数，主进程、渲染进程共用。
@@ -11,7 +11,7 @@ import { isMonitor, isWorker } from './roles'
 import type { ModelSlot } from './modelProfiles'
 import type { ProjectConfig, SessionConfig } from './types'
 
-/** architect 的固定编号与显示名。 */
+/** Architect 的固定编号与显示名。 */
 export const ARCHITECT_ID = 0
 export const ARCHITECT_DISPLAY_NAME = 'Architect'
 
@@ -29,7 +29,7 @@ export function parseWorkerRef(ref: string): number | undefined {
   return m ? Number(m[1]) : undefined
 }
 
-/** 是否带编号的会话（architect 与 worker；Monitor 不算）。 */
+/** 是否带编号的会话（Architect 与 worker；Monitor 不算）。 */
 export const isNumbered = (s: Pick<SessionConfig, 'role' | 'kind'>): boolean => !isMonitor(s) && (s.role === 'architect' || isWorker(s))
 
 /** 新 worker 的内部角色名（同时是会话名后缀与 worktree 目录名）。 */
@@ -79,10 +79,10 @@ export const DISPLAY_NAME_MAX = 40
 const ANY_REF_RE = /^[WMS]-(0|[1-9]\d*)$/
 
 /**
- * 校验显示名（worker / Monitor / scheduler 统一，D-56 补充）；合法返回 undefined。
+ * 校验显示名（worker / Monitor / 计划任务统一，D-56 补充）；合法返回 undefined。
  * 允许中文与任意特殊字符，只要求去掉首尾空白后非空、不超过 DISPLAY_NAME_MAX，不含换行 / 制表符等控制字符（会破坏单行输出），
  * 且不写成 W-n / M-n / S-n 的形式。改名不检查引用。
- * `others` 为同项目内其他 worker / Monitor / scheduler 的显示名：三类合起来不能重名（大小写不敏感）。
+ * `others` 为同项目内其他 worker / Monitor / 计划任务的显示名：三类合起来不能重名（大小写不敏感）。
  */
 export function validateDisplayName(name: string, others: readonly string[] = []): string | undefined {
   const n = name.trim()
@@ -188,7 +188,7 @@ export function nextWorkerIdOf(cfg: Pick<ProjectConfig, 'sessions' | 'nextWorker
 
 /**
  * 给缺编号的带编号会话补上编号与显示名（不改槽位、模型与 Profile 引用）：
- * architect → 0 / Architect；`worker-N` 在编号未被占用时用 N；其余按 nextWorkerId 依次分配。显示名按自动命名规则。
+ * Architect → 0 / Architect；`worker-N` 在编号未被占用时用 N；其余按 nextWorkerId 依次分配。显示名按自动命名规则。
  */
 export function fillMissingIdentities(cfg: Pick<ProjectConfig, 'sessions' | 'nextWorkerId'>): { sessions: SessionConfig[]; nextWorkerId: number; changed: boolean } {
   const used = new Set(cfg.sessions.filter((s) => s.workerId !== undefined).map((s) => s.workerId as number))
@@ -228,7 +228,7 @@ const FIXED: Record<string, { id: number; displayName: string; slot: string }> =
   'worker-5': { id: 5, displayName: 'W-L-2', slot: 'worker-low' }
 }
 
-/** 新建项目时各默认会话绑定的 Profile 槽位（TK-298，与迁移映射一致）：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 / 2·3 / 4·5 → worker-high / middle / low（worker-5 即 W-L-2，TK-367）。其他角色返回 undefined（不绑定）。 */
+/** 新建项目时各默认会话绑定的 Profile 槽位（TK-298，与迁移映射一致）：Architect → plan，triage / task-manager → triage，reviewer → reviewer，worker-1 / 2·3 / 4·5 → worker-high / middle / low（worker-5 即 W-L-2，TK-367）。其他角色返回 undefined（不绑定）。 */
 export function defaultSlotOfRole(role: string): ModelSlot | undefined {
   switch (role) {
     case 'architect': return 'plan'
@@ -259,7 +259,7 @@ export interface WorkerIdentityMigration {
 /**
  * 编号迁移（project.json 原始对象，纯函数、幂等）：
  * - 已有 `nextWorkerId` = 已迁移过：只给缺编号的会话补号（兜底），不动槽位与 Profile；
- * - 否则按映射表分配编号、显示名、槽位：architect → W-0 / Architect / plan；worker-1..5 → W-H-1、W-M-1、W-M-2、W-L-1、W-L-2；
+ * - 否则按映射表分配编号、显示名、槽位：Architect → W-0 / Architect / plan；worker-1..5 → W-H-1、W-M-1、W-M-2、W-L-1、W-L-2；
  *   没有 worker-4 时 `worker-ui` 当作 worker-4；`worker-N`（N≥5）保留编号 N；其他 worker 排在最大编号之后，按自动命名规则命名；
  * - 没引用 Profile 的项目改为引用 `Claude Official`（该 Profile 存在时；不存在则保持并在 notes 里说明）。
  */

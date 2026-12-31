@@ -199,7 +199,7 @@ export function busyBuckets(starts: readonly number[], now: number, granularity:
   })
 }
 
-/** 最长的几轮，附上这一轮里该会话经手的任务 / 讨论与收到的消息。 */
+/** 最长的几轮，附上这一轮里该会话经手的任务 / 话题与收到的消息。 */
 export function longestTurns(project: string, session: string, intervals: readonly Interval[], events: readonly FlagshipEvent[], delivered: ReadonlyArray<{ at: number; key: string; session: string }>, from: number, sleep: readonly Interval[]): BusyTurn[] {
   return intervals
     .filter(([s]) => s >= from)

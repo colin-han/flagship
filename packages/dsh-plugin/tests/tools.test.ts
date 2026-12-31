@@ -46,10 +46,10 @@ describe('工具参数校验', () => {
   })
 })
 
-describe('讨论工具（语义与 Flagship 一致）', () => {
+describe('话题工具（语义与 Flagship 一致）', () => {
   it('带 questions 新建 → needs-user，另起一条提问评论；get 标出未回答', async () => {
     const { call, touched } = caller()
-    expect(await tool('discussion_create').run(call, { title: '方案', body: '主题', needsUser: false, questions: Q })).toBe('已创建讨论 D-1（needs-user，讨论）')
+    expect(await tool('discussion_create').run(call, { title: '方案', body: '主题', needsUser: false, questions: Q })).toBe('已创建话题 D-1（needs-user，讨论）')
     expect(touched).toEqual(['D-1'])
     const text = await tool('discussion_get').run(call, { id: 'D-1' })
     expect(text).toContain('待回答：1 题')
@@ -62,12 +62,12 @@ describe('讨论工具（语义与 Flagship 一致）', () => {
     await tool('discussion_create').run(call, { title: 't', body: '主题', needsUser: false })
     await expect(tool('discussion_reply').run(call, { id: 'D-1', body: '定了', status: 'settled' })).rejects.toThrow('没有「结论」段')
     await tool('discussion_update_topic').run(call, { id: 'D-1', content: '主题\n\n## 结论\n\n选 A', reason: '写结论' })
-    expect(await tool('discussion_reply').run(call, { id: 'D-1', body: '定了', status: 'settled' })).toBe('已回复讨论 D-1（settled）')
+    expect(await tool('discussion_reply').run(call, { id: 'D-1', body: '定了', status: 'settled' })).toBe('已回复话题 D-1（settled）')
     await tool('discussion_create').run(call, { title: 't2', body: '主题', needsUser: false })
     await expect(tool('discussion_reply').run(call, { id: 'D-2', body: ' ', status: 'closed' })).rejects.toThrow()
   })
 
-  it('quick 讨论里 agent 再次提问 → 自动升级为普通讨论', async () => {
+  it('quick 话题里 agent 再次提问 → 自动升级为普通讨论', async () => {
     const { call, board } = caller()
     await tool('discussion_create').run(call, { title: 't', body: '主题', needsUser: true, quick: true, questions: Q })
     expect((await board.get('D-1')).quick).toBe(true)
@@ -75,14 +75,14 @@ describe('讨论工具（语义与 Flagship 一致）', () => {
     expect((await board.get('D-1')).quick).toBeUndefined()
   })
 
-  it('更新主题：旧版本进历史，追加说明留言；内容相同拒绝', async () => {
+  it('更新正文：旧版本进历史，追加说明留言；内容相同拒绝', async () => {
     const { call, board } = caller()
     await tool('discussion_create').run(call, { title: 't', body: '主题 v1', needsUser: false })
     await tool('discussion_update_topic').run(call, { id: 'D-1', content: '主题 v2', reason: '补充' })
     const d = await board.get('D-1')
     expect(d.questionVersion).toBe(2)
     expect(d.history?.[0]).toMatchObject({ version: 1, content: '主题 v1', reason: '补充' })
-    expect(d.body).toContain('已更新主题（v2）：补充')
+    expect(d.body).toContain('已更新正文（v2）：补充')
     await expect(tool('discussion_update_topic').run(call, { id: 'D-1', content: '主题 v2', reason: 'x' })).rejects.toThrow('没有修改')
   })
 

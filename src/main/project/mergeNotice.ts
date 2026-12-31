@@ -43,8 +43,8 @@ export const resumeMergeMessage = (ids: readonly string[]): string => `${FLAGSHI
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
   `${FLAGSHIP_EVENT} 主工作目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理主工作目录（或通知用户）后才能继续`
 
-/** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在临时分支上合入最新主工作分支后重新验证。 */
-export const STALE_LANDING_HINT = '主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证'
+/** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在合并临时分支上合入最新主工作分支后重新验证。 */
+export const STALE_LANDING_HINT = '主工作分支已前进，请在合并临时分支上合入最新主工作分支后重新验证'
 
 export function staleLandingText(main: string, files: readonly string[]): string {
   const shown = files.slice(0, 20)
@@ -64,14 +64,14 @@ export const DEFER_REASON_LABEL: Record<DeferReason, string> = {
   checks: '合并检查还没配置好'
 }
 
-/** 主工作目录不干净超过这个时长，通知 architect。 */
+/** 主工作目录不干净超过这个时长，通知 Architect。 */
 export const DIRTY_ALERT_MS = 30 * 60_000
 /** 暂缓条件的检查间隔。 */
 export const DEFER_CHECK_MS = 15_000
 
 /** reviewer 验证通过、等待 app 快进主工作分支的合并（TK-514）。 */
 export interface PendingLanding {
-  /** 临时分支验证通过后的 HEAD */
+  /** 合并临时分支验证通过后的 HEAD */
   commit: string
   /** merge_result 的 note（审查意见） */
   note?: string
@@ -83,7 +83,7 @@ export interface PendingLanding {
   target?: string
   /** 快进后怎么记录（commit = 快进后的提交）；不填 = 任务转为已合并 */
   record?: (commit: string) => Promise<void>
-  /** 把主线同步进父任务分支：和任务状态无关，只看 valid */
+  /** 把主工作分支同步进父任务分支：和任务状态无关，只看 valid */
   sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
   valid?: () => Promise<boolean>
@@ -209,7 +209,7 @@ export class MergeDeferTracker {
     }, DEFER_CHECK_MS)
   }
 
-  /** 检查一轮（测试直接调用）：解除的条件合并成一条通知；不干净超时通知 architect（只一次）。 */
+  /** 检查一轮（测试直接调用）：解除的条件合并成一条通知；不干净超时通知 Architect（只一次）。 */
   async tick(): Promise<void> {
     const { path, mainBranch } = this.deps.repo()
     for (const id of [...this.entries.keys()]) {
@@ -340,7 +340,7 @@ export interface MergeNotifyDeps {
 }
 
 /**
- * 合并请求 → reviewer（同一任务排队中不重复）；合并结果 → 任务负责人（architect 自己执行的任务负责人就是 architect）。
+ * 合并请求 → reviewer（同一任务排队中不重复）；合并结果 → 任务负责人（Architect 自己执行的任务负责人就是 Architect）。
  * seq 是触发它的事件序号，让每次合并结果各发一条（被打回后重新请求再被打回也要通知）。
  */
 export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {

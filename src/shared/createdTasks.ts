@@ -3,12 +3,12 @@ import type { Task } from './types'
 /** 概览里「创建的任务」默认显示的条数。 */
 export const CREATED_TASKS_VISIBLE = 20
 
-/** scheduler 生成的任务的 createdBy（与 SchedulerService.fire 一致）。 */
+/** 计划任务生成的任务的 createdBy（与 SchedulerService.fire 一致）。 */
 export const schedulerOwner = (id: string): string => `scheduler:${id}`
 
 /**
- * 某个对象（scheduler / Monitor）创建的任务，按创建时间倒序（相同时按任务号倒序）。
- * owners 是该对象所有可能的 createdBy：scheduler 为 `scheduler:<S-n>`；
+ * 某个对象（计划任务 / Monitor）创建的任务，按创建时间倒序（相同时按任务号倒序）。
+ * owners 是该对象所有可能的 createdBy：计划任务为 `scheduler:<S-n>`；
  * Monitor 为当前会话名和内部名——TK-293 迁移（watcher → Monitor）不改会话名与内部名，迁移前建的任务也能匹配。
  */
 export function tasksCreatedBy<T extends Pick<Task, 'id' | 'createdBy' | 'createdAt'>>(tasks: readonly T[], owners: readonly string[]): T[] {

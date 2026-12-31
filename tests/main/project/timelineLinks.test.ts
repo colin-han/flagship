@@ -90,7 +90,7 @@ describe('没有传 inputSeq', () => {
     expect(roles(a)).toEqual({ [t.id]: 'origin' })
   })
 
-  it('讨论里的请求：在讨论里回复算答复；在别的讨论里说话不算', async () => {
+  it('话题里的请求：在话题里回复算答复；在别的话题里说话不算', async () => {
     const mk = (title: string): Promise<{ id: string }> => board.createDiscussion({ title, body: '主题', createdBy: 'flagship-app', needsUser: false })
     const [d1, d2] = [await mk('一'), await mk('二')]
     await board.replyDiscussion(d1.id, 'user', '先建个任务')
@@ -177,7 +177,7 @@ describe('读到的事件带送达记录和答复关系', () => {
     expect((await events.append({ actor: ARCH, kind: 'message_to_user', text: '好' })).answers).toEqual({ seq: u, guessed: true })
   })
 
-  it('讨论回复带 inputSeq：答复的是那一条，跟着它归属', async () => {
+  it('话题回复带 inputSeq：答复的是那一条，跟着它归属', async () => {
     const u = await input('做一下')
     const d = await board.createDiscussion({ title: '一', body: '主题', createdBy: 'flagship-app', needsUser: false })
     await board.replyDiscussion(d.id, ARCH, '先看看', undefined, { inputSeq: u, ack: true })
@@ -198,7 +198,7 @@ describe('读到的事件带送达记录和答复关系', () => {
   })
 })
 
-it('主入口发到讨论、任务里的话只存一条，两边都能读到', async () => {
+it('主入口发到话题、任务里的话只存一条，两边都能读到', async () => {
   const d = await board.createDiscussion({ title: '一', body: '主题', createdBy: ARCH, needsUser: false })
   await board.replyDiscussion(d.id, ARCH, '第一条')
   const image = { n: 1, path: '/repo/a.png', mime: 'image/png' }
@@ -212,6 +212,6 @@ it('主入口发到讨论、任务里的话只存一条，两边都能读到', a
   const c = await board.addComment(t.id, 'user', '快点', { input: { text: '快点' } })
   expect((await events.list()).at(-1)).toMatchObject({ seq: c.seq, kind: 'user_input', targetRef: t.id, entryNo: 1 })
   expect((await board.getTask(t.id)).comments).toMatchObject([{ n: 1, author: 'user', body: '快点' }])
-  // 读讨论时不会在「相关对话」里再列一遍
+  // 读话题时不会在「相关对话」里再列一遍
   expect(db().relatedMessages(d.id)).toEqual([])
 })

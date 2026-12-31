@@ -60,15 +60,15 @@ async function setup(artifactDir?: string) {
 
 const T = REAL_PROCESS_TIMEOUT_MS
 
-describe('讨论绑定仓库文件（D-74，TK-390）', () => {
+describe('话题绑定仓库文件（D-74，TK-390）', () => {
   it(
-    '绑定已有的 md：主题就是文件内容；文件被别的提交修改后主题随之变化，并多出一个带提交号的版本',
+    '绑定已有的 md：正文就是文件内容；文件被别的提交修改后正文随之变化，并多出一个带提交号的版本',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/plan.md': '# 计划\n\n第一版\n' })
       const id = await t.newDiscussion('计划')
       const r = await t.svc.bind(id, 'docs/plan.md', ARCH)
-      expect(r.text).toContain('主题显示文件内容')
+      expect(r.text).toContain('正文显示文件内容')
       expect(await t.topicOf(id)).toBe('# 计划\n\n第一版')
       let d = await t.board.getDiscussion(id)
       expect(repoBindingState(d)).toEqual({ path: 'docs/plan.md', draft: false, fileChanged: false, missing: false })
@@ -96,7 +96,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '已定论的讨论同样跟随文件；状态不变',
+    '已定论的话题同样跟随文件；状态不变',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '# A\n旧' })
@@ -112,7 +112,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   both(
-    '更新主题只存本机（草稿，仓库没有新提交）；定论后主工作分支恰好多一个 docs(discussion) 提交，文件内容等于主题',
+    '更新正文只存本机（草稿，仓库没有新提交）；定论后主工作分支恰好多一个 docs(discussion) 提交，文件内容等于正文',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/plan.md': '# 计划\n旧' })
@@ -126,7 +126,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       let d = await t.board.getDiscussion(id)
       expect(repoBindingState(d)).toMatchObject({ draft: true, fileChanged: false })
       expect(d.topicSource).toEqual({ kind: 'draft' })
-      // 草稿期间再检查：主题不被文件覆盖
+      // 草稿期间再检查：正文不被文件覆盖
       await t.svc.sync()
       expect(await t.topicOf(id)).toBe('# 计划\n\n新方案')
 
@@ -139,11 +139,11 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       d = await t.board.getDiscussion(id)
       expect(repoBindingState(d)).toEqual({ path: 'docs/plan.md', draft: false, fileChanged: false, missing: false })
       expect(d.topicSource?.kind).toBe('committed')
-      // 入库后检查：文件就是主题，不再多出版本
+      // 入库后检查：文件就是正文，不再多出版本
       const v = d.questionVersion
       expect(await t.svc.sync()).toBe(0)
       expect((await t.board.getDiscussion(id)).questionVersion).toBe(v)
-      // 没有草稿的讨论再次定论不提交
+      // 没有草稿的话题再次定论不提交
       await t.board.replyDiscussion(id, ARCH, '补充一句', 'settled')
       expect(t.subjects()).toHaveLength(before.length + 1)
     },
@@ -178,7 +178,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       // 用户在界面上定论同样被拦下
       await expect(t.board.setDiscussionStatus(id, 'user', 'settled')).rejects.toThrow('定论失败')
 
-      // agent 把两边合到一起后重新更新主题，再定论
+      // agent 把两边合到一起后重新更新正文，再定论
       await t.svc.updateTopic(id, ARCH, { format: 'md', content: '# 计划\n别人的修改\n我的草稿' }, '合并仓库里的修改')
       d = await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
       expect(d.status).toBe('settled')
@@ -227,15 +227,15 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '同一文件绑定第二个讨论被拒绝并指出已有的 D-n；路径规则与符号链接',
+    '同一文件绑定第二个话题被拒绝并指出已有的 D-n；路径规则与符号链接',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '# A' })
       const a = await t.newDiscussion('第一个')
       const b = await t.newDiscussion('第二个')
       await t.svc.bind(a, 'docs/a.md', ARCH)
-      await expect(t.svc.bind(b, './docs/a.md', ARCH)).rejects.toThrow(`已绑定讨论 ${a}`)
-      await expect(t.svc.bind(b, 'docs/A.md', ARCH)).rejects.toThrow(`已绑定讨论 ${a}`)
+      await expect(t.svc.bind(b, './docs/a.md', ARCH)).rejects.toThrow(`已绑定话题 ${a}`)
+      await expect(t.svc.bind(b, 'docs/A.md', ARCH)).rejects.toThrow(`已绑定话题 ${a}`)
       await expect(t.svc.bind(b, '../x.md', ARCH)).rejects.toThrow('..')
       await expect(t.svc.bind(b, 'docs/a.png', ARCH)).rejects.toThrow('只能绑定 md / html 文档')
       await expect(t.svc.bind(a, 'docs/a.md', ARCH)).rejects.toThrow('已经绑定')
@@ -248,7 +248,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '绑定的另外两种情况：文件存在且讨论已有主题 → 草稿；文件不存在 → 草稿，定论时新建文件',
+    '绑定的另外两种情况：文件存在且话题已有正文 → 草稿；文件不存在 → 草稿，定论时新建文件',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '# 文件里的' })
@@ -257,7 +257,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(r.text).toContain('成为草稿')
       expect(await t.topicOf(a)).toBe('讨论里已有的主题')
       expect(repoBindingState(await t.board.getDiscussion(a))).toMatchObject({ draft: true, fileChanged: false, missing: false })
-      // 主题与文件内容相同：直接跟随，没有草稿
+      // 正文与文件内容相同：直接跟随，没有草稿
       const same = await t.newDiscussion('Same', '# 文件里的')
       await t.commit({ 'docs/same.md': '# 文件里的\n' })
       await t.svc.bind(same, 'docs/same.md', ARCH)
@@ -275,7 +275,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(await readFile(join(t.repo, 'docs/new/b.md'), 'utf8')).toBe('# 新文档\n起草中\n')
       expect(t.subjects()[0]).toBe(`docs(discussion): ${b} 新文档`)
       expect(t.git('status', '--porcelain')).toBe('')
-      // 已定论的讨论绑定产生草稿时重新打开
+      // 已定论的话题绑定产生草稿时重新打开
       const c = await t.newDiscussion('已定论', '结论')
       await t.board.setDiscussionStatus(c, ARCH, 'settled')
       await t.svc.bind(c, 'docs/c.md', ARCH)
@@ -285,7 +285,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '已定论的讨论更新主题会重新打开；用户回复已定论的绑定讨论 → 已回答；放弃草稿回到文件',
+    '已定论的话题更新正文会重新打开；用户回复已定论的绑定话题 → 已回答；放弃草稿回到文件',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '# A\n文件' })
@@ -304,7 +304,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(await t.topicOf(id)).toBe('# A\n文件')
       expect(repoBindingState(back)).toMatchObject({ draft: false })
       await expect(t.svc.discardDraft(id, ARCH)).rejects.toThrow('没有草稿')
-      // 没绑定的讨论更新主题照旧
+      // 没绑定的话题更新正文照旧
       const plain = await t.newDiscussion('普通', '旧')
       expect(await t.svc.updateTopic(plain, ARCH, { format: 'md', content: '新' }, '改')).toMatchObject({ draft: false })
       // 文件不存在的草稿没有可回到的版本
@@ -350,7 +350,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '文件被删除或移走：标出「文件已不在」，主题保留最后一版；可以改绑到新位置',
+    '文件被删除或移走：标出「文件已不在」，正文保留最后一版；可以改绑到新位置',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.md': '# A\n最后一版' })
@@ -372,7 +372,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '带资源的 html（专用文件夹）：资源一起镜像；定论时写回文件夹并删除不再属于主题的旧资源；整个文件夹一起改路径',
+    '带资源的 html（专用文件夹）：资源一起镜像；定论时写回文件夹并删除不再属于正文的旧资源；整个文件夹一起改路径',
     async () => {
       const t = await setup()
       await t.commit({ 'slides/intro/intro.slide.html': '<title>介绍</title><img src="img/a.png">', 'slides/intro/img/a.png': 'PNG-A', 'slides/intro/old.css': 'p{}' })
@@ -406,7 +406,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '不是专用文件夹的 html 只能绑定单个文件：主题带资源时定论失败并说明原因',
+    '不是专用文件夹的 html 只能绑定单个文件：正文带资源时定论失败并说明原因',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/a.html': '<title>A</title>', 'docs/b.md': '# 另一个文档' })
@@ -447,7 +447,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
   )
 
   it(
-    '@ 文件：已绑定 → 返回原讨论；未绑定 → 新建并绑定（标题取文档标题，用户的话是第一条评论，订阅 architect）；文件不存在 → 空主题草稿',
+    '@ 文件：已绑定 → 返回原话题；未绑定 → 新建并绑定（标题取文档标题，用户的话是第一条评论，订阅 Architect）；文件不存在 → 空正文草稿',
     async () => {
       const t = await setup()
       await t.commit({ 'docs/plan.md': '# 发布计划\n正文', 'docs/other.html': '<title>页面</title>', 'img/logo.png': 'x', 'docs/plan.discussion.json': '{}' })
@@ -468,7 +468,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(parseDiscussionBody(r3.discussion.body)?.question).toBe('')
       await expect(t.svc.openForFile('img/logo.png', 'x', ARCH)).rejects.toThrow('只能绑定 md / html 文档')
       await expect(t.svc.openForFile('docs/plan.discussion.json', 'x', ARCH)).rejects.toThrow('不能绑定')
-      expect(await t.board.listDiscussions()).toHaveLength(2) // 被拒绝的两次没有留下讨论
+      expect(await t.board.listDiscussions()).toHaveLength(2) // 被拒绝的两次没有留下话题
       // 文件在主工作目录里但还没提交：标题取文档标题，按草稿处理；定论不覆盖它；提交后放弃草稿即回到文件
       await t.put('docs/wip.md', '# 还没提交的文档\n正文')
       const r4 = await t.svc.openForFile('docs/wip.md', '看看这份', ARCH)
@@ -488,7 +488,7 @@ describe('讨论绑定仓库文件（D-74，TK-390）', () => {
       expect(s.create).toBeUndefined()
       expect((await t.svc.searchFiles('docs/brand-new.md')).create).toBe('docs/brand-new.md')
       expect((await t.svc.searchFiles('docs/plan.md')).create).toBeUndefined()
-      expect((await t.svc.searchFiles('docs/new-doc.md')).create).toBeUndefined() // 已有讨论绑定这个路径
+      expect((await t.svc.searchFiles('docs/new-doc.md')).create).toBeUndefined() // 已有话题绑定这个路径
       expect((await t.svc.searchFiles('')).files.map((f) => f.path)).toEqual(['README.md', 'docs/wip.md', 'docs/plan.md', 'docs/other.html'])
       // 合并后索引刷新
       await t.commit({ 'docs/added.md': '# 新增' })
@@ -513,7 +513,7 @@ describe('只能绑定 md / html（D-151）', () => {
     expect((await t.svc.searchFiles('src/new.ts')).create).toBeUndefined()
   })
 
-  it('旧数据兜底：绑定了代码文件的 text 讨论能读、定论不写回也不报错、不能改主题或改路径、能解除绑定', async () => {
+  it('旧数据兜底：绑定了代码文件的 text 话题能读、定论不写回也不报错、不能改正文或改路径、能解除绑定', async () => {
     const t = await setup()
     await t.commit({ 'src/a.ts': 'export const a = 1\n' })
     const d = await t.board.createDiscussion({ title: 'old', body: '', needsUser: false, createdBy: ARCH })
@@ -536,9 +536,9 @@ describe('只能绑定 md / html（D-151）', () => {
   })
 })
 
-describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
+describe('Artifact 迁移为文档话题（D-74 §7）', () => {
   it(
-    '有讨论记录或被 Pin 的文档各变成一个已定论的绑定讨论，记录按原时间与发言人导入；一个提交删除全部 .discussion.json；可重入',
+    '有讨论记录或被 Pin 的文档各变成一个已定论的绑定话题，记录按原时间与发言人导入；一个提交删除全部 .discussion.json；可重入',
     async () => {
       const t = await setup('docs/artifacts')
       await t.commit({
@@ -580,13 +580,13 @@ describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
       expect(t.git('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort()).toEqual(['D\tdocs/artifacts/plan.discussion.json', 'D\tdocs/artifacts/report/index.discussion.json'])
       expect(t.git('ls-files', 'docs').trim().split('\n')).toEqual(['docs/artifacts/pinned.md', 'docs/artifacts/plan.md', 'docs/artifacts/quiet.md', 'docs/artifacts/report/app.js', 'docs/artifacts/report/index.html'])
       expect(t.git('status', '--porcelain')).toBe('')
-      // 删除讨论文件不让文件夹文档多出主题版本
+      // 删除话题文件不让文件夹文档多出正文版本
       expect(report?.questionVersion).toBe((await t.board.getDiscussion(report?.id ?? '')).questionVersion)
       // state.json 留档
       expect((await stat(join(t.dataDir, 'artifacts', 'state.migrated.json'))).isFile()).toBe(true)
       await expect(stat(join(t.dataDir, 'artifacts', 'state.json'))).rejects.toThrow()
 
-      // 重复执行不产生重复讨论、不产生新提交
+      // 重复执行不产生重复话题、不产生新提交
       const head = t.git('rev-parse', 'HEAD')
       expect(await t.migrate()).toMatchObject({ skipped: true, created: [] })
       expect(await t.board.listDiscussions()).toHaveLength(3)
@@ -596,7 +596,7 @@ describe('Artifact 迁移为文档讨论（D-74 §7）', () => {
   )
 
   it(
-    '迁移到一半失败后重试：已建好的讨论不重复',
+    '迁移到一半失败后重试：已建好的话题不重复',
     async () => {
       const t = await setup('docs/artifacts')
       await t.commit({ 'docs/artifacts/a.md': '# A', 'docs/artifacts/a.discussion.json': JSON.stringify({ version: 1, doc: 'a.md', messages: [{ at: '2026-11-01T02:00:00.000Z', actor: 'user', body: '问' }] }) })
@@ -669,13 +669,13 @@ describe('主工作目录与仓库目录不是同一个目录（本机看板 TK-
       // @ 文件索引：主工作目录的索引（含只在 feature/x 上的 v6/a.md，没有只在 main 上的 only-main.md）
       expect((await t.svc.searchFiles('v6')).files.map((f) => f.path)).toEqual(['v6/a.md'])
       expect(await t.svc.files()).not.toContain('only-main.md')
-      // 绑定只在主工作分支上有的文件：可以绑定，主题就是它的内容
+      // 绑定只在主工作分支上有的文件：可以绑定，正文就是它的内容
       const v6 = await t.newDiscussion('v6')
-      expect((await t.svc.bind(v6, 'v6/a.md', ARCH)).text).toContain('主题显示文件内容')
+      expect((await t.svc.bind(v6, 'v6/a.md', ARCH)).text).toContain('正文显示文件内容')
       expect(await t.topicOf(v6)).toBe('# v6\n\n只在主工作分支上')
       // 两个分支都有的 README.md：镜像的是 feature/x 上的内容，不是仓库目录（main）里的
       const id = await t.newDiscussion('README', '# demo\n\n讨论里定下来的新版本')
-      expect((await t.svc.bind(id, 'README.md', ARCH)).text).toContain('当前主题成为草稿')
+      expect((await t.svc.bind(id, 'README.md', ARCH)).text).toContain('当前正文成为草稿')
       const d = await t.board.replyDiscussion(id, ARCH, '定论', 'settled')
       expect(d.status).toBe('settled')
       // 文件写进了主工作目录，提交在 feature/x 上
@@ -715,7 +715,7 @@ describe('主工作目录与仓库目录不是同一个目录（本机看板 TK-
   )
 
   it(
-    '主工作分支没有在任何 worktree 检出、主工作目录不存在：带草稿定论自动创建 worktree 并提交到主工作分支，讨论进入 settled（TK-531）',
+    '主工作分支没有在任何 worktree 检出、主工作目录不存在：带草稿定论自动创建 worktree 并提交到主工作分支，话题进入 settled（TK-531）',
     async () => {
       const t = await setupSplit('develop', (r) => join(r.root, 'wt-not-created'))
       t.git(t.repo, 'branch', 'develop', 'main')

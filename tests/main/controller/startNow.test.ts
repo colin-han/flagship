@@ -80,7 +80,7 @@ describe('现在就做：可以直接跳过的', () => {
 })
 
 describe('现在就做：要先确认的', () => {
-  it('讨论没定论、写了原因的事：先返回还没满足什么，确认后开始；对账不再放回等待', async () => {
+  it('话题没定论、写了原因的事：先返回还没满足什么，确认后开始；对账不再放回等待', async () => {
     const d = await discussion()
     const { id } = await create()
     await board.updateTask(id, 'a', { status: 'blocked', waitFor: { discussions: [d], reason: '等外部结论' } })

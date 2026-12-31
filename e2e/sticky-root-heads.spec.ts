@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 根分组标题常驻（TK-698）：左栏会话 / Monitor / Scheduler 与右栏看板「讨论」「任务」的标题，
+ * 根分组标题常驻（TK-698）：左栏会话 / Monitor / 计划任务与右栏看板「话题」「任务」的标题，
  * 在顶部、中间、底部任一滚动位置都完整可见、顺序正确、互不重叠、不被别的标题盖住；
  * 点击规则：已折叠 → 展开（内容滚出来）；已展开且内容不在可视区 → 只滚动；在可视区 → 折叠。
  */
@@ -101,7 +101,7 @@ test('左栏：顶部、中间、底部都完整可见、有序、不重叠、�
   await window.locator('.sidebar').screenshot({ path: screenshotPath('sticky-root-heads-sidebar-mid-dark') })
 })
 
-test('右栏：顶部、中间、底部的「讨论」「任务」标题在页签栏下方，完整可见、有序、不被盖住', async () => {
+test('右栏：顶部、中间、底部的「话题」「任务」标题在页签栏下方，完整可见、有序、不被盖住', async () => {
   const { window } = app
   for (const ratio of [0, 0.5, 1]) {
     await scrollTo(window, '.right-panel', ratio)
@@ -157,8 +157,8 @@ test('点击标题：已展开且内容在可视区 → 折叠；已折叠 → �
   await expect(head).toHaveAttribute('aria-expanded', 'true')
   await expect.poll(() => monitorContentVisible(window), { timeout: 5_000 }).toBe(true)
 
-  // 右栏「讨论」下面有「任务」（很长）：先回到顶部，再把讨论的内容整体滚到页签栏之上；点击只滚动，不折叠
-  const discHead = window.locator('.right-panel .board-section-head', { has: window.locator('.board-section-title', { hasText: /^讨论$/ }) })
+  // 右栏「话题」下面有「任务」（很长）：先回到顶部，再把话题的内容整体滚到页签栏之上；点击只滚动，不折叠
+  const discHead = window.locator('.right-panel .board-section-head', { has: window.locator('.board-section-title', { hasText: /^话题$/ }) })
   await expect(discHead).toHaveAttribute('aria-expanded', 'true')
   await scrollTo(window, '.right-panel', 0)
   await window.evaluate(() => {

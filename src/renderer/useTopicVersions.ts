@@ -5,7 +5,7 @@ import { useBaseline } from './useBaseline'
 
 export type TopicFormat = 'md' | 'html' | 'text'
 
-/** 一个讨论主题的版本状态（TK-570）：历史版本、对比基准、正在看的旧版本、并排对比与下拉列表的开合。 */
+/** 一个话题正文的版本状态（TK-570）：历史版本、对比基准、正在看的旧版本、并排对比与下拉列表的开合。 */
 export interface TopicVersions {
   history: QuestionVersion[]
   loading: boolean
@@ -39,7 +39,7 @@ export function useTopicVersions(id: string, version: number, currentFormat: Top
   }, [id, version, key])
   const history = useMemo(() => (loaded?.key === key ? loaded.items : []), [loaded, key])
   const [baseline, setBaseline] = useBaseline(id, version)
-  // 这几项随讨论 / 版本作废：带上 key，变了就回到初值
+  // 这几项随话题 / 版本作废：带上 key，变了就回到初值
   const [view, setView] = useState<{ key: string; viewing: number | null; comparing: boolean; menuOpen: boolean }>({ key, viewing: null, comparing: false, menuOpen: false })
   const state = view.key === key ? view : { key, viewing: null, comparing: false, menuOpen: false }
   const patch = (next: Partial<typeof state>): void => setView((prev) => ({ ...(prev.key === key ? prev : { key, viewing: null, comparing: false, menuOpen: false }), ...next }))

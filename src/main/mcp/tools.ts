@@ -60,11 +60,11 @@ import type { ArchivePlanItem } from '../../shared/archiveRequest'
 
 export interface ToolContext {
   project: ProjectConfig
-  /** 讨论入库（D-74）：讨论绑定仓库文件；缺省时绑定相关的参数 / 工具报不支持 */
+  /** 话题入库（D-74）：话题绑定仓库文件；缺省时绑定相关的参数 / 工具报不支持 */
   repoDocs?: RepoDocService
-  /** 审查讨论（D-122）；缺省时 review_comment_reply 不可用、discussion_get 不带改动内容 */
+  /** 审查话题（D-122）；缺省时 review_comment_reply 不可用、discussion_get 不带改动内容 */
   reviews?: ReviewService
-  /** 调研助手（docs/requirements/readonly-agents.md）；只有 architect 且项目打开了开关时才注册相应工具 */
+  /** 调研助手（docs/requirements/readonly-agents.md）；只有 Architect 且项目打开了开关时才注册相应工具 */
   research?: { start: (i: ResearchStartInput) => Promise<string>; get: (id: string) => Promise<string>; cancel: (id: string) => Promise<string> }
   /** 小改动直改（D-122） */
   quick?: QuickChangeService
@@ -90,7 +90,7 @@ export interface ToolContext {
   autoRestartStale?: () => boolean
   /** 当前运行模式（TK-365，缺省 default）：决定各档位 worker 可接的级别 */
   runMode?: () => RunMode
-  /** 计划任务（scheduler）存储与引擎 */
+  /** 计划任务存储与引擎 */
   schedulers: SchedulerService
   /** monitor（监视型会话）服务 */
   monitors: MonitorService
@@ -116,15 +116,15 @@ export interface ToolContext {
   notifyTriage?: (text: string) => void
   /** reviewer 暂缓合并（TK-422）：app 记下原因，条件解除后唤醒并通知 reviewer。返回引导文字 = 新流程（reviewer 在自己的 worktree 合并，TK-46）不需要暂缓——文字直接作为工具结果返回给 reviewer，不记录暂缓；undefined = 已按旧流程记录。缺省时 merge_defer 不可用 */
   deferMerge?: (taskId: string, reason: DeferReason, detail?: string) => string | undefined
-  /** 归档前沟通（§11）：architect 提交归档请求 AR-n 的最终清单；缺省时 archive_plan_set 不可用 */
+  /** 归档前沟通（§11）：Architect 提交归档请求 AR-n 的最终清单；缺省时 archive_plan_set 不可用 */
   submitArchivePlan?: (requestId: string, include: ArchivePlanItem[], cleanup: ArchivePlanItem[]) => Promise<string>
   /** 由 app 把主工作分支快进到 reviewer 验证过的提交（TK-514）；被锁 / 主工作目录挡住时 app 记为暂缓、解除后自动完成。缺省时 merge_result 不接受 commit */
   landMerge?: (taskId: string, landing: PendingLanding) => Promise<LandingResult>
   /** 阶段现在不能完成的原因（全量测试还没通过）；会按需要排上一次 */
   phaseBlock?: (phaseId: string) => Promise<string | undefined>
-  /** 负责人带原因挂起任务时通知 architect 并跟踪到处理为止（TK-563） */
+  /** 负责人带原因挂起任务时通知 Architect 并跟踪到处理为止（TK-563） */
   architectWaits?: Pick<ArchitectWaits, 'raise' | 'handled'>
-  /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
+  /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的话题时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
   discussionGate?: (taskId: string, action: 'merge_request' | 'task_update') => Promise<void>
   /** 子仓库（docs/requirements/multi-repo.md）：请求合并时记录改动，登记「已合并」前核对；缺省时只看主仓库 */
   subRepos?: Pick<SubRepoService, 'collect' | 'gate' | 'view'> & Partial<Pick<SubRepoService, 'prepareClaim'>>
@@ -144,7 +144,7 @@ export interface ToolContext {
   setProjectModelProfile?: (name: string | null) => Promise<string>
   /** 设置会话绑定的 Profile 槽位（null = 写死模型） */
   setSessionSlot?: (role: string, slot: ModelSlot | null) => Promise<string>
-  /** 修改 worker / architect 的显示名（D-56；main：校验唯一、落配置、写事件、刷新提示词） */
+  /** 修改 worker / Architect 的显示名（D-56；main：校验唯一、落配置、写事件、刷新提示词） */
   renameWorker?: (role: string, displayName: string) => Promise<string>
 }
 
@@ -191,7 +191,7 @@ function rejectLegacyLevel(args: { complexity?: unknown; clarity?: unknown; expe
 }
 
 /** 回应的是哪条用户输入（处理带 `[input #n]` 的消息时传 n；主入口时间线据此显示处理状态，D-96 M3） */
-const inputSeqParam = z.number().int().positive().optional().describe('回应的用户消息编号：处理带 [input #n] 的消息（主入口、讨论回复、任务留言都带）时传 n')
+const inputSeqParam = z.number().int().positive().optional().describe('回应的用户消息编号：处理带 [input #n] 的消息（主入口、话题回复、任务留言都带）时传 n')
 /** 接着上一条说（TK-609）：和 inputSeq 配套 */
 const followUpParam = z.boolean().optional().describe('主入口这条消息接着上一条说（追问、补充、更正）传 true，false 撤销；须同时传 inputSeq')
 function assertFollowUp(inputSeq: number | undefined, followUp: boolean | undefined): void {
@@ -213,18 +213,18 @@ const formQuestions = z.array(
 /** 附图（TK-225）：本机图片的绝对路径，服务端校验后复制进项目附件目录，并在正文末尾追加 markdown 图片 */
 const imagesInput = z.array(z.string().min(1)).max(20).optional().describe('附图：本机图片绝对路径（png / jpg / gif / webp / svg，≤10MB），服务端复制进项目附件目录并在正文末尾追加 ![图 n](attachments/…)')
 const DISCUSSIONS_HELP =
-  'discussions（可选，D-95）：关联的讨论 D-n 列表（必须存在；task_update 时整体替换，空数组清除，修改自动记进展）——建任务时关联它的来源讨论；用户之后在关联讨论里的回复、讨论定论的结论由 app 自动记进本任务进展并通知负责人，不必手抄；挂起等待的讨论（waitFor.discussions）自动算作关联'
-const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
-const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的讨论恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
+  'discussions（可选，D-95）：关联的话题 D-n 列表（必须存在；task_update 时整体替换，空数组清除，修改自动记进展）——建任务时关联它的来源话题；用户之后在关联话题里的回复、话题定论的结论由 app 自动记进本任务进展并通知负责人，不必手抄；挂起等待的话题（waitFor.discussions）自动算作关联'
+const discussionsInput = z.array(z.string()).optional().describe('关联的话题 D-n 列表；task_update 时整体替换，空数组清除')
+const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的话题恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
 const taskStatus = z.enum(TASK_STATUSES)
 /** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
 const updatableStatus = taskStatus.exclude(['released'])
 
 /** 旧调用方（旧提示词 / 计划任务模板 / 习惯）仍传 worker 时追加的废弃提示（D-32）。 */
-export const WORKER_DEPRECATED_NOTICE = '\n指定执行者已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
+export const WORKER_DEPRECATED_NOTICE = '\n指定 worker 已废弃（D-32），已忽略 worker 参数；派单由 app 按任务级别和 worker 档位完成'
 
-const MAIN_TASK_HELP = '父任务与子任务（仅 architect / task-manager）：传 tentative 建父任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入父任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖父任务'
+const MAIN_TASK_HELP = '父任务与子任务（仅 Architect / task-manager）：传 tentative 建父任务，再用 parent="TK-n" 建它的子任务（只有一层，子任务之间用 dependsOn 排先后）；子任务合入父任务自己的分支，全部完成并验收后才一次合回主工作分支；外面的任务只能依赖父任务'
 
 const ACK_HELP = 'true = 只是先回一句（说明接下来要做什么），还没给结果；给结果时不传'
 
@@ -249,14 +249,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'project_info',
-    { description: '项目目标、主分支、各角色会话名（实时）与需求文档目录' },
+    { description: '项目目标、主工作分支、各角色会话名（实时）与需求文档目录' },
     () =>
       guarded(async () => {
         const agents = agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true))
         return [
           `# ${ctx.project.name}`,
           `目标：${ctx.project.goal}`,
-          `主分支：${ctx.project.mainBranch}`,
+          `主工作分支：${ctx.project.mainBranch}`,
           `你的会话：${session}`,
           `会话（实时，与 agent_list 同源）：\n${agents}`,
           '需求文档：docs/requirements/'
@@ -266,17 +266,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   const resourcesInput = z.array(z.object({ resource: z.string(), mode: z.enum(['shared', 'exclusive']).optional() }).strict()).max(4).optional()
   const scheduleInput = z.object({ window: z.string(), tz: z.string().optional() })
-  /** 每天时段（TK-103）只有 task-manager 与 architect 能设置 / 清除。 */
+  /** 每天时段（TK-103）只有 task-manager 与 Architect 能设置 / 清除。 */
   const assertScheduleSetter = (): void => {
     const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 architect 可以设置或清除任务的每天时段')
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 task-manager 与 Architect 可以设置或清除任务的每天时段')
   }
 
-  /** 打开「消息直达 Architect」（TK-555）：triage / task-manager 停用，它们的工具权限由 architect 接手 */
+  /** 打开「消息直达 Architect」（TK-555）：triage / task-manager 停用，它们的工具权限由 Architect 接手 */
   const direct = switchOn(ctx.project, 'directToArchitect')
-  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage（停用后为 architect）。 */
+  /** 能调用 session_restart 的角色：重启会影响其他会话，只开放给 task-manager 与 triage（停用后为 Architect）。 */
   const RESTART_CALLERS: readonly string[] = direct ? ['task-manager', 'triage', 'architect'] : ['task-manager', 'triage']
-  const RESTART_CALLERS_TEXT = direct ? '只有 architect 可以调用' : '只有 task-manager 与 triage 可以调用'
+  const RESTART_CALLERS_TEXT = direct ? '只有 Architect 可以调用' : '只有 task-manager 与 triage 可以调用'
   const callerRole = (): string | undefined => Object.entries(ctx.sessionNames).find(([, name]) => name === session)?.[0]
   /** 会话参数解析（D-56）：W-n、显示名、角色名、会话名都认；返回内部角色名 */
   const resolveRole = (n: string): string => {
@@ -327,7 +327,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'agent_list',
     {
       description:
-        '实时列出项目全部会话（infra 与 worker）：architect / worker 显示为 W-n（显示名），其余为角色名；附 SendMessage 用的会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
+        '实时列出项目全部会话（infra 与 worker）：Architect / worker 显示为 W-n（显示名），其余为角色名；附 SendMessage 用的会话名、分组、职责一句话、状态（含需要登录 / 异常）、是否闲置。需要联系其他会话时先调用它查对方当前的会话名，不要凭记忆'
     },
     () => guarded(async () => agentListText(buildAgentEntries(ctx.project, ctx.sessionNames, ctx.sessions.list(), await board.listTasks(), ctx.autoRestartStale?.() ?? true)))
   )
@@ -350,10 +350,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   // ---- 模型 Profile（TK-278）----
 
-  /** 配置类工具只开放给 architect 与 task-manager（改模型影响所有会话）。 */
+  /** 配置类工具只开放给 Architect 与 task-manager（改模型影响所有会话）。 */
   const configCaller = (): string => {
     const me = callerRole()
-    if (!me || !['architect', 'task-manager'].includes(me)) throw new Error('只有 architect 与 task-manager 可以修改模型 Profile 配置')
+    if (!me || !['architect', 'task-manager'].includes(me)) throw new Error('只有 Architect 与 task-manager 可以修改模型 Profile 配置')
     return me
   }
 
@@ -385,7 +385,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'profile_set',
     {
       description:
-        '新建或覆盖一个模型 Profile（TK-278；仅 architect 与 task-manager）：slots 的 6 个槽位（plan / triage / reviewer / worker-high / worker-middle / worker-low）各给 { model, modelProvider }（两者都必填）。model 为模型别名（opus / sonnet…）或完整 id；modelProvider 是该槽位使用的 Model Provider 名（官方订阅用 claude-official；绑定槽位的会话不再自选 provider）。保存后引用它的项目里绑定槽位的运行中会话会在当前任务完成后自动应用并重启',
+        '新建或覆盖一个模型 Profile（TK-278；仅 Architect 与 task-manager）：slots 的 6 个槽位（plan / triage / reviewer / worker-high / worker-middle / worker-low）各给 { model, modelProvider }（两者都必填）。model 为模型别名（opus / sonnet…）或完整 id；modelProvider 是该槽位使用的 Model Provider 名（官方订阅用 claude-official；绑定槽位的会话不再自选 provider）。保存后引用它的项目里绑定槽位的运行中会话会在当前任务完成后自动应用并重启',
       inputSchema: { name: z.string().min(1).max(100), slots: slotsSchema }
     },
     ({ name, slots }) =>
@@ -411,7 +411,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'profile_delete',
     {
-      description: '删除一个模型 Profile（TK-278；仅 architect 与 task-manager）：引用它的项目回退为不使用（时间线有提示），绑定槽位的会话回退到默认模型 + claude-official',
+      description: '删除一个模型 Profile（TK-278；仅 Architect 与 task-manager）：引用它的项目回退为不使用（时间线有提示），绑定槽位的会话回退到默认模型 + claude-official',
       inputSchema: { name: z.string().min(1).max(100) }
     },
     ({ name }) =>
@@ -425,7 +425,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'project_profile_set',
     {
-      description: '设置本项目引用的模型 Profile（TK-278；仅 architect 与 task-manager）：name 为 null 或空串 = 不使用（所有会话按各自配置运行）；name 为 @default = 使用设置里的默认 Profile（TK-332）',
+      description: '设置本项目引用的模型 Profile（TK-278；仅 Architect 与 task-manager）：name 为 null 或空串 = 不使用（所有会话按各自配置运行）；name 为 @default = 使用设置里的默认 Profile（TK-332）',
       inputSchema: { name: z.string().max(100).nullable() }
     },
     ({ name }) =>
@@ -440,7 +440,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'session_slot_set',
     {
       description:
-        '设置会话绑定的模型 Profile 槽位（TK-278；仅 architect 与 task-manager）：role 为会话（W-n、显示名、角色名或会话名均可）；slot 取 plan / triage / reviewer / worker-high / worker-middle / worker-low，null = 写死模型（不跟随 Profile）。绑定 worker-* 槽位的 worker 档位由槽位直接决定（H/M/L）。运行中的会话在有效配置变化后于当前任务完成时自动应用并重启',
+        '设置会话绑定的模型 Profile 槽位（TK-278；仅 Architect 与 task-manager）：role 为会话（W-n、显示名、角色名或会话名均可）；slot 取 plan / triage / reviewer / worker-high / worker-middle / worker-low，null = 写死模型（不跟随 Profile）。绑定 worker-* 槽位的 worker 档位由槽位直接决定（H/M/L）。运行中的会话在有效配置变化后于当前任务完成时自动应用并重启',
       inputSchema: { role: z.string().min(1), slot: z.enum(MODEL_SLOTS).nullable() }
     },
     ({ role, slot }) =>
@@ -455,13 +455,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_set_disabled',
     {
       description:
-        '临时禁用 / 启用 worker（用户的明确指令，如"把 W-2 禁用到明早"；仅 architect 与 task-manager 可调用）：禁用后该 worker 立即不再接受派单，手上的任务做完（进入 review / 被释放 / 合并）后下线，期间不被自动拉起；until（ISO 时间，可选）到点自动恢复，缺省一直禁用到手动启用；reason 可选。disabled=false 启用：启动会话并重新参与派单。name 为 W-n、显示名、角色名或会话名',
+        '临时禁用 / 启用 worker（用户的明确指令，如"把 W-2 禁用到明早"；仅 Architect 与 task-manager 可调用）：禁用后该 worker 立即不再接受派单，手上的任务做完（进入 review / 被释放 / 合并）后下线，期间不被自动拉起；until（ISO 时间，可选）到点自动恢复，缺省一直禁用到手动启用；reason 可选。disabled=false 启用：启动会话并重新参与派单。name 为 W-n、显示名、角色名或会话名',
       inputSchema: { name: z.string(), disabled: z.boolean(), until: z.string().optional(), reason: z.string().optional() }
     },
     ({ name, disabled, until, reason }) =>
       guarded(async () => {
         const me = callerRole()
-        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以禁用 / 启用 worker')
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 Architect 与 task-manager 可以禁用 / 启用 worker')
         if (!ctx.setWorkerDisabled) throw new Error('当前环境不支持禁用 worker')
         return ctx.setWorkerDisabled(resolveRole(name), { disabled, ...(until !== undefined ? { until } : {}), ...(reason !== undefined ? { reason } : {}) })
       })
@@ -471,17 +471,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'worker_rename',
     {
       description:
-        '修改 worker（或 architect）的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能含换行等控制字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。编号 W-n 与会话名不变，运行中的会话不受影响',
+        '修改 worker（或 Architect）的显示名（D-56；仅 Architect 与 task-manager，执行用户的明确指令）：worker 为 W-n、当前显示名、角色名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能含换行等控制字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。编号 W-n 与会话名不变，运行中的会话不受影响',
       inputSchema: { worker: z.string().min(1), displayName: z.string() }
     },
     ({ worker, displayName }) =>
       guarded(async () => {
         const me = callerRole()
-        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以修改显示名')
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 Architect 与 task-manager 可以修改显示名')
         if (!ctx.renameWorker) throw new Error('当前环境不支持修改显示名')
         const role = resolveRole(worker)
         const target = ctx.project.sessions.find((x) => x.role === role)
-        if (target?.workerId === undefined) throw new Error(`${worker} 没有编号（只有 architect 与 worker 有显示名）`)
+        if (target?.workerId === undefined) throw new Error(`${worker} 没有编号（只有 Architect 与 worker 有显示名）`)
         return ctx.renameWorker(role, displayName.trim())
       })
   )
@@ -507,28 +507,28 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   )
 
   const repoDocs = (): RepoDocService => {
-    if (!ctx.repoDocs) throw new Error('本项目不支持讨论绑定仓库文件')
+    if (!ctx.repoDocs) throw new Error('本项目不支持话题绑定仓库文件')
     return ctx.repoDocs
   }
-  /** 讨论的绑定状态一行（没有绑定返回空串）。 */
+  /** 话题的绑定状态一行（没有绑定返回空串）。 */
   const repoLine = (d: Discussion): string => {
     const st = repoBindingState(d)
     if (!st) return ''
     const flags = repoStateText(st)
-    return `绑定文件：${st.path}${flags ? `（${flags}）` : '（主题跟随仓库文件）'}`
+    return `绑定文件：${st.path}${flags ? `（${flags}）` : '（正文跟随仓库文件）'}`
   }
 
   server.registerTool(
     'discussion_create',
     {
       description:
-        '创建讨论（D-73）：body 是主题，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进主题（有 questions 时按需要用户参与处理，needsUser 可传 true）。主题以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，只能是 md / html 文档（代码、配置等其他文件会被拒绝，改它们走直改或任务），不能含 .. 或以 . 开头的路径段，一份文件只能绑定一个讨论；文件已存在且 body 为空时主题直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次。',
-      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录；只能是 md / html 文档）；一次性的确认、排查类讨论不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam, followUp: followUpParam }
+        '创建话题（D-73）：body 是正文，只写核心内容（md，可用 ```mermaid 代码块画流程图 / 状态图；images 可附本机图片），不要夹带待回答的选择题；需要用户确认的选择题放进 questions，服务端会另起一条「提问评论」，不放进正文（有 questions 时按需要用户参与处理，needsUser 可传 true）。正文以后用 discussion_update_topic 更新，可改成 html。repoPath（D-74，可选）：正文本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）时绑定仓库里的一个文件——相对仓库根目录，只能是 md / html 文档（代码、配置等其他文件会被拒绝，改它们走直改或任务），不能含 .. 或以 . 开头的路径段，一份文件只能绑定一个话题；文件已存在且 body 为空时正文直接显示文件内容，否则 body 是未入库的草稿，定论（settled）时由 app 写进文件并提交一次。',
+      inputSchema: { title: z.string(), body: z.string(), needsUser: z.boolean(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, repoPath: z.string().optional().describe('绑定的仓库文件（相对仓库根目录；只能是 md / html 文档）；一次性的确认、排查类话题不要绑定'), quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, body, needsUser, questions, images, repoPath, quick, inputSeq, followUp }) =>
       guarded(async () => {
         assertFollowUp(inputSeq, followUp)
-        // 先校验路径（规则、是否已被别的讨论绑定），不合格就不建讨论
+        // 先校验路径（规则、是否已被别的话题绑定），不合格就不建话题
         if (repoPath !== undefined) await repoDocs().checkPath(repoPath)
         const split = splitQuestionBody(body, undefined, questions)
         const d = await board.createDiscussion({
@@ -536,18 +536,18 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           body: await attachImages(split.topic, images, ctx.attachmentsDir),
           needsUser: needsUser || split.questionEntry !== undefined,
           createdBy: session,
-          // 绑定文件的讨论类别恒为「文档」，quick 不生效
+          // 绑定文件的话题类别恒为「文档」，quick 不生效
           ...(quick && repoPath === undefined ? { quick: true } : {}),
           ...(inputSeq !== undefined ? { inputSeq } : {}),
           ...(split.questionEntry ? { questionEntry: split.questionEntry } : {})
         })
         const marked = markFollowUp(inputSeq, followUp)
-        if (repoPath === undefined) return `已创建讨论 ${d.id}（${d.status}）${marked}`
+        if (repoPath === undefined) return `已创建话题 ${d.id}（${d.status}）${marked}`
         try {
           const r = await repoDocs().bind(d.id, repoPath, session)
-          return `已创建讨论 ${d.id}（${r.discussion.status}）。${r.text}${marked}`
+          return `已创建话题 ${d.id}（${r.discussion.status}）。${r.text}${marked}`
         } catch (e) {
-          return `已创建讨论 ${d.id}（${d.status}），但绑定 ${repoPath} 失败：${e instanceof Error ? e.message : String(e)}。可稍后用 discussion_bind 重试${marked}`
+          return `已创建话题 ${d.id}（${d.status}），但绑定 ${repoPath} 失败：${e instanceof Error ? e.message : String(e)}。可稍后用 discussion_bind 重试${marked}`
         }
       })
   )
@@ -558,7 +558,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_reply',
     {
       description:
-        '回复讨论，可同时修改状态。status="settled"（定论，D-95）前主题末尾必须已有非空的 `## 结论` 段（html 主题为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：议题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个讨论的挂起任务不会自动解除（app 给它们追加备注并通知 architect 决定）；之后传别的 status 可重新打开，用户在已关闭的讨论里回复会自动重新打开（answered）。绑定了仓库文件的讨论（D-74）：status="settled" 且主题有未入库的草稿时，app 先把主题写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
+        '回复话题，可同时修改状态。status="settled"（定论，D-95）前正文末尾必须已有非空的 `## 结论` 段（html 正文为 <h2>结论</h2>），没有则拒绝——先用 discussion_update_topic 写好结论再定论；定论后 app 把结论记进所有关联的未收尾任务并通知负责人。status="closed"（已关闭 / 作废）：话题过时、不再讨论、没有结论时用，body 必须写关闭原因（不能为空），不要硬标 settled；关闭不检查结论、不提交绑定文件的草稿（草稿留在本机）；等这个话题的挂起任务不会自动解除（app 给它们追加备注并通知 Architect 决定）；之后传别的 status 可重新打开，用户在已关闭的话题里回复会自动重新打开（answered）。绑定了仓库文件的话题（D-74）：status="settled" 且正文有未入库的草稿时，app 先把正文写进文件并提交到主工作分支（提交信息 docs(discussion): D-n <标题>），成功后才定论；文件在草稿期间被别人改过时不覆盖，返回错误、状态不变、回复也不写入——按错误里的步骤把两边合到一起后重新定论',
       inputSchema: { id: z.string(), body: z.string(), status: discussionStatus.optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, inputSeq: inputSeqParam, followUp: followUpParam, ack: ackParam }
     },
     ({ id, body, status, questions, images, inputSeq, followUp, ack }) =>
@@ -568,43 +568,43 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const before = status === 'settled' ? await board.getDiscussion(id) : undefined
         if (before && before.status !== 'settled') assertCanSettle(before, await discussionConclusion(board, before))
         const d = await board.replyDiscussion(id, session, await attachImages(renderReplyBody(body, questions), images, ctx.attachmentsDir), status, { ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
-        const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；主题已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
-        return `已回复讨论 ${d.id}（${d.status}）${committed}${markFollowUp(inputSeq, followUp)}`
+        const committed = before?.repoDraft && d.repoPath && !d.repoDraft ? `；正文已写入 ${d.repoPath}${d.topicSource?.kind === 'committed' && d.topicSource.commit ? `（提交 ${d.topicSource.commit}）` : '（内容与文件相同，没有新提交）'}` : ''
+        return `已回复话题 ${d.id}（${d.status}）${committed}${markFollowUp(inputSeq, followUp)}`
       })
   )
 
-  /** 更新主题：绑定了仓库文件的讨论走草稿（D-74），其余照旧。 */
+  /** 更新正文：绑定了仓库文件的话题走草稿（D-74），其余照旧。 */
   const updateTopic = async (id: string, input: TopicInput, reason: string): Promise<{ discussion: Discussion; draft: boolean; reopened: boolean }> =>
     ctx.repoDocs ? ctx.repoDocs.updateTopic(id, session, input, reason) : { discussion: await board.updateTopic(id, session, input, reason), draft: false, reopened: false }
   const topicUpdatedText = (r: { discussion: Discussion; draft: boolean; reopened: boolean }): string => {
     const d = r.discussion
     const st = repoBindingState(d)
     const draft = r.draft
-      ? `。这是草稿，未入库：定论（discussion_reply(status="settled")）时由 app 写进 ${d.repoPath} 并提交一次${st?.fileChanged ? '；注意：仓库里的文件在草稿期间已有更新，定论前要把文件里的修改合进主题' : ''}${r.reopened ? '；讨论原来已定论，现在重新打开（discussing）' : ''}`
+      ? `。这是草稿，未入库：定论（discussion_reply(status="settled")）时由 app 写进 ${d.repoPath} 并提交一次${st?.fileChanged ? '；注意：仓库里的文件在草稿期间已有更新，定论前要把文件里的修改合进正文' : ''}${r.reopened ? '；话题原来已定论，现在重新打开（discussing）' : ''}`
       : ''
-    return `已更新讨论 ${d.id} 的主题（${d.topicFormat ?? 'md'}，v${d.questionVersion}），并自动追加了说明留言${draft}`
+    return `已更新话题 ${d.id} 的正文（${d.topicFormat ?? 'md'}，v${d.questionVersion}），并自动追加了说明留言${draft}`
   }
 
   const topicEditor = (): void => {
     const me = ctx.project.sessions.find((s) => s.role === callerRole())
-    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以修改讨论的主题')
+    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 Architect、worker 与 Monitor 可以修改话题的正文')
   }
 
   server.registerTool(
     'discussion_update_topic',
     {
       description:
-        '更新讨论的主题（D-73，第一条，`## 讨论记录` 之前的部分；原「问题陈述」）：主题要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新主题再做别的事；讨论定论前主题必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新主题（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的讨论也允许更新。格式：format=md（默认）传 content（主题全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动主题的原意或删除用户写的内容，除非 reason 说明理由。绑定了仓库文件的讨论（D-74）：更新的内容只存本机，是「草稿，未入库」，定论时才由 app 写进文件并提交一次；格式必须与文件一致（.md → md，.html → html；html 的主文件仍叫 index.html / index.slide.html，入库时写成绑定的文件名，其余文件是资源，要求该文件独占一个文件夹）；已定论的讨论更新主题后会重新打开（discussing）；discardDraft=true 放弃草稿、回到仓库文件。仅 architect / worker / Monitor 可用',
+        '更新话题的正文（D-73，第一条，`## 讨论记录` 之前的部分）：正文要始终保持最新——用户回答了提问、方案或结论变化后，在同一轮里先更新正文再做别的事；话题定论前正文必须已经是最终结论。reason 必填：说明改了什么、依据是什么；服务端在同一次写入里自动以你的名义追加一条留言「已更新正文（v<n>）：<reason>」，旧版本整个存为历史版本（html 版本连同整个 topic 目录）供用户查看；讨论记录里已有的留言不可修改。已定论（settled）的话题也允许更新。格式：format=md（默认）传 content（正文全文）；format=html 传 files（完整的 topic 目录内容，整体替换旧目录，顶层必须有且只有一个主文件：index.html（流式布局，高度随内容）或 index.slide.html（固定 16:9）；每项 {path, content} 文本，或 {path, fromPath} 从本机复制一张图片；path 相对 topic 目录，不得是绝对路径、含 .. 或以 . 开头；单文件 ≤10MB，整个 topic ≤30MB）。md 与 html 可互相切换。不得改动正文的原意或删除用户写的内容，除非 reason 说明理由。绑定了仓库文件的话题（D-74）：更新的内容只存本机，是「草稿，未入库」，定论时才由 app 写进文件并提交一次；格式必须与文件一致（.md → md，.html → html；html 的主文件仍叫 index.html / index.slide.html，入库时写成绑定的文件名，其余文件是资源，要求该文件独占一个文件夹）；已定论的话题更新正文后会重新打开（discussing）；discardDraft=true 放弃草稿、回到仓库文件。仅 Architect / worker / Monitor 可用',
       inputSchema: {
         id: z.string(),
         reason: z.string().describe('修改原因，非空'),
-        content: z.string().optional().describe('format=md：新的主题全文（不含 `## 讨论记录` 及留言）'),
+        content: z.string().optional().describe('format=md：新的正文全文（不含 `## 讨论记录` 及留言）'),
         format: z.enum(['md', 'html']).optional().describe('默认：传了 files 为 html，否则 md'),
         files: z
           .array(z.object({ path: z.string(), content: z.string().optional(), fromPath: z.string().optional() }))
           .optional()
           .describe('format=html：完整的 topic 目录内容，顶层必须有且只有一个主文件 index.html 或 index.slide.html'),
-        discardDraft: z.boolean().optional().describe('绑定了仓库文件的讨论：true = 放弃未入库的草稿，主题回到仓库文件（此时不传 content / files）')
+        discardDraft: z.boolean().optional().describe('绑定了仓库文件的话题：true = 放弃未入库的草稿，正文回到仓库文件（此时不传 content / files）')
       }
     },
     ({ id, reason, content, format, files, discardDraft }) =>
@@ -613,7 +613,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (discardDraft) {
           if (content !== undefined || files !== undefined) throw new Error('discardDraft=true 时不要同时传 content / files')
           const d = await repoDocs().discardDraft(id, session)
-          return `已放弃讨论 ${d.id} 的草稿，主题回到仓库文件 ${d.repoPath}（v${d.questionVersion ?? 1}）`
+          return `已放弃话题 ${d.id} 的草稿，正文回到仓库文件 ${d.repoPath}（v${d.questionVersion ?? 1}）`
         }
         const fmt = format ?? (files !== undefined ? 'html' : 'md')
         let input: TopicInput
@@ -622,7 +622,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (content !== undefined) throw new Error('format=html 用 files 提供内容，不要同时传 content')
           input = { format: 'html', files }
         } else {
-          if (content === undefined) throw new Error(`format=${fmt} 必须提供 content（主题全文）`)
+          if (content === undefined) throw new Error(`format=${fmt} 必须提供 content（正文全文）`)
           if (files !== undefined) throw new Error(`format=${fmt} 用 content 提供内容，不要同时传 files`)
           input = { format: fmt, content }
         }
@@ -633,8 +633,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'discussion_edit_question',
     {
-      description: '【别名】等价于 discussion_update_topic(format=md)：修改讨论的主题（原问题陈述）。参数 question = 新的主题全文，reason 必填。新会话请直接用 discussion_update_topic',
-      inputSchema: { id: z.string(), question: z.string().describe('新的主题全文（替换原主题，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
+      description: '【别名】等价于 discussion_update_topic(format=md)：修改话题的正文。参数 question = 新的正文全文，reason 必填。新会话请直接用 discussion_update_topic',
+      inputSchema: { id: z.string(), question: z.string().describe('新的正文全文（替换原正文，不含 `## 讨论记录` 及留言）'), reason: z.string().describe('修改原因，非空') }
     },
     ({ id, question, reason }) =>
       guarded(async () => {
@@ -647,7 +647,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_bind',
     {
       description:
-        '把讨论绑定到仓库里的一个文件、改路径或解除绑定（D-74）。主题本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）的讨论才绑定；一次性的确认、排查不绑定。repoPath：相对仓库根目录，只能是 md / html 文档（*.slide.html 是固定 16:9 布局；代码、配置等其他文件会被拒绝，改它们走直改或任务，针对它们的讨论在正文里写文件路径），不能含 .. 或以 . 开头的路径段；一份文件只能绑定一个讨论。绑定时：文件存在且讨论还没有主题 → 主题直接显示文件内容；文件存在且讨论已有主题 → 现有主题成为草稿；文件不存在 → 现有主题成为草稿，定论时新建文件。已绑定的讨论再传别的路径 = 改路径：文件存在时 app 在主工作分支上 git mv 并立即提交（新路径已有文件则拒绝；带资源的 html 整个文件夹一起移动）。repoPath=null = 解除绑定：文件留在仓库，讨论保留当前主题、不再同步。仅 architect / worker / Monitor 可用',
+        '把话题绑定到仓库里的一个文件、改路径或解除绑定（D-74）。正文本身是一份文档（需求、设计方案、调研报告、演示大纲与 slides）的话题才绑定；一次性的确认、排查不绑定。repoPath：相对仓库根目录，只能是 md / html 文档（*.slide.html 是固定 16:9 布局；代码、配置等其他文件会被拒绝，改它们走直改或任务，针对它们的话题在正文里写文件路径），不能含 .. 或以 . 开头的路径段；一份文件只能绑定一个话题。绑定时：文件存在且话题还没有正文 → 正文直接显示文件内容；文件存在且话题已有正文 → 现有正文成为草稿；文件不存在 → 现有正文成为草稿，定论时新建文件。已绑定的话题再传别的路径 = 改路径：文件存在时 app 在主工作分支上 git mv 并立即提交（新路径已有文件则拒绝；带资源的 html 整个文件夹一起移动）。repoPath=null = 解除绑定：文件留在仓库，话题保留当前正文、不再同步。仅 Architect / worker / Monitor 可用',
       inputSchema: { id: z.string(), repoPath: z.string().nullable().describe('相对仓库根目录的文件路径（只能是 md / html 文档）；null = 解除绑定') }
     },
     ({ id, repoPath }) =>
@@ -661,7 +661,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'discussion_get',
     {
       description:
-        '读取讨论全文：主题（html 主题给自动摘要；旧的 text 主题给原文全文，只读）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。审查讨论（D-122）另列合入分支、最新版本、检查结果、改动文件，以及每条按行意见（C-n）的状态和它在最新版里的位置。绑定了仓库文件的讨论（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时主题就是文件的最新内容',
+        '读取话题全文：正文（html 正文给自动摘要；旧的 text 正文给原文全文，只读）+ 讨论记录；每条提问评论标出已回答 / 未回答并附答案摘要；列出关联的任务（任务的 discussions 或挂起等待它，D-95）。审查话题（D-122）另列合入分支、最新版本、检查结果、改动文件，以及每条按行意见（C-n）的状态和它在最新版里的位置。绑定了仓库文件的话题（D-74）会标出绑定路径与状态（草稿，未入库 / 仓库里的文件已有更新 / 文件已不在）；没有草稿时正文就是文件的最新内容',
       inputSchema: { id: z.string() }
     },
     ({ id }) =>
@@ -669,29 +669,29 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         await ctx.repoDocs?.refresh(id)
         const d = await board.getDiscussion(id)
         const version = d.questionVersion ?? 1
-        // 旧的 text 主题（D-151 起只读）：主题位置只有自动摘要，这里换成原文全文
+        // 旧的 text 正文（D-151 起只读）：正文位置只有自动摘要，这里换成原文全文
         const text = d.topicFormat === 'text' ? await board.textTopic(d.id) : undefined
         const topic =
           d.topicFormat === 'html'
-            ? `\n主题格式：html（v${version}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）`
+            ? `\n正文格式：html（v${version}，下面是自动摘要，完整页面在 discussions/${d.id}/topic/）`
             : d.topicFormat === 'text'
-              ? `\n主题格式：text（v${version}，旧数据，只读）：原文${d.repoPath ? `（绑定过 ${d.repoPath}）` : ''}放在下面两条标记线之间${text === undefined ? '（原文读不到，只有自动摘要）' : ''}`
-              : `\n主题版本：v${version}`
+              ? `\n正文格式：text（v${version}，旧数据，只读）：原文${d.repoPath ? `（绑定过 ${d.repoPath}）` : ''}放在下面两条标记线之间${text === undefined ? '（原文读不到，只有自动摘要）' : ''}`
+              : `\n正文版本：v${version}`
         const pending = d.pendingQuestions ? `\n待回答：${d.pendingQuestions} 题` : ''
         const st = repoBindingState(d)
         const hint = !st
           ? ''
           : st.fileChanged
-            ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取主工作目录里的最新文件，把修改合进主题）`
+            ? `\n（仓库里的 ${st.path} 在草稿期间已被修改：定论前请读取主工作目录里的最新文件，把修改合进正文）`
             : st.missing
               ? `\n（${st.path} 已不在仓库里，下面是 app 留存的最后一版；可用 discussion_bind 改路径或解除绑定）`
               : st.draft
-                ? '\n（下面的主题是草稿，定论时由 app 写进文件并提交）'
+                ? '\n（下面的正文是草稿，定论时由 app 写进文件并提交）'
                 : ''
         const repo = st ? `\n${repoLine(d)}${hint}` : ''
         const linked = tasksLinkedTo(d.id, await board.listTasks())
         const linkedLine = linked.length > 0 ? `\n关联任务：${linked.map((t) => `${t.id} [${t.status}] ${t.title}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}`).join('；')}` : ''
-        // text 主题的原文里可能有像讨论记录条目的行：只对讨论记录区做提问标注
+        // text 正文的原文里可能有像讨论记录条目的行：只对讨论记录区做提问标注
         const log = d.topicFormat === 'text' ? (splitDiscussionBody(d.body)?.log ?? `## 讨论记录\n${d.body}`) : d.body
         const full = text === undefined ? '' : `===== 文件原文开始 =====\n${text}\n===== 文件原文结束 =====\n\n`
         const review = d.review && ctx.reviews ? `\n\n${await ctx.reviews.summary(d.id)}` : ''
@@ -701,21 +701,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'discussion_list',
-    { description: '列出讨论（每条带类别：文档 / 确认 / 讨论 / 审查，D-98、D-122；找用户确认前先用它看有没有相关讨论）；bound=true 只列绑定了仓库文件的讨论（D-74，md / html 文档，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
+    { description: '列出话题（每条带类别：文档 / 确认 / 讨论 / 审查，D-98、D-122；找用户确认前先用它看有没有相关话题）；bound=true 只列绑定了仓库文件的话题（D-74，md / html 文档，输出带路径与草稿等状态）', inputSchema: { status: discussionStatus.optional(), bound: z.boolean().optional() } },
     ({ status, bound }) =>
       guarded(async () => {
         const list = (await board.listDiscussions(status)).filter((d) => !bound || d.repoPath)
         return list.length === 0
           ? bound
-            ? '（没有绑定仓库文件的讨论）'
-            : '（无讨论）'
+            ? '（没有绑定仓库文件的话题）'
+            : '（无话题）'
           : list.map((d) => `- ${d.id} [${d.status}] [${DISCUSSION_KIND_LABEL[discussionKindOf(d)]}] ${d.title}${d.pendingQuestions ? `（待回答 ${d.pendingQuestions} 题）` : ''}${d.repoPath ? ` — ${repoLine(d)}` : ''}`).join('\n')
       })
   )
 
-  /** 直改只给 architect 用；合入没有工具，只能由用户点按钮。 */
+  /** 直改只给 Architect 用；合入没有工具，只能由用户点按钮。 */
   const quickOf = (): QuickChangeService => {
-    if (callerRole() !== 'architect') throw new Error('只有 architect 可以使用小改动直改')
+    if (callerRole() !== 'architect') throw new Error('只有 Architect 可以使用小改动直改')
     if (!ctx.quick) throw new Error('本项目不支持小改动直改')
     return ctx.quick
   }
@@ -743,7 +743,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     'quick_change_start',
     {
-      description: `发起小改动直改（仅 architect，D-122；适用条件与步骤见 guide(quick-change)）：预留讨论编号 D-n，从主工作分支最新提交切出独立分支并返回分支名。上限：${QUICK_LIMIT_TEXT}。改完提交后调 quick_change_submit。undoOf = 要撤销的已合入审查 D-n（只在用户点了「撤销」时传）`,
+      description: `发起小改动直改（仅 Architect，D-122；适用条件与步骤见 guide(quick-change)）：预留话题编号 D-n，从主工作分支最新提交切出独立分支并返回分支名。上限：${QUICK_LIMIT_TEXT}。改完提交后调 quick_change_submit。undoOf = 要撤销的已合入审查 D-n（只在用户点了「撤销」时传）`,
       inputSchema: { title: z.string().min(1).max(200), undoOf: z.string().optional(), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, undoOf, inputSeq, followUp }) =>
@@ -758,7 +758,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'quick_change_submit',
     {
       description:
-        '提交直改给用户审查（仅 architect）：分支必须检出在你的 worktree 里且没有未提交的内容。app 统计规模（超限自动转为任务，改动保留），再运行项目设置的直改检查；改了或新增了单元测试时一定运行它们。检查在后台跑，结果以 [flagship-event] 通知，提交后结束本轮。通过后第一次开审查讨论，之后追加新的一版。body = 改了什么、为什么改（第一次必填，写进讨论主题）；note = 这一版改了什么（追加版本时必填）；testCommand = 运行单元测试的命令，只在项目没有设置单元测试命令时用，{files} 表示改动的测试文件（已转义，不要放在引号里）。合入只能由用户在讨论里点按钮',
+        '提交直改给用户审查（仅 Architect）：分支必须检出在你的 worktree 里且没有未提交的内容。app 统计规模（超限自动转为任务，改动保留），再运行项目设置的直改检查；改了或新增了单元测试时一定运行它们。检查在后台跑，结果以 [flagship-event] 通知，提交后结束本轮。通过后第一次开审查话题，之后追加新的一版。body = 改了什么、为什么改（第一次必填，写进话题正文）；note = 这一版改了什么（追加版本时必填）；testCommand = 运行单元测试的命令，只在项目没有设置单元测试命令时用，{files} 表示改动的测试文件（已转义，不要放在引号里）。合入只能由用户在话题里点按钮',
       inputSchema: { id: z.string(), body: z.string().optional(), note: z.string().optional(), testCommand: z.string().max(500).optional(), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ id, body, note, testCommand, inputSeq, followUp }) =>
@@ -769,7 +769,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
-  server.registerTool('quick_change_list', { description: '列出没结束的小改动直改与各自的状态（仅 architect）：会话恢复后用它接着做' }, () =>
+  server.registerTool('quick_change_list', { description: '列出没结束的小改动直改与各自的状态（仅 Architect）：会话恢复后用它接着做' }, () =>
     guarded(async () => {
       const list = await quickOf().list()
       return list.length === 0 ? '没有进行中的直改' : list.join('\n')
@@ -780,13 +780,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'review_comment_reply',
     {
       description:
-        '逐条回复审查讨论里用户的按行意见（仅 architect，D-122）：replies 里每条写 comment（意见编号 C-n）、body（怎么改的，或为什么不改）、resolved（true = 标为已解决；用户可以重新打开）。一次可回复多条，有一条不合法则全部不写。回复作为一条记录进入讨论，不改变讨论状态；意见全文与位置见 discussion_get',
+        '逐条回复审查话题里用户的按行意见（仅 Architect，D-122）：replies 里每条写 comment（意见编号 C-n）、body（怎么改的，或为什么不改）、resolved（true = 标为已解决；用户可以重新打开）。一次可回复多条，有一条不合法则全部不写。回复作为一条记录进入话题，不改变话题状态；意见全文与位置见 discussion_get',
       inputSchema: { id: z.string(), replies: z.array(z.object({ comment: z.string(), body: z.string(), resolved: z.boolean().optional() }).strict()).min(1).max(100) }
     },
     ({ id, replies }) =>
       guarded(async () => {
-        if (callerRole() !== 'architect') throw new Error('只有 architect 可以回复审查意见')
-        if (!ctx.reviews) throw new Error('本项目不支持审查讨论')
+        if (callerRole() !== 'architect') throw new Error('只有 Architect 可以回复审查意见')
+        if (!ctx.reviews) throw new Error('本项目不支持审查话题')
         const open = (await ctx.reviews.replyThreads(id, session, replies)).filter((t) => !t.resolved).map((t) => t.id)
         return `已回复 ${replies.length} 条意见；${open.length > 0 ? `还没解决：${open.join('、')}` : '全部意见都已解决'}`
       })
@@ -794,11 +794,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'discussion_subscribe',
-    { description: '订阅讨论', inputSchema: { id: z.string() } },
+    { description: '订阅话题', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const d = await board.subscribe(id, session)
-        return `已订阅讨论 ${d.id}`
+        return `已订阅话题 ${d.id}`
       })
   )
 
@@ -806,8 +806,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_create',
     {
       description:
-        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定执行者）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常调度；schedule（可选，仅 task-manager / architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 architect 可传，其他角色传了报错）：architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
-      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 architect：自己执行，创建即 in_progress、不进派单'), resources: resourcesInput.describe('仅 architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
+        `创建任务（D-40：任务由 app 按规则派给能做该级别的 worker，不能指定 worker）；${LEVEL_GUIDE}（必填）；用户直接提出、想尽快看到效果的任务直接定为 P0；dependsOn（可选）为依赖的任务号列表（必须存在、不能依赖自己、不能成环）：依赖全部 merged / released / done 才算满足；phase（可选，仅 Architect / task-manager 可设）为所属路线图阶段 P-n：属于计划中（planned）阶段的任务不派单（P0 例外），不传="随时"通道照常派单；schedule（可选，仅 task-manager / Architect 可设）为每天时段 {window: "18:00-09:00"（每天重复，可跨午夜）, tz?: IANA 时区，缺省本机}：窗口外不派单，窗口结束时 app 通知负责人暂停；selfAssign（可选，D-79，仅 Architect 可传，其他角色传了报错）：Architect 自己要执行的事（发布、文档、配置类）传 true，任务创建后直接是 in_progress、负责人是你、不进派单，返回分支名（等价于建完立即 task_claim，中间没有派单窗口）；任务被释放回 todo 后不再保留这个标记，按普通任务派单；${DISCUSSIONS_HELP}；${MAIN_TASK_HELP}`,
+      inputSchema: { title: z.string(), body: z.string(), priority: z.enum(['P0', 'P1', 'P2']), level: levelInput.optional().describe('难度级别 1–5（必填，1 最难）'), ...legacyLevelInputs, schedule: scheduleInput.optional(), dependsOn: z.array(z.string()).optional(), phase: z.string().optional(), selfAssign: z.boolean().optional().describe('仅 Architect：自己执行，创建即 in_progress、不进派单'), resources: resourcesInput.describe('仅 Architect / task-manager：开工前就要的互斥资源或条件资源，如 [{resource:"MX-1"},{resource:"CD-1"}]，拿到 / 可用才派单，条件不可用时自动挂起、恢复后自动继续；只在从头到尾都要用时声明，只有某一步要用的由 worker 中途 resource_acquire。独占本机计算资源请建好后用 resource_request'), discussions: discussionsInput, parent: z.string().optional().describe('所属父任务 TK-n：建成它的子任务'), tentative: z.boolean().optional().describe('传了就是父任务：true = 尝试性（合回前要用户确认），false = 普通'), worker: z.string().optional().describe('已废弃（D-32）：传了会被忽略并提示'), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, body, priority, level, complexity, clarity, expedite, schedule, dependsOn, phase, selfAssign, resources, discussions, parent, tentative, worker, inputSeq, followUp }) =>
       guarded(async () => {
@@ -815,7 +815,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (parent?.trim() || tentative !== undefined) assertMainTaskSetter()
         const claims = checkedClaims(resources)
         if (claims?.some((c) => !isMutexId(c.resource) && !isConditionId(c.resource))) throw new Error('建任务时只能声明互斥资源（MX-n）或条件资源（CD-n）；要独占本机计算资源，建好任务后用 resource_request 申请')
-        if (selfAssign && callerRole() !== 'architect') throw new Error('只有 architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
+        if (selfAssign && callerRole() !== 'architect') throw new Error('只有 Architect 可以用 selfAssign 建「自己执行」的任务；其他角色建的任务由 app 按规则派单')
         if (schedule?.window.trim()) assertScheduleSetter()
         if (phase?.trim()) assertPhaseWriter()
         rejectLegacyLevel({ complexity, clarity, expedite })
@@ -825,9 +825,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (selfAssign) {
           const branch = await freeBranchName(`task/${t.id}-${slugify(t.title)}`, ctx.project.slug, ctx.branchExists)
           const c = await board.claimTask(t.id, session, branch)
-          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}${marked}`
+          return `已创建任务 ${t.id}（${c.priority}，${levelText(c)}${c.phase ? `，阶段 ${c.phase}` : ''}，Architect 自己执行，in_progress）。分支：${c.branch ?? branch}（自己执行的任务不派单）${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, c, 'create')}${marked}`
         }
-        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}父任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，每天时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联讨论 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
+        return `已创建${t.main ? `${t.main.tentative ? '尝试性' : ''}父任务` : t.parentId ? ` ${t.parentId} 的子任务` : '任务'} ${t.id}（${t.priority}，${levelText(t)}${t.resources?.length ? `，开工前需要 ${t.resources.map((c) => c.resource).join('、')}` : ''}${t.schedule ? `，每天时段 ${t.schedule.window}` : ''}${t.dependsOn?.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''}${t.phase ? `，阶段 ${t.phase}` : ''}${t.discussions?.length ? `，关联话题 ${t.discussions.join(', ')}` : ''}）${t.main ? `。接着用 task_create(parent="${t.id}") 建子任务；没有子任务前不会派单` : ''}${worker !== undefined ? WORKER_DEPRECATED_NOTICE : ''}${conditionReminder(ctx.resources, t, 'create')}${marked}`
       })
   )
 
@@ -870,7 +870,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（Architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
               )
               .join('\n')
       })
@@ -890,7 +890,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.assignee) lines.push(`负责人：${labelOf(t.assignee)}${labelOf(t.assignee) !== t.assignee ? `（会话名 \`${t.assignee}\`）` : ''}`)
         else if (t.lastAssignee) lines.push(`上一任负责人：${labelOf(t.lastAssignee)}`)
         lines.push(`级别：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}）`)
-        if (t.selfAssigned) lines.push('执行方式：architect 自己执行（selfAssign），不进派单')
+        if (t.selfAssigned) lines.push('执行方式：Architect 自己执行（selfAssign），不进派单')
         if (t.phase) lines.push(`所属阶段：${t.phase}`)
         if (t.doneDuringPhase) lines.push(`完成于阶段：${t.doneDuringPhase}`)
         if (t.branch) lines.push(`分支：${t.branch}`)
@@ -907,12 +907,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (linkedIds.length > 0) {
           const all = await board.listDiscussions()
           lines.push(
-            `关联讨论：${linkedIds
+            `关联话题：${linkedIds
               .map((d) => {
                 const x = all.find((y) => y.id === d)
                 return x ? `${d} [${x.status}] ${x.title}` : `${d}（不存在）`
               })
-              .join('；')}（用户在这些讨论里的回复与定论结论由 app 自动记进进展记录）`
+              .join('；')}（用户在这些话题里的回复与定论结论由 app 自动记进进展记录）`
           )
         }
         const comments = commentsText(t.comments)
@@ -922,17 +922,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   server.registerTool(
     'task_claim',
-    { description: '确认接受 app 派给你的任务（architect 可直接认领自己建的 todo 任务；D-32：任务由 app 按规则派单，已处于 in_progress 且负责人是你；不能自己认领没派给你的任务），返回服务端生成的分支名；暂停后恢复的任务沿用已有分支。派单后 2 分钟内没有确认会被收回、改派给别人', inputSchema: { id: z.string() } },
+    { description: '确认接受 app 派给你的任务（Architect 可直接接受自己建的 todo 任务；D-32：任务由 app 按规则派单，已处于 in_progress 且负责人是你；不能自己接受没派给你的任务），返回服务端生成的分支名；暂停后恢复的任务沿用已有分支。派单后 2 分钟内没有确认会被收回、改派给别人', inputSchema: { id: z.string() } },
     ({ id }) =>
       guarded(async () => {
         const me = ctx.project.sessions.find((s) => s.role === callerRole())
-        if (me && isMonitor(me)) throw new Error('monitor 不认领任务：你只处理 app 注入的监视批次，需要修复的问题用 task_create 建任务交给 worker')
+        if (me && isMonitor(me)) throw new Error('monitor 不接受任务：你只处理 app 注入的监视批次，需要修复的问题用 task_create 建任务交给 worker')
         let current = await board.getTask(id)
         const branch = current.branch ?? (await freeBranchName(`task/${id}-${slugify(current.title)}`, ctx.project.slug, ctx.branchExists))
-        // architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行认领，等同于自派自确认
+        // Architect 不在派单名单里（不是 worker）：它给自己建的任务（文档 / 需求任务）自行接受，等同于自派自确认
         if (callerRole() === 'architect' && current.status === 'todo') {
-          if (current.main || current.parentId) throw new Error(`${id} 是${current.main ? '父任务' : '子任务'}，由 app 派给 worker，不能自行认领`)
-          await board.dispatchTask(id, session, 'architect 自行认领')
+          if (current.main || current.parentId) throw new Error(`${id} 是${current.main ? '父任务' : '子任务'}，由 app 派给 worker，不能自行接受`)
+          await board.dispatchTask(id, session, 'Architect 自行接受')
           current = await board.getTask(id)
         }
         const t = await board.claimTask(id, session, branch)
@@ -940,7 +940,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const hint = claimCommentHint(t.id, t.comments, new Set(architectName ? [deliveredTo(architectName)] : []))
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
         const parent = t.parentId === undefined ? undefined : await board.getTask(t.parentId)
-        // 认领已经记下；整理子仓库做不成也只是写进返回
+        // 接受已经记下；整理子仓库做不成也只是写进返回
         const reminder = `${(await ctx.subRepos?.prepareClaim?.(t, session)) ?? ''}${conditionReminder(ctx.resources, t, 'claim')}`
         if (t.main || parent) return `已确认任务 ${t.id}（in_progress，开始执行）。${mainClaimText(t, parent, ctx.project, current.branch !== undefined)}${hint}${reminder}`
         if (current.branch) {
@@ -954,7 +954,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_update',
     {
       description:
-        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前调度不派），保留分支、清空负责人，仅负责人本人、task-manager、architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、每天时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 architect / task-manager 可改，TK-492）、关联讨论（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的讨论 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],note?:"…",reason?:"…"}，前置任务用 dependsOn 设置，前置任务、discussions、resources、reason 至少一项。note 是说明：只解释为什么等，不算条件，默认写它；reason 是还要等的事：app 判断不了的事才写；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；没有 reason 的，条件满足后自动解除回 todo，note 记进进展告诉接手的人；带 reason 的（含只有 reason 的）条件满足后不自动开工，app 通知 architect 核对后用 task_update(status="todo") 解除；要等用户做事就用关联讨论提问来等（waitFor.discussions），不要只写成 reason：只有前者会标成需要用户处理；architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个父任务的子任务，或传 tentative 变成父任务；父任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 architect / task-manager）',
+        '更新任务：状态（done=没有代码改动、没有分支提交的任务直接标为已完成，如发布、数据导入；任务关联着开着的话题（needs-user / answered / discussing）时，负责人必须先在标记完成前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改话题状态），否则会被拒绝；曾提交过合并请求的任务不能标 done，有代码改动的任务必须走 merge_request；todo=释放/暂停进行中或被打回的任务：必须附 note 说明原因，可选 notBefore（ISO 时间，此前不派单），保留分支、清空负责人，仅负责人本人、task-manager、Architect 可以释放；任务已是 todo 时可以只传 notBefore 来修改它，传空字符串清除，非 todo 状态传 notBefore 会报错）、优先级（P0/P1/P2）、标题、难度级别（level 1–5，1 最难；仅 Architect / task-manager 可改，worker 发现任务比声明的难请用 task_escalate）、每天时段（schedule={window:"18:00-09:00",tz?}；window 传空字符串清除；仅 task-manager / Architect 可改）、依赖（dependsOn=任务号列表，整体替换，空数组清除；必须存在、不能依赖自己、不能成环；依赖由 task-manager 统一维护）、所属阶段（phase="P-n"，传空字符串清除=回到"随时"通道；仅 Architect / task-manager 可改）、资源声明（resources=[{resource:"local:compute",mode:"exclusive"}] 改为独占并提交独占申请（等用户批准，note 作为申请理由）；传 [] 改回共享并撤回申请；互斥资源写 [{resource:"MX-n"}] = 开工前就要、拿到才派单；条件资源写 [{resource:"CD-n"}] = 可用才派单、不可用时自动挂起；整体替换；仅 Architect / task-manager 可改，TK-492）、关联话题（${DISCUSSIONS_HELP}），或追加进展记录；blocked=挂起：等前置任务（dependsOn）/ 待拍板的话题 / 某件事时用，必须说明等什么——waitFor={discussions?:["D-n"],resources?:["XR-n"、"MX-n" 或 "CD-n"],note?:"…",reason?:"…"}，前置任务用 dependsOn 设置，前置任务、discussions、resources、reason 至少一项。note 是说明：只解释为什么等，不算条件，默认写它；reason 是还要等的事：app 判断不了的事才写；等外部条件（如 VPN 连不上）且 resource_list 里有对应的条件资源 CD-n 时用 waitFor.resources=["CD-n"]，恢复后自动继续；等本机独占（独占申请 XR-n）用 waitFor.resources，授锁时 app 自动解除挂起并派单（不要用自由文本 reason，那样授锁后无法自动解除）；挂起保留分支、清空负责人，不派单；没有 reason 的，条件满足后自动解除回 todo，note 记进进展告诉接手的人；带 reason 的（含只有 reason 的）条件满足后不自动开工，app 通知 Architect 核对后用 task_update(status="todo") 解除；要等用户做事就用关联话题提问来等（waitFor.discussions），不要只写成 reason：只有前者会标成需要用户处理；Architect、task-manager 可挂起任何任务，worker 只能挂起自己名下的任务；要等某个时间用 todo+notBefore，要等某件事用 blocked，禁止“暂停但保持 in_progress”；优先级、标题、级别的修改会自动记入进展；还没开工的普通任务可以传 parent="TK-n" 改成那个父任务的子任务，或传 tentative 变成父任务；父任务的 tentative 只能由 false 改成 true，改回普通只有用户可以（仅 Architect / task-manager）',
       inputSchema: {
         id: z.string(),
         status: updatableStatus.optional(),
@@ -985,23 +985,23 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         rejectLegacyLevel({ complexity, clarity, expedite })
         if (level !== undefined) {
           const me = callerRole()
-          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的级别；worker 发现任务比声明的难请用 task_escalate')
+          if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 Architect 与 task-manager 可以修改任务的级别；worker 发现任务比声明的难请用 task_escalate')
         }
         if (status === 'todo' || notBefore !== undefined) {
-          // 释放（暂停）与单独修改 / 清除 notBefore（TK-104）：负责人本人、task-manager、architect 可以做（TK-88）。
+          // 释放（暂停）与单独修改 / 清除 notBefore（TK-104）：负责人本人、task-manager、Architect 可以做（TK-88）。
           const cur = await board.getTask(id)
           const me = callerRole()
-          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以释放（暂停）任务或修改 notBefore')
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 Architect 可以释放（暂停）任务或修改 notBefore')
         }
         let wasBlocked = false
         if (status === 'blocked' || waitFor !== undefined) {
-          // 挂起（TK-159）：architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
+          // 挂起（TK-159）：Architect / task-manager 可挂起任何任务；worker 只能挂起自己名下的任务
           const cur = await board.getTask(id)
           const me = callerRole()
-          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以挂起任务或修改挂起条件')
+          if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 Architect 可以挂起任务或修改挂起条件')
           wasBlocked = cur.status === 'blocked'
         }
-        // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
+        // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的话题时，负责人要先在里面回复过
         if (status === 'done' && ctx.discussionGate) await ctx.discussionGate(id, 'task_update')
         // 手动标「已合并」同样要核对子仓库；放行只能由 reviewer 用 merge_result
         if (status === 'merged') {
@@ -1026,7 +1026,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ...(parent !== undefined ? { parentId: parent } : {}),
           ...(tentative !== undefined ? { tentative } : {})
         })
-        // 挂起等 architect 的跟踪（TK-563）：architect 更新过或任务不再挂起 = 处理过；负责人带原因挂起 = 通知
+        // 挂起等 Architect 的跟踪（TK-563）：Architect 更新过或任务不再挂起 = 处理过；负责人带原因挂起 = 通知
         if (ctx.architectWaits) {
           const me = callerRole()
           if (me === 'architect' || t.status !== 'blocked') await ctx.architectWaits.handled(id)
@@ -1046,7 +1046,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_escalate',
     {
       description:
-        '升级难度（D-40）：你发现自己手上的任务比声明的难（需要跨模块设计、要调查根因 / 取舍方案、需求有歧义）时调用——把 level 调小（更难；不传则调小一级），任务释放回 todo（保留分支与已有提交），由能做新级别的 worker 接手；reason 必填，写明为什么。先提交已有进度再调用。level 只能调小，不能调大；仅负责人本人、task-manager、architect 可用',
+        '升级难度（D-40）：你发现自己手上的任务比声明的难（需要跨模块设计、要调查根因 / 取舍方案、需求有歧义）时调用——把 level 调小（更难；不传则调小一级），任务释放回 todo（保留分支与已有提交），由能做新级别的 worker 接手；reason 必填，写明为什么。先提交已有进度再调用。level 只能调小，不能调大；仅负责人本人、task-manager、Architect 可用',
       inputSchema: { id: z.string(), reason: z.string().min(1), level: levelInput.optional().describe('新的级别，必须比原来小（更难）'), complexity: legacyLevelInputs.complexity, clarity: legacyLevelInputs.clarity }
     },
     ({ id, reason, level, complexity, clarity }) =>
@@ -1054,7 +1054,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const cur = await board.getTask(id)
         const me = callerRole()
         rejectLegacyLevel({ complexity, clarity })
-        if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 architect 可以升级难度')
+        if (cur.assignee !== session && me !== 'task-manager' && me !== 'architect') throw new Error('只有任务负责人本人、task-manager 和 Architect 可以升级难度')
         const t = await board.escalateTask(id, session, { reason, ...(level !== undefined ? { level } : {}) })
         return `已升级难度 ${t.id}：${levelText(t)}（可接档位：${levelTiersText(t.level, mode())}），已释放回 todo，app 会派给能做该级别的 worker；你可以结束本轮或等新派单`
       })
@@ -1062,12 +1062,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   // ---------- 路线图阶段（phase，P-n，TK-182） ----------
 
-  /** 阶段与任务阶段归属的写入：只有 architect 与 task-manager；其他角色只读（triage 也不能写）。 */
+  /** 阶段与任务阶段归属的写入：只有 Architect 与 task-manager；其他角色只读（triage 也不能写）。 */
   /** 资源声明的角色与存在性校验；互斥资源可以不写 mode */
   const checkedClaims = (resources: z.infer<typeof resourcesInput>): TaskResourceClaim[] | undefined => {
     if (resources === undefined) return undefined
     const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以修改任务的资源声明（resources）')
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 Architect 与 task-manager 可以修改任务的资源声明（resources）')
     if (!ctx.resources) throw new Error('本环境不支持资源锁')
     assertMutexExists(ctx.resources, resources.map((c) => c.resource))
     return resources.map((c) => {
@@ -1077,11 +1077,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const assertMainTaskSetter = (): void => {
     const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以建父任务和子任务')
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 Architect 与 task-manager 可以建父任务和子任务')
   }
   const assertPhaseWriter = (): void => {
     const me = callerRole()
-    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 architect 与 task-manager 可以创建 / 修改路线图阶段，或设置任务的所属阶段；其他角色只读')
+    if (me !== 'task-manager' && me !== 'architect') throw new Error('只有 Architect 与 task-manager 可以创建 / 修改路线图阶段，或设置任务的所属阶段；其他角色只读')
   }
   const phaseHead = (p: Phase, tasks: Task[]): string => {
     const g = phaseProgress(p.id, tasks)
@@ -1089,7 +1089,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   }
   const phaseStatus = z.enum(['planned', 'active', 'done', 'archived'])
 
-  const autoAdvanceParam = z.boolean().optional().describe('完成后自动进入下一阶段：阶段任务全部结束时 app 通知 architect 核对退出标准，达标即完成本阶段并切到下一阶段，否则仍问用户；缺省 false')
+  const autoAdvanceParam = z.boolean().optional().describe('完成后自动进入下一阶段：阶段任务全部结束时 app 通知 Architect 核对退出标准，达标即完成本阶段并切到下一阶段，否则仍问用户；缺省 false')
   const tasksParam = z.array(z.string()).optional().describe('把这些任务（TK-n 列表）归属到该阶段，每个任务的进展记录各追加一条；任务号不存在则整体拒绝')
   const assignText = (r: { moved: string[]; already: string[] }, phaseId: string): string =>
     `归属到 ${phaseId}：${r.moved.length > 0 ? r.moved.join('、') : '无'}${r.already.length > 0 ? `（本来就在该阶段：${r.already.join('、')}）` : ''}`
@@ -1098,7 +1098,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'phase_create',
     {
       description:
-        '创建路线图阶段 P-n（仅 architect / task-manager）：title 标题；tasks（可选）把已有任务批量归属到新阶段（项目里已有属于该阶段的任务时必须传，或之后逐个 task_update(phase)）；goal 阶段目标（正文，含退出标准）；order 排序号（越小越靠前，缺省排最后）；status 缺省 planned（同一时间最多一个 active，已有 active 时设 active 会被拒绝）；targetDate（可选，YYYY-MM-DD）',
+        '创建路线图阶段 P-n（仅 Architect / task-manager）：title 标题；tasks（可选）把已有任务批量归属到新阶段（项目里已有属于该阶段的任务时必须传，或之后逐个 task_update(phase)）；goal 阶段目标（正文，含退出标准）；order 排序号（越小越靠前，缺省排最后）；status 缺省 planned（同一时间最多一个 active，已有 active 时设 active 会被拒绝）；targetDate（可选，YYYY-MM-DD）',
       inputSchema: { title: z.string().min(1), goal: z.string().optional(), order: z.number().optional(), status: z.enum(['planned', 'active']).optional(), targetDate: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
     ({ title, goal, order, status, targetDate, autoAdvance, tasks }) =>
@@ -1141,7 +1141,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'phase_update',
     {
       description:
-        '更新阶段（仅 architect / task-manager）：设了全量测试的项目，阶段的改动要先通过一次全量测试才能设为 done（没通过会被拒绝，并自动安排运行）；tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
+        '更新阶段（仅 Architect / task-manager）：设了全量测试的项目，阶段的改动要先通过一次全量测试才能设为 done（没通过会被拒绝，并自动安排运行）；tasks（可选）把任务批量归属到该阶段；title / goal / order / targetDate / summary；status：planned→active=开始阶段（同一时间只能有一个 active，已有 active 会被拒绝并提示先完成它）、active→done=完成阶段（自动记 doneAt；用户确认后由 Architect 写 summary 并同步 docs/requirements/roadmap.md）、archived=归档；targetDate 传空字符串清除',
       inputSchema: { id: z.string(), title: z.string().min(1).optional(), goal: z.string().optional(), order: z.number().optional(), status: phaseStatus.optional(), targetDate: z.string().optional(), summary: z.string().optional(), autoAdvance: autoAdvanceParam, tasks: tasksParam }
     },
     ({ id, tasks, ...patch }) =>
@@ -1158,11 +1158,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
-  // ---------- 计划任务（scheduler，S-n） ----------
+  // ---------- 计划任务（S-n） ----------
 
-  /** 计划任务的建 / 改 / 运行 / 归档：triage 只转发用户的要求，不自己建（交给 task-manager 或 architect）。 */
+  /** 计划任务的建 / 改 / 运行 / 归档：triage 只转发用户的要求，不自己建（交给 task-manager 或 Architect）。 */
   const assertSchedulerWriter = (): void => {
-    if (callerRole() === 'triage') throw new Error('triage 不创建 / 修改计划任务：请把用户的要求转给 task-manager（指令明确时）或 architect（需要设计判断时）')
+    if (callerRole() === 'triage') throw new Error('triage 不创建 / 修改计划任务：请把用户的要求转给 task-manager（指令明确时）或 Architect（需要设计判断时）')
   }
   const fmtTime = (d: Date | string | undefined, tz?: string): string => (d === undefined ? '无' : formatInTz(typeof d === 'string' ? new Date(d) : d, tz))
   const schedulerHead = (s: Scheduler): string =>
@@ -1185,7 +1185,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'scheduler_create',
     {
       description:
-        '创建计划任务（scheduler，编号 S-n）：name（显示名，可选，缺省 s-<n>；可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）；用户在输入框 @ 它时消息会交给 architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
+        '创建计划任务（编号 S-n）：name（显示名，可选，缺省 s-<n>；可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）；用户在输入框 @ 它时消息会交给 Architect 调整它）；按 5 段 cron（分 时 日 月 周，如 "0 9 * * *" = 每天 9:00）到点按模板新建一个普通任务，由 app 按规则派单（模板必须填 level 1–5，1 最难）。tz 为 IANA 时区，缺省本机；skipIfOpen 默认 true（上次生成的任务还没结束时本次跳过）。返回 S-n、下次触发时间与未来 3 次触发时间，请据此向用户确认 cron 的含义。triage 不能创建，请转给 task-manager / architect',
       inputSchema: { title: z.string().min(1), name: z.string().optional(), cron: z.string().min(1), tz: z.string().optional(), task: schedulerTaskInput, skipIfOpen: z.boolean().optional() }
     },
     ({ title, name, cron, tz, task: { worker, complexity, clarity, expedite, ...task }, skipIfOpen }) =>
@@ -1268,10 +1268,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   // ---------- Monitor（原 Monitor，监视型会话，TK-120 / TK-293） ----------
 
-  /** monitor_* 只开放给 architect、worker 与 Monitor；triage / reviewer / task-manager 不可用（改名 monitor_rename 另有规则）。 */
+  /** monitor_* 只开放给 Architect、worker 与 Monitor；triage / reviewer / task-manager 不可用（改名 monitor_rename 另有规则）。 */
   const assertMonitorAccess = (): void => {
     const me = ctx.project.sessions.find((s) => s.role === callerRole())
-    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 architect、worker 与 Monitor 可以使用 monitor_* 工具')
+    if (!me || !(me.role === 'architect' || isWorker(me) || isMonitor(me))) throw new Error('只有 Architect、worker 与 Monitor 可以使用 monitor_* 工具')
   }
   const throttleInput = {
     debounceSec: z.number().int().min(1).optional().describe('首行到达后等待多久合批（秒），默认 30'),
@@ -1290,7 +1290,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     server.registerTool(
       `${prefix}_create`,
       {
-        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为该 Monitor 的数据目录，读仓库用 $FLAGSHIP_INTEGRATION_DIR 即主工作目录、不要往里写，另有其他 FLAGSHIP_* 环境变量），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 architect / worker / Monitor 可用',
+        description: '创建 Monitor（监视型会话，原 Monitor）：不取任务，app 常驻运行 watch 脚本（bash，cwd 为该 Monitor 的数据目录，读仓库用 $FLAGSHIP_INTEGRATION_DIR 即主工作目录、不要往里写，另有其他 FLAGSHIP_* 环境变量），脚本每有输出就按节流合并成批次注入给它，它按 instructions 分析并处理（如发现问题就 task_create）。script 必须轻量：优先 `tail -F` 或事件订阅，禁止高频轮询，轮询间隔不低于 30 秒。新建的 Monitor 待用户在界面批准后才会启动脚本。系统自动分配编号 M-n（项目内自增，删除后不复用）。仅 Architect / worker / Monitor 可用',
         inputSchema: {
           name: z.string().describe('显示名（必填，可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感），之后可用 monitor_rename 改）；内部名按编号自动生成'),
           script: z.string().describe('watch.sh 全文'),
@@ -1339,7 +1339,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     server.registerTool(
       `${prefix}_update`,
       {
-        description: '修改 Monitor：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。改显示名用 monitor_rename。仅 architect / worker / Monitor 可用',
+        description: '修改 Monitor：script（改脚本 → 已有批准失效，脚本进程停止，需用户在界面重新批准后才重新运行）/ instructions（下一批生效，附新版全文）/ enabled（false=停用）/ 节流参数。每次改动旧版本存入 history，时间线记录谁改了什么与 diff 摘要，用户可在界面回退。改显示名用 monitor_rename。仅 Architect / worker / Monitor 可用',
         inputSchema: { ...refInput, script: z.string().optional(), instructions: z.string().optional(), enabled: z.boolean().optional(), ...throttleInput }
       },
       (input) =>
@@ -1351,7 +1351,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         })
     )
 
-    server.registerTool(`${prefix}_delete`, { description: '删除 Monitor：实际是归档（停止脚本与会话，文件保留，编号不复用）。仅 architect / worker / Monitor 可用', inputSchema: refInput }, (input) =>
+    server.registerTool(`${prefix}_delete`, { description: '删除 Monitor：实际是归档（停止脚本与会话，文件保留，编号不复用）。仅 Architect / worker / Monitor 可用', inputSchema: refInput }, (input) =>
       guarded(async () => {
         assertMonitorAccess()
         const name = await ctx.monitors.resolve(refOf(input))
@@ -1367,13 +1367,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'monitor_rename',
     {
       description:
-        '修改 Monitor 的显示名（D-56；仅 architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。改名不检查引用，编号 M-n 与会话名不变',
+        '修改 Monitor 的显示名（D-56；仅 Architect 与 task-manager，执行用户的明确指令）：Monitor 为 M-n 编号（推荐）、当前显示名、内部名或会话名；displayName 可用中文和特殊字符，≤40 字符，不能写成 W-n / M-n / S-n 形式，与项目内其他 worker / Monitor / 计划任务的显示名不重名（大小写不敏感）。改名不检查引用，编号 M-n 与会话名不变',
       inputSchema: { monitor: z.string().min(1), displayName: z.string() }
     },
     ({ monitor, displayName }) =>
       guarded(async () => {
         const me = callerRole()
-        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 architect 与 task-manager 可以修改显示名')
+        if (me !== 'architect' && me !== 'task-manager') throw new Error('只有 Architect 与 task-manager 可以修改显示名')
         const v = await ctx.monitors.rename(await ctx.monitors.resolve(monitor), session, displayName)
         return `已把 Monitor 显示名改为 ${v.label}`
       })
@@ -1383,7 +1383,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'task_comment',
     {
       description:
-        '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（留言 #k，不是 [input #n] 的 n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、architect、task-manager、reviewer 可用；任务进入 review（提交合并）及之后留言关闭，被打回（rejected）时重新开放',
+        '在任务上留言（与进展记录分开，用户在任务详情里能看到）。用于回复用户的留言：replyTo=被回复的用户留言序号（留言 #k，不是 [input #n] 的 n），被回复的留言视为已处理；任务有未处理的用户留言时 merge_request 会被拒绝。不要用 message_to_user 代替。负责人本人、Architect、task-manager、reviewer 可用；任务进入 review（请求合并）及之后留言关闭，被打回（rejected）时重新开放',
       inputSchema: { id: z.string(), body: z.string().min(1), replyTo: z.number().int().min(1).optional(), images: imagesInput, inputSeq: inputSeqParam, followUp: followUpParam, ack: ackParam }
     },
     ({ id, body, replyTo, images, inputSeq, followUp, ack }) =>
@@ -1391,7 +1391,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const t = await board.getTask(id)
         const me = callerRole()
         const allowed = t.assignee === session || (me !== undefined && ['architect', 'task-manager', 'reviewer'].includes(me))
-        if (!allowed) throw new Error(`只有任务 ${id} 的负责人、architect、task-manager 与 reviewer 可以留言`)
+        if (!allowed) throw new Error(`只有任务 ${id} 的负责人、Architect、task-manager 与 reviewer 可以留言`)
         const { comment } = await board.addComment(id, session, await attachImages(body, images, ctx.attachmentsDir), { ...(replyTo !== undefined ? { replyTo } : {}), ...(inputSeq !== undefined ? { inputSeq } : {}), ...(ack ? { ack } : {}) })
         return `已在 ${id} 留言 #${comment.n}${comment.replyTo !== undefined ? `（回复 #${comment.replyTo}）` : ''}${markFollowUp(inputSeq, followUp)}`
       })
@@ -1402,16 +1402,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       description:
         '请求合并：任务进入 review。app 会自动安排检查与合并，合并结果也由 app 通知负责人（TK-422）。' +
-        '任务关联着开着的讨论（needs-user / answered / discussing）时，负责人必须先在 merge_request 前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改讨论状态），否则会被拒绝；用户留言也都回复之后才能请求合并',
+        '任务关联着开着的话题（needs-user / answered / discussing）时，负责人必须先在 merge_request 前用 discussion_reply 在其中至少一条里写明结果（调研类：结论摘要、调研文档路径、需要用户决定的事项；其他：一句话说明做了什么；不要改话题状态），否则会被拒绝；用户留言也都回复之后才能请求合并',
       inputSchema: { taskId: z.string() }
     },
     ({ taskId }) =>
       guarded(async () => {
-        // 提交合并前必须处理完用户留言（TK-130）：每条用户留言要有负责人的回复。
+        // 请求合并前必须处理完用户留言（TK-130）：每条用户留言要有负责人的回复。
         const pending = unhandledUserComments((await board.getTask(taskId)).comments)
         if (pending.length > 0) throw new Error(unhandledCommentsError(taskId, pending))
-        // 关联着开着的讨论时，负责人要先在其中一条里回复过（本机看板 D-10 / TK-62）
-        // 子任务只是先把主线冲突的解决交上来，自己的内容还没做，不用回复
+        // 关联着开着的话题时，负责人要先在其中一条里回复过（本机看板 D-10 / TK-62）
+        // 子任务只是先把主工作分支冲突的解决交上来，自己的内容还没做，不用回复
         const before = await board.getTask(taskId)
         if (ctx.discussionGate && !before.syncFix) await ctx.discussionGate(taskId, 'merge_request')
         // 有子仓库的项目：查负责人目录里各子仓库改了什么，有没提交或放错分支的改动就拒绝
@@ -1434,7 +1434,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_defer',
     {
       description:
-        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在合并目录（reviewer 自己的 worktree）里进行，发布锁 / 文档锁 / 主工作目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在主工作目录合并）时使用——新流程（reviewer 的 cwd 是合并目录）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下主工作目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（主工作目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；主工作目录不干净超过 30 分钟会通知 architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
+        '暂缓合并（仅 reviewer；TK-422）：TK-514 起合并在合并目录（reviewer 自己的 worktree）里进行，发布锁 / 文档锁 / 主工作目录不干净只影响最后的快进，由 merge_result 带 commit 时 app 自动暂缓与重试，一般**不需要**调用本工具；仅在旧流程（直接在主工作目录合并）时使用——新流程（reviewer 的 cwd 是合并目录）下调用本工具不会记录暂缓，app 直接返回新流程的合并引导（TK-46）。旧流程下主工作目录暂时不能合并时调用，任务保持 review。reason：release_lock（存在 flagship-release.lock，发布同步中）/ artifact_lock（存在 flagship-artifact.lock，app 正在写文档）/ dirty（主工作目录有未提交改动、不在主工作分支或正在合并）。app 记下原因并自动检查：锁文件消失或目录恢复干净后，会向 reviewer 注入「合并暂缓的原因已解除，可以继续合并 TK-n」（休眠则先唤醒）；主工作目录不干净超过 30 分钟会通知 Architect。不需要再 SendMessage 通知负责人，也不需要自己定时重试',
       inputSchema: { taskId: z.string(), reason: z.enum(['release_lock', 'artifact_lock', 'dirty']), detail: z.string().optional() }
     },
     ({ taskId, reason, detail }) =>
@@ -1454,7 +1454,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'archive_plan_set',
     {
       description:
-        '提交归档清单（仅 architect；归档前沟通，用户 12-18）：收到「归档请求 AR-n」后，先 guide(topic="archive") 读步骤，在 app 建的「归档准备」讨论里和用户确认后调用。include = 额外打包的路径，cleanup = 归档时删除的路径；每项 {path, reason}，path 用绝对路径（相对路径按主仓库解析，~/ 按 home）。app 按白名单校验，任一项不合格整份拒绝并列出原因：可打包 = 本项目仓库与各 worktree 内任意路径（含被忽略的日志、test-results/ 等）、本项目各会话的 Claude Code 会话记录目录；可清理 = 仓库 / worktree 内被 .gitignore 忽略且不含已跟踪文件的路径、本项目会话记录（必须同时在 include 里）；绝不允许清理已跟踪文件、.git、主仓库目录本身、worktree 根目录（默认就删）、仓库外路径。默认的数据目录、未提交改动、全部 worktree 不用列。没有额外项就传两个空数组。可以重复提交（以最后一次为准）；讨论定论（settled）后 app 弹确认框，讨论已定论时提交会立即弹框',
+        '提交归档清单（仅 Architect；归档前沟通，用户 12-18）：收到「归档请求 AR-n」后，先 guide(topic="archive") 读步骤，在 app 建的「归档准备」话题里和用户确认后调用。include = 额外打包的路径，cleanup = 归档时删除的路径；每项 {path, reason}，path 用绝对路径（相对路径按主仓库解析，~/ 按 home）。app 按白名单校验，任一项不合格整份拒绝并列出原因：可打包 = 本项目仓库与各 worktree 内任意路径（含被忽略的日志、test-results/ 等）、本项目各会话的 Claude Code 会话记录目录；可清理 = 仓库 / worktree 内被 .gitignore 忽略且不含已跟踪文件的路径、本项目会话记录（必须同时在 include 里）；绝不允许清理已跟踪文件、.git、主仓库目录本身、worktree 根目录（默认就删）、仓库外路径。默认的数据目录、未提交改动、全部 worktree 不用列。没有额外项就传两个空数组。可以重复提交（以最后一次为准）；话题定论（settled）后 app 弹确认框，话题已定论时提交会立即弹框',
       inputSchema: {
         requestId: z.string(),
         include: z.array(z.object({ path: z.string(), reason: z.string() })),
@@ -1463,7 +1463,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     },
     ({ requestId, include, cleanup }) =>
       guarded(async () => {
-        if (callerRole() !== 'architect') throw new Error('只有 architect 可以提交归档清单')
+        if (callerRole() !== 'architect') throw new Error('只有 Architect 可以提交归档清单')
         if (!ctx.submitArchivePlan) throw new Error('当前环境不支持 archive_plan_set')
         return ctx.submitArchivePlan(requestId.trim(), include, cleanup)
       })
@@ -1473,9 +1473,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'merge_result',
     {
       description:
-        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。' +
-        'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 主工作目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
-        '驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict。' +
+        '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为打回。' +
+        'merged=true 时传 commit = 合并临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除合并临时分支；验证期间主工作分支前进了则拒绝（要在合并临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 主工作目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
+        '打回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict。' +
         '有子仓库的项目：merged=true 时 app 先核对任务改过的子仓库都已合入各自的工作分支，缺了就拒绝并写明是哪个；这类任务由 app 接手合并，不用再处理',
       inputSchema: {
         taskId: z.string(),
@@ -1502,10 +1502,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (r.kind === 'stale') throw new Error(staleLandingText(r.main, r.files))
           if (r.kind === 'blocked') {
             await board.updateTask(taskId, session, { note: `验证通过，主工作分支快进暂缓：${r.detail}（原因解除后 app 自动快进到 ${landing.commit.slice(0, 7)} 并记录合并结果）` })
-            return `${taskId} 已验证通过，但主工作分支暂时不能快进（${r.detail}）。app 已记为暂缓，原因解除后自动快进并通知负责人；你不需要再调用 merge_result，临时分支保留到快进完成，可以继续处理下一个任务`
+            return `${taskId} 已验证通过，但主工作分支暂时不能快进（${r.detail}）。app 已记为暂缓，原因解除后自动快进并通知负责人；你不需要再调用 merge_result，合并临时分支保留到快进完成，可以继续处理下一个任务`
           }
           const detail = await recordMerged({ board, events }, session, { taskId, mergeCommit: r.commit, ...(note ? { note } : {}) })
-          return `${detail}（主工作分支已快进到 ${r.commit.slice(0, 7)}${r.removed.length > 0 ? `，已删除临时分支 ${r.removed.join('、')}` : ''}）`
+          return `${detail}（主工作分支已快进到 ${r.commit.slice(0, 7)}${r.removed.length > 0 ? `，已删除合并临时分支 ${r.removed.join('、')}` : ''}）`
         }
         const rejection: Rejection | undefined = merged
           ? undefined
@@ -1528,7 +1528,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         })
         const detail = merged
           ? `已合并 ${taskId}`
-          : `合并 ${taskId} 被驳回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
+          : `合并 ${taskId} 被打回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
         await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail, action: { type: 'merge', result: merged ? 'merged' : 'rejected' } })
         return detail
       })
@@ -1607,7 +1607,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'question_to_user',
     {
       description:
-        `向用户提问：新建一个 needs-user 讨论（进入右栏讨论列表并置顶）并在时间线显示提问卡片；用户的答复走讨论回复流程，由 ${direct ? 'app 直接' : 'triage '}转给讨论订阅者（你自动是订阅者）。body 是讨论主题，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进主题，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有讨论（先看 discussion_list / 任务关联的讨论）时改用 discussion_reply(status="needs-user", questions=…)；没有相关讨论时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标`,
+        `向用户提问：新建一个 needs-user 话题（进入右栏话题列表并置顶）并在时间线显示提问卡片；用户的答复走话题回复流程，由 ${direct ? 'app 直接' : 'triage '}转给话题订阅者（你自动是订阅者）。body 是话题正文，只写核心内容；有选择题时用 questions 结构化提问——服务端另起一条「提问评论」（界面渲染成可点选的表单，支持单选 / 多选 / 文本，回答后自动收起），不会放进正文，不要只写“回复编号”；options 是旧参数（≥2 项时自动转成一道单选题）。问题属于已有话题（先看 discussion_list / 任务关联的话题）时改用 discussion_reply(status="needs-user", questions=…)；没有相关话题时，仅当「独立、一张表单问完、答完不再追问」才传 quick=true（确认类，定论后立即归档），拿不准不要标`,
       inputSchema: { title: z.string().min(1), body: z.string(), options: z.array(z.string()).optional(), questions: formQuestions.optional().describe(QUESTIONS_HELP), images: imagesInput, quick: z.boolean().optional().describe(QUICK_HELP), inputSeq: inputSeqParam, followUp: followUpParam }
     },
     ({ title, body, options, questions, images, quick, inputSeq, followUp }) =>
@@ -1616,7 +1616,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const split = splitQuestionBody(body, options, questions)
         const d = await board.createDiscussion({ title, body: await attachImages(split.topic, images, ctx.attachmentsDir), needsUser: true, createdBy: session, ...(quick ? { quick: true } : {}), ...(split.questionEntry ? { questionEntry: split.questionEntry } : {}) })
         await events.append({ actor: session, kind: 'question_to_user', ref: d.id, text: title, ...(inputSeq !== undefined ? { inputSeq } : {}) })
-        return `已向用户提问（讨论 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你${markFollowUp(inputSeq, followUp)}`
+        return `已向用户提问（话题 ${d.id}），等待答复；用户回复后会${direct ? '由 app 直接' : '经 triage '}转给你${markFollowUp(inputSeq, followUp)}`
       })
   )
 
@@ -1641,7 +1641,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'project_peers',
     {
       description:
-        '（triage / architect）triage：列出其他已打开项目的名称、slug、目标摘要，用来给 input_move 选目标项目。architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
+        '（triage / Architect）triage：列出其他已打开项目的名称、slug、目标摘要，用来给 input_move 选目标项目。Architect：列出可联系的其他项目及运行状态（运行中才能 project_ask）。没有时返回空'
     },
     () =>
       guarded(async () => {
@@ -1683,7 +1683,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'input_handoff',
     {
       description:
-        '（除 triage 外的会话可用）把你收到的用户输入 #inputSeq 转交给更合适的会话（to：W-n、显示名、角色名或会话名；通常是 architect）。适用于：收到的消息超出你的职责范围、或依据你手头的记录不足以回答（不要猜）。app 会把用户原文连同「由你转交、原因」直接投递给目标，时间线上给用户消息补一个转发角标，并把纠错经验反馈给 triage。只能转交你自己收到的输入（triage 转给你的、或用户 @ 你的）；转交后不要再自己回答用户',
+        '（除 triage 外的会话可用）把你收到的用户输入 #inputSeq 转交给更合适的会话（to：W-n、显示名、角色名或会话名；通常是 Architect）。适用于：收到的消息超出你的职责范围、或依据你手头的记录不足以回答（不要猜）。app 会把用户原文连同「由你转交、原因」直接投递给目标，时间线上给用户消息补一个转发角标，并把纠错经验反馈给 triage。只能转交你自己收到的输入（triage 转给你的、或用户 @ 你的）；转交后不要再自己回答用户',
       inputSchema: { inputSeq: z.number().int().positive(), to: z.string(), reason: z.string().min(1) }
     },
     ({ inputSeq, to, reason }) =>
@@ -1697,7 +1697,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (targetRole === 'triage') throw new Error('不能把输入转交回 triage')
         const all = await events.list()
         const input = all.find((e) => e.seq === inputSeq && e.kind === 'user_input')
-        if (!input) throw new Error(all.some((e) => e.seq === inputSeq && e.actor === 'user' && ['discussion_replied', 'task_commented'].includes(e.kind)) ? `#${inputSeq} 是用户在讨论或任务里说的话，不能转交：在原处答复，需要别的会话处理就用 SendMessage` : `找不到用户输入 #${inputSeq}`)
+        if (!input) throw new Error(all.some((e) => e.seq === inputSeq && e.actor === 'user' && ['discussion_replied', 'task_commented'].includes(e.kind)) ? `#${inputSeq} 是用户在话题或任务里说的话，不能转交：在原处答复，需要别的会话处理就用 SendMessage` : `找不到用户输入 #${inputSeq}`)
         // 只能转交自己收到的输入：triage 的 route_note（或此前的转交）记录里目标是我，或用户直接 @ 了我
         const received = (input.mentions ?? []).includes(session) || (input.deliveredTo ?? []).some((d) => d.session === session) || all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && parseRoute(e).target === session)
         if (!received) throw new Error(`用户输入 #${inputSeq} 不是转给你的，不能转交（triage 的 route_note 还没落账时，稍后重试）`)
@@ -1718,7 +1718,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'route_note',
     {
       description:
-        'triage 记录转发给其他会话的摘要；inputSeq 是被转发的用户输入编号（注入消息首行 [input #n] 里的 n），ref 是转发的讨论 id（如 D-2）',
+        'triage 记录转发给其他会话的摘要；inputSeq 是被转发的用户输入编号（注入消息首行 [input #n] 里的 n），ref 是转发的话题 id（如 D-2）',
       inputSchema: {
         target: z.string(),
         summary: z.string(),

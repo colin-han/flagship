@@ -23,7 +23,7 @@ describe('deriveInputStatuses', () => {
     expect(run(events, ['p-architect']).get(1)).toEqual({ kind: 'working', target: 'p-architect' })
   })
 
-  it('显式 inputSeq 的回应：已回复；建讨论 / 任务：已转成 D-n / TK-n', () => {
+  it('显式 inputSeq 的回应：已回复；建话题 / 任务：已转成 D-n / TK-n', () => {
     seq = 0
     const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect', { inputSeq: 1 })]
     expect(run(events).get(1)).toEqual({ kind: 'replied', target: 'p-architect', seq: 3 })
@@ -42,7 +42,7 @@ describe('deriveInputStatuses', () => {
     expect(run(events).get(3)).toMatchObject({ kind: 'replied', seq: 5 })
   })
 
-  it('没带 inputSeq：退回启发式——转发之后收件人的第一条回应；每条回应只认领一次', () => {
+  it('没带 inputSeq：退回启发式——转发之后收件人的第一条回应；每条回应只认一次', () => {
     seq = 0
     const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('message_to_user', 'p-architect'), ev('user_input', 'user'), routedTo(4, 'p-architect')]
     const s = run(events)
@@ -54,7 +54,7 @@ describe('deriveInputStatuses', () => {
     expect(run(other).get(2)).toEqual({ kind: 'routed', target: 'p-architect' })
   })
 
-  it('提问卡片（question_to_user 带讨论号）算已转成讨论', () => {
+  it('提问卡片（question_to_user 带话题号）算已转成话题', () => {
     seq = 0
     const events = [ev('user_input', 'user'), routedTo(1, 'p-architect'), ev('question_to_user', 'p-architect', { ref: 'D-3' })]
     expect(run(events).get(1)).toMatchObject({ kind: 'created', ref: 'D-3' })
@@ -113,7 +113,7 @@ describe('按送达记录与答复关系（TK-560）', () => {
     expect(run([e, ev('message_to_user', 'p-architect', { answers: { seq: 1, guessed: true } })]).get(1)).toMatchObject({ kind: 'replied', seq: 3 })
   })
 
-  it('发到讨论里的话：先回一句是处理中，给了结果是已回复，都能打开讨论', () => {
+  it('发到话题里的话：先回一句是处理中，给了结果是已回复，都能打开话题', () => {
     seq = 0
     const e = ev('user_input', 'user', { targetRef: 'D-1', entryNo: 2, deliveredTo: to('p-architect') })
     const ack = ev('discussion_replied', 'p-architect', { ref: 'D-1', inputSeq: 1, ack: true })

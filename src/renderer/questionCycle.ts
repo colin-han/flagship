@@ -1,16 +1,16 @@
 /**
- * ⌘D「逐个打开等你回答的讨论」（TK-648）。纯函数，便于单测。
+ * ⌘D「逐个打开等你回答的话题」（TK-648）。纯函数，便于单测。
  *
  * 顺序：没看过的（未读）在前，其余按右栏显示顺序；按键时取一次顺序，之后连续按沿用它——
- * 打开即已读会改变「未读」，若每次重算，连续按会在前两个之间来回跳。只有等待回答的讨论集合变化时才重算。
+ * 打开即已读会改变「未读」，若每次重算，连续按会在前两个之间来回跳。只有等待回答的话题集合变化时才重算。
  */
 
 export interface QuestionCycleInput {
-  /** 当前等待回答（needs-user）的讨论 id，按右栏顺序 */
+  /** 当前等待回答（needs-user）的话题 id，按右栏顺序 */
   asks: readonly string[]
-  /** 按右栏显示顺序排列的全部活跃讨论 id（用于组内排序） */
+  /** 按右栏显示顺序排列的全部活跃话题 id（用于组内排序） */
   rightOrder: readonly string[]
-  /** 讨论是否有未读的 agent 消息 */
+  /** 话题是否有未读的 agent 消息 */
   isUnread: (id: string) => boolean
   /** 当前打开的详情 id；没有打开时为 null */
   current: string | null
@@ -19,7 +19,7 @@ export interface QuestionCycleInput {
 }
 
 export interface QuestionCycleResult {
-  /** 要打开的讨论 id */
+  /** 要打开的话题 id */
   ref: string
   /** 本次沿用或新取的顺序，下次按键时传回来 */
   cycle: string[]
@@ -41,8 +41,8 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * 下一个要打开的讨论；没有等待回答的讨论时返回 null（调用方给提示、不跳转）。
- * 没有打开的讨论时从第一个开始；最后一个之后回到第一个。
+ * 下一个要打开的话题；没有等待回答的话题时返回 null（调用方给提示、不跳转）。
+ * 没有打开的话题时从第一个开始；最后一个之后回到第一个。
  */
 export function nextQuestionRef(x: QuestionCycleInput): QuestionCycleResult | null {
   if (x.asks.length === 0) return null

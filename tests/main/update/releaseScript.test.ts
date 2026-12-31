@@ -234,7 +234,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 
   it(
-    '--remote 指定了不存在的远端：发布开始前报错退出，什么都不动（main / tag / 发布分支 / 远端）',
+    '--remote 指定了不存在的远端：发布开始前报错退出，什么都不动（main / tag / 发布临时分支 / 远端）',
     () => {
       env = createReleaseEnv({ withRemote: true, secondRemote: true })
       const mainBefore = env.sha('main')
@@ -266,7 +266,7 @@ describe('release.sh：同步 develop 与推送', () => {
   )
 })
 
-describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => {
+describe('release.sh：遗留发布临时分支与工具链预检（TK-161）', () => {
   const branches = (pattern: string): string[] => env.git(env.repo, 'branch', '--list', pattern, '--format=%(refname:short)').split('\n').filter(Boolean)
 
   it(
@@ -284,7 +284,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
 
       const r = env.release(['--no-push'])
       expect(r.code).toBe(0)
-      expect(r.out).toContain('上次失败遗留的发布分支')
+      expect(r.out).toContain('上次失败遗留的发布临时分支')
       expect(env.git(env.repo, 'show', 'main:package.json')).toContain('"version": "0.1.1"')
       const failed = branches('release/*-failed-*')
       expect(failed).toHaveLength(3)
@@ -294,7 +294,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
       expect(failed).toContain('release/v0.0.9-failed-20200101000004')
       expect(failed).toContain('release/v0.0.9-failed-20200101000003')
       expect(failed).not.toContain('release/v0.0.9-failed-20200101000001')
-      // 成功发布后发布分支本身仍按原逻辑保留
+      // 成功发布后发布临时分支本身仍按原逻辑保留
       expect(branches('release/v0.1.1')).toEqual(['release/v0.1.1'])
     },
     T
@@ -309,7 +309,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
       env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
       const r = env.release(['--no-push'])
       expect(r.code).toBe(0)
-      expect(r.out).toContain('上次失败遗留的发布分支')
+      expect(r.out).toContain('上次失败遗留的发布临时分支')
       expect(r.out).toContain('没有 tag v0.1.1')
       const failed = branches('release/*-failed-*')
       expect(failed).toHaveLength(1)
@@ -326,7 +326,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
     '同名分支对应的版本已有 tag（该版本已发布过）：版本基准跳过它发下一版，遗留分支与本次发布无关、原样保留',
     () => {
       env = createReleaseEnv({ withRemote: false })
-      // v0.1.1 发布过（tag 在 main 上），当时的发布分支 release/v0.1.1 遗留下来
+      // v0.1.1 发布过（tag 在 main 上），当时的发布临时分支 release/v0.1.1 遗留下来
       env.git(env.repo, 'tag', 'v0.1.1', 'main')
       env.git(env.repo, 'branch', 'release/v0.1.1', 'main')
       const r = env.release(['--no-push'])
@@ -385,7 +385,7 @@ describe('release.sh：遗留发布分支与工具链预检（TK-161）', () => 
   )
 
   it(
-    '本机 C 工具链无法链接：立即失败并给出可操作的提示，不创建任何发布分支',
+    '本机 C 工具链无法链接：立即失败并给出可操作的提示，不创建任何发布临时分支',
     () => {
       env = createReleaseEnv({ withRemote: false })
       const r = env.release(['--no-push'], { FLAGSHIP_RELEASE_SKIP_TOOLCHAIN_CHECK: '', FLAGSHIP_RELEASE_CC: 'false' })
@@ -574,7 +574,7 @@ describe('release.sh：发布前同步远端并重算版本号（TK-346）', () 
 
 describe('release.sh：敏感信息检查（公开仓库防护）', () => {
   it(
-    '即将发布的提交命中清单：中止发布，main / develop / 远端 / tag / 发布分支都不动；--dry-run 同样中止；清单不存在只警告',
+    '即将发布的提交命中清单：中止发布，main / develop / 远端 / tag / 发布临时分支都不动；--dry-run 同样中止；清单不存在只警告',
     () => {
       env = createReleaseEnv({ withRemote: true })
       const list = join(env.root, 'patterns.txt')

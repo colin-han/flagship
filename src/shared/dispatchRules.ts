@@ -77,7 +77,7 @@ export function legacyLevel(complexity: unknown, clarity: unknown): TaskLevel {
   const judgment = clarity === 'judgment'
   if (complexity === 'low') return judgment ? 4 : 5
   if (complexity === 'medium') return judgment ? 2 : 3
-  // 只填了确定性：复杂度按旧缺省 medium
+  // 只填了确定性：难度级别按旧缺省 medium
   if (clarity === 'judgment') return 2
   return DEFAULT_LEVEL
 }
@@ -255,7 +255,7 @@ function capacityReason(level: TaskLevel, mode: RunMode, workers: readonly Dispa
  * 1. 亲和：原负责人能做该级别且空闲 → 先派给他；原负责人不空闲且释放不满 15 分钟 → 留给他（等待）；
  * 2. 其余空闲 worker 从便宜到贵依次挑（L → M → H，同档按模型单价从低到高，单价相同空闲最久的先；TK-263），各自在能做的级别里按档位偏好挑一个任务；
  *    父任务的验收优先派给没做过它的子任务的 worker；没有别人能接时照常派，不死等；
- * 3. 并发上限内派发；派不出去的写等待原因。
+ * 3. 并发上限内派单；派不出去的写等待原因。
  */
 export function planDispatch(input: DispatchInput): DispatchPlan {
   const { now, tasks, phases } = input
@@ -316,7 +316,7 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
     }
   }
 
-  // 2. 从便宜到贵依次挑（L → M → H，同档按单价），各自按偏好挑；派发记录注明「比 H 便宜」
+  // 2. 从便宜到贵依次挑（L → M → H，同档按单价），各自按偏好挑；派单记录注明「比 H 便宜」
   // 第二轮不再避让：该避让的人都接了别的任务，验收就照常派
   for (const w of [...free, ...free]) {
     if (active >= limit) break

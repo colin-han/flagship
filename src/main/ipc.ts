@@ -70,7 +70,7 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
-// 合并前检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+// 合并检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
 const checkKey = z.custom<CheckKey>((v) => typeof v === 'string' && isCheckKey(v), '没有这一项')
 const mergeChecksSchema = z.unknown().transform((v, ctx) => {
   try {
@@ -237,7 +237,7 @@ const draftOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
   z.object({ op: z.literal('remove'), key: z.string().max(20) }).strict()
 ])
-const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
+const discussionId = z.string().regex(/^D-\d+$/, '话题编号不合法')
 const reviewDraftId = z.string().regex(/^[\w-]{1,64}$/, '草稿编号不合法')
 const reviewText = z.string().max(20_000)
 const reviewDraft = z
@@ -599,7 +599,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
-  // 讨论入库（D-74）
+  // 话题入库（D-74）
   const repoPath = z.string().min(1).max(1000)
   handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
   handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))

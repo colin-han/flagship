@@ -142,7 +142,7 @@ describe('worktree 清理', () => {
 })
 
 describe('task 分支清理', () => {
-  both('只删已合入主工作分支的 task/*；未合入、被检出的跳过；主分支不动', async () => {
+  both('只删已合入主工作分支的 task/*；未合入、被检出的跳过；主工作分支不动', async () => {
     await seedBranches()
     await git(repo, 'branch', 'task/TK-3-checked', 'develop')
     await git(repo, 'worktree', 'add', path.join(tmp, 'co'), 'task/TK-3-checked')
@@ -157,7 +157,7 @@ describe('task 分支清理', () => {
 })
 
 describe('cleanupProject：完整删除流程', () => {
-  both('勾选两项：删干净的 worktree、已合入分支与数据目录；跳过项列出原因；主仓库、主分支与其他项目不受影响', async () => {
+  both('勾选两项：删干净的 worktree、已合入分支与数据目录；跳过项列出原因；主仓库、主工作分支与其他项目不受影响', async () => {
     await seedBranches()
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-1', path.join(wtRoot, 'worker-1'), 'develop')
     await git(repo, 'worktree', 'add', '-b', 'demo/worker-2', path.join(wtRoot, 'worker-2'), 'develop')

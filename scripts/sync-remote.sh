@@ -110,7 +110,7 @@ if [ -e "$common/flagship-release.lock" ]; then
   issue release-running "发布正在进行（存在 flagship-release.lock），本次不同步，等发布结束后再试"
 fi
 
-# app 正在往仓库写文档（讨论定论入库 / 改路径期间持有此锁）：同样一个引用都不动
+# app 正在往仓库写文档（话题定论入库 / 改路径期间持有此锁）：同样一个引用都不动
 if [ -e "$common/flagship-artifact.lock" ]; then
   issue artifact-lock "app 正在写入仓库文档（存在 flagship-artifact.lock），本次不同步，等写入结束后再试"
 fi

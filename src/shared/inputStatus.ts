@@ -7,8 +7,8 @@ import type { Routing } from './routing'
  * - working：收件人正忙，且这条输入之后还没有回应；
  * - busy：app 直接送达时收件人正忙，它还没停下来（TK-555）；
  * - processing：收件人只先回了一句（ack），还没给结果（seq = 那句话，TK-567）；
- * - replied：收件人发出了回应（seq = 回应事件，点击滚动过去；在讨论 / 任务里回的带 ref，点击打开它）；
- * - created：已转成讨论 / 任务（ref = D-n / TK-n，点击打开详情）。
+ * - replied：收件人发出了回应（seq = 回应事件，点击滚动过去；在话题 / 任务里回的带 ref，点击打开它）；
+ * - created：已转成话题 / 任务（ref = D-n / TK-n，点击打开详情）。
  */
 export type InputStatus =
   | { kind: 'routed'; target: string }
@@ -18,10 +18,10 @@ export type InputStatus =
   | { kind: 'replied'; target: string; seq: number; ref?: string }
   | { kind: 'created'; target: string; ref: string; seq: number }
 
-/** 算作「回应」的事件：发给用户的消息 / 提问卡片，以及建讨论 / 任务。 */
+/** 算作「回应」的事件：发给用户的消息 / 提问卡片，以及建话题 / 任务。 */
 const RESPONSE_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user', 'discussion_created', 'task_created'])
 
-/** 在讨论、任务里的答复：只有明确对应某条输入时才算（TK-560），不参与按时间推测。 */
+/** 在话题、任务里的答复：只有明确对应某条输入时才算（TK-560），不参与按时间推测。 */
 const STATUS_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>([...RESPONSE_KINDS, 'discussion_replied', 'task_commented'])
 const IN_PLACE: ReadonlySet<string> = new Set(['discussion_replied', 'task_commented'])
 const refOf = (e: FlagshipEvent): { ref?: string } => (IN_PLACE.has(e.kind) && e.ref !== undefined ? { ref: e.ref } : {})

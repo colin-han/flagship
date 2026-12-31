@@ -31,7 +31,7 @@ export function assertRoleAllowed(role: string): void {
   if (/^parent-tk-\d+$/i.test(role)) throw new Error(`${role} 是保留名（父任务目录用），会话不能使用`)
 }
 
-/** architect 是第一个 worker，与其他 worker 一样归 worker 组；未知角色默认归 worker 组（含自定义名的 worker）。 */
+/** Architect 是第一个 worker，与其他 worker 一样归 worker 组；未知角色默认归 worker 组（含自定义名的 worker）。 */
 export function roleGroup(role: string): RoleGroup {
   return INFRA_ROLES.includes(role) ? 'infra' : 'worker'
 }

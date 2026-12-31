@@ -25,7 +25,7 @@ import { asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../
  * - 结果以 `[flagship-event] C-n …` 注入给调用会话（休眠时沿用现有的唤醒与待投递机制）；
  * - 30 分钟没有处理作废（expired）；
  * - R1 免确认授权（会话 + 工具 + 项目，30 分钟；只在内存里，app 重启失效；会话重启后失效）。
- * 调用方校验（只有 architect、只能改本项目）在 MCP 工具层做，不合格的不进入这里。
+ * 调用方校验（只有 Architect、只能改本项目）在 MCP 工具层做，不合格的不进入这里。
  */
 
 /** 工具执行器：读 / 写一项改动的目标字段（写回 before 即回滚） */

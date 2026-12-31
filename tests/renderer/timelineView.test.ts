@@ -27,7 +27,7 @@ function memStorage(): Storage {
   }
 }
 
-/** 5000 条混合事件：用户消息、汇报、任务、讨论、合并、会话状态、告警交替出现。 */
+/** 5000 条混合事件：用户消息、汇报、任务、话题、合并、会话状态、告警交替出现。 */
 function bigDataset(n = 5000): FlagshipEvent[] {
   seq = 0
   const kinds: Array<[EventKind, string]> = [
@@ -94,7 +94,7 @@ describe('timelineView 过滤（TK-212）', () => {
 })
 
 describe('timelineView 搜索（TK-212）', () => {
-  it('只搜用户消息 / 汇报 / 任务 / 讨论 / 合并，并沿用当前的过滤', () => {
+  it('只搜用户消息 / 汇报 / 任务 / 话题 / 合并，并沿用当前的过滤', () => {
     const all = searchCriteria(EMPTY_FILTER)
     expect(all?.kinds).toEqual(expect.arrayContaining(['user_input', 'message_to_user', 'task_updated', 'discussion_replied', 'merge_result']))
     expect(all?.kinds).not.toContain('session_status')

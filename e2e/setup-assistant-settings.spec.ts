@@ -113,7 +113,7 @@ test('建项目助手：对话里改全部设置、拒绝 worktree、换到另�
   await expect(replies.last()).toContainText(`cwd=${await realpath(second)}`, { timeout: 30_000 })
   await expect(replies.last()).toContainText(app.env.repoPath)
   await expect(page.getByTestId('setup-name')).toHaveValue('Chat Demo') // 助手起的名字不是旧仓库的自动值，保留（跟随规则见单测）
-  // 其余设置、需求初稿、讨论与任务保留
+  // 其余设置、需求初稿、话题与任务保留
   await expect(page.getByTestId('setup-model-profile')).toHaveValue('Fast')
   await expect(page.getByTestId('setup-preview').getByTestId('setup-task')).toHaveCount(1)
   await page.screenshot({ path: screenshotPath('161-setup-settings-repo-switched'), fullPage: true })

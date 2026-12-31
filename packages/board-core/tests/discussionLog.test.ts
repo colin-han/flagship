@@ -5,7 +5,7 @@ const body = (q: string, ...entries: string[]): string => `${q}\n\n## 讨论记�
 const entry = (at: string, author: string, text: string): string => `### ${at} · ${author}\n\n${text}`
 
 describe('parseDiscussionBody', () => {
-  it('问题陈述 + 多条记录', () => {
+  it('正文 + 多条记录', () => {
     const r = parseDiscussionBody(body('问题正文', entry('2026-11-17 10:00', 'flagship-architect', '提问'), entry('2026-11-17 10:05', 'user', '回答')))
     expect(r).toEqual({
       question: '问题正文',
@@ -105,7 +105,7 @@ describe('折叠展开（TK-123）', () => {
   })
 })
 
-describe('问题陈述修改相关（TK-131）', () => {
+describe('正文修改相关（TK-131）', () => {
   it('splitDiscussionBody：问题与讨论记录区分开，记录区原文保留；代码块里的标题不算；没有标题返回 null', () => {
     const b = body('问题\n\n```\n## 讨论记录\n```\n结尾', entry('2026-11-17 10:00', 'a', '留言'))
     const r = splitDiscussionBody(b)
@@ -116,9 +116,10 @@ describe('问题陈述修改相关（TK-131）', () => {
   })
 
   it('questionEditedText / editedVersionOf 互逆；普通留言不是修改说明', () => {
-    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已更新主题（v3）：子问题已解决')
+    expect(questionEditedText(3, ' 子问题已解决 ')).toBe('已更新正文（v3）：子问题已解决')
     expect(editedVersionOf(questionEditedText(3, 'x'))).toBe(3)
-    expect(editedVersionOf('我觉得已更新主题（v2）：')).toBeUndefined()
+    expect(editedVersionOf('我觉得已更新正文（v2）：')).toBeUndefined()
+    expect(editedVersionOf('已更新主题（v4）：旧留言')).toBe(4) // 改名前写入的旧留言仍能识别
     expect(editedVersionOf('已修改问题陈述（v2）：旧留言')).toBe(2) // D-73 前写入的旧留言仍能识别
   })
 
@@ -134,7 +135,7 @@ describe('问题陈述修改相关（TK-131）', () => {
   })
 })
 
-describe('问题陈述修改记录（TK-297）', () => {
+describe('正文修改记录（TK-297）', () => {
   const h = (version: number, question: string, reason = `原因${version}`) => ({ version, editedAt: '2026-11-24T02:05:00.000Z', editedBy: 'p-architect', reason, question })
 
   it('questionRevisions：每次修改的前后两版——「修改后」是下一个历史版本，最后一次是当前版本', () => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { Markdown } from '../../src/renderer/components/Markdown'
 import { changeRows, resolveBaseline, topicChanges } from '../../src/renderer/topicDiff'
 
-/** 渲染带标记的主题，取出每个带标记元素的 [标签, 属性] */
+/** 渲染带标记的正文，取出每个带标记元素的 [标签, 属性] */
 function marks(before: string, after: string): string[] {
   const html = renderToStaticMarkup(createElement(Markdown, { children: after, changes: topicChanges(before, after) }))
   const out: string[] = []
@@ -22,7 +22,7 @@ function marks(before: string, after: string): string[] {
   return out
 }
 
-describe('主题改动标记（TK-570）', () => {
+describe('正文改动标记（TK-570）', () => {
   it('内容相同时没有标记', () => {
     expect(marks('# 标题\n\n段落\n\n- a', '# 标题\n\n段落\n\n- a')).toEqual([])
   })
@@ -35,7 +35,7 @@ describe('主题改动标记（TK-570）', () => {
   it('开头和结尾删除、全部删除', () => {
     expect(marks('开头\n\n保留', '保留')).toEqual(['p del-before 保留'])
     expect(marks('保留\n\n结尾', '保留')).toEqual(['p del-after 保留'])
-    expect(marks('全部内容', '（无问题陈述）')).toEqual(['p modified （无问题陈述）'])
+    expect(marks('全部内容', '（无正文）')).toEqual(['p modified （无正文）'])
     expect(marks('全部内容', '')).toEqual([])
   })
 

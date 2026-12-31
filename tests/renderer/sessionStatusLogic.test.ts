@@ -46,6 +46,6 @@ describe('状态显示优先级：错误 > 忙闲 > 待空闲后自动重启', (
     expect(staleHint(w, true, false)).toMatchObject({ kind: 'auto', label: '待空闲后自动重启' })
     expect(staleHint(w, false, true)).toMatchObject({ kind: 'manual', label: '需重启' })
     expect(staleHint(s({ role: 'reviewer', promptStale: true }), true, true)).toMatchObject({ label: '待空闲后自动重启' }) // infra 不区分
-    expect(staleHint(s({ role: 'architect', promptStale: true }), true, true)).toMatchObject({ label: '任务完成后重启' }) // architect 属 worker 组
+    expect(staleHint(s({ role: 'architect', promptStale: true }), true, true)).toMatchObject({ label: '任务完成后重启' }) // Architect 属 worker 组
   })
 })

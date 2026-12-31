@@ -1,5 +1,5 @@
 /**
- * 文件引用（TK-488）：讨论 / 任务 / 主入口时间线的 Markdown 里指向「项目主工作目录中的真实文件」的写法，
+ * 文件引用（TK-488）：话题 / 任务 / 主入口时间线的 Markdown 里指向「项目主工作目录中的真实文件」的写法，
  * 点击后在详情面板预览（detailRef = `file:<相对路径>[:行号]`）。
  * 这里只做纯文本层面的识别与规范化；文件是否真实存在由主进程校验（只读、限定在主工作目录内，防 `..` 与符号链接逃逸）。
  */
@@ -105,13 +105,13 @@ export function extractFileCandidates(markdown: string, repoRoot?: string): stri
 /** 预览详情的标题：路径（带行号）。 */
 export const fileRefTitle = (r: FileRef): string => (r.line === undefined ? r.path : `${r.path}:${r.line}`)
 
-/** 交给 architect 的「用户在预览文件下发起讨论」消息首行（文件不能绑定：代码、图片等）。 */
-export const fileMessagePrefix = (id: string, ref: string): string => `[关于文件 ${ref}，讨论 ${id}]`
+/** 交给 Architect 的「用户在预览文件下发起话题」消息首行（文件不能绑定：代码、图片等）。 */
+export const fileMessagePrefix = (id: string, ref: string): string => `[关于文件 ${ref}，话题 ${id}]`
 
 /** 预览按内容分类：md / html 渲染，其他文本代码块，图片内联，含不可见字符与超大文件只显示信息。 */
 export type FilePreviewKind = 'md' | 'html' | 'text' | 'image' | 'binary' | 'toolarge'
 
-/** 文本类文件（md / html / text）的预览上限（1MB）：超过的只显示信息；超过它的文件不能转为讨论（本机看板 D-7）。 */
+/** 文本类文件（md / html / text）的预览上限（1MB）：超过的只显示信息；超过它的文件不能转为话题（本机看板 D-7）。 */
 export const FILE_PREVIEW_MAX_BYTES = 1024 * 1024
 /** 图片的预览上限（10MB，本机看板 D-7）：超过的只显示信息。 */
 export const FILE_PREVIEW_IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -134,7 +134,7 @@ export interface FilePreview {
   htmlUrl?: string
   /** 该文件最后一次提交（没有 git 记录 / 未提交为 undefined） */
   lastCommit?: { hash: string; subject: string; date: string }
-  /** 绑定了该文件的讨论（D-74）；未绑定为 undefined */
+  /** 绑定了该文件的话题（D-74）；未绑定为 undefined */
   discussion?: { id: string; title: string; status: string }
 }
 
@@ -162,10 +162,10 @@ export const isImageFile = (path: string): boolean => {
   return ext !== undefined && IMAGE_EXTS.has(ext)
 }
 
-/** 能绑定讨论的文件（D-74 / D-151）：只有 md / html 文档。 */
+/** 能绑定话题的文件（D-74 / D-151）：只有 md / html 文档。 */
 export const isBindableFile = (path: string): boolean => kindOfFile(path) !== undefined
 
-// ---------- 不可见字符检查（本机看板 D-7）：预览与「能不能绑定讨论」共用 ----------
+// ---------- 不可见字符检查（本机看板 D-7）：预览与「能不能绑定话题」共用 ----------
 
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 /** 除制表 \t、换行 \n、回车 \r、换页 \f 以外的 C0 控制字符（含 NUL）、DEL 与 C1 控制字符。 */
@@ -215,15 +215,15 @@ export interface SubRepoInfo {
   commit?: string
 }
 
-/** 被忽略的文件不能发起讨论 / 绑定的原因。 */
-export const IGNORED_NO_DISCUSSION = '被 git 忽略的文件不能发起讨论或绑定讨论（它不会入库）'
+/** 被忽略的文件不能发起话题 / 绑定的原因。 */
+export const IGNORED_NO_DISCUSSION = '被 git 忽略的文件不能发起话题或绑定话题（它不会入库）'
 
 /** 目录里的一项（TK-610）。 */
 export interface DirEntry {
   name: string
   /** 可展开的目录（指向项目内目录的符号链接也是） */
   dir: boolean
-  /** 符号链接：指向文件 / 目录 / 项目目录之外 / 不存在的目标 */
+  /** 符号链接：指向文件 / 目录 / 仓库目录之外 / 不存在的目标 */
   link?: 'file' | 'dir' | 'outside' | 'broken'
   /** 子仓库 */
   repo?: boolean
@@ -254,11 +254,11 @@ export interface FileTreeStatus {
   errors: { repo: string; error: string }[]
 }
 
-/** 子仓库文件不能发起讨论 / 绑定的原因（界面与主进程同一句话）。 */
-export const SUB_REPO_NO_DISCUSSION = '子仓库里的文件不能发起讨论或绑定讨论（讨论定论会提交到主仓库）'
+/** 子仓库文件不能发起话题 / 绑定的原因（界面与主进程同一句话）。 */
+export const SUB_REPO_NO_DISCUSSION = '子仓库里的文件不能发起话题或绑定话题（话题定论会提交到主仓库）'
 
 /**
- * 文件引用指向的文件若已绑定讨论（讨论的 repoPath），返回该讨论的 id（TK-489：点击文件时直接打开讨论详情）；否则 undefined。
+ * 文件引用指向的文件若已绑定话题（话题的 repoPath），返回该话题的 id（TK-489：点击文件时直接打开话题详情）；否则 undefined。
  * 路径两边都按 normalizeFileRef 归一化后比较（`./docs/x.md` 与 `docs/x.md` 视为同一文件），行号不参与匹配。
  */
 export function boundDiscussionOf(ref: string, discussions: readonly { id: string; repoPath?: string }[]): string | undefined {

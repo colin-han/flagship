@@ -139,7 +139,7 @@ const alive = (pid: number): boolean => {
   }
 }
 
-describe('一次性审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
+describe('合并审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
   it('没有违背：返回意见与用量，并记入用量文件', async () => {
     await answer(claudeResult('```json\n{"violations":[],"opinions":["可以补一个测试"]}\n```'))
     const r = await run()

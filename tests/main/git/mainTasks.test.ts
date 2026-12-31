@@ -24,7 +24,7 @@ import { copyRepoTemplate } from '../../helpers/repoTemplate'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
-/** 父任务与子任务（docs/requirements/subtasks.md）：同步主线、合入父任务分支、验收、确认、合回，以及每一步重启。 */
+/** 父任务与子任务（docs/requirements/subtasks.md）：同步主工作分支、合入父任务分支、验收、确认、合回，以及每一步重启。 */
 
 vi.setConfig({ testTimeout: REAL_PROCESS_TIMEOUT_MS, hookTimeout: REAL_PROCESS_TIMEOUT_MS })
 
@@ -105,7 +105,7 @@ interface App {
   settle: () => Promise<void>
 }
 
-/** 一次「启动」。crashAt：landed = 快进完还没记录；committed = 验证完还没快进；asked = 建好确认讨论还没记到任务上。 */
+/** 一次「启动」。crashAt：landed = 快进完还没记录；committed = 验证完还没快进；asked = 建好确认话题还没记到任务上。 */
 async function boot(crashAt?: 'landed' | 'committed' | 'asked'): Promise<App> {
   let dead = false
   const inflight = new Set<Promise<unknown>>()
@@ -229,7 +229,7 @@ afterEach(async () => {
 // ---------- 步骤 ----------
 
 const create = (title: string, over: Partial<Parameters<BoardStore['createTask']>[0]> = {}): Promise<Task> => board.createTask({ title, body: '说明', priority: 'P1', createdBy: ARCHITECT, level: 2, ...over })
-/** 等门槛放行再派单、认领；返回分支名（子任务从父任务分支切出）。 */
+/** 等门槛放行再派单、接受；返回分支名（子任务从父任务分支切出）。 */
 const dispatch = async (app: App, id: string, worker = 'demo-worker-1'): Promise<string> => {
   await waitFor(async () => expect(await app.mains.gate({ id })).toBeUndefined())
   await board.dispatchTask(id, worker)
@@ -382,7 +382,7 @@ describe('用户确认', () => {
     expect(d).toMatchObject({ status: 'needs-user', subscribers: expect.arrayContaining([ARCHITECT]) as string[] })
     expect(d.body).toContain('验收通过：逐条核对过')
     expect(d.body).toContain('src/s1.ts')
-    // 任何会话都绕不过：直接改状态、代答、把讨论定论
+    // 任何会话都绕不过：直接改状态、代答、把话题定论
     await expect(board.updateTask(id, ARCHITECT, { status: 'merged' })).rejects.toThrow('等用户')
     await expect(board.updateTask(id, ARCHITECT, { tentative: false })).rejects.toThrow('只有用户')
     await board.replyDiscussion(d.id, ARCHITECT, assembleAnswer(entryFormKey(0), [], { decision: { picked: [0], text: '' } }, ''), 'settled')
@@ -433,7 +433,7 @@ describe('用户确认', () => {
     expect([t.status, tip(MAIN), show(t.branch as string, 'src/s1.ts')]).toEqual(['cancelled', before, 'src/s1.ts'])
   })
 
-  it('等确认时用户改回普通：关掉确认讨论，直接合回', async () => {
+  it('等确认时用户改回普通：关掉确认话题，直接合回', async () => {
     const app = await boot()
     const id = await verified(app, true)
     await app.mains.check()
@@ -453,7 +453,7 @@ describe('重启后接着走，不重复合并', () => {
     return boot()
   }
   for (const at of ['committed', 'landed'] as const) {
-    it(`同步主线：${at === 'landed' ? '快进完' : '验证完还没快进'}时重启`, async () => {
+    it(`同步主工作分支：${at === 'landed' ? '快进完' : '验证完还没快进'}时重启`, async () => {
       let app = await boot()
       const m = await create('大改动', { tentative: false })
       await finishSub(app, (await create('一', { parentId: m.id })).id, 'src/s1.ts')
@@ -604,7 +604,7 @@ describe('父任务目录（D-161 改进三）', () => {
     const b = await create('二', { parentId: id })
     commitTo(await dispatch(app, b.id), 'src/s2.ts', 's2\n')
     expect([ranIn.at(-1), show(branch, 'src/new.ts')]).toEqual([`parent-${id}`, 'new'])
-    await idle(app) // 分支先前进，临时分支随后清掉
+    await idle(app) // 分支先前进，合并临时分支随后清掉
     expect(at(dir)).toBe(tip(branch))
     await request(app, b.id)
     await reaches(b.id, 'merged')
@@ -675,7 +675,7 @@ describe('父任务目录（D-161 改进三）', () => {
   describe('退回合并目录时告诉用户（TK-678）', () => {
     const told = (): string[] => notices.filter((n) => n.includes('目录用不了'))
     let round = 0
-    /** 主线前进一次并同步进父任务分支。 */
+    /** 主工作分支前进一次并同步进父任务分支。 */
     const sync = async (app: App, p: { id: string; branch: string }): Promise<void> => {
       const rel = `src/main${++round}.ts`
       await advance(rel, `${rel}\n`)
@@ -802,7 +802,7 @@ describe('父任务目录（D-161 改进三）', () => {
     expect(ranIn.at(-1)).toBe(`parent-${id}`)
   })
 
-  it('主线改了依赖：同步前重新初始化；没改不重装', async () => {
+  it('主工作分支改了依赖：同步前重新初始化；没改不重装', async () => {
     const app = await boot()
     const { id, branch } = await parent(app)
     for (const [rel, n] of [['src/new.ts', 1], ['package.json', 2], ['src/more.ts', 2]] as const) {

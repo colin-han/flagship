@@ -2,11 +2,11 @@ import type { Discussion, BoardTask as Task } from './types'
 import { IN_MAIN_LABEL, TASK_STATUS_NAME, unmergedToMain } from './taskStatus'
 import { dependencyState, type DepInfo } from './dependencies'
 
-/** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；讨论号与自由文本原因存在 blockedOn。 */
+/** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；话题号与自由文本原因存在 blockedOn。 */
 export interface WaitingFor {
   tasks: string[]
   discussions: string[]
-  /** 等待的独占申请 XR-n（TK-509）或互斥资源 MX-n（TK-544）；由资源锁管理器在授锁时解除，不参与依赖 / 讨论的自动解除 */
+  /** 等待的独占申请 XR-n（TK-509）或互斥资源 MX-n（TK-544）；由资源锁管理器在授锁时解除，不参与依赖 / 话题的自动解除 */
   resources: string[]
   reason?: string
 }
@@ -42,7 +42,7 @@ export function waitingStatus(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial
   }
 }
 
-/** 挂起条件是否至少有一项（前置任务 / 讨论 / 原因）。 */
+/** 挂起条件是否至少有一项（前置任务 / 话题 / 原因）。 */
 export const hasWaitCondition = (w: Pick<WaitingFor, 'tasks' | 'discussions' | 'reason'> & { resources?: readonly string[] }): boolean => w.tasks.length > 0 || w.discussions.length > 0 || (w.resources?.length ?? 0) > 0 || !!w.reason?.trim()
 
 /** 列表 / 详情里的"等什么"文案：⛓ TK-x、💬 D-n、原因摘要。 */
@@ -56,7 +56,7 @@ export function waitingLabel(t: Pick<Task, 'dependsOn' | 'blockedOn'> & Partial<
   return parts.join('；')
 }
 
-/** 带原因的挂起在依赖 / 讨论都满足后，"仍在等原因"的说明只追加一次；记在 blockedOn.noted 里的记号（D-150）。 */
+/** 带原因的挂起在依赖 / 话题都满足后，"仍在等原因"的说明只追加一次；记在 blockedOn.noted 里的记号（D-150）。 */
 export const REASON_NOTED = 'reason'
 
 export interface BlockedAction {
@@ -74,9 +74,9 @@ export const noteSuffix = (t: Pick<Task, 'blockedOn'>): string => (t.blockedOn?.
 /**
  * 自动挂起 / 解除的计划（纯函数）：
  * - todo 且 dependsOn 中有未完成（非 cancelled）的任务 → 自动挂起；
- * - blocked 且有可检查条件（dependsOn 或讨论）、全部满足（依赖都已 merged / released / done，关联讨论都已 settled）→ 解除回 todo；
+ * - blocked 且有可检查条件（dependsOn 或话题）、全部满足（依赖都已 merged / released / done，关联话题都已 settled）→ 解除回 todo；
  *   但带了 reason 的挂起（D-150）条件满足也不解除，只追加一次"仍在等：<reason>"，需人工 task_update(status="todo") 解除；
- * - 没有任何等待条件的（如 dependsOn 被清空）→ 解除；只有 reason 的不自动解除；依赖被取消（cancelled）的不自动解除，交 task-manager 上报 architect 裁决。
+ * - 没有任何等待条件的（如 dependsOn 被清空）→ 解除；只有 reason 的不自动解除；依赖被取消（cancelled）的不自动解除，交 task-manager 上报 Architect 裁决。
  */
 export function planBlockedReconcile(tasks: readonly Task[], discussions: readonly Pick<Discussion, 'id' | 'status'>[]): BlockedAction[] {
   const dStatus = new Map(discussions.map((d) => [d.id, d.status]))
@@ -100,7 +100,7 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
       continue
     }
     if (w.tasks.length === 0 && w.discussions.length === 0) continue // 只有原因 / 只等资源：人工解除，或由资源锁管理器在授锁时解除（TK-509）
-    if (w.resources.length > 0 && dependencyState(t, tasks).satisfied && w.discussions.every((d) => dStatus.get(d) === 'settled')) continue // 依赖 / 讨论都满足了，仍在等独占资源：交给资源锁管理器
+    if (w.resources.length > 0 && dependencyState(t, tasks).satisfied && w.discussions.every((d) => dStatus.get(d) === 'settled')) continue // 依赖 / 话题都满足了，仍在等独占资源：交给资源锁管理器
     const dep = dependencyState(t, tasks)
     if (!dep.satisfied || w.discussions.some((d) => dStatus.get(d) !== 'settled')) {
       // 部分满足：保持 blocked（含已取消的依赖也不自动解除），对新满足的条件追加一条说明（TK-283）
@@ -115,8 +115,8 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
       continue
     }
     if (w.reason) {
-      // 带原因的挂起：依赖 / 讨论都已满足，但原因表示还在等其他条件，不自动解除，只提示一次
-      if (!(t.blockedOn?.noted ?? []).includes(REASON_NOTED)) out.push({ id: t.id, to: 'note', noted: [REASON_NOTED], note: `依赖 / 讨论已满足，仍在等：${w.reason}` })
+      // 带原因的挂起：依赖 / 话题都已满足，但原因表示还在等其他条件，不自动解除，只提示一次
+      if (!(t.blockedOn?.noted ?? []).includes(REASON_NOTED)) out.push({ id: t.id, to: 'note', noted: [REASON_NOTED], note: `依赖 / 话题已满足，仍在等：${w.reason}` })
       continue
     }
     const done = w.tasks.map((id) => `${id} ${mergedVerb(id)}`)

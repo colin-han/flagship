@@ -46,7 +46,7 @@ export function attachmentSection(attachments: readonly Attachment[] | undefined
 const FILE_SCHEME = 'file://'
 
 /**
- * 讨论回复 / 任务留言的附件小节（TK-168）：正文之后追加
+ * 话题回复 / 任务留言的附件小节（TK-168）：正文之后追加
  * ```
  * 附件：
  * ![Image #1](file:///abs/path.png)

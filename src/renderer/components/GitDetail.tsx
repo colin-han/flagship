@@ -121,7 +121,7 @@ function RepoDetail({ s, mainBranch }: { s: RepoStatus; mainBranch: string }): R
   )
 }
 
-/** 详情抽屉里的 Git 引用：会话 worktree / 子仓库、主工作分支与远端、与 git 主分支。 */
+/** 详情抽屉里的 Git 引用：会话 worktree / 子仓库、主工作分支与远端、与发布分支。 */
 export function GitDetail({ gitRef }: { gitRef: string }): React.JSX.Element {
   const snap = useStore((s) => s.git.snapshot)
   const target = parseGitRef(gitRef)

@@ -253,7 +253,7 @@ export interface AppControllerDeps {
 }
 
 export interface ProjectContext {
-  /** 挂起后等 architect 处理的任务（TK-563） */
+  /** 挂起后等 Architect 处理的任务（TK-563） */
   architectWaits: ArchitectWaits
   cfg: ProjectConfig
   dir: string
@@ -272,7 +272,7 @@ export interface ProjectContext {
   /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
   issues: IssuesService
   board: BoardStore
-  /** 计划任务（scheduler）：存储与到点生成任务 */
+  /** 计划任务：存储与到点生成任务 */
   schedulers: SchedulerService
   /** monitor（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
   monitors: MonitorService
@@ -295,17 +295,17 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
-  /** 讨论入库（D-74）：讨论绑定仓库文件、主题跟随文件、草稿与定论提交、@ 文件 */
+  /** 话题入库（D-74）：话题绑定仓库文件、正文跟随文件、草稿与定论提交、@ 文件 */
   repoDocs: RepoDocService
-  /** 「审查」讨论（D-122）：改动的各个版本、检查结果、按行意见与草稿 */
+  /** 「审查」话题（D-122）：改动的各个版本、检查结果、按行意见与草稿 */
   reviews: ReviewService
   /** 小改动直改（D-122） */
   quick: QuickChangeService
-  /** Artifact → 文档讨论的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
+  /** Artifact → 文档话题的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
-  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 architect */
+  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 Architect */
   mergeDefer: MergeDeferTracker
   /** 主工作目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「主工作目录不干净」 */
   integrationDir?: string
@@ -314,7 +314,7 @@ export interface ProjectContext {
    * 每次调用重新解析（不缓存）：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。
    */
   integrationLocation?: () => Promise<IntegrationLocation>
-  /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
+  /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的合并临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
   /** 子仓库：记录改动、合入核对、补齐各目录 */
   subRepos: SubRepoService
@@ -336,13 +336,13 @@ export interface ProjectContext {
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
   reportsPending?: boolean
-  /** 父任务与子任务：派单前同步主线、合回前的用户确认 */
+  /** 父任务与子任务：派单前同步主工作分支、合回前的用户确认 */
   mainTasks: MainTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
   mergeWorktreeBranch: () => Promise<string | undefined>
-  /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
+  /** 话题 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
-  /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */
+  /** 任务 → 话题同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的话题要有负责人的回复），之后在关联话题里记录并叫醒 Architect */
   taskDiscussionSync?: TaskDiscussionSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void

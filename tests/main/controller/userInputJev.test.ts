@@ -126,7 +126,7 @@ describe('triage 路由开关（TK-467）', () => {
     expect(rig.woken).toEqual(['demo-architect'])
     expect(rig.injected).toEqual([{ session: 'demo-architect', key: `input:${seq}`, text: `[input #${seq}]\n用户消息：界面上加个暗色主题`, kind: 'user', opts: { why: '由 Jev 路由，confidence 0.95' } }])
     expect(routed()).toHaveLength(0)
-    // 候选只有 architect / task-manager：worker 与 triage 不在其中
+    // 候选只有 Architect / task-manager：worker 与 triage 不在其中
     const body = JSON.parse(rig.fetchBodies[0]) as { questions: { recipient: { criteria: Record<string, string> } } }
     expect(Object.keys(body.questions.recipient.criteria).sort()).toEqual(['demo-architect', 'demo-task-manager'])
   })

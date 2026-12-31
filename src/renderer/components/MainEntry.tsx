@@ -50,7 +50,7 @@ function MentionPicker({
 }): React.JSX.Element {
   return (
     <div className="mention-picker" role="listbox" aria-label="选择要 @ 的会话或对象">
-      {items.length === 0 ? <div className="mention-empty">没有匹配的会话、讨论、任务或阶段</div> : null}
+      {items.length === 0 ? <div className="mention-empty">没有匹配的会话、话题、任务或阶段</div> : null}
       {items.map((c, i) => (
         <Fragment key={`${c.kind}:${c.name}`}>
           {i === 0 || items[i - 1].kind !== c.kind ? <div className="mention-group">{MENTION_GROUP_LABEL[c.kind]}</div> : null}
@@ -258,7 +258,7 @@ export function MainEntry(): React.JSX.Element {
   const reply: DraftReply | undefined = mainDraft.reply
   const startReply = (e: TimelineEntry): void => {
     const snap = replyToOf({ ...e, text: stripForm(entryBody(e)) })
-    // 讨论记录、任务留言和提问卡片：回复发到那个讨论 / 任务里
+    // 讨论记录、任务留言和提问卡片：回复发到那个话题 / 任务里
     const record = e.objects?.find((o) => o.no !== undefined)?.object
     const ref = e.kind === 'question_to_user' ? e.ref : record
     patchDraft(slug, { reply: { seq: snap.seq, actor: snap.actor, ts: snap.ts, excerpt: snap.excerpt, kind: e.kind, ...(ref ? { ref } : {}) } })
@@ -377,9 +377,9 @@ export function MainEntry(): React.JSX.Element {
       // 只发送文本里仍有占位符的图片（手动删掉占位符的已同步移除）。
       const attachments = syncAttachments(draft, images).map(({ n, path, mime }) => ({ n, path, mime }))
       if (target) {
-        // 目标对象在本项目：直接投递到讨论 / 任务 / 阶段，不经 triage（TK-230）
+        // 目标对象在本项目：直接投递到话题 / 任务 / 阶段，不经 triage（TK-230）
         if (target.kind === 'file') {
-          // @文件（D-74）：已绑定的讨论追加留言（定论的重开）；未绑定 / 不存在的新建讨论并绑定，交 architect
+          // @文件（D-74）：已绑定的话题追加留言（定论的重开）；未绑定 / 不存在的新建话题并绑定，交 Architect
           await window.flagship.sendToFiles([target.id], text, attachments)
           await useStore.getState().refreshBoard()
         } else {
@@ -393,7 +393,7 @@ export function MainEntry(): React.JSX.Element {
       }
       const kind = reply?.ref ? objectKindOf(reply.ref) : undefined
       if (reply?.ref && kind) {
-        // 不走 triage；提问卡片就是那个讨论，不用再引用一遍
+        // 不走 triage；提问卡片就是那个话题，不用再引用一遍
         await window.flagship.sendToObject(kind, reply.ref, reply.kind === 'question_to_user' ? text : `${quoteMarkdown(reply.excerpt)}${text}`, attachments)
         await useStore.getState().refreshBoard()
       } else {
@@ -420,7 +420,7 @@ export function MainEntry(): React.JSX.Element {
           startDismissed={startDismissed}
           startCard={
             <OnboardingCard testid="onboarding-start" title="开始吧" examples={START_EXAMPLES} onPickExample={pickExample} onClose={dismissStart}>
-              在下面的输入框里用大白话描述你想做的事。{direct ? '消息直接送给 Architect，它' : 'triage 会把它交给 architect，architect '}有不确定的地方，会在右侧「讨论」里向你提问，你回答后团队才会开工。
+              在下面的输入框里用大白话描述你想做的事。{direct ? '消息直接送给 Architect，它' : 'triage 会把它交给 Architect，Architect '}有不确定的地方，会在右侧「话题」里向你提问，你回答后团队才会开工。
             </OnboardingCard>
           }
           empty={<div className="empty-hint">还没有事件。在下方输入需求，{direct ? '直接送给 Architect' : '交给 triage 会话处理'}。</div>}
@@ -434,7 +434,7 @@ export function MainEntry(): React.JSX.Element {
           <div className="reply-bar" data-testid="reply-bar">
             <span className="reply-bar-text">
               回复 <b><Who name={reply.actor} plain /></b> · {reply.excerpt.split('\n')[0].slice(0, 80)}
-              {reply.ref ? (reply.kind === 'question_to_user' ? '（将回复到对应讨论）' : `（将发到 ${reply.ref}）`) : ''}
+              {reply.ref ? (reply.kind === 'question_to_user' ? '（将回复到对应话题）' : `（将发到 ${reply.ref}）`) : ''}
             </span>
             <button type="button" className="reply-bar-close" aria-label="取消回复" onClick={() => patchDraft(slug, { reply: undefined })}>
               ×

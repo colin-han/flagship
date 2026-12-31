@@ -129,7 +129,7 @@ export class MergeDirectory {
     if (st.code !== 0) return `读不了 ${legacy} 的状态：${st.stderr.trim()}`
     if (st.stdout.trim() !== '') return '目录里有未提交的改动'
     const branch = (await this.d.git(legacy, ['branch', '--show-current'])).stdout.trim()
-    if (taskOfReviewBranch(branch) !== undefined) return `还停在临时分支 ${branch} 上`
+    if (taskOfReviewBranch(branch) !== undefined) return `还停在合并临时分支 ${branch} 上`
     const busy = await this.d.inUse(legacy)
     if (busy !== undefined) return busy
     const before = await this.phase()

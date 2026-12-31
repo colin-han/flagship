@@ -70,7 +70,7 @@ interface DocFile {
   body: string
 }
 
-/** 列出讨论 / 任务文件；读不出来的放进 skipped，不处理。 */
+/** 列出话题 / 任务文件；读不出来的放进 skipped，不处理。 */
 async function readDocs(dir: string, prefix: 'D' | 'TK', skipped: string[]): Promise<DocFile[]> {
   const names = await readdir(dir).catch((e: unknown) => {
     if (isMissing(e)) return [] as string[]
@@ -142,7 +142,7 @@ async function readSources(dir: string): Promise<Sources> {
 }
 
 /**
- * 讨论记录 ↔ “回复讨论 / 更新主题”事件：作者相同、时间在同一分钟、种类相同，且这一组里两边条数相等，按顺序一一对应。
+ * 讨论记录 ↔ “回复话题 / 更新正文”事件：作者相同、时间在同一分钟、种类相同，且这一组里两边条数相等，按顺序一一对应。
  * 条数不等（少记了一条等）时分不清谁对谁，整组不对应。事件比记录晚到下一分钟的，再单独补一轮，要求两边都只有一条。
  */
 function matchReplies(id: string, entries: SplitLog['entries'], direct: (i: number) => FlagshipEvent | undefined, events: readonly FlagshipEvent[]): Map<number, FlagshipEvent> {
@@ -153,12 +153,12 @@ function matchReplies(id: string, entries: SplitLog['entries'], direct: (i: numb
     if (e) out.set(i, e)
   })
   const kindOfText = (t: string): string | undefined => {
-    if (t === `回复讨论 ${id}`) return 'reply'
-    const m = new RegExp(`^(?:更新讨论 ${id} 的主题|修改讨论 ${id} 的问题陈述)（v(\\d+)）`).exec(t)
+    if (t === `回复话题 ${id}` || t === `回复讨论 ${id}`) return 'reply'
+    const m = new RegExp(`^(?:更新话题 ${id} 的正文|更新讨论 ${id} 的主题|修改讨论 ${id} 的问题陈述)（v(\\d+)）`).exec(t)
     return m ? `v${m[1]}` : undefined
   }
   const kindOfEntry = (b: string): string => {
-    const m = /^已(?:更新主题|修改问题陈述)（v(\d+)）：/.exec(b)
+    const m = /^已(?:更新正文|更新主题|修改问题陈述)（v(\d+)）：/.exec(b)
     return m ? `v${m[1]}` : 'reply'
   }
   const round = (shift: number, single: boolean): void => {
@@ -215,7 +215,7 @@ const looseTime = (at: unknown): string => {
 }
 
 function plan(src: Sources, events: readonly FlagshipEvent[]): Planned[] {
-  /** 主入口发到讨论、任务里的话：事件上写着自己是第几条（导出后再迁移、或启用数据库之前写的） */
+  /** 主入口发到话题、任务里的话：事件上写着自己是第几条（导出后再迁移、或启用数据库之前写的） */
   const direct = new Map<string, FlagshipEvent>()
   const directOf = (id: string, no: number, author: string): FlagshipEvent | undefined => (author === 'user' ? direct.get(`${id}|${no}`) : undefined)
   const byRef = new Map<string, FlagshipEvent[]>()
@@ -341,7 +341,7 @@ async function verify(file: string, src: Sources, events: readonly FlagshipEvent
     if (n !== sorted.length) throw new MigrationError(`事件条数不一致：原文件 ${sorted.length} 条，数据库 ${n} 条`)
     await pause()
     const logs = db.discussionLogs()
-    if (logs.size !== src.discussions.length) throw new MigrationError(`讨论个数不一致：原文件 ${src.discussions.length} 个，数据库 ${logs.size} 个`)
+    if (logs.size !== src.discussions.length) throw new MigrationError(`话题个数不一致：原文件 ${src.discussions.length} 个，数据库 ${logs.size} 个`)
     for (const d of src.discussions) if (joinLog(logBase(d.body), logs.get(d.id) ?? []) !== d.body) throw new MigrationError(`${d.id} 的讨论记录与原文件不一致`)
     await pause()
     const comments = db.taskComments()
@@ -368,7 +368,7 @@ async function syncFile(path: string): Promise<void> {
 const markerText = (backupDir: string | undefined): string => `${JSON.stringify({ note: '项目的消息和事件存在 timeline.db；不要删除它', ...(backupDir ? { backup: backupDir } : {}) }, null, 2)}\n`
 
 /**
- * 启用之后移走旧记录：讨论和任务文件去掉已经在数据库里的部分，事件文件确认备份里有一份后删除。
+ * 启用之后移走旧记录：话题和任务文件去掉已经在数据库里的部分，事件文件确认备份里有一份后删除。
  * 可以重复执行；数据库里没有的（读不出来的文件、之后从外面放进来的文件）一律不动。
  */
 async function cleanup(dir: string, db: TimelineDb, step: NonNullable<MigrationOptions['step']>): Promise<void> {
@@ -501,7 +501,7 @@ export interface ExportResult {
 /**
  * 导出：把数据库内容写回原来的文件格式，包括迁移之后的新消息。
  * - 给 outDir：只在那里写一份（events.jsonl、discussions/、tasks/），项目不变。
- * - 不给：退回旧格式。写回项目目录后把数据库移进备份目录，之后旧版 Flagship 可以直接打开；新版再打开时会重新迁移。
+ * - 不给：退回旧格式。写回项目数据目录后把数据库移进备份目录，之后旧版 Flagship 可以直接打开；新版再打开时会重新迁移。
  *   移走数据库是分界：之前中断仍然用数据库，下次打开会清掉写了一半的旧格式内容。
  */
 export async function exportTimeline(dir: string, outDir?: string, step: NonNullable<MigrationOptions['step']> = () => undefined): Promise<ExportResult> {

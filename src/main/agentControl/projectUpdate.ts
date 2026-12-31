@@ -54,7 +54,7 @@ const FIELD_LABEL: Record<ProjectField, string> = {
   autoHibernate: '空闲休眠',
   modelProfile: '引用的模型 Profile',
   worktreeSetup: 'worktree 初始化钩子',
-  mergeChecks: '合并前检查',
+  mergeChecks: '合并检查',
   directToArchitect: '消息直达 Architect',
   appMerge: 'app 自动合并',
   pushAfterMerge: '合入后推送工作分支',

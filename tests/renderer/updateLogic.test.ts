@@ -63,11 +63,11 @@ describe('isRestartPending', () => {
 })
 
 describe('describeBlocker', () => {
-  it('主入口 / 讨论回复框 / 收起面板里的草稿：给出名称与定位目标', () => {
+  it('主入口 / 话题回复框 / 收起面板里的草稿：给出名称与定位目标', () => {
     expect(describeBlocker('main-entry')).toEqual({ label: '主入口的输入框', target: { kind: 'main' }, focusKey: 'main-entry' })
-    expect(describeBlocker('discussion-reply:D-3')).toEqual({ label: '讨论 D-3 的回复框', target: { kind: 'detail', ref: 'D-3' }, focusKey: 'discussion-reply:D-3' })
+    expect(describeBlocker('discussion-reply:D-3')).toEqual({ label: '话题 D-3 的回复框', target: { kind: 'detail', ref: 'D-3' }, focusKey: 'discussion-reply:D-3' })
     expect(describeBlocker('main-draft:alpha')).toMatchObject({ label: '主入口里未发送的草稿', target: { kind: 'main', slug: 'alpha' }, focusKey: 'main-entry' })
-    expect(describeBlocker('discussion-draft:D-3')).toMatchObject({ label: '讨论 D-3 里未发送的草稿', target: { kind: 'detail', ref: 'D-3' }, focusKey: 'discussion-reply:D-3' })
+    expect(describeBlocker('discussion-draft:D-3')).toMatchObject({ label: '话题 D-3 里未发送的草稿', target: { kind: 'detail', ref: 'D-3' }, focusKey: 'discussion-reply:D-3' })
   })
   it('worker-detail / memory / 设置 / 新建项目也能打开对应视图；表单编辑无目标；未知键原样显示', () => {
     expect(describeBlocker('worker-detail:worker-2').target).toEqual({ kind: 'detail', ref: 'session:worker-2' })
@@ -103,7 +103,7 @@ describe('openBlocker：先打开视图，再给出要聚焦的键', () => {
       }
     }
   }
-  it('收起面板里的讨论草稿：先打开该讨论，再聚焦其回复框', () => {
+  it('收起面板里的话题草稿：先打开该话题，再聚焦其回复框', () => {
     const { calls, actions } = rec()
     expect(openBlocker('discussion-draft:D-7', actions)).toBe('discussion-reply:D-7')
     expect(calls).toEqual(['detail:D-7'])

@@ -1,9 +1,9 @@
 /**
- * 协调者能查到的内容：所有项目的任务、讨论、等用户处理的事、会话状态、计划任务，以及全局的资源与额度。
+ * 协调者能查到的内容：所有项目的任务、话题、等用户处理的事、会话状态、计划任务，以及全局的资源与额度。
  * 全部只读；给出去之前先打码。没有运行的项目直接读看板文件。
  */
 import { SESSION_STATUS_LABEL, sessionProblem } from '../../shared/sessionState'
-import { copyableBody, isTaskClosed, TASK_STATUS_NAME, taskStatusName } from '@flagship/board-core'
+import { copyableBody, isTaskClosed, taskStatusName } from '@flagship/board-core'
 import { effectiveReleaseBranch } from '../../shared/release'
 import type { AgentRequest } from '../../shared/agentControl'
 import { agentOpLine } from '../../shared/agentControl'
@@ -92,21 +92,25 @@ export class CoordinatorQueries {
   }
 
   /** 逐个项目生成一段；某个项目读不出来不影响其他的 */
-  private async sections(project: string | undefined, body: (cfg: ProjectConfig, src: ProjectSource) => Promise<string[]>, empty: string): Promise<string> {
+  private async sections(project: string | undefined, body: (cfg: ProjectConfig, src: ProjectSource) => Promise<string[]>, empty: string | ((cfg: ProjectConfig) => string)): Promise<string> {
     const out: string[] = []
-    const none: string[] = []
+    // 没有结果的项目按说明归组
+    const none = new Map<string, string[]>()
     for (const cfg of await this.pick(project)) {
       const src = this.d.source(cfg)
       const head = `## ${cfg.slug}（${cfg.name}）${src.sessions ? '' : `——${NOT_RUNNING}`}`
       try {
         const lines = await body(cfg, src)
         if (lines.length > 0) out.push([head, ...lines].join('\n'))
-        else none.push(`${cfg.slug}${src.sessions ? '' : '（没有运行）'}`)
+        else {
+          const why = typeof empty === 'string' ? empty : empty(cfg)
+          none.set(why, [...(none.get(why) ?? []), `${cfg.slug}${src.sessions ? '' : '（没有运行）'}`])
+        }
       } catch (e) {
         out.push(`${head}\n读取失败：${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    if (none.length > 0) out.push(`${empty}：${none.join('、')}`)
+    for (const [why, slugs] of none) out.push(`${why}：${slugs.join('、')}`)
     return this.d.redact(out.join('\n\n') || '（还没有项目）')
   }
 
@@ -125,7 +129,7 @@ export class CoordinatorQueries {
     const rows = snap.projects.map((p) => {
       const n = (label: string, count: number): string[] => (count > 0 ? [`${label} ${count}`] : [])
       const phase = p.roadmap.find((r) => r.status === 'active')
-      const parts = [STATE_TEXT[p.state], ...n('执行中的任务', p.active.length), ...n('待派单', p.pending.length), ...n('等待中的任务', p.waiting.length), ...n('等你回答的讨论', p.needsUser.length), ...n('异常会话', p.sessions.length), ...n('有问题的 Monitor', p.monitors.length), ...(phase ? [`当前阶段 ${p.slug}/${phase.id} ${phase.title}（${phase.finished}/${phase.total}）`] : [])]
+      const parts = [STATE_TEXT[p.state], ...n('执行中的任务', p.active.length), ...n('待派单', p.pending.length), ...n('等待中的任务', p.waiting.length), ...n('等你回答的话题', p.needsUser.length), ...n('异常会话', p.sessions.length), ...n('有问题的 Monitor', p.monitors.length), ...(phase ? [`当前阶段 ${p.slug}/${phase.id} ${phase.title}（${phase.finished}/${phase.total}）`] : [])]
       const goal = oneLine(goals.get(p.slug) ?? '', 80)
       return `- ${p.slug}（${p.name}）：${parts.join('，')}${goal ? `。目标：${goal}` : ''}`
     })
@@ -150,7 +154,8 @@ export class CoordinatorQueries {
           f.limit
         )
       },
-      f.status ? `没有「${TASK_STATUS_NAME[f.status]}」的任务` : '没有未完成的任务'
+      // 「已合并」的任务按有没有发布分支显示「待发布」或「已完成」，说明用同一个名称
+      (cfg) => (f.status ? `没有「${taskStatusName({ id: '', status: f.status }, [], effectiveReleaseBranch(cfg) !== undefined)}」的任务` : '没有未完成的任务')
     )
   }
 
@@ -162,7 +167,7 @@ export class CoordinatorQueries {
         all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         return this.limited(all.map((x) => `- ${cfg.slug}/${x.id} [${DISCUSSION_TEXT[x.status]}] ${x.title}，更新于 ${time(x.updatedAt)}`), f.limit)
       },
-      f.status ? `没有「${DISCUSSION_TEXT[f.status]}」的讨论` : '没有进行中的讨论'
+      f.status ? `没有「${DISCUSSION_TEXT[f.status]}」的话题` : '没有进行中的话题'
     )
   }
 
@@ -189,7 +194,7 @@ export class CoordinatorQueries {
       `创建于 ${time(t.createdAt)}，更新于 ${time(t.updatedAt)}`,
       ...(wait ? [`在等：${wait.items.map((i) => i.text).join('；')}`] : []),
       ...(t.dependsOn?.length ? [`依赖：${t.dependsOn.join('、')}`] : []),
-      ...(t.discussions?.length ? [`关联讨论：${t.discussions.join('、')}`] : []),
+      ...(t.discussions?.length ? [`关联话题：${t.discussions.join('、')}`] : []),
       ...(t.pausedReason ? [`暂停原因：${t.pausedReason}`] : [])
     ]
     const comments = (t.comments ?? []).map((c) => `#${c.n} ${time(c.at)} ${c.author === 'user' ? '用户' : this.who(cfg, src, c.author)}：${copyableBody(c.body)}`)

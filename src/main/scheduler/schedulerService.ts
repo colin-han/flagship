@@ -77,7 +77,7 @@ export class SchedulerService {
     private readonly events: EventLog,
     private readonly board: BoardStore,
     private readonly clock: () => number = Date.now,
-    /** 同项目内 worker 与 Monitor 的显示名：scheduler 显示名不能与之重名（D-56） */
+    /** 同项目内 worker 与 Monitor 的显示名：计划任务显示名不能与之重名（D-56） */
     private readonly foreignNames: () => Promise<readonly string[]> = async () => []
   ) {
     this.dir = join(projectDir, 'schedulers')
@@ -123,7 +123,7 @@ export class SchedulerService {
     return all.filter((s) => opts.includeArchived === true || !s.archived).sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   }
 
-  /** 校验名字：现在只是显示名（D-56），规则同 validateDisplayName，worker / Monitor / scheduler 合起来不重名；引用用 S-n。 */
+  /** 校验名字：现在只是显示名（D-56），规则同 validateDisplayName，worker / Monitor / 计划任务合起来不重名；引用用 S-n。 */
   private async checkName(name: string, selfId?: string): Promise<void> {
     const others = [...(await this.foreignNames()), ...(await this.list()).filter((s) => s.id !== selfId).map((s) => s.name)]
     const problem = validateSchedulerName(name, others)

@@ -24,14 +24,14 @@ const formAnswer = (note = ''): string => assembleAnswer('question', Q, { q1: { 
 const quickAsk = (): Promise<{ id: string }> => board.createDiscussion({ title: '确认', body: '问题', needsUser: true, createdBy: 'architect', quick: true })
 
 describe('类别派生（D-98）', () => {
-  it('绑定文件 = 文档（不看 quick）；否则 quick = 确认；其余 = 讨论', () => {
+  it('绑定文件 = 文档（不看 quick）；否则 quick = 确认；其余 = 话题', () => {
     expect(discussionKindOf({ repoPath: 'docs/a.md', quick: true })).toBe('doc')
     expect(discussionKindOf({ quick: true })).toBe('quick')
     expect(discussionKindOf({})).toBe('discussion')
     expect(discussionKindOf({ quick: false })).toBe('discussion')
     expect(discussionKindOf({ review: true })).toBe('review')
   })
-  it('筛选默认 = 文档 + 讨论 + 审查；全部 / 单类按选择', () => {
+  it('筛选默认 = 文档 + 话题 + 审查；全部 / 单类按选择', () => {
     expect(kindsShownBy(undefined)).toEqual(DEFAULT_ARCHIVE_SHOWN)
     expect(kindsShownBy('all')).toEqual(['doc', 'discussion', 'review', 'quick'])
     expect(kindsShownBy('quick')).toEqual(['quick'])
@@ -45,7 +45,7 @@ describe('类别派生（D-98）', () => {
 })
 
 describe('同一组题目两边都能作答（TK-561）', () => {
-  it('先到的算数：第二次提交被拒绝，讨论不变；文字回复照常', async () => {
+  it('先到的算数：第二次提交被拒绝，话题不变；文字回复照常', async () => {
     const a = await quickAsk()
     await board.replyDiscussion(a.id, 'user', formAnswer())
     const { body } = await board.getDiscussion(a.id)
@@ -81,7 +81,7 @@ describe('自动升级（D-98）', () => {
     await board.replyDiscussion(b.id, 'user', '我有别的想法')
     expect((await board.getDiscussion(b.id)).quick).toBeUndefined()
   })
-  it('升级只影响 quick 讨论：非 quick 讨论不写说明', async () => {
+  it('升级只影响 quick 话题：非 quick 话题不写说明', async () => {
     const d = await board.createDiscussion({ title: 'x', body: 'b', needsUser: true, createdBy: 'architect' })
     await board.replyDiscussion(d.id, 'user', '文字')
     expect((await events.list()).some((e) => e.text.includes('升级'))).toBe(false)

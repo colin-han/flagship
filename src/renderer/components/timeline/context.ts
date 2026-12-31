@@ -22,7 +22,7 @@ export interface TimelineView {
   menuClosed(): void
   /** 用户自己展开、收起了一段：保持所在位置，不要因为在底部就滚走 */
   hold(): void
-  /** 讨论详情里「更新了主题」那行的「查看改动」；before = 那次修改之前的版本 */
+  /** 话题详情里「更新了正文」那行的「查看改动」；before = 那次修改之前的版本 */
   onRevision?(before: number): void
 }
 

@@ -1,4 +1,4 @@
-/** 「审查」讨论的数据（docs/requirements/quick-change.md §3），存在讨论自己的数据目录 `discussions/D-n/review/`。 */
+/** 「审查」话题的数据（docs/requirements/quick-change.md §3），存在话题自己的数据目录 `discussions/D-n/review/`。 */
 
 export type ReviewGroup = 'code' | 'test'
 export type ReviewSide = 'old' | 'new'
@@ -102,12 +102,12 @@ export const REVIEW_ACTIONS: readonly ReviewAction[] = ['merge', 'convert', 'aba
 
 /** 用户已点「合入」、还没合入：存盘，app 重启后接着处理。用户再提意见就作废。 */
 export interface ReviewApproval {
-  /** 用户点合入时看的那一版（合入最新集成分支后改动没变时，换成新的一版） */
+  /** 用户点合入时看的那一版（合入最新主工作分支后改动没变时，换成新的一版） */
   version: number
   at: string
-  /** landing 正在快进；waiting 被挡住，解除后自动重试；syncing app 正在合入最新的集成分支；updating 自动合入不成，等 Architect 处理 */
+  /** landing 正在快进；waiting 被挡住，解除后自动重试；syncing app 正在合入最新的主工作分支；updating 自动合入不成，等 Architect 处理 */
   state: 'landing' | 'waiting' | 'syncing' | 'updating'
-  /** app 已经自动合入最新集成分支几次 */
+  /** app 已经自动合入最新主工作分支几次 */
   round?: number
   /** 为什么还没合入 */
   reason?: string
@@ -124,7 +124,7 @@ export interface ReviewData {
   threads: ReviewThread[]
   outcome?: ReviewOutcome
   approval?: ReviewApproval
-  /** 用户点过「撤销」；discussion 是反向改动的审查讨论（提交审查后才有） */
+  /** 用户点过「撤销」；discussion 是反向改动的审查话题（提交审查后才有） */
   undo?: { at: string; discussion?: string }
 }
 

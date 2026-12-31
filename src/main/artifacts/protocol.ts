@@ -85,7 +85,7 @@ const MIME: Record<string, string> = {
 export const mimeOf = (path: string): string => MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'
 
 /**
- * 流式 html 主题注入的高度上报脚本（D-73）：ResizeObserver 监听 documentElement，向外层 postMessage 高度。
+ * 流式 html 正文注入的高度上报脚本（D-73）：ResizeObserver 监听 documentElement，向外层 postMessage 高度。
  * 只上报高度，不改沙箱权限（iframe 仍是 sandbox="allow-scripts"、无 same-origin）。
  */
 export const TOPIC_HEIGHT_SCRIPT = `<script>(function(){var last=-1;function r(){var h=Math.ceil(Math.max(document.documentElement.scrollHeight,document.documentElement.offsetHeight));if(h!==last){last=h;parent.postMessage({type:'${TOPIC_HEIGHT_MESSAGE}',height:h},'*')}}if(typeof ResizeObserver==='function'){new ResizeObserver(r).observe(document.documentElement)}window.addEventListener('load',r);document.addEventListener('DOMContentLoaded',r);r()})();</script>`
@@ -96,7 +96,7 @@ export function injectTopicHeightScript(html: string): string {
   return i >= 0 ? `${html.slice(0, i)}${TOPIC_HEIGHT_SCRIPT}${html.slice(i)}` : `${html}${TOPIC_HEIGHT_SCRIPT}`
 }
 
-/** 是不是讨论流式主题的主文件（docId 为 discussion:*，路径恰好是顶层 index.html）：只有它注入高度脚本，*.slide.html 与其他文件不注入。 */
+/** 是不是话题流式正文的主文件（docId 为 discussion:*，路径恰好是顶层 index.html）：只有它注入高度脚本，*.slide.html 与其他文件不注入。 */
 export function isFlowTopicMain(url: string): boolean {
   try {
     const u = new URL(url)

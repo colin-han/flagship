@@ -147,7 +147,7 @@ const mergeAndWait = async (app: App, id: string): Promise<string> => {
   return out
 }
 const mergeHeadFile = (): Promise<string> => git(wt, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD')
-/** 退回给 Architect：主工作分支不动，讨论写明原因，并通知它 */
+/** 退回给 Architect：主工作分支不动，话题写明原因，并通知它 */
 const expectHandedBack = async (app: App, id: string, why: string, before: string): Promise<void> => {
   expect(await trunk()).toBe(before)
   expect((await app.reviews.data(id)).approval).toMatchObject({ state: 'updating' })
@@ -166,7 +166,7 @@ const expectClean = async (head: string): Promise<void> => {
 const readItems = async (): Promise<Record<string, { sync?: unknown }>> => (JSON.parse(await fs.readFile(path.join(data, 'quick-changes.json'), 'utf8')) as { items: Record<string, { sync?: unknown }> }).items
 
 describe('直改：发起、检查、合入', () => {
-  it('改一行：不建任务、不跑命令；合入后主工作分支快进到用户看的提交，讨论定论，分支清理', async () => {
+  it('改一行：不建任务、不跑命令；合入后主工作分支快进到用户看的提交，话题定论，分支清理', async () => {
     const app = boot()
     const { id, branch } = await startWith(app, FIX)
     expect(branch).toBe(`quick/${id}-fix-label`)
@@ -184,7 +184,7 @@ describe('直改：发起、检查、合入', () => {
     expect(await app.quick.list()).toEqual([])
   })
 
-  it('预留的编号不会和之后新建的讨论撞上', async () => {
+  it('预留的编号不会和之后新建的话题撞上', async () => {
     const app = boot()
     const { id } = await app.quick.start({ title: '改文案', actor: ARCH })
     const other = await board.createDiscussion({ title: '别的', body: 'x', needsUser: false, createdBy: ARCH })
@@ -759,7 +759,7 @@ describe('直改：转为任务、放弃、撤销、线索', () => {
     await expect(act(app, id, 'merge')).rejects.toThrow()
   })
 
-  it('审查已开、新的一版超限：转为任务，讨论里写明原因，主工作分支不动', async () => {
+  it('审查已开、新的一版超限：转为任务，话题里写明原因，主工作分支不动', async () => {
     const app = boot()
     const { id } = await startWith(app, FIX)
     await submit(app, id)
@@ -773,7 +773,7 @@ describe('直改：转为任务、放弃、撤销、线索', () => {
     expect(await trunk()).toBe(before)
   })
 
-  it('放弃：讨论关闭，主工作分支不动', async () => {
+  it('放弃：话题关闭，主工作分支不动', async () => {
     const app = boot()
     const { id } = await startWith(app, FIX)
     await submit(app, id)

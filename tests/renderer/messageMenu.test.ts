@@ -28,7 +28,7 @@ describe('messageMenuItems（TK-301）', () => {
   it('非用户消息不出现移动 / 重发', () => {
     expect(keys(input({ event: { kind: 'message_to_user', actor: 'architect' }, canMove: true, resendable: true }))).toEqual(['copy-text', 'copy-markdown', 'reply'])
   })
-  it('引用的任务 / 讨论 / 阶段各一项，最多 3 项；发送者是会话时加打开会话', () => {
+  it('引用的任务 / 话题 / 阶段各一项，最多 3 项；发送者是会话时加打开会话', () => {
     const items = messageMenuItems(input({ event: { kind: 'message_to_user', actor: 'flagship-worker-1', text: 'TK-1 TK-2 D-3 P-4 TK-1' }, sessionNames: ['flagship-worker-1'] }))
     expect(items.map((i) => i.key)).toEqual(['copy-text', 'copy-markdown', 'reply', 'ref:TK-1', 'ref:TK-2', 'ref:D-3', 'session'])
     expect(items.find((i) => i.key === 'ref:TK-1')?.separator).toBe(true)

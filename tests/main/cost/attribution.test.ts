@@ -25,7 +25,7 @@ describe('归集规则', () => {
   ]
   const attr = make(events)
 
-  it('worker：认领到 merge_request 之间计入任务；窗口外为未归属', () => {
+  it('worker：接受到 merge_request 之间计入任务；窗口外为未归属', () => {
     expect(attr('p-w1', at(5))).toEqual({ kind: 'task', id: 'TK-1' })
     expect(attr('p-w1', at(0.5))).toEqual({ kind: 'category', category: 'unattributed' })
     expect(attr('p-w1', at(12))).toEqual({ kind: 'category', category: 'unattributed' }) // 等待合并期间不计
@@ -47,7 +47,7 @@ describe('归集规则', () => {
     expect(attr('p-tm', at(5))).toEqual({ kind: 'category', category: 'scheduling' })
   })
 
-  it('architect：对任务的操作前后 2 分钟内计入该任务，否则为需求与架构', () => {
+  it('Architect：对任务的操作前后 2 分钟内计入该任务，否则为需求与架构', () => {
     expect(attr('p-architect', at(0) + ARCHITECT_NEAR_MS - 1)).toEqual({ kind: 'task', id: 'TK-1' })
     expect(attr('p-architect', at(0) - ARCHITECT_NEAR_MS + 1)).toEqual({ kind: 'task', id: 'TK-1' })
     expect(attr('p-architect', at(0) + ARCHITECT_NEAR_MS + 1)).toEqual({ kind: 'category', category: 'architecture' })
@@ -78,7 +78,7 @@ describe('窗口重叠与其他情形', () => {
     expect(attr('p-w2', at(5))).toEqual({ kind: 'category', category: 'unattributed' })
   })
 
-  it('旧格式：认领后由 worker 自己 claimed → in_progress 不重复开窗', () => {
+  it('旧格式：接受后由 worker 自己 claimed → in_progress 不重复开窗', () => {
     const attr = make([
       ev(0, 'p-w1', 'task_updated', 'TK-1', '认领任务 TK-1（分支 b）'),
       ev(1, 'p-w1', 'task_updated', 'TK-1', '更新任务 TK-1：状态 claimed → in_progress'),

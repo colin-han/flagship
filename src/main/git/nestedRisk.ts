@@ -291,7 +291,7 @@ async function archiveOnlyRisks(s: Scan, worktrees: readonly string[]): Promise<
     if (!doomedTrees.has(owner)) return true
     if (!(await s.deps.fs.exists(target))) return false
     const saved = await savedIn(owner)
-    // 路径本身或它的某个上级目录（嵌套仓库）在保存的内容里
+    // 路径本身或它的某个上级目录（子仓库）在保存的内容里
     const savedPath = (p: string): boolean => {
       if (saved.has(p)) return true
       const seg = p.split('/')

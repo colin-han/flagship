@@ -1,5 +1,5 @@
 /**
- * 调研助手（docs/requirements/readonly-agents.md）：排队、运行、写给用户、送给 Lead、重启后接着处理。
+ * 调研助手（docs/requirements/readonly-agents.md）：排队、运行、写给用户、送给 Architect、重启后接着处理。
  * 每次调研是一个用完就退出的 `claude -p`，不常驻。
  */
 import { randomBytes } from 'node:crypto'
@@ -40,7 +40,7 @@ export interface ResearchStartInput {
 }
 
 export interface ResearchDeps {
-  /** 项目目录 */
+  /** 项目数据目录 */
   dir: string
   project: string
   board: Pick<BoardStore, 'replyDiscussion' | 'getDiscussion' | 'addComment' | 'getTask'>
@@ -143,7 +143,7 @@ export class ResearchService {
   // ---- 派出与取消 ----
 
   async start(i: ResearchStartInput): Promise<string> {
-    if (!this.d.enabled()) throw new Error('项目没有打开「调研交给只读临时 agent」')
+    if (!this.d.enabled()) throw new Error('项目没有打开「调研交给调研助手」')
     const question = i.question.trim()
     if (question === '') throw new Error('question 不能为空')
     if (i.inputSeq !== undefined && (await this.inputOf(i.inputSeq)) === undefined) throw new Error(`没有编号为 #${i.inputSeq} 的用户消息：inputSeq 填消息首行 [input #n] 里的 n，没有对应的用户消息就不填`)
@@ -416,13 +416,13 @@ export class ResearchService {
     return (await this.d.events.list()).find((e) => e.seq === seq && e.kind === 'user_input')
   }
 
-  /** 问题是在哪个讨论或任务里提的；主入口为 undefined。 */
+  /** 问题是在哪个话题或任务里提的；主入口为 undefined。 */
   private async sourceRef(r: ResearchRecord): Promise<string | undefined> {
     const ref = r.inputSeq === undefined ? undefined : (await this.inputOf(r.inputSeq))?.targetRef
     return ref !== undefined && /^(D|TK)-\d+$/.test(ref) ? ref : undefined
   }
 
-  /** 结果已经落盘；分别送给 Lead 和用户，各自记下送达，任何一步中断后都能接着送。 */
+  /** 结果已经落盘；分别送给 Architect 和用户，各自记下送达，任何一步中断后都能接着送。 */
   private async deliver(id: string, restored = false): Promise<void> {
     const r = await this.store.get(id)
     if (r.leadSentAt === undefined) {
@@ -438,7 +438,7 @@ export class ResearchService {
     }
   }
 
-  /** 报告已写进 Lead 的会话。 */
+  /** 报告已写进 Architect 的会话。 */
   async leadDelivered(id: string): Promise<void> {
     await this.store.update(id, (x) => void (x.leadSentAt ??= this.iso()))
   }

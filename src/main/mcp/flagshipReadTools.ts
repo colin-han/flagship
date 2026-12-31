@@ -221,7 +221,7 @@ export function registerFlagshipReadTools(server: McpServer, ctx: FlagshipReadCo
     'flagship_session_config_get',
     {
       description: '（只读，免确认）读取调用者所在项目的会话配置：角色、模型、Model Provider、Profile 槽位及按 Profile 解析后的有效模型、worker 档位、context 上限（有效上限 + 来源：槽位 / 会话设置 / 不限，被模型窗口截断前另给 contextLimitBeforeWindow）、禁用状态、显示名与编号。role 可选，只看某个会话。只能读本项目。所有会话可用',
-      inputSchema: { role: z.string().optional().describe('角色名（如 architect、worker-1）；缺省 = 全部会话') }
+      inputSchema: { role: z.string().optional().describe('角色名（如 Architect、worker-1）；缺省 = 全部会话') }
     },
     ({ role }) =>
       run('flagship_session_config_get', async (src) => {

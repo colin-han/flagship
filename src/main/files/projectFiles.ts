@@ -59,7 +59,7 @@ export interface PreviewDeps {
 /**
  * 文件预览（只读，本机看板 D-7）：md / 文本给全文（开头的 BOM 去掉），html 给预览地址，图片给 data URL（上限 10MB）；
  * 其余文件上限 1MB；含不可见字符（NUL、制表 / 换行 / 回车 / 换页以外的控制字符、非法 UTF-8，整个文件都查）的文件
- * 与超过上限的文件只给基本信息和原因（`reason`）——这两种结果下不能发起讨论。
+ * 与超过上限的文件只给基本信息和原因（`reason`）——这两种结果下不能发起话题。
  */
 export async function previewProjectFile(root: string, rawPath: string, deps: PreviewDeps): Promise<FilePreview | null> {
   const f = await resolveProjectFile(root, rawPath)
@@ -123,7 +123,7 @@ export async function repoTreeEntries(root: string, git: GitRunner): Promise<Rep
   for (const entry of out.split('\0')) {
     if (entry === '') continue
     const p = (entry.startsWith('./') ? entry.slice(2) : entry).split('\\').join('/')
-    // 结尾是 / 的是未被忽略的嵌套仓库目录，它里面的文件由子仓库自己列（TK-610）
+    // 结尾是 / 的是未被忽略的子仓库目录，它里面的文件由子仓库自己列（TK-610）
     if (p === '' || p.endsWith('/') || repoTreeExcluded(p)) continue
     if (files.length >= REPO_TREE_MAX_ENTRIES) {
       truncated = true

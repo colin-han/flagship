@@ -118,7 +118,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     expect(s.reviewer[0].text).toContain('TK-7、TK-8')
   })
 
-  it('主工作目录不干净：恢复干净（在主分支、无未提交改动、无 MERGE_HEAD）后才通知', async () => {
+  it('主工作目录不干净：恢复干净（在主工作分支、无未提交改动、无 MERGE_HEAD）后才通知', async () => {
     const s = setup()
     s.state.status = ' M a.ts\n'
     s.tracker.defer('TK-7', 'dirty')
@@ -135,7 +135,7 @@ describe('MergeDeferTracker：暂缓后锁释放自动通知 reviewer（TK-422�
     expect(s.reviewer).toHaveLength(1)
   })
 
-  it('不干净超过 30 分钟通知 architect，只通知一次；期间不通知 reviewer', async () => {
+  it('不干净超过 30 分钟通知 Architect，只通知一次；期间不通知 reviewer', async () => {
     const s = setup()
     s.state.status = ' M a.ts\n'
     s.tracker.defer('TK-7', 'dirty')
@@ -240,7 +240,7 @@ describe('notifyMergeEvent：合并请求 / 结果由 app 通知（TK-422）', (
     expect((await run(task({ status: 'merged', lastAssignee: 'p-w3' }), 'merge_result'))[0].to).toBe('p-w3')
     expect(await run(task({ status: 'merged' }), 'merge_result')).toEqual([])
   })
-  it('architect 自己执行的任务（TK-418 selfAssign）：负责人就是 architect，结果发给它', async () => {
+  it('Architect 自己执行的任务（TK-418 selfAssign）：负责人就是 Architect，结果发给它', async () => {
     const sent = await run(task({ status: 'merged', assignee: 'p-architect' }), 'merge_result')
     expect(sent[0].to).toBe('p-architect')
   })

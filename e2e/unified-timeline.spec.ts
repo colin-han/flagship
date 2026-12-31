@@ -5,9 +5,9 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 
-/** 统一时间线（TK-561）：主时间线与讨论、任务、计划任务、Monitor 的详情显示同一批消息。 */
+/** 统一时间线（TK-561）：主时间线与话题、任务、计划任务、Monitor 的详情显示同一批消息。 */
 
-// 建项目时自动建了 D-1，这里的讨论从 D-2 开始；后面的用例接着前面的状态做，前面失败就不用再跑
+// 建项目时自动建了 D-1，这里的话题从 D-2 开始；后面的用例接着前面的状态做，前面失败就不用再跑
 test.describe.configure({ mode: 'serial' })
 
 let app: AppInstance
@@ -56,7 +56,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('准备：项目、计划任务、Monitor、讨论与任务', async () => {
+test('准备：项目、计划任务、Monitor、话题与任务', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Rho', repoPath: app.env.repoPath })
   const dir = join(app.env.dataDir, 'projects', SLUG, 'schedulers')
@@ -75,7 +75,7 @@ test('准备：项目、计划任务、Monitor、讨论与任务', async () => {
   await expect(page.locator('.discussion-item', { hasText: '往返讨论' })).toBeVisible()
 })
 
-test('讨论里回复 → 主时间线显示内容，只出现一次；长回复原地展开', async () => {
+test('话题里回复 → 主时间线显示内容，只出现一次；长回复原地展开', async () => {
   const page = app.window
   await openDiscussion('往返讨论')
   await drawer().getByPlaceholder(/^回复/).fill('在讨论里说的一句')
@@ -95,7 +95,7 @@ test('讨论里回复 → 主时间线显示内容，只出现一次；长回复
   await shoot('561-main-grouped')
 })
 
-test('主时间线 @D-n → 讨论里出现；正文带 @D-2，不重复成标签', async () => {
+test('主时间线 @D-n → 话题里出现；正文带 @D-2，不重复成标签', async () => {
   const page = app.window
   const ta = page.locator('.composer textarea')
   await ta.click()
@@ -117,7 +117,7 @@ test('主时间线 @D-n → 讨论里出现；正文带 @D-2，不重复成标�
   await expect(group('TK-1')).toContainText('任务里的留言')
 })
 
-test('主时间线点「回复」讨论里的话：正文不出现 @，用标签；组内的消息也带标签', async () => {
+test('主时间线点「回复」话题里的话：正文不出现 @，用标签；组内的消息也带标签', async () => {
   const page = app.window
   await call('discussion_reply', { id: 'D-2', body: '等你回复的一句' })
   const theirs = main().locator('.event', { hasText: '等你回复的一句' }).first()
@@ -198,7 +198,7 @@ test('计划任务、Monitor、任务详情：发消息与回复往返，都能�
   await expect(group('TK-1')).toContainText('用户的留言')
 })
 
-test('主时间线答题 → 讨论同步；另一边不能再答一次', async () => {
+test('主时间线答题 → 话题同步；另一边不能再答一次', async () => {
   const page = app.window
   await call('question_to_user', { title: '选方案', body: '请选择', questions: QUESTIONS })
   const card = main().locator('[data-testid="question-card"]', { hasText: '选方案' })

@@ -1,7 +1,7 @@
 /**
  * 审查依据（TK-556）：分清谁说的话。
- * - 可引用：用户本人的发言（讨论回复、用户发起的讨论主题、任务留言、app 记进进展的用户回复）与需求文档；
- * - 背景：任务正文、讨论主题与结论等 agent 写的内容，只帮助理解，不能作为「违背」的依据。
+ * - 可引用：用户本人的发言（话题回复、用户发起的话题正文、任务留言、app 记进进展的用户回复）与需求文档；
+ * - 背景：任务正文、话题正文与结论等 agent 写的内容，只帮助理解，不能作为「违背」的依据。
  */
 import { linkedDiscussionIds, markdownConclusion, parseDiscussionBody, splitDiscussionBody, USER_AUTHOR } from '@flagship/board-core'
 import type { Discussion, Task } from '../../shared/types'
@@ -73,20 +73,20 @@ export async function collectEvidence(board: EvidenceBoard, taskId: string, read
   scan(task.body)
 
   for (const id of linkedDiscussionIds(task)) {
-    // 读不到关联讨论就让审查失败（没能完成），不能当作「没有用户决定」放行
+    // 读不到关联话题就让审查失败（没能完成），不能当作「没有用户决定」放行
     const d = await board.getDiscussion(id)
     const topic = splitDiscussionBody(d.body)?.question ?? d.body
     scan(d.body)
     if (d.repoPath?.endsWith('.md')) docPaths.add(d.repoPath)
     const entries = parseDiscussionBody(d.body)?.entries ?? []
-    if (d.createdBy === USER_AUTHOR && d.questionVersion === undefined) said.push({ at: localMinute(d.createdAt), origin: `${id} 用户发起的主题`, text: topic })
+    if (d.createdBy === USER_AUTHOR && d.questionVersion === undefined) said.push({ at: localMinute(d.createdAt), origin: `${id} 用户发起的话题正文`, text: topic })
     for (const e of entries) if (e.author === USER_AUTHOR) said.push({ at: e.at, origin: `${id} 用户回复（${e.at}）`, text: e.body })
     const conclusion = markdownConclusion(d)
     const others = entries.filter((e) => e.author !== USER_AUTHOR).map((e) => `[${e.at} ${e.author}] ${stripComments(e.body)}`)
-    background.push([`讨论 ${id}《${d.title}》`, conclusion ? `结论（agent 整理）：\n${conclusion}` : `主题：\n${topic}`, ...others].join('\n'))
+    background.push([`话题 ${id}《${d.title}》`, conclusion ? `结论（agent 整理）：\n${conclusion}` : `正文：\n${topic}`, ...others].join('\n'))
   }
   for (const c of task.comments ?? []) if (c.author === USER_AUTHOR) said.push({ at: localMinute(c.at), origin: `${task.id} 用户留言 #${c.n}`, text: c.body })
-  // 进展记录里的同步副本：讨论里已经有原文的不重复列
+  // 进展记录里的同步副本：话题里已经有原文的不重复列
   for (const s of syncedReplies(log, task.id)) {
     const text = s.text.replace(/…（已截断[^）]*）\s*$/, '').trim()
     if (!said.some((o) => normalizeQuote(o.text).includes(normalizeQuote(text)))) said.push({ ...s, text })

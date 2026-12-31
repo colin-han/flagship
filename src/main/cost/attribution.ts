@@ -7,7 +7,7 @@ import { taskFlowStep } from '../../shared/taskFlow'
 /** 归集结果：一个任务，或任务以外的类别。 */
 export type Attribution = { kind: 'task'; id: string } | { kind: 'category'; category: CostCategory }
 
-/** architect 在任务相关操作前后多久内的消息计入该任务。 */
+/** Architect 在任务相关操作前后多久内的消息计入该任务。 */
 export const ARCHITECT_NEAR_MS = 2 * 60_000
 
 interface Window {
@@ -32,9 +32,9 @@ export interface AttributionDeps {
 
 /**
  * 基于 events.jsonl 的任务事件构建归集器：
- * - worker：认领（或打回后重新置为 in_progress）到 merge_request / done / cancel 之间，该会话的消息计入任务；
+ * - worker：接受任务（或打回后重新置为 in_progress）到 merge_request / done / cancel 之间，该会话的消息计入任务；
  * - reviewer：merge_requested 到对应 merge_result 之间，reviewer 角色的消息计入任务；
- * - architect：消息时间点前后 2 分钟内有该会话对某任务的 task_create / task_update，计入该任务，否则计入"需求与架构"；
+ * - Architect：消息时间点前后 2 分钟内有该会话对某任务的 task_create / task_update，计入该任务，否则计入"需求与架构"；
  * - infra 会话（triage、task-manager 等）计入"调度开销"；其余 worker 窗口外的消息为"未归属"；
  * - 一条消息只归属一个任务；窗口重叠时取最近开始的。
  */
@@ -65,7 +65,7 @@ export function buildAttributor(deps: AttributionDeps): (session: string, t: num
     if (!Number.isFinite(ts)) continue
     const step = taskFlowStep(e)
     if (step?.kind === 'claim') {
-      // worker 确认接受派单（或旧格式认领）：从这里开始计入。派单本身是 app 发的，不算 worker 开工
+      // worker 确认接受派单（或旧格式的「认领」记录）：从这里开始计入。派单本身是 app 发的，不算 worker 开工
       if (!ignore.has(e.actor)) open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
     } else if (step?.kind === 'status') {
       if (step.to === 'in_progress' && !ignore.has(e.actor) && !workerOpen.has(e.ref)) {
@@ -84,7 +84,7 @@ export function buildAttributor(deps: AttributionDeps): (session: string, t: num
     }
   }
 
-  // architect 临近规则用到的事件：该会话对任务的创建 / 更新
+  // Architect 临近规则用到的事件：该会话对任务的创建 / 更新
   const taskOps = events
     .filter((e) => e.ref && (e.kind === 'task_created' || e.kind === 'task_updated'))
     .map((e) => ({ actor: e.actor, task: e.ref as string, t: Date.parse(e.ts) }))

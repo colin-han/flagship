@@ -57,7 +57,7 @@ interface Props {
 const NO_SEARCH = { query: '', hits: new Set<number>(), current: null }
 const HIGHLIGHT_MS = 2000
 
-/** 时间线：主入口和讨论、任务、计划任务、Monitor 的详情都用它（docs/requirements/unified-timeline.md §4、§12）。 */
+/** 时间线：主入口和话题、任务、计划任务、Monitor 的详情都用它（docs/requirements/unified-timeline.md §4、§12）。 */
 export const Timeline = forwardRef<TimelineHandle, Props>(function Timeline({ slug, query, scrollerRef, scope, grouped = false, filter = EMPTY_FILTER, search = NO_SEARCH, start = 'bottom', onReply, onRevision, onSeen, empty }, ref) {
   const { feed, state } = useFeed(slug, query)
   const { entries, counts, ready, more, cursor } = state
@@ -77,7 +77,7 @@ export const Timeline = forwardRef<TimelineHandle, Props>(function Timeline({ sl
   const moved = useMemo(() => movedInputs(entries), [entries])
   const replies = useMemo(() => replyIndex(entries), [entries])
   const pinned = useMemo(() => pendingApprovalSeqs(entries, monitors), [entries, monitors])
-  /** 等用户回答的题目：`D-n:第几条`；新建讨论时的那组还由提问卡片显示 */
+  /** 等用户回答的题目：`D-n:第几条`；新建话题时的那组还由提问卡片显示 */
   const asking = useMemo(() => {
     const out = new Set<string>()
     for (const d of discussions) if (d.status === 'needs-user') for (const q of questionComments(d.body)) if (!q.answered) out.add(`${d.id}:${q.index <= 0 ? 'card' : q.index + 1}`)
@@ -126,7 +126,7 @@ export const Timeline = forwardRef<TimelineHandle, Props>(function Timeline({ sl
       refreeze()
       const box = scrollerRef.current?.getBoundingClientRect()
       const at = listRef.current?.getBoundingClientRect().top
-      // 往上滚到时间线开头附近；详情里时间线上面还有主题等内容，已经在看那些时不加载
+      // 往上滚到时间线开头附近；详情里时间线上面还有正文等内容，已经在看那些时不加载
       if (up && box && at !== undefined && at > box.top - 200 && at < box.top + box.height / 2) older()
     }
   })

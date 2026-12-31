@@ -8,7 +8,7 @@ import { gitSync } from './helpers/git'
 
 /**
  * 父任务与子任务的界面（TK-574）：层级与折叠、搜索命中子任务、互相跳转、整体改动、合回确认的三种选择。
- * 走真实流程：派单、认领、提交、app 合并都是真的，只有 claude 是 stub（这里代它调工具）。
+ * 走真实流程：派单、接受任务、提交、app 合并都是真的，只有 claude 是 stub（这里代它调工具）。
  */
 
 test.describe.configure({ mode: 'serial' })
@@ -63,7 +63,7 @@ const BODY = '## 背景\n\n说明\n\n## 要做什么\n\n改动\n\n## 验收条�
 const create = async (name: string, extra: Record<string, unknown>): Promise<string> =>
   /(?<=(?:任务|子任务) )TK-\d+/.exec(await architectCall(app, SLUG, 'task_create', { title: name, body: BODY, priority: 'P1', level: 3, ...extra }))?.[0] as string
 
-/** 等任务派给某个 worker，代它认领；返回以它身份调用工具的函数。 */
+/** 等任务派给某个 worker，代它接受任务；返回以它身份调用工具的函数。 */
 async function claim(id: string): Promise<(name: string, args: Record<string, unknown>) => Promise<string>> {
   await expect.poll(async () => `${await statusOf(id)} ${(await taskOf(id))?.assignee ?? ''}`, { timeout: 90_000 }).toMatch(/^in_progress .+/)
   const who = (await taskOf(id))?.assignee as string
@@ -72,7 +72,7 @@ async function claim(id: string): Promise<(name: string, args: Record<string, un
   return call
 }
 
-/** 子任务：认领、在它的分支上提交一个文件、请求合并，等 app 合进父任务分支。 */
+/** 子任务：接受任务、在它的分支上提交一个文件、请求合并，等 app 合进父任务分支。 */
 async function finishSubtask(id: string, parent: string, file: string, merging?: () => Promise<void>): Promise<void> {
   const call = await claim(id)
   const wt = join(app.env.root, `wt-${id}`)
@@ -86,7 +86,7 @@ async function finishSubtask(id: string, parent: string, file: string, merging?:
   await expect.poll(() => statusOf(id), { timeout: 90_000 }).toBe('merged')
 }
 
-/** 父任务验收：认领后直接请求合并，尝试性的会停下来等用户确认。 */
+/** 父任务验收：接受任务后直接请求合并，尝试性的会停下来等用户确认。 */
 async function verify(id: string): Promise<void> {
   const call = await claim(id)
   await call('merge_request', { taskId: id })
@@ -137,8 +137,8 @@ test('建尝试性父任务与子任务：层级、折叠、记住折叠状态�
     await advanceMain('main-1.txt')
     release('merge')
   })
-  await expect(mergeLine()).toHaveText(`正在把主线同步到父任务 ${landId} · 检查 1/1`, { timeout: 90_000 })
-  await expect(page.getByTestId('app-merge-current-sync')).toContainText('正在把主线同步到父任务')
+  await expect(mergeLine()).toHaveText(`正在把主工作分支同步到父任务 ${landId} · 检查 1/1`, { timeout: 90_000 })
+  await expect(page.getByTestId('app-merge-current-sync')).toContainText('正在把主工作分支同步到父任务')
   await page.screenshot({ path: screenshotPath('661-sync'), animations: 'disabled' })
   release(`parent-${landId}`)
   await page.locator('.main-row').click()
@@ -210,7 +210,7 @@ test('等确认：验收结果与整体改动，选「还要改」，再验收�
   await expect(changes).toContainText('ui.txt')
   await shoot('574-confirm')
 
-  // 讨论里是同一张表单
+  // 话题里是同一张表单
   const did = (await taskOf(landId))?.main?.confirm as string
   await confirmCard().locator(`a[data-ref="${did}"]`).click()
   await expect(title()).toContainText(did)
@@ -278,7 +278,7 @@ test('详情里可以切换是否尝试性', async () => {
   await expect(row(main).getByTestId('task-tentative')).toHaveCount(0)
 })
 
-test('同步主线：在父任务目录里做，写明是哪个父任务，能看到输出', async () => {
+test('同步主工作分支：在父任务目录里做，写明是哪个父任务，能看到输出', async () => {
   test.setTimeout(300_000)
   const page = app.window
   await page.keyboard.press('Escape')
@@ -287,7 +287,7 @@ test('同步主线：在父任务目录里做，写明是哪个父任务，能�
   await advanceMain('main-2.txt')
   hold(`parent-${main}`)
   await create('接上日志', { parent: main })
-  await expect(mergeLine()).toHaveText(`正在把主线同步到父任务 ${main} · 检查 1/1`, { timeout: 90_000 })
+  await expect(mergeLine()).toHaveText(`正在把主工作分支同步到父任务 ${main} · 检查 1/1`, { timeout: 90_000 })
   await mergeLine().click()
   await expect(page.getByTestId('app-merge-log')).toContainText(`hold-$(basename`)
   await shoot('661-sync')

@@ -10,7 +10,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 「审查」讨论（D-122，TK-551）：看 diff、切换布局、按行写意见并一次提交、出新版本后意见位置正确。
+ * 「审查」话题（D-122，TK-551）：看 diff、切换布局、按行写意见并一次提交、出新版本后意见位置正确。
  * 审查由测试进程用同一套 ReviewService 写进 app 的数据目录，再刷新界面。
  */
 
@@ -59,7 +59,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('审查讨论：切换布局 → 两条按行意见一次提交 → 新版本 → 意见位置正确', async () => {
+test('审查话题：切换布局 → 两条按行意见一次提交 → 新版本 → 意见位置正确', async () => {
   const { window } = app
   await createProjectViaUi(window, { name: 'Sigma', repoPath: app.env.repoPath })
   const wt = join(app.env.root, 'quick-wt')

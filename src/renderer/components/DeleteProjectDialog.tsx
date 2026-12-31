@@ -7,7 +7,7 @@ import { deleteConfirmed, summarizeDelete, type ProjectDeleteReport } from '@sha
 
 /**
  * 删除项目对话框（TK-209 / E1）：输入项目名二次确认；可选删除 worktree / 已合入的 task 分支（默认不勾）。
- * 删除完成后显示汇总：哪些删了、哪些跳过及原因。主仓库目录与主分支绝不触碰。
+ * 删除完成后显示汇总：哪些删了、哪些跳过及原因。仓库目录与主工作分支绝不触碰。
  */
 export function DeleteProjectDialog(): React.JSX.Element | null {
   const slug = useStore((s) => s.deleteDialog)
@@ -102,7 +102,7 @@ export function DeleteProjectDialog(): React.JSX.Element | null {
         <h3>删除项目 {label}</h3>
         <p className="hint">
           会先停止项目（停止全部 agent），再删除它在 Flagship 里的全部数据：看板、事件、memory、附件。<strong>无法撤销。</strong>
-          主仓库目录与 develop / main 等主分支不会被改动。
+          仓库目录与 develop / main 等长期分支不会被改动。
         </p>
         <label className="row">
           <input type="checkbox" checked={worktrees} disabled={busy} onChange={(e) => setWorktrees(e.target.checked)} aria-label="删除各 agent 的 worktree" />

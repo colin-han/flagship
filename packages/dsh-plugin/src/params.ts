@@ -99,8 +99,8 @@ export interface UpdateTopicArgs {
 
 export function parseUpdateTopicArgs(input: unknown): UpdateTopicArgs {
   const raw = obj(input)
-  if (raw.format !== undefined && raw.format !== 'md') throw new Error('DSH 插件只支持 md 主题（format=md）')
-  if (raw.files !== undefined) throw new Error('DSH 插件不支持 html 主题（files）；用 content 传 md 全文')
+  if (raw.format !== undefined && raw.format !== 'md') throw new Error('DSH 插件只支持 md 正文（format=md）')
+  if (raw.files !== undefined) throw new Error('DSH 插件不支持 html 正文（files）；用 content 传 md 全文')
   return {
     id: discussionId(raw),
     content: str(raw, 'content', { required: true, nonEmpty: true }) as string,

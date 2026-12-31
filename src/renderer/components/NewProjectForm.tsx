@@ -356,7 +356,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           ) : (
             <em
               className="hint"
-              title="所有会话自动绑定该 Profile 的对应槽位：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档。建好后想单独改某个会话的模型，到会话设置里改。"
+              title="所有会话自动绑定该 Profile 的对应槽位：Architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档。建好后想单独改某个会话的模型，到会话设置里改。"
             >
               决定每个角色用哪个模型，保持默认即可。
             </em>

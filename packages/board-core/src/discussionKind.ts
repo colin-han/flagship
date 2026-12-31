@@ -1,7 +1,7 @@
 import type { Discussion, DiscussionStatus } from './types'
 
 /**
- * 讨论分级（D-98，TK-470）：类别由「是否绑定文件」与 `quick` 标记派生，不单独存储。
+ * 话题分级（D-98，TK-470）：类别由「是否绑定文件」与 `quick` 标记派生，不单独存储。
  * - 审查：review=true（D-122）；
  * - 文档：绑定了仓库文件（不看 quick）；
  * - 确认：未绑定且 quick=true（一次性、一张表单问完、答完不再追问）；
@@ -13,7 +13,7 @@ export const discussionKindOf = (d: Pick<Discussion, 'repoPath' | 'quick' | 'rev
 
 export const DISCUSSION_KIND_LABEL: Record<DiscussionKind, string> = { doc: '文档', quick: '确认', discussion: '讨论', review: '审查' }
 
-/** 审查讨论的状态沿用讨论的五种，只是说法不同：等用户 → 修改中 → 等用户 → 已合入 / 已放弃。 */
+/** 审查话题的状态沿用话题的五种，只是说法不同：等用户 → 修改中 → 等用户 → 已合入 / 已放弃。 */
 export const REVIEW_STATUS_LABEL: Record<DiscussionStatus, string> = { 'needs-user': '等你审查', answered: '修改中', discussing: '修改中', settled: '已合入', closed: '已放弃' }
 
 /** 归档区筛选：全部 / 某一类。 */

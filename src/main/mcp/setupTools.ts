@@ -44,7 +44,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
 
   server.registerTool(
     'setup_get',
-    { description: '查看右侧预览里的草案全文：先是全部设置的摘要（仓库目录、名称、标识、主 / 发布分支、目标、图标、worktree 目录与初始化、合并检查、模型 Profile，未填的注明默认值），再是完整 JSON（含 D-1 需求初稿、讨论与任务草案及其 key）。用户可能在预览里改过，修改前先看一遍', inputSchema: {} },
+    { description: '查看右侧预览里的草案全文：先是全部设置的摘要（仓库目录、名称、标识、主工作分支 / 发布分支、目标、图标、worktree 目录与初始化、合并检查、模型 Profile，未填的注明默认值），再是完整 JSON（含 D-1 需求初稿、话题与任务草案及其 key）。用户可能在预览里改过，修改前先看一遍', inputSchema: {} },
     () => ({ content: [{ type: 'text', text: `${draftSummary(ctx.get())}\n\n${JSON.stringify(ctx.get(), null, 2)}` }] })
   )
 
@@ -74,7 +74,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         '- icon：项目图标，{name, color}（图标库键名与预设底色）或 {kind:"file", path}（仓库内图片的相对路径）；默认按名称与标识自动生成。',
         '- worktreeRoot：agent 的 worktree 根目录（绝对路径）；默认 ~/.flagship/worktrees/<标识>。',
         '- worktreeSetup：每个新 worktree 创建后执行一次的初始化命令（bash -lc，相对仓库根或绝对路径）；默认不配置。',
-        '- mergeChecks：合并前检查，字段见参数说明；默认不填，创建后由 Architect 配置。填了就要同时传 mergeChecksSummary。',
+        '- mergeChecks：合并检查，字段见参数说明；默认不填，创建后由 Architect 配置。填了就要同时传 mergeChecksSummary。',
         '- mergeChecksSummary：一两句话说明 mergeChecks 会跑什么，给用户看（用户不懂命令，不要写命令原文）。',
         '- checkSwitches：创建后让 Architect 配置哪几项检查：merge（合并检查）、verify（合并前验证）、nightly（每晚全量测试）、quick（小改动直改的检查）；默认 ["merge"]。mergeChecks 里已经填了的不会再配置；merge 没配置好之前任务不能合并。',
         '- modelProfile：模型 Profile 名（必须是设置页里已有的静态 / 智能 Profile）；默认用全局默认 Profile，传空串或 "@default" 即默认。',
@@ -122,7 +122,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
   server.registerTool(
     'setup_discussion',
     {
-      description: '新增一条首批讨论草案（不传 key），或按 key（如 d1）整体改写一条。讨论用于还需要和用户商量的议题',
+      description: '新增一条首批话题草案（不传 key），或按 key（如 d1）整体改写一条。话题用于还需要和用户商量的事项',
       inputSchema: { key: z.string().optional(), title: z.string(), body: z.string() }
     },
     ({ key, title, body }) => run(() => ctx.apply({ op: 'discussion', ...(key !== undefined ? { key } : {}), title, body }))
@@ -170,7 +170,7 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
 
   server.registerTool(
     'setup_remove',
-    { description: '按 key 删除一条讨论或任务草案', inputSchema: { key: z.string() } },
+    { description: '按 key 删除一条话题或任务草案', inputSchema: { key: z.string() } },
     ({ key }) => run(() => ctx.apply({ op: 'remove', key }))
   )
 }

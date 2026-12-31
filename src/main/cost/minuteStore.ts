@@ -101,7 +101,7 @@ export class MinuteStore {
   }
 
   /**
-   * 载入；文件不存在（首次上线 / 重建后）时用 usage 记录回填，一次性完成：原子写入，崩溃只会让文件仍不存在，下次重新回填，所以可重入。
+   * 载入；文件不存在（首次启用 / 重建后）时用 usage 记录回填，一次性完成：原子写入，崩溃只会让文件仍不存在，下次重新回填，所以可重入。
    * 已存在则不回填（之后的增量由 append 负责）。
    */
   async load(backfillFrom: () => readonly UsageRecord[]): Promise<void> {
