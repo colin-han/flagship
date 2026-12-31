@@ -1006,6 +1006,24 @@ function fetchRefs(r: Repo, args: readonly string[]): string {
   return ''
 }
 
+/** 推送：对象库是全局的，只移动远端引用；不支持强制，远端不是祖先就拒绝 */
+function push(r: Repo, args: readonly string[]): GitResult {
+  const f = parse(args, '--no-follow-tags --no-recurse-submodules')
+  const [name = '', spec = ''] = f.rest
+  const [, src = '', branch = ''] = /^([0-9a-f]{40}):refs\/heads\/([^:*]+)$/.exec(spec) ?? unsupported(args)
+  const to = remoteRepo(r, name)
+  const url = r.config().get(`remote.${name}.url`) ?? name
+  const old = to.ref(`refs/heads/${branch}`)
+  if (old === src) return { code: 0, stdout: '', stderr: 'Everything up-to-date\n' }
+  if (old !== undefined && !isAncestor(old, src)) {
+    const known = r.refs().some((x) => isAncestor(old, r.ref(x) as string))
+    return { code: 1, stdout: '', stderr: `To ${url}\n ! [rejected]        ${src} -> ${branch} (${known ? 'non-fast-forward' : 'fetch first'})\nerror: failed to push some refs to '${url}'\n` }
+  }
+  to.setRef(`refs/heads/${branch}`, src)
+  if (r.config().get(`remote.${name}.fetch`) !== undefined) r.setRef(`refs/remotes/${name}/${branch}`, src)
+  return { code: 0, stdout: '', stderr: `To ${url}\n${old === undefined ? ` * [new branch]      ${src} -> ${branch}` : `   ${old.slice(0, 7)}..${src.slice(0, 7)}  ${src} -> ${branch}`}\n` }
+}
+
 function revParse(r: Repo, args: readonly string[]): string {
   const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir --show-superproject-working-tree')
   const absolute = f.get('--path-format') === 'absolute'
@@ -1147,6 +1165,7 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'remote': return remote(r, args)
     case 'ls-remote': return lsRemote(r, args)
     case 'fetch': return fetchRefs(r, args)
+    case 'push': return push(r, args)
     case 'ls-files': return lsFiles(r, args, literal)
     case 'ls-tree': return lsTree(r, args)
     case 'config': {

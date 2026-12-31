@@ -63,6 +63,8 @@ export interface ProjectSettingsPatch {
   directToArchitect?: boolean | null
   /** app 自动合并（TK-557）：false / null = 关闭；没有合并检查时不能打开 */
   appMerge?: boolean | null
+  /** 合入后推送工作分支：false / null = 关闭 */
+  pushAfterMerge?: boolean | null
   /** 子仓库列表：整体替换；手工添加的可以加、可以移除，自动找到的不能移除（规则见 shared/subRepos.ts 的 applySubRepoEdit） */
   subRepos?: import('./subRepos').SubRepoConfig[] | null
   /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
@@ -103,6 +105,8 @@ export interface ProjectConfig {
   directToArchitect?: boolean
   /** app 自动合并（TK-557，lead-slot.md §5）：打开后停用 reviewer，由 app 合并；缺省关闭 */
   appMerge?: boolean
+  /** 合入后由 app 把主仓库和子仓库的工作分支推到远端；缺省关闭（multi-repo.md §3.8） */
+  pushAfterMerge?: boolean
   /** 子仓库（docs/requirements/multi-repo.md）；缺省 = 没有，合并时只看主仓库 */
   subRepos?: import('./subRepos').SubRepoConfig[]
   /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */

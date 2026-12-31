@@ -20,6 +20,9 @@ export interface RepoBranchDeps {
 
 const LS_TIMEOUT_MS = 30_000
 const FETCH_TIMEOUT_MS = 180_000
+/** 推送前会运行仓库自己的 pre-push 钩子 */
+const PUSH_TIMEOUT_MS = 600_000
+const timeoutOf = (verb: string | undefined): number => (verb === 'push' ? PUSH_TIMEOUT_MS : verb === 'fetch' ? FETCH_TIMEOUT_MS : LS_TIMEOUT_MS)
 const MAX_PARALLEL = 4
 const COMMITS_SHOWN = 5
 
@@ -52,7 +55,7 @@ export const realNet =
       const ssh = await git(cwd, ['config', '--get', 'core.sshCommand'])
       recordExec(`git:${args[0] ?? ''}`)
       try {
-        const r = await execBounded('git', ['-c', 'credential.interactive=false', ...args], { cwd, timeout: args[0] === 'fetch' ? FETCH_TIMEOUT_MS : LS_TIMEOUT_MS, env: quietNetEnv(env, ssh.code === 0 ? ssh.stdout.trim() : undefined) })
+        const r = await execBounded('git', ['-c', 'credential.interactive=false', ...args], { cwd, timeout: timeoutOf(args[0]), env: quietNetEnv(env, ssh.code === 0 ? ssh.stdout.trim() : undefined) })
         return { code: 0, ...r }
       } catch (e) {
         const err = e as BoundedExecError

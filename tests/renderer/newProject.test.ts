@@ -149,6 +149,8 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true })).toEqual({ directToArchitect: true })
     expect(settingsPatchOf({ ...cfg, directToArchitect: true }, { ...settingsFormOf(cfg), directToArchitect: false })).toEqual({ directToArchitect: null })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), appMerge: true })).toEqual({ appMerge: true })
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), pushAfterMerge: true })).toEqual({ pushAfterMerge: true })
+    expect(settingsPatchOf({ ...cfg, pushAfterMerge: true }, settingsFormOf(cfg))).toEqual({ pushAfterMerge: null })
     // 调研交给只读临时 agent：要和「消息直达 Architect」一起打开
     expect(settingsFormProblem({ ...settingsFormOf(cfg), research: true })).toContain('要和「消息直达 Architect」一起打开')
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true, research: true, researchSlot: 'worker-high' })).toEqual({ directToArchitect: true, research: true, researchSlot: 'worker-high' })

@@ -252,6 +252,12 @@ export class AppMerger {
       if (dir !== undefined) await killLeftover(join(this.d.dir, file), dir)
     }
     for (const id of await this.d.parents.list()) this.follows.add(id)
+    // 压力段停在游离提交上，按没有临时分支的合并清理；要接着合入的也先清掉它
+    if (oldStress) {
+      const dir = await dirOf(oldStress)
+      if (dir !== undefined && (await this.d.exists(dir))) await this.cleanWorktree(dir, { kind: 'merge' })
+      await this.save((s) => void delete s.oldStress)
+    }
     if (run) {
       this.d.log(`[app 合并] 上次没有做完：${run.taskId ?? ''}`)
       if (run.targets && run.taskId !== undefined) {
@@ -262,16 +268,10 @@ export class AppMerger {
         }
       } else if (run.taskId !== undefined && run.commit !== undefined && run.kind === 'merge' && (await this.isMerged(run.commit, run.target))) await (run.fix ? this.recordFix(run.taskId) : this.ensureRecorded(run.taskId, run.commit, run.note))
     }
-    // 压力段停在游离提交上，按没有临时分支的合并清理
-    for (const r of [run, oldStress && { kind: 'merge' as const, ...oldStress }]) {
-      const dir = r && (await dirOf(r))
-      if (r && dir !== undefined && (await this.d.exists(dir))) await this.cleanWorktree(dir, r)
-    }
-    if (run || oldStress) {
-      await this.save((s) => {
-        delete s.run
-        delete s.oldStress
-      })
+    if (run) {
+      const dir = await dirOf(run)
+      if (dir !== undefined && (await this.d.exists(dir))) await this.cleanWorktree(dir, run)
+      await this.save((s) => void delete s.run)
     }
   }
 
@@ -898,7 +898,8 @@ export class AppMerger {
     const t = await this.d.board.getTask(taskId)
     if (t.status !== 'review' || needsConfirm(t)) return
     const fix = t.syncFix !== undefined
-    const subs = fix ? [] : ((await this.subRepos?.pending(t)) ?? [])
+    // 解决主线冲突的也要查：里面改了子仓库的不能当作没改
+    const subs = (await this.subRepos?.pending(t)) ?? []
     const head = t.branch === undefined ? undefined : await this.tip(t.branch)
     if (t.branch === undefined || (head === undefined && subs.length === 0)) return this.reject(cur, t, { reason: 'other', note: t.branch === undefined ? '任务没有记录分支' : `任务分支 ${t.branch} 不存在` })
     cur.source = { branch: t.branch, head }

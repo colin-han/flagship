@@ -44,6 +44,7 @@ export const PROJECT_SETTING_ITEMS = [
   { id: 'fullTest', section: 'merge', label: '全量测试', hint: '每晚和阶段完成前由 app 运行，稳定失败时拦住发布；可选通过后自动发布', fields: ['mergeChecks'], words: ['每晚', '定时', 'nightly', '重跑', '测试', '自动发布', 'release'] },
   { id: 'verify', section: 'merge', label: '合并前验证', hint: '验证 agent 按改动选测试，由 app 在合并前运行', fields: ['mergeChecks'], words: ['验证 agent', '选测试', '测试', 'verify'] },
   { id: 'appMerge', section: 'merge', label: 'app 自动合并', hint: '停用 reviewer，由 app 合并和执行检查', fields: ['appMerge'], words: ['reviewer', '合并'] },
+  { id: 'pushAfterMerge', section: 'merge', label: '合入后推送工作分支', hint: '任务合入后，把主仓库和子仓库的工作分支推到远端；默认关闭', fields: ['pushAfterMerge'], words: ['push', '推送', '远端', 'remote'] },
   { id: 'subRepos', section: 'merge', label: '子仓库', hint: '自动列出，可手工添加；任务改过的仓库都合入才标为已合并', fields: ['subRepos'], words: ['多仓库', '嵌套仓库', 'submodule', '工作分支', '重新扫描', '检查命令'] },
   { id: 'quarantine', section: 'merge', label: '主工作目录隔离区', hint: '查看并恢复从主工作目录移走的未跟踪文件', fields: [], words: ['隔离', '恢复文件'] },
   { id: 'repoSettings', section: 'repo', label: '仓库中的设置', hint: '把可移植设置写进仓库，或从仓库应用到本机', fields: [], words: ['同步', '导出', '导入'] }

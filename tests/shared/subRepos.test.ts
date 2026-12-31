@@ -70,6 +70,13 @@ describe('提示词', () => {
 })
 
 describe('flagship_project_update', () => {
+  it('合入后推送工作分支会把代码发到远端，按 R2 确认；关闭等于不设置', () => {
+    const plan1 = (over: Partial<ProjectConfig>, pushAfterMerge: boolean): ReturnType<typeof planProjectUpdate> =>
+      planProjectUpdate({ project: () => ({ slug: 'demo', name: 'Demo', mainBranch: 'develop', ...over }) as ProjectConfig, hasProfile: () => true, update: async () => undefined }, { pushAfterMerge })
+    expect(plan1({}, true)).toMatchObject({ level: 'R2', ops: [{ field: 'pushAfterMerge', before: null, after: true }] })
+    expect(plan1({ pushAfterMerge: true }, false)).toMatchObject({ ops: [{ before: true, after: null }] })
+    expect(() => plan1({}, false)).toThrow('没有任何改动')
+  })
   const plan = (over: Partial<ProjectConfig>, input: Parameters<typeof planProjectUpdate>[1]): ReturnType<typeof planProjectUpdate> =>
     planProjectUpdate({ project: () => ({ slug: 'demo', name: 'Demo', mainBranch: 'develop', ...over }) as ProjectConfig, hasProfile: () => true, update: async () => undefined } satisfies ProjectUpdateDeps, input)
   it('改子仓库会执行命令，要更严格的确认；待决定的原工作分支不算改动', () => {

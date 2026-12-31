@@ -5049,6 +5049,54 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect([ctxOf().appMerge.view().enabled, await switched()]).toEqual([true, 1])
   })
 
+  it('合入后推送工作分支：默认不推；打开后合入主工作分支才推，子任务合入父任务分支不推；直改合入也推', async () => {
+    const repo = join(tmp, 'push-repo')
+    const up = join(tmp, 'push-up')
+    for (const d of [repo, up]) await mkdir(d)
+    const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    git(repo, 'init', '-q', '-b', 'main')
+    git(up, 'init', '-q', '-b', 'other')
+    git(repo, 'config', 'user.name', 'T')
+    git(repo, 'config', 'user.email', 't@example.invalid')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', '1')
+    git(repo, 'remote', 'add', 'origin', up)
+    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: repo })
+    await controller.openProject(1, 'alpha')
+    const ctx = ctxOf()
+    const asked = vi.spyOn(ctx.branchPush, 'request')
+    const merge = async (over: { parentId?: string } = {}): Promise<void> => {
+      const t = await ctx.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'user' })
+      if (over.parentId !== undefined) await ctx.board.editTask(t.id, 'flagship', undefined, (x) => void (x.parentId = over.parentId))
+      await ctx.board.editTask(t.id, 'flagship', undefined, (x) => void (x.status = 'review'))
+      await ctx.board.updateTask(t.id, 'flagship', { status: 'merged' })
+    }
+    const heads = (): string => git(up, 'for-each-ref', '--format=%(refname) %(objectname)')
+    await merge()
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+    await asked.mock.results[0]?.value
+    expect([controller.branchPushView(1), heads()]).toEqual([{ enabled: false, running: false }, ''])
+    await expect(controller.branchPushRetry(1)).rejects.toThrow('没有打开')
+
+    await controller.updateProjectSettings(1, { pushAfterMerge: true })
+    expect(ctx.cfg.pushAfterMerge).toBe(true)
+    await merge({ parentId: 'TK-99' })
+    await merge()
+    await waitFor(() => expect(heads()).toBe(`refs/heads/main ${git(repo, 'rev-parse', 'main')}`))
+    expect(asked).toHaveBeenCalledTimes(2) // 子任务没有触发
+    await waitFor(() => expect(controller.branchPushView(1)?.last?.repos).toEqual([{ state: 'pushed' }]))
+
+    git(repo, 'switch', '-q', '--detach')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', '直改')
+    const quick = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'switch', '-q', 'main')
+    const { land } = (ctx.quick as unknown as { d: { land: (c: string) => Promise<{ kind: string }> } }).d
+    expect(await land(quick)).toMatchObject({ kind: 'landed' })
+    await waitFor(() => expect(heads()).toBe(`refs/heads/main ${quick}`))
+
+    await controller.updateProjectSettings(1, { pushAfterMerge: null })
+    expect(ctx.cfg).not.toHaveProperty('pushAfterMerge')
+  })
+
   it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {
     await controller.openProject(1, 'alpha')
     const mk = (): Promise<{ id: string }> => ctxOf().board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'alpha-architect', tentative: true })

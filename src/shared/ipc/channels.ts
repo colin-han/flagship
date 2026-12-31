@@ -220,6 +220,8 @@ export const IPC = {
   subRepoLegacy: 'flagship:subRepoLegacy',
   subRepoConvert: 'flagship:subRepoConvert',
   taskSubRepos: 'flagship:taskSubRepos',
+  branchPushView: 'flagship:branchPushView',
+  branchPushRetry: 'flagship:branchPushRetry',
   appMergeView: 'flagship:appMergeView',
   appMergeLog: 'flagship:appMergeLog',
   fullTestView: 'flagship:fullTestView',
@@ -329,6 +331,7 @@ export const IPC_PUSH = {
   /** 资源锁（TK-492）：锁状态 / 队列 / 定义变化；有新的独占申请待确认（确认卡） */
   resourceChanged: 'flagship:push:resourceChanged',
   appMerge: 'flagship:push:appMerge',
+  branchPush: 'flagship:push:branchPush',
   fullTest: 'flagship:push:fullTest',
   research: 'flagship:push:research',
   resourcePending: 'flagship:push:resourcePending',

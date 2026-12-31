@@ -17,6 +17,7 @@ const FIELD_SECTION: Record<string, ProjectSettingsSection> = {
   research: 'sleep',
   researchSlot: 'sleep',
   appMerge: 'merge',
+  pushAfterMerge: 'merge',
   subRepos: 'merge',
   extraPrompts: 'prompts',
   worktreeSetup: 'worktree',

@@ -56,7 +56,7 @@ function play(root: string, steps: readonly Step[], git: (cwd: string, args: str
     }
     const input = !Array.isArray(s) && 'input' in s ? s.input : undefined
     const [dir, args] = Array.isArray(s) ? ['.', s] : ['in' in s ? s.in : '.', s.git]
-    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root)), n, input)
+    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root).replace('<head>', () => git(join(root, 'repo', dir), ['rev-parse', 'HEAD'], n).out.trim())), n, input)
     return `${dir}$ git ${args.join(' ')}\n[${r.code}] ${r.out}${r.code === 0 ? '' : `\n! ${firstLine(r.err)}`}`.replaceAll(root, '<root>')
   })
   const files: string[] = []
@@ -154,6 +154,9 @@ describe('假 git 与真 git 结果一致', () => {
       g('fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules ../up +refs/heads/*:refs/x/heads/* +refs/tags/*:refs/x/tags/* +HEAD:refs/x/HEAD'), g('for-each-ref refs/x/'), g('fetch --quiet --no-tags --no-recurse-submodules backup +refs/heads/work:refs/remotes/backup/work'),
       g('for-each-ref'), g('symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk'), g('symbolic-ref -q refs/remotes/origin/HEAD'), g('rev-parse --verify --quiet refs/remotes/origin/HEAD'),
       g('branch --no-track work refs/remotes/origin/work'), g('config branch.work.remote origin'), g('config branch.work.merge refs/heads/work'), g('rev-parse --abbrev-ref work@{upstream}'),
+      g('commit -q --allow-empty -m', '本地'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'), g('rev-parse refs/remotes/origin/made'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'),
+      g('commit -q --allow-empty -m', '又一个'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'), at('../up', 'log --format=%s made'),
+      g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/work'), at('../up', 'for-each-ref refs/heads'), g('push --no-follow-tags --no-recurse-submodules backup <head>:refs/heads/work'),
       g('init -q libs/sub'), at('libs/sub', 'commit -q --allow-empty -m', 'sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree'),
       g('update-index --add --cacheinfo', '160000,1111111111111111111111111111111111111111,libs/sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree')
     ])

@@ -375,6 +375,8 @@ export class WorkerConfigService {
         next.artifactDir = r.dir
       }
       setSwitches(next)
+      if (patch.pushAfterMerge === true) next.pushAfterMerge = true
+      else if (patch.pushAfterMerge !== undefined) delete next.pushAfterMerge
       if (patch.researchSlot === null) delete next.researchSlot
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')

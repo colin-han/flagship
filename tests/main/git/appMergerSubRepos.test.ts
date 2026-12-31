@@ -533,6 +533,26 @@ describe('打回：所有仓库都不动', () => {
   })
 })
 
+describe('解决主线同步冲突的子任务', () => {
+  it('改了子仓库：打回并写明是哪个，不会当作没改', async () => {
+    cfg = { ...cfg, appMerge: true }
+    const m = await board.createTask({ title: '父', body: 'b', priority: 'P1', createdBy: 'user', level: 3, tentative: true })
+    git(repo, 'branch', 'task/main', MAIN)
+    await board.editTask(m.id, APP, undefined, (x) => void (x.branch = 'task/main'))
+    const t = await reviewTask({ '.': ['m.txt', 'm\n'], [WEB]: ['w.txt', 'w\n'] })
+    await board.editTask(t.id, APP, undefined, (x) => {
+      x.parentId = m.id
+      x.syncFix = { main: tip('.'), files: ['a.txt'] } as NonNullable<Task['syncFix']>
+    })
+    const before = tips()
+    await boot()
+    await reaches(t.id, 'rejected')
+    const now = await board.getTask(t.id)
+    expect(now.lastRejection?.note).toContain(`改了子仓库 ${WEB}`)
+    expect([now.syncFix?.files, tips(), tip('.', 'task/main')]).toEqual([['a.txt'], before, before[0]])
+  })
+})
+
 describe('合入', () => {
   it('有一个仓库现在不能前进：全部不动；挡路的没了以后一起合入', async () => {
     git(at(WEB), 'switch', '-q', MAIN)
@@ -652,6 +672,21 @@ describe('合入到一半退出', () => {
     await boot()
     await waitFor(() => expect(told[0]).toContain(`没有合入：主仓库（${MAIN}）已有别的提交`))
     expect([tips(), await status(t.id)]).toEqual([half, 'review'])
+  })
+
+  it('接着做时，旧版本压力段留下的改动和记录也清掉', async () => {
+    const t = await everywhere()
+    await crashed(1, t, tips())
+    const file = path.join(data, 'app-merge.json')
+    const old = path.join(tmp, 'wts', 'old')
+    git(repo, 'worktree', 'add', '-q', '--detach', old, MAIN)
+    await fs.writeFile(path.join(old, 'a.txt'), '压力段改的\n')
+    await fs.writeFile(file, JSON.stringify({ ...(JSON.parse(await fs.readFile(file, 'utf8')) as object), oldStress: { dir: old } }))
+    await boot()
+    expect(git(old, 'status', '--porcelain')).toBe('')
+    await reaches(t.id, 'merged')
+    await expectClean()
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).not.toHaveProperty('oldStress')
   })
 
   it('接着做时资源被占用也先做完', async () => {

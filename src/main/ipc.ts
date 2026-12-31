@@ -105,6 +105,7 @@ const projectSettingsPatch = z
     artifactDir: z.string().trim().max(500).nullable().optional(),
     directToArchitect: z.boolean().nullable().optional(),
     appMerge: z.boolean().nullable().optional(),
+    pushAfterMerge: z.boolean().nullable().optional(),
     subRepos: subReposSchema.nullable().optional(),
     research: z.boolean().nullable().optional(),
     researchSlot: z.enum(MODEL_SLOTS).nullable().optional()
@@ -528,6 +529,8 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
   handle(IPC.researchView, (e) => c.researchView(e.sender.id))
   handle(IPC.researchCancel, (e, id: unknown) => c.researchCancel(e.sender.id, parse(z.string().regex(/^R-\d+$/), id, 'id')))
+  handle(IPC.branchPushView, (e) => c.branchPushView(e.sender.id))
+  handle(IPC.branchPushRetry, (e) => c.branchPushRetry(e.sender.id))
   handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
   handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))
   handle(IPC.fullTestView, (e) => c.fullTestView(e.sender.id))
