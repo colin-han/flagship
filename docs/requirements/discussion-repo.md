@@ -107,7 +107,7 @@ flowchart LR
    - 相同（或文件原本不存在、现在也不存在）：继续；
    - 不同：**不覆盖**。定论失败，返回错误，说明文件已被提交 `<sha>` 修改，要求 agent 读取最新文件、把两边的修改合进正文后再定论。agent 重新 `discussion_update_topic` 时 `repoBase` 更新为文件当前版本。
 3. 把正文写进文件：md 写单个文件；html 把 `topic/` 目录的内容写进专用文件夹，文件夹里不再属于正文的旧资源一并删除。
-4. `git add <明确路径>` 并提交到主工作分支，提交信息 `docs(discussion): D-n <话题标题>`；内容与文件相同时不产生提交。
+4. `git add <明确路径>` 并提交到主工作分支，提交信息 `docs(discussion): D-n <标题>`；内容与文件相同时不产生提交。
 5. 清除 `repoDraft` / `repoBase`，更新 `repoSeen`，话题进入 `settled`。
 
 - 任何一步失败，话题都不进入 `settled`，草稿保留，错误返回给调用方。
@@ -176,7 +176,7 @@ flowchart LR
    - 仓库里 `.discussion.json` 的记录与数据目录 `artifacts/state.json` 里未入库的记录，按原来的时间与发言人导入为回复；
    - 状态 `settled`；原来被 Pin 的保持 Pin；订阅者为 Architect。
 3. 没有讨论记录也没被 Pin 的文档：文件留在仓库，不建话题。
-4. 在主工作分支上用一个提交删除全部 `.discussion.json`（`chore: Artifact 话题迁移为文档话题`）。回复不入库。
+4. 在主工作分支上用一个提交删除全部 `.discussion.json`（`chore: Artifact 讨论迁移为文档讨论`）。回复不入库。
 5. `artifacts/state.json` 改名留档，项目配置里的 `artifactDir` 保留一个版本后移除。
 
 同时取消：

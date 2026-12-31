@@ -160,13 +160,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A[用户点「归档」：侧栏 / 总览 / 项目设置，或 agent 调 flagship_project_archive] --> B{项目有 architect?}
+  A[用户点「归档」：侧栏 / 总览 / 项目设置，或 agent 调 flagship_project_archive] --> B{项目有 Architect?}
   B -->|没有| Z[退回原流程：预检后直接弹确认框（§4）]
   B -->|有| C[app 建归档请求 AR-n；项目已关闭时先在后台启动]
-  C --> D[app 在该项目建话题「归档准备：项目名」，正文 = 预检结果 + 默认清单；订阅并通知 architect]
-  D --> E[architect 调查运行日志、测试产物、缓存、会话记录等，给出建议清单并提问 needs-user]
+  C --> D[app 在该项目建话题「归档准备：项目名」，正文 = 预检结果 + 默认清单；订阅并通知 Architect]
+  D --> E[Architect 调查运行日志、测试产物、缓存、会话记录等，给出建议清单并提问 needs-user]
   E --> F[用户在话题里确认 / 调整]
-  F --> G[architect 用 archive_plan_set 提交最终清单，然后定论 settled]
+  F --> G[Architect 用 archive_plan_set 提交最终清单，然后定论 settled]
   G --> H[app 在发起归档的窗口弹确认框：打包项、清理项、各项大小、预计压缩包与释放空间]
   H -->|确认| I[停止项目并按清单归档]
   H -->|稍后再说| J[请求保留；总览 / 侧栏显示「继续归档」，可以再次弹出]
