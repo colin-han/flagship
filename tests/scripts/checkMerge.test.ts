@@ -135,7 +135,7 @@ describe('yarn check:merge', () => {
     writeFileSync(join(bin, 'yarn'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in ${failOn}) echo "具体原因：$1"; exit 3;; esac\n`)
     chmodSync(join(bin, 'yarn'), 0o755)
     // 主工作分支指到不存在的名字：取不到改动，耗时测试全跑，结果不随当前分支变化
-    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch', FLAGSHIP_TIMINGS_DIR: join(tmp, 'timings'), FLAGSHIP_DEPS_ROOT: tmp } })
+    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch', FLAGSHIP_TIMINGS_DIR: join(tmp, 'timings'), FLAGSHIP_TEST_MODE: '1', FLAGSHIP_DEPS_ROOT: tmp } })
     return { code: p.status, out: p.stdout, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
   }
 

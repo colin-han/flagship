@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkDependencies, dependencyFingerprint, RECORD_NAME, type DepsFs } from '../../scripts/deps-check-lib.mjs'
+import { checkDependencies, dependencyFingerprint, depsRootFor, RECORD_NAME, type DepsFs } from '../../scripts/deps-check-lib.mjs'
 
 /**
  * 合并检查前的依赖核对（TK-720）：内存里的假文件系统与假的 `yarn install`，不写真实磁盘，不启动进程。
@@ -85,7 +85,7 @@ describe('依赖核对（TK-720）', () => {
     world.files.set(LOCK, 'lock v2\n')
     const { calls, install } = fakeInstall(world)
     const r = await checkDependencies(ROOT, { install, fs: fakeFs(world) })
-    expect(r).toEqual({ ok: true, installed: true, reason: '依赖与 yarn.lock / package.json / patches/ 不一致' })
+    expect(r).toEqual({ ok: true, installed: true, reason: '依赖与 yarn.lock / package.json / .yarnrc.yml / patches/ 不一致' })
     expect(calls).toHaveLength(1)
     // 再核对一次：已一致，不再安装
     expect(await checkDependencies(ROOT, { install, fs: fakeFs(world) })).toEqual({ ok: true, installed: false })
@@ -147,7 +147,7 @@ describe('依赖核对（TK-720）', () => {
     const before = world.files.get(RECORD)
     const { install } = fakeInstall(world, { ok: false, output: 'network error' })
     const r = await checkDependencies(ROOT, { install, fs: fakeFs(world) })
-    expect(r).toEqual({ ok: false, reason: '依赖与 yarn.lock / package.json / patches/ 不一致', output: 'network error' })
+    expect(r).toEqual({ ok: false, reason: '依赖与 yarn.lock / package.json / .yarnrc.yml / patches/ 不一致', output: 'network error' })
     expect(world.files.get(RECORD)).toBe(before)
   })
 
@@ -159,6 +159,54 @@ describe('依赖核对（TK-720）', () => {
     const next = fakeInstall(world)
     expect(await checkDependencies(ROOT, { install: next.install, fs: fakeFs(world) })).toMatchObject({ installed: true })
     expect(next.calls).toHaveLength(1)
+  })
+
+  it('.yarnrc.yml 变了（yarn.lock 没变）：也要安装（TK-722）', async () => {
+    const world = await installedWorld()
+    world.files.set(`${ROOT}/.yarnrc.yml`, 'nodeLinker: node-modules\n')
+    const { calls, install } = fakeInstall(world)
+    expect(await checkDependencies(ROOT, { install, fs: fakeFs(world) })).toMatchObject({ installed: true })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('写安装记录失败：打印一行警告（写的是哪个文件、原因），检查结果仍是安装成功（TK-722）', async () => {
+    const world = await installedWorld()
+    world.files.set(LOCK, 'lock v4\n')
+    const { install, calls } = fakeInstall(world)
+    const base = fakeFs(world)
+    const failingWrite: DepsFs = {
+      ...base,
+      writeFile: async () => {
+        throw new Error('EACCES 只读')
+      }
+    }
+    const warnings: string[] = []
+    const r = await checkDependencies(ROOT, { install, fs: failingWrite, warn: (m) => warnings.push(m) })
+    expect(r).toMatchObject({ ok: true, installed: true })
+    expect(calls).toHaveLength(1)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(RECORD)
+    expect(warnings[0]).toContain('EACCES 只读')
+    expect(warnings[0].split('\n')).toHaveLength(1)
+  })
+
+  it('写记录成功：不打印警告', async () => {
+    const world = await installedWorld()
+    world.files.set(LOCK, 'lock v5\n')
+    const { install } = fakeInstall(world)
+    const warnings: string[] = []
+    await checkDependencies(ROOT, { install, fs: fakeFs(world), warn: (m) => warnings.push(m) })
+    expect(warnings).toEqual([])
+  })
+
+  it('生产模式下 FLAGSHIP_DEPS_ROOT 不生效：核对的仍是仓库根目录（TK-722）', () => {
+    expect(depsRootFor(ROOT, { FLAGSHIP_DEPS_ROOT: '/elsewhere' })).toBe(ROOT)
+    expect(depsRootFor(ROOT, { FLAGSHIP_TEST_MODE: '0', FLAGSHIP_DEPS_ROOT: '/elsewhere' })).toBe(ROOT)
+    expect(depsRootFor(ROOT, {})).toBe(ROOT)
+  })
+
+  it('测试模式下 FLAGSHIP_DEPS_ROOT 才生效（TK-722）', () => {
+    expect(depsRootFor(ROOT, { FLAGSHIP_TEST_MODE: '1', FLAGSHIP_DEPS_ROOT: '/tmp/fake' })).toBe('/tmp/fake')
   })
 
   it('没有 yarn.lock、没有补丁目录也能核对（指纹只用拿到的内容）', async () => {
