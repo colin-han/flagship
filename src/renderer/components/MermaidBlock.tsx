@@ -30,7 +30,9 @@ export function MermaidBlock({ source, marks }: { source: string; marks?: Record
     let live = true
     let p = cache.get(source)
     if (!p) {
-      p = renderDiagram(source, loadMermaid, { id: `mmd${rid}`, prefersDark: window.matchMedia?.('(prefers-color-scheme: light)').matches !== true })
+      // 应用界面固定深色（01-base-layout.css 的 color-scheme: dark），图也固定用深色主题；
+      // 不能跟随系统：系统是浅色时 mermaid 用浅色主题，连线文字与时序消息是深色字叠在深色底上，看不见（TK-708）
+      p = renderDiagram(source, loadMermaid, { id: `mmd${rid}`, prefersDark: true })
       cache.set(source, p)
     }
     void p.then((r) => live && setResult(r))
