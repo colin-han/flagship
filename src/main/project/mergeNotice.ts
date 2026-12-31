@@ -54,13 +54,14 @@ export function staleLandingText(main: string, files: readonly string[]): string
 
 export const staleLandingMessage = (taskId: string, text: string): string => `${FLAGSHIP_EVENT} ${taskId} 暂缓的快进没有完成：${text}`
 
-export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource'
+export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource' | 'checks'
 
 export const DEFER_REASON_LABEL: Record<DeferReason, string> = {
   release_lock: '发布同步中（flagship-release.lock）',
   artifact_lock: '文档写入中（flagship-artifact.lock）',
   dirty: '主工作目录不干净',
-  resource: '本机计算资源被独占'
+  resource: '本机计算资源被独占',
+  checks: '合并检查还没配置好'
 }
 
 /** 主工作目录不干净超过这个时长，通知 architect。 */
@@ -112,6 +113,8 @@ export interface MergeDeferDeps {
   notifyArchitect: (key: string, text: string) => void
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
+  /** 新项目的合并检查还没配置好时的说明（TK-723）；可以合并返回 undefined */
+  checksPending?: () => Promise<string | undefined>
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
   land?: (commit: string, target?: string, group?: LandingGroup) => Promise<LandingResult>
   /** reviewer 登记的合并：快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
@@ -238,6 +241,7 @@ export class MergeDeferTracker {
         continue
       }
       if (d.reason === 'resource') blocked = this.deps.resourceBusy?.() !== undefined
+      else if (d.reason === 'checks') blocked = (await this.deps.checksPending?.()) !== undefined
       else if (d.reason === 'release_lock') blocked = await this.deps.exists(join(commonDir, RELEASE_LOCK))
       else if (d.reason === 'artifact_lock') blocked = await this.deps.exists(join(commonDir, ARTIFACT_LOCK))
       else {
@@ -328,6 +332,9 @@ export interface MergeNotifyDeps {
   deliver: (sessionName: string, key: string, text: string, kind: MessageKind) => void
   /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
   resourceBusy?: () => string | undefined
+  /** 合并检查还没配置好（TK-723）：先不通知 reviewer，配置好后再通知 */
+  checksPending?: () => Promise<string | undefined>
+  deferForChecks?: (taskId: string, reason: string) => Promise<void>
   /** 拿不到共享锁：走现有的「合并暂缓」，资源回到共享后通知 reviewer 继续 */
   deferForResource?: (taskId: string, reason: string) => Promise<void>
 }
@@ -340,6 +347,11 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
   const t = await deps.getTask(taskId)
   if (kind === 'merge_requested') {
     const reviewer = deps.reviewerName()
+    const pending = await deps.checksPending?.()
+    if (pending !== undefined && deps.deferForChecks) {
+      await deps.deferForChecks(taskId, pending)
+      return
+    }
     const busy = deps.resourceBusy?.()
     if (busy && deps.deferForResource) {
       await deps.deferForResource(taskId, busy)

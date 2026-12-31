@@ -95,6 +95,7 @@ export class WorkerConfigService {
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
     // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
     ctx.fullTest.refresh()
+    void ctx.checkSetup.tick().catch((e: unknown) => console.error('[合并检查] 检查状态失败：', e instanceof Error ? e.message : String(e)))
     // 打开或关闭合并前验证后，待合并的任务马上按新设置处理
     ctx.appMerge.kick()
   }

@@ -102,7 +102,7 @@ export async function closeApp(app: AppInstance | undefined): Promise<void> {
  * 通过界面新建一个项目并等它就绪（主入口可用）。
  * repoPath 用绝对路径；worktreeRoot 留空让 app 自己填默认值。
  */
-export async function createProjectViaUi(page: Page, opts: { name: string; repoPath: string; goal?: string; mainBranch?: string }): Promise<void> {
+export async function createProjectViaUi(page: Page, opts: { name: string; repoPath: string; goal?: string; mainBranch?: string; checks?: boolean }): Promise<void> {
   // 打开新建项目表单：空态页的大按钮，或左栏底部的「＋ 新项目」
   const emptyStateBtn = page.locator('.empty-state').getByRole('button', { name: '＋ 新项目' })
   if (await emptyStateBtn.isVisible().catch(() => false)) {
@@ -138,7 +138,7 @@ export async function openNewProjectAdvanced(form: Locator): Promise<void> {
  * 表单所在窗口可以是新开的窗口（左栏「＋ 新项目」，TK-299）。
  * mainBranch：主工作分支（不给用表单默认的 main）。
  */
-export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string; mainBranch?: string }): Promise<void> {
+export async function fillNewProjectInWindow(page: Page, opts: { name: string; repoPath: string; goal?: string; mainBranch?: string; checks?: boolean }): Promise<void> {
   await ensureManualNewProjectForm(page)
   await page.locator('input[placeholder="例如 Flagship"]').fill(opts.name)
   await page.locator('input[placeholder="~/projects/demo"]').fill(opts.repoPath)
@@ -148,9 +148,17 @@ export async function fillNewProjectInWindow(page: Page, opts: { name: string; r
   if (opts.mainBranch !== undefined) {
     await page.locator('label', { hasText: '主工作分支' }).locator('input').fill(opts.mainBranch)
   }
+  // 默认打开的「合并检查」会让 Architect 去配置、任务先不能合并：与它无关的用例关掉
+  if (!opts.checks) await page.getByTestId('new-check-merge').uncheck()
   await page.getByRole('button', { name: '创建项目' }).click()
   // 创建会校验仓库、建 worktree、启动 stub 会话：等主入口输入框出现（窗口就绪）
   await expect(page.locator('.composer textarea')).toBeVisible({ timeout: 90_000 })
+}
+
+/** 项目设置「合并检查」：展开自己填写命令的「高级设置」（默认折叠）。 */
+export async function openChecksAdvanced(form: Locator): Promise<void> {
+  const box = form.getByTestId('merge-checks-advanced')
+  if ((await box.getAttribute('open')) === null) await box.locator('> summary').click()
 }
 
 /** 等待主入口时间线就绪（骨架屏消失）。 */

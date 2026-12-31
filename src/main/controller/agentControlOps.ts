@@ -77,7 +77,8 @@ export function buildAgentWriteDeps(ctx: ProjectContext, h: AgentWriteHost): Age
       hasProfile,
       update: async (patch) => {
         await h.workers.updateProjectSettingsOnCtx(ctx, patch)
-      }
+      },
+      hold: ctx.checkSetup.hold
     },
     settings: {
       settings: () => h.deps.settings,
@@ -157,6 +158,7 @@ export function createAgentControl(ctx: ProjectContext, h: AgentControlHost): Ag
     timeline: async (e) => {
       await ctx.events.append({ actor: e.actor, kind: e.kind, ref: e.ref, text: e.text, ...(e.action ? { action: e.action } : {}) })
     },
+    onRequest: (req) => (req.tool === PROJECT_UPDATE_TOOL ? ctx.checkSetup.onRequest(req) : Promise.resolve()),
     onChange: () => h.pushProject(ctx.cfg.slug, IPC_PUSH.agentRequestsChanged),
     // 会话本次运行的标识：后台会话 id（重启即变化），没有时退回进程号
     sessionEpoch: (session) => {

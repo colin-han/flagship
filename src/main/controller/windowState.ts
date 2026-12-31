@@ -175,6 +175,7 @@ export class WindowStateService {
         }),
         ...(await ctx.research.view()).items.map((r) => ({ session: '调研助手', task: `${r.id} ${r.question.slice(0, 60)}` })),
         ...(merging !== undefined ? [{ session: 'app 合并', task: merging }] : []),
+        ...(ctx.checkSetup.working ? [{ session: '合并检查', task: '正在试跑' }] : []),
         ...(ctx.fullTest.working ? [{ session: '全量测试', task: fullTestLine(await ctx.fullTest.view()) }] : [])
       ]
     }

@@ -1,4 +1,5 @@
 import { DEFAULT_NIGHTLY_AT } from './fullTest'
+import { mergeCheckKeys } from './mergeCheckFields'
 import { isModelSlot, type ModelSlot } from './modelProfiles'
 import { filesPlaceholderQuoted, fillFiles } from './review/quickChange'
 import { globToRegExp } from './review/reviewDiff'
@@ -127,7 +128,7 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
   if (input === undefined || input === null) return undefined
   if (!isObject(input)) throw new Error('合并检查必须是对象')
   const raw = migrateStressChecks(input) ?? input
-  checkKeys(raw, ['commands', 'tiers', 'full', 'verify', 'notes', 'quick'], '合并检查')
+  checkKeys(raw, mergeCheckKeys(), '合并检查')
   const L = MERGE_CHECK_LIMITS
   const quick = normalizeQuick(raw['quick'])
   const full = normalizeFullTest(raw['full'])
@@ -143,7 +144,7 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
     const tiers = tiersRaw.map((t, i): MergeCheckTier => {
       const where = `合并检查第 ${i + 1} 个分档`
       if (!isObject(t)) throw new Error(`${where}必须是对象`)
-      checkKeys(t, ['name', 'when', 'commands'], where)
+      checkKeys(t, mergeCheckKeys('tiers'), where)
       const name = typeof t['name'] === 'string' ? t['name'].trim() : ''
       if (name === '') throw new Error(`${where}缺少名称`)
       if (name.length > L.tierName || /[\r\n\0]/.test(name)) throw new Error(`${where}的名称必须是单行且不超过 ${L.tierName} 字符`)
@@ -182,7 +183,7 @@ export function migrateStressChecks(raw: Record<string, unknown>): Record<string
 function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('全量测试必须是对象')
-  checkKeys(raw, ['commands', 'nightly', 'nightlyAt', 'autoRelease'], '全量测试')
+  checkKeys(raw, mergeCheckKeys('full'), '全量测试')
   const L = MERGE_CHECK_LIMITS
   const list = raw['commands']
   if (!Array.isArray(list) || list.length === 0) throw new Error('全量测试的命令至少要有一条')
@@ -190,7 +191,7 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   const commands = list.map((c: unknown, i): FullTestCommand => {
     const where = `全量测试第 ${i + 1} 条命令`
     if (!isObject(c)) throw new Error(`${where}必须是对象`)
-    checkKeys(c, ['run', 'retry'], where)
+    checkKeys(c, mergeCheckKeys('full', 'commands'), where)
     const [run] = lines([c['run']], where, 1, L.commandLength, false)
     if (c['retry'] === undefined || c['retry'] === null || c['retry'] === '') return { run }
     const [retry] = lines([c['retry']], `${where}的重跑命令`, 1, L.commandLength, false)
@@ -210,7 +211,7 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
 function normalizeVerify(raw: unknown): VerifyConfig | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并前验证必须是对象')
-  checkKeys(raw, ['enabled', 'required', 'groups', 'reference', 'slot'], '合并前验证')
+  checkKeys(raw, mergeCheckKeys('verify'), '合并前验证')
   const L = MERGE_CHECK_LIMITS
   const required = lines(raw['required'], '验证通过后仍要跑的命令', L.commands, L.commandLength, false)
   const list = raw['groups']
@@ -220,7 +221,7 @@ function normalizeVerify(raw: unknown): VerifyConfig | undefined {
   const groups = list.map((g: unknown, i): VerifyTestGroup => {
     const where = `合并前验证第 ${i + 1} 组测试`
     if (!isObject(g)) throw new Error(`${where}必须是对象`)
-    checkKeys(g, ['name', 'files', 'run'], where)
+    checkKeys(g, mergeCheckKeys('verify', 'groups'), where)
     const [name] = lines([g['name']], `${where}的名称`, 1, L.tierName, false)
     if (names.has(name)) throw new Error(`合并前验证的测试组重名：${name}`)
     names.add(name)
@@ -241,7 +242,7 @@ function normalizeVerify(raw: unknown): VerifyConfig | undefined {
 function normalizeQuick(raw: unknown): QuickChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('直改检查必须是对象')
-  checkKeys(raw, ['commands', 'testCommand', 'testFiles'], '直改检查')
+  checkKeys(raw, mergeCheckKeys('quick'), '直改检查')
   const L = MERGE_CHECK_LIMITS
   const commands = lines(raw['commands'] ?? [], '直改检查', L.commands, L.commandLength, true)
   const test = raw['testCommand'] ?? ''

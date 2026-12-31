@@ -23,7 +23,7 @@ export class SleepCostService {
     const maxMs = (this.h.deps.settings.sleepGuardNotBeforeHours ?? 2) * 3_600_000
     const now = Date.now()
     let total = 0
-    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs) + (ctx.fullTest.working ? 1 : 0)
+    for (const ctx of this.h.contexts.values()) total += countUnfinishedForSleep(await ctx.board.listTasks(), now, maxMs) + (ctx.fullTest.working ? 1 : 0) + (ctx.checkSetup.working ? 1 : 0)
     return total
   }
 

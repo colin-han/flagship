@@ -79,6 +79,7 @@ function makeOps(): ResourceOps {
           kick: () => void p.appMerge.calls.push('继续')
         },
         mergeDefer: { tick: async () => void (p.mergeTicks += 1), defer: (id: string, reason: string, detail?: string) => void p.deferred.push({ id, reason, ...(detail ? { detail } : {}) }) },
+        checkSetup: { working: false, yieldResource: () => undefined, tick: async () => undefined },
         fullTest: {
           get working() {
             return p.fullTest.working

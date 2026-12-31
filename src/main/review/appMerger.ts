@@ -136,6 +136,8 @@ export interface AppMergerDeps {
   /** 多仓库项目的子仓库；没有子仓库时不起作用 */
   subRepos?: MergeSubRepos
   mergeChecks: () => MergeChecks | undefined
+  /** 新项目的合并检查还没配置好（TK-723）：全部任务先等着，返回说明；可以合并返回 undefined */
+  gate?: () => Promise<string | undefined>
   exec: ExecCommand
   review: DecisionReviewer
   /** 合并前验证；生命周期跟着合并器 */
@@ -528,6 +530,9 @@ export class AppMerger {
   private async refreshWaits(tasks: readonly Task[]): Promise<void> {
     const waits: Record<string, string> = {}
     const withSubs = new Set<string>()
+    const gate = this.d.enabled() ? await this.d.gate?.() : undefined
+    // 合并检查还没配置好：全部任务都等着，包括子任务
+    if (gate !== undefined) for (const t of tasks) waits[t.id] = gate
     if (this.subRepos && this.d.enabled()) {
       for (const t of tasks) {
         if (t.parentId !== undefined) continue
@@ -535,9 +540,9 @@ export class AppMerger {
           const subs = await this.subRepos.pending(t)
           if (subs.length > 0) withSubs.add(t.id)
           const why = (await this.subRepos.blocked(subs)) ?? (await this.missingChecks(t, subs))
-          if (why !== undefined) waits[t.id] = why
+          if (why !== undefined && gate === undefined) waits[t.id] = why
         } catch (e) {
-          waits[t.id] = errText(e)
+          waits[t.id] ??= errText(e)
         }
       }
     }

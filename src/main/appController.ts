@@ -86,6 +86,7 @@ import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
 import type { BranchPushView } from '../shared/branchPush'
+import type { CheckAction, CheckKey, CheckSetupView } from '../shared/checkSetup'
 import type { TaskVerifyView } from '../shared/verify'
 import type { VerifyScoreView } from '../shared/verifyReview'
 import { mountBeforeSetup } from './git/subRepoMounts'
@@ -892,6 +893,7 @@ export class AppController {
       ctx.appMerge.stop()
       ctx.branchPush.stop()
       ctx.fullTest.stop()
+      ctx.checkSetup.stop()
       ctx.research.stop()
       ctx.quick.stop()
     }
@@ -1127,6 +1129,10 @@ export class AppController {
   subRepoConvert(windowId: WindowId, path: string, role: string): Promise<void> { return this.requireBound(windowId).subRepos.convertClone(path, role) }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
   branchPushView(windowId: WindowId): BranchPushView | null { return this.contextOf(windowId)?.branchPush.view() ?? null }
+  async checkSetupView(windowId: WindowId): Promise<CheckSetupView | null> { return (await this.contextOf(windowId)?.checkSetup.view()) ?? null }
+  checkSetupSwitch(windowId: WindowId, key: CheckKey, on: boolean, opts?: { appMerge?: boolean }): Promise<void> { return this.requireBound(windowId).checkSetup.setSwitch(key, on, opts) }
+  checkSetupConfigure(windowId: WindowId, key: CheckKey, ask?: string): Promise<void> { return this.requireBound(windowId).checkSetup.configure(key, ask) }
+  checkSetupAct(windowId: WindowId, key: CheckKey, action: CheckAction): Promise<void> { return this.requireBound(windowId).checkSetup.act(key, action) }
   branchPushRetry(windowId: WindowId): Promise<void> { return this.requireBound(windowId).branchPush.retry() }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }

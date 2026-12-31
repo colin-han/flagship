@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, openChecksAdvanced, type AppInstance } from './helpers/app'
 import { architectCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
@@ -68,6 +68,7 @@ test('打开开关后由 app 合并：显示进度与输出、合入；检查失
     await page.getByText('项目设置', { exact: true }).click()
     const form = page.locator('form.project-settings')
     await form.locator('[data-testid="project-nav-merge"]').click()
+    await openChecksAdvanced(form)
     await form.getByTestId('setting-app-merge').setChecked(on)
     if (on) {
       await expect(form).toContainText('需要先设置合并检查')

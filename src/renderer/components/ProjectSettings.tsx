@@ -14,10 +14,11 @@ import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, 
 import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { BranchPushStatus } from './BranchPushStatus'
+import { CheckSetupPanel } from './CheckSetupPanel'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
 import { useFullTest } from '../fullTestStore'
-import { sameMergeChecks } from '../mergeChecksLogic'
+import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks } from '../mergeChecksLogic'
 import { switchOn } from '@shared/roleSwitches'
 import { sameSubRepos, SUB_REPOS_NEED_APP_MERGE } from '@shared/subRepos'
 import { SubReposEditor } from './SubReposEditor'
@@ -36,6 +37,17 @@ export function ProjectSettings(): React.JSX.Element | null {
   if (project && form && !sameSubRepos(project.subRepos, subReposBase)) {
     setSubReposBase(project.subRepos)
     setForm({ ...form, subRepos: rebaseSubRepos(form.subRepos, subReposBase, project.subRepos) })
+  }
+  // 开关和 Architect 的配置马上生效：没改过的部分跟着变，正在改的留着
+  const [checksBase, setChecksBase] = useState({ mergeChecks: project?.mergeChecks, appMerge: project?.appMerge })
+  if (project && form && (project.mergeChecks !== checksBase.mergeChecks || project.appMerge !== checksBase.appMerge)) {
+    setChecksBase({ mergeChecks: project.mergeChecks, appMerge: project.appMerge })
+    const typed = mergeChecksOfForm(form.mergeChecks)
+    setForm({
+      ...form,
+      ...(typed.ok && sameMergeChecks(typed.value, checksBase.mergeChecks) ? { mergeChecks: mergeChecksFormOf(project.mergeChecks) } : {}),
+      ...(form.appMerge === (checksBase.appMerge === true) ? { appMerge: project.appMerge === true } : {})
+    })
   }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -343,6 +355,10 @@ export function ProjectSettings(): React.JSX.Element | null {
           {section === 'merge' ? (
             <section className="settings-section" aria-label="合并检查">
               <h3 data-setting-id="mergeChecks">{projectSettingLabel('mergeChecks')}</h3>
+              <Hint short="打开开关后，由 Architect 看仓库填好命令，你确认、app 试跑通过后生效。开关马上生效，不用保存。" />
+              <CheckSetupPanel project={project} locked={change?.mergeChecks !== undefined || change?.appMerge !== undefined || change?.subRepos !== undefined ? '这一页有没保存的修改：先保存或放弃，再用上面的开关。' : undefined} />
+              <details className="field merge-checks-step" data-testid="merge-checks-advanced">
+              <summary className="field-head">高级设置：自己填写命令</summary>
               <Hint
                 short={
                   <>
@@ -350,9 +366,10 @@ export function ProjectSettings(): React.JSX.Element | null {
                     {byApp ? null : <><strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。</>}
                   </>
                 }
-                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
+                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。在这里保存的命令直接生效，不试跑。保存后需重启会话生效。"
               />
               <MergeChecksEditor appMerge={byApp} value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
+              </details>
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">

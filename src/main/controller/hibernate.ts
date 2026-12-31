@@ -78,6 +78,7 @@ export class HibernateService {
     if (ctx.login.view.profiles.length > 0 || ctx.login.authRequired.size > 0) busyOperations.push('登录流程进行中')
     if (ctx.research.working) busyOperations.push('调研助手正在查')
     if (ctx.appMerge.working) busyOperations.push('app 正在合并')
+    if (ctx.checkSetup.working) busyOperations.push('合并检查正在试跑')
     if (ctx.fullTest.working) busyOperations.push('全量测试正在运行')
     if (sessions.some((r) => r.status === 'starting')) busyOperations.push('会话启动 / worktree 初始化中')
     const discussions = await ctx.board.listDiscussions('answered')

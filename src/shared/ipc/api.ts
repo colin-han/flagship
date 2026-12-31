@@ -517,6 +517,14 @@ export interface FlagshipApi {
   /** 合入后推送工作分支：正在推和最近一次的结果；没有打开项目时为 null */
   branchPushView(): Promise<import('../branchPush').BranchPushView | null>
   branchPushRetry(): Promise<void>
+  /** 「合并检查」各开关的配置进度（TK-723） */
+  checkSetupView(): Promise<import('../checkSetup').CheckSetupView | null>
+  /** 打开 / 关闭；没配置过的交给 Architect 配置。appMerge = 一起打开「app 自动合并」 */
+  checkSetupSwitch(key: import('../checkSetup').CheckKey, on: boolean, opts?: { appMerge?: boolean }): Promise<void>
+  /** 让 Architect（重新）配置，可以附一句要求 */
+  checkSetupConfigure(key: import('../checkSetup').CheckKey, ask?: string): Promise<void>
+  checkSetupAct(key: import('../checkSetup').CheckKey, action: import('../checkSetup').CheckAction): Promise<void>
+  onCheckSetup(cb: (view: import('../checkSetup').CheckSetupView) => void): Unsubscribe
   onBranchPush(cb: (view: import('../branchPush').BranchPushView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */

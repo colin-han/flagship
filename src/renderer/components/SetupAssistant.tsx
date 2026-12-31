@@ -17,6 +17,8 @@ import { WorkerCountsField } from './WorkerCountsField'
 import { DEFAULT_WORKER_COUNTS, parseWorkerCounts, workerCountsInputOf, type WorkerCountsInput } from '@shared/workerCounts'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from '../mergeChecksLogic'
 import { IconPicker } from './IconPicker'
+import { CheckSwitches } from './CheckSetupPanel'
+import { DEFAULT_CHECK_SWITCHES } from '@shared/checkSetup'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { setupCreateBlock } from '../setupAssistantLogic'
@@ -511,6 +513,15 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
                   testId="setup-worktree-setup"
                   onCommit={(v) => patchSettings({ worktreeSetup: v })}
                 />
+                <div className="field">
+                  <span className="field-head">检查</span>
+                  {draft.settings.mergeChecksSummary !== undefined && (
+                    <p className="agent-summary" data-testid="setup-checks-summary">
+                      {draft.settings.mergeChecksSummary}
+                    </p>
+                  )}
+                  <CheckSwitches cfg={draft.settings.mergeChecks ? { mergeChecks: draft.settings.mergeChecks } : {}} value={draft.settings.checkSwitches ?? DEFAULT_CHECK_SWITCHES} onChange={(checkSwitches) => void patchSettings({ checkSwitches })} disabled={disabled} />
+                </div>
                 <DraftMergeChecks key={JSON.stringify(draft.settings.mergeChecks ?? null)} value={draft.settings.mergeChecks} disabled={disabled} onCommit={(mergeChecks) => patchSettings({ mergeChecks })} tag={tag('mergeChecks')} />
                 {hasExtraSettings(draft.settings) && <ExtraSettings settings={draft.settings} tag={tag} />}
               </div>
@@ -636,8 +647,8 @@ function DraftMergeChecks({ value, disabled, onCommit, tag }: { value: SetupDraf
   }
   return (
     <details className="field merge-checks-step" data-testid="setup-merge-checks" onBlur={commit}>
-      <summary className="field-head">合并前检查（选填）{tag}</summary>
-      <em className="hint">reviewer 合并前按这些命令检查，不填则读仓库 CLAUDE.md 的「合并前必须通过的检查」。离开输入框时保存。</em>
+      <summary className="field-head">检查命令（选填）{tag}</summary>
+      <em className="hint">填了就直接用，不再由 Architect 配置。离开输入框时保存。</em>
       <MergeChecksEditor value={form ?? EMPTY_MERGE_CHECKS_FORM} onChange={setForm} disabled={disabled} />
       {error && <em className="field-error">{error}</em>}
     </details>

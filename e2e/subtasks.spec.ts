@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type AppInstance } from './helpers/app'
+import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, openChecksAdvanced, type AppInstance } from './helpers/app'
 import { architectCall, sessionCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
@@ -110,6 +110,7 @@ test('建尝试性父任务与子任务：层级、折叠、记住折叠状态�
   await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
   await form.locator('[data-testid="project-nav-merge"]').click()
+  await openChecksAdvanced(form)
   await form.getByTestId('setting-app-merge').setChecked(true)
   await form.locator('[data-testid="merge-checks-commands"]').fill(wait('$(basename "$PWD")'))
   await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
