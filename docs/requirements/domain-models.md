@@ -218,7 +218,7 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 **和原来不同的地方**：建项目助手现在也认「全量通过后自动发布」（`full.autoRelease`）。
 
-**自动检查**：`tests/main/mcp/mergeChecksFields.test.ts` 核对几个工具接受的字段和定义一致。
+**自动检查**：`tests/main/mcp/mergeChecksFields.test.ts` 核对几个工具接受的字段和定义一致；`tests/main/mergeChecksGuard.test.ts`（TK-741）扫描 `src/`、`packages/`，别处手写一份合并检查的字段名单（对象的属性名或数组里的字符串列出 4 个以上专有字段）就失败。确需例外的登记在该测试的 `EXEMPT`，写明原因（目前只有渲染层的表单状态 `mergeChecksLogic.ts`）。
 
 ## 需要统一的说法
 
