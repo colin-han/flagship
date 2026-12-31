@@ -1,14 +1,15 @@
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { subRepoBranch, type SubRepoConfig } from '../../shared/subRepos'
 import { realGit } from '../artifacts/artifactGit'
 import { findNestedRepos, realDeps } from './gitStatus'
 import type { GitResultFn } from './integrationDir'
-import { changedFiles, mounted, sharedRepo, type SubRepoPlaces } from './subRepoMerge'
+import { changedFiles, planFill, type FillPlan, type FillTarget } from './subRepoMerge'
 
 /**
- * 主工作目录里补齐登记过的子仓库（TK-667，docs/requirements/multi-repo.md §6）：缺的挂一个游离的 worktree（不占用分支），
- * 只更新 app 自己挂的。是不是 app 挂的看它自己的 git 目录里有没有标记：别人删掉重挂后标记随之消失。
+ * 各目录里补齐登记过的子仓库（TK-667 / TK-706，docs/requirements/multi-repo.md §6）：缺的挂一个游离的 worktree（不占用分支）。
+ * 主工作目录里 app 自己挂的跟着工作分支更新；会话目录里补的归会话使用，以后不更新。
+ * 是不是 app 在主工作目录挂的看它自己的 git 目录里有没有标记：别人删掉重挂后标记随之消失。
  */
 
 export const MOUNTS_FILE = 'sub-repo-mounts.json'
@@ -53,51 +54,31 @@ async function onRef(git: GitResultFn, dir: string, commit: string): Promise<boo
   return (await out(git, dir, ['for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads/', 'refs/tags/', 'refs/remotes/'])) !== ''
 }
 
-/** 缺失或空目录 */
-async function vacant(dir: string): Promise<boolean> {
-  try {
-    return (await readdir(dir)).length === 0
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT'
-  }
+type Target = Omit<FillTarget, 'root'> & { main: string }
+
+/** 按计划挂上一个游离的 worktree */
+async function add(git: GitResultFn, plan: Extract<FillPlan, { state: 'fill' }>, rel: string): Promise<MountRecord> {
+  const { shared, ref, dir } = plan
+  // 目录没了、登记还在（目录重建过）时先清登记；本来没有登记则什么也不做
+  if (!(await exists(dir))) await git(shared, ['worktree', 'remove', dir])
+  await mkdir(path.dirname(dir), { recursive: true })
+  await out(git, shared, ['worktree', 'add', '--detach', dir, ref])
+  return { path: rel, dir: await realpath(dir), repo: await out(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']) }
 }
 
-/** 目标的上级目录不能经符号链接跑到主工作目录外面 */
-async function inside(main: string, dir: string): Promise<boolean> {
-  let parent = path.dirname(dir)
-  while (!(await exists(parent))) parent = path.dirname(parent)
-  const rel = path.relative(await realpath(main), await realpath(parent))
-  return !rel.startsWith('..') && !path.isAbsolute(rel)
-}
-
-interface Target {
-  main: string
-  repo: SubRepoConfig
-  all: readonly SubRepoConfig[]
-  mainBranch: string
-  places: SubRepoPlaces
-}
-
-/** 处理一个子仓库：新挂了返回记录；做不了返回原因。 */
+/** 处理主工作目录里的一个子仓库：新挂了返回记录；做不了返回原因。 */
 async function syncOne(git: GitResultFn, t: Target): Promise<{ record?: MountRecord; problem?: string }> {
   const branch = subRepoBranch(t.repo, t.mainBranch)
   const ref = `refs/heads/${branch}`
-  const dir = path.join(t.main, t.repo.path)
-  if (await vacant(dir)) {
-    const shared = await sharedRepo(git, t.places.base, t.places.sessions, t.repo.path)
-    if (!shared) return { problem: '主工作目录里缺少它，但找不到共用的仓库（各目录里的都是独立克隆或没有它），app 不自动挂载' }
-    if ((await git(shared, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { problem: `主工作目录里缺少它，共用的仓库里没有工作分支 ${branch}` }
-    if (!(await inside(t.main, dir))) return { problem: '目标位置指向主工作目录之外，没有挂载' }
-    // 目录没了、登记还在（主工作目录重建过）时先清登记；本来没有登记则什么也不做
-    if (!(await exists(dir))) await git(shared, ['worktree', 'remove', dir])
-    await mkdir(path.dirname(dir), { recursive: true })
-    await out(git, shared, ['worktree', 'add', '--detach', dir, ref])
-    await writeFile(path.join(await out(git, dir, ['rev-parse', '--absolute-git-dir']), MARKER), '')
-    return { record: { path: t.repo.path, dir: await realpath(dir), repo: await out(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']) } }
+  const plan = await planFill(git, { ...t, root: t.main })
+  if (plan.state === 'blocked') return { problem: plan.reason }
+  if (plan.state === 'fill') {
+    const record = await add(git, plan, t.repo.path)
+    await writeFile(path.join(await out(git, plan.dir, ['rev-parse', '--absolute-git-dir']), MARKER), '')
+    return { record }
   }
 
-  const m = await mounted(git, t.main, t.repo.path)
-  if ('problem' in m) return { problem: `目标位置已有其他内容，没有挂载（${m.problem}）` }
+  const m = plan
   if (!(await owned(git, m.dir))) return {}
 
   const head = await out(git, m.dir, ['rev-parse', 'HEAD'])
@@ -115,24 +96,45 @@ async function syncOne(git: GitResultFn, t: Target): Promise<{ record?: MountRec
 }
 
 export interface SyncResult {
+  /** 这次新挂的 */
   mounts: MountRecord[]
   /** 子仓库路径 → 做不了的原因 */
   problems: Record<string, string>
 }
 
-export async function syncSubRepoMounts(git: GitResultFn, o: Omit<Target, 'repo'>): Promise<SyncResult> {
+async function each(all: readonly SubRepoConfig[], one: (repo: SubRepoConfig) => Promise<{ record?: MountRecord; problem?: string }>): Promise<SyncResult> {
   const result: SyncResult = { mounts: [], problems: {} }
+  const failed: string[] = []
   // 外层在前：里层的子仓库要等外层挂好
-  for (const repo of [...o.all].sort((a, b) => a.path.length - b.path.length)) {
+  for (const repo of [...all].sort((a, b) => a.path.length - b.path.length)) {
+    const outer = failed.find((f) => repo.path.startsWith(`${f}/`))
     try {
-      const r = await syncOne(git, { ...o, repo })
+      const r = outer === undefined ? await one(repo) : { problem: `外层子仓库 ${outer} 还没补上，没有补建` }
       if (r.record) result.mounts.push(r.record)
       if (r.problem) result.problems[repo.path] = r.problem
     } catch (e) {
+      failed.push(repo.path)
       result.problems[repo.path] = e instanceof Error ? e.message : String(e)
     }
   }
   return result
+}
+
+export function syncSubRepoMounts(git: GitResultFn, o: Omit<Target, 'repo'>): Promise<SyncResult> {
+  return each(o.all, (repo) => syncOne(git, { ...o, repo }))
+}
+
+/**
+ * 会话目录里只补缺的（TK-706）：已有的任何内容都不动，补好的不打标记、以后不更新。
+ * 目录不存在、或还不是 git 工作区的跳过：往里面放东西会让之后建 worktree 失败。
+ */
+export async function fillSessionSubRepos(git: GitResultFn, o: Omit<FillTarget, 'repo'>): Promise<SyncResult> {
+  if (!(await lstat(path.join(o.root, '.git')).then(() => true, () => false))) return { mounts: [], problems: {} }
+  return each(o.all, async (repo) => {
+    const plan = await planFill(git, { ...o, repo })
+    if (plan.state === 'blocked') return { problem: plan.reason }
+    return plan.state === 'fill' ? { record: await add(git, plan, repo.path) } : {}
+  })
 }
 
 /** 现在卸掉会丢东西的原因；可以卸返回 undefined。git worktree remove 自己会拒绝有未提交改动的。 */

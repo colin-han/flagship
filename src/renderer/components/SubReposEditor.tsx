@@ -66,12 +66,13 @@ export function SubReposEditor({ value, mainBranch, blocked, disabled, onChange 
           ) : null}
           <span className="hint sub-repo-where">{found === undefined ? '' : r.foundIn.length > 0 ? `在 ${r.foundIn.join('、')}` : '各目录里都没有找到'}</span>
         </div>
-        {checks[r.path] !== undefined && (checks[r.path].problems.length > 0 || checks[r.path].unknown !== undefined) ? (
+        {checks[r.path] !== undefined && (checks[r.path].problems.length > 0 || checks[r.path].unknown !== undefined || checks[r.path].willMount !== undefined) ? (
           <div className={`hint sub-repo-check${checks[r.path].problems.length > 0 ? ' warn' : ''}`} data-testid="sub-repo-check">
             {checks[r.path].problems.map((p) => (
               <div key={p}>{p}</div>
             ))}
             {checks[r.path].problems.length > 0 ? <div>登记后，worker 请求合并会被拒绝。</div> : null}
+            {checks[r.path].willMount !== undefined ? <div>这些 worker 目录里缺这个仓库，登记保存后自动补建：{checks[r.path].willMount?.join('、')}</div> : null}
             {checks[r.path].unknown !== undefined ? <div>{checks[r.path].unknown}</div> : null}
           </div>
         ) : null}

@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
 import type { GitResultFn } from './integrationDir'
@@ -72,9 +72,66 @@ export async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions:
 
 type Containment = { state: 'merged' } | { state: 'missing' | 'unknown'; detail: string }
 
+const exists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false)
+
+/** 缺失或空目录；符号链接、文件都算有内容 */
+async function vacant(dir: string): Promise<boolean> {
+  try {
+    return (await lstat(dir)).isDirectory() && (await readdir(dir)).length === 0
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+/** 目标的上级目录不能经符号链接跑到 root 外面；root 还没建出来时不用查 */
+async function inside(root: string, dir: string): Promise<boolean> {
+  if (!(await exists(root))) return true
+  let parent = path.dirname(dir)
+  while (!(await exists(parent))) parent = path.dirname(parent)
+  return within(await realpath(parent), await realpath(root))
+}
+
+/** 能不能往一个目录里补建某个子仓库（TK-706）：实际补建和登记前核对用同一套判断。只读。 */
+export type FillPlan =
+  | { state: 'present'; dir: string }
+  /** shared：从哪个仓库检出；ref：工作分支 */
+  | { state: 'fill'; shared: string; ref: string; dir: string }
+  | { state: 'blocked'; reason: string }
+
+export interface FillTarget {
+  root: string
+  repo: SubRepoConfig
+  all: readonly SubRepoConfig[]
+  mainBranch: string
+  places: SubRepoPlaces
+}
+
+export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPlan> {
+  const dir = path.join(t.root, t.repo.path)
+  if (!(await vacant(dir))) {
+    const m = await mounted(git, t.root, t.repo.path)
+    return 'problem' in m ? { state: 'blocked', reason: `目标位置已有其他内容，没有补建（${m.problem}）` } : { state: 'present', dir: m.dir }
+  }
+  // 外层子仓库缺而且补不了时，里层不能补：否则外层目录从此「有内容」
+  for (const outer of t.all.filter((o) => t.repo.path.startsWith(`${o.path}/`))) {
+    if ((await vacant(path.join(t.root, outer.path))) && (await planFill(git, { ...t, repo: outer })).state !== 'fill') {
+      return { state: 'blocked', reason: `外层子仓库 ${outer.path} 还没补上，没有补建` }
+    }
+  }
+  const branch = subRepoBranch(t.repo, t.mainBranch)
+  const ref = `refs/heads/${branch}`
+  const shared = await sharedRepo(git, t.places.base, t.places.sessions, t.repo.path)
+  if (!shared) return { state: 'blocked', reason: '缺少它，但找不到共用的仓库（各目录里的都是独立克隆或没有它），app 不自动补建' }
+  if ((await git(shared, ['rev-parse', '--verify', '--quiet', ref])).code !== 0) return { state: 'blocked', reason: `缺少它，共用的仓库里没有工作分支 ${branch}` }
+  if (!(await inside(t.root, dir))) return { state: 'blocked', reason: '目标位置指向这个目录之外，没有补建' }
+  return { state: 'fill', shared, ref, dir }
+}
+
 /** 登记前核对的结果（TK-702）：problems 是要写明的问题（只提示，不阻止登记）；unknown 是查不了的原因。 */
 export interface RegistrationCheck {
   problems: string[]
+  /** 缺这个仓库、保存后会自动补建的 worker 目录（TK-706） */
+  willMount?: string[]
   unknown?: string
 }
 
@@ -87,7 +144,9 @@ export async function registrationCheck(
   places: SubRepoPlaces,
   workers: ReadonlyArray<{ role: string; dir: string }>,
   repo: { path: string; branch?: string },
-  mainBranch: string
+  mainBranch: string,
+  /** 表单里全部子仓库（嵌套时判断外层能不能补） */
+  all: readonly SubRepoConfig[] = [repo]
 ): Promise<RegistrationCheck> {
   const branch = subRepoBranch(repo, mainBranch)
   const problems: string[] = []
@@ -109,14 +168,21 @@ export async function registrationCheck(
     else if (r.code !== 0) unknown.push(`查不了工作分支 \`${branch}\`：${r.stderr.trim() || '没有输出'}`)
   }
   const missing: string[] = []
+  const willMount: string[] = []
   for (const w of workers) {
     const m = await mounted(git, w.dir, repo.path)
     if (!('problem' in m)) continue
-    if (m.unknown === true) unknown.push(`查不了 ${w.role} 目录：${m.problem}`)
-    else missing.push(w.role)
+    if (m.unknown === true) {
+      unknown.push(`查不了 ${w.role} 目录：${m.problem}`)
+      continue
+    }
+    // 目录还没建出来的，建好后会补；建出来了但不是 git 工作区的不补
+    const usable = !(await exists(w.dir)) || (await hasGitEntry(w.dir))
+    const fill = usable && (await planFill(git, { root: w.dir, repo, all, mainBranch, places })).state === 'fill'
+    ;(fill ? willMount : missing).push(w.role)
   }
   if (missing.length > 0) problems.push(`这些 worker 目录里缺这个仓库：${missing.join('、')}`)
-  return unknown.length > 0 ? { problems, unknown: unknown.join('；') } : { problems }
+  return { problems, ...(willMount.length > 0 ? { willMount } : {}), ...(unknown.length > 0 ? { unknown: unknown.join('；') } : {}) }
 }
 
 /** 提交是否已在共用仓库的工作分支里 */

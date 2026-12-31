@@ -203,6 +203,7 @@ export class ContextFactory {
     const sessions = new SessionManager({
       ...this.h.deps.session,
       setup: this.h.setup,
+      onWorktreeCreated: () => void ctx.subRepos.syncMounts(),
       cli: this.h.cli(),
       feed: this.h.agentsFeed(),
       awake: (since) => this.h.sleeps.awake(since),

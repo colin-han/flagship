@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -108,6 +108,22 @@ describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
     const s = stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]), branches: new Map([[join(main, REPO), new Set(['main', 'feat-y'])]]) })
     expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['共用的仓库里没有工作分支 `feat-x`'] })
     expect(await check(s, { path: REPO, branch: 'feat-y' })).toEqual({ problems: [] })
+  })
+
+  it('缺仓库的 worker 目录补得了：改为保存后自动补建；目录还没建出来的同样（TK-706）', async () => {
+    await setup()
+    await writeFile(join(w2, '.git'), 'gitdir: fake\n')
+    expect(await check(stub())).toEqual({ problems: [], willMount: ['worker-2'] })
+    await rm(w2, { recursive: true })
+    expect(await check(stub())).toEqual({ problems: [], willMount: ['worker-2'] })
+  })
+
+  it('补不了的照旧写明（TK-706）：没有工作分支、目标位置有别的内容', async () => {
+    await setup()
+    await writeFile(join(w2, '.git'), 'gitdir: fake\n')
+    expect((await check(stub(), { path: REPO, branch: 'feat-x' })).willMount).toBeUndefined()
+    await writeFile(join(w2, REPO, 'mine.txt'), '别动\n')
+    expect(await check(stub())).toEqual({ problems: ['这些 worker 目录里缺这个仓库：worker-2'] })
   })
 
   it('查询失败：显示「查不了」和原因，不当作没问题', async () => {
