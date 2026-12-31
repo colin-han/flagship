@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, Task } from '@shared/types'
 import { REJECTION_LABEL } from '@shared/rejection'
+import { switchOn } from '@shared/roleSwitches'
 import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
@@ -228,7 +229,10 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const status = rowStatusOf(t, shown, now, hasRelease, allTasks, full)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
-  const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)
+  const appMerge = useStore((s) => {
+    const p = s.projects.find((x) => x.slug === s.currentSlug)
+    return p !== undefined && switchOn(p, 'appMerge')
+  })
   // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
   const time = taskTimeOf(t, new Date(now))
   const chips = foldChips(

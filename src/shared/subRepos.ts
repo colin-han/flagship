@@ -109,7 +109,7 @@ export const SUB_REPO_STATE_LABEL: Record<SubRepoMergeState, string> = { merged:
 export const MAX_SUB_REPOS = 200
 export const SUB_REPO_CHECK_LIMITS = { commands: 20, commandLength: 500 } as const
 
-export const SUB_REPOS_BLOCK_APP_MERGE = '有子仓库的项目不能打开「app 自动合并」：app 只会合并主仓库，子仓库仍要由 reviewer 合并'
+export const SUB_REPOS_NEED_APP_MERGE = '有子仓库的项目一律由 app 合并，不能关闭：任务改过的几个仓库要一起检查、一起合入，不会只合入一部分'
 
 /** 分支名的基本规则（git check-ref-format 的常见部分），并挡住会被当成参数的写法 */
 export function validBranch(b: string): boolean {
@@ -236,27 +236,23 @@ export const subRepoBranch = (r: SubRepoConfig, mainBranch: string): string => r
 export const newSubRepos = (found: readonly string[], list: readonly SubRepoConfig[] | undefined): string[] => found.filter((p) => !has((list ?? []).map((r) => r.path), p))
 
 /** 提示词里的「## 子仓库」一节（以换行开头，便于拼接）；没有子仓库时为空。 */
-export function subReposSection(repos: readonly SubRepoConfig[] | undefined, audience: 'reviewer' | 'worker', mainBranch: string): string {
+export function subReposSection(repos: readonly SubRepoConfig[] | undefined, mainBranch: string): string {
   if (!repos || repos.length === 0) return ''
-  const list = repos.map((r) => `- \`${r.path}\`${r.branch !== undefined ? `（原工作分支 \`${r.branch}\`，等用户决定怎么处理；决定之前，改了它的任务不能合并）` : ''}`).join('\n')
-  const intro = `工作分支一律和主工作分支同名（\`${mainBranch}\`）。`
-  const body =
-    audience === 'worker'
-      ? `本项目有下面的子仓库，${intro}\`merge_request\` 时 app 逐个检查你目录里的这些仓库：
+  const line = (r: SubRepoConfig): string => {
+    const checks = r.checks === undefined ? '还没设检查命令，设好前改了它的任务不能合并' : r.checks === 'none' ? '不需要检查' : `检查：${r.checks.map((c) => `\`${c}\``).join('、')}`
+    return `- \`${r.path}\`：${checks}${r.landing === 'rebase' ? '；按变基合入' : ''}${r.branch !== undefined ? `（原工作分支 \`${r.branch}\`，等用户决定怎么处理；决定之前，改了它的任务不能合并）` : ''}`
+  }
+  const body = `本项目有下面的子仓库，工作分支一律和主工作分支同名（\`${mainBranch}\`）。\`merge_request\` 时 app 逐个检查你目录里的这些仓库：
 
-${list}
+${repos.map(line).join('\n')}
 
 - **第一次要改某个子仓库时**，先在它里面从当前提交建**同名任务分支**（\`git switch -c <任务分支>\`），改完提交；app 自己记下改了哪些仓库，不用手写。没改的不用建分支，什么都不用做。
 - \`task_claim\` 时 app 已把它们整理好：接着做的任务切到已有的任务分支，其余停在起点（有工作分支就是它，没有就是远端默认分支）。返回里写着每个的起点；写明「没有整理」的先处理。
 - 不要检出子仓库的工作分支，它只由 app 更新。要回到起点用 \`git switch --detach <起点>\`。
-- 有没提交的改动（含没跟踪的文件）、新提交不在任务分支上、仓库缺失或查不了，都会拒绝请求；按提示处理后重新请求。`
-      : `本项目有下面的子仓库，${intro}任务改了哪些由 \`task_get\` 的「子仓库改动」列出：
-
-${list}
-
-- **先合子仓库，后登记**：主仓库的检查通过后、\`merge_result\` 之前，把列出的每个任务分支合入该仓库本地的工作分支（怎么合、跑什么检查、要不要推送按本项目约定）。任何一个冲突或检查失败就打回，note 写明是哪个仓库、哪些已经合入。
-- app 在快进主仓库之前核对每个记下的提交都已在工作分支里；缺了就拒绝登记并写明是哪个仓库，任务仍是待合并，补上后再登记。
-- 只改了子仓库的任务（主仓库没有任务分支，或合并时 \`Already up to date\`）：子仓库都合入后 \`merge_result(taskId, merged=true)\`，不传 commit。
-- 用压缩提交、变基等方式合入会改变提交号，app 认不出来：确认内容已合入后传 \`subRepoWaiver="<理由>"\` 放行，理由会记进任务进展。不要用它跳过没合入的仓库。`
-  return `\n## 子仓库（项目设置）\n\n${body}\n`
+- 有没提交的改动（含没跟踪的文件）、新提交不在任务分支上、仓库缺失或查不了，都会拒绝请求；按提示处理后重新请求。
+- 请求合并前在改过的子仓库里跑上面的检查。app 把改过的仓库一起检查、一起合入，有一个没通过就整个打回，写明是哪个。
+- 有冲突时在那个仓库里 \`git merge <起点>\`；「按变基合入」的用 \`git rebase <起点>\`，不要用合并提交。
+- 父任务和子任务不能改子仓库。
+`
+  return `\n## 子仓库（项目设置）\n\n${body}`
 }

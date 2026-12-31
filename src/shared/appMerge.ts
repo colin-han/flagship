@@ -19,10 +19,12 @@ export interface AppMergeCurrent {
   progress?: AppMergeProgress
 }
 
-/** 停在待合并、等用户手动重试的任务。 */
+/** 停在待合并的任务：等用户手动重试，或（auto）处理好以后自动继续。 */
 export interface AppMergeHeld {
   taskId: string
   reason: string
+  /** 等设置补上，或改过的子仓库处理好；不用重试 */
+  auto?: true
 }
 
 export interface AppMergeView {

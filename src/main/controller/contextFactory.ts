@@ -9,7 +9,7 @@ import { QuickChangeService } from '../review/quickChangeService'
 import { quickCheckRunner } from '../review/quickCheckRunner'
 import { ReviewService } from '../review/reviewService'
 import { readReviewSnapshot, realGitBytes } from '../review/reviewSnapshot'
-import { cleanupReviewBranches, landReviewedCommit, type LandingResult } from '../git/reviewLanding'
+import { cleanupReviewBranches, landReviewedCommit, type LandingGroup, type LandingResult } from '../git/reviewLanding'
 import { gitFnRunner, integrationLocationOf, type IntegrationLocation } from '../git/integrationDir'
 import { recordMerged } from '../project/mergeRecord'
 import { RepoDocService } from '../discussionRepo/repoDocService'
@@ -68,6 +68,7 @@ import { disabledSessionPlugins } from '../../shared/sessionPlugins'
 import { runSetupCommand, setupEnv, type SetupResult } from '../git/worktreeSetup'
 import { processesIn } from '../review/leftoverProcess'
 import { MergeDirectory, mergeNameFree } from '../review/mergeDir'
+import { MergeSubRepos } from '../review/mergeSubRepos'
 import { scanNestedRisks } from '../git/nestedRisk'
 import { nestedRiskTitle } from '../../shared/nestedRisk'
 import { ParentDirs, createDetached } from '../review/parentDirs'
@@ -109,7 +110,7 @@ import { resolveSession, workerRef } from '../../shared/workerIdentity'
 const workerDisplayNames = (ctx: ProjectContext): string[] => ctx.cfg.sessions.flatMap((s) => (s.displayName ? [s.displayName] : []))
 
 /** ContextFactory 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'setMonitorCwd' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
+export type ContextFactoryHost = Pick<AppController, 'agentsFeed' | 'archiveRequests' | 'baseEnv' | 'checkDispatch' | 'claudeRuntime' | 'cli' | 'cost' | 'createMonitorSession' | 'deliverReport' | 'deps' | 'gitOps' | 'hasReport' | 'integrationSetup' | 'injectorFor' | 'interventions' | 'notifier' | 'overview' | 'patrol' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'readyOrAttach' | 'releaser' | 'removeMonitorSession' | 'setMonitorCwd' | 'reportWatchdog' | 'resources' | 'restartSessionsOf' | 'roleSwitch' | 'selfProject' | 'sessionEnv' | 'settingsOps' | 'setup' | 'sleeps' | 'smartNetwork' | 'store' | 'updater' | 'wakeSession' | 'agentWriteDeps' | 'workers' | 'worktreeBranchOpts' | 'writeOrQueue'>
 
 /** 项目上下文的创建：SessionManager / TriageBridge / 登录 / Monitor 的装配 */
 export class ContextFactory {
@@ -392,8 +393,8 @@ export class ContextFactory {
       this.h.injectorFor(ctx, a).enqueueOnce(key, text)
     }
     /** 把主工作分支（或 target：父任务的分支）快进到 commit；快进后它可能换到了别的目录（比如检出位置变了），刷新一次巡检用的主工作目录 */
-    const landMain = async (commit: string, target = ctx.cfg.mainBranch): Promise<LandingResult> => {
-      const r = await landReviewedCommit(ctx.cfg.repoPath, target, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now })
+    const landMain = async (commit: string, target = ctx.cfg.mainBranch, group?: LandingGroup): Promise<LandingResult> => {
+      const r = await landReviewedCommit(ctx.cfg.repoPath, target, commit, { git: docGit.git, exists: (p) => stat(p).then(() => true, () => false), now: Date.now }, group)
       if (r.kind === 'landed') void refreshIntegrationDir().catch(() => undefined)
       return r
     }
@@ -413,6 +414,7 @@ export class ContextFactory {
     }
     ctx.subRepos = new SubRepoService({
       blocked: (path) => ctx.subRepoList.blocked(path),
+      merging: () => ctx.appMerge.working,
       gate: this.h.setup.gate,
       busy: (s) => ['busy', 'waiting', 'starting'].includes(sessions.list().find((r) => r.role === s.role)?.status ?? ''),
       mergeDir: async () => (appMergeOn() ? mergeDir.locate() : undefined),
@@ -449,6 +451,7 @@ export class ContextFactory {
       },
       checkDirs: (list) => ctx.subRepos.checkDirs(list),
       sync: (o) => ctx.subRepos.syncMounts(o),
+      takenOver: () => this.h.roleSwitch.changed(ctx, 'appMerge', APP_EVENT_ACTOR),
       appendEvent: (e) => events.append(e),
       appActor: APP_EVENT_ACTOR
     })
@@ -465,9 +468,9 @@ export class ContextFactory {
       resourceBusy: () => this.h.resources.service.busyText(),
       // reviewer 在自己的 worktree 验证完，由 app 快进主工作分支（TK-514）
       land: landMain,
-      gate: async (taskId, landing) => ctx.subRepos.gate(await board.getTask(taskId), { ...(landing.subRepoWaiver !== undefined ? { waiver: landing.subRepoWaiver } : {}), byApp: landing.onSettled !== undefined }),
+      gate: async (taskId) => ctx.subRepos.gate(await board.getTask(taskId)),
       onLanded: async (taskId, landing, commit) => {
-        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}), ...(landing.subRepoWaiver !== undefined ? { subRepoWaiver: landing.subRepoWaiver } : {}) })
+        await recordMerged({ board, events }, landing.actor, { taskId, mergeCommit: commit, ...(landing.note ? { note: landing.note } : {}) })
       },
       log: (m) => console.log(m)
     })
@@ -597,7 +600,7 @@ export class ContextFactory {
       log: (m) => console.log(m)
     })
     // 合入父任务分支时，检查脚本按那个分支算改动（scripts/check-merge.mjs）
-    const execCheck: ExecCommand = ({ base, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(o.cwd), worktree: o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } })
+    const execCheck: ExecCommand = ({ base, root, ...o }) => runSetupCommand({ ...o, env: { ...setupEnv(this.h.baseEnv, homedir(), { project: ctx.cfg.slug, role: basename(root ?? o.cwd), worktree: root ?? o.cwd, mainBranch: ctx.cfg.mainBranch, repo: ctx.cfg.repoPath }), ...(base !== undefined ? { FLAGSHIP_CHECK_BASE: base } : {}) } })
     const notifyUser = async (text: string, ref?: string): Promise<void> => {
       await events.append({ actor: APP_EVENT_ACTOR, kind: 'message_to_user', ...(ref !== undefined ? { ref } : {}), text })
     }
@@ -759,6 +762,14 @@ export class ContextFactory {
       exists: pathExists,
       worktree: (create) => (create ? mergeDir.prepare() : mergeDir.locate()),
       parents,
+      subRepos: new MergeSubRepos({
+        git: docGit.git,
+        cfg: () => ctx.cfg,
+        places: () => ctx.subRepos.places(),
+        blocked: (path) => ctx.subRepoList.blocked(path),
+        fill: (d) => ctx.subRepos.fillMergeDir(d),
+        clonesWith: (t, branch) => ctx.subRepos.clonesWith(t, branch)
+      }),
       mergeChecks: () => ctx.cfg.mergeChecks,
       exec: execCheck,
       review: createDecisionReviewer({

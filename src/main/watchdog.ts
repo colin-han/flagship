@@ -71,7 +71,7 @@ const VERIFY_STALE_MIN = 90
 
 const appMergeNote = (v: AppMergeView, taskId: string): string => {
   const held = v.held.find((h) => h.taskId === taskId)
-  if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  if (held) return `（${held.auto ? `暂不能合并：${held.reason}；处理好后自动继续` : `合并停下：${held.reason}；可以在左栏「合并」里重试`}）`
   const verify = v.verify
   if (verify?.current?.taskId === taskId) return `（正在做合并前验证：${verify.current.step}）`
   if (verify?.queue.includes(taskId)) return `（等待合并前验证${verify.waiting ? `：${verify.waiting}` : ''}）`

@@ -7,7 +7,7 @@ import type { WorkerTier } from '../../shared/dispatchRules'
 import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import { releaseMethodProblem } from '../fullTest/autoRelease'
-import { SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '../../shared/subRepos'
+import type { SubRepoConfig } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
@@ -299,12 +299,21 @@ export class WorkerConfigService {
     return this.serialConfig(ctx, () => this.applyProjectPatchLocked(ctx, patch))
   }
 
-  /** app 自己改子仓库列表（重新扫描、转换旧配置等）：落盘并更新 reviewer / worker 的提示词。 */
+  /** app 自己改子仓库列表（重新扫描、转换旧配置等）：落盘并更新 worker 的提示词。有没有子仓库决定要不要 reviewer，变了就跟着切换。 */
   editSubRepos(ctx: ProjectContext, edit: (list: SubRepoConfig[]) => SubRepoConfig[]): Promise<void> {
     return this.serialConfig(ctx, async () => {
-      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => withSubRepos({ ...cfg }, edit(cfg.subRepos ?? [])))
+      const before = switchOn(ctx.cfg, 'appMerge')
+      const edited = (cfg: ProjectConfig): ProjectConfig => {
+        const next = withSubRepos({ ...cfg }, edit(cfg.subRepos ?? []))
+        // 没有子仓库以后，app 合并要先有合并检查
+        if (!next.subRepos?.length && !next.mergeChecks?.commands.length) delete next.appMerge
+        return next
+      }
+      if (before && !switchOn(edited(ctx.cfg), 'appMerge')) await this.h.roleSwitch.check(ctx, 'appMerge', false)
+      const saved = await this.h.store.update(ctx.cfg.slug, edited)
       ctx.sessions.setProjectSettings(saved)
       await this.applyConfig(ctx, saved)
+      if (switchOn(saved, 'appMerge') !== before) await this.h.roleSwitch.changed(ctx, 'appMerge', APP_EVENT_ACTOR)
     })
   }
 
@@ -313,10 +322,19 @@ export class WorkerConfigService {
     // 调研依赖「消息直达 Architect」：只关后者时一起关掉
     const patch: ProjectSettingsPatch = input.directToArchitect !== undefined && input.directToArchitect !== true && input.research === undefined && ctx.cfg.research ? { ...input, research: null } : input
     const prevProfile = ctx.cfg.modelProfile
-    const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
-    for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
-    const releaseProblem = patch.mergeChecks?.full?.autoRelease === true ? await releaseMethodProblem(ctx.cfg.repoPath) : undefined
     const subRepos = patch.subRepos !== undefined ? await ctx.subRepoList.planEdit(patch.subRepos) : undefined
+    const setSwitches = (next: ProjectConfig): ProjectConfig => {
+      for (const k of ROLE_SWITCH_KEYS) {
+        if (patch[k] === true) next[k] = true
+        else if (patch[k] !== undefined) delete next[k]
+      }
+      return subRepos ? withSubRepos(next, subRepos.list) : next
+    }
+    const after = setSwitches({ ...ctx.cfg })
+    const toggled = ROLE_SWITCH_KEYS.filter((k) => switchOn(after, k) !== switchOn(ctx.cfg, k))
+    // 因为有子仓库而由 app 合并的，reviewer 的目录不合适也照样切换
+    for (const k of toggled) if (k !== 'appMerge' || !after.subRepos?.length) await this.h.roleSwitch.check(ctx, k, switchOn(after, k))
+    const releaseProblem = patch.mergeChecks?.full?.autoRelease === true ? await releaseMethodProblem(ctx.cfg.repoPath) : undefined
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name
@@ -356,17 +374,13 @@ export class WorkerConfigService {
         if ('error' in r) throw new Error(r.error)
         next.artifactDir = r.dir
       }
-      for (const k of toggled) {
-        if (patch[k] === true) next[k] = true
-        else delete next[k]
-      }
+      setSwitches(next)
       if (patch.researchSlot === null) delete next.researchSlot
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
-      if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
-      if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !next.appMerge) throw new Error('「合并前验证」要先打开「app 自动合并」')
-      if (subRepos) withSubRepos(next, subRepos.list)
-      if (next.appMerge && !cfg.appMerge && next.subRepos) throw new Error(SUB_REPOS_BLOCK_APP_MERGE)
+      // 有子仓库时可以先不设：缺设置的任务会等着，并提示用户
+      if (next.appMerge && !next.subRepos?.length && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
+      if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !switchOn(next, 'appMerge')) throw new Error('「合并前验证」要先打开「app 自动合并」')
       return next
     })
     ctx.sessions.setProjectSettings(saved)

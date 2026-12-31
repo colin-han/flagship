@@ -41,6 +41,8 @@ export interface SubRepoRegistryDeps extends RepoBranchDeps {
   checkDirs: (list: readonly SubRepoConfig[]) => Promise<Array<RegistrationCheck & { path: string }>>
   /** 列表变了以后补齐各目录 */
   sync: (o: { reportFilled: boolean }) => Promise<void>
+  /** 升级前就有子仓库、由 reviewer 合并的项目，第一次打开：现在改由 app 合并 */
+  takenOver?: () => Promise<void>
   appendEvent: (e: NewEvent) => Promise<unknown>
   appActor: string
 }
@@ -115,6 +117,8 @@ export class SubRepoRegistry {
     await this.update((s) => {
       for (const r of next) s.pending[r.path] ??= {}
     })
+    // 升级前就有的，列表没有从无到有的变化，要自己通知一次
+    if (before.length > 0 && this.d.cfg().appMerge !== true) await this.d.takenOver?.()
     const added = newSubRepos(found, before)
     const legacy = next.filter((r) => r.branch !== undefined)
     if (added.length > 0) {

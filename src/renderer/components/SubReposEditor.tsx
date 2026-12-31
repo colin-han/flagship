@@ -35,7 +35,7 @@ function CloneList({ path, clones, disabled, onConvert }: { path: string; clones
   const [asking, setAsking] = useState<string | null>(null)
   return (
     <div className="hint warn sub-repo-clones" data-testid="sub-repo-clones">
-      <div>这些会话目录里的它是独立克隆，里面的提交 app 合不了。可以换成 worktree，工作区里的文件不会变。</div>
+      <div>这些会话目录里的它是独立克隆，里面的提交 app 合不了，worker 接受任务时 app 也不会替它更新。可以换成 worktree，工作区里的文件不会变。</div>
       {clones.map((c) => (
         <div key={c.role}>
           <div className="row">

@@ -9,7 +9,7 @@ import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
 import { newProjectSessions, parseWorkerCounts, type WorkerCountsInput } from '@shared/workerCounts'
 import { HEAD_BASE, type PreflightFixId, type PreflightItem, type PreflightLevel } from '@shared/projectPreflight'
-import { normalizeSubRepos, sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE, withoutLegacyBranch, type SubRepoConfig } from '@shared/subRepos'
+import { normalizeSubRepos, sameSubRepos, withoutLegacyBranch, type SubRepoConfig } from '@shared/subRepos'
 import { subReposFormOf, subReposOfForm, type SubRepoForm } from './subReposLogic'
 import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
@@ -147,8 +147,19 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
   }
 }
 
-/** 表单校验：不合法返回原因，合法返回 null。cfg = 改之前的配置。 */
-export function settingsFormProblem(f: ProjectSettingsForm, cfg?: ProjectConfig): string | null {
+/** 由 app 合并：打开了开关，或有子仓库（一律由 app 合并） */
+export const formAppMerge = (f: Pick<ProjectSettingsForm, 'appMerge' | 'subRepos'>): boolean => f.appMerge || f.subRepos.length > 0
+
+/** 有子仓库时，还没设置检查命令的仓库：改了它们的任务会等着 */
+export function reposWithoutChecks(f: Pick<ProjectSettingsForm, 'mergeChecks' | 'subRepos'>): string[] {
+  if (f.subRepos.length === 0) return []
+  const main = mergeChecksOfForm(f.mergeChecks)
+  const subs = subReposOfForm(f.subRepos).filter((r) => r.checks === undefined || r.checks.length === 0)
+  return [...(main.ok && !main.value?.commands.length ? ['主仓库'] : []), ...subs.map((r) => r.path)]
+}
+
+/** 表单校验：不合法返回原因，合法返回 null。 */
+export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   if (f.name.trim() === '') return '项目名称不能为空'
   if (f.themeColor !== '' && !isThemeColor(f.themeColor)) return '主题色必须是 #rrggbb'
   if (/[\r\n]/.test(f.worktreeSetup)) return 'worktree 初始化命令必须是单行'
@@ -163,9 +174,8 @@ export function settingsFormProblem(f: ProjectSettingsForm, cfg?: ProjectConfig)
   const checks = mergeChecksOfForm(f.mergeChecks)
   if (!checks.ok) return checks.error
   if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
-  if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
-  if (f.mergeChecks.verify && !f.appMerge) return '「合并前验证」要先打开「app 自动合并」'
-  if (f.appMerge && !cfg?.appMerge && f.subRepos.length > 0) return SUB_REPOS_BLOCK_APP_MERGE
+  if (f.appMerge && f.subRepos.length === 0 && !checks.value) return '「app 自动合并」需要先设置合并检查'
+  if (f.mergeChecks.verify && !formAppMerge(f)) return '「合并前验证」要先打开「app 自动合并」'
   try {
     normalizeSubRepos(subReposOfForm(f.subRepos), '')
   } catch (e) {

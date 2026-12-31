@@ -100,7 +100,7 @@ function tracker(changes: () => SubRepoChange[]): { t: MergeDeferTracker; landed
     notifyReviewer: (_k, text) => void told.push(text),
     notifyArchitect: () => undefined,
     land: (c) => landReviewedCommit(repo, 'develop', c, deps),
-    gate: (id, l) => svc.gate(task({ id, subRepoChanges: changes() }), l.subRepoWaiver !== undefined ? { waiver: l.subRepoWaiver } : {}),
+    gate: (id) => svc.gate(task({ id, subRepoChanges: changes() })),
     onLanded: async (id) => void landed.push(id)
   })
   return { t, landed, told }
@@ -262,11 +262,11 @@ describe('登记「已合并」前核对', () => {
     expect(told[0]).toContain('还有子仓库没合入')
     expect(git(repo, 'rev-parse', 'develop')).not.toBe(head)
     expect(existsSync(join(repo, '.git', ARTIFACT_LOCK))).toBe(false)
-    // 写明理由放行后可以快进
-    expect(await t.landOrDefer('TK-1', { commit: head, actor: 'demo-reviewer', subRepoWaiver: '压缩提交' })).toMatchObject({ kind: 'landed' })
+    // app 自己合并的由合并器保证几个仓库一起合入，不经过这里
+    expect(await t.landOrDefer('TK-1', { commit: head, actor: 'flagship', onSettled: () => undefined })).toMatchObject({ kind: 'landed' })
   })
 
-  it('待决定的原工作分支仍按原来的核对；列表为空时就请求合并的要放行；没有子仓库的项目不核对', async () => {
+  it('待决定的原工作分支仍按原来的核对；列表为空时就请求合并的由 app 接手；没有子仓库的项目不核对', async () => {
     const tip = await change()
     git(web(repo), 'branch', 'next', BRANCH)
     const rec = [{ path: 'libs/web', branch: 'develop', commit: tip }]
@@ -274,18 +274,23 @@ describe('登记「已合并」前核对', () => {
     cfg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'next' }] }
     expect(await svc.gate(task({ subRepoChanges: rec }))).toBeUndefined()
     expect(await svc.gate(task())).toContain('请求合并时项目的子仓库列表还是空的')
-    expect(await svc.gate(task(), { byApp: true })).toBeUndefined()
     cfg = { ...cfg, subRepos: undefined }
     expect(await svc.gate(task())).toBeUndefined()
   })
 
-  it('有问题的子仓库：没改它的任务照常，改了它的请求合并和登记都拦下，放行也不行', async () => {
+  it('有问题的子仓库：没改它的任务照常，改了它的请求合并和登记都拦下', async () => {
     svc = new SubRepoService({ ...deps(), blocked: async (p) => (p === 'libs/web' ? '两边各有新提交' : undefined) })
     expect(await collect()).toEqual([])
     const tip = await change()
     await expect(collect()).rejects.toThrow('两边各有新提交')
     const rec = [{ path: 'libs/web', branch: 'develop', commit: tip }]
-    expect(await svc.gate(task({ subRepoChanges: rec }), { waiver: '压缩' })).toContain('现在不能合并：两边各有新提交')
+    expect(await svc.gate(task({ subRepoChanges: rec }))).toContain('现在不能合并：两边各有新提交')
+  })
+
+  it('父任务和子任务改了子仓库：请求合并时拒绝；没改的照常', async () => {
+    expect(await svc.collect({ ...task(), assignee: 'demo-worker-1', parentId: 'TK-9' }, 'demo-worker-1')).toEqual([])
+    await change()
+    await expect(svc.collect({ ...task(), assignee: 'demo-worker-1', parentId: 'TK-9' }, 'demo-worker-1')).rejects.toThrow('只支持主仓库')
   })
 
   it('任务详情：待合并时现查，合并后不再随仓库变化', async () => {

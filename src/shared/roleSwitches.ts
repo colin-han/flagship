@@ -19,10 +19,16 @@ export const ROLE_SWITCH_KEYS = Object.keys(ROLE_SWITCHES) as RoleSwitchKey[]
 /** 打开开关时时间线事件的开头（收尾据此找到打开的时刻）。 */
 export const switchedOnText = (key: RoleSwitchKey): string => `已打开「${ROLE_SWITCHES[key].label}」`
 
-type SwitchConfig = Pick<ProjectConfig, RoleSwitchKey>
+type SwitchConfig = Pick<ProjectConfig, RoleSwitchKey | 'subRepos'>
 
-/** 开关是否打开（缺省关闭）。调研依赖「消息直达 Architect」：报告要赶在用户下一条消息之前送到，只有直达时做得到。 */
-export const switchOn = (cfg: SwitchConfig, key: RoleSwitchKey): boolean => cfg[key] === true && (key !== 'research' || cfg.directToArchitect === true)
+/**
+ * 开关是否打开（缺省关闭）。调研依赖「消息直达 Architect」：报告要赶在用户下一条消息之前送到，只有直达时做得到。
+ * 有子仓库的项目一律由 app 合并（docs/requirements/multi-repo.md §3）：几个仓库要一起合入，reviewer 做不到。
+ */
+export function switchOn(cfg: SwitchConfig, key: RoleSwitchKey): boolean {
+  if (key === 'appMerge' && cfg.subRepos?.length) return true
+  return cfg[key] === true && (key !== 'research' || cfg.directToArchitect === true)
+}
 
 /** 被已打开的开关停用的角色。 */
 export function retiredRoles(cfg: SwitchConfig): ReadonlySet<string> {

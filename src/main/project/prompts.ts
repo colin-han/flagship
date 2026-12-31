@@ -219,7 +219,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const instr = tplName === 'monitor' ? monitorDirSection(vars.monitorDirs?.[role]) + monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
-  const subRepos = tplName === 'reviewer' || tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, tplName, vars.mainBranch)) : ''
+  const subRepos = tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, vars.mainBranch)) : ''
   return `${out}${instr}${checks}${subRepos}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
 }
 

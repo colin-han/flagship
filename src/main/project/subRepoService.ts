@@ -28,6 +28,8 @@ export interface SubRepoServiceDeps {
   busy?: (s: SessionConfig) => boolean
   /** app 合并用的目录（没有就不处理） */
   mergeDir?: () => Promise<string | undefined>
+  /** app 正在合并 */
+  merging?: () => boolean
   /** 改了这个子仓库的任务现在不能合并的原因（等用户决定、工作分支有问题） */
   blocked?: (path: string) => Promise<string | undefined>
   /** 和会话目录的新建、初始化错开 */
@@ -41,13 +43,7 @@ export interface SubRepoServiceDeps {
   log?: (m: string) => void
 }
 
-/** 登记合并结果时核对的方式 */
-export interface SubRepoGateOptions {
-  /** reviewer 写明的放行理由 */
-  waiver?: string
-  /** app 自动合并（没有放行入口）：任务请求合并时子仓库列表还是空的不拦 */
-  byApp?: boolean
-}
+const TAKEN_OVER = '有子仓库的项目由 app 合并，会把几个仓库一起合入；不用自己合并子仓库，也不用登记'
 
 /** 多仓库项目（docs/requirements/multi-repo.md）：请求合并时记录改动、登记「已合并」前核对、补齐各目录。列表本身由 SubRepoRegistry 管。 */
 export class SubRepoService {
@@ -74,6 +70,23 @@ export class SubRepoService {
     const dir = await this.d.mergeDir?.().catch(() => undefined)
     const own = await this.sessionDirs()
     return dir === undefined || own.some((s) => s.dir === dir) ? [] : [{ name: '合并目录', dir }]
+  }
+
+  /** app 开始合并前：合并目录里缺的补上，检出着工作分支的切开；返回没做成的（路径 → 原因）。 */
+  async fillMergeDir(dir: string): Promise<Record<string, string>> {
+    const { subRepos, mainBranch } = this.d.cfg()
+    return (await this.d.gate.run(dir, async () => fillSessionSubRepos(this.d.git, { root: dir, all: subRepos ?? [], mainBranch, places: await this.places(), busy: false }))).problems
+  }
+
+  /** 负责人目录里是独立克隆、又有这个分支的子仓库 */
+  async clonesWith(t: Pick<Task, 'assignee' | 'lastAssignee'>, branch: string): Promise<string[]> {
+    const name = t.assignee ?? t.lastAssignee
+    const s = name === undefined ? undefined : this.d.sessionOf(name)
+    if (s?.cwd !== 'worktree') return []
+    const root = await this.d.sessionDir(s)
+    const out: string[] = []
+    for (const r of this.d.cfg().subRepos ?? []) if (await this.cloneHas(root, r.path, branch)) out.push(r.path)
+    return out
   }
 
   /**
@@ -126,10 +139,12 @@ export class SubRepoService {
     const { subRepos, mainBranch, worktreeRoot } = this.d.cfg()
     const repo = subRepos?.find((r) => r.path === path)
     const s = this.d.cfg().sessions.find((x) => x.role === role && x.cwd === 'worktree')
-    if (!repo || !s) throw new Error('找不到这个子仓库或会话目录，请重新打开设置')
-    const name = s.displayName ?? s.role
-    const root = await this.d.sessionDir(s)
-    if (this.d.busy?.(s)) throw new Error(`${name} 正在工作，等它空闲后再换`)
+    const merge = role === MERGE_DIR_NAME && !s ? (await this.mergeDirs())[0] : undefined
+    const at = s ? { name: s.displayName ?? s.role, dir: await this.d.sessionDir(s) } : merge
+    if (!repo || !at) throw new Error('找不到这个子仓库或会话目录，请重新打开设置')
+    const { name, dir: root } = at
+    if (merge && this.d.merging?.()) throw new Error('app 正在合并，等它做完再换')
+    if (s && this.d.busy?.(s)) throw new Error(`${name} 正在工作，等它空闲后再换`)
     if (this.d.gate.busy(root)) throw new Error(`${name} 的目录正在初始化或补建，稍后再试`)
     const places = await this.places()
     const source = await sharedRepo(this.d.git, places.base, places.sessions, path)
@@ -156,9 +171,10 @@ export class SubRepoService {
     // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
     const [places, sessions, workers] = await Promise.all([this.places(), this.sessionDirs(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
+    const merge = (await this.mergeDirs()).map((m) => ({ ...m, role: MERGE_DIR_NAME }))
     const out: Array<RegistrationCheck & { path: string }> = []
     for (const r of all) {
-      const clones = await this.clonesOf(r.path, places, sessions)
+      const clones = await this.clonesOf(r.path, places, [...sessions, ...merge])
       out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, r, mainBranch, all)), ...(clones.length > 0 ? { clones } : {}) })
     }
     return out
@@ -168,12 +184,14 @@ export class SubRepoService {
    * 请求合并时：查负责人目录里每个子仓库，返回要记进任务的改动；有问题抛错。
    * 没有子仓库返回 undefined（任务上不记这一项）。
    */
-  async collect(t: Pick<Task, 'branch' | 'assignee'>, caller: string): Promise<SubRepoChange[] | undefined> {
+  async collect(t: Pick<Task, 'branch' | 'assignee' | 'parentId' | 'main'>, caller: string): Promise<SubRepoChange[] | undefined> {
     const { subRepos, mainBranch } = this.d.cfg()
     if (!subRepos?.length) return undefined
     const s = this.d.sessionOf(t.assignee ?? caller)
     if (!s) throw new Error(`查不了子仓库的改动：找不到负责人 ${t.assignee ?? caller} 的工作目录`)
-    return collectSubRepoChanges(this.d.git, { root: await this.d.sessionDir(s), places: await this.places(), repos: subRepos, mainBranch, ...(t.branch ? { taskBranch: t.branch } : {}), ...(this.d.blocked ? { blocked: this.d.blocked } : {}) })
+    const changes = await collectSubRepoChanges(this.d.git, { root: await this.d.sessionDir(s), places: await this.places(), repos: subRepos, mainBranch, ...(t.branch ? { taskBranch: t.branch } : {}), ...(this.d.blocked ? { blocked: this.d.blocked } : {}) })
+    if (changes.length > 0 && (t.parentId !== undefined || t.main)) throw new Error(`改了子仓库 ${changes.map((c) => c.path).join('、')}：父任务和子任务只支持主仓库。把这部分改动挪到不属于父任务的普通任务里做，再把子仓库里的任务分支退回起点`)
+    return changes
   }
 
   /** 请求合并后工作分支变过的（以前单独填的改用同名分支），以现在的为准 */
@@ -185,31 +203,30 @@ export class SubRepoService {
     })
   }
 
-  /** 登记「已合并」之前核对；不能登记时返回原因。 */
-  async gate(t: Pick<Task, 'id' | 'subRepoChanges'>, o: SubRepoGateOptions = {}): Promise<string | undefined> {
+  /** 切换到 app 合并时，reviewer 登记手上最后一个的结果之前核对；不能登记时返回原因。app 自己合并的不经过这里。 */
+  async gate(t: Pick<Task, 'id' | 'subRepoChanges'>): Promise<string | undefined> {
     const changes = t.subRepoChanges
-    // 请求合并之后才有的问题也拦下；放行只管改变了提交号的，不管这个
+    // 请求合并之后才有的问题也拦下
     for (const c of changes ?? []) {
       const why = await this.d.blocked?.(c.path)
       if (why !== undefined) return `${t.id} 改了子仓库 \`${c.path}\`，现在不能合并：${why}`
     }
-    if (o.waiver !== undefined) return undefined
     if (changes === undefined) {
-      if (o.byApp || !this.d.cfg().subRepos?.length) return undefined
-      return `${t.id} 请求合并时项目的子仓库列表还是空的，app 没有记录它改了哪些子仓库，不能登记「已合并」。请确认它在各子仓库的改动都已合入，再用 merge_result 的 subRepoWaiver 写明理由放行`
+      if (!this.d.cfg().subRepos?.length) return undefined
+      return `${t.id} 请求合并时项目的子仓库列表还是空的，app 没有记录它改了哪些子仓库，不能登记「已合并」。${TAKEN_OVER}`
     }
     if (changes.length === 0) return undefined
     const bad = (await checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))).filter((c) => c.state !== 'merged')
     if (bad.length === 0) return undefined
     const list = bad.map((c) => `- \`${c.path}\`：提交 ${c.commit.slice(0, 7)} ${c.detail ?? '还没合入'}（应合入 \`${c.branch}\`）`)
-    return `${t.id} 还有子仓库没合入，不能登记「已合并」；任务仍是待合并，主仓库没有改动：\n${list.join('\n')}\n先把它们合入各自的工作分支，再登记合并结果。如果是压缩提交等改变了提交号，确认内容已合入后用 merge_result 的 subRepoWaiver 写明理由放行`
+    return `${t.id} 还有子仓库没合入，不能登记「已合并」；任务仍是待合并，主仓库没有改动：\n${list.join('\n')}\n${TAKEN_OVER}`
   }
 
   /** 任务详情：改过的仓库与各自是否已合入 */
   async view(t: Pick<Task, 'status' | 'subRepoChanges' | 'subRepoWaiver'>): Promise<SubRepoChangeView[]> {
     const changes = t.subRepoChanges ?? []
     if (changes.length === 0) return []
-    // 登记时已经核对或放行过，不随仓库以后的变化改变
+    // 登记时已经核对过（旧任务可能是 reviewer 放行的），不随仓库以后的变化改变
     if (t.status === 'merged' || t.status === 'released') return changes.map((c) => ({ ...c, state: t.subRepoWaiver !== undefined ? 'waived' : 'merged' }))
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
   }

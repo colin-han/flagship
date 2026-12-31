@@ -6,7 +6,7 @@ import { architectCall, sessionCall } from './helpers/archive'
 import { screenshotPath } from './helpers/env'
 import { gitSync } from './helpers/git'
 
-/** 多仓库项目（docs/requirements/multi-repo.md）：自动带上子仓库，漏合时不标「已合并」，任务详情列出各仓库是否已合入。 */
+/** 多仓库项目（docs/requirements/multi-repo.md）：自动带上子仓库，由 app 把改过的仓库一起检查、一起合入，任务详情列出各仓库是否已合入。 */
 
 let app: AppInstance
 const MAIN = 'trunk'
@@ -31,7 +31,7 @@ async function commit(dir: string, file: string): Promise<void> {
   await gitSync(dir, [...IDENT, 'commit', '-q', '-m', file])
 }
 
-test('自动带上子仓库、检查远端、手工添加与重新扫描；漏合的任务不能标「已合并」', async () => {
+test('自动带上子仓库、检查远端、手工添加与重新扫描；app 合并改了子仓库的任务，缺检查命令时等着，设好后自动继续', async () => {
   test.setTimeout(300_000)
   const page = app.window
   const repo = app.env.repoPath
@@ -45,6 +45,9 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   // libs/web 本地没有工作分支、远端有；libs/api 的远端连不上；deep/a/lib 太深，自动找不到
   const up = await make(join(repo, '..', 'web-remote'), MAIN)
   const web = await make(join(repo, 'libs', 'web'), 'other')
+  // app 合并时在这里提交
+  await gitSync(web, ['config', 'user.name', 'Test'])
+  await gitSync(web, ['config', 'user.email', 'test@example.invalid'])
   await gitSync(web, ['remote', 'add', 'origin', up])
   const api = await make(join(repo, 'libs', 'api'), MAIN)
   await gitSync(api, ['remote', 'add', 'origin', join(repo, '..', 'no-such-remote')])
@@ -89,6 +92,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await expect(setting('libs/web').getByRole('button', { name: '移除' })).toHaveCount(0)
   await expect(setting('deep/a/lib').getByRole('button', { name: '移除' })).toBeVisible()
   await expect(form.getByTestId('setting-app-merge')).toBeDisabled()
+  await expect(form.getByTestId('setting-app-merge')).toBeChecked()
 
   // 手工添加的、目录已经不在：点「移除」先说明影响，不直接移出
   const lib = join(repo, 'deep', 'a', 'lib')
@@ -103,7 +107,10 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await editor.getByTestId('sub-repos-gone').getByRole('button', { name: '先不动' }).click()
   await expect(setting('deep/a/lib')).toBeVisible()
   await rename(join(repo, '..', 'lib-moved'), lib)
-  await expect(form.getByTestId('app-merge-blocked')).toContainText('不能打开「app 自动合并」')
+  await expect(form.getByTestId('app-merge-forced')).toContainText('一律由 app 合并')
+  await expect(form.getByTestId('app-merge-unchecked')).toContainText('主仓库、deep/a/lib、libs/api、libs/web')
+  await form.getByTestId('setting-app-merge').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-app-merge'), animations: 'disabled' })
 
   // 检查命令还没保存时重新扫描：多了的加进来，少了的先说明再移出，没保存的修改还在
   await setting('libs/web').locator('summary').click()
@@ -126,7 +133,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await page.screenshot({ path: screenshotPath('sub-repos-settings'), animations: 'disabled' })
   const saved = JSON.parse(await readFile(join(app.env.dataDir, 'projects', SLUG, 'project.json'), 'utf8')) as { subRepos?: unknown }
   expect(saved.subRepos).toEqual([{ path: 'deep/a/lib', manual: true }, { path: 'libs/extra' }, { path: 'libs/web', checks: ['make check'] }])
-  expect(await readFile(join(app.env.dataDir, 'projects', SLUG, 'prompts', 'reviewer.md'), 'utf8')).toContain('先合子仓库，后登记')
+  expect(await readFile(join(app.env.dataDir, 'projects', SLUG, 'prompts', 'reviewer.md'), 'utf8')).not.toContain('子仓库（项目设置）')
   await page.getByRole('button', { name: '返回' }).click()
 
   // 各会话目录里缺的自动补上，主入口说明（TK-706）
@@ -158,7 +165,6 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await expect.poll(async () => `${(await taskOf(id))?.status} ${(await taskOf(id))?.assignee ?? ''}`, { timeout: 90_000 }).toMatch(/^in_progress .+/)
   const who = ((await taskOf(id))?.assignee as string).replace(/^.*?-(?=worker)/, '')
   const worker = (name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, SLUG, new RegExp(`(^|-)${who}\\.json$`), name, args)
-  const reviewer = (name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, SLUG, /reviewer\.json$/, name, args)
   expect(await worker('task_claim', { id })).toContain(`起点 \`${MAIN}\``)
   const branch = (await taskOf(id))?.branch as string
 
@@ -175,17 +181,35 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await commit(mine, 'b.txt')
   expect(await worker('merge_request', { taskId: id })).toContain('子仓库改动：libs/web')
 
-  await expect(reviewer('merge_result', { taskId: id, merged: true })).rejects.toThrow('还有子仓库没合入')
-  expect((await taskOf(id))?.status).toBe('review')
-  await page.getByTestId(`task-row-${id}`).click()
+  // libs/web 的检查命令是 make check，仓库里没有：打回，工作分支不动
   const list = page.getByTestId('task-sub-repos')
+  await expect.poll(async () => (await taskOf(id))?.status, { timeout: 60_000 }).toBe('rejected')
+  await page.getByTestId(`task-row-${id}`).click()
   await expect(list).toContainText('未合入')
-  await page.screenshot({ path: screenshotPath('sub-repos-task-missing'), animations: 'disabled' })
+  await page.screenshot({ path: screenshotPath('sub-repos-task-rejected'), animations: 'disabled' })
+  const before = await gitSync(web, ['rev-parse', MAIN])
 
-  await gitSync(web, ['switch', '-q', MAIN])
-  await gitSync(web, [...IDENT, 'merge', '-q', '--no-ff', '-m', 'merge', branch])
-  await reviewer('merge_result', { taskId: id, merged: true })
-  await expect.poll(async () => (await taskOf(id))?.status).toBe('merged')
+  const setChecks = async (text: string): Promise<void> => {
+    await openSubRepos()
+    await setting('libs/web').locator('summary').click()
+    await setting('libs/web').getByLabel('libs/web 的检查命令').fill(text)
+    await form.locator('.settings-savebar').getByRole('button', { name: '保存' }).click()
+    await expect(form.locator('.settings-savebar')).toContainText('✓ 已保存')
+    await page.getByRole('button', { name: '返回' }).click()
+  }
+  await setChecks('')
+  await worker('task_update', { id, status: 'in_progress', note: '处理打回' })
+  await worker('merge_request', { taskId: id })
+  await page.getByTestId('app-merge-row').click()
+  await expect(page.getByTestId(`app-merge-wait-${id}`)).toContainText('子仓库 libs/web 还没设置检查命令', { timeout: 60_000 })
+  await page.screenshot({ path: screenshotPath('sub-repos-merge-wait'), animations: 'disabled' })
+  expect([(await taskOf(id))?.status, await gitSync(web, ['rev-parse', MAIN])]).toEqual(['review', before])
+
+  await setChecks('test -f b.txt')
+  await expect.poll(async () => (await taskOf(id))?.status, { timeout: 60_000 }).toBe('merged')
+  expect(await gitSync(web, ['show', `${MAIN}:b.txt`])).toBe('b.txt')
+  await page.getByTestId('done-group').getByText('已完成', { exact: true }).click()
+  await page.getByTestId(`task-row-${id}`).click()
   await expect(list).toContainText('已合入')
   await page.screenshot({ path: screenshotPath('sub-repos-task-merged'), animations: 'disabled' })
 })

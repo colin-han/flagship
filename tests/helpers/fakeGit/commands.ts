@@ -462,6 +462,59 @@ function merge(r: Repo, args: readonly string[]): GitResult | string {
   r.moveHead(writeCommit({ tree, parents: [head, theirs], author: identity(r, 'AUTHOR'), committer: identity(r, 'COMMITTER'), message: cleanMessage(message) }))
   return quiet ? '' : `${m.log}Merge made by the 'ort' strategy.\n${summary(withRenames(compare(ours, readTree(tree))), quoteOf(r))}`
 }
+
+/** 变基当前分支：逐个提交重放（合并提交不要、变空的丢掉）。做到一半的状态只记恢复要用的。 */
+function rebase(r: Repo, args: readonly string[]): GitResult | string {
+  const f = parse(args, '--abort --no-fork-point -q --quiet')
+  const saved = 'rebase-merge/orig-head'
+  if (f.has('--abort')) {
+    const orig = readState(r, saved)?.trim()
+    if (orig === undefined) return fatal('no rebase in progress')
+    const before = r.readIndex()
+    const tree = readTree(readCommit(orig).tree)
+    for (const p of new Set([...before.keys(), ...tree.keys()])) r.writeWork(p, tree.get(p))
+    r.writeIndex(Repo.toIndex(tree))
+    const name = readState(r, 'rebase-merge/head-name')?.trim() ?? ''
+    r.moveHead(orig)
+    if (name !== 'detached HEAD') r.attach(name)
+    fs.rmSync(state(r, 'rebase-merge'), { recursive: true })
+    return ''
+  }
+  const onto = r.rev(`${f.rest[0] ?? ''}^{commit}`) ?? fatal(`invalid upstream '${f.rest[0] ?? ''}'`)
+  const head = r.head() ?? fatal('假 git 不支持在没有提交的分支上变基')
+  const staged = r.indexTree(r.readIndex())
+  if (compare(r.headTree(), staged).length > 0 || [...staged].some(([p, x]) => !same(r.workFile(p), x))) throw new GitError(1, 'error: cannot rebase: You have unstaged changes.\nerror: Please commit or stash them.\n')
+  const branchName = r.branch()
+  const on = branchName === undefined ? 'HEAD' : `Current branch ${branchName}`
+  const picks = walk([head], [onto]).filter((c) => c.parents.length < 2).reverse()
+  if (isAncestor(onto, head) && walk([head], [onto]).length === picks.length) return f.has('-q', '--quiet') ? '' : `${on} is up to date.\n`
+  checkoutTree(r, r.headTree(), readTree(readCommit(onto).tree), 'checkout')
+  r.detach(onto)
+  let tip = onto
+  for (const x of picks) {
+    const parent = x.parents[0]
+    const [base, ours, theirs] = [parent ? readTree(readCommit(parent).tree) : new Map() as Tree, readTree(readCommit(tip).tree), readTree(x.tree)]
+    const label = `${x.oid.slice(0, 7)} (${subject(x.message)})`
+    const m = mergeTrees(base, ours, theirs, { ours: 'HEAD', theirs: label })
+    for (const [p, file] of m.work) r.writeWork(p, file)
+    r.writeIndex(m.index)
+    if (m.conflicts.length > 0) {
+      fs.mkdirSync(state(r, 'rebase-merge'))
+      fs.writeFileSync(state(r, saved), `${head}\n`)
+      fs.writeFileSync(state(r, 'rebase-merge/head-name'), `${branchName === undefined ? 'detached HEAD' : `refs/heads/${branchName}`}\n`)
+      throw new GitError(1, `error: could not apply ${x.oid.slice(0, 7)}... ${subject(x.message)}\n`, m.log)
+    }
+    const tree = writeTree(r.indexTree(m.index))
+    if (tree === readCommit(tip).tree && compare(base, theirs).length > 0) continue
+    tip = writeCommit({ tree, parents: [tip], author: x.author, committer: identity(r, 'COMMITTER'), message: x.message })
+    r.moveHead(tip)
+  }
+  if (branchName !== undefined) {
+    r.attach(`refs/heads/${branchName}`)
+    r.moveHead(tip)
+  }
+  return { code: 0, stdout: '', stderr: f.has('-q', '--quiet') ? '' : `Successfully rebased and updated ${branchName === undefined ? 'detached HEAD' : `refs/heads/${branchName}`}.\n` }
+}
 const DIVERGED = 'hint: Diverging branches can\'t be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nhint: Disable this message with "git config set advice.diverging false"\n'
 
 function stage(r: Repo, index: Map<string, IndexEntry[]>, match: (p: string) => boolean, opts: { untracked: boolean; force?: boolean }): void {
@@ -1083,6 +1136,7 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'add': return add(r, args, literal)
     case 'commit': return commit(r, args, literal)
     case 'merge': return merge(r, args)
+    case 'rebase': return rebase(r, args)
     case 'switch': case 'checkout': return switchTo(r, args)
     case 'branch': return branch(r, args)
     case 'worktree': return worktree(r, args)
@@ -1222,8 +1276,11 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       const f = parse(args, '-d')
       const [ref = '', a, b] = f.rest
       const old = f.has('-d') ? a : b
-      if (old !== undefined && r.rev(old) === undefined) return fatal(`${old}: not a valid old SHA1`)
-      if (old !== undefined && r.rev(old) !== r.ref(ref)) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': is at ${r.ref(ref) ?? '0'.repeat(40)} but expected ${old}`)
+      if (old !== undefined && /^0+$/.test(old)) {
+        // 全 0：必须还不存在
+        if (r.ref(ref) !== undefined) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': reference already exists`)
+      } else if (old !== undefined && r.rev(old) === undefined) return fatal(`${old}: not a valid old SHA1`)
+      else if (old !== undefined && r.rev(old) !== r.ref(ref)) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': is at ${r.ref(ref) ?? '0'.repeat(40)} but expected ${old}`)
       if (f.has('-d')) r.deleteRef(ref)
       else r.setRef(ref, r.rev(a as string) ?? fatal(`${a}: not a valid SHA1`))
       return ''
