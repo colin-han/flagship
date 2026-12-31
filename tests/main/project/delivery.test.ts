@@ -39,7 +39,8 @@ function setup(initial: SessionStatus, store = new Map<string, Saved>()) {
 /** 每个类别在忙碌、空闲、休眠、app 重启后的行为 */
 const EXPECTED: Record<MessageKind, { busyWrites: boolean; wakes: boolean; survivesRestart: boolean; wakesAfterRestart: boolean }> = {
   user: { busyWrites: true, wakes: true, survivesRestart: true, wakesAfterRestart: true },
-  notice: { busyWrites: false, wakes: true, survivesRestart: true, wakesAfterRestart: false },
+  // 恢复时按保存的类别唤醒；哪些要唤醒、哪些过时丢弃由 restorePendingInjections（noticeReplay.ts）决定（TK-735）
+  notice: { busyWrites: false, wakes: true, survivesRestart: true, wakesAfterRestart: true },
   reminder: { busyWrites: false, wakes: true, survivesRestart: false, wakesAfterRestart: false },
   passive: { busyWrites: false, wakes: false, survivesRestart: true, wakesAfterRestart: false },
   // 调研报告由调研记录落盘与补送，队列不存

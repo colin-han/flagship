@@ -58,7 +58,8 @@ const RULES: Rule[] = [
       'main/project/delivery.ts': '类别定义',
       'main/controller/userInput.ts': '查询队列里的用户消息（keys({ immediateOnly })），不是投递开关',
       'main/controller/injection.ts': '重启补送：原样带回落盘条目里的字段',
-      'main/project/taskReview.ts': '落盘条目里记下是不是用户消息'
+      'main/project/taskReview.ts': '落盘条目里记下是不是用户消息',
+      'main/project/noticeReplay.ts': '重启补送的判断：返回这条要不要唤醒（只在补送时用，不是投递开关，TK-735）'
     }
   },
   {
