@@ -25,6 +25,7 @@ import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
 import type { SubRepoService } from '../project/subRepoService'
+import type { SubRepoRegistry } from '../project/subRepoRegistry'
 import type { ResearchService } from '../research/researchService'
 import type { MainTasks } from '../review/mainTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
@@ -235,6 +236,8 @@ export interface AppControllerDeps {
   rasterizeIcon?: (file: string) => Buffer | undefined
   /** Artifact 提交用的 git（TK-339，测试注入；缺省真实 git + 真实 sleep） */
   artifactGit?: ArtifactGitDeps
+  /** 联网查远端工作分支用的 git（测试注入；缺省有超时、不弹认证输入） */
+  netGit?: import('../git/integrationDir').GitResultFn
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
@@ -311,8 +314,10 @@ export interface ProjectContext {
   integrationLocation?: () => Promise<IntegrationLocation>
   /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
-  /** 登记的子仓库：扫描、记录改动、合入核对 */
+  /** 子仓库：记录改动、合入核对、补齐各目录 */
   subRepos: SubRepoService
+  /** 子仓库列表：转换旧配置、重新扫描、远端检查 */
+  subRepoList: SubRepoRegistry
   /** 全量测试：每晚、阶段完成前和手动运行，修复任务与发布拦截标记 */
   fullTest: FullTestService
   /** app 自动合并（TK-557）：开关关闭时不处理队列 */

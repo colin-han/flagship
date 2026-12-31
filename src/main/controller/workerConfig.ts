@@ -7,7 +7,7 @@ import type { WorkerTier } from '../../shared/dispatchRules'
 import type { CwdKind, ProjectConfig, ProjectSettingsPatch, SessionConfig, WorkerDisabled } from '../../shared/types'
 import { normalizeMergeChecks } from '../../shared/mergeChecks'
 import { releaseMethodProblem } from '../fullTest/autoRelease'
-import { APP_MERGE_BLOCKS_SUB_REPOS, normalizeSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '../../shared/subRepos'
+import { SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '../../shared/subRepos'
 import { activeSessionConfigs, ROLE_SWITCH_KEYS, switchOn, visibleRuntimes } from '../../shared/roleSwitches'
 import { isModelSlot, resolveSessionRuntime, USE_DEFAULT, type ModelDefaults, type ModelProfiles, type SessionRuntimeResolution } from '../../shared/modelProfiles'
 import { OCCUPYING } from '../../shared/dispatchRules'
@@ -43,6 +43,12 @@ import { DEFAULT_CONTEXT_WINDOWS, resolveContextLimit } from '../session/context
 import { contextLimitProblem, formatLimit } from '../../shared/contextLimit'
 
 /** 解析结果里的 context 上限的时间线写法：0 / undefined = 不限，其余紧凑 token 数。 */
+/** 写回子仓库列表；空的不留字段 */
+function withSubRepos(cfg: ProjectConfig, list: SubRepoConfig[]): ProjectConfig {
+  if (list.length > 0) cfg.subRepos = list
+  else delete cfg.subRepos
+  return cfg
+}
 const limitText = (v: number | undefined): string => (v === undefined || v <= 0 ? '不限' : formatLimit(v))
 import { describeReport, planRestart, type RestartProgress, type RestartReport, type RestartScope } from '../../shared/restartPlan'
 import { defaultSessions, REQUIRED_DEFAULT_ROLES } from '../store/projectStore'
@@ -263,7 +269,7 @@ export class WorkerConfigService {
     ctx.sessions.addSession(session)
     if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
     await this.applyConfig(ctx, saved)
-    // 新建的 worktree 里补齐登记过的子仓库（TK-706）
+    // 新建的 worktree 里补齐子仓库（TK-706）
     if (ensured.created) void ctx.subRepos.syncMounts()
     void this.h.settingsOps.recordCustomModel(session.model) // TK-217：非预设模型记入"用过的自定义模型"
     // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
@@ -293,6 +299,15 @@ export class WorkerConfigService {
     return this.serialConfig(ctx, () => this.applyProjectPatchLocked(ctx, patch))
   }
 
+  /** app 自己改子仓库列表（重新扫描、转换旧配置等）：落盘并更新 reviewer / worker 的提示词。 */
+  editSubRepos(ctx: ProjectContext, edit: (list: SubRepoConfig[]) => SubRepoConfig[]): Promise<void> {
+    return this.serialConfig(ctx, async () => {
+      const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => withSubRepos({ ...cfg }, edit(cfg.subRepos ?? [])))
+      ctx.sessions.setProjectSettings(saved)
+      await this.applyConfig(ctx, saved)
+    })
+  }
+
   /** 项目设置 patch 的实际应用（调用方须已持有配置串行权）：校验 + 落盘 + 生效 + 时间线。 */
   private async applyProjectPatchLocked(ctx: ProjectContext, input: ProjectSettingsPatch): Promise<ProjectConfig> {
     // 调研依赖「消息直达 Architect」：只关后者时一起关掉
@@ -301,6 +316,7 @@ export class WorkerConfigService {
     const toggled = ROLE_SWITCH_KEYS.filter((k) => patch[k] !== undefined && (patch[k] === true) !== switchOn(ctx.cfg, k))
     for (const k of toggled) await this.h.roleSwitch.check(ctx, k, patch[k] === true)
     const releaseProblem = patch.mergeChecks?.full?.autoRelease === true ? await releaseMethodProblem(ctx.cfg.repoPath) : undefined
+    const subRepos = patch.subRepos !== undefined ? await ctx.subRepoList.planEdit(patch.subRepos) : undefined
     const saved = await this.h.store.update(ctx.cfg.slug, (cfg) => {
       const next: ProjectConfig = { ...cfg }
       if (patch.name !== undefined) next.name = patch.name
@@ -349,17 +365,13 @@ export class WorkerConfigService {
       if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
       if (next.appMerge && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
       if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !next.appMerge) throw new Error('「合并前验证」要先打开「app 自动合并」')
-      if (patch.subRepos !== undefined) {
-        const list = normalizeSubRepos(patch.subRepos, cfg.mainBranch)
-        if (list) next.subRepos = list
-        else delete next.subRepos
-      }
-      if (next.appMerge && next.subRepos) throw new Error(cfg.appMerge ? APP_MERGE_BLOCKS_SUB_REPOS : SUB_REPOS_BLOCK_APP_MERGE)
+      if (subRepos) withSubRepos(next, subRepos.list)
+      if (next.appMerge && !cfg.appMerge && next.subRepos) throw new Error(SUB_REPOS_BLOCK_APP_MERGE)
       return next
     })
     ctx.sessions.setProjectSettings(saved)
     await this.applyConfig(ctx, saved)
-    if (patch.subRepos !== undefined) void ctx.subRepos.syncMounts({ reportFilled: true })
+    if (subRepos) void ctx.subRepoList.edited(subRepos.recheck).catch((e: unknown) => console.error('[子仓库] 检查远端失败：', errMsg(e)))
     for (const k of toggled) await this.h.roleSwitch.changed(ctx, k, USER)
     // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
     if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {

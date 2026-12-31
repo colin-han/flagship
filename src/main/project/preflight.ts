@@ -16,6 +16,7 @@ import {
   type PreflightProviderProbe
 } from '../../shared/projectPreflight'
 import { createBranch, ensureWorktree } from '../git/gitService'
+import type { MainBranchSetup } from './mainBranchSetup'
 import { integrationLocationOf } from '../git/integrationDir'
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -95,6 +96,8 @@ export interface PreflightDeps {
   claude: () => Promise<PreflightFacts['claude']>
   /** 只读检查仓库是否已被 Claude Code 信任，不信任时抛错（错误信息即修复提示）；不提供则不检查 */
   trust?: (repoRoot: string) => Promise<void>
+  /** 新建主工作分支之前先查远端；不提供则只看本地 */
+  mainBranch?: MainBranchSetup
 }
 
 export type { PreflightProviderProbe as ProviderProbe }
@@ -247,6 +250,19 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   const base = opts.base?.trim() || (facts.currentBranch && facts.branches.includes(facts.currentBranch) ? facts.currentBranch : facts.branches[0])
   const main = input.mainBranch.trim() || 'main'
 
+  /** 建主工作分支：远端已有就用远端的，没有才从基线新建；连不上远端时抛错，不当成没有 */
+  const createMain = async (from: string | undefined): Promise<void> => {
+    const plan = await deps.mainBranch?.plan()
+    if (plan?.state === 'use-remote') {
+      await deps.mainBranch?.apply(plan)
+      done.push(`已用 ${plan.remote} 上的 ${main} 建好本地分支`)
+      return
+    }
+    if (!from) throw new Error('没有可作为基线的分支，请先提交一次')
+    await createBranch(input.repoPath, main, from)
+    done.push(`已从 ${from} 创建分支 ${main}`)
+  }
+
   // 补全落在哪个目录（本机看板 TK-50）：仓库目录检出主工作分支时就在仓库目录；否则提交会落到仓库目录当前检出的分支上，
   // 所以改到主工作目录（检出主工作分支的目录）里写文件、提交，仓库目录的工作区与当前分支不动
   let fixDir = root
@@ -254,9 +270,7 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
   if (facts.currentBranch !== main && (wanted.has('gitignore') || wanted.has('claudeMd'))) {
     // 主工作分支还不存在：没有它建不出 worktree，先按 createMainBranch 的规则从基线建分支（只建分支，不检出）
     if (!facts.branches.includes(main)) {
-      if (!base) throw new Error('没有可作为基线的分支，请先提交一次')
-      await createBranch(input.repoPath, main, base)
-      done.push(`已从 ${base} 创建分支 ${main}`)
+      await createMain(base)
     }
     try {
       const loc = await integrationLocationOf(input, (cwd, args) => git(cwd, [...args]))
@@ -303,6 +317,10 @@ export async function applyFixes(input: PreflightInput, fixes: PreflightFixId[],
     if (!wanted.has(id)) continue
     const branch = id === 'createMainBranch' ? input.mainBranch : (input.releaseBranch?.trim() ?? '')
     if (!branch || branches.includes(branch)) continue
+    if (id === 'createMainBranch') {
+      await createMain(branchBase)
+      continue
+    }
     if (!branchBase) throw new Error('没有可作为基线的分支，请先提交一次')
     await createBranch(input.repoPath, branch, branchBase)
     done.push(`已从 ${branchBase} 创建分支 ${branch}`)

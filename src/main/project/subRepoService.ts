@@ -2,18 +2,17 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isWorker } from '../../shared/roles'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
-import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRepoChange, type SubRepoChangeView, type SubRepoRegistrationCheck } from '../../shared/subRepos'
+import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
 import type { DirGate } from '../git/dirGate'
-import { findNestedRepos } from '../git/gitStatus'
 import type { GitResultFn } from '../git/integrationDir'
-import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
+import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type RegistrationCheck, type SubRepoPlaces } from '../git/subRepoMerge'
 import { fillSessionSubRepos, MOUNTS_FILE, syncSubRepoMounts, type MountRecord, type SyncResult } from '../git/subRepoMounts'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
 
 export interface SubRepoServiceDeps {
   cfg: () => ProjectConfig
-  /** 项目数据目录：记下已经说明过的子仓库 */
+  /** 项目数据目录 */
   dir: string
   git: GitResultFn
   /** 主工作目录 */
@@ -22,6 +21,8 @@ export interface SubRepoServiceDeps {
   sessionDir: (s: SessionConfig) => Promise<string>
   /** 会话名 → 会话配置 */
   sessionOf: (name: string) => SessionConfig | undefined
+  /** 改了这个子仓库的任务现在不能合并的原因（等用户决定、工作分支有问题） */
+  blocked?: (path: string) => Promise<string | undefined>
   /** 和会话目录的新建、初始化错开 */
   gate: DirGate
   /** 项目还开着（等目录空出来再补时用） */
@@ -33,17 +34,15 @@ export interface SubRepoServiceDeps {
   log?: (m: string) => void
 }
 
-const NOTIFIED_FILE = 'sub-repos-notified.json'
-
 /** 登记合并结果时核对的方式 */
 export interface SubRepoGateOptions {
   /** reviewer 写明的放行理由 */
   waiver?: string
-  /** app 自动合并（没有放行入口）：任务请求合并时还没有登记的不拦 */
+  /** app 自动合并（没有放行入口）：任务请求合并时子仓库列表还是空的不拦 */
   byApp?: boolean
 }
 
-/** 多仓库项目（docs/requirements/multi-repo.md）：扫描候选、请求合并时记录改动、登记「已合并」前核对。 */
+/** 多仓库项目（docs/requirements/multi-repo.md）：请求合并时记录改动、登记「已合并」前核对、补齐各目录。列表本身由 SubRepoRegistry 管。 */
 export class SubRepoService {
   private syncing: Promise<void> = Promise.resolve()
   /** 正在新建 / 初始化而跳过的目录 → 空出来后要不要说明补了哪些 */
@@ -62,42 +61,30 @@ export class SubRepoService {
     return { base: main === repo ? [main] : [main, repo], sessions: sessions.map((s) => s.dir) }
   }
 
-  /** 主工作目录和各会话目录里找到的子仓库 */
-  async scan(): Promise<SubRepoCandidate[]> {
-    const dirs = [{ role: '主工作目录', dir: await this.d.mainDir() }, ...(await this.sessionDirs())]
-    const found = new Map<string, string[]>()
-    for (const { role, dir } of dirs) for (const rel of await findNestedRepos(dir)) found.set(rel, [...(found.get(rel) ?? []), role])
-    return [...found].map(([path, foundIn]) => ({ path, foundIn })).sort((a, b) => (a.path < b.path ? -1 : 1))
-  }
-
-  /**
-   * 登记前核对（TK-702）：按表单里当前的配置（含没保存的工作分支）逐个查，只读。
-   * 没有问题的也返回（problems 为空），由界面决定显示。
-   */
-  async registrationChecks(repos: readonly { path: string; branch?: string }[]): Promise<SubRepoRegistrationCheck[]> {
+  /** 各 worker 的会话目录里缺不缺、能不能补（只读）。 */
+  async checkDirs(all: readonly SubRepoConfig[]): Promise<Array<RegistrationCheck & { path: string }>> {
     const { mainBranch } = this.d.cfg()
     // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
     const [places, workers] = await Promise.all([this.places(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
-    const all = repos.map((r) => ({ path: r.path, ...(r.branch?.trim() ? { branch: r.branch.trim() } : {}) }))
-    const out: SubRepoRegistrationCheck[] = []
+    const out: Array<RegistrationCheck & { path: string }> = []
     for (const r of all) out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, r, mainBranch, all)) })
     return out
   }
 
   /**
-   * 请求合并时：查负责人目录里每个已登记的子仓库，返回要记进任务的改动；有问题抛错。
-   * 没有登记返回 undefined（任务上不记这一项）。
+   * 请求合并时：查负责人目录里每个子仓库，返回要记进任务的改动；有问题抛错。
+   * 没有子仓库返回 undefined（任务上不记这一项）。
    */
   async collect(t: Pick<Task, 'branch' | 'assignee'>, caller: string): Promise<SubRepoChange[] | undefined> {
     const { subRepos, mainBranch } = this.d.cfg()
     if (!subRepos?.length) return undefined
     const s = this.d.sessionOf(t.assignee ?? caller)
     if (!s) throw new Error(`查不了子仓库的改动：找不到负责人 ${t.assignee ?? caller} 的工作目录`)
-    return collectSubRepoChanges(this.d.git, { root: await this.d.sessionDir(s), places: await this.places(), repos: subRepos, mainBranch, ...(t.branch ? { taskBranch: t.branch } : {}) })
+    return collectSubRepoChanges(this.d.git, { root: await this.d.sessionDir(s), places: await this.places(), repos: subRepos, mainBranch, ...(t.branch ? { taskBranch: t.branch } : {}), ...(this.d.blocked ? { blocked: this.d.blocked } : {}) })
   }
 
-  /** 登记后又改了工作分支的，以现在的设置为准 */
+  /** 请求合并后工作分支变过的（以前单独填的改用同名分支），以现在的为准 */
   private current(changes: readonly SubRepoChange[]): SubRepoChange[] {
     const { subRepos, mainBranch } = this.d.cfg()
     return changes.map((c) => {
@@ -108,11 +95,16 @@ export class SubRepoService {
 
   /** 登记「已合并」之前核对；不能登记时返回原因。 */
   async gate(t: Pick<Task, 'id' | 'subRepoChanges'>, o: SubRepoGateOptions = {}): Promise<string | undefined> {
-    if (o.waiver !== undefined) return undefined
     const changes = t.subRepoChanges
+    // 请求合并之后才有的问题也拦下；放行只管改变了提交号的，不管这个
+    for (const c of changes ?? []) {
+      const why = await this.d.blocked?.(c.path)
+      if (why !== undefined) return `${t.id} 改了子仓库 \`${c.path}\`，现在不能合并：${why}`
+    }
+    if (o.waiver !== undefined) return undefined
     if (changes === undefined) {
       if (o.byApp || !this.d.cfg().subRepos?.length) return undefined
-      return `${t.id} 请求合并时项目还没有登记子仓库，app 没有记录它改了哪些子仓库，不能登记「已合并」。请确认它在各子仓库的改动都已合入，再用 merge_result 的 subRepoWaiver 写明理由放行`
+      return `${t.id} 请求合并时项目的子仓库列表还是空的，app 没有记录它改了哪些子仓库，不能登记「已合并」。请确认它在各子仓库的改动都已合入，再用 merge_result 的 subRepoWaiver 写明理由放行`
     }
     if (changes.length === 0) return undefined
     const bad = (await checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))).filter((c) => c.state !== 'merged')
@@ -130,7 +122,7 @@ export class SubRepoService {
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
   }
 
-  /** 各已登记子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到共用仓库的没有 dir（查不了）。 */
+  /** 各子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到子仓库的本体的没有 dir（查不了）。 */
   async repoDirs(): Promise<Array<{ path: string; dir?: string; branch: string }>> {
     const { subRepos, mainBranch } = this.d.cfg()
     if (!subRepos?.length) return []
@@ -145,7 +137,7 @@ export class SubRepoService {
 
   /**
    * 主工作目录和各会话目录里缺的子仓库补上，主工作目录里 app 挂的更新到工作分支最新（TK-667 / TK-706）。
-   * 失败只提示，不抛错。reportFilled（保存登记后）：连补了哪些也说明。
+   * 失败只提示，不抛错。reportFilled（列表刚变过）：连补了哪些也说明。
    */
   syncMounts(o: { reportFilled?: boolean } = {}): Promise<void> {
     this.syncing = this.syncing.then(() => this.sync(o.reportFilled === true)).catch((e: unknown) => this.d.log?.(`[子仓库] 同步失败：${e instanceof Error ? e.message : String(e)}`))
@@ -238,32 +230,5 @@ export class SubRepoService {
     }
     lines.push(...(filled.length === 0 && problems.length === 1 ? [problems[0]?.text ?? ''] : problems.map((p) => `- ${p.text}`)))
     await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: problems.length > 0 ? 'warn' : 'info', text: lines.join('\n') })
-  }
-
-  private async notified(): Promise<string[]> {
-    try {
-      const v: unknown = JSON.parse(await readFile(join(this.d.dir, NOTIFIED_FILE), 'utf8'))
-      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
-    } catch {
-      return []
-    }
-  }
-
-  /** 打开项目时：有没登记的子仓库就在主入口说明，每个子仓库只说一次。 */
-  async announce(): Promise<void> {
-    const found = await this.scan()
-    const known = new Set(await this.notified())
-    const { subRepos, appMerge } = this.d.cfg()
-    const fresh = unregisteredSubRepos(found, subRepos).filter((c) => !known.has(c.path))
-    // 登记过的也算说明过：以后取消登记不再提醒
-    const all = [...new Set([...known, ...found.map((c) => c.path)])].sort()
-    if (all.length === known.size) return
-    await writeFileAtomic(join(this.d.dir, NOTIFIED_FILE), `${JSON.stringify(all)}\n`)
-    if (fresh.length === 0) return
-    const list = fresh.map((c) => `\`${c.path}\``).join('、')
-    const how = appMerge
-      ? '本项目打开了「app 自动合并」，它只合并主仓库；要登记子仓库需先关闭它。'
-      : '在项目设置的「合并检查」里登记后，全部仓库都合入了，任务才会标为「已合并」；不登记则和现在一样，只看主仓库。'
-    await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'info', text: `发现没有登记的子仓库：${list}。${how}这条说明只出现一次。` })
   }
 }

@@ -8,8 +8,9 @@ import { applyChatEvent, emptyChat, SETUP_EXAMPLES, SETUP_INTRO, type ChatState 
 import { baseName, setupSlugOf } from '@shared/projectDefaults'
 import { useStore } from '../store'
 import { useRestartBlocker } from '../useRestartBlocker'
-import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf, type BranchConfirm } from '../newProjectLogic'
+import { defaultProfileOptionText, errMsg, nextFormState, profileChoiceOf, type BranchConfirm, type RemoteAsk } from '../newProjectLogic'
 import { BaseBranchConfirm } from './BaseBranchConfirm'
+import { RemoteConfirm } from './RemoteConfirm'
 import { PathHint } from './PathHint'
 import { usePathInput } from '../usePathInput'
 import { WorkerCountsField } from './WorkerCountsField'
@@ -312,6 +313,9 @@ interface PreviewProps {
 function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, setError, onCancel, cancelLabel }: PreviewProps): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
   const [confirmBranch, setConfirmBranch] = useState<BranchConfirm | null>(null)
+  const [askRemote, setAskRemote] = useState<RemoteAsk | null>(null)
+  /** 这次创建里已经选过的（远端、按上次拉取的结果继续、基线分支） */
+  const picked = useRef<Parameters<typeof window.flagship.setupAssistantCreate>[1]>({})
   const [switching, setSwitching] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [defaultRoot, setDefaultRoot] = useState('')
@@ -403,16 +407,19 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
 
   const block = submitting ? null : (trustBlock ?? (parsedWorkers.ok ? setupCreateBlock(draft, slug) : parsedWorkers.error))
 
-  const create = async (base?: string): Promise<void> => {
+  const create = async (pick?: { createMainBranchFrom?: string; remote?: string; lastFetch?: string[] }): Promise<void> => {
     if (!draft || !session || block || submitting) return
     setSubmitting(true)
     setError(null)
     setConfirmBranch(null)
+    setAskRemote(null)
+    picked.current = pick ? { ...picked.current, ...pick } : {}
     try {
       // 主进程按草案拼配置并创建（与助手的 setup_create 同一条路径）；成功后由 onProjectChanged 推送切换到新项目
-      const result = await window.flagship.setupAssistantCreate(session.id, base ? { createMainBranchFrom: base } : {})
+      const result = await window.flagship.setupAssistantCreate(session.id, picked.current)
       const next = nextFormState(result)
       if (next.kind === 'confirmBranch') setConfirmBranch({ branch: next.branch, branches: next.branches, ...(next.suggested !== undefined ? { suggested: next.suggested } : {}) })
+      else if (next.kind === 'askRemote') setAskRemote(next.ask)
       else if (next.kind === 'error') setError(next.message)
     } catch (e) {
       setError(errMsg(e))
@@ -529,7 +536,8 @@ function SetupPreview({ repoPath, trustBlock, session, draft, setDraft, error, s
           ))}
         </div>
       )}
-      {confirmBranch && <BaseBranchConfirm confirm={confirmBranch} submitting={submitting} onConfirm={(base) => void create(base)} onCancel={() => setConfirmBranch(null)} />}
+      {confirmBranch && <BaseBranchConfirm confirm={confirmBranch} submitting={submitting} onConfirm={(base) => void create({ createMainBranchFrom: base })} onCancel={() => setConfirmBranch(null)} />}
+      {askRemote && <RemoteConfirm ask={askRemote} submitting={submitting} onPick={(o) => void create(o)} onCancel={() => setAskRemote(null)} />}
       {error && (
         <div className="form-error" role="alert">
           {error}

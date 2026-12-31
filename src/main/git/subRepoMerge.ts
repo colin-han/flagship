@@ -91,7 +91,7 @@ async function inside(root: string, dir: string): Promise<boolean> {
   return within(await realpath(parent), await realpath(root))
 }
 
-/** 能不能往一个目录里补建某个子仓库（TK-706）：实际补建和登记前核对用同一套判断。只读。 */
+/** 能不能往一个目录里补建某个子仓库（TK-706）：实际补建和设置页的核对用同一套判断。只读。 */
 export type FillPlan =
   | { state: 'present'; dir: string }
   /** shared：从哪个仓库检出；ref：工作分支 */
@@ -127,17 +127,17 @@ export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPla
   return { state: 'fill', shared, ref, dir }
 }
 
-/** 登记前核对的结果（TK-702）：problems 是要写明的问题（只提示，不阻止登记）；unknown 是查不了的原因。 */
+/** 设置页的核对结果（TK-702）：problems 是会让请求合并被拒的问题；unknown 是查不了的原因。 */
 export interface RegistrationCheck {
   problems: string[]
-  /** 缺这个仓库、保存后会自动补建的 worker 目录（TK-706） */
+  /** 缺这个仓库、会自动补建的 worker 目录（TK-706） */
   willMount?: string[]
   unknown?: string
 }
 
 /**
- * 登记一个子仓库前，按它的工作分支核对请求合并会不会被拒（只读）：子仓库没有这个本地工作分支、
- * 哪些 worker 目录里缺这个仓库、找不到它的本体。没有问题返回空列表；查询失败单独给出原因，不当作没问题。
+ * 核对请求合并会不会被拒（只读）：哪些 worker 目录里缺这个仓库、找不到它的本体。工作分支另由远端检查负责。
+ * 没有问题返回空列表；查询失败单独给出原因，不当作没问题。
  */
 export async function registrationCheck(
   git: GitResultFn,
@@ -145,10 +145,9 @@ export async function registrationCheck(
   workers: ReadonlyArray<{ role: string; dir: string }>,
   repo: { path: string; branch?: string },
   mainBranch: string,
-  /** 表单里全部子仓库（嵌套时判断外层能不能补） */
+  /** 全部子仓库（嵌套时判断外层能不能补） */
   all: readonly SubRepoConfig[] = [repo]
 ): Promise<RegistrationCheck> {
-  const branch = subRepoBranch(repo, mainBranch)
   const problems: string[] = []
   const unknown: string[] = []
   const shared = await sharedRepo(git, places.base, places.sessions, repo.path)
@@ -162,10 +161,6 @@ export async function registrationCheck(
     }
     if (errs.length > 0) unknown.push(`查不了各目录里的这个子仓库：${errs[0]}`)
     else problems.push('仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆，没法核对合入')
-  } else {
-    const r = await git(shared, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-    if (r.code === 1) problems.push(`没有本地工作分支 \`${branch}\``)
-    else if (r.code !== 0) unknown.push(`查不了工作分支 \`${branch}\`：${r.stderr.trim() || '没有输出'}`)
   }
   const missing: string[] = []
   const willMount: string[] = []
@@ -202,7 +197,7 @@ export interface SubRepoPlaces {
   sessions: SubRepoRoots
 }
 
-/** `git status --porcelain -z` → 改动的文件；ignore 是登记在它里面的其他子仓库 */
+/** `git status --porcelain -z` → 改动的文件；ignore 是列表里放在它里面的其他子仓库 */
 export function changedFiles(out: string, ignore: readonly string[]): string[] {
   const parts = out.split('\0')
   const files: string[] = []
@@ -220,7 +215,7 @@ export function changedFiles(out: string, ignore: readonly string[]): string[] {
 async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, repo: SubRepoConfig, all: readonly SubRepoConfig[], mainBranch: string, taskBranch: string | undefined): Promise<SubRepoChange | { problem: string } | undefined> {
   const branch = subRepoBranch(repo, mainBranch)
   const m = await mounted(git, root, repo.path)
-  if ('problem' in m) return { problem: `${m.problem}。先在你的目录里把它准备好；这个项目已不用它的话，请用户在项目设置里取消登记` }
+  if ('problem' in m) return { problem: `${m.problem}。先在你的目录里把它准备好；仓库目录里已经没有它的话，请用户在项目设置的「子仓库」里重新扫描` }
   const { dir } = m
   const want = taskBranch ? `任务分支 \`${taskBranch}\`` : '任务分支'
 
@@ -258,10 +253,10 @@ async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, re
   return t.state === 'merged' ? undefined : { path: repo.path, branch, commit: tip }
 }
 
-/** 查 worker 目录里每个已登记的子仓库；任何一个有问题都抛错并逐个写明。 */
+/** 查 worker 目录里列表里的每个子仓库；任何一个有问题都抛错并逐个写明。 */
 export async function collectSubRepoChanges(
   git: GitResultFn,
-  input: { root: string; places: SubRepoPlaces; repos: readonly SubRepoConfig[]; mainBranch: string; taskBranch?: string }
+  input: { root: string; places: SubRepoPlaces; repos: readonly SubRepoConfig[]; mainBranch: string; taskBranch?: string; /** 改了它的任务现在不能合并的原因 */ blocked?: (path: string) => Promise<string | undefined> }
 ): Promise<SubRepoChange[]> {
   const changes: SubRepoChange[] = []
   const problems: string[] = []
@@ -269,7 +264,11 @@ export async function collectSubRepoChanges(
     const r = await inspect(git, input.root, input.places, repo, input.repos, input.mainBranch, input.taskBranch)
     if (r === undefined) continue
     if ('problem' in r) problems.push(`- \`${repo.path}\`：${r.problem}`)
-    else changes.push(r)
+    else {
+      const why = await input.blocked?.(repo.path)
+      if (why !== undefined) problems.push(`- \`${repo.path}\`：${why}`)
+      else changes.push(r)
+    }
   }
   if (problems.length > 0) throw new Error(`子仓库还有问题，处理后再请求合并：\n${problems.join('\n')}`)
   return changes

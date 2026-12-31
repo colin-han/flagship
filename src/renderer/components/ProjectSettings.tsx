@@ -19,6 +19,7 @@ import { useFullTest } from '../fullTestStore'
 import { sameMergeChecks } from '../mergeChecksLogic'
 import { sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '@shared/subRepos'
 import { SubReposEditor } from './SubReposEditor'
+import { rebaseSubRepos } from '../subReposLogic'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
@@ -28,6 +29,12 @@ export function ProjectSettings(): React.JSX.Element | null {
   const close = useStore((s) => s.closeProjectSettings)
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
   const releaseUnavailable = useFullTest((s) => s.view?.releaseUnavailable)
+  // 重新扫描等操作马上改了子仓库列表：没保存的修改接到新列表上
+  const [subReposBase, setSubReposBase] = useState(project?.subRepos)
+  if (project && form && !sameSubRepos(project.subRepos, subReposBase)) {
+    setSubReposBase(project.subRepos)
+    setForm({ ...form, subRepos: rebaseSubRepos(form.subRepos, subReposBase, project.subRepos) })
+  }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [section, setSection] = useState<ProjectSettingsSection>(() => {
@@ -76,7 +83,7 @@ export function ProjectSettings(): React.JSX.Element | null {
   const patch = (p: Partial<ProjectSettingsForm>): void => {
     setForm({ ...form, ...p })
   }
-  const problem = settingsFormProblem(form)
+  const problem = settingsFormProblem(form, project)
   const change = settingsPatchOf(project, form)
 
   const save = async (e: React.FormEvent): Promise<void> => {
@@ -345,20 +352,20 @@ export function ProjectSettings(): React.JSX.Element | null {
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">
-                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving || (form.subRepos.length > 0 && !form.appMerge)} data-testid="setting-app-merge" />
+                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving || (form.subRepos.length > 0 && !form.appMerge && !project.appMerge)} data-testid="setting-app-merge" />
                 <span>{projectSettingLabel('appMerge')}</span>
               </label>
               <Hint
                 short="停用 reviewer，由 app 自己合并、执行上面的检查。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />
-              {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-blocked">{SUB_REPOS_BLOCK_APP_MERGE}</div> : null}
+              {form.subRepos.length > 0 && !project.appMerge ? <div className="hint" data-testid="app-merge-blocked">{SUB_REPOS_BLOCK_APP_MERGE}</div> : null}
               <h3 data-setting-id="subRepos">{projectSettingLabel('subRepos')}</h3>
               <Hint
-                short="项目里还有别的 git 仓库时在这里登记。登记后，任务改过的仓库都合入各自的工作分支，才会标为「已合并」。"
-                more="worker 请求合并时，app 查它目录里每个登记的子仓库：有没提交的改动、提交不在任务分支上、仓库缺失，都会拒绝。工作分支留空 = 与主工作分支同名。合并仍由 reviewer 做，app 只核对有没有合入，不能证明检查跑过。保存后需重启 reviewer 与 worker 生效。"
+                short={`仓库目录里的其他 git 仓库（向下两层）自动列在这里，工作分支一律和主工作分支同名（${project.mainBranch}）。任务改过的仓库都合入各自的工作分支，才会标为「已合并」。`}
+                more="更深的、或在被跳过的目录里的，用「添加子仓库…」手工添加；不支持 submodule。自动找到的只要还在仓库目录里就不能移除。worker 请求合并时，app 查它目录里每个子仓库：有没提交的改动、提交不在任务分支上、仓库缺失，都会拒绝。列表变了以后，重启 reviewer 与 worker 才会读到新的提示词。"
               />
-              <SubReposEditor value={form.subRepos} mainBranch={project.mainBranch} blocked={form.appMerge} disabled={saving} onChange={(subRepos) => patch({ subRepos })} />
+              <SubReposEditor project={project} value={form.subRepos} disabled={saving} onChange={(subRepos) => patch({ subRepos })} />
               <h3 data-setting-id="quarantine">{projectSettingLabel('quarantine')}</h3>
               <Hint short="主工作目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">

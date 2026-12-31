@@ -7,7 +7,7 @@ import type { GitResultFn } from './integrationDir'
 import { changedFiles, planFill, type FillPlan, type FillTarget } from './subRepoMerge'
 
 /**
- * 各目录里补齐登记过的子仓库（TK-667 / TK-706，docs/requirements/multi-repo.md §6）：缺的挂一个游离的 worktree（不占用分支）。
+ * 各目录里补齐列表里的子仓库（TK-667 / TK-706，docs/requirements/multi-repo.md §6）：缺的挂一个游离的 worktree（不占用分支）。
  * 主工作目录里 app 自己挂的跟着工作分支更新；会话目录里补的归会话使用，以后不更新。
  * 是不是 app 在主工作目录挂的看它自己的 git 目录里有没有标记：别人删掉重挂后标记随之消失。
  */
@@ -78,7 +78,7 @@ async function add(git: GitResultFn, plan: Extract<FillPlan, { state: 'fill' }>,
   if (!(await exists(dir))) await git(shared, ['worktree', 'remove', dir])
   await mkdir(path.dirname(dir), { recursive: true })
   await out(git, shared, ['worktree', 'add', '--detach', dir, ref])
-  // 嵌在另一个子仓库里的，由子仓库检查按登记列表忽略
+  // 嵌在另一个子仓库里的，由子仓库检查按列表忽略
   let problem: string | undefined
   if (!t.all.some((o) => rel.startsWith(`${o.path}/`))) {
     await hide(git, root, rel).catch((e: unknown) => {

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifact
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { MergeDeferTracker, type PendingLanding } from '../../../src/main/project/mergeNotice'
 import { DirGate } from '../../../src/main/git/dirGate'
-import { SubRepoService } from '../../../src/main/project/subRepoService'
+import { SubRepoService, type SubRepoServiceDeps } from '../../../src/main/project/subRepoService'
 import type { NewEvent } from '../../../src/main/store/eventLog'
 import type { ProjectConfig, SessionConfig, Task } from '../../../src/shared/types'
 import type { SubRepoChange } from '../../../src/shared/subRepos'
@@ -63,18 +63,19 @@ beforeEach(async () => {
   git(web(repo), 'worktree', 'add', '-q', '--detach', web(worker), 'develop')
   await mkdir(join(tmp, 'data'), { recursive: true })
   cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', goal: '', worktreeRoot: join(tmp, 'wts'), subRepos: [{ path: 'libs/web' }], sessions: [session('worker-1')] }
-  svc = new SubRepoService({
-    gate: new DirGate(),
-    cfg: () => cfg,
-    dir: join(tmp, 'data'),
-    git: realGit(),
-    mainDir: async () => repo,
-    sessionDir: async (s) => join(tmp, 'wts', s.role),
-    sessionOf: (name) => cfg.sessions.find((s) => `demo-${s.role}` === name),
-    lock: (fn) => fn(),
-    appendEvent: async (e) => events.push(e),
-    appActor: 'flagship'
-  })
+  svc = new SubRepoService(deps())
+})
+const deps = (): SubRepoServiceDeps => ({
+  gate: new DirGate(),
+  cfg: () => cfg,
+  dir: join(tmp, 'data'),
+  git: realGit(),
+  mainDir: async () => repo,
+  sessionDir: async (s) => join(tmp, 'wts', s.role),
+  sessionOf: (name) => cfg.sessions.find((s) => `demo-${s.role}` === name),
+  lock: (fn) => fn(),
+  appendEvent: async (e) => events.push(e),
+  appActor: 'flagship'
 })
 afterEach(async () => {
   await rm(tmp, { recursive: true, force: true })
@@ -238,17 +239,26 @@ describe('登记「已合并」前核对', () => {
     expect(await t.landOrDefer('TK-1', { commit: head, actor: 'demo-reviewer', subRepoWaiver: '压缩提交' })).toMatchObject({ kind: 'landed' })
   })
 
-  it('工作分支以现在的设置为准；登记之前就请求合并的要放行；没登记的项目不核对', async () => {
+  it('待决定的原工作分支仍按原来的核对；列表为空时就请求合并的要放行；没有子仓库的项目不核对', async () => {
     const tip = await change()
     git(web(repo), 'branch', 'next', BRANCH)
     const rec = [{ path: 'libs/web', branch: 'develop', commit: tip }]
     expect(await svc.gate(task({ subRepoChanges: rec }))).toContain('应合入 `develop`')
     cfg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'next' }] }
     expect(await svc.gate(task({ subRepoChanges: rec }))).toBeUndefined()
-    expect(await svc.gate(task())).toContain('请求合并时项目还没有登记子仓库')
+    expect(await svc.gate(task())).toContain('请求合并时项目的子仓库列表还是空的')
     expect(await svc.gate(task(), { byApp: true })).toBeUndefined()
     cfg = { ...cfg, subRepos: undefined }
     expect(await svc.gate(task())).toBeUndefined()
+  })
+
+  it('有问题的子仓库：没改它的任务照常，改了它的请求合并和登记都拦下，放行也不行', async () => {
+    svc = new SubRepoService({ ...deps(), blocked: async (p) => (p === 'libs/web' ? '两边各有新提交' : undefined) })
+    expect(await collect()).toEqual([])
+    const tip = await change()
+    await expect(collect()).rejects.toThrow('两边各有新提交')
+    const rec = [{ path: 'libs/web', branch: 'develop', commit: tip }]
+    expect(await svc.gate(task({ subRepoChanges: rec }), { waiver: '压缩' })).toContain('现在不能合并：两边各有新提交')
   })
 
   it('任务详情：待合并时现查，合并后不再随仓库变化', async () => {
@@ -256,23 +266,5 @@ describe('登记「已合并」前核对', () => {
     expect(await svc.view(task({ subRepoChanges: rec }))).toMatchObject([{ state: 'missing' }])
     expect(await svc.view(task({ status: 'merged', subRepoChanges: rec }))).toMatchObject([{ state: 'merged' }])
     expect(await svc.view(task({ status: 'merged', subRepoChanges: rec, subRepoWaiver: '压缩' }))).toMatchObject([{ state: 'waived' }])
-  })
-})
-
-describe('发现没登记的子仓库', () => {
-  it('扫描列出在哪些目录里；主入口每个只说明一次，登记过的不说', async () => {
-    expect(await svc.scan()).toEqual([{ path: 'libs/web', foundIn: ['主工作目录', 'worker-1'] }])
-    await svc.announce()
-    expect(events).toEqual([])
-    cfg = { ...cfg, subRepos: undefined }
-    await svc.announce()
-    expect(events).toEqual([]) // 取消登记不再提醒
-    await init(join(repo, 'libs/api'))
-    await svc.announce()
-    await svc.announce()
-    expect(events).toHaveLength(1)
-    expect(events[0]?.text).toContain('`libs/api`')
-    expect(events[0]?.text).not.toContain('libs/web')
-    expect(JSON.parse(await readFile(join(tmp, 'data', 'sub-repos-notified.json'), 'utf8'))).toEqual(['libs/api', 'libs/web'])
   })
 })

@@ -85,6 +85,10 @@ const projectIconSchema = z
     z.object({ kind: z.literal('file'), path: z.string().max(500) }).strict()
   ])
   .refine((i) => !normalizeIcon(i).warn, '图标不合法：图标名 / 颜色不在图标库 / 预设中，或仓库文件路径不合法')
+// 内容的规则由 normalizeSubRepos 校验；哪些能加、能移除由 SubRepoRegistry.planEdit 判断
+const subRepoPath = z.string().min(1).max(500)
+const remoteName = z.string().max(200)
+const subReposSchema = z.array(z.object({ path: subRepoPath, manual: z.literal(true).optional(), checks: z.union([z.literal('none'), z.array(z.string().max(1000)).max(50)]).optional(), landing: z.literal('rebase').optional(), remote: remoteName.optional() }).strict()).max(MAX_SUB_REPOS)
 const autoHibernateSchema = z.object({ enabled: z.boolean().optional(), idleMin: z.number().int().min(1).max(24 * 60).optional() }).strict()
 const projectSettingsPatch = z
   .object({
@@ -101,8 +105,7 @@ const projectSettingsPatch = z
     artifactDir: z.string().trim().max(500).nullable().optional(),
     directToArchitect: z.boolean().nullable().optional(),
     appMerge: z.boolean().nullable().optional(),
-    // 路径与分支的规则由 normalizeSubRepos 校验（需要主工作分支名）
-    subRepos: z.array(z.object({ path: z.string().max(500), branch: z.string().max(200).optional() }).strict()).max(MAX_SUB_REPOS).nullable().optional(),
+    subRepos: subReposSchema.nullable().optional(),
     research: z.boolean().nullable().optional(),
     researchSlot: z.enum(MODEL_SLOTS).nullable().optional()
   })
@@ -171,12 +174,11 @@ const sessionPatch = z
   .object({ model: model.optional(), modelProvider: modelProvider.optional(), tier: tier.nullable().optional(), contextLimit: contextLimit.nullable().optional(), profileSlot: profileSlot.nullable().optional(), displayName: z.string().max(100).optional() })
   .strict()
   .refine((p) => p.model !== undefined || p.modelProvider !== undefined || p.tier !== undefined || p.contextLimit !== undefined || p.profileSlot !== undefined || p.displayName !== undefined, '至少修改一项')
-const subRepoCheckList = z.array(z.object({ path: z.string().min(1).max(500), branch: z.string().max(200).optional() }).strict()).max(50)
 const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40).optional(), reason: z.string().max(500).optional() }).strict()
 const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
-  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional() })
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional(), remote: remoteName.optional(), lastFetch: z.array(subRepoPath).max(MAX_SUB_REPOS + 1).optional(), subRepos: subReposSchema.optional() })
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
@@ -192,7 +194,9 @@ const preflightRequest = z
     modelProfile: z.string().trim().max(100).optional()
   })
   .strict()
-const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['initRepo', 'initialCommit', 'createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(6), base: branchName.optional() }).strict()
+const applyFixesRequest = preflightRequest.extend({ fixes: z.array(z.enum(['initRepo', 'initialCommit', 'createMainBranch', 'createReleaseBranch', 'gitignore', 'claudeMd'])).max(6), base: branchName.optional(), remote: remoteName.optional(), lastFetch: z.boolean().optional() }).strict()
+const subRepoAddRequest = z.object({ repoPath: absPath, worktreeRoot: z.string().max(4000).optional(), input: z.string().max(4000), listed: z.array(subRepoPath).max(MAX_SUB_REPOS) }).strict()
+const repoBranchRequest = z.object({ repoPath: absPath, path: subRepoPath, branch: branchName, remote: remoteName.optional(), lastFetch: z.boolean().optional() }).strict()
 const text = z.string().min(1).max(MAX_TEXT)
 const slugParam = z.string().regex(/^[a-z][a-z0-9-]{0,30}$/, 'slug 不合法')
 const ptyData = z.string().max(MAX_TEXT)
@@ -250,6 +254,13 @@ const timelineQuery = z.object({ of: objectRef.optional(), eventsOf: z.array(obj
 const timelineLimit = z.number().int().min(1).max(1000)
 const timelinePageRequest = timelineQuery.extend({ before: timelineCursor.optional(), limit: timelineLimit, until: z.object({ seq: seqArg, grouped: z.boolean() }).strict().optional() }).strict()
 
+/** 助手创建时不让界面传助手编号 */
+function setupCreateOpts(o: z.infer<typeof createProjectOpts>): Omit<NonNullable<typeof o>, 'setupAssistantId'> {
+  const rest = { ...o }
+  delete rest.setupAssistantId
+  return rest
+}
+
 function parse<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
   const r = schema.safeParse(value)
   if (!r.success) throw new Error(`参数 ${label} 不合法：${r.error.issues.map((i) => i.message).join('；')}`)
@@ -293,7 +304,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.setupAssistantSend, (e, id: unknown, text: unknown) => c.setupAssistants.send(e.sender.id, parse(setupAssistantId, id, 'id'), parse(ptyData, text, 'text')))
   handle(IPC.setupAssistantCreate, (e, id: unknown, opts: unknown) => {
     const o = parse(createProjectOpts, opts ?? undefined, 'opts')
-    return c.setupAssistants.create(e.sender.id, parse(setupAssistantId, id, 'id'), o?.createMainBranchFrom ? { createMainBranchFrom: o.createMainBranchFrom } : {})
+    return c.setupAssistants.create(e.sender.id, parse(setupAssistantId, id, 'id'), setupCreateOpts(o))
   })
   handle(IPC.setupAssistantApply, (e, id: unknown, op: unknown) => c.setupAssistants.apply(e.sender.id, parse(setupAssistantId, id, 'id'), parse(draftOp, op, 'op')))
   handle(IPC.setupAssistantCheckTrust, (e, id: unknown) => c.setupAssistants.checkTrust(e.sender.id, parse(setupAssistantId, id, 'id')))
@@ -620,8 +631,14 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     c.compareGitBranches(e.sender.id, parse(z.string().max(1000).nullable(), dir, 'dir'), parse(z.string().min(1).max(200), a, 'a'), parse(z.string().min(1).max(200), b, 'b'))
   )
   handle(IPC.gitFetch, (e) => c.gitFetch(e.sender.id))
-  handle(IPC.subReposScan, (e) => c.subReposScan(e.sender.id))
-  handle(IPC.subReposCheck, (e, repos: unknown) => c.subReposCheck(e.sender.id, parse(subRepoCheckList, repos, 'repos')))
+  handle(IPC.repoSubRepos, (_e, repoPath: unknown, worktreeRoot: unknown) => c.lifecycle.repoSubRepos(parse(absPath, repoPath, 'repoPath'), parse(z.string().max(4000).optional(), worktreeRoot, 'worktreeRoot')))
+  handle(IPC.subRepoAddCheck, (_e, req: unknown) => c.lifecycle.subRepoAddCheck(parse(subRepoAddRequest, req, 'req')))
+  handle(IPC.repoBranchCheck, (_e, req: unknown) => c.lifecycle.repoBranchCheck(parse(repoBranchRequest, req, 'req')))
+  handle(IPC.subReposView, (e) => c.subRepoList(e.sender.id).view())
+  handle(IPC.subReposRescan, (e) => c.subRepoList(e.sender.id).rescan())
+  handle(IPC.subReposRemoveGone, (e, paths: unknown) => c.subRepoList(e.sender.id).removeGone(parse(z.array(subRepoPath).min(1).max(MAX_SUB_REPOS), paths, 'paths')))
+  handle(IPC.subRepoRetry, (e, path: unknown, opts: unknown) => c.subRepoList(e.sender.id).retry(parse(subRepoPath, path, 'path'), parse(z.object({ remote: remoteName.optional(), lastFetch: z.boolean().optional() }).strict(), opts, 'opts')))
+  handle(IPC.subRepoLegacy, (e, path: unknown, create: unknown) => c.subRepoList(e.sender.id).decideLegacy(parse(subRepoPath, path, 'path'), parse(z.boolean(), create, 'create')))
   handle(IPC.taskSubRepos, (e, id: unknown) => c.taskSubRepos(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>
