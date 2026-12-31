@@ -1,4 +1,5 @@
 /** 运行状态的聚合（TK-558）：纯函数。休眠扣除、分桶、分位数、忙碌区间、任务流转。 */
+import { taskFlowStep } from '../../shared/taskFlow'
 import type { FlagshipEvent } from '../../shared/types'
 import type { BusyBucket, BusyTurn, DurationSummary, FlowStats, LatencyStats, NoReplyReason, RunStatsQuery, StatGranularity, StatItem, StatMessage } from '../../shared/runStats'
 
@@ -226,9 +227,6 @@ export function longestTurns(project: string, session: string, intervals: readon
 
 // ---- 任务流转 ----
 
-const STATUS = /状态 (\S+) → ([a-z_]+)/
-const DISPATCH = /^派单 (TK-\d+) →/
-const CLAIM = /^(认领任务|确认接受派单)/
 
 export interface FlowDurations {
   waitDispatch: number[]
@@ -251,7 +249,9 @@ export function flowDurations(events: readonly FlagshipEvent[], from: number, sl
     if (!e.ref?.startsWith('TK-')) continue
     const id = e.ref
     const t = Date.parse(e.ts)
-    const dispatched = DISPATCH.test(e.text) || CLAIM.test(e.text)
+    const step = taskFlowStep(e)
+    // 派出（派单或确认接受）都算「开始派出」，之后才是执行
+    const dispatched = step?.kind === 'dispatch' || step?.kind === 'claim'
     if (e.kind === 'task_created') todo.set(id, t)
     else if (e.kind === 'merge_requested') {
       push(out.execute, running.get(id), t)
@@ -265,7 +265,7 @@ export function flowDurations(events: readonly FlagshipEvent[], from: number, sl
         else if (e.text.includes('驳回')) out.rejected++
       }
     } else if (e.kind === 'task_updated') {
-      const status = STATUS.exec(e.text)?.[2]
+      const status = step?.kind === 'status' ? step.to : undefined
       if (dispatched && !running.has(id)) {
         push(out.waitDispatch, todo.get(id), t)
         todo.delete(id)
@@ -277,7 +277,7 @@ export function flowDurations(events: readonly FlagshipEvent[], from: number, sl
       else if (status === 'blocked' || status === 'cancelled' || status === 'done') {
         todo.delete(id)
         running.delete(id)
-      } else if (e.text.startsWith('收回派单')) {
+      } else if (step?.kind === 'reclaim') {
         running.delete(id)
         todo.set(id, t)
       }
