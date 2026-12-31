@@ -86,6 +86,8 @@ export interface SessionManagerDeps {
   ensureTrusted?: (dir: string) => Promise<void>
   /** worktree 创建后的钩子脚本；缺省时不执行 */
   setup?: WorktreeSetupService
+  /** 启动会话时新建了 worktree（初始化脚本已结束） */
+  onWorktreeCreated?: () => void
   /** 注入每个会话 `--settings` env 的固定条目（PATH/LANG/代理）；不参与 hello 自检。 */
   sessionEnv?: Record<string, string>
   /** 后台会话是否跟随用户配置的状态栏（settings.backgroundStatusLine，默认否；每次启动时读取）。 */
@@ -853,6 +855,7 @@ export class SessionManager extends EventEmitter {
         if (this.deps.setup) {
           // setup.ensure 内部按 cfg.cwd 放宽 requireBranch（agent worktree 可在任意分支）。
           const r = await this.deps.setup.ensure(git, this.deps.project, cfg, resolved)
+          if (r.created) this.deps.onWorktreeCreated?.()
           if (r.setup) {
             await this.reportSetup(role, r.setup)
             // 初始化可能耗时很久：启动宽限从初始化结束后重新计时。

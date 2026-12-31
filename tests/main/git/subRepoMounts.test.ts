@@ -235,3 +235,83 @@ describe('补齐主工作目录里的子仓库', () => {
     expect(dirs).toEqual([{ path: 'libs/web', dir: web(worker), branch: 'develop' }, { path: 'libs/gone', branch: cfg.mainBranch }])
   })
 })
+
+describe('补齐会话目录里的子仓库（TK-706）', () => {
+  /** 加一个 worker，它的目录是主仓库的 worktree，里面还没有子仓库 */
+  const addWorker = (role = 'worker-2'): string => {
+    const dir = join(tmp, 'wts', role)
+    git(repo, 'worktree', 'add', '-q', '--detach', dir)
+    cfg.sessions = [...cfg.sessions, session(role)]
+    return dir
+  }
+  const registered = (): string => git(shared, 'worktree', 'list', '--porcelain')
+
+  both('缺的都补上、游离状态；之后工作分支前进，只有主工作目录里的跟着更新', async () => {
+    const dir = addWorker()
+    const first = at(web(worker))
+    await svc.syncMounts({ reportFilled: true })
+    expect([at(web(dir)), git(web(dir), 'branch', '--show-current'), at(target())]).toEqual([first, '', first])
+    expect(told()).toHaveLength(1)
+    expect(told()[0]).toContain('worker-2：`libs/web`')
+    expect(told()[0]).toContain('主工作目录：`libs/web`')
+    expect(told()[0]).toContain('没有安装依赖')
+    const tip = await advance()
+    await svc.syncMounts()
+    expect([at(web(dir)), at(target())]).toEqual([first, tip])
+    // 都齐全时不说
+    await svc.syncMounts({ reportFilled: true })
+    expect(told()).toHaveLength(1)
+  })
+
+  both('会话目录里已有的内容和提交完全不变', async () => {
+    const dir = addWorker()
+    const before = at(web(worker))
+    await writeFile(join(web(worker), 'a.txt'), '改到一半\n')
+    await mkdir(web(dir), { recursive: true })
+    await writeFile(join(web(dir), 'mine.txt'), '别动\n')
+    await advance()
+    await svc.syncMounts()
+    await svc.syncMounts()
+    expect([at(web(worker)), await readFile(join(web(worker), 'a.txt'), 'utf8')]).toEqual([before, '改到一半\n'])
+    expect([await readFile(join(web(dir), 'mine.txt'), 'utf8'), existsSync(join(web(dir), '.git'))]).toEqual(['别动\n', false])
+    expect(told()).toHaveLength(1)
+    expect(told()[0]).toContain('worker-2 目录里的子仓库 `libs/web`：目标位置已有其他内容')
+  })
+
+  it('没有工作分支、找不到共用仓库：逐个写明，其余照常补', async () => {
+    const dir = addWorker()
+    await init(join(tmp, 'wts', 'worker-1', 'libs', 'own'))
+    cfg.subRepos = [{ path: 'libs/gone' }, { path: 'libs/own' }, { path: 'libs/web' }]
+    await svc.syncMounts()
+    expect(existsSync(join(web(dir), 'a.txt'))).toBe(true)
+    expect(told().join('\n')).toContain('worker-2 目录里的子仓库 `libs/gone`：缺少它，但找不到共用的仓库')
+    cfg.subRepos = [{ path: 'libs/web', branch: 'nope' }]
+    await rm(web(dir), { recursive: true })
+    await svc.syncMounts()
+    expect(told().at(-1)).toContain('没有工作分支 nope')
+    expect(existsSync(web(dir))).toBe(false)
+  })
+
+  it('目录不存在、或还不是 git 工作区：跳过', async () => {
+    cfg.sessions = [...cfg.sessions, session('worker-9')]
+    await svc.syncMounts()
+    expect([existsSync(join(tmp, 'wts', 'worker-9')), events]).toEqual([false, []])
+    expect(existsSync(web(join(tmp, 'wts', 'reviewer')))).toBe(true)
+  })
+
+  it('删除项目：补建的不留 worktree 登记；里面有改动时照常拦下', async () => {
+    const dir = addWorker()
+    await svc.syncMounts()
+    await writeFile(join(web(dir), 'a.txt'), '改了\n')
+    const blocked = await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
+    expect([blocked.items.some((i) => !i.ok && i.target === dir), existsSync(join(web(dir), 'a.txt'))]).toEqual([true, true])
+
+    git(web(dir), 'checkout', '-q', '--', 'a.txt')
+    await mkdir(data, { recursive: true })
+    await svc.syncMounts()
+    await rm(join(dir, 'libs'), { recursive: true })
+    await svc.syncMounts()
+    await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
+    expect([existsSync(dir), registered().includes(web(dir))]).toEqual([false, false])
+  })
+})

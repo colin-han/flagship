@@ -6,7 +6,7 @@ import { subRepoBranch, unregisteredSubRepos, type SubRepoCandidate, type SubRep
 import { findNestedRepos } from '../git/gitStatus'
 import type { GitResultFn } from '../git/integrationDir'
 import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type SubRepoPlaces } from '../git/subRepoMerge'
-import { MOUNTS_FILE, syncSubRepoMounts, type MountRecord } from '../git/subRepoMounts'
+import { fillSessionSubRepos, MOUNTS_FILE, syncSubRepoMounts, type MountRecord, type SyncResult } from '../git/subRepoMounts'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
 
@@ -44,9 +44,9 @@ export class SubRepoService {
 
   constructor(private readonly d: SubRepoServiceDeps) {}
 
-  private async sessionDirs(): Promise<Array<{ role: string; dir: string }>> {
+  private async sessionDirs(): Promise<Array<{ role: string; name: string; dir: string }>> {
     const own = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree')
-    return Promise.all(own.map(async (s) => ({ role: s.role, dir: await this.d.sessionDir(s) })))
+    return Promise.all(own.map(async (s) => ({ role: s.role, name: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))
   }
 
   private async places(): Promise<SubRepoPlaces> {
@@ -71,12 +71,10 @@ export class SubRepoService {
     const { mainBranch } = this.d.cfg()
     // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
-    const [places, workers] = await Promise.all([this.places(), Promise.all(workerSessions.map(async (s) => ({ role: s.role, dir: await this.d.sessionDir(s) })))])
+    const [places, workers] = await Promise.all([this.places(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
+    const all = repos.map((r) => ({ path: r.path, ...(r.branch?.trim() ? { branch: r.branch.trim() } : {}) }))
     const out: SubRepoRegistrationCheck[] = []
-    for (const r of repos) {
-      const branch = r.branch?.trim()
-      out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, { path: r.path, ...(branch ? { branch } : {}) }, mainBranch)) })
-    }
+    for (const r of all) out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, r, mainBranch, all)) })
     return out
   }
 
@@ -138,38 +136,72 @@ export class SubRepoService {
     return out
   }
 
-  /** 主工作目录里缺的子仓库挂上，app 挂的更新到工作分支最新（TK-667）。失败只提示，不抛错。 */
-  syncMounts(): Promise<void> {
-    this.syncing = this.syncing.then(() => this.sync()).catch((e: unknown) => this.d.log?.(`[子仓库] 同步主工作目录失败：${e instanceof Error ? e.message : String(e)}`))
+  /**
+   * 主工作目录和各会话目录里缺的子仓库补上，主工作目录里 app 挂的更新到工作分支最新（TK-667 / TK-706）。
+   * 失败只提示，不抛错。reportFilled（保存登记后）：连补了哪些也说明。
+   */
+  syncMounts(o: { reportFilled?: boolean } = {}): Promise<void> {
+    this.syncing = this.syncing.then(() => this.sync(o.reportFilled === true)).catch((e: unknown) => this.d.log?.(`[子仓库] 同步失败：${e instanceof Error ? e.message : String(e)}`))
     return this.syncing
   }
 
-  private async sync(): Promise<void> {
+  private async sync(reportFilled: boolean): Promise<void> {
     if (!this.d.cfg().subRepos?.length) return
     const file = join(this.d.dir, MOUNTS_FILE)
     const saved = await readFile(file, 'utf8').then((t) => JSON.parse(t) as { mounts?: MountRecord[]; told?: Record<string, string> }, () => ({}) as { mounts?: MountRecord[]; told?: Record<string, string> })
     const save = (mounts: readonly MountRecord[], told: Record<string, string>): Promise<void> => writeFileAtomic(file, `${JSON.stringify({ mounts, told }, null, 2)}\n`)
     let mounts = saved.mounts ?? []
-    let problems: Record<string, string>
+    /** 目录名 → 这次补了哪些 */
+    const filled: Array<{ where: string; paths: string[] }> = []
+    const problems: Array<{ key: string; text: string }> = []
+    const collect = (where: string, key: (path: string) => string, label: (path: string) => string, r: SyncResult): void => {
+      mounts = [...mounts.filter((m) => !r.mounts.some((n) => n.dir === m.dir)), ...r.mounts]
+      if (r.mounts.length > 0) filled.push({ where, paths: r.mounts.map((m) => m.path) })
+      for (const [path, problem] of Object.entries(r.problems)) problems.push({ key: key(path), text: `${label(path)}：${problem}` })
+    }
+
+    // 会话目录只补缺的，不用等主工作目录的锁
+    for (const s of this.d.cfg().sessions.filter((x) => x.cwd === 'worktree')) {
+      const name = s.displayName ?? s.role
+      try {
+        const { subRepos, mainBranch } = this.d.cfg()
+        const r = await fillSessionSubRepos(this.d.git, { root: await this.d.sessionDir(s), all: subRepos ?? [], mainBranch, places: await this.places() })
+        collect(name, (p) => `${s.role}:${p}`, (p) => `${name} 目录里的子仓库 \`${p}\``, r)
+        if (r.mounts.length > 0) await save(mounts, saved.told ?? {})
+      } catch (e) {
+        problems.push({ key: `${s.role}:`, text: `${name} 目录的子仓库这次没有补建：${e instanceof Error ? e.message : String(e)}` })
+      }
+    }
+
     try {
-      problems = await this.d.lock(async () => {
+      await this.d.lock(async () => {
         const { subRepos, mainBranch } = this.d.cfg()
         const main = await this.d.mainDir()
-        if (!subRepos?.length || !(await stat(main).then((s) => s.isDirectory(), () => false))) return {}
+        if (!subRepos?.length || !(await stat(main).then((s) => s.isDirectory(), () => false))) return
         const r = await syncSubRepoMounts(this.d.git, { main, all: subRepos, mainBranch, places: await this.places() })
-        mounts = [...mounts.filter((m) => !r.mounts.some((n) => n.dir === m.dir)), ...r.mounts]
+        collect('主工作目录', (p) => p, (p) => `主工作目录里的子仓库 \`${p}\``, r)
         // 在锁里就记下：中途退出也知道挂过哪些
         await save(mounts, saved.told ?? {})
-        return r.problems
       })
     } catch (e) {
-      problems = { '': e instanceof Error ? e.message : String(e) }
+      problems.push({ key: '', text: `主工作目录的子仓库这次没有同步：${e instanceof Error ? e.message : String(e)}` })
     }
-    for (const [path, problem] of Object.entries(problems)) {
-      if (saved.told?.[path] === problem) continue
-      await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'warn', text: path === '' ? `主工作目录的子仓库这次没有同步：${problem}` : `主工作目录里的子仓库 \`${path}\`：${problem}` })
+
+    await this.report(reportFilled ? filled : [], problems.filter((p) => saved.told?.[p.key] !== p.text))
+    const told = Object.fromEntries(problems.map((p) => [p.key, p.text]))
+    if (mounts.length > 0 || problems.length > 0 || saved.told) await save(mounts, told)
+  }
+
+  /** 在主入口说明一次：补了哪些、哪些没补成；都没有时不说。 */
+  private async report(filled: ReadonlyArray<{ where: string; paths: string[] }>, problems: ReadonlyArray<{ text: string }>): Promise<void> {
+    if (filled.length === 0 && problems.length === 0) return
+    const lines: string[] = []
+    if (filled.length > 0) {
+      lines.push('已补建缺的子仓库（停在工作分支的最新提交）：', ...filled.map((f) => `- ${f.where}：${f.paths.map((p) => `\`${p}\``).join('、')}`), '补建的仓库没有安装依赖，需要时重跑 worktree 初始化脚本。')
+      if (problems.length > 0) lines.push('', '这些没有处理成：')
     }
-    if (mounts.length > 0 || Object.keys(problems).length > 0 || saved.told) await save(mounts, problems)
+    lines.push(...(filled.length === 0 && problems.length === 1 ? [problems[0]?.text ?? ''] : problems.map((p) => `- ${p.text}`)))
+    await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: problems.length > 0 ? 'warn' : 'info', text: lines.join('\n') })
   }
 
   private async notified(): Promise<string[]> {

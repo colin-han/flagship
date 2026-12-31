@@ -31,6 +31,8 @@ export interface SubRepoCandidate {
 export interface SubRepoRegistrationCheck {
   path: string
   problems: string[]
+  /** 缺这个仓库、保存后会自动补建的 worker 目录（TK-706） */
+  willMount?: string[]
   /** 查不了的原因（不当作没问题） */
   unknown?: string
 }

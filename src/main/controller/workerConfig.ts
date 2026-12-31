@@ -263,6 +263,8 @@ export class WorkerConfigService {
     ctx.sessions.addSession(session)
     if (ensured.setup) await ctx.sessions.reportSetup(role, ensured.setup)
     await this.applyConfig(ctx, saved)
+    // 新建的 worktree 里补齐登记过的子仓库（TK-706）
+    if (ensured.created) void ctx.subRepos.syncMounts()
     void this.h.settingsOps.recordCustomModel(session.model) // TK-217：非预设模型记入"用过的自定义模型"
     // 启动失败（如 claude 异常）体现在会话状态上，不回滚配置：用户可在界面重启或删除。
     await ctx.sessions.start(role)
@@ -357,7 +359,7 @@ export class WorkerConfigService {
     })
     ctx.sessions.setProjectSettings(saved)
     await this.applyConfig(ctx, saved)
-    if (patch.subRepos !== undefined) void ctx.subRepos.syncMounts()
+    if (patch.subRepos !== undefined) void ctx.subRepos.syncMounts({ reportFilled: true })
     for (const k of toggled) await this.h.roleSwitch.changed(ctx, k, USER)
     // 项目引用的 Profile 变了（TK-278）：绑定槽位的运行中会话按新引用标记重启，并写时间线
     if (patch.modelProfile !== undefined && (patch.modelProfile === null || patch.modelProfile === '' ? prevProfile !== undefined : patch.modelProfile !== prevProfile)) {
