@@ -28,7 +28,7 @@ function fakeExec(result: { stdout?: string; stderr?: string; code?: number }): 
 describe('claude cli start', () => {
   it('start parses bg id and uses binary, session cwd', async () => {
     const { exec, calls } = fakeExec({ stdout: 'backgrounded · 8ed47b5b · flagship-triage\n' })
-    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const cli = createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec })
     expect(await cli.start(spec)).toEqual({ bgId: '8ed47b5b' })
     expect(calls[0].cmd).toBe('/bin/claude')
     expect(calls[0].opts.cwd).toBe('/work/dir')
@@ -37,21 +37,21 @@ describe('claude cli start', () => {
 
   it('start throws with stderr on unexpected output', async () => {
     const { exec } = fakeExec({ stderr: 'Workspace not trusted. Run `claude` once', code: 1 })
-    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const cli = createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec })
     await expect(cli.start(spec)).rejects.toThrow(/Workspace not trusted/)
     await expect(cli.start(spec)).rejects.toThrow(/启动/)
   })
 
   it('start gives trust guidance on Workspace not trusted', async () => {
     const { exec } = fakeExec({ stderr: 'Workspace not trusted. Run `claude` in /r once', code: 1 })
-    await expect(createClaudeCli({ binary: '/bin/claude', exec }).start(spec)).rejects.toThrow(/运行一次 `claude`.*Workspace not trusted/s)
+    await expect(createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec }).start(spec)).rejects.toThrow(/运行一次 `claude`.*Workspace not trusted/s)
   })
 
   it('start passes cleaned env to exec', async () => {
     process.env.ANTHROPIC_BASE_URL = 'https://leak'
     try {
       const { exec, calls } = fakeExec({ stdout: 'backgrounded · id1 · n' })
-      await createClaudeCli({ binary: '/bin/claude', exec }).start(spec)
+      await createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec }).start(spec)
       expect(calls[0].opts.env.ANTHROPIC_BASE_URL).toBeUndefined()
       expect(calls[0].opts.env.TERM).toBeDefined()
     } finally {
@@ -68,7 +68,7 @@ describe('claude cli start', () => {
       HOME: '/Users/u',
       CLAUDE_CODE_SESSION_ID: 'x'
     }
-    const cli = createClaudeCli({ binary: '/bin/claude', exec, baseEnv })
+    const cli = createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec, baseEnv })
     await cli.start(spec)
     await cli.stop('id1')
     calls.length = 1 // listAlive output is not JSON here; only check start/stop calls
@@ -84,10 +84,10 @@ describe('claude cli start', () => {
 describe('claude cli stop/listAlive', () => {
   it('stop runs claude stop <id> and throws on failure', async () => {
     const ok = fakeExec({ stdout: 'stopped x' })
-    await createClaudeCli({ binary: '/bin/claude', exec: ok.exec }).stop('x')
+    await createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec: ok.exec }).stop('x')
     expect(ok.calls[0].args).toEqual(['stop', 'x'])
     const bad = fakeExec({ stderr: 'nope', code: 1 })
-    await expect(createClaudeCli({ binary: '/bin/claude', exec: bad.exec }).stop('x')).rejects.toThrow(/nope/)
+    await expect(createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec: bad.exec }).stop('x')).rejects.toThrow(/nope/)
   })
 
   it('listAlive filters by ALIVE rule', async () => {
@@ -98,14 +98,14 @@ describe('claude cli stop/listAlive', () => {
       { id: 'd', sessionId: 's4', kind: 'background', pid: 5, status: 'waiting', cwd: '/x' }
     ])
     const { exec, calls } = fakeExec({ stdout: json })
-    const alive = await createClaudeCli({ binary: '/bin/claude', exec }).listAlive()
+    const alive = await createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec }).listAlive()
     expect(alive.map((e) => e.id)).toEqual(['a', 'd'])
     expect(calls[0].args).toEqual(['agents', '--json'])
   })
 
   it('listAlive throws on bad json / non-zero exit', async () => {
-    await expect(createClaudeCli({ binary: 'c', exec: fakeExec({ stdout: 'oops' }).exec }).listAlive()).rejects.toThrow()
-    await expect(createClaudeCli({ binary: 'c', exec: fakeExec({ stderr: 'e', code: 2 }).exec }).listAlive()).rejects.toThrow(/e/)
+    await expect(createClaudeCli({ settingsDir: '/nonexistent/settings', binary: 'c', exec: fakeExec({ stdout: 'oops' }).exec }).listAlive()).rejects.toThrow()
+    await expect(createClaudeCli({ settingsDir: '/nonexistent/settings', binary: 'c', exec: fakeExec({ stderr: 'e', code: 2 }).exec }).listAlive()).rejects.toThrow(/e/)
   })
 })
 
@@ -199,7 +199,7 @@ describe('defaultExec', () => {
 describe('claude cli probe（TK-63）', () => {
   it('claude -p ping 带该 profile 的 --settings env（与会话启动同一套），成功返回 ok', async () => {
     const { exec, calls } = fakeExec({ stdout: 'pong' })
-    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const cli = createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec })
     const r = await cli.probe?.({ name: 'my-proxy', set: { ANTHROPIC_BASE_URL: 'https://p.example', ANTHROPIC_AUTH_TOKEN: 'tok-1' }, clear: ['ANTHROPIC_API_KEY'] })
     expect(r).toEqual({ ok: true })
     expect(calls).toHaveLength(1)
@@ -211,7 +211,7 @@ describe('claude cli probe（TK-63）', () => {
 
   it('非零退出：返回 ok=false 与首行摘要（不包含参数里的凭据）', async () => {
     const { exec } = fakeExec({ stderr: 'Invalid API key · Please run /login\nmore details', code: 1 })
-    const cli = createClaudeCli({ binary: '/bin/claude', exec })
+    const cli = createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec })
     const r = await cli.probe?.({ name: 'my-proxy', set: { ANTHROPIC_AUTH_TOKEN: 'tok-secret' }, clear: [] })
     expect(r).toEqual({ ok: false, detail: '退出码 1：Invalid API key · Please run /login' })
     expect(JSON.stringify(r)).not.toContain('tok-secret')
@@ -219,7 +219,7 @@ describe('claude cli probe（TK-63）', () => {
 
   it('没有输出时只报退出码', async () => {
     const { exec } = fakeExec({ code: 2 })
-    const r = await createClaudeCli({ binary: '/bin/claude', exec }).probe?.({ name: 'x', set: {}, clear: [] })
+    const r = await createClaudeCli({ settingsDir: '/nonexistent/settings', binary: '/bin/claude', exec }).probe?.({ name: 'x', set: {}, clear: [] })
     expect(r).toEqual({ ok: false, detail: '退出码 2' })
   })
 })

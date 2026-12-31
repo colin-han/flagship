@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { sessionSettingsDir, sessionSettingsPath } from '../../../src/main/session/settingsFile'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
 import { BUILTIN_PROFILES, configureProfiles, type StartSpec } from '../../../src/main/session/modelProvider'
@@ -181,6 +182,20 @@ describe('SessionManager', () => {
     await chmod(sessionsFile(), 0o644)
     await m.removeSession('worker-1')
     expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
+  })
+
+  it('removeSession 同时删掉这个会话带密钥的设置文件，别的会话的保留', async () => {
+    const m = make()
+    await m.start('triage')
+    await m.start('worker-1')
+    const dir = sessionSettingsDir(paths.dataDir)
+    await mkdir(dir, { recursive: true })
+    const [gone, kept] = [sessionSettingsPath(dir, starts[1].name), sessionSettingsPath(dir, starts[0].name)]
+    await writeFile(gone, '{}')
+    await writeFile(kept, '{}')
+    await m.removeSession('worker-1')
+    await expect(stat(gone)).rejects.toThrow()
+    expect((await stat(kept)).isFile()).toBe(true)
   })
 
   it('trusts repo for repo cwd and ensures worktree + trust for worktree cwd', async () => {

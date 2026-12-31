@@ -1,6 +1,7 @@
 import { spawn as spawnChild } from 'node:child_process'
 import { homedir } from 'node:os'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from '../session/claudeCli'
+import { sessionSettingsDir } from '../session/settingsFile'
 import { cleanEnv } from '../session/modelProvider'
 import type { PtyProcess } from '../session/ptyHub'
 import type { ChatProcess } from '../project/setupAssistant'
@@ -48,7 +49,7 @@ export class ClaudeRuntimeService {
   }
 
   cli(): ClaudeCli {
-    this.cliInstance ??= this.h.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.h.baseEnv })
+    this.cliInstance ??= this.h.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.h.baseEnv, settingsDir: sessionSettingsDir(this.h.deps.paths.dataDir) })
     return this.cliInstance
   }
 
