@@ -3856,7 +3856,7 @@ __metadata:
     lowlight: "npm:^3.3.0"
     lucide-react: "npm:^1.73.0"
     memfs: "npm:4.80.1"
-    mermaid: "npm:^11.17.2"
+    mermaid: "patch:mermaid@npm%3A11.17.2#~/patches/mermaid-npm-11.17.2-97875ab19c.patch"
     node-pty: "patch:node-pty@npm%3A1.1.0#~/patches/node-pty-npm-1.1.0-5cca56bd14.patch"
     pinyin-pro: "npm:^3.29.5"
     proper-lockfile: "npm:^4.1.2"
@@ -5298,7 +5298,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mermaid@npm:^11.17.2":
+"mermaid@npm:11.17.2":
   version: 11.17.2
   resolution: "mermaid@npm:11.17.2"
   dependencies:
@@ -5325,6 +5325,36 @@ __metadata:
     ts-dedent: "npm:^2.2.0"
     uuid: "npm:^11.1.0 || ^12 || ^13 || ^14.0.0"
   checksum: 10c0/2381b991b2cb131abb9ac925a7cc05f17454968cb480ac28d95f12aeb14fd5bb7b9d101c50388e07f1862a2255594ab722216b3e75c45a3aab04416061dbdf77
+  languageName: node
+  linkType: hard
+
+"mermaid@patch:mermaid@npm%3A11.17.2#~/patches/mermaid-npm-11.17.2-97875ab19c.patch":
+  version: 11.17.2
+  resolution: "mermaid@patch:mermaid@npm%3A11.17.2#~/patches/mermaid-npm-11.17.2-97875ab19c.patch::version=11.17.2&hash=37f84e"
+  dependencies:
+    "@braintree/sanitize-url": "npm:^7.1.2"
+    "@iconify/utils": "npm:^3.0.2"
+    "@mermaid-js/parser": "npm:^1.2.1"
+    "@types/d3": "npm:^7.4.3"
+    "@upsetjs/venn.js": "npm:^2.0.0"
+    cytoscape: "npm:^3.34.0"
+    cytoscape-cose-bilkent: "npm:^4.1.0"
+    cytoscape-fcose: "npm:^2.2.0"
+    d3: "npm:^7.9.0"
+    d3-sankey: "npm:^0.12.3"
+    dagre-d3-es: "npm:7.0.14"
+    dayjs: "npm:^1.11.21"
+    dompurify: "npm:^3.3.3"
+    es-toolkit: "npm:^1.45.1"
+    fastdom: "npm:1.0.12"
+    katex: "npm:^0.16.47"
+    khroma: "npm:^2.1.0"
+    marked: "npm:^16.3.0"
+    roughjs: "npm:^4.6.6"
+    stylis: "npm:^4.3.6"
+    ts-dedent: "npm:^2.2.0"
+    uuid: "npm:^11.1.0 || ^12 || ^13 || ^14.0.0"
+  checksum: 10c0/6f6e659143f3860c4653967c8629d1c0f187eba00966b78581f835d6caf6c520669adfecfdda8ffa0e2f07cf933b67cf4f10a005a24e3dc76146523ce74d8576
   languageName: node
   linkType: hard
 
