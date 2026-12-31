@@ -11,6 +11,8 @@ export interface ChangedFile {
   text: string
   /** 改动行的行号 */
   lines: Set<number>
+  /** 命中密钥清单：只有文件名，内容不给审查看 */
+  withheld?: true
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
@@ -55,7 +57,7 @@ export function parseDiff(diff: string, prefix = ''): ChangedFile[] {
     }
     const note = deleted ? '（整个文件被删除，行号是删除前的）' : head < 0 ? '（没有可显示的文本改动）' : ''
     // 只读 agent 读不了的文件，改动里的内容也不给
-    if (isSecretPath(own)) files.push({ path, text: `=== ${path} （密钥或凭据文件，内容不提供）`, lines })
+    if (isSecretPath(own)) files.push({ path, text: `=== ${path} （密钥或凭据文件，内容不提供）`, lines, withheld: true })
     else files.push({ path, text: [`=== ${path} ${note}`.trimEnd(), ...out].join('\n'), lines })
   }
   return files

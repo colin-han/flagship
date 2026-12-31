@@ -55,6 +55,13 @@ export class GitReader {
     return sha
   }
 
+  /** 当前分支与本地、远端分支，每个附最新提交。 */
+  async branches(): Promise<string> {
+    const current = await this.git(this.cwd, ['symbolic-ref', '--short', '--quiet', 'HEAD']).then((o) => o.trim(), () => '')
+    const list = (await this.git(this.cwd, ['for-each-ref', '--format=%(refname:short)  %(objectname:short) %(committerdate:iso-strict-local)  %(subject)', 'refs/heads', 'refs/remotes'])).trimEnd()
+    return `当前分支：${current || '（游离 HEAD）'}\n\n${list || '（还没有任何提交）'}`
+  }
+
   async log(i: GitLogInput): Promise<string> {
     const sha = await this.resolve(i.ref ?? 'HEAD')
     const args = ['log', '--no-color', '--no-ext-diff', '--no-textconv', '--date=iso-strict-local', '--format=%h %ad %an%n  %s', `--max-count=${Math.min(Math.max(1, Math.floor(i.limit ?? 30)), 300)}`]
