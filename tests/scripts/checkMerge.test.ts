@@ -135,17 +135,19 @@ describe('yarn check:merge', () => {
     writeFileSync(join(bin, 'yarn'), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in ${failOn}) echo "具体原因：$1"; exit 3;; esac\n`)
     chmodSync(join(bin, 'yarn'), 0o755)
     // 主工作分支指到不存在的名字：取不到改动，耗时测试全跑，结果不随当前分支变化
-    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch', FLAGSHIP_TIMINGS_DIR: join(tmp, 'timings') } })
+    const p = spawnSync(process.execPath, [join(ROOT, 'scripts/check-merge.mjs'), ...args], { cwd: tmp, encoding: 'utf8', env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}`, FLAGSHIP_CHECK_BASE: 'no-such-branch', FLAGSHIP_TIMINGS_DIR: join(tmp, 'timings'), FLAGSHIP_TEST_MODE: '1', FLAGSHIP_DEPS_ROOT: tmp } })
     return { code: p.status, out: p.stdout, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
   }
 
   it('全部通过：lint、两项类型检查、全部普通测试、耗时测试，退出码 0', () => {
     const r = run('none')
     expect(r.code).toBe(0)
-    expect(r.calls.slice(0, 3).sort()).toEqual(['lint', 'tsc --noEmit -p tsconfig.node.json', 'tsc --noEmit -p tsconfig.web.json'])
-    expect(r.calls[3]).toBe('vitest run --project unit')
-    expect(r.calls[4]).toMatch(/^vitest run --project real-process tests\/.*tests\/main\/git\/appMerger\.test\.ts/)
-    expect(r.calls).toHaveLength(5)
+    // 先核对依赖（这里没有安装记录，所以会安装一次），再并行跑 lint 与两项类型检查
+    expect(r.calls[0]).toBe('install --immutable')
+    expect(r.calls.slice(1, 4).sort()).toEqual(['lint', 'tsc --noEmit -p tsconfig.node.json', 'tsc --noEmit -p tsconfig.web.json'])
+    expect(r.calls[4]).toBe('vitest run --project unit')
+    expect(r.calls[5]).toMatch(/^vitest run --project real-process tests\/.*tests\/main\/git\/appMerger\.test\.ts/)
+    expect(r.calls).toHaveLength(6)
     expect(r.out).toContain('全部运行，因为取不到改动列表')
     expect(r.out).toContain('全部通过')
     const [record] = readRecords(join(tmp, 'timings'))
@@ -157,10 +159,10 @@ describe('yarn check:merge', () => {
     expect(r.code).toBe(1)
     expect(r.out).toContain('===== 类型检查（界面） =====\n具体原因：tsc')
     expect(r.out.trim().split('\n').at(-1)).toBe('[check:merge] 失败：类型检查（界面）')
-    expect(r.calls).toHaveLength(3)
+    expect(r.calls).toHaveLength(4) // 安装依赖 + lint + 两项类型检查
   }, T)
 
-  it.each([['*unit*', '普通测试', 4], ['*real-process*', '耗时测试', 5]])('测试失败（%s）：退出码 1，指出是「%s」', (on, name, calls) => {
+  it.each([['*unit*', '普通测试', 5], ['*real-process*', '耗时测试', 6]])('测试失败（%s）：退出码 1，指出是「%s」', (on, name, calls) => {
     const r = run(on, ...[])
     expect(r.code).toBe(1)
     expect(r.out).toContain('具体原因：vitest')
@@ -171,5 +173,19 @@ describe('yarn check:merge', () => {
   it('参数写错：退出码 2，什么都不跑', () => {
     const r = run('none', '--relatd')
     expect([r.code, r.calls]).toEqual([2, []])
+  }, T)
+
+  it.each([['--list'], ['--names']])('%s 只列出，不核对、不安装依赖', (flag) => {
+    const r = run('none', flag)
+    expect(r.code).toBe(0)
+    expect(r.calls.filter((c) => c.startsWith('install'))).toEqual([])
+  }, T)
+
+  it('依赖安装失败：退出码 1，指出是「依赖安装」并附输出，不跑检查', () => {
+    const r = run('install*')
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('===== 依赖安装（还没有安装记录）=====\n具体原因：install')
+    expect(r.out.trim().split('\n').at(-1)).toBe('[check:merge] 失败：依赖安装')
+    expect(r.calls).toEqual(['install --immutable'])
   }, T)
 })

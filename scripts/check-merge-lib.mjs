@@ -60,6 +60,9 @@ export const PATH_TESTS = {
   // 逻辑由普通测试直接 import 覆盖，耗时测试跑一遍接线
   'scripts/worktree-setup-lib.mjs': ['tests/scripts/worktreeSetupScript.test.ts'],
   'scripts/worktree-setup-lib.d.mts': [],
+  // 逻辑由普通测试直接 import 覆盖（tests/scripts/depsCheck.test.ts）
+  'scripts/deps-check-lib.mjs': [],
+  'scripts/deps-check-lib.d.mts': [],
   'scripts/spikes/attach-spike.ts': []
 }
 
