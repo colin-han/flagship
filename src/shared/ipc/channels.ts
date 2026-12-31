@@ -218,6 +218,7 @@ export const IPC = {
   subReposRemoveGone: 'flagship:subReposRemoveGone',
   subRepoRetry: 'flagship:subRepoRetry',
   subRepoLegacy: 'flagship:subRepoLegacy',
+  subRepoConvert: 'flagship:subRepoConvert',
   taskSubRepos: 'flagship:taskSubRepos',
   appMergeView: 'flagship:appMergeView',
   appMergeLog: 'flagship:appMergeLog',

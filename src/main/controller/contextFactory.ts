@@ -414,6 +414,8 @@ export class ContextFactory {
     ctx.subRepos = new SubRepoService({
       blocked: (path) => ctx.subRepoList.blocked(path),
       gate: this.h.setup.gate,
+      busy: (s) => ['busy', 'waiting', 'starting'].includes(sessions.list().find((r) => r.role === s.role)?.status ?? ''),
+      mergeDir: async () => (appMergeOn() ? mergeDir.locate() : undefined),
       active: () => ctx.activated,
       cfg: () => ctx.cfg,
       dir,
@@ -442,7 +444,7 @@ export class ContextFactory {
         const main = (await integrationLocation()).dir
         const known = new Set([main, ...own.map((o) => o.dir)])
         // 合并目录、父任务目录等 app 自己建的
-        const rest = (await readdir(ctx.cfg.worktreeRoot, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => ({ name: e.name, dir: join(ctx.cfg.worktreeRoot, e.name) })).filter((e) => !known.has(e.dir))
+        const rest = (await readdir(ctx.cfg.worktreeRoot, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => ({ name: e.name, dir: join(ctx.cfg.worktreeRoot, e.name) })).filter((e) => !known.has(e.dir))
         return [{ name: '主工作目录', dir: main }, ...own, ...rest]
       },
       checkDirs: (list) => ctx.subRepos.checkDirs(list),

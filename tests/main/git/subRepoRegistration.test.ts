@@ -34,9 +34,11 @@ function stubGit(s: Stub): GitResultFn {
     }
     if (args[0] === 'rev-parse' && args.includes('--verify')) {
       const ref = String(args[args.length - 1])
-      const branch = ref.replace('refs/heads/', '')
+      const branch = ref.replace('refs/heads/', '').replace('^{commit}', '')
       return s.branches.get(cwd)?.has(branch) ? { code: 0, stdout: 'abc\n', stderr: '' } : { code: 1, stdout: '', stderr: '' }
     }
+    // 没有远端
+    if (args[0] === 'symbolic-ref') return { code: 1, stdout: '', stderr: '' }
     throw new Error(`假 git 没有准备：${args.join(' ')}`)
   }
 }

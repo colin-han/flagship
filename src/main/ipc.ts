@@ -639,6 +639,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.subReposRemoveGone, (e, paths: unknown) => c.subRepoList(e.sender.id).removeGone(parse(z.array(subRepoPath).min(1).max(MAX_SUB_REPOS), paths, 'paths')))
   handle(IPC.subRepoRetry, (e, path: unknown, opts: unknown) => c.subRepoList(e.sender.id).retry(parse(subRepoPath, path, 'path'), parse(z.object({ remote: remoteName.optional(), lastFetch: z.boolean().optional() }).strict(), opts, 'opts')))
   handle(IPC.subRepoLegacy, (e, path: unknown, create: unknown) => c.subRepoList(e.sender.id).decideLegacy(parse(subRepoPath, path, 'path'), parse(z.boolean(), create, 'create')))
+  handle(IPC.subRepoConvert, (e, path: unknown, role: unknown) => c.subRepoConvert(e.sender.id, parse(subRepoPath, path, 'path'), parse(z.string().min(1).max(200), role, 'role')))
   handle(IPC.taskSubRepos, (e, id: unknown) => c.taskSubRepos(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.markTaskReleased, (e, id: unknown) => c.markTaskReleased(e.sender.id, parse(z.string().regex(/^TK-\d+$/), id, 'taskId')))
   handle(IPC.updateTaskDispatch, (e, id: unknown, patch: unknown) =>

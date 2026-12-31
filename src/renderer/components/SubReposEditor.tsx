@@ -30,6 +30,33 @@ function LegacyDecision({ path, legacy, mainBranch, disabled, onDecide }: { path
   )
 }
 
+/** 会话目录里是独立克隆的：列出来，确认后换成 worktree */
+function CloneList({ path, clones, disabled, onConvert }: { path: string; clones: Array<{ role: string; name: string }>; disabled: boolean; onConvert: (role: string) => void }): React.JSX.Element {
+  const [asking, setAsking] = useState<string | null>(null)
+  return (
+    <div className="hint warn sub-repo-clones" data-testid="sub-repo-clones">
+      <div>这些会话目录里的它是独立克隆，里面的提交 app 合不了。可以换成 worktree，工作区里的文件不会变。</div>
+      {clones.map((c) => (
+        <div key={c.role}>
+          <div className="row">
+            <span>{c.name}</span>
+            {asking === c.role ? null : <button type="button" className="btn small" disabled={disabled} aria-label={`把 ${c.name} 的 ${path} 换成 worktree`} onClick={() => setAsking(c.role)}>换成 worktree</button>}
+          </div>
+          {asking === c.role ? (
+            <div role="alertdialog" aria-label={`确认把 ${c.name} 的 ${path} 换成 worktree`}>
+              <div>app 先把里面还没有的提交取到仓库目录的那份里并核对，再换。有没提交的改动、有 git stash 或取不全时不换。换下来的 .git 会留一份备份。</div>
+              <div className="row">
+                <button type="button" className="btn small primary" disabled={disabled} onClick={() => { setAsking(null); onConvert(c.role) }}>确认更换</button>
+                <button type="button" className="btn small" disabled={disabled} onClick={() => setAsking(null)}>先不动</button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** 重新扫描后少了的：先说明影响，确认后才移出列表 */
 function GoneConfirm({ gone, disabled, onRemove, onCancel }: { gone: GoneSubRepo[]; disabled: boolean; onRemove: () => void; onCancel: () => void }): React.JSX.Element {
   return (
@@ -105,6 +132,7 @@ export function SubReposEditor({ project, value, disabled, onChange }: { project
       setMessage([r.added.length > 0 ? `已加入：${r.added.join('、')}` : '没有多出来的', ...(r.gone.length > 0 ? [] : ['也没有少的'])].join('，'))
     })
   const off = disabled || busy !== null
+  const isSaved = (path: string): boolean => project.subRepos?.some((x) => x.path === path) === true
   const { mainBranch } = project
   return (
     <div className="sub-repos" data-testid="sub-repos-editor">
@@ -116,9 +144,9 @@ export function SubReposEditor({ project, value, disabled, onChange }: { project
             <div className="sub-repo-row">
               <span className="mono">{r.path}</span>
               <span className="hint">{r.manual ? '手工添加' : '自动找到'}</span>
-              {r.manual ? <button type="button" className="btn small" disabled={off} aria-label={`移除 ${r.path}`} onClick={() => onChange(value.filter((x) => x.path !== r.path))}>移除</button> : null}
+              {r.manual ? <button type="button" className="btn small" disabled={off || (s === undefined && isSaved(r.path))} aria-label={`移除 ${r.path}`} onClick={() => (s?.gone ? void rescan() : onChange(value.filter((x) => x.path !== r.path)))}>移除</button> : null}
             </div>
-            {s === undefined ? view ? <div className="hint">{project.subRepos?.some((x) => x.path === r.path) ? '正在查看…' : '保存后检查远端的工作分支。'}</div> : null : s.gone ? (
+            {s === undefined ? view ? <div className="hint">{isSaved(r.path) ? '正在查看…' : '保存后检查远端的工作分支。'}</div> : null : s.gone ? (
               <div className="hint warn">仓库目录里已经没有它。点「重新扫描」查看影响并移出列表。</div>
             ) : (
               <>
@@ -130,6 +158,7 @@ export function SubReposEditor({ project, value, disabled, onChange }: { project
                   </div>
                 )}
                 {s.legacy ? <LegacyDecision path={r.path} legacy={s.legacy} mainBranch={mainBranch} disabled={off} onDecide={(create) => void act('正在处理…', () => window.flagship.subRepoLegacy(r.path, create))} /> : null}
+                {s.clones ? <CloneList path={r.path} clones={s.clones} disabled={off} onConvert={(role) => void act('正在换成 worktree…', async () => { await window.flagship.subRepoConvert(r.path, role); setMessage('已换成 worktree') })} /> : null}
                 {s.problems.length > 0 || s.unknown !== undefined || s.willMount !== undefined ? (
                   <div className={`hint sub-repo-check${s.problems.length > 0 ? ' warn' : ''}`} data-testid="sub-repo-check">
                     {s.problems.map((p) => <div key={p}>{p}</div>)}

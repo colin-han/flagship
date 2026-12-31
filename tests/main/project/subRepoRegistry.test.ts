@@ -269,4 +269,15 @@ describe('设置里改列表', () => {
     await expect(r.planEdit([{ path: 'api' }, { path: 'deep/x' }])).rejects.toThrow('不能添加子仓库：deep/x 不是独立的 git 仓库')
     await expect(r.planEdit([])).rejects.toThrow('不能移除')
   })
+
+  it('手工添加的：目录还在可以直接移除；已经不在的保存时拦下，走重新扫描', async () => {
+    await init(join(repo, 'deep/x/lib'))
+    cfg = { ...cfg, subRepos: [{ path: 'deep/x/lib', manual: true }] }
+    const r = reg()
+    expect((await r.planEdit([])).list ?? []).toEqual([])
+    await rm(join(repo, 'deep/x/lib'), { recursive: true })
+    await expect(r.planEdit([])).rejects.toThrow('重新扫描')
+    // 留着它、改别的不受影响
+    expect((await r.planEdit([{ path: 'deep/x/lib', checks: 'none' }])).list).toEqual([{ path: 'deep/x/lib', manual: true, checks: 'none' }])
+  })
 })

@@ -1,12 +1,15 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isWorker } from '../../shared/roles'
+import { isWorker, MERGE_DIR_NAME } from '../../shared/roles'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
 import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
 import type { DirGate } from '../git/dirGate'
 import type { GitResultFn } from '../git/integrationDir'
-import { checkSubRepoChanges, collectSubRepoChanges, registrationCheck, sharedRepo, type RegistrationCheck, type SubRepoPlaces } from '../git/subRepoMerge'
+import { BACKUP_DIR, convertClone, resumeCloneSwaps } from '../git/subRepoClone'
+import { checkSubRepoChanges, collectSubRepoChanges, mounted, registrationCheck, sharedRepo, type RegistrationCheck, type SubRepoPlaces } from '../git/subRepoMerge'
 import { fillSessionSubRepos, MOUNTS_FILE, syncSubRepoMounts, type MountRecord, type SyncResult } from '../git/subRepoMounts'
+import { startPoint } from '../git/subRepoStart'
+import { releaseTaskBranch, tidySubRepos, tidyText, type KnownDir } from '../git/subRepoTidy'
 import type { NewEvent } from '../store/eventLog'
 import { writeFileAtomic } from '../store/atomicFile'
 
@@ -21,6 +24,10 @@ export interface SubRepoServiceDeps {
   sessionDir: (s: SessionConfig) => Promise<string>
   /** 会话名 → 会话配置 */
   sessionOf: (name: string) => SessionConfig | undefined
+  /** 会话正在工作：不替它切分支、不换它目录里的仓库 */
+  busy?: (s: SessionConfig) => boolean
+  /** app 合并用的目录（没有就不处理） */
+  mergeDir?: () => Promise<string | undefined>
   /** 改了这个子仓库的任务现在不能合并的原因（等用户决定、工作分支有问题） */
   blocked?: (path: string) => Promise<string | undefined>
   /** 和会话目录的新建、初始化错开 */
@@ -55,20 +62,105 @@ export class SubRepoService {
     return Promise.all(own.map(async (s) => ({ role: s.role, name: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))
   }
 
-  private async places(): Promise<SubRepoPlaces> {
+  /** 能找到子仓库的各个目录（初始化脚本执行前补建时也用） */
+  async places(): Promise<SubRepoPlaces> {
     const [main, sessions] = await Promise.all([this.d.mainDir(), this.sessionDirs()])
     const repo = this.d.cfg().repoPath
     return { base: main === repo ? [main] : [main, repo], sessions: sessions.map((s) => s.dir) }
   }
 
-  /** 各 worker 的会话目录里缺不缺、能不能补（只读）。 */
+  /** 会话目录之外、同样要补齐的合并目录 */
+  private async mergeDirs(): Promise<KnownDir[]> {
+    const dir = await this.d.mergeDir?.().catch(() => undefined)
+    const own = await this.sessionDirs()
+    return dir === undefined || own.some((s) => s.dir === dir) ? [] : [{ name: '合并目录', dir }]
+  }
+
+  /**
+   * worker 接受任务后整理它的会话目录：任务分支还占在别的目录里的先切开，再把子仓库切到任务分支或更新到起点。
+   * 返回要告诉 worker 的话；没有子仓库、或不在自己的会话目录里工作的返回空。不抛错。
+   */
+  async prepareClaim(t: Pick<Task, 'branch' | 'lastAssignee'>, session: string): Promise<string> {
+    const { subRepos, mainBranch } = this.d.cfg()
+    const s = this.d.sessionOf(session)
+    if (!subRepos?.length || t.branch === undefined || s?.cwd !== 'worktree') return ''
+    const taskBranch = t.branch
+    try {
+      const root = await this.d.sessionDir(s)
+      if (this.d.gate.busy(root)) return '\n\n子仓库：你的目录正在初始化，app 没有整理其中的子仓库。初始化结束后再调一次 task_claim。'
+      const [places, sessions, merge] = await Promise.all([this.places(), this.sessionDirs(), this.mergeDirs()])
+      // 先放开别处的，再占用自己的目录：两个会话同时接受任务时不会互相等
+      const held = await releaseTaskBranch(this.d.git, this.d.gate, { mine: root, dirs: [...sessions, ...merge], places, all: subRepos, taskBranch })
+      const list = await this.d.gate.run(root, () => tidySubRepos(this.d.git, { root, all: subRepos, mainBranch, places, taskBranch }))
+      const before = t.lastAssignee === undefined || t.lastAssignee === session ? undefined : this.d.sessionOf(t.lastAssignee)
+      const old = before?.cwd === 'worktree' ? { name: before.displayName ?? before.role, dir: await this.d.sessionDir(before) } : undefined
+      for (const r of list) {
+        const extra = held[r.path] ?? (old && (await this.cloneHas(old.dir, r.path, taskBranch)) ? `上一任 ${old.name} 的目录里是独立克隆，里面有这个任务的分支，它的提交这里看不到。请用户在项目设置的「子仓库」里把它换成 worktree` : undefined)
+        if (extra !== undefined) r.note = r.note === undefined ? extra : `${extra}；${r.note}`
+      }
+      return tidyText(list, taskBranch)
+    } catch (e) {
+      return `\n\n子仓库：这次没有整理成（${e instanceof Error ? e.message : String(e)}），改之前先自己确认停在哪个提交。`
+    }
+  }
+
+  private async cloneHas(root: string, path: string, branch: string): Promise<boolean> {
+    const m = await mounted(this.d.git, root, path)
+    return !('problem' in m) && m.own && (await this.d.git(m.dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).code === 0
+  }
+
+  /** 哪些会话目录里的它是独立克隆，可以换成 worktree */
+  private async clonesOf(path: string, places: SubRepoPlaces, sessions: ReadonlyArray<{ role: string; name: string; dir: string }>): Promise<Array<{ role: string; name: string }>> {
+    const source = await sharedRepo(this.d.git, places.base, places.sessions, path)
+    if (source === undefined) return []
+    const out: Array<{ role: string; name: string }> = []
+    for (const s of sessions) {
+      const m = await mounted(this.d.git, s.dir, path)
+      if (!('problem' in m) && m.own && m.dir !== source) out.push({ role: s.role, name: s.name })
+    }
+    return out
+  }
+
+  /** 用户确认后，把一个会话目录里的独立克隆换成 worktree。做不了抛错，原样不动。 */
+  async convertClone(path: string, role: string): Promise<void> {
+    const { subRepos, mainBranch, worktreeRoot } = this.d.cfg()
+    const repo = subRepos?.find((r) => r.path === path)
+    const s = this.d.cfg().sessions.find((x) => x.role === role && x.cwd === 'worktree')
+    if (!repo || !s) throw new Error('找不到这个子仓库或会话目录，请重新打开设置')
+    const name = s.displayName ?? s.role
+    const root = await this.d.sessionDir(s)
+    if (this.d.busy?.(s)) throw new Error(`${name} 正在工作，等它空闲后再换`)
+    if (this.d.gate.busy(root)) throw new Error(`${name} 的目录正在初始化或补建，稍后再试`)
+    const places = await this.places()
+    const source = await sharedRepo(this.d.git, places.base, places.sessions, path)
+    if (source === undefined) throw new Error('仓库目录里没有它，换不了')
+    const r = await this.d.gate.run(root, () => convertClone({ git: this.d.git, dataDir: this.d.dir, root, repo, all: subRepos ?? [], mainBranch, source, backupRoot: join(worktreeRoot, BACKUP_DIR), role, now: Date.now }))
+    const kept = r.saved.length > 0 ? `\n本体里没有同名分支可用的提交，保留在：${r.saved.map((b) => `\`${b}\``).join('、')}。` : ''
+    await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'info', text: `已把 ${name} 目录里的子仓库 \`${path}\` 从独立克隆换成 worktree，工作区的文件没有变。${kept}\n换下来的 .git 留在 ${r.backup}，确认没问题后可以删掉。` })
+    void this.syncMounts()
+  }
+
+  /** 打开项目时：接着处理上次换到一半的独立克隆。不抛错。 */
+  async open(): Promise<void> {
+    try {
+      const text = await resumeCloneSwaps(this.d.git, this.d.dir)
+      if (text !== undefined) await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'warn', text })
+    } catch (e) {
+      await this.d.appendEvent({ actor: this.d.appActor, kind: 'notice', level: 'warn', text: `上次把独立克隆换成 worktree 时中途退出，现在恢复不了：${e instanceof Error ? e.message : String(e)}。经过记在 ${join(this.d.dir, 'sub-repo-swap.json')}，下次打开项目会再试。` })
+    }
+  }
+
+  /** 各 worker 的会话目录里缺不缺、能不能补，哪些会话目录里是独立克隆（只读）。 */
   async checkDirs(all: readonly SubRepoConfig[]): Promise<Array<RegistrationCheck & { path: string }>> {
     const { mainBranch } = this.d.cfg()
     // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
-    const [places, workers] = await Promise.all([this.places(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
+    const [places, sessions, workers] = await Promise.all([this.places(), this.sessionDirs(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
     const out: Array<RegistrationCheck & { path: string }> = []
-    for (const r of all) out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, r, mainBranch, all)) })
+    for (const r of all) {
+      const clones = await this.clonesOf(r.path, places, sessions)
+      out.push({ path: r.path, ...(await registrationCheck(this.d.git, places, workers, r, mainBranch, all)), ...(clones.length > 0 ? { clones } : {}) })
+    }
     return out
   }
 
@@ -122,7 +214,7 @@ export class SubRepoService {
     return checkSubRepoChanges(this.d.git, await this.places(), this.current(changes))
   }
 
-  /** 各子仓库的一个可查目录（主工作目录里没挂上的也找得到）与工作分支；找不到子仓库的本体的没有 dir（查不了）。 */
+  /** 各子仓库的一个可查目录（主工作目录里没挂上的也找得到）与起点（没有起点时给工作分支名）；找不到子仓库的本体的没有 dir（查不了）。 */
   async repoDirs(): Promise<Array<{ path: string; dir?: string; branch: string }>> {
     const { subRepos, mainBranch } = this.d.cfg()
     if (!subRepos?.length) return []
@@ -130,13 +222,14 @@ export class SubRepoService {
     const out: Array<{ path: string; dir?: string; branch: string }> = []
     for (const r of subRepos) {
       const dir = await sharedRepo(this.d.git, places.base, places.sessions, r.path)
-      out.push({ path: r.path, ...(dir ? { dir } : {}), branch: subRepoBranch(r, mainBranch) })
+      const start = dir === undefined ? undefined : await startPoint(this.d.git, dir, r, mainBranch)
+      out.push({ path: r.path, ...(dir ? { dir } : {}), branch: start && !('problem' in start) ? start.name : subRepoBranch(r, mainBranch) })
     }
     return out
   }
 
   /**
-   * 主工作目录和各会话目录里缺的子仓库补上，主工作目录里 app 挂的更新到工作分支最新（TK-667 / TK-706）。
+   * 主工作目录、各会话目录和合并目录里缺的子仓库补上，主工作目录里 app 挂的更新到起点。
    * 失败只提示，不抛错。reportFilled（列表刚变过）：连补了哪些也说明。
    */
   syncMounts(o: { reportFilled?: boolean } = {}): Promise<void> {
@@ -155,19 +248,22 @@ export class SubRepoService {
     const problems: Array<{ key: string; text: string }> = []
     const collect = (where: string, key: (path: string) => string, label: (path: string) => string, r: SyncResult): void => {
       mounts = [...mounts.filter((m) => !r.mounts.some((n) => n.dir === m.dir)), ...r.mounts]
-      if (r.mounts.length > 0) filled.push({ where, paths: r.mounts.map((m) => m.path) })
+      if (r.added.length > 0) filled.push({ where, paths: r.added })
       for (const [path, problem] of Object.entries(r.problems)) problems.push({ key: key(path), text: `${label(path)}：${problem}` })
     }
 
     /** 查过了的范围：只有它们原先记下的问题才能清掉 */
     const checked = new Set<string>()
-    const sessions = this.d.cfg().sessions.filter((x) => x.cwd === 'worktree')
+    const sessions = [
+      ...this.d.cfg().sessions.filter((x) => x.cwd === 'worktree').map((s) => ({ role: s.role, name: s.displayName ?? s.role, dirOf: () => this.d.sessionDir(s), busy: () => this.d.busy?.(s) === true })),
+      ...(await this.mergeDirs()).map((m) => ({ role: MERGE_DIR_NAME, name: m.name, dirOf: async () => m.dir, busy: () => false }))
+    ]
 
     // 会话目录只补缺的，不用等主工作目录的锁
     for (const s of sessions) {
-      const name = s.displayName ?? s.role
+      const { name } = s
       try {
-        const dir = await this.d.sessionDir(s)
+        const dir = await s.dirOf()
         // 正在新建或初始化：现在补会让脚本自己的挂载失败，结束后再来
         if (this.d.gate.busy(dir)) {
           this.later(dir, reportFilled)
@@ -175,11 +271,11 @@ export class SubRepoService {
         }
         const r = await this.d.gate.run(dir, async () => {
           const { subRepos, mainBranch } = this.d.cfg()
-          return fillSessionSubRepos(this.d.git, { root: dir, all: subRepos ?? [], mainBranch, places: await this.places() })
+          return fillSessionSubRepos(this.d.git, { root: dir, all: subRepos ?? [], mainBranch, places: await this.places(), busy: s.busy() })
         })
         checked.add(s.role)
         collect(name, (p) => `${s.role}:${p}`, (p) => `${name} 目录里的子仓库 \`${p}\``, r)
-        if (r.mounts.length > 0) await save(mounts, saved.told ?? {})
+        if (r.added.length > 0) await save(mounts, saved.told ?? {})
       } catch (e) {
         problems.push({ key: `${s.role}:`, text: `${name} 目录的子仓库这次没有补建：${e instanceof Error ? e.message : String(e)}` })
       }
@@ -225,7 +321,7 @@ export class SubRepoService {
     if (filled.length === 0 && problems.length === 0) return
     const lines: string[] = []
     if (filled.length > 0) {
-      lines.push('已补建缺的子仓库（停在工作分支的最新提交）：', ...filled.map((f) => `- ${f.where}：${f.paths.map((p) => `\`${p}\``).join('、')}`), '补建的仓库没有安装依赖，需要时重跑 worktree 初始化脚本。')
+      lines.push('已补建缺的子仓库（停在起点的最新提交）：', ...filled.map((f) => `- ${f.where}：${f.paths.map((p) => `\`${p}\``).join('、')}`), '补建的仓库没有安装依赖，需要时重跑 worktree 初始化脚本。')
       if (problems.length > 0) lines.push('', '这些没有处理成：')
     }
     lines.push(...(filled.length === 0 && problems.length === 1 ? [problems[0]?.text ?? ''] : problems.map((p) => `- ${p.text}`)))

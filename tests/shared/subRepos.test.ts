@@ -43,6 +43,9 @@ describe('列表怎么改', () => {
     expect(() => applySubRepoEdit(prev, [{ path: 'deep/x/lib' }], ['api'])).toThrow('只要还在仓库目录里就不能移除')
     expect(() => applySubRepoEdit(prev, [{ path: 'deep/x/lib' }], [])).toThrow('重新扫描')
   })
+  it('手工添加、但仓库目录里已经没有的：也只能走重新扫描', () => {
+    expect(() => applySubRepoEdit(prev, [{ path: 'api' }], ['api'], ['deep/x/lib'])).toThrow('重新扫描')
+  })
   it('来源和原工作分支由 app 维护，不看传进来的；新的手工项要核对', () => {
     expect(applySubRepoEdit(prev, [{ path: 'api', manual: true, branch: 'other', checks: 'none' }, { path: 'web', manual: true }, { path: 'new/a/b' }], ['api', 'web'])).toEqual({
       list: [{ path: 'api', branch: 'next', checks: 'none' }, { path: 'new/a/b', manual: true }, { path: 'web' }],
@@ -64,6 +67,8 @@ describe('提示词', () => {
       expect(Buffer.byteLength(s)).toBeLessThan(1800)
     }
     expect(w).toContain('同名任务分支')
+    expect(w).toContain('第一次要改某个子仓库时')
+    expect(w).toContain('没改的不用建分支')
     expect(r).toContain('先合子仓库，后登记')
     expect(r).toContain('subRepoWaiver')
   })

@@ -150,7 +150,8 @@ describe('假 git 与真 git 结果一致', () => {
       g('remote add origin <root>/up'), g('remote add backup <root>/none'), g('remote add origin x'), g('remote'),
       g('ls-remote --symref origin HEAD refs/heads/work'), g('ls-remote --symref origin HEAD refs/heads/nope'), g('ls-remote --symref backup HEAD refs/heads/work'),
       g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/work:refs/remotes/origin/work +refs/heads/trunk:refs/remotes/origin/trunk'),
-      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/nope:refs/remotes/origin/nope'), g('fetch --quiet --no-tags --no-recurse-submodules backup +refs/heads/work:refs/remotes/backup/work'),
+      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/nope:refs/remotes/origin/nope'),
+      g('fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules ../up +refs/heads/*:refs/x/heads/* +refs/tags/*:refs/x/tags/* +HEAD:refs/x/HEAD'), g('for-each-ref refs/x/'), g('fetch --quiet --no-tags --no-recurse-submodules backup +refs/heads/work:refs/remotes/backup/work'),
       g('for-each-ref'), g('symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk'), g('symbolic-ref -q refs/remotes/origin/HEAD'), g('rev-parse --verify --quiet refs/remotes/origin/HEAD'),
       g('branch --no-track work refs/remotes/origin/work'), g('config branch.work.remote origin'), g('config branch.work.merge refs/heads/work'), g('rev-parse --abbrev-ref work@{upstream}'),
       g('init -q libs/sub'), at('libs/sub', 'commit -q --allow-empty -m', 'sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree'),
@@ -189,7 +190,11 @@ describe('假 git 与真 git 结果一致', () => {
       { del: '../wt/two' }, g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree prune'), g('worktree list --porcelain'), g('worktree add ../wt/two'), g('worktree remove --force --force ../wt/two'), g('worktree remove ../wt/none'), g('worktree remove .'),
       g('worktree add -q ../wt/three'), g('worktree move ../wt/three ../wt/four'), g('worktree list --porcelain'), at('../wt/four', 'status --porcelain=v2 --branch'),
       // 目录被直接改名：登记还是旧位置，repair 补上
-      { from: '../wt/four', to: '../wt/five' }, g('worktree list --porcelain'), g('worktree repair ../wt/five'), g('worktree repair ../wt/five'), g('worktree list --porcelain'), at('../wt/five', 'switch --quiet --detach'), g('hash-object -w a.txt docs/b.md')
+      { from: '../wt/four', to: '../wt/five' }, g('worktree list --porcelain'), g('worktree repair ../wt/five'), g('worktree repair ../wt/five'), g('worktree list --porcelain'), at('../wt/five', 'switch --quiet --detach'),
+      // 没跟踪的同名文件：不覆盖（真 git 默认会盖掉被忽略的，--no-overwrite-ignore 不会）
+      g('switch -q -c env'), put('.env', '1\n'), g('add .env'), g('commit -q -m', 'env'), g('switch -q main'), put('../wt/five/.env', '本机\n'), at('../wt/five', 'switch --quiet --no-overwrite-ignore --detach env'), at('../wt/five', 'branch --show-current'),
+      // 先不检出文件，之后按现有文件重建暂存区
+      g('worktree add --no-checkout --detach ../wt/bare main'), at('../wt/bare', 'status --porcelain'), at('../wt/bare', 'reset --quiet'), at('../wt/bare', 'status --porcelain'), g('hash-object -w a.txt docs/b.md')
     ])
   })
 

@@ -46,6 +46,8 @@ export interface SubRepoStatus {
   problems: string[]
   /** 缺这个仓库、会自动补建的会话目录 */
   willMount?: string[]
+  /** 里面是独立克隆的会话目录，可以换成 worktree */
+  clones?: Array<{ role: string; name: string }>
   /** 查不了的原因（不当作没问题） */
   unknown?: string
   /** 以前单独填过别的工作分支名，等用户决定 */
@@ -200,13 +202,14 @@ export function withFound(list: readonly SubRepoConfig[] | undefined, found: rea
 }
 
 /**
- * 改设置时的列表：手工添加的可以加、可以移除；自动找到的不能移除（仓库目录里没有了的走「重新扫描」）。
+ * 改设置时的列表：手工添加的可以加、可以移除；自动找到的不能移除。
+ * 仓库目录里已经没有的（gone，不论怎么来的）只能走「重新扫描」：移出前要先说明哪些没做完的任务改过它。
  * 来源和待决定的原工作分支由 app 维护，不看传进来的。返回新列表和要核对的新路径。
  */
-export function applySubRepoEdit(prev: readonly SubRepoConfig[] | undefined, next: readonly SubRepoConfig[] | undefined, found: readonly string[]): { list: SubRepoConfig[]; fresh: string[] } {
+export function applySubRepoEdit(prev: readonly SubRepoConfig[] | undefined, next: readonly SubRepoConfig[] | undefined, found: readonly string[], gone: readonly string[] = []): { list: SubRepoConfig[]; fresh: string[] } {
   const paths = (next ?? []).map((r) => r.path)
   for (const r of prev ?? []) {
-    if (r.manual || has(paths, r.path)) continue
+    if (has(paths, r.path) || (r.manual && !has(gone, r.path))) continue
     throw new Error(has(found, r.path) ? `${r.path} 是自动找到的子仓库，只要还在仓库目录里就不能移除` : `${r.path} 不能直接移除：仓库目录里已经没有它的，请用「重新扫描」移出列表`)
   }
   const fresh: string[] = []
@@ -243,9 +246,10 @@ export function subReposSection(repos: readonly SubRepoConfig[] | undefined, aud
 
 ${list}
 
-- 改子仓库时，在它里面也用**同名任务分支**，改完提交；app 自己记下改了哪些仓库，不用手写。
-- 有没提交的改动（含没跟踪的文件）、新提交不在任务分支上、仓库缺失或查不了，都会拒绝请求；按提示处理后重新请求。
-- 没改的子仓库停在工作分支的提交上即可（\`git switch --detach <工作分支>\`），不要停在别的任务的分支上。`
+- **第一次要改某个子仓库时**，先在它里面从当前提交建**同名任务分支**（\`git switch -c <任务分支>\`），改完提交；app 自己记下改了哪些仓库，不用手写。没改的不用建分支，什么都不用做。
+- \`task_claim\` 时 app 已把它们整理好：接着做的任务切到已有的任务分支，其余停在起点（有工作分支就是它，没有就是远端默认分支）。返回里写着每个的起点；写明「没有整理」的先处理。
+- 不要检出子仓库的工作分支，它只由 app 更新。要回到起点用 \`git switch --detach <起点>\`。
+- 有没提交的改动（含没跟踪的文件）、新提交不在任务分支上、仓库缺失或查不了，都会拒绝请求；按提示处理后重新请求。`
       : `本项目有下面的子仓库，${intro}任务改了哪些由 \`task_get\` 的「子仓库改动」列出：
 
 ${list}

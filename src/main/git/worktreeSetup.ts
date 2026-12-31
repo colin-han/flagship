@@ -124,6 +124,8 @@ export interface WorktreeSetupServiceOptions {
   /** 主工作目录初始化读 git 公共目录（放文档锁）；测试注入 */
   git?: IntegrationSetupOptions['git']
   sleep?: IntegrationSetupOptions['sleep']
+  /** 初始化脚本执行之前先建好子仓库（docs/requirements/multi-repo.md §6）；失败不影响脚本执行 */
+  prepare?: (cfg: ProjectConfig, role: string, dir: string, integration: boolean) => Promise<void>
 }
 
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
@@ -162,7 +164,13 @@ export class WorktreeSetupService {
     }
   }
 
+  private async prepare(cfg: ProjectConfig, role: string, dir: string, integration: boolean): Promise<void> {
+    if (!cfg.subRepos?.length) return
+    await this.opts.prepare?.(cfg, role, dir, integration).catch((e: unknown) => console.warn(`[子仓库] ${role} 初始化前没有建好子仓库：${e instanceof Error ? e.message : String(e)}`))
+  }
+
   private async exec(cfg: ProjectConfig, role: string, dir: string, integration: boolean, signal?: AbortSignal): Promise<SetupResult> {
+    await this.prepare(cfg, role, dir, integration)
     const setup = cfg.worktreeSetup as WorktreeSetup
     const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${role}`, (this.opts.now ?? (() => new Date()))()))
     const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
@@ -212,7 +220,10 @@ export class WorktreeSetupService {
     // 建和初始化占着这个目录，期间不往里面补子仓库
     return this.gate.run(resolved.dir, async () => {
       if ((early ?? (await create())) !== 'created') return { created: false }
-      if (!cfg.worktreeSetup) return { created: true }
+      if (!cfg.worktreeSetup) {
+        await this.prepare(cfg, session.role, resolved.dir, false)
+        return { created: true }
+      }
       // 记成正在运行：这时手动重跑和以前一样直接报错
       const key = `${cfg.slug}/${session.role}`
       this.running.add(key)

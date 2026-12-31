@@ -689,7 +689,7 @@ export class ProjectLifecycleService {
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     // 初始化脚本结束后再补齐子仓库（TK-667）
-    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
+    void ctx.subRepos.open().then(() => this.h.integrationSetup.catchUp(ctx)).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
