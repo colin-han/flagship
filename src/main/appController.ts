@@ -18,7 +18,7 @@ import { WorktreeSetupService } from './git/worktreeSetup'
 import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
 import { IntegrationSetupOps } from './controller/integrationSetupOps'
 import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
-import { realGit } from './artifacts/artifactGit'
+import { realArtifactGitDeps, realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
@@ -85,9 +85,13 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { BranchPushView } from '../shared/branchPush'
 import type { TaskVerifyView } from '../shared/verify'
 import type { VerifyScoreView } from '../shared/verifyReview'
-import type { SubRepoCandidate, SubRepoChangeView, SubRepoRegistrationCheck } from '../shared/subRepos'
+import { mountBeforeSetup } from './git/subRepoMounts'
+import { MERGE_DIR_NAME } from '../shared/roles'
+import type { SubRepoRegistry } from './project/subRepoRegistry'
+import type { SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -358,7 +362,19 @@ export class AppController {
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.updates.revealProject(slug, ref) })
     })
     // worktree 钩子与会话一样用登录 shell 的 PATH/LANG/代理（GUI 启动时 process.env 残缺）。
-    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup, env: this.baseEnv })
+    this.setup = new WorktreeSetupService({
+      paths: deps.paths,
+      run: deps.worktreeSetup,
+      env: this.baseEnv,
+      prepare: async (cfg, role, dir, integration) => {
+        // 父任务目录、全量测试目录、验证目录只支持主仓库
+        if (!integration && role !== MERGE_DIR_NAME && !cfg.sessions.some((s) => s.role === role)) return
+        // 正在创建的项目还没有上下文，子仓库的本体都在仓库目录里
+        const places = (await this.contexts.get(cfg.slug)?.subRepos.places()) ?? { base: [cfg.repoPath], sessions: [] }
+        const r = await mountBeforeSetup((deps.artifactGit ?? realArtifactGitDeps()).git, { root: dir, integration, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places })
+        for (const [path, why] of Object.entries(r.problems)) console.warn(`[子仓库] ${dir} 里的 ${path}：${why}`)
+      }
+    })
     this.restartGate = new RestartGate({
       pendingHead: () => {
         const s = this.updater.state
@@ -874,6 +890,7 @@ export class AppController {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
       ctx.appMerge.stop()
+      ctx.branchPush.stop()
       ctx.fullTest.stop()
       ctx.research.stop()
       ctx.quick.stop()
@@ -1106,9 +1123,11 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
-  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
-  subReposCheck(windowId: WindowId, repos: { path: string; branch?: string }[]): Promise<SubRepoRegistrationCheck[]> { return this.requireBound(windowId).subRepos.registrationChecks(repos) }
+  subRepoList(windowId: WindowId): SubRepoRegistry { return this.requireBound(windowId).subRepoList }
+  subRepoConvert(windowId: WindowId, path: string, role: string): Promise<void> { return this.requireBound(windowId).subRepos.convertClone(path, role) }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
+  branchPushView(windowId: WindowId): BranchPushView | null { return this.contextOf(windowId)?.branchPush.view() ?? null }
+  branchPushRetry(windowId: WindowId): Promise<void> { return this.requireBound(windowId).branchPush.retry() }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
   async fullTestView(windowId: WindowId): Promise<FullTestView | null> { return (await this.contextOf(windowId)?.fullTest.view()) ?? null }

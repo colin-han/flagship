@@ -239,13 +239,17 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
 }
 
 /** reviewer 会话的目录；没有 reviewer 会话的项目用同样的位置。app 自动合并时搬成合并目录（review/mergeDir.ts），搬不了就接着用它。 */
-export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
+export function mergeSessionConfig(ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> {
+  const own = ctx.cfg.sessions.find((s) => s.role === 'reviewer')
+  // reviewer 没有自己的 worktree 的旧项目，有子仓库时也由 app 合并：不能用它在的仓库目录
+  return own === undefined || (own.cwd !== 'worktree' && switchOn(ctx.cfg, 'appMerge')) ? { role: 'reviewer', cwd: 'worktree' } : own
+}
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
 export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && isRunningStatus(r.status))
 
 export const APP_MERGE_ON_NOTICE =
-  `${FLAGSHIP_EVENT} 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。`
+  `${FLAGSHIP_EVENT} 这个项目改为「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。`
 
 /** 「app 自动合并」的专属步骤（TK-557）。 */
 export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
@@ -285,7 +289,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     beforeRestore: async (ctx) => {
       await ctx.appMerge.stopped()
       const reviewer = ctx.sessionNames['reviewer']
-      if (reviewer === undefined || ctx.cfg.appMerge) return
+      if (reviewer === undefined || switchOn(ctx.cfg, 'appMerge')) return
       for (const t of await ctx.board.listTasks('review')) h().deliver(ctx, reviewer, `merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'), 'notice')
     }
   }

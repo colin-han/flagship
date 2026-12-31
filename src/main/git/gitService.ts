@@ -6,19 +6,22 @@ import type { ProjectConfig, SessionConfig } from '../../shared/types'
 import { baseMissingMessage, branchMissingMessage, HEAD_BASE, noCommitsMessage, notRepoMessage, suggestBaseBranch, type BaseBranchOptions } from '../../shared/projectPreflight'
 import { integrationDirOf, parseWorktreeList } from './integrationDir'
 
-export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING' | 'NO_COMMITS'
+export type GitSetupErrorCode = 'BRANCH_MISSING' | 'NOT_A_REPO' | 'BASE_MISSING' | 'NO_COMMITS' | 'REMOTE_UNREACHABLE' | 'REMOTE_CHOICE'
 
 export class GitSetupError extends Error {
   readonly code?: GitSetupErrorCode
   readonly branch?: string
   /** BRANCH_MISSING 时的基线候选（TK-519） */
   readonly bases?: BaseBranchOptions
-  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string; bases?: BaseBranchOptions } = {}) {
+  /** REMOTE_CHOICE 时可选的远端 */
+  readonly remotes?: string[]
+  constructor(message: string, extra: { code?: GitSetupErrorCode; branch?: string; bases?: BaseBranchOptions; remotes?: string[] } = {}) {
     super(message)
     this.name = 'GitSetupError'
     this.code = extra.code
     this.branch = extra.branch
     this.bases = extra.bases
+    this.remotes = extra.remotes
   }
 }
 

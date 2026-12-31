@@ -69,6 +69,8 @@ export interface DecisionReviewInput {
   cwd: string
   base: string
   head: string
+  /** 一起合入的子仓库（path 相对 cwd）；改动里的文件写成 path/文件 */
+  subRepos?: { path: string; cwd: string; base: string; head: string }[]
   /** 审查进程启动后立即回调（pid 也是进程组号） */
   onSpawn?: (pid: number) => void
 }
@@ -109,7 +111,7 @@ function buildInput(evidence: Evidence, files: readonly ChangedFile[], opts: { d
 }
 
 export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReviewer {
-  return async ({ taskId, cwd, base, head, onSpawn }, signal) => {
+  return async ({ taskId, cwd, base, head, subRepos, onSpawn }, signal) => {
     let usage: SummaryUsage[] = []
     let secrets: string[] = []
     let tmp: string | undefined
@@ -117,6 +119,7 @@ export function createDecisionReviewer(deps: DecisionReviewDeps): DecisionReview
     try {
       signal.throwIfAborted()
       const files = await readChanges(cwd, base, head, signal)
+      for (const r of subRepos ?? []) files.push(...(await readChanges(r.cwd, r.base, r.head, signal, `${r.path}/`)))
       if (files.length === 0) return { verdict: 'ok', opinions: [], usage }
       // 需求文档取改动前的版本：改动本身改了文档不能让自己过关
       const evidence = await collectEvidence(deps.board, taskId, (path) => readFileAt(cwd, base, path))

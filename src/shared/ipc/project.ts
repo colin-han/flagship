@@ -61,6 +61,20 @@ export interface ApplyFixesRequest extends PreflightRequest {
   fixes: PreflightFixId[]
   /** 创建分支的基线 */
   base?: string
+  /** 主仓库用哪个远端查工作分支；不设 = origin */
+  remote?: string
+  /** 连不上远端时，主仓库按上次拉取的结果继续（用户选的） */
+  lastFetch?: boolean
+}
+
+/** 查一个仓库的工作分支（创建项目前） */
+export interface RepoBranchRequest {
+  repoPath: string
+  /** 子仓库路径；'.' = 主仓库 */
+  path: string
+  branch: string
+  remote?: string
+  lastFetch?: boolean
 }
 
 export interface CreateProjectOptions {
@@ -68,11 +82,18 @@ export interface CreateProjectOptions {
   createMainBranchFrom?: string
   /** 由建项目助手创建（D-96 / TK-472）：用该助手的预览草案写 D-1 与首批讨论 / 任务，成功后结束助手会话 */
   setupAssistantId?: string
+  /** 主仓库用哪个远端；不设 = 配置里的，再不设 = origin */
+  remote?: string
+  /** 连不上远端时按上次拉取的结果继续的仓库：'.' = 主仓库，其余是子仓库路径 */
+  lastFetch?: string[]
+  /** 创建页上的子仓库列表（手工添加的和各自的设置）；自动找到的不传也会带上 */
+  subRepos?: import('../subRepos').SubRepoConfig[]
 }
 export type CreateProjectResult =
   | { ok: true }
+  /** REMOTE_UNREACHABLE = 连不上主仓库的远端，REMOTE_CHOICE = 没有 origin、要用户选远端 */
   /** BRANCH_MISSING 时带 baseBranches / suggestedBase（TK-519）：确认框据此让用户选「从哪个分支创建」 */
-  | { ok: false; code?: string; branch?: string; message: string; baseBranches?: string[]; suggestedBase?: string }
+  | { ok: false; code?: string; branch?: string; message: string; baseBranches?: string[]; suggestedBase?: string; /** REMOTE_CHOICE 时可选的远端 */ remotes?: string[] }
 
 /** restart-fresh：以新会话重启（丢弃对话历史，不带 --resume；TK-129） */
 export type SessionAction = 'start' | 'stop' | 'restart' | 'restart-fresh' | 'wake'

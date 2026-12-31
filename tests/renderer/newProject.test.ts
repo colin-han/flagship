@@ -1,8 +1,11 @@
+import type { PreflightItem } from '../../src/shared/projectPreflight'
+import type { RepoBranchCheck } from '../../src/shared/repoBranch'
+import { mainBranchBlock, newSubRepoForm, rebaseSubRepos, subReposFormOf, subReposOfForm, withRemoteCheck } from '../../src/renderer/subReposLogic'
 import { describe, expect, it } from 'vitest'
 import type { SessionConfig } from '@shared/types'
 import { fillMissingIdentities } from '../../src/shared/workerIdentity'
 import { NEW_PROJECT_HASH } from '../../src/shared/startupIntent'
-import { applyStartupIntent, baseChoicesOf, buildProjectConfig, defaultBaseOf, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
+import { applyStartupIntent, baseChoicesOf, buildProjectConfig, defaultBaseOf, defaultProfileName, defaultProfileOptionText, profileChoiceOf, errMsg, missingReason, nextFormState, settingsFormOf, settingsFormProblem, formAppMerge, reposWithoutChecks, settingsPatchOf, slugify, SLUG_RE } from '../../src/renderer/newProjectLogic'
 
 const defaults: SessionConfig[] = [
   { role: 'triage', model: 'haiku', cwd: 'repo', modelProvider: 'claude-official' },
@@ -146,6 +149,8 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true })).toEqual({ directToArchitect: true })
     expect(settingsPatchOf({ ...cfg, directToArchitect: true }, { ...settingsFormOf(cfg), directToArchitect: false })).toEqual({ directToArchitect: null })
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), appMerge: true })).toEqual({ appMerge: true })
+    expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), pushAfterMerge: true })).toEqual({ pushAfterMerge: true })
+    expect(settingsPatchOf({ ...cfg, pushAfterMerge: true }, settingsFormOf(cfg))).toEqual({ pushAfterMerge: null })
     // 调研交给只读临时 agent：要和「消息直达 Architect」一起打开
     expect(settingsFormProblem({ ...settingsFormOf(cfg), research: true })).toContain('要和「消息直达 Architect」一起打开')
     expect(settingsPatchOf(cfg, { ...settingsFormOf(cfg), directToArchitect: true, research: true, researchSlot: 'worker-high' })).toEqual({ directToArchitect: true, research: true, researchSlot: 'worker-high' })
@@ -154,14 +159,36 @@ describe('worktree 初始化命令（新项目 / 项目设置）', () => {
     expect(settingsFormProblem({ ...settingsFormOf(bare), appMerge: true })).toContain('需要先设置合并检查')
     expect(settingsFormProblem({ ...settingsFormOf({ ...cfg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toBeNull()
   })
-  it('子仓库：登记、改分支、取消登记；与 app 自动合并互斥；不合法的分支不能保存', () => {
-    const f = settingsFormOf(cfg)
-    expect(settingsPatchOf(cfg, { ...f, subRepos: [{ path: 'libs/web', branch: '' }] })).toEqual({ subRepos: [{ path: 'libs/web' }] })
+  it('子仓库：检查命令、合入方式、手工添加随表单保存；待决定的原工作分支不提交；有子仓库时一律由 app 合并，可以先不设合并检查', () => {
     const reg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'next' }] }
-    expect(settingsPatchOf(reg, settingsFormOf(reg))).toBeUndefined()
-    expect(settingsPatchOf(reg, { ...settingsFormOf(reg), subRepos: [] })).toEqual({ subRepos: null })
-    expect(settingsFormProblem({ ...f, subRepos: [{ path: 'libs/web', branch: 'a b' }] })).toContain('工作分支不合法')
-    expect(settingsFormProblem({ ...settingsFormOf({ ...reg, mergeChecks: { commands: ['make check'] } }), appMerge: true })).toContain('不能打开「app 自动合并」')
+    const f = settingsFormOf(reg)
+    expect(settingsPatchOf(reg, f)).toBeUndefined()
+    const web = { ...f.subRepos[0]!, checks: 'make lint\nmake test\n', landing: 'rebase' as const }
+    expect(settingsPatchOf(reg, { ...f, subRepos: [web, { ...newSubRepoForm('deep/a/b', true), noChecks: true }] })).toEqual({
+      subRepos: [{ path: 'deep/a/b', manual: true, checks: 'none' }, { path: 'libs/web', checks: ['make lint', 'make test'], landing: 'rebase' }]
+    })
+    expect(settingsPatchOf(reg, { ...f, subRepos: [] })).toEqual({ subRepos: null })
+    expect(settingsFormProblem({ ...f, subRepos: [{ ...web, checks: 'x'.repeat(501) }] })).toContain('超过 500 字符')
+    expect([formAppMerge(f), formAppMerge(settingsFormOf(cfg))]).toEqual([true, false])
+    expect(settingsFormProblem({ ...f, appMerge: true })).toBeNull()
+    expect(settingsPatchOf(reg, { ...f, name: 'x' })).toEqual({ name: 'x' }) // 不顺带改开关
+    expect(reposWithoutChecks(f)).toEqual(['主仓库', 'libs/web'])
+    expect(reposWithoutChecks({ ...settingsFormOf({ ...reg, mergeChecks: { commands: ['make check'] } }), subRepos: [web] })).toEqual([])
+    expect(reposWithoutChecks(settingsFormOf(cfg))).toEqual([]) // 没有子仓库的项目不提示
+  })
+  it('子仓库：重新扫描等操作改了列表后，没保存的修改还在', () => {
+    const prev = [{ path: 'api' }, { path: 'old', manual: true as const }]
+    const form = [{ ...subReposFormOf(prev)[0]!, noChecks: true }, newSubRepoForm('deep/a/b', true)]
+    expect(subReposOfForm(rebaseSubRepos(form, prev, [{ path: 'api' }, { path: 'old', manual: true }, { path: 'web' }]))).toEqual([{ path: 'api', checks: 'none' }, { path: 'deep/a/b', manual: true }, { path: 'web' }])
+  })
+  it('预检的主工作分支按远端结果改写：远端有就不提议新建；没查完、连不上不当作没有；远端也没有才让选基线', () => {
+    const item: PreflightItem = { id: 'mainBranch', level: 'error', title: '主工作分支 work 不存在', alternatives: ['main'], fix: { id: 'createMainBranch', label: '创建 work', changes: [], base: 'main' } }
+    const c = (state: RepoBranchCheck['state']): RepoBranchCheck => ({ state, branch: 'work', remote: 'origin', remotes: ['origin'] })
+    expect(withRemoteCheck([item], c('use-remote'))[0]).toMatchObject({ level: 'ok' })
+    for (const [check, level] of [[undefined, 'warn'], [c('unreachable'), 'error'], [c('use-remote'), 'ok']] as const) expect(withRemoteCheck([item], check)[0]).toSatisfy((i: PreflightItem) => i.level === level && i.fix === undefined)
+    expect(withRemoteCheck([item], c('none'))).toEqual([item])
+    expect(mainBranchBlock(c('unreachable'))).toContain('要先处理')
+    expect(mainBranchBlock(c('none'))).toBeNull()
   })
   it('autoHibernate：缺省开启；关闭 / 自定义分钟写入，回到默认清除为 null；分钟数校验', () => {
     const f = settingsFormOf(cfg)

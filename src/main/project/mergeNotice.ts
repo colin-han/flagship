@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import type { Task } from '../../shared/types'
 import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { LandingResult } from '../git/reviewLanding'
+import type { LandingGroup, LandingResult } from '../git/reviewLanding'
 import type { MessageKind } from './delivery'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
@@ -76,12 +76,12 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
-  /** 放行子仓库核对的理由 */
-  subRepoWaiver?: string
+  /** 一起合入的子仓库（app 合并多仓库项目的任务） */
+  group?: LandingGroup
   /** 快进哪个分支；不填 = 主工作分支（子任务合入父任务的分支） */
   target?: string
-  /** 快进后怎么记录；不填 = 任务转为已合并 */
-  record?: () => Promise<void>
+  /** 快进后怎么记录（commit = 快进后的提交）；不填 = 任务转为已合并 */
+  record?: (commit: string) => Promise<void>
   /** 把主线同步进父任务分支：和任务状态无关，只看 valid */
   sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
@@ -113,9 +113,9 @@ export interface MergeDeferDeps {
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
-  land?: (commit: string, target?: string) => Promise<LandingResult>
-  /** 快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
-  gate?: (taskId: string, landing: PendingLanding) => Promise<string | undefined>
+  land?: (commit: string, target?: string, group?: LandingGroup) => Promise<LandingResult>
+  /** reviewer 登记的合并：快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
+  gate?: (taskId: string) => Promise<string | undefined>
   /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
   onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
@@ -136,13 +136,13 @@ export class MergeDeferTracker {
   constructor(private readonly deps: MergeDeferDeps) {}
 
   private landSerial(taskId: string, landing: PendingLanding): Promise<LandingResult> {
-    const { commit, target } = landing
+    const { commit, target, group } = landing
     const land = this.deps.land
     if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
     const next = this.landing.then(async (): Promise<LandingResult> => {
-      // 合入父任务分支、同步主线不算「已合并」，不核对
-      const missing = target === undefined ? await this.deps.gate?.(taskId, landing) : undefined
-      return missing === undefined ? land(commit, target) : { kind: 'invalid', message: missing }
+      // app 自己合并的（有 onSettled）由它保证各仓库一起合入
+      const missing = landing.onSettled === undefined ? await this.deps.gate?.(taskId) : undefined
+      return missing === undefined ? land(commit, target, group) : { kind: 'invalid', message: missing }
     })
     this.landing = next.catch(() => undefined)
     return next
@@ -280,7 +280,7 @@ export class MergeDeferTracker {
     this.entries.delete(id)
     if (r.kind === 'landed') {
       try {
-        if (landing.record) await landing.record()
+        if (landing.record) await landing.record(r.commit)
         else await this.deps.onLanded?.(id, landing, r.commit)
       } catch (e) {
         // app 自动合并会自己补记录；reviewer 的合并照旧抛出，由 tick 记日志

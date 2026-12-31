@@ -12,6 +12,8 @@ import { recordExec } from '../execStats'
  */
 
 export const ARTIFACT_LOCK = 'flagship-artifact.lock'
+/** 锁内容里的标记：正在把检查过的提交合入工作分支（可能涉及几个仓库） */
+export const LAND_LOCK_MARK = 'land'
 export const RELEASE_LOCK = 'flagship-release.lock'
 /** artifact 锁内容里的标记：持有者是主工作目录的 worktree 初始化（内容为 `<pid> <时间> <标记>`） */
 export const SETUP_LOCK_MARK = 'worktree-setup'
@@ -112,12 +114,12 @@ export const heldBySetup = async (lock: string): Promise<boolean> => (await read
 
 /**
  * 原子创建 artifact 锁（`wx`）；已被占用返回 false（超过 STALE_LOCK_MS 的遗留锁顺带清除，下次再取）。
- * 初始化持有的锁（定时续期）在持有进程退出后立即回收，不必等超时。
+ * 初始化持有的锁（定时续期）和合入时持有的锁，在持有进程退出后立即回收，不必等超时：几个仓库只合入了一部分时要马上接着做。
  */
 export async function tryAcquire(lock: string, now: number, mark?: string): Promise<boolean> {
   if (await createLock(lock, now, mark)) return true
   const owner = (await readFile(lock, 'utf8').catch(() => '')).trim()
-  if (owner.endsWith(SETUP_LOCK_MARK) && !alive(Number.parseInt(owner, 10))) {
+  if ([SETUP_LOCK_MARK, LAND_LOCK_MARK].some((m) => owner.endsWith(` ${m}`)) && !alive(Number.parseInt(owner, 10))) {
     console.warn(`[artifact] 清除已退出进程遗留的 ${ARTIFACT_LOCK}（${owner}）`)
     await unlink(lock).catch(() => undefined)
     return createLock(lock, now, mark)

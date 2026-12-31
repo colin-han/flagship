@@ -6,7 +6,7 @@ import type { GitResultFn } from '../../../src/main/git/integrationDir'
 import { registrationCheck, type SubRepoPlaces } from '../../../src/main/git/subRepoMerge'
 
 /**
- * 登记子仓库前的核对（TK-702 / TK-705）：只提示，复用 mounted / sharedRepo 的规则。假 git，不启动真实进程。
+ * 设置页对子仓库的核对（TK-702 / TK-705）：只提示，复用 mounted / sharedRepo 的规则。假 git，不启动真实进程。
  * 目录与路径都是占位的（/repo、worker 名 worker-1 / worker-2），不写任何真实项目。
  */
 
@@ -34,9 +34,11 @@ function stubGit(s: Stub): GitResultFn {
     }
     if (args[0] === 'rev-parse' && args.includes('--verify')) {
       const ref = String(args[args.length - 1])
-      const branch = ref.replace('refs/heads/', '')
+      const branch = ref.replace('refs/heads/', '').replace('^{commit}', '')
       return s.branches.get(cwd)?.has(branch) ? { code: 0, stdout: 'abc\n', stderr: '' } : { code: 1, stdout: '', stderr: '' }
     }
+    // 没有远端
+    if (args[0] === 'symbolic-ref') return { code: 1, stdout: '', stderr: '' }
     throw new Error(`假 git 没有准备：${args.join(' ')}`)
   }
 }
@@ -79,7 +81,7 @@ async function check(s: Stub, repo: { path: string; branch?: string } = { path: 
   return registrationCheck(stubGit(s), places, workers(), repo, 'main')
 }
 
-describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
+describe('设置页对子仓库的核对（TK-702 / TK-705）', () => {
   it('子仓库有工作分支，但 worker-2 目录缺这个仓库：只写明缺的 worker', async () => {
     await setup()
     expect(await check(stub())).toEqual({ problems: ['这些 worker 目录里缺这个仓库：worker-2'] })
@@ -90,12 +92,6 @@ describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
     expect(await check(stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]) }))).toEqual({ problems: [] })
   })
 
-  it('子仓库里没有这个工作分支：列出分支名', async () => {
-    await setup()
-    const s = stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]) })
-    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['没有本地工作分支 `feat-x`'] })
-  })
-
   it('找不到子仓库的本体：各目录都是独立克隆、主工作目录没有它', async () => {
     await setup()
     const r = await check(stub({ repos: new Set([join(w1, REPO), join(w2, REPO)]), branches: new Map() }))
@@ -103,14 +99,7 @@ describe('登记子仓库前的核对（TK-702 / TK-705）', () => {
     expect(r.unknown).toBeUndefined()
   })
 
-  it('改了工作分支后，提示按新的分支更新', async () => {
-    await setup()
-    const s = stub({ repos: new Set([join(main, REPO), join(w1, REPO), join(w2, REPO)]), branches: new Map([[join(main, REPO), new Set(['main', 'feat-y'])]]) })
-    expect(await check(s, { path: REPO, branch: 'feat-x' })).toEqual({ problems: ['没有本地工作分支 `feat-x`'] })
-    expect(await check(s, { path: REPO, branch: 'feat-y' })).toEqual({ problems: [] })
-  })
-
-  it('缺仓库的 worker 目录补得了：改为保存后自动补建；目录还没建出来的同样（TK-706）', async () => {
+  it('缺仓库的 worker 目录补得了：改为自动补建；目录还没建出来的同样（TK-706）', async () => {
     await setup()
     await writeFile(join(w2, '.git'), 'gitdir: fake\n')
     expect(await check(stub())).toEqual({ problems: [], willMount: ['worker-2'] })

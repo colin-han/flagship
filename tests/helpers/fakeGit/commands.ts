@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { blobOf, commitTime, EMPTY_TREE, fatal, getObject, GitError, isAncestor, mergeBase, readCommit, readDir, readTree, Repo, sortedPaths, walk, writeCommit, writeObject, writeTree, type Commit, type IndexEntry, type Tree, type TreeFile } from './repo'
 import { countChanges, hunks, isBinary, merge3, quotePath, splitLines } from './text'
 
@@ -462,6 +462,59 @@ function merge(r: Repo, args: readonly string[]): GitResult | string {
   r.moveHead(writeCommit({ tree, parents: [head, theirs], author: identity(r, 'AUTHOR'), committer: identity(r, 'COMMITTER'), message: cleanMessage(message) }))
   return quiet ? '' : `${m.log}Merge made by the 'ort' strategy.\n${summary(withRenames(compare(ours, readTree(tree))), quoteOf(r))}`
 }
+
+/** 变基当前分支：逐个提交重放（合并提交不要、变空的丢掉）。做到一半的状态只记恢复要用的。 */
+function rebase(r: Repo, args: readonly string[]): GitResult | string {
+  const f = parse(args, '--abort --no-fork-point -q --quiet')
+  const saved = 'rebase-merge/orig-head'
+  if (f.has('--abort')) {
+    const orig = readState(r, saved)?.trim()
+    if (orig === undefined) return fatal('no rebase in progress')
+    const before = r.readIndex()
+    const tree = readTree(readCommit(orig).tree)
+    for (const p of new Set([...before.keys(), ...tree.keys()])) r.writeWork(p, tree.get(p))
+    r.writeIndex(Repo.toIndex(tree))
+    const name = readState(r, 'rebase-merge/head-name')?.trim() ?? ''
+    r.moveHead(orig)
+    if (name !== 'detached HEAD') r.attach(name)
+    fs.rmSync(state(r, 'rebase-merge'), { recursive: true })
+    return ''
+  }
+  const onto = r.rev(`${f.rest[0] ?? ''}^{commit}`) ?? fatal(`invalid upstream '${f.rest[0] ?? ''}'`)
+  const head = r.head() ?? fatal('假 git 不支持在没有提交的分支上变基')
+  const staged = r.indexTree(r.readIndex())
+  if (compare(r.headTree(), staged).length > 0 || [...staged].some(([p, x]) => !same(r.workFile(p), x))) throw new GitError(1, 'error: cannot rebase: You have unstaged changes.\nerror: Please commit or stash them.\n')
+  const branchName = r.branch()
+  const on = branchName === undefined ? 'HEAD' : `Current branch ${branchName}`
+  const picks = walk([head], [onto]).filter((c) => c.parents.length < 2).reverse()
+  if (isAncestor(onto, head) && walk([head], [onto]).length === picks.length) return f.has('-q', '--quiet') ? '' : `${on} is up to date.\n`
+  checkoutTree(r, r.headTree(), readTree(readCommit(onto).tree), 'checkout')
+  r.detach(onto)
+  let tip = onto
+  for (const x of picks) {
+    const parent = x.parents[0]
+    const [base, ours, theirs] = [parent ? readTree(readCommit(parent).tree) : new Map() as Tree, readTree(readCommit(tip).tree), readTree(x.tree)]
+    const label = `${x.oid.slice(0, 7)} (${subject(x.message)})`
+    const m = mergeTrees(base, ours, theirs, { ours: 'HEAD', theirs: label })
+    for (const [p, file] of m.work) r.writeWork(p, file)
+    r.writeIndex(m.index)
+    if (m.conflicts.length > 0) {
+      fs.mkdirSync(state(r, 'rebase-merge'))
+      fs.writeFileSync(state(r, saved), `${head}\n`)
+      fs.writeFileSync(state(r, 'rebase-merge/head-name'), `${branchName === undefined ? 'detached HEAD' : `refs/heads/${branchName}`}\n`)
+      throw new GitError(1, `error: could not apply ${x.oid.slice(0, 7)}... ${subject(x.message)}\n`, m.log)
+    }
+    const tree = writeTree(r.indexTree(m.index))
+    if (tree === readCommit(tip).tree && compare(base, theirs).length > 0) continue
+    tip = writeCommit({ tree, parents: [tip], author: x.author, committer: identity(r, 'COMMITTER'), message: x.message })
+    r.moveHead(tip)
+  }
+  if (branchName !== undefined) {
+    r.attach(`refs/heads/${branchName}`)
+    r.moveHead(tip)
+  }
+  return { code: 0, stdout: '', stderr: f.has('-q', '--quiet') ? '' : `Successfully rebased and updated ${branchName === undefined ? 'detached HEAD' : `refs/heads/${branchName}`}.\n` }
+}
 const DIVERGED = 'hint: Diverging branches can\'t be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nhint: Disable this message with "git config set advice.diverging false"\n'
 
 function stage(r: Repo, index: Map<string, IndexEntry[]>, match: (p: string) => boolean, opts: { untracked: boolean; force?: boolean }): void {
@@ -553,7 +606,7 @@ const goneFrom = (r: Repo): string | undefined => r.head()
 
 function switchTo(r: Repo, args: readonly string[]): GitResult | string {
   const isSwitch = args[0] === 'switch'
-  const f = parse(args, `-q --quiet --detach --discard-changes ${isSwitch ? '-c= -C=' : '-b= -B= -f'}`)
+  const f = parse(args, `-q --quiet --detach --discard-changes --no-overwrite-ignore ${isSwitch ? '-c= -C=' : '-b= -B= -f'}`)
   const quiet = f.has('-q', '--quiet')
   if (!isSwitch && f.paths && f.paths.length >= 0 && !f.has('--detach')) {
     // checkout [<提交>] -- <路径>
@@ -650,7 +703,7 @@ function branch(r: Repo, args: readonly string[]): string {
 
 function worktree(r: Repo, args: readonly string[]): GitResult | string {
   const sub = args[1]
-  const f = parse(args.slice(1), '--porcelain -b= --detach --force -f -q -v')
+  const f = parse(args.slice(1), '--porcelain -b= --detach --force -f -q -v --no-checkout')
   if (sub === 'list') {
     if (!f.has('--porcelain')) return unsupported(args)
     return r
@@ -737,10 +790,12 @@ function worktree(r: Repo, args: readonly string[]): GitResult | string {
   fs.writeFileSync(join(path, '.git'), `gitdir: ${admin}\n`)
   const w = Repo.at(path, r.env)
   const tree = readTree(readCommit(oid).tree)
-  for (const [p, x] of tree) w.writeWork(p, x)
-  w.writeIndex(Repo.toIndex(tree))
+  if (!f.has('--no-checkout')) {
+    for (const [p, x] of tree) w.writeWork(p, x)
+    w.writeIndex(Repo.toIndex(tree))
+  }
   const what = ref ? (isNew ? `new branch '${ref.slice(11)}'` : `checking out '${start}'`) : `detached HEAD ${oid.slice(0, 7)}`
-  return { code: 0, stdout: f.has('-q') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`, stderr: f.has('-q') ? '' : `Preparing worktree (${what})\n` }
+  return { code: 0, stdout: f.has('-q', '--no-checkout') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`, stderr: f.has('-q') ? '' : `Preparing worktree (${what})\n` }
 }
 
 /** 提交范围参数 → 起点与排除 */
@@ -888,8 +943,89 @@ function diff(r: Repo, args: readonly string[], literal: boolean): GitResult | s
   return f.has('--exit-code') && list.length > 0 ? { code: 1, stdout: out, stderr: '' } : out
 }
 
+/** 上级目录所在的仓库把这个目录记成 submodule（索引里 160000 的条目）时，输出那个仓库的根 */
+function superprojectOf(r: Repo): string {
+  let outer: Repo
+  try {
+    outer = Repo.at(dirname(r.root), r.env)
+  } catch {
+    return ''
+  }
+  return outer.readIndex().get(relative(outer.root, r.root))?.[0]?.mode === '160000' ? `${outer.root}\n` : ''
+}
+
+/** 远端仓库：只支持本机路径 */
+function remoteRepo(r: Repo, name: string): Repo {
+  const url = r.config().get(`remote.${name}.url`) ?? name
+  try {
+    return Repo.at(resolve(r.root, url), r.env)
+  } catch {
+    return fatal(`'${url}' does not appear to be a git repository`)
+  }
+}
+
+function remote(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '')
+  const names = [...r.config().keys()].flatMap((k) => /^remote\.(.+)\.url$/.exec(k)?.[1] ?? [])
+  if (f.rest.length === 0) return names.sort().map((n) => `${n}\n`).join('')
+  const [verb, name = '', url = ''] = f.rest
+  if (verb !== 'add' || f.rest.length !== 3) return unsupported(args)
+  if (names.includes(name)) throw new GitError(3, `error: remote ${name} already exists.\n`)
+  r.setConfig(`remote.${name}.url`, url)
+  r.setConfig(`remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`)
+  return ''
+}
+
+function lsRemote(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '--symref')
+  const [name = '', ...patterns] = f.rest
+  const from = remoteRepo(r, name)
+  const linkOf = (ref: string): string | undefined => (ref === 'HEAD' ? from.headRef() : /^ref: (.*)$/m.exec(fs.readFileSync(join(from.commonDir, ref), 'utf8'))?.[1])
+  return ['HEAD', ...from.refs()]
+    .filter((x) => from.ref(x) !== undefined && (patterns.length === 0 || patterns.some((p) => x === p || x.endsWith(`/${p}`))))
+    .map((x) => `${f.has('--symref') && linkOf(x) !== undefined ? `ref: ${linkOf(x)}\t${x}\n` : ''}${from.ref(x)}\t${x}\n`)
+    .join('')
+}
+
+/** 对象库是全局的，拉取只要复制引用 */
+function fetchRefs(r: Repo, args: readonly string[]): string {
+  const f = parse(args, '--quiet --no-tags --no-recurse-submodules --no-write-fetch-head')
+  const [name = '', ...specs] = f.rest
+  const from = remoteRepo(r, name)
+  if (!f.has('--quiet') || specs.length === 0) return unsupported(args)
+  const pairs = specs.flatMap((s): string[][] => {
+    const all = /^\+(refs\/(?:heads|tags)\/)\*:(refs\/[^:*]+\/)\*$/.exec(s)
+    if (all) return from.refs(all[1]).map((x) => [s, x, `${all[2]}${x.slice((all[1] as string).length)}`])
+    return [/^\+(HEAD|refs\/heads\/[^:*]+):(refs\/[^:*]+)$/.exec(s) ?? unsupported(args)]
+  })
+  const tip = (src: string): string | undefined => (src === 'HEAD' ? from.head() : from.ref(src))
+  for (const [, src = ''] of pairs) if (tip(src) === undefined) return fatal(`couldn't find remote ref ${src}`)
+  for (const [, src = '', dst = ''] of pairs) r.setRef(dst, tip(src) as string)
+  if (f.has('--no-write-fetch-head')) return ''
+  fs.writeFileSync(join(r.gitDir, 'FETCH_HEAD'), pairs.map(([, src = '']) => `${from.ref(src)}\t\t${src}\n`).join(''))
+  return ''
+}
+
+/** 推送：对象库是全局的，只移动远端引用；不支持强制，远端不是祖先就拒绝 */
+function push(r: Repo, args: readonly string[]): GitResult {
+  const f = parse(args, '--no-follow-tags --no-recurse-submodules')
+  const [name = '', spec = ''] = f.rest
+  const [, src = '', branch = ''] = /^([0-9a-f]{40}):refs\/heads\/([^:*]+)$/.exec(spec) ?? unsupported(args)
+  const to = remoteRepo(r, name)
+  const url = r.config().get(`remote.${name}.url`) ?? name
+  const old = to.ref(`refs/heads/${branch}`)
+  if (old === src) return { code: 0, stdout: '', stderr: 'Everything up-to-date\n' }
+  if (old !== undefined && !isAncestor(old, src)) {
+    const known = r.refs().some((x) => isAncestor(old, r.ref(x) as string))
+    return { code: 1, stdout: '', stderr: `To ${url}\n ! [rejected]        ${src} -> ${branch} (${known ? 'non-fast-forward' : 'fetch first'})\nerror: failed to push some refs to '${url}'\n` }
+  }
+  to.setRef(`refs/heads/${branch}`, src)
+  if (r.config().get(`remote.${name}.fetch`) !== undefined) r.setRef(`refs/remotes/${name}/${branch}`, src)
+  return { code: 0, stdout: '', stderr: `To ${url}\n${old === undefined ? ` * [new branch]      ${src} -> ${branch}` : `   ${old.slice(0, 7)}..${src.slice(0, 7)}  ${src} -> ${branch}`}\n` }
+}
+
 function revParse(r: Repo, args: readonly string[]): string {
-  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir')
+  const f = parse(args, '--path-format= --git-common-dir --git-dir --git-path= --show-toplevel --abbrev-ref --verify -q --quiet --short --is-inside-work-tree --symbolic-full-name --absolute-git-dir --show-superproject-working-tree')
   const absolute = f.get('--path-format') === 'absolute'
   // 相对路径的写法：在仓库根目录时是 .git，其余给出绝对路径或 ../
   const show = (p: string): string => (absolute ? p : p.startsWith(`${r.root}/.git`) ? relative(r.cwd, p) || '.' : p)
@@ -901,6 +1037,7 @@ function revParse(r: Repo, args: readonly string[]): string {
     else if (a === '--git-dir') out += `${r.cwd === r.root || absolute ? show(r.gitDir) : r.gitDir}\n`
     else if (a === '--absolute-git-dir') out += `${r.gitDir}\n`
     else if (a === '--show-toplevel') out += `${r.root}\n`
+    else if (a === '--show-superproject-working-tree') out += superprojectOf(r)
     else if (a === '--is-inside-work-tree') out += 'true\n'
   }
   const gp = f.get('--git-path')
@@ -1017,6 +1154,7 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'add': return add(r, args, literal)
     case 'commit': return commit(r, args, literal)
     case 'merge': return merge(r, args)
+    case 'rebase': return rebase(r, args)
     case 'switch': case 'checkout': return switchTo(r, args)
     case 'branch': return branch(r, args)
     case 'worktree': return worktree(r, args)
@@ -1024,6 +1162,10 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
     case 'show': return show(r, args)
     case 'diff': return diff(r, args, literal)
     case 'rev-parse': return revParse(r, args)
+    case 'remote': return remote(r, args)
+    case 'ls-remote': return lsRemote(r, args)
+    case 'fetch': return fetchRefs(r, args)
+    case 'push': return push(r, args)
     case 'ls-files': return lsFiles(r, args, literal)
     case 'ls-tree': return lsTree(r, args)
     case 'config': {
@@ -1153,8 +1295,11 @@ function dispatch(r: Repo, args: readonly string[], literal: boolean, input: Buf
       const f = parse(args, '-d')
       const [ref = '', a, b] = f.rest
       const old = f.has('-d') ? a : b
-      if (old !== undefined && r.rev(old) === undefined) return fatal(`${old}: not a valid old SHA1`)
-      if (old !== undefined && r.rev(old) !== r.ref(ref)) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': is at ${r.ref(ref) ?? '0'.repeat(40)} but expected ${old}`)
+      if (old !== undefined && /^0+$/.test(old)) {
+        // 全 0：必须还不存在
+        if (r.ref(ref) !== undefined) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': reference already exists`)
+      } else if (old !== undefined && r.rev(old) === undefined) return fatal(`${old}: not a valid old SHA1`)
+      else if (old !== undefined && r.rev(old) !== r.ref(ref)) return fatal(`update_ref failed for ref '${ref}': cannot lock ref '${ref}': is at ${r.ref(ref) ?? '0'.repeat(40)} but expected ${old}`)
       if (f.has('-d')) r.deleteRef(ref)
       else r.setRef(ref, r.rev(a as string) ?? fatal(`${a}: not a valid SHA1`))
       return ''

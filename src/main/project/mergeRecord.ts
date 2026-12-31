@@ -18,10 +18,6 @@ export const isMergedTransition = (e: ActionSource): boolean => {
   return a?.type === 'task_status' && a.to === 'merged'
 }
 
-/** 进展记录：放行子仓库核对时附上理由 */
-export const withWaiver = (note: string | undefined, waiver: string | undefined): string | undefined =>
-  waiver === undefined ? note : `${note?.trim() ? `${note.trim()}\n\n` : ''}子仓库没有按提交号核对，由 reviewer 放行：${waiver}`
-
 /**
  * 记录「已合并」（merge_result merged=true；TK-514 起也用于 app 在快进暂缓解除后自动完成的合并）：
  * 任务转 merged、记合并提交与审查意见，追加 merge_result 事件（app 据此通知负责人、派单）。
@@ -29,15 +25,14 @@ export const withWaiver = (note: string | undefined, waiver: string | undefined)
 export async function recordMerged(
   deps: { board: Pick<BoardStore, 'updateTask'>; events: Pick<EventLog, 'append'> },
   actor: string,
-  input: { taskId: string; mergeCommit?: string; note?: string; subRepoWaiver?: string }
+  input: { taskId: string; mergeCommit?: string; note?: string }
 ): Promise<string> {
-  const { taskId, mergeCommit, note, subRepoWaiver } = input
+  const { taskId, mergeCommit, note } = input
   const t = await deps.board.updateTask(taskId, actor, {
     status: 'merged',
     ...(mergeCommit ? { mergeCommit } : {}),
     conflicts: [],
-    note: withWaiver(note, subRepoWaiver),
-    ...(subRepoWaiver !== undefined ? { subRepoWaiver } : {}),
+    note,
     ...(note?.trim() ? { reviewNote: note.trim() } : {})
   })
   const detail = mergedText(t)

@@ -5,6 +5,7 @@ import { AvailabilitySelect } from './AvailabilitySelect'
 import { isWorker } from '@shared/roles'
 import { DEFAULT_RUN_MODE, modeRangesText, RUN_MODES, RUN_MODE_HINT, RUN_MODE_LABEL, type RunMode, TIER_LABEL, tierLevelsText, workerTier } from '@shared/dispatchRules'
 import { isProjectHibernated } from '@shared/hibernate'
+import { switchOn } from '@shared/roleSwitches'
 import { BUILD_COMMIT, versionLabel } from '@shared/version'
 import { useStore } from '../store'
 import { SidebarArchiveBanner } from './ArchiveRequestBadge'
@@ -449,7 +450,7 @@ function GroupHeader({ group, sessions, collapsed, onToggle, onMenu, onAdd }: {
   const { total, abnormal } = summarize(sessions)
   const subtitle = useStore((s) => {
     const p = s.projects.find((x) => x.slug === s.currentSlug)
-    return groupSubtitle(group, p?.directToArchitect === true, p?.appMerge === true)
+    return groupSubtitle(group, p?.directToArchitect === true, p !== undefined && switchOn(p, 'appMerge'))
   })
   // 选中的会话藏在折叠的组里时，组头高亮，避免"选中了却看不到"。
   const holdsSelected = collapsed && sessions.some((s) => s.name === selected)

@@ -1,6 +1,6 @@
 # 合并流程的 app 通知（D-81 q5，TK-422）
 
-> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查和提交都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。
+> 项目打开「app 自动合并」后，本文里由 reviewer 做的事改由 app 执行：试合并、检查、审查和提交都在合并目录（`<worktreeRoot>/merge`）里进行，临时分支、快进、暂缓和合并结果通知不变，但不再有发给 reviewer 的通知。流程与差异见 [lead-slot.md §5](lead-slot.md)。有子仓库的项目一律如此，几个仓库怎么一起合入见 [multi-repo.md §3](multi-repo.md)。
 
 ## 背景
 以前 `merge_request` 之后要 worker 自己 SendMessage reviewer，`merge_result` 之后要 reviewer 自己 SendMessage 负责人：app 只唤醒 reviewer、不投递消息，巡检多次报「reviewer 可能没收到合并请求」。reviewer 遇到发布锁 / 文档锁 / 主工作目录不干净会暂缓合并，锁释放后没人唤醒它，项目因此停过很久。现在三件事都由 app 做。
@@ -52,6 +52,7 @@ sequenceDiagram
 - **迁移**：打开 reviewer 仍为 `cwd: 'integration'` 的旧项目时，app 把配置改为 `worktree` 并写回 `project.json`；reviewer 下次以**新会话**在新目录启动（已在旧目录运行的会话对账时不报「工作目录不一致」，标记需重启，空闲 / 任务边界自动重启）。
 - **旧项目迁移后一律新会话（TK-46，本机看板）**：reviewer 与 triage / Monitor 一样，**任何启动都是新会话**（不带 `--resume`）——它不认领任务，工作靠看板 `task_list(status="review")` 就够；迁移、提示词升级后带着旧对话历史被「恢复」，会按旧流程（在主工作目录合并、不在主工作分支就暂缓）办事，某个旧项目迁移后曾因此空转。新流程下 reviewer 误调 `merge_defer` 时 app 不记录暂缓、直接在工具结果里返回新流程的合并引导（`git switch -c review/<任务号>-<时间戳> <主工作分支>` 后合并即可），不会出现「解除 → 再暂缓」的反复注入。
 - **临时分支** `review/TK-n-<yyyymmddHHMMSS>`：从主工作分支最新提交切出；提交信息保持 git 默认的 `Merge branch '<任务分支>' into review/…`。**只在本地，永不推送。**
+- **合入后推送**：项目打开「合入后推送工作分支」（默认关闭）后，由 app 在后台把工作分支推到远端，reviewer 和 worker 都不用推，见 [multi-repo.md §3.8](multi-repo.md)。
 - **快进由 app 做**（`merge_result` 带 `commit`）：app 先取 `flagship-artifact.lock`（与文档入库互斥），再确认没有 `flagship-release.lock`，然后检查主工作分支是否是该提交的祖先：是 → 在主工作目录 `git merge --ff-only <commit>`（主工作分支检出在那里，不能用 `update-ref`；没有任何目录检出时才用带旧值保护的 `update-ref`），记录 `mergeCommit`，删除已合入的临时分支并把检出它的合并目录切回 detached；否 → 拒绝并列出主工作分支新增改动的文件，reviewer 在同一临时分支 `git merge <主工作分支>` 后按新增改动**分档**重新验证（只多了文档就只跑文档档）。
 - **不合并的结果**（冲突、检查失败、违背用户决定、钩子拦下）：reviewer `merge --abort`，`git switch --detach` + `git branch -D` 丢弃临时分支，`merge_result(merged=false, …)`。主工作目录全程不受影响。
 - 不带 `commit` 的 `merge_result merged=true`（旧流程、分支无新提交）照旧：读取主工作分支当前提交作为 `mergeCommit`。
@@ -83,7 +84,7 @@ sequenceDiagram
 
 ## 代码
 - `src/main/project/mergeNotice.ts`：文案、`notifyMergeEvent`、`MergeDeferTracker`（含快进暂缓与重试）；
-- `src/main/git/reviewLanding.ts`：快进（`landReviewedCommit`）、临时分支命名与遗留清理（`cleanupReviewBranches`）；
+- `src/main/git/reviewLanding.ts`：快进（`landReviewedCommit`；带子仓库时先确认全部能前进，再先子仓库、后主仓库）、临时分支命名与遗留清理（`cleanupReviewBranches`）；
 - `src/main/project/mergeRecord.ts`：记录「已合并」（`merge_result` 与暂缓快进完成后共用）；
 - `src/main/controller/projectLifecycle.ts`：事件监听里调用 `notifyMergeEvent`，激活 / 停用时启停 tracker，激活时清理遗留临时分支；打开项目时迁移 reviewer 的工作目录；
 - `src/main/review/appMerger.ts`：app 自动合并（TK-557），复用上面的快进、暂缓与记录；
