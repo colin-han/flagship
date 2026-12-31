@@ -83,7 +83,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
       'git-objects：各项检查（有没有提交、分支列表、当前分支）与建分支只走 git 对象'
   },
   'src/main/project/createProject.ts': { count: 8, category: 'exception-create', reason: '建项目：校验仓库与分支、信任检查、建主工作分支、建 worktree' },
-  'src/main/project/setupAssistant.ts': { count: 37, category: 'exception-create', reason: '建项目助手：s.repoPath 是助手当前选中的仓库（项目还不存在）' },
+  'src/main/project/setupAssistant.ts': { count: 38, category: 'exception-create', reason: '建项目助手：s.repoPath 是助手当前选中的仓库（项目还不存在）；git_* 工具在它上面只走 git 对象' },
   'src/main/project/trustTerminal.ts': { count: 0, category: 'exception-create', reason: '在用户指定的仓库目录开终端跑 claude 接受信任' },
   'src/main/mcp/setupTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/mcp/agentTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },

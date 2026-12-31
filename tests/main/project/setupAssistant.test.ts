@@ -418,7 +418,9 @@ describe('助手参数与会话文件', () => {
     expect(args.slice(0, 7)).toEqual(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'])
     expect(args[args.indexOf('-n') + 1]).toBe('n')
     expect(args[args.indexOf('--model') + 1]).toBe('opus')
-    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Bash')
+    // 没有 Bash：claude 会直接执行 `git show`、`cat` 这类只读命令，放行名单拦不住（TK-740）
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep')
+    expect(args[args.indexOf('--allowedTools') + 1]).not.toContain('Bash')
     expect(args[args.indexOf('--permission-prompts') + 1]).toBe('none')
     expect(args[args.indexOf('--disallowedTools') + 1].split(',')).toEqual(SETUP_DENIED_TOOLS)
     expect(args).toContain('--strict-mcp-config')
@@ -641,7 +643,7 @@ describe('setup_* MCP 工具', () => {
       await expect(connect('bad')).rejects.toThrow()
       const c = await connect('tok')
       const tools = (await c.listTools()).tools.map((t) => t.name).sort()
-      expect(tools).toEqual(['setup_create', 'setup_discussion', 'setup_get', 'setup_remove', 'setup_requirement', 'setup_settings', 'setup_task'])
+      expect(tools).toEqual(['git_blame', 'git_branches', 'git_diff', 'git_log', 'git_show', 'setup_create', 'setup_discussion', 'setup_get', 'setup_remove', 'setup_requirement', 'setup_settings', 'setup_task'])
       const call = async (name: string, args: Record<string, unknown>) => (await c.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
       expect((await call('setup_settings', { mainBranch: 'develop', goal: '演示' })).content[0].text).toContain('主工作分支：develop')
       await call('setup_requirement', { text: '# 需求' })

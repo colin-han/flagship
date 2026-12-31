@@ -7,6 +7,7 @@ import type { SetupRuntimeConfig } from './setupRuntime'
 import setupPrompt from '../../../resources/setup/assistant.md?raw'
 import { tokenMatches, writeMcpConfig } from '../mcp/mcpServer'
 import { keepSecretsOffArgv } from '../session/settingsFile'
+import { GitReader } from '../research/gitRead'
 import { SETUP_MCP_PROJECT, type SetupCreateOptions, type SetupToolContext } from '../mcp/setupTools'
 import type { CreateProjectResult, RepoSettingsReadView } from '../../shared/ipc'
 import { settingsFileName } from '../../shared/projectSettingsFile'
@@ -32,10 +33,13 @@ export const KILL_GRACE_MS = 1000
 /** 进程退出时附带的 stderr 尾部长度（给用户看出错原因） */
 const STDERR_TAIL = 2000
 
-/** 助手会话可用的内置工具（只读）；不在这里的内置工具不可用 */
-export const SETUP_TOOLS = ['Read', 'Glob', 'Grep', 'Bash']
+/**
+ * 助手会话可用的内置工具（只读）；不在这里的内置工具不可用。没有 Bash：claude 会直接执行 `git show` 这类只读命令，
+ * 能读出已提交的密钥文件；git 历史走 MCP 的 git_* 工具。
+ */
+export const SETUP_TOOLS = ['Read', 'Glob', 'Grep']
 /** 免询问直接放行的工具（只读 + 预览工具）；其余需要询问的操作在 print 模式下一律自动拒绝（--permission-prompts none） */
-export const SETUP_ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Bash(git log:*)', 'Bash(git branch:*)', 'Bash(git status:*)', 'Bash(git show:*)', 'Bash(ls:*)', 'mcp__flagship']
+export const SETUP_ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'mcp__flagship']
 /** 助手会话禁用的写入类工具：只读仓库 */
 export const SETUP_DENIED_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'EnterWorktree', 'ExitWorktree']
 
@@ -44,7 +48,7 @@ const READ_CLAUDE_MD = '仓库根目录有 CLAUDE.md 的话先用 Read 读一下
 
 /** 开场时 app 代发的指令（不显示在聊天里）：让助手先读仓库、给出第一轮建议 */
 export const SETUP_INITIAL_PROMPT =
-  '（app 代发）用户刚选好这个仓库进入对话，界面已经显示过开场介绍。请先读一下仓库（README、目录结构、git 分支），用几句话说明你看到了什么，给出项目名称与主工作分支的建议并请用户确认，同时把已经能确定的内容写进右侧预览。' + READ_CLAUDE_MD
+  '（app 代发）用户刚选好这个仓库进入对话，界面已经显示过开场介绍。请先读一下仓库（README、目录结构、git_branches 查分支），用几句话说明你看到了什么，给出项目名称与主工作分支的建议并请用户确认，同时把已经能确定的内容写进右侧预览。' + READ_CLAUDE_MD
 
 /**
  * 助手会话的 claude 参数（TK-478）：非交互的 stream-json 多轮会话——stdin 逐条写入用户消息，stdout 逐行输出事件。
@@ -327,6 +331,7 @@ export class SetupAssistantService {
     return {
       id,
       get: () => s.draft,
+      git: () => new GitReader(s.repoPath),
       apply: async (op) => {
         if (s.ended) throw new Error('助手已关闭')
         const draft = await this.applyOp(s, op, 'assistant')
@@ -591,6 +596,6 @@ export function handoffText(oldRepo: string, newRepo: string, request: string, d
       ? [`预览里标着「来自仓库文件」的项目设置读自新仓库的 ${draft.repoFile.path}（草案 JSON 的 repoFile 字段），是这个仓库之前保存过的项目设置：除非用户要求，否则不要改动。`]
       : []),
     '',
-    `请重新读新仓库（README、目录结构、git 分支、最近提交），用几句话说明你看到了什么。主工作分支「${draft.settings.mainBranch || '（未确认）'}」要在新仓库里重新确认：用 git branch -a 查它是否存在，不存在就告诉用户并请他确认；发布分支同理。需求初稿、话题和任务如果与新仓库不符，建议用户调整，不要擅自删改用户确认过的内容。`
+    `请重新读新仓库（README、目录结构、分支、最近提交），用几句话说明你看到了什么。主工作分支「${draft.settings.mainBranch || '（未确认）'}」要在新仓库里重新确认：用 git_branches 查它是否存在，不存在就告诉用户并请他确认；发布分支同理。需求初稿、话题和任务如果与新仓库不符，建议用户调整，不要擅自删改用户确认过的内容。`
   ].join('\n')
 }

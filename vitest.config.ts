@@ -47,6 +47,8 @@ const REAL_PROCESS_FILES = [
   'tests/main/review/mergeReview.test.ts',
   // 调研助手的脚本沙箱与 git 只读查询：真实 sandbox-exec、真实 git
   'tests/main/research/sandbox.test.ts',
+  // 建项目助手的受限 git 查询读不出已提交的密钥文件：真实 git（TK-740）
+  'tests/main/project/setupGitTools.test.ts',
   // 合并检查：真实 git 取改动列表、真实 vitest 判断相关测试（TK-572）
   'tests/scripts/checkMerge.test.ts',
   // Monitor 的 watch 脚本：真实 bash 与进程组（TK-120）

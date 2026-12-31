@@ -108,7 +108,7 @@ function buildInput(evidence: Evidence, files: readonly ChangedFile[], opts: { d
 }
 
 export function createMergeReviewer(deps: MergeReviewDeps): MergeReviewer {
-  return async ({ taskId, cwd, base, head, subRepos }, signal) => {
+  const reviewChanges = async ({ taskId, cwd, base, head, subRepos }: MergeReviewInput, signal: AbortSignal, withheld: string[]): Promise<MergeReviewResult> => {
     let usage: SummaryUsage[] = []
     let secrets: string[] = []
     let tmp: string | undefined
@@ -117,6 +117,7 @@ export function createMergeReviewer(deps: MergeReviewDeps): MergeReviewer {
       signal.throwIfAborted()
       const files = await readChanges(cwd, base, head, signal)
       for (const r of subRepos ?? []) files.push(...(await readChanges(r.cwd, r.base, r.head, signal, `${r.path}/`)))
+      withheld.push(...files.filter((f) => f.withheld).map((f) => f.path))
       if (files.length === 0) return { verdict: 'ok', opinions: [], usage }
       // 需求文档取改动前的版本：改动本身改了文档不能让自己过关
       const evidence = await collectEvidence(deps.board, taskId, (path) => readFileAt(cwd, base, path))
@@ -166,5 +167,11 @@ export function createMergeReviewer(deps: MergeReviewDeps): MergeReviewer {
     } finally {
       if (tmp) await rm(tmp, { recursive: true, force: true })
     }
+  }
+  // 没核对内容的文件按改动列表由程序写进意见，不靠模型回答
+  return async (input, signal) => {
+    const withheld: string[] = []
+    const r = await reviewChanges(input, signal, withheld)
+    return withheld.length === 0 ? r : { ...r, opinions: [`以下文件内容没有核对：${withheld.join('、')}（可能含密钥，审查看不到内容）`, ...r.opinions] }
   }
 }

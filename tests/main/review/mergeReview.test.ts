@@ -166,6 +166,22 @@ describe('合并审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
     expect(await only()).toMatchObject({ verdict: 'ok' })
   })
 
+  it('命中密钥清单的文件：审查意见由程序列出文件名、不含内容；打回时同样列出', async () => {
+    const before = git('rev-parse', 'HEAD')
+    await put('.npmrc', 'registry=https://demo.example/fake-registry\n')
+    git('add', '.npmrc')
+    const withNpmrc = git('commit-tree', git('write-tree'), '-p', before, '-m', 'npmrc')
+    git('reset', '-q')
+    await rm(join(repo, '.npmrc'))
+    const changed = (): Promise<unknown> => reviewer()({ taskId: 'TK-1', cwd: repo, base, head: withNpmrc }, new AbortController().signal)
+    const listed = '以下文件内容没有核对：.npmrc（可能含密钥，审查看不到内容）'
+    await answer(claudeResult('{"violations":[],"opinions":["可以补一个测试"]}'))
+    expect(await changed()).toMatchObject({ verdict: 'ok', opinions: [listed, '可以补一个测试'] })
+    expect(await read('stdin')).not.toContain('fake-registry')
+    await answer(claudeResult(violationJson()))
+    expect(await changed()).toMatchObject({ verdict: 'violation', opinions: [listed, '命名可以更清楚'] })
+  })
+
   it('需求文档里的原话也算', async () => {
     await answer(claudeResult(violationJson({ quote: '导出文件必须用 UTF-8 编码', source: 'R1' })))
     const r = await run()
