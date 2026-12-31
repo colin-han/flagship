@@ -107,6 +107,7 @@ import type { AppController } from '../appController'
 import { humanizeNames } from '../../shared/humanizeNames'
 import { resolveSession, workerRef } from '../../shared/workerIdentity'
 import { lastTypedAt } from '../session/inputGuard'
+import { isBusyStatus } from '../../shared/sessionState'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** 项目内 worker / architect 的显示名（Monitor 与 scheduler 的显示名由各自服务提供）。 */
@@ -412,7 +413,7 @@ export class ContextFactory {
       blocked: (path) => ctx.subRepoList.blocked(path),
       merging: () => ctx.appMerge.working,
       gate: this.h.setup.gate,
-      busy: (s) => ['busy', 'waiting', 'starting'].includes(sessions.list().find((r) => r.role === s.role)?.status ?? ''),
+      busy: (s) => isBusyStatus(sessions.list().find((r) => r.role === s.role)?.status ?? 'offline'),
       mergeDir: async () => (appMergeOn() ? mergeDir.locate() : undefined),
       active: () => ctx.activated,
       cfg: () => ctx.cfg,

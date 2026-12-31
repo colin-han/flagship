@@ -154,7 +154,15 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；app �
   await clones.scrollIntoViewIfNeeded()
   await page.screenshot({ path: screenshotPath('sub-repos-clones'), animations: 'disabled' })
   await clones.getByRole('button', { name: '确认更换' }).click()
-  await expect(clones).toHaveCount(0, { timeout: 30_000 })
+  // 正好在后台补建这个目录时会提示稍后再试：再点一次
+  const later = editor.getByText('正在初始化或补建，稍后再试')
+  await expect(async () => {
+    if (await later.isVisible()) {
+      await clones.getByRole('button', { name: '换成 worktree' }).click({ timeout: 1_000 })
+      await clones.getByRole('button', { name: '确认更换' }).click({ timeout: 1_000 })
+    }
+    await expect(clones).toHaveCount(0, { timeout: 3_000 })
+  }).toPass({ timeout: 30_000 })
   expect(await gitSync(web, ['rev-parse', 'task/old'])).toBe(old)
   expect(await sessionWebs()).toContain(cloned)
   await page.getByRole('button', { name: '返回' }).click()
