@@ -9,9 +9,10 @@ export function layoutStickyHeads(container: HTMLElement, selector: string, pinn
   const heads = [...container.querySelectorAll<HTMLElement>(selector)]
   const pinned = pinnedSelector === undefined ? null : container.querySelector<HTMLElement>(pinnedSelector)
   const pad = getComputedStyle(container)
-  const topBase = parseFloat(pad.paddingTop) + (pinned?.offsetHeight ?? 0)
+  // 用带小数的实际高度（不用 offsetHeight 取整）：取整后偏移会差出零点几像素，固定标题之间露出缝（TK-719）
+  const topBase = parseFloat(pad.paddingTop) + (pinned?.getBoundingClientRect().height ?? 0)
   const bottomBase = parseFloat(pad.paddingBottom)
-  const heights = heads.map((h) => h.offsetHeight)
+  const heights = heads.map((h) => h.getBoundingClientRect().height)
   let top = topBase
   heads.forEach((h, i) => {
     h.style.top = `${top}px`
@@ -44,6 +45,10 @@ export function useStickyRootHeads(ref: RefObject<HTMLElement | null>, selector:
     const run = (): void => {
       layoutStickyHeads(el, selector, pinnedSelector)
       watchHeads()
+      // 顶部固定的元素（右栏页签栏）高度变了也要重算（TK-719）
+      const pinned = pinnedSelector === undefined ? null : el.querySelector(pinnedSelector)
+      // border-box：内边距变化不改变 content-box 尺寸，默认的 content-box 观察不到页签栏变高
+      if (pinned !== null) ro.observe(pinned, { box: 'border-box' })
     }
     const mo = new MutationObserver(run)
     mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] })
