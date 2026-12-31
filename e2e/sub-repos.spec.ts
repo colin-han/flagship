@@ -49,6 +49,8 @@ test('登记子仓库后，漏合的任务不能标「已合并」，补上后�
   await form.getByTestId('project-nav-merge').click()
   const editor = form.getByTestId('sub-repos-editor')
   await expect(editor.getByTestId('sub-repos-unregistered')).toContainText('libs/web')
+  // 还没勾选也能看到登记后会出的问题（TK-704）
+  await expect(editor.getByTestId('sub-repo-check')).toContainText('登记后，worker 请求合并会被拒绝')
   await editor.getByLabel('登记 libs/web').check()
   await expect(form.getByTestId('setting-app-merge')).toBeDisabled()
   await expect(form.getByTestId('app-merge-blocked')).toContainText('不能打开「app 自动合并」')
