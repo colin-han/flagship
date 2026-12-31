@@ -12,7 +12,7 @@ describe('taskIdOfNoticeKey', () => {
     expect(taskIdOfNoticeKey('mutex-granted:TK-7:r1')).toBe('TK-7')
     expect(taskIdOfNoticeKey('mutex-forced:TK-12:1700')).toBe('TK-12')
     expect(taskIdOfNoticeKey('joint:TK-3:r2')).toBe('TK-3')
-    expect(taskIdOfNoticeKey('merge-result:TK-7:4')).toBeUndefined() // 合并结果不核对任务状态
+    expect(taskIdOfNoticeKey('merge-result:TK-7:4')).toBe('TK-7') // 合并结果按任务当前状态决定唤醒
     expect(taskIdOfNoticeKey('mutex-granted:not-a-task:x')).toBeUndefined()
   })
 })
@@ -33,9 +33,24 @@ describe('replayDecision（TK-735）', () => {
     expect(replayDecision(entry('mutex-granted:TK-7:r1'), owned, false)).toEqual({ keep: true, wake: false })
   })
 
-  it('合并结果（任务被打回等）：仍保留，项目已启动时唤醒，不核对任务状态', () => {
-    expect(replayDecision(entry('merge-result:TK-7:4'), { status: 'merged' }, true)).toEqual({ keep: true, wake: true })
-    expect(replayDecision(entry('merge-result:TK-7:4'), undefined, false)).toEqual({ keep: true, wake: false })
+  it('合并结果被打回：仍保留，项目已启动时唤醒（TK-736）', () => {
+    expect(replayDecision(entry('merge-result:TK-7:4'), { status: 'rejected', assignee: 'demo-worker-2' }, true)).toEqual({ keep: true, wake: true })
+    expect(replayDecision(entry('merge-result:TK-7:4'), { ...owned, status: 'in_progress' }, true)).toEqual({ keep: true, wake: true })
+  })
+
+  it('合并结果已收尾（如合并成功）：仍送达，但不唤醒（TK-736）', () => {
+    expect(replayDecision(entry('merge-result:TK-7:4'), { status: 'merged', assignee: 'demo-worker-1' }, true)).toEqual({ keep: true, wake: false })
+    expect(replayDecision(entry('merge-result:TK-7:4'), { status: 'done', assignee: 'demo-worker-1' }, true)).toEqual({ keep: true, wake: false })
+  })
+
+  it('合并结果：任务已不归该会话（未被打回）不唤醒，任务不存在也只送达；项目没启动不唤醒', () => {
+    expect(replayDecision(entry('merge-result:TK-7:4'), { status: 'in_progress', assignee: 'demo-worker-2' }, true)).toEqual({ keep: true, wake: false })
+    expect(replayDecision(entry('merge-result:TK-7:4'), undefined, true)).toEqual({ keep: true, wake: false })
+    expect(replayDecision(entry('merge-result:TK-7:4'), owned, false)).toEqual({ keep: true, wake: false })
+  })
+
+  it('其它 notice 的唤醒规则不变：资源相关的（未收尾且归该会话）唤醒', () => {
+    expect(replayDecision(entry('mutex-granted:TK-7:r1'), owned, true)).toEqual({ keep: true, wake: true })
   })
 
   it('其它 notice（不需要会话处理）：保留但不唤醒', () => {
