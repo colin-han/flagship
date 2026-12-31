@@ -56,7 +56,9 @@ describe('每种状态在每个判断下的结果', () => {
         const rt = session(s, over)
         const view = expected ? { ...rt, expectedOffline: true } : rt
         const left = summarize([view]).abnormal === 1
-        const card = buildOverviewProject(overview([rt], new Set(expected ? [rt.name] : []))).sessions
+        // 另放一个空闲会话：全部离线时总览把项目当作已关闭，不列会话异常
+        const other = session('idle', { name: 'demo-architect', role: 'architect' })
+        const card = buildOverviewProject(overview([rt, other], new Set(expected ? [rt.name] : []))).sessions
         expect({ over, expected, left }).toEqual({ over, expected, left: card.length === 1 })
         expect(card[0]?.problem).toBe(overviewProblemOf(view))
       }
