@@ -70,8 +70,8 @@ async function hide(git: GitResultFn, root: string, rel: string): Promise<void> 
   await appendFile(file, `${text === '' || text.endsWith('\n') ? '' : '\n'}${line}\n`)
 }
 
-/** 按计划挂上一个游离的 worktree */
-async function add(git: GitResultFn, plan: Extract<FillPlan, { state: 'fill' }>, t: { root: string; rel: string; all: readonly SubRepoConfig[] }): Promise<MountRecord> {
+/** 按计划挂上一个游离的 worktree。已经挂上、只是没能记进忽略规则的，记录照样返回，另附原因。 */
+async function add(git: GitResultFn, plan: Extract<FillPlan, { state: 'fill' }>, t: { root: string; rel: string; all: readonly SubRepoConfig[] }): Promise<{ record: MountRecord; problem?: string }> {
   const { root, rel } = t
   const { shared, ref, dir } = plan
   // 目录没了、登记还在（目录重建过）时先清登记；本来没有登记则什么也不做
@@ -79,8 +79,14 @@ async function add(git: GitResultFn, plan: Extract<FillPlan, { state: 'fill' }>,
   await mkdir(path.dirname(dir), { recursive: true })
   await out(git, shared, ['worktree', 'add', '--detach', dir, ref])
   // 嵌在另一个子仓库里的，由子仓库检查按登记列表忽略
-  if (!t.all.some((o) => rel.startsWith(`${o.path}/`))) await hide(git, root, rel)
-  return { path: rel, dir: await realpath(dir), repo: await out(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']) }
+  let problem: string | undefined
+  if (!t.all.some((o) => rel.startsWith(`${o.path}/`))) {
+    await hide(git, root, rel).catch((e: unknown) => {
+      problem = `已经补建，但没能写进所在仓库的 .git/info/exclude，它可能显示为未跟踪内容，需要手动加上 /${rel}（${e instanceof Error ? e.message : String(e)}）`
+    })
+  }
+  const record = { path: rel, dir: await realpath(dir), repo: await out(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']) }
+  return { record, ...(problem !== undefined ? { problem } : {}) }
 }
 
 /** 处理主工作目录里的一个子仓库：新挂了返回记录；做不了返回原因。 */
@@ -90,9 +96,9 @@ async function syncOne(git: GitResultFn, t: Target): Promise<{ record?: MountRec
   const plan = await planFill(git, { ...t, root: t.main })
   if (plan.state === 'blocked') return { problem: plan.reason }
   if (plan.state === 'fill') {
-    const record = await add(git, plan, { root: t.main, rel: t.repo.path, all: t.all })
+    const added = await add(git, plan, { root: t.main, rel: t.repo.path, all: t.all })
     await writeFile(path.join(await out(git, plan.dir, ['rev-parse', '--absolute-git-dir']), MARKER), '')
-    return { record }
+    return added
   }
 
   const m = plan
@@ -150,7 +156,7 @@ export async function fillSessionSubRepos(git: GitResultFn, o: Omit<FillTarget, 
   return each(o.all, async (repo) => {
     const plan = await planFill(git, { ...o, repo })
     if (plan.state === 'blocked') return { problem: plan.reason }
-    return plan.state === 'fill' ? { record: await add(git, plan, { root: o.root, rel: repo.path, all: o.all }) } : {}
+    return plan.state === 'fill' ? add(git, plan, { root: o.root, rel: repo.path, all: o.all }) : {}
   })
 }
 

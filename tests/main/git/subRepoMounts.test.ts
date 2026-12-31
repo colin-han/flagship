@@ -423,4 +423,18 @@ describe('子仓库没有被主仓库忽略（TK-707）', () => {
     const report = await cleanupProject(join(tmp, 'appdata'), cfg, { worktrees: true, branches: false })
     expect(report.items.find((i) => i.target === dir)).toMatchObject({ ok: true })
   })
+
+  it('写忽略规则失败：照样记下补建结果并继续更新，只提示原因（D-167）', async () => {
+    git(repo, 'rm', '-q', '.gitignore')
+    git(repo, 'commit', '-q', '-m', 'no ignore')
+    // info 是个文件，写不了 info/exclude
+    await rm(join(repo, '.git', 'info'), { recursive: true, force: true })
+    await writeFile(join(repo, '.git', 'info'), '')
+    await svc.syncMounts()
+    expect((await readMounts(data)).map((m) => m.dir)).toEqual([target()])
+    expect(told()).toEqual([expect.stringContaining('没能写进所在仓库的 .git/info/exclude')])
+    const tip = await advance()
+    await svc.syncMounts()
+    expect(at(target())).toBe(tip)
+  })
 })
