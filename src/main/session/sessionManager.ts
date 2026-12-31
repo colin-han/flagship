@@ -1,4 +1,5 @@
 import { findCrash, findRetire, type DaemonCrash, type DaemonRetire } from './daemonLog'
+import type { EventAction, FailureKind } from '../../shared/eventAction'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFile, realpath } from 'node:fs/promises'
@@ -115,6 +116,7 @@ export type EnvReport = { model: string; env: Record<string, 'set' | 'empty' | '
 /** 自检结果：mismatches 值不对；missing 漏报；expected 应上报的完整变量名单（只有名字）。 */
 export type HelloResult = { ok: boolean; mismatches: string[]; missing: string[]; expected: string[] }
 
+const failed = (what: FailureKind): EventAction => ({ type: 'failure', what })
 const ACTOR = 'flagship'
 /** start() 之后会话出现在 listAlive 之前允许停留在 starting 的最长时间。 */
 /** `claude stop` 找不到后台会话时的输出（会话本就不存在）。 */
@@ -483,7 +485,7 @@ export class SessionManager extends EventEmitter {
     if (!rt) return
     rt.setupError = r.ok ? undefined : r.error
     this.emitChange()
-    await this.logEvent(r.ok ? 'worktree_setup' : 'error', rt.name, setupEventText(role, r))
+    await this.logEvent(r.ok ? 'worktree_setup' : 'error', rt.name, setupEventText(role, r), undefined, r.ok ? undefined : failed('session_setup'))
   }
 
   /** 手动对已存在的 worktree 重新运行初始化（会话忙时也允许，由脚本保证幂等）；返回结果。 */
@@ -533,8 +535,8 @@ export class SessionManager extends EventEmitter {
     this.emit('change', this.list())
   }
 
-  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string, routine?: boolean): Promise<unknown> {
-    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text, ...(routine === undefined ? {} : { routine }) })
+  private logEvent(kind: 'session_started' | 'session_status' | 'session_env_mismatch' | 'worktree_setup' | 'error', name: string, text: string, routine?: boolean, action?: EventAction): Promise<unknown> {
+    const p = this.deps.events.append({ actor: ACTOR, kind, ref: name, text, ...(routine === undefined ? {} : { routine }), ...(action ? { action } : {}) })
     this.inflightWrites.add(p)
     const done = (): void => void this.inflightWrites.delete(p)
     p.then(done, done)
@@ -656,14 +658,14 @@ export class SessionManager extends EventEmitter {
     try {
       await this.loadRecords()
     } catch (e) {
-      await this.logEvent('error', 'sessions', `读取 sessions.json 失败：${errMsg(e)}`).catch(() => undefined)
+      await this.logEvent('error', 'sessions', `读取 sessions.json 失败：${errMsg(e)}`, undefined, failed('sessions_file')).catch(() => undefined)
       throw e
     }
     try {
       await this.deps.cli.listAlive()
     } catch (e) {
       // 无法确认哪些会话存活时不能盲目启动（会产生重复会话），响亮失败。
-      await this.logEvent('error', 'sessions', `对账失败，无法读取会话列表：${errMsg(e)}`).catch(() => undefined)
+      await this.logEvent('error', 'sessions', `对账失败，无法读取会话列表：${errMsg(e)}`, undefined, failed('reconcile')).catch(() => undefined)
       throw e
     }
     // listAlive 仅作为"能否确认存活状态"的闸门；每个角色在自己的串行链内由 doStart 重新核对并关联/启动，
@@ -711,6 +713,7 @@ export class SessionManager extends EventEmitter {
     rt.error = undefined
     this.startedAt.delete(cfg.role)
     const problems: string[] = []
+    let recordProblem: string | undefined
     if (checkCwd) {
       try {
         const expected = (await this.resolveCwd(cfg)).dir
@@ -733,12 +736,13 @@ export class SessionManager extends EventEmitter {
           return next
         })
       } catch (e) {
-        problems.push(`写入 sessions.json 失败：${errMsg(e)}`)
+        recordProblem = `写入 sessions.json 失败：${errMsg(e)}`
+        problems.push(recordProblem)
       }
     }
     if (problems.length > 0) {
       rt.error = problems.join('；')
-      for (const p of problems) await this.logEvent('error', name, p).catch(() => undefined)
+      for (const p of problems) await this.logEvent('error', name, p, undefined, p === recordProblem ? failed('sessions_file') : undefined).catch(() => undefined)
     }
     this.emitChange()
   }
@@ -780,7 +784,7 @@ export class SessionManager extends EventEmitter {
     const rt = this.runtimeOf(role)
     rt.status = 'failed'
     rt.error = reason
-    await this.logEvent('error', rt.name, reason).catch(() => undefined)
+    await this.logEvent('error', rt.name, reason, undefined, failed('session_start')).catch(() => undefined)
     this.emitChange()
   }
 
@@ -924,7 +928,7 @@ export class SessionManager extends EventEmitter {
       this.startedAt.delete(role)
       rt.status = 'failed'
       rt.error = errMsg(e)
-      await this.logEvent('error', name, `会话 ${name} 启动失败：${errMsg(e)}`).catch(() => undefined)
+      await this.logEvent('error', name, `会话 ${name} 启动失败：${errMsg(e)}`, undefined, failed('session_start')).catch(() => undefined)
     } finally {
       this.inStart.delete(role)
     }
@@ -975,7 +979,7 @@ export class SessionManager extends EventEmitter {
         alreadyGone = true
       } else {
         rt.error = errMsg(e)
-        await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`).catch(() => undefined)
+        await this.logEvent('error', rt.name, `停止会话 ${rt.name} 失败：${errMsg(e)}`, undefined, failed('session_stop')).catch(() => undefined)
         this.emitChange()
         throw e
       }
@@ -1196,7 +1200,7 @@ export class SessionManager extends EventEmitter {
               // 写失败：不更新内存 id，下个 tick 重试；不影响其余角色。
               if (errMsg(e) !== this.lastWriteError) {
                 this.lastWriteError = errMsg(e)
-                await this.logEvent('error', 'sessions', `刷新 sessions.json 失败：${errMsg(e)}`).catch(() => undefined)
+                await this.logEvent('error', 'sessions', `刷新 sessions.json 失败：${errMsg(e)}`, undefined, failed('sessions_file')).catch(() => undefined)
               }
             }
           }
@@ -1216,7 +1220,7 @@ export class SessionManager extends EventEmitter {
           rt.status = 'failed'
           rt.error = `会话 ${rt.name} 启动后 ${START_GRACE_MS / 1000} 秒仍未出现（无 pid），判定启动失败${crash ? `：守护进程报告 ${crash.reason}` : ''}`
           changed = true
-          await this.logEvent('error', rt.name, rt.error)
+          await this.logEvent('error', rt.name, rt.error, undefined, failed('session_start'))
           if (crash?.staleResume) this.fallbackToFreshStart(role, rt)
           continue
         } else {
@@ -1245,7 +1249,7 @@ export class SessionManager extends EventEmitter {
           if (next === 'dormant') await this.setRestState(role, 'dormant') // 守护进程回收 / 空闲消失：重启 app 后保持休眠（TK-227）
           changed = true
           if (!(QUIET.has(before) && QUIET.has(next))) {
-            await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`, next !== 'offline' && next !== 'failed' && next !== 'waiting')
+            await this.logEvent('session_status', rt.name, `会话 ${rt.name} 状态：${before} → ${next}`, next !== 'offline' && next !== 'failed' && next !== 'waiting', { type: 'session_state', to: next })
           }
         }
       }
@@ -1414,7 +1418,7 @@ export class SessionManager extends EventEmitter {
   private async logPollError(text: string, key: string): Promise<void> {
     if (key === this.lastPollError) return
     this.lastPollError = key
-    await this.logEvent('error', 'sessions', text)
+    await this.logEvent('error', 'sessions', text, undefined, failed('poll'))
   }
 
   // ---- env self-check ----

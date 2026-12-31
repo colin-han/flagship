@@ -62,7 +62,7 @@ export class IntegrationSetupOps {
     const joined = integration.isRunning(dir)
     const r = await (mode === 'run' ? integration.run(ctx.cfg, dir) : integration.catchUp(ctx.cfg, dir))
     if (!r || joined) return r
-    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: r.ok ? 'worktree_setup' : 'error', text: setupEventText('主工作目录', r) })
+    await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: r.ok ? 'worktree_setup' : 'error', text: setupEventText('主工作目录', r), ...(r.ok ? {} : { action: { type: 'failure', what: 'integration_setup' } as const }) })
     // 初始化期间挡住的快进不用等下一轮定时重试
     void ctx.mergeDefer.tick().catch((e: unknown) => console.error('[主工作目录初始化] 检查暂缓合并失败：', errMsg(e)))
     return r

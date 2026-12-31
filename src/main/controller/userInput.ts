@@ -27,7 +27,8 @@ import { buildAgentEntries } from '../project/agents'
 import { routeWithJev } from '../project/jevTriage'
 import { projectFileRoot } from './integration'
 import { directMessage, inputKey, inputSeqOfKey, targetMarkOf } from '../project/directInput'
-import { activeSessionNames, switchedOnText, switchOn } from '../../shared/roleSwitches'
+import { eventAction } from '../../shared/eventAction'
+import { activeSessionNames, switchOn } from '../../shared/roleSwitches'
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
@@ -194,7 +195,10 @@ export class UserInputService {
   async takeOverTriage(ctx: ProjectContext, now: number = Date.now()): Promise<void> {
     await this.drainTriage(ctx)
     const events = await ctx.events.list()
-    const on = events.findLast((e) => e.kind === 'session_status' && e.text.startsWith(switchedOnText('directToArchitect')))?.seq ?? 0
+    const on = events.findLast((e) => {
+      const a = e.kind === 'session_status' ? eventAction(e) : undefined
+      return a?.type === 'role_switch' && a.key === 'directToArchitect' && a.on
+    })?.seq ?? 0
     const unhandled = await this.unhandledInputs(ctx, (e) => e.seq < on && now - Date.parse(e.ts) < REQUEUE_WINDOW_MS)
     for (const e of unhandled) await this.reinject(ctx, e)
   }

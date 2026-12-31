@@ -1,11 +1,10 @@
+import { eventAction } from '@shared/eventAction'
 import type { Discussion, FlagshipEvent } from '@shared/types'
 import { ARCHIVE_KIND_FILTERS, discussionKindOf, kindsShownBy, type ArchiveKindFilter } from '@flagship/board-core'
 import { sortDiscussions } from './attention'
 
 /** 已定论满这么久后，讨论折叠进"已归档"组（仅影响显示，不改存储）。TK-439：由 5 分钟延长为 20 分钟，避免还没聊完的讨论过快找不到。 */
 export const ARCHIVE_AFTER_MS = 20 * 60_000
-
-const SETTLED_TEXT = /状态变为 settled$/
 
 /** 每个讨论最后一次变为 settled 的时间（毫秒），取自 discussion_status 事件。 */
 export function settledTimes(events: readonly FlagshipEvent[]): Map<string, number> {
@@ -14,7 +13,8 @@ export function settledTimes(events: readonly FlagshipEvent[]): Map<string, numb
     if (e.kind !== 'discussion_status' || !e.ref) continue
     const at = Date.parse(e.ts)
     if (!Number.isFinite(at)) continue
-    if (SETTLED_TEXT.test(e.text)) out.set(e.ref, at)
+    const a = eventAction(e)
+    if (a?.type === 'discussion_status' && a.to === 'settled') out.set(e.ref, at)
     else out.delete(e.ref) // 之后又变回非 settled：之前的定论时间作废
   }
   return out

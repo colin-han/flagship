@@ -43,7 +43,7 @@ export class SleepCostService {
     const minutes = Math.round(sleptMs / 60_000)
     for (const ctx of this.h.contexts.values()) {
       ctx.events
-        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度` })
+        .append({ actor: APP_EVENT_ACTOR, kind: 'session_status', text: `系统曾休眠约 ${minutes} 分钟，期间 agent 暂停；已恢复并触发一次巡检与调度`, action: { type: 'sleep', minutes } })
         .catch((e: unknown) => console.error('[休眠] 写入事件失败：', errMsg(e)))
     }
     this.h.watchdog.noteSleep(sleptMs) // 先记下休眠时长，紧接的巡检就不会把它算进时长

@@ -1,4 +1,5 @@
 /** 运行状态的聚合（TK-558）：纯函数。休眠扣除、分桶、分位数、忙碌区间、任务流转。 */
+import { eventAction } from '../../shared/eventAction'
 import { taskFlowStep } from '../../shared/taskFlow'
 import type { FlagshipEvent } from '../../shared/types'
 import type { BusyBucket, BusyTurn, DurationSummary, FlowStats, LatencyStats, NoReplyReason, RunStatsQuery, StatGranularity, StatItem, StatMessage } from '../../shared/runStats'
@@ -30,15 +31,13 @@ export function overlap(start: number, end: number, intervals: readonly Interval
   return sum
 }
 
-const SLEEP = /系统曾休眠约 (\d+) 分钟/
-
 /** 休眠区间：由唤醒后写的时间线事件反推（各项目各记一条，合并去重）。 */
 export function sleepIntervals(events: readonly FlagshipEvent[]): Interval[] {
   return events.flatMap((e) => {
-    const m = e.kind === 'session_status' ? SLEEP.exec(e.text) : null
-    if (!m) return []
+    const a = e.kind === 'session_status' ? eventAction(e) : undefined
+    if (a?.type !== 'sleep') return []
     const end = Date.parse(e.ts)
-    return [[end - Number(m[1]) * 60_000, end] as const]
+    return [[end - a.minutes * 60_000, end] as const]
   })
 }
 
@@ -261,8 +260,8 @@ export function flowDurations(events: readonly FlagshipEvent[], from: number, sl
       push(out.waitMerge, review.get(id), t)
       review.delete(id)
       if (t >= from) {
-        if (e.text.startsWith('已合并')) out.merged++
-        else if (e.text.includes('驳回')) out.rejected++
+        const a = eventAction(e)
+        if (a?.type === 'merge') out[a.result]++
       }
     } else if (e.kind === 'task_updated') {
       const status = step?.kind === 'status' ? step.to : undefined

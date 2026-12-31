@@ -88,7 +88,7 @@ export class InjectionService {
 
   /** 用户消息已直接写给某会话（TK-555），但送达记录没有写成（没有启用数据库等）：记 routed 事件，时间线据此显示「→ 收件人」。 */
   private async noteDirect(ctx: ProjectContext, target: string, seq: number, busy: boolean, why?: string): Promise<void> {
-    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
+    await ctx.events.append({ actor: APP_ACTOR, kind: 'routed', text: directRouteText(target, busy, why), inputSeq: seq, action: { type: 'route', target, ...(busy ? { busy: true } : {}) } }).catch((e: unknown) => console.error('[直接送达] 写入 routed 事件失败：', errMsg(e)))
   }
 
   /** 落盘的用户消息其实已经送达：有送达记录，或会话记录里已有这条输入（写出之后、记账之前退出了 app）。 */

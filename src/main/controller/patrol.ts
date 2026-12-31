@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { findNestedRepos, realDeps } from '../git/gitStatus'
-import { DEFAULT_WATCHDOG, WATCHDOG_PREFIX } from '../watchdog'
+import { DEFAULT_WATCHDOG, STUCK_USER_LABEL, WATCHDOG_PREFIX } from '../watchdog'
 import { defaultGit } from '../update/selfUpdate'
 import { errMsg } from './constants'
 import { integrationLocationOfCtx } from './integration'
@@ -186,7 +186,7 @@ export class PatrolService {
     if (!ctx) return
     const level = r.level ?? (r.key?.startsWith('task-') ? 'info' : 'warn')
     ctx.issues
-      .report({ text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}`, ref: r.session, ...(r.key ? { issueKey: `${r.slug}:${r.key}` } : {}), ...(r.trackedBy ? { trackedBy: r.trackedBy } : {}), level })
+      .report({ text: `${WATCHDOG_PREFIX}${r.label}：${r.detail}`, ref: r.session, ...(r.key ? { issueKey: `${r.slug}:${r.key}` } : {}), ...(r.trackedBy ? { trackedBy: r.trackedBy } : {}), level, action: { type: 'watchdog', label: r.label, ...(r.label === STUCK_USER_LABEL ? { stuckUser: true } : {}) } })
       .catch((e: unknown) => console.error('[巡检] 写入告警事件失败：', errMsg(e)))
   }
 }

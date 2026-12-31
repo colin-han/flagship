@@ -9,7 +9,7 @@ import type { Rejection, Task } from '../../shared/types'
 import type { TaskVerifyView } from '../../shared/verify'
 import type { GitResult } from '../artifacts/artifactGit'
 import { dropReviewBranch, reviewBranchName, taskOfReviewBranch, worktreeBranches, type LandingDeps, type LandingResult } from '../git/reviewLanding'
-import { mergedText, recordMerged } from '../project/mergeRecord'
+import { mergedAction, mergedText, recordMerged } from '../project/mergeRecord'
 import type { PendingLanding } from '../project/mergeNotice'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
@@ -1032,7 +1032,7 @@ export class AppMerger {
     if (t.status === 'review') return this.record(taskId, commit, note)
     if (t.status !== 'merged' || t.mergeCommit !== commit) return
     const last = (await this.d.events.list()).findLast((e) => e.ref === taskId && (e.kind === 'merge_requested' || e.kind === 'merge_result'))
-    if (last?.kind !== 'merge_result') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: taskId, text: mergedText(t) })
+    if (last?.kind !== 'merge_result') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: taskId, text: mergedText(t), action: mergedAction(t) })
   }
 
   private async reject(cur: Current, t: Task, r: Omit<Rejection, 'at'>): Promise<void> {
@@ -1040,7 +1040,7 @@ export class AppMerger {
     const conflicts = r.conflicts ?? []
     const lastRejection: Rejection = { ...r, at: new Date(this.d.now()).toISOString(), ...(r.checkOutput?.trim() ? { checkOutput: truncateCheckOutput(r.checkOutput) } : {}) }
     await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts, lastRejection, ...(r.note ? { note: r.note } : {}) })
-    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}` })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：${conflicts.join(', ') || '无'}`, action: { type: 'merge', result: 'rejected' } })
   }
 
   // ---------- 执行命令 ----------
