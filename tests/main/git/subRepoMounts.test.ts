@@ -56,8 +56,12 @@ const target = (): string => web(repo)
 const session = (role: string): SessionConfig => ({ role, model: 'm', modelProvider: 'claude-official', cwd: 'worktree' }) as SessionConfig
 const told = (): string[] => events.map((e) => e.text ?? '')
 const at = (dir: string): string => git(dir, 'rev-parse', 'HEAD')
-/** 别处把改动合进工作分支 */
-const advance = (file = 'next.txt'): Promise<string> => commit(web(join(tmp, 'wts', 'reviewer')), file)
+/** 别处把改动合进工作分支（reviewer 目录里的可能已经被 app 切开） */
+const advance = (file = 'next.txt'): Promise<string> => {
+  const dir = web(join(tmp, 'wts', 'reviewer'))
+  if (git(dir, 'branch', '--show-current') === '') git(dir, 'switch', '-q', 'develop')
+  return commit(dir, file)
+}
 
 beforeEach(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), 'flagship-mounts-')))
@@ -301,7 +305,7 @@ describe('补齐会话目录里的子仓库（TK-706）', () => {
     cfg.subRepos = [{ path: 'libs/web', branch: 'nope' }]
     await rm(web(dir), { recursive: true })
     await svc.syncMounts()
-    expect(told().at(-1)).toContain('没有工作分支 nope')
+    expect(told().at(-1)).toContain('没有本地工作分支 nope，也找不到 origin 的默认分支')
     expect(existsSync(web(dir))).toBe(false)
   })
 

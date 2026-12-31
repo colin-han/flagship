@@ -460,6 +460,15 @@ describe('mcp server', () => {
       subRepos = undefined
     })
 
+    it('接受任务：返回里带上子仓库整理的结果，用这个任务的分支和认领的会话', async () => {
+      const seen: unknown[] = []
+      subRepos = { ...subRepos!, prepareClaim: async (t, s) => (seen.push([t.branch, s]), '\n\n子仓库：`libs/web` 已停在起点') }
+      const w = await connect('p-worker')
+      await call(w, 'task_create', { title: 'x', body: 'b', priority: 'P1' })
+      expect((await call(w, 'task_claim', { id: 'TK-1' })).content[0].text).toContain('`libs/web` 已停在起点')
+      expect(seen).toEqual([[(await board.getTask('TK-1')).branch, (await board.getTask('TK-1')).assignee]])
+    })
+
     it('请求合并：记下改动并在 task_get 里列出；重新请求整体替换；有问题时拒绝，任务不进 review', async () => {
       const { w, r } = await inReview()
       subRepos = { ...subRepos!, collect: async () => { throw new Error('`libs/web`：有 1 个文件的改动没提交') } }

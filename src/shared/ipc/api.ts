@@ -508,6 +508,8 @@ export interface FlagshipApi {
   subRepoRetry(path: string, opts: { remote?: string; lastFetch?: boolean }): Promise<void>
   /** 以前单独填的工作分支：create = 从它建出和主工作分支同名的分支；否则直接用同名分支 */
   subRepoLegacy(path: string, create: boolean): Promise<void>
+  /** 用户确认后：把某个会话目录里的独立克隆换成 worktree，工作区的文件不动 */
+  subRepoConvert(path: string, role: string): Promise<void>
   /** 任务改过的子仓库，以及各自是否已合入 */
   taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>

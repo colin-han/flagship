@@ -338,7 +338,8 @@ export class SubRepoRegistry {
   /** 设置里改了列表：核对后返回新列表，以及保存后要检查远端的路径。不合法抛错。 */
   async planEdit(raw: unknown): Promise<{ list: SubRepoConfig[]; recheck: string[] }> {
     const cfg = this.d.cfg()
-    const { list, fresh } = applySubRepoEdit(cfg.subRepos, normalizeSubRepos(raw, cfg.mainBranch), await this.scan())
+    const next = normalizeSubRepos(raw, cfg.mainBranch)
+    const { list, fresh } = applySubRepoEdit(cfg.subRepos, next, await this.scan(), await this.goneOf(this.list().filter((r) => !next?.some((n) => n.path === r.path))))
     for (const p of fresh) {
       const c = await checkSubRepoAdd(this.d.git, { root: this.root, worktreeRoot: cfg.worktreeRoot }, p, list.filter((r) => r.path !== p).map((r) => r.path))
       if (!c.ok) throw new Error(`不能添加子仓库：${c.reason}`)

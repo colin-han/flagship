@@ -164,13 +164,40 @@ describe('请求合并时记录改动', () => {
     await expect(collect()).rejects.toThrow('现在是分支 `other`')
   })
 
-  it('子仓库缺失、不是仓库、工作分支不存在：拒绝，不当作没改', async () => {
-    cfg = { ...cfg, subRepos: [{ path: 'libs/web', branch: 'release' }] }
-    await expect(collect()).rejects.toThrow('没有本地工作分支 release')
+  it('没有本地工作分支：没改就放行；改了的和远端默认分支比，记下提交', async () => {
+    const start = git(web(repo), 'rev-parse', 'develop')
+    git(web(repo), 'update-ref', 'refs/remotes/origin/main', start)
+    git(web(repo), 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    cfg = { ...cfg, mainBranch: 'trunk' }
+    expect(await collect()).toEqual([])
+    const tip = await change()
+    const changes = await collect()
+    expect(changes).toEqual([{ path: 'libs/web', branch: 'trunk', commit: tip }])
+    // 工作分支还没建出来：是没合入，不是查不了
+    expect(await svc.view(task({ subRepoChanges: changes }))).toMatchObject([{ state: 'missing' }])
+    expect(await svc.gate(task({ subRepoChanges: changes }))).toContain('工作分支 trunk 还没建')
+  })
+
+  it('起点算不出来：没改就放行，改了的拒绝并写明原因', async () => {
+    cfg = { ...cfg, mainBranch: 'trunk' }
+    expect(await collect()).toEqual([])
+    await change()
+    await expect(collect()).rejects.toThrow('没有本地工作分支 trunk，也找不到 origin 的默认分支')
+  })
+
+  it('停在拉取来的提交上、工作分支还落后：不算改过', async () => {
+    const tip = await commit(web(worker), 'pulled.txt')
+    await expect(collect()).rejects.toThrow('有新提交不在任务分支')
+    git(web(repo), 'update-ref', 'refs/remotes/origin/develop', tip)
+    expect(await collect()).toEqual([])
+  })
+
+  it('子仓库缺失、不是仓库：拒绝，不当作没改，提示重新扫描', async () => {
     cfg = { ...cfg, subRepos: [{ path: 'libs/gone' }, { path: 'plain' }] }
     await mkdir(join(worker, 'plain'))
     const e = await collect().catch((x: Error) => x.message)
     expect(e).toContain('`libs/gone`：目录不存在')
+    expect(e).toContain('重新扫描')
     expect(e).toContain('`plain`：')
     expect(e).toContain('不是独立的 git 仓库')
   })
@@ -194,11 +221,11 @@ describe('独立克隆', () => {
     await cp(web(repo), web(worker), { recursive: true })
   })
 
-  it('没改过不记；提交只在克隆里就是没合入', async () => {
+  it('没改过放行；改过的拒绝，请用户换成 worktree；以前记下的仍是没合入', async () => {
     expect(await collect()).toEqual([])
     const tip = await change()
-    const changes = await collect()
-    expect(changes).toEqual([{ path: 'libs/web', branch: 'develop', commit: tip }])
+    await expect(collect()).rejects.toThrow('把它换成 worktree')
+    const changes = [{ path: 'libs/web', branch: 'develop', commit: tip }]
     expect(await svc.gate(task({ subRepoChanges: changes }))).toContain('还有子仓库没合入')
     // 在克隆自己的工作分支里合入也不算
     git(web(worker), 'switch', '-q', 'develop')

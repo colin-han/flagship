@@ -89,7 +89,7 @@ export const REPO_PATH_REGISTRY: Record<string, RepoPathEntry> = {
   'src/main/mcp/agentTools.ts': { count: 1, category: 'exception-create', reason: '建项目助手的工具参数' },
   'src/main/agentControl/miscTools.ts': { count: 5, category: 'exception-create', reason: '建项目助手的工具入参与它展示的仓库路径' },
   'src/main/controller/projectLifecycle.ts': { count: 35, category: 'mixed', reason: '例外（项目创建 / 预检 / 建项目助手）：创建前扫描子仓库、核对手工添加的、联网查工作分支（TK-711）6 处；preflightDeps、runPreflight / applyFixes、readRepoProjectSettings（新建项目预填）、setupRepoCheck / setupRepoTrust、建项目配置；collectRestoreScene 传入仓库目录只为了读 .git 下的锁文件（git 对象级）；archivePlanScope 里 4 处是路径字符串（白名单范围与 Claude Code 会话记录目录的键），见 archivePlan.ts' },
-  'src/main/appController.ts': { count: 9, category: 'mixed', reason: '例外（建项目助手的依赖接线：checkRepo / checkTrust / readRepoSettings / onStarted）；commitOf 只走 git 对象' },
+  'src/main/appController.ts': { count: 10, category: 'mixed', reason: '例外（建项目助手的依赖接线：checkRepo / checkTrust / readRepoSettings / onStarted）；commitOf 只走 git 对象；正在创建的项目初始化前补建子仓库（TK-712）1 处：到仓库目录里找子仓库的本体，只读引用、登记 worktree' },
   'src/renderer/components/NewProject.tsx': { count: 3, category: 'exception-create', reason: '新建项目表单' },
   'src/renderer/components/NewProjectForm.tsx': { count: 15, category: 'exception-create', reason: '新建项目表单：子仓库与工作分支检查 2 处；仓库路径字段（原文解析后传给表单值）、预检、读仓库里的设置文件预填、选发布分支（git for-each-ref）' },
   'src/renderer/components/RepoBranchPanel.tsx': { count: 4, category: 'exception-create', reason: '新建项目：把仓库目录传给手工添加子仓库的核对' },

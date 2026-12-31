@@ -553,7 +553,7 @@ const goneFrom = (r: Repo): string | undefined => r.head()
 
 function switchTo(r: Repo, args: readonly string[]): GitResult | string {
   const isSwitch = args[0] === 'switch'
-  const f = parse(args, `-q --quiet --detach --discard-changes ${isSwitch ? '-c= -C=' : '-b= -B= -f'}`)
+  const f = parse(args, `-q --quiet --detach --discard-changes --no-overwrite-ignore ${isSwitch ? '-c= -C=' : '-b= -B= -f'}`)
   const quiet = f.has('-q', '--quiet')
   if (!isSwitch && f.paths && f.paths.length >= 0 && !f.has('--detach')) {
     // checkout [<提交>] -- <路径>
@@ -650,7 +650,7 @@ function branch(r: Repo, args: readonly string[]): string {
 
 function worktree(r: Repo, args: readonly string[]): GitResult | string {
   const sub = args[1]
-  const f = parse(args.slice(1), '--porcelain -b= --detach --force -f -q -v')
+  const f = parse(args.slice(1), '--porcelain -b= --detach --force -f -q -v --no-checkout')
   if (sub === 'list') {
     if (!f.has('--porcelain')) return unsupported(args)
     return r
@@ -737,10 +737,12 @@ function worktree(r: Repo, args: readonly string[]): GitResult | string {
   fs.writeFileSync(join(path, '.git'), `gitdir: ${admin}\n`)
   const w = Repo.at(path, r.env)
   const tree = readTree(readCommit(oid).tree)
-  for (const [p, x] of tree) w.writeWork(p, x)
-  w.writeIndex(Repo.toIndex(tree))
+  if (!f.has('--no-checkout')) {
+    for (const [p, x] of tree) w.writeWork(p, x)
+    w.writeIndex(Repo.toIndex(tree))
+  }
   const what = ref ? (isNew ? `new branch '${ref.slice(11)}'` : `checking out '${start}'`) : `detached HEAD ${oid.slice(0, 7)}`
-  return { code: 0, stdout: f.has('-q') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`, stderr: f.has('-q') ? '' : `Preparing worktree (${what})\n` }
+  return { code: 0, stdout: f.has('-q', '--no-checkout') ? '' : `HEAD is now at ${oid.slice(0, 7)} ${subject(readCommit(oid).message)}\n`, stderr: f.has('-q') ? '' : `Preparing worktree (${what})\n` }
 }
 
 /** 提交范围参数 → 起点与排除 */
@@ -934,13 +936,19 @@ function lsRemote(r: Repo, args: readonly string[]): string {
 
 /** 对象库是全局的，拉取只要复制引用 */
 function fetchRefs(r: Repo, args: readonly string[]): string {
-  const f = parse(args, '--quiet --no-tags --no-recurse-submodules')
+  const f = parse(args, '--quiet --no-tags --no-recurse-submodules --no-write-fetch-head')
   const [name = '', ...specs] = f.rest
   const from = remoteRepo(r, name)
   if (!f.has('--quiet') || specs.length === 0) return unsupported(args)
-  const pairs = specs.map((s) => /^\+(refs\/heads\/[^:*]+):(refs\/remotes\/[^:*]+)$/.exec(s) ?? unsupported(args))
-  for (const [, src = ''] of pairs) if (from.ref(src) === undefined) return fatal(`couldn't find remote ref ${src}`)
-  for (const [, src = '', dst = ''] of pairs) r.setRef(dst, from.ref(src) as string)
+  const pairs = specs.flatMap((s): string[][] => {
+    const all = /^\+(refs\/(?:heads|tags)\/)\*:(refs\/[^:*]+\/)\*$/.exec(s)
+    if (all) return from.refs(all[1]).map((x) => [s, x, `${all[2]}${x.slice((all[1] as string).length)}`])
+    return [/^\+(HEAD|refs\/heads\/[^:*]+):(refs\/[^:*]+)$/.exec(s) ?? unsupported(args)]
+  })
+  const tip = (src: string): string | undefined => (src === 'HEAD' ? from.head() : from.ref(src))
+  for (const [, src = ''] of pairs) if (tip(src) === undefined) return fatal(`couldn't find remote ref ${src}`)
+  for (const [, src = '', dst = ''] of pairs) r.setRef(dst, tip(src) as string)
+  if (f.has('--no-write-fetch-head')) return ''
   fs.writeFileSync(join(r.gitDir, 'FETCH_HEAD'), pairs.map(([, src = '']) => `${from.ref(src)}\t\t${src}\n`).join(''))
   return ''
 }

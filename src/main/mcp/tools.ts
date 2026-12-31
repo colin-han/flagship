@@ -126,7 +126,7 @@ export interface ToolContext {
   /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
   discussionGate?: (taskId: string, action: 'merge_request' | 'task_update') => Promise<void>
   /** 子仓库（docs/requirements/multi-repo.md）：请求合并时记录改动，登记「已合并」前核对；缺省时只看主仓库 */
-  subRepos?: Pick<SubRepoService, 'collect' | 'gate' | 'view'>
+  subRepos?: Pick<SubRepoService, 'collect' | 'gate' | 'view'> & Partial<Pick<SubRepoService, 'prepareClaim'>>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -950,7 +950,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const hint = claimCommentHint(t.id, t.comments, new Set(architectName ? [deliveredTo(architectName)] : []))
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
         const parent = t.parentId === undefined ? undefined : await board.getTask(t.parentId)
-        const reminder = conditionReminder(ctx.resources, t, 'claim')
+        // 认领已经记下；整理子仓库做不成也只是写进返回
+        const reminder = `${(await ctx.subRepos?.prepareClaim?.(t, session)) ?? ''}${conditionReminder(ctx.resources, t, 'claim')}`
         if (t.main || parent) return `已确认任务 ${t.id}（in_progress，开始执行）。${mainClaimText(t, parent, ctx.project, current.branch !== undefined)}${hint}${reminder}`
         if (current.branch) {
           return `已确认任务 ${t.id}（in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支${hint}${reminder}`

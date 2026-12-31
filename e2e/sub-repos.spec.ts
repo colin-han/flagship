@@ -75,10 +75,13 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await page.locator('form.new-project button[type="submit"]').click()
   await expect(page.locator('form.new-project')).toHaveCount(0, { timeout: 60_000 })
 
-  await page.getByRole('button', { name: '项目菜单' }).click()
-  await page.getByText('项目设置', { exact: true }).click()
   const form = page.locator('form.project-settings')
-  await form.getByTestId('project-nav-merge').click()
+  const openSubRepos = async (): Promise<void> => {
+    await page.getByRole('button', { name: '项目菜单' }).click()
+    await page.getByText('项目设置', { exact: true }).click()
+    await form.getByTestId('project-nav-merge').click()
+  }
+  await openSubRepos()
   const editor = form.getByTestId('sub-repos-editor')
   const setting = (path: string) => editor.locator(`[data-testid="sub-repo-row"][data-path="${path}"]`)
   await expect(setting('libs/web')).toContainText('和 origin 一样', { timeout: 30_000 })
@@ -86,6 +89,20 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await expect(setting('libs/web').getByRole('button', { name: '移除' })).toHaveCount(0)
   await expect(setting('deep/a/lib').getByRole('button', { name: '移除' })).toBeVisible()
   await expect(form.getByTestId('setting-app-merge')).toBeDisabled()
+
+  // 手工添加的、目录已经不在：点「移除」先说明影响，不直接移出
+  const lib = join(repo, 'deep', 'a', 'lib')
+  await rename(lib, join(repo, '..', 'lib-moved'))
+  await page.getByRole('button', { name: '返回' }).click()
+  await openSubRepos()
+  await expect(setting('deep/a/lib')).toContainText('仓库目录里已经没有它')
+  await setting('deep/a/lib').getByRole('button', { name: '移除' }).click()
+  await expect(editor.getByTestId('sub-repos-gone')).toContainText('deep/a/lib')
+  await editor.getByTestId('sub-repos-gone').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-manual-gone'), animations: 'disabled' })
+  await editor.getByTestId('sub-repos-gone').getByRole('button', { name: '先不动' }).click()
+  await expect(setting('deep/a/lib')).toBeVisible()
+  await rename(join(repo, '..', 'lib-moved'), lib)
   await expect(form.getByTestId('app-merge-blocked')).toContainText('不能打开「app 自动合并」')
 
   // 检查命令还没保存时重新扫描：多了的加进来，少了的先说明再移出，没保存的修改还在
@@ -117,6 +134,24 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
     (await gitSync(web, ['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ') && l.endsWith('/libs/web')).map((l) => l.slice('worktree '.length))
   await expect.poll(async () => (await sessionWebs()).length, { timeout: 60_000 }).toBeGreaterThan(1)
 
+  // 会话目录里是独立克隆的：列出来，确认后换成 worktree，里面的提交不丢
+  const cloned = (await sessionWebs()).find((d) => /worker[^/]*\/libs\/web$/.test(d)) as string
+  await gitSync(web, ['worktree', 'remove', cloned])
+  await gitSync(repo, ['clone', '-q', web, cloned])
+  await gitSync(cloned, ['switch', '-q', '-c', 'task/old'])
+  await commit(cloned, 'old.txt')
+  const old = await gitSync(cloned, ['rev-parse', 'HEAD'])
+  await openSubRepos()
+  const clones = setting('libs/web').getByTestId('sub-repo-clones')
+  await clones.getByRole('button', { name: '换成 worktree' }).click()
+  await clones.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: screenshotPath('sub-repos-clones'), animations: 'disabled' })
+  await clones.getByRole('button', { name: '确认更换' }).click()
+  await expect(clones).toHaveCount(0, { timeout: 30_000 })
+  expect(await gitSync(web, ['rev-parse', 'task/old'])).toBe(old)
+  expect(await sessionWebs()).toContain(cloned)
+  await page.getByRole('button', { name: '返回' }).click()
+
   // 派单、认领
   const created = await architectCall(app, SLUG, 'task_create', { title: '改子仓库', body: '## 背景\n\n说明\n\n## 要做什么\n\n改动\n\n## 验收条件\n\n能用', priority: 'P1', level: 3 })
   const id = /TK-\d+/.exec(created)?.[0] as string
@@ -124,7 +159,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   const who = ((await taskOf(id))?.assignee as string).replace(/^.*?-(?=worker)/, '')
   const worker = (name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, SLUG, new RegExp(`(^|-)${who}\\.json$`), name, args)
   const reviewer = (name: string, args: Record<string, unknown>): Promise<string> => sessionCall(app, SLUG, /reviewer\.json$/, name, args)
-  await worker('task_claim', { id })
+  expect(await worker('task_claim', { id })).toContain(`起点 \`${MAIN}\``)
   const branch = (await taskOf(id))?.branch as string
 
   const roster = await gitSync(repo, ['worktree', 'list', '--porcelain'])
@@ -134,7 +169,7 @@ test('自动带上子仓库、检查远端、手工添加与重新扫描；漏�
   await expect.poll(async () => (await sessionWebs()).some((d) => d.endsWith(`/${who}/libs/web`))).toBe(true)
   await gitSync(web, ['worktree', 'remove', mine])
   await expect(worker('merge_request', { taskId: id })).rejects.toThrow('目录不存在')
-  await gitSync(web, ['worktree', 'add', '-q', '-b', branch, mine])
+  await gitSync(web, ['worktree', 'add', '-q', '-b', branch, mine, MAIN])
   await writeFile(join(mine, 'b.txt'), 'b\n')
   await expect(worker('merge_request', { taskId: id })).rejects.toThrow('没提交')
   await commit(mine, 'b.txt')

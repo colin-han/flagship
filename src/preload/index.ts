@@ -132,6 +132,7 @@ const api: FlagshipApi = {
   subReposRemoveGone: (paths) => ipcRenderer.invoke(IPC.subReposRemoveGone, paths),
   subRepoRetry: (path, opts) => ipcRenderer.invoke(IPC.subRepoRetry, path, opts),
   subRepoLegacy: (path, create) => ipcRenderer.invoke(IPC.subRepoLegacy, path, create),
+  subRepoConvert: (path, role) => ipcRenderer.invoke(IPC.subRepoConvert, path, role),
   taskSubRepos: (taskId) => ipcRenderer.invoke(IPC.taskSubRepos, taskId),
   markTaskReleased: (taskId) => ipcRenderer.invoke(IPC.markTaskReleased, taskId),
   updateTaskTiming: (taskId, patch) => ipcRenderer.invoke(IPC.updateTaskTiming, taskId, patch),
