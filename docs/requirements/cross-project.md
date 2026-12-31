@@ -25,7 +25,7 @@
 | `project_thread(id)` | 双方 architect | 读取 `X-n` 的全文 |
 
 - 寻址用项目 slug 或显示名，由 app 解析出对方当前的 architect 会话，调用方不需要知道对方的会话名。
-- 内容都是 markdown，可以附图（规则同讨论的 `images`）。
+- 内容都是 markdown，可以附图（规则同话题的 `images`）。
 
 ## 3. 「正在运行」的判定
 

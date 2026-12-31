@@ -25,7 +25,7 @@
 | R2 高风险 | 影响全局；能执行任意命令；改变 API 地址或密钥；会持续产生费用 | **始终逐次确认**，弹窗红色醒目 |
 | R3 不开放 | 不提供工具 | — |
 
-工具名以 `flagship_` 为前缀，与现有任务 / 讨论类工具区分。下表是首批清单，实现时可以合并成带 `patch` 参数的工具，但级别不能降低。
+工具名以 `flagship_` 为前缀，与现有任务 / 话题类工具区分。下表是首批清单，实现时可以合并成带 `patch` 参数的工具，但级别不能降低。
 
 ### R0 只读
 - `flagship_project_list` / `flagship_project_get`：项目列表；本项目设置。
@@ -42,7 +42,7 @@
 ### R2 高风险
 - `flagship_project_create`：对已有仓库新建项目，一次带齐初始配置（见 §2）。会建 worktree、拉起会话、持续产生费用。
 - `flagship_project_update` 中的 `worktreeSetup` 钩子脚本：会执行任意命令。
-- `flagship_project_update` 中的 `mergeChecks` 合并前检查（TK-421）：reviewer 合并前、worker 提交前都会执行这些命令，同样整个请求升为 R2；`flagship_project_create` 也可以带它。字段说明见 [merge-checks.md](merge-checks.md)。
+- `flagship_project_update` 中的 `mergeChecks` 合并检查（TK-421）：reviewer 合并前、worker 提交前都会执行这些命令，同样整个请求升为 R2；`flagship_project_create` 也可以带它。字段说明见 [merge-checks.md](merge-checks.md)。
 - `flagship_app_settings_update`：应用设置，包括自动更新、通知、终端、禁用插件的全局默认值等。
 - `flagship_model_upsert`：新建 / 修改 Model Provider（含 base URL）或 Profile、默认 Provider / Profile、智能 Profile 映射。
 - `flagship_secret_set`：写入密钥。只能写，不返回、不回显，弹窗里也只显示「将写入 <变量名>（长度 n）」。

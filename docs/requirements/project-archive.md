@@ -4,7 +4,7 @@
 
 归档项目时尽量释放磁盘空间，同时**不丢失无法恢复的数据**；以后恢复（unarchive）时，项目回到归档那一刻的状态（含各 worktree 的未提交改动，见 §2 q1）。
 
-有 architect 的项目在归档前先由 architect 与用户沟通「要打包的内容」和「要删除清理的内容」，讨论定论后才弹确认框（§11，用户 12-18，#22339）。
+有 architect 的项目在归档前先由 architect 与用户沟通「要打包的内容」和「要删除清理的内容」，话题定论后才弹确认框（§11，用户 12-18，#22339）。
 
 TK-209 的旧归档只关闭项目、隐藏项目，不释放空间。**新归档完全取代旧归档**（D-69 q5），界面上的「归档 / 取消归档」入口和 `flagship_project_archive`（R2）工具都改走本流程。
 
@@ -59,7 +59,7 @@ flowchart TD
 ### 4.2 压缩包内容
 
 - `worktrees/<会话名>/`（TK-521，只有存在未提交改动的 worktree 才有）：`changes.patch`（`git diff --binary HEAD`，含暂存与未暂存的已跟踪文件改动；没有则无此文件）与 `files/`（未跟踪、未被忽略的文件，按它们在 worktree 里的相对路径存放）；这个目录只在归档期间存在于数据目录里，打包后随其余数据一起被清理，恢复时也不当作项目数据放回；
-- 整个 `<数据目录>/projects/<slug>/`（任务、讨论、事件日志及其 `.bak`、附件、memory、Monitor / scheduler 及历史、阶段、prompts、mcp 配置、sessions.json 等），只排除 Flagship 自己的锁（`*.lock`）和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；`extra/`、`worktrees/`、`restored-changes/`、`attachments/`、`monitors/` 里是用户内容，一律原样打包，同名文件也不跳过（TK-675）。打包按文件清单进行，打包与校验用同一份规则；macOS 上 `._*` 按普通文件打包和解包（`archive.json` 记 `literal: true`，旧压缩包按原方式解包）；打包项里的符号链接只保存链接本身、不跟随（指向要删内容的见 §12）；套接字、管道打不进压缩包，预检时列出，用户确认「不要了」后跳过、其余照常打包（TK-676）；
+- 整个 `<数据目录>/projects/<slug>/`（任务、话题、事件日志及其 `.bak`、附件、memory、Monitor / 计划任务及历史、阶段、prompts、mcp 配置、sessions.json 等），只排除 Flagship 自己的锁（`*.lock`）和消息数据库的附属文件（打包前已并入 `timeline.db`，见 [统一主时间线](unified-timeline.md) §10）；`extra/`、`worktrees/`、`restored-changes/`、`attachments/`、`monitors/` 里是用户内容，一律原样打包，同名文件也不跳过（TK-675）。打包按文件清单进行，打包与校验用同一份规则；macOS 上 `._*` 按普通文件打包和解包（`archive.json` 记 `literal: true`，旧压缩包按原方式解包）；打包项里的符号链接只保存链接本身、不跟随（指向要删内容的见 §12）；套接字、管道打不进压缩包，预检时列出，用户确认「不要了」后跳过、其余照常打包（TK-676）；
 - `manifest.json`：
 
 ```json
@@ -154,8 +154,8 @@ flowchart TD
 
 归档时要和该项目的 architect 沟通，把项目运行过程中的数据（日志等）一起打包备份：
 
-1. 在该项目的主入口建一个讨论，和用户确认「要打包的内容」和「要删除清理的内容」；
-2. 讨论定论后，再弹出确认框；
+1. 在该项目的主入口建一个话题，和用户确认「要打包的内容」和「要删除清理的内容」；
+2. 话题定论后，再弹出确认框；
 3. 用户确认后才开始归档。
 
 ```mermaid
@@ -163,26 +163,26 @@ flowchart TD
   A[用户点「归档」：侧栏 / 总览 / 项目设置，或 agent 调 flagship_project_archive] --> B{项目有 architect?}
   B -->|没有| Z[退回原流程：预检后直接弹确认框（§4）]
   B -->|有| C[app 建归档请求 AR-n；项目已关闭时先在后台启动]
-  C --> D[app 在该项目建讨论「归档准备：项目名」，主题 = 预检结果 + 默认清单；订阅并通知 architect]
+  C --> D[app 在该项目建话题「归档准备：项目名」，正文 = 预检结果 + 默认清单；订阅并通知 architect]
   D --> E[architect 调查运行日志、测试产物、缓存、会话记录等，给出建议清单并提问 needs-user]
-  E --> F[用户在讨论里确认 / 调整]
+  E --> F[用户在话题里确认 / 调整]
   F --> G[architect 用 archive_plan_set 提交最终清单，然后定论 settled]
   G --> H[app 在发起归档的窗口弹确认框：打包项、清理项、各项大小、预计压缩包与释放空间]
   H -->|确认| I[停止项目并按清单归档]
   H -->|稍后再说| J[请求保留；总览 / 侧栏显示「继续归档」，可以再次弹出]
-  H -->|放弃归档| K[请求取消，讨论 closed]
+  H -->|放弃归档| K[请求取消，话题 closed]
 ```
 
 ### 11.1 归档请求
 
-- 状态：沟通中（`discussing`）→ 待确认（`confirming`）→ 归档中（`archiving`）→ 已归档（`done`）；任何时候（归档中除外）都可以取消（`cancelled`），取消时讨论用 `closed` 关闭并写明原因；讨论被别人关闭时请求也随之取消。归档失败、或在「有 agent 正在工作」的确认框里取消时回到待确认，可以重试。
+- 状态：沟通中（`discussing`）→ 待确认（`confirming`）→ 归档中（`archiving`）→ 已归档（`done`）；任何时候（归档中除外）都可以取消（`cancelled`），取消时话题用 `closed` 关闭并写明原因；话题被别人关闭时请求也随之取消。归档失败、或在「有 agent 正在工作」的确认框里取消时回到待确认，可以重试。
 - 同一项目同时只能有一个进行中的请求；再点「归档」打开的是同一个请求（沟通中视图或确认框）。
 - 持久化在 `<数据目录>/archive-requests.json`（不在项目数据目录里：归档后项目数据目录会被清空）。app 重启后照常继续；上次退出时还在「归档中」的请求，项目已标记归档就算完成，否则回到待确认并写明原因。
 - 总览卡片 / 「已关闭」分组的「归档」按钮在有请求时显示状态徽标（「归档沟通中 / 归档待确认」）并变成「继续归档」；侧栏在当前项目有请求时显示一条提示和「继续归档」，项目菜单里的「归档项目」变成「继续归档…」。
 
-### 11.2 讨论
+### 11.2 话题
 
-由 app 在**该项目**的看板上建（`needs-user`、置顶），订阅该项目的 architect，并给它注入 `[flagship-event] 归档请求 AR-n`。主题包括预检结果（预计释放、压缩包位置）、默认打包清单（数据目录、各 worktree 的未提交改动）、默认清理清单（全部 worktree）和可以调整的范围。architect 的步骤见 `guide(archive)`。
+由 app 在**该项目**的看板上建（`needs-user`、置顶），订阅该项目的 architect，并给它注入 `[flagship-event] 归档请求 AR-n`。正文包括预检结果（预计释放、压缩包位置）、默认打包清单（数据目录、各 worktree 的未提交改动）、默认清理清单（全部 worktree）和可以调整的范围。architect 的步骤见 `guide(archive)`。
 
 ### 11.3 `archive_plan_set(requestId, include[], cleanup[])`（仅 architect）
 
@@ -193,11 +193,11 @@ flowchart TD
 | 打包（include） | 项目仓库与各 worktree 内的任意路径（含被忽略的日志、`test-results/` 等）；本项目各会话的 Claude Code 会话记录目录（`~/.claude/projects/<编码>`） | `.git`、仓库外的其他路径、不存在的路径 |
 | 清理（cleanup） | 仓库 / worktree 内**被 .gitignore 忽略**且不含已跟踪文件的路径；本项目的会话记录（**必须同时在打包清单里**） | 已跟踪文件、`.git`、主仓库目录本身、worktree 根目录（默认就删）、仓库外路径 |
 
-可以重复提交（以最后一次为准）。讨论定论时有清单 → 进入待确认并弹框；讨论定论了却没提交清单 → 不弹框，提醒 architect 补交；先定论后提交 → 提交时立即弹框。
+可以重复提交（以最后一次为准）。话题定论时有清单 → 进入待确认并弹框；话题定论了却没提交清单 → 不弹框，提醒 architect 补交；先定论后提交 → 提交时立即弹框。
 
 ### 11.4 确认框
 
-讨论定论（且已有清单）后，在发起归档的窗口弹出；那个窗口已经关了（或由 agent 发起）就打开总览窗口在那里弹，并发系统通知（点击再次弹出）。内容：打包清单（默认项 + 额外项）、清理清单（额外项 + worktree），各项大小；预计压缩包大小（数据目录 + 额外打包项）与预计释放空间（worktree + 数据目录 + 清理项 − 压缩包）；压缩包路径与目标卷剩余空间。确认前按同一白名单再校验一次（提交后文件可能变了）。
+话题定论（且已有清单）后，在发起归档的窗口弹出；那个窗口已经关了（或由 agent 发起）就打开总览窗口在那里弹，并发系统通知（点击再次弹出）。内容：打包清单（默认项 + 额外项）、清理清单（额外项 + worktree），各项大小；预计压缩包大小（数据目录 + 额外打包项）与预计释放空间（worktree + 数据目录 + 清理项 − 压缩包）；压缩包路径与目标卷剩余空间。确认前按同一白名单再校验一次（提交后文件可能变了）。
 
 ### 11.5 归档执行与恢复
 
@@ -209,13 +209,13 @@ flowchart TD
 
 ### 11.6 实现
 
-- 共享类型与纯函数：`src/shared/archiveRequest.ts`（状态迁移、重启恢复、讨论主题、按清单估算）；
-- 请求存储：`src/main/project/archiveRequestStore.ts`；流程：`src/main/controller/archiveRequests.ts`（`ArchiveRequestService`，讨论定论 / 关闭由 `contextFactory` 的 `afterSettle` / `onDiscussionClosed` 转给它）；
+- 共享类型与纯函数：`src/shared/archiveRequest.ts`（状态迁移、重启恢复、话题正文、按清单估算）；
+- 请求存储：`src/main/project/archiveRequestStore.ts`；流程：`src/main/controller/archiveRequests.ts`（`ArchiveRequestService`，话题定论 / 关闭由 `contextFactory` 的 `afterSettle` / `onDiscussionClosed` 转给它）；
 - 白名单：`src/main/git/archivePlan.ts`；打包 / 恢复：`src/main/git/projectArchive.ts`；
 - IPC：`archiveRequestStart` / `archiveRequestCancel` / `archivePlanView` / `archiveRequestConfirm` / `listArchiveRequests` / `takeArchiveConfirm`，推送 `archiveRequests`（进行中的请求）与 `archiveConfirm`（弹确认框）；
 - 界面：`ArchiveDialog`（沟通中视图 / 清单确认框 / 无 architect 时的原流程）、`ArchiveRequestBadge`（总览徽标与侧栏提示）；
 - `flagship_project_archive`（agent）：有 architect 的项目同样只发起归档请求，确认弹窗里写明「不会立即归档」；
-- 项目已关闭时发起归档，app 以后台方式启动该项目（整个团队，与「在后台恢复」相同），以便 architect 参与讨论。
+- 项目已关闭时发起归档，app 以后台方式启动该项目（整个团队，与「在后台恢复」相同），以便 architect 参与话题。
 
 ## 12. 子仓库检查（TK-665 / D-145 第 4 节）
 

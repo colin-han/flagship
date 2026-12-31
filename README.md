@@ -30,13 +30,13 @@ flowchart LR
   B -->|app 按规则派单| W[worker × N]
   W -->|merge_request| R[reviewer]
   R -->|合并| D[主工作分支]
-  A <-->|讨论 / 提问| U
+  A <-->|话题 / 提问| U
 ```
 
 角色之间通过 Flagship 内置的 MCP 服务器协作，主要用到这些工具：
 
 - **任务**：`todo → in_progress → review → merged`，支持依赖、挂起、暂停、执行时段、难度级别 1–5。任务由 app 按规则自动派给空闲且档位合适的 worker，不用人工指派。
-- **讨论**：需要你拍板的问题会变成讨论，选择题渲染成可点选的表单。讨论可以绑定仓库里的文档，定论时自动提交入库。
+- **话题**：需要你拍板的问题会变成话题，选择题渲染成可点选的表单。话题可以绑定仓库里的文档，定论时自动提交入库。
 - **路线图阶段**：把任务归到阶段，统计计划内完成与计划外插入；可以设置达到退出标准后自动进入下一阶段。
 - **Monitor**：监视型会话。常驻运行一个 watch 脚本，按节流把输出交给 agent 分析，发现问题就建任务或通知你。
 - **计划任务（scheduler）**：按 cron 定期生成任务。
@@ -44,12 +44,12 @@ flowchart LR
 
 ## 主要功能
 
-- **多项目、多窗口**：每个窗口打开一个项目。关窗后项目可以在后台继续运行，总览窗口汇总所有项目的待回答讨论、执行中任务与异常。
-- **主入口时间线**：支持搜索、过滤、回复某条消息、@ 会话 / 讨论 / 任务 / 阶段 / 仓库文件、`/` 调用 skill、粘贴图片。
+- **多项目、多窗口**：每个窗口打开一个项目。关窗后项目可以在后台继续运行，总览窗口汇总所有项目的待回答话题、执行中任务与异常。
+- **主入口时间线**：支持搜索、过滤、回复某条消息、@ 会话 / 话题 / 任务 / 阶段 / 仓库文件、`/` 调用 skill、粘贴图片。
 - **会话管理**：查看各会话的终端（默认只读，可以切换为干预模式）、实际使用的模型、context 占用。项目空闲时自动休眠，有活时按需唤醒；遇到 token 限额自动挂起，额度恢复后继续。
 - **模型 Profile 与 Model Provider**：全局定义 Provider（官方 Claude、第三方兼容端点、代理等）和 Profile 槽位，项目只需引用一个 Profile。支持按网络环境自动切换 Profile。
 - **状态窗口**：解析各会话的 transcript，按项目 / agent / 任务统计 token 用量与等效金额，并显示实时消耗曲线。
-- **自更新**：主分支前进后自动构建、安装并重启，不影响正在运行的会话。
+- **自更新**：发布分支前进后自动构建、安装并重启，不影响正在运行的会话。
 - **agent 操控 Flagship**：architect 可以经 MCP 修改项目配置、会话、worker 等。每一次修改都先进入待确认队列，由你批准后才执行。
 - **跨项目沟通**：不同项目的 architect 之间可以提问或请求建任务，由 app 中转。
 
@@ -98,7 +98,7 @@ bash scripts/release.sh [patch|minor|major|<x.y.z>] [--dry-run] [--no-push]
 ```
 
 - 没有签名证书时，构建会回退为 ad-hoc 签名，产物可以本机运行，但不能分发给他人。
-- `release.sh` 的流程：从 `main` 建发布分支，合入 `develop`，升版本号，跑全部检查；通过后快进 `main`、打 tag、同步 `develop`，最后推送到各远端。细节见 [CLAUDE.md](CLAUDE.md) 的「发布流程」。代码签名的配置见 [docs/signing.md](docs/signing.md)。
+- `release.sh` 的流程：从 `main` 建发布临时分支，合入 `develop`，升版本号，跑全部检查；通过后快进 `main`、打 tag、同步 `develop`，最后推送到各远端。细节见 [CLAUDE.md](CLAUDE.md) 的「发布流程」。代码签名的配置见 [docs/signing.md](docs/signing.md)。
 
 ## 贡献
 
@@ -134,7 +134,7 @@ demo/          演示播放器（不进 app 包）
 - [overview.md](docs/requirements/overview.md)：总体需求与核心概念
 - [roadmap.md](docs/requirements/roadmap.md)：路线图、阶段小结、决策索引
 - [dispatch.md](docs/requirements/dispatch.md)：任务分级与派单规则
-- [discussions.md](docs/requirements/discussions.md) / [discussion-repo.md](docs/requirements/discussion-repo.md)：讨论、提问表单、讨论绑定仓库文件
+- [discussions.md](docs/requirements/discussions.md) / [discussion-repo.md](docs/requirements/discussion-repo.md)：话题、提问表单、话题绑定仓库文件
 - [phases.md](docs/requirements/phases.md)：路线图阶段
 - [model-profiles.md](docs/requirements/model-profiles.md)：模型 Profile 与 Model Provider
 - [worker-identity.md](docs/requirements/worker-identity.md)：worker 编号与显示名
