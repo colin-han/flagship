@@ -142,6 +142,11 @@ describe('事件的结构化动作', () => {
     expect(conclusions(textOnly(events))).toEqual(conclusions(events))
   })
 
+  it('旧记录里同时有「初始化失败」和「安装」时按初始化失败算，不漏通知', () => {
+    const e = { kind: 'error' as const, text: '自动拉起 3 次仍失败（最后一次：worktree 初始化失败：安装依赖出错）' }
+    expect(eventAction(e)).toEqual({ type: 'failure', what: 'session_setup' })
+  })
+
   it('改掉显示文字不影响识别', async () => {
     const events = await sample()
     expect(conclusions(reworded(events))).toEqual(conclusions(events))

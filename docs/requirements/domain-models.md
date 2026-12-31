@@ -93,7 +93,34 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 - 送达记录（`deliveries` 表）的「收件人正忙」：那张表只有说明文字，没有单独的列（`isBusyNote`）。
 - 旧的例行会话状态在 SQLite 里按通配符过滤（`ROUTINE_STATUS_GLOBS`）。
 - 调研结果按正文里的标记防止重复发送；右键菜单从正文里取 TK-n / D-n。这两处读的是内容，不是识别事件。
-- `packages/dsh-plugin` 写的讨论事件还没有 `action`，走兜底；它写的文字不变就认得出。
+- 自动拉起放弃时记的错误事件不填 `action`：是否算启动 / 初始化失败取决于最后一次失败的原始报错，只在文字里。
+
+**不在范围内**：`packages/dsh-plugin` 的事件存在插件自己的存储里，Flagship 不读，没有按文字识别它们的地方，所以不填 `action`。
+
+## 模型 4：会话状态（TK-731）
+
+**在哪**：`src/shared/sessionState.ts`。
+
+**负责什么**：一个会话是否活着、在忙、异常，以及状态的显示名称。界面还需要知道会话是不是被手动停止或停用了：`SessionRuntime.expectedOffline`，由 main 推给界面前填（`src/main/controller/sessionViews.ts`）。
+
+| 判断 | 含哪些状态 | 用在哪 |
+|---|---|---|
+| `isAliveStatus` 活着 | busy / idle / waiting | 进程在运行，可以附着终端 |
+| `isRunningStatus` 在运行 | 活着的，加 starting | 停止、改配置要处理到它们；角色开关 |
+| `isBusyStatus` 在忙 | busy / starting / waiting | 重启、后台空闲关闭、关窗口、停项目前的确认 |
+| `isWorkingStatus` 手上有事 | busy / waiting | 巡检看负责人有没有在处理（启动中另有处理） |
+| `isFreeStatus` 空着 | idle / dormant | 派单 |
+| `isStoppedStatus` 停着 | dormant / offline | 项目是否已休眠 |
+| `isDownStatus` 掉线 | offline / failed | 巡检告警、断开终端 |
+| `isWritableStatus` 可写输入 | idle / busy | 投递消息 |
+
+**异常**（`sessionProblem`，左栏与总览共用）：巡检告警、需要登录、启动失败、环境自检不一致、疑似卡住、离线。手动停止或停用且确实没在运行的会话，只保留巡检告警。
+
+**`starting` 算不算忙**：算（重启、关闭会打断启动）。例外：角色开关要等会话空闲才停，启动中的会等到它空闲或超时；预唤醒的会话在启动阶段不打断项目的空闲计时。
+
+**和原来不同的地方**：等用户答复（waiting）现在也挡住后台空闲关闭、并出现在关窗口和停项目的确认里；停用的 worker 左栏不再标异常；总览把需要登录、疑似卡住也列为异常；状态名称以左栏为准（@ 列表、总协调者、搜索里的「启动中」「等待中」「等待」改为「连接中…」「等待应答」）。
+
+**自动检查**：`tests/main/sessionStateGuard.test.ts` 找出定义之外的状态集合、名称表和多状态比较；确实是另一种口径的登记在该测试的 `ALLOWED` 里并写明理由。`tests/shared/sessionState.test.ts` 按表核对每种状态。
 
 ## 需要统一的说法
 

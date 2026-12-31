@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { attentionCount, backgroundSummary, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sessionProblem, sortOverview, splitOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
+import { attentionCount, backgroundSummary, buildOverviewProject, buildRoadmap, formatWait, phaseFill, roadmapSummary, NOT_RUNNING_REASON, sortOverview, splitOverview, monitorProblem, type OverviewInput } from '../../src/shared/overview'
+import { sessionProblem } from '../../src/shared/sessionState'
 import type { Discussion, Phase, SessionRuntime, Task } from '../../src/shared/types'
 import type { MonitorView } from '../../src/shared/monitor'
 
@@ -85,8 +86,8 @@ describe('buildOverviewProject', () => {
 
 describe('辅助函数', () => {
   it('sessionProblem / monitorProblem 正常时为 undefined', () => {
-    expect(sessionProblem({ status: 'idle' }, false)).toBeUndefined()
-    expect(sessionProblem({ status: 'offline' }, true)).toBeUndefined()
+    expect(sessionProblem({ status: 'idle' })).toBeUndefined()
+    expect(sessionProblem({ status: 'offline', expectedOffline: true })).toBeUndefined()
     expect(monitorProblem(monitor('x', {}))).toBeUndefined()
   })
   it('sortOverview：需要关注的在前，其次按状态与名称', () => {

@@ -1,3 +1,4 @@
+import { isWorkingStatus } from '../../shared/sessionState'
 import { switchOn } from '../../shared/roleSwitches'
 import type { MessageKind } from '../project/delivery'
 import { dependencyState, waitingFor } from '@flagship/board-core'
@@ -51,7 +52,6 @@ export const CLEAR_INPUT = '\x15'.repeat(20)
 const FINISHED = new Set(['merged', 'released', 'done', 'cancelled'])
 
 /** 会话当前一轮仍在运行（忙碌 / 等待确认） */
-const RUNNING = new Set(['busy', 'waiting'])
 
 
 // ---------- 注入给会话的通知 ----------
@@ -293,7 +293,7 @@ export class ResourceOps {
 
   private sessionRunning(ctx: ProjectContext, name: string): boolean {
     const st = ctx.sessions.list().find((r) => r.name === name)?.status
-    return st !== undefined && RUNNING.has(st)
+    return st !== undefined && isWorkingStatus(st)
   }
 
   /** 让出 / 独占的目标任务（项目 slug + 任务号），共享时 undefined。只有它不算共享持有者、不被让出 */

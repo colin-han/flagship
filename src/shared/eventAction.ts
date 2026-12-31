@@ -117,8 +117,9 @@ function legacyFailure(text: string): FailureKind | undefined {
   if (text.includes('对账失败')) return 'reconcile'
   if (text.includes('轮询')) return 'poll'
   if (text.includes('sessions.json')) return 'sessions_file'
-  if (text.includes('安装')) return 'install'
+  // 启动 / 初始化失败要排在「安装」之前：报错两个词都有时（如初始化时装依赖失败）仍要发系统通知
   if (text.includes('初始化失败')) return 'session_setup'
+  if (text.includes('安装')) return 'install'
   return undefined
 }
 

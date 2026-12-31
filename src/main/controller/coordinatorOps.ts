@@ -1,4 +1,5 @@
 /** 跨项目协调者的接线（docs/requirements/coordinator.md）：把各项目的看板与运行状态交给它查，不给任何写入的途径。 */
+import { expectedOfflineNames } from './sessionViews'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { COORDINATOR_NAME, DEFAULT_COORDINATOR_SLOT, type CoordinatorPush, type CoordinatorView } from '../../shared/coordinator'
@@ -127,8 +128,6 @@ export class CoordinatorOps {
   private source(cfg: ProjectConfig): ProjectSource {
     const ctx = this.h.contexts.get(cfg.slug)
     if (ctx) {
-      const offline = new Set(ctx.manuallyStopped)
-      for (const s of ctx.cfg.sessions) if (s.disabled !== undefined && ctx.sessionNames[s.role]) offline.add(ctx.sessionNames[s.role])
       return {
         board: ctx.board,
         dispatches: this.h.taskCycle.waits.get(cfg.slug),
@@ -136,7 +135,7 @@ export class CoordinatorOps {
         unapprovedMonitors: async () => (await ctx.monitors.list()).filter((m) => m.config.enabled && !m.config.approved).map((m) => m.config.displayName ?? m.name),
         sessionNames: ctx.sessionNames,
         sessions: visibleRuntimes(ctx.cfg, ctx.sessions.list()),
-        expectedOffline: offline,
+        expectedOffline: expectedOfflineNames(ctx),
         agentRequests: () => ctx.agentControl.list()
       }
     }

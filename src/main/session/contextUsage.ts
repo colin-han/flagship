@@ -1,3 +1,4 @@
+import { isAliveStatus } from '../../shared/sessionState'
 import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -259,7 +260,6 @@ export interface ContextMonitorDeps {
   set: (sessionName: string, info: { tokens: number; limit: number; limitSource: ContextLimitSource; modelWindow?: number; limitSlot?: string; limitBeforeWindow?: number; at: string; model?: string } | undefined) => void
 }
 
-const ALIVE = new Set<SessionRuntime['status']>(['busy', 'idle', 'waiting'])
 
 /** 低频（约 15 秒）轮询：为每个存活会话读取 transcript 末尾，更新 context 占用；读取失败留空不报错。 */
 export class ContextMonitor {
@@ -268,7 +268,7 @@ export class ContextMonitor {
   async tick(): Promise<void> {
     const now = new Date((this.deps.now ?? Date.now)()).toISOString()
     for (const s of this.deps.sessions()) {
-      if (!ALIVE.has(s.status) || !s.sessionId || !s.cwd) {
+      if (!isAliveStatus(s.status) || !s.sessionId || !s.cwd) {
         if (s.contextTokens !== undefined) this.deps.set(s.name, undefined) // 会话不在了：清掉旧数值
         continue
       }

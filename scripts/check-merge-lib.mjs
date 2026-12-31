@@ -77,6 +77,7 @@ export const SCAN_GUARD_TESTS = [
   'tests/main/project/prompts.test.ts',
   'tests/main/eventTextGuard.test.ts',
   'tests/main/repoPathGuard.test.ts',
+  'tests/main/sessionStateGuard.test.ts',
   'tests/main/session/settingsFile.test.ts',
   'tests/renderer/stylesLayout.test.ts',
   'tests/scripts/checkMergeRules.test.ts'
