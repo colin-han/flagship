@@ -1,6 +1,7 @@
 
 import type { Discussion, SessionRuntime } from '../../shared/types'
 import { PENDING_MAX_AGE_MS } from '../project/pendingInjections'
+import { replayDecision, taskIdOfNoticeKey } from '../project/noticeReplay'
 import { BRIDGE_KEY_PREFIX } from '../project/triageBridge'
 import { assignedMessage } from '../project/dispatch'
 import { discussionNeedsUserStaleMessage, dispatchAnsweredReminder, dispatchDiscussionReplied } from '../project/discussionNotice'
@@ -126,7 +127,17 @@ export class InjectionService {
             await ctx.pending.remove(e.session, e.key)
             continue
           }
-          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}) })
+          // notice 补送前核对：过时的丢弃；仍然成立的，只有项目已启动才唤醒（TK-735）
+          const taskId = e.kind === 'notice' ? taskIdOfNoticeKey(e.key) : undefined
+          const task = taskId === undefined ? undefined : await ctx.board.getTask(taskId).catch(() => undefined)
+          const decision = replayDecision(e, task, ctx.activated)
+          if (!decision.keep) {
+            await ctx.pending.remove(e.session, e.key)
+            console.error(`[待投递注入] 丢弃过时的 ${e.key}（发给 ${e.session}）：${decision.reason}`)
+            continue
+          }
+          const kind = e.kind === 'notice' ? (decision.wake ? 'notice' : 'passive') : e.kind
+          this.injectorFor(ctx, e.session).restore({ key: e.key, text: e.text, createdAt: e.createdAt, ...(e.immediate ? { immediate: true } : {}), ...(e.why !== undefined ? { why: e.why } : {}), ...(kind !== undefined ? { kind } : {}) })
         }
       }
     } catch (e) {

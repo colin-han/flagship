@@ -65,7 +65,7 @@ export interface SessionInjectorOptions {
    * 入队时 add、投递成功后 remove；返回的 Promise 失败由钩子自己处理，不影响队列。
    */
   persist?: {
-    add: (entry: { key: string; text: string; createdAt: number; immediate?: true; why?: string }) => void
+    add: (entry: { key: string; text: string; createdAt: number; immediate?: true; why?: string; kind?: MessageKind }) => void
     remove: (key: string) => void
   }
   /** 入队后、写出前回调 */
@@ -83,6 +83,8 @@ interface QueuedInjection extends DeliveryRule {
   text: string
   createdAt: number
   why?: string
+  /** 消息类别：落盘时一起记下，重启补送时据此决定要不要唤醒（TK-735） */
+  kind?: MessageKind
 }
 
 /** 随后一条消息一起写出的内容（调研报告）与那条消息之间的分隔行。 */
@@ -108,10 +110,10 @@ export class SessionInjector {
   enqueueOnce(key: string, text: string, kind: MessageKind, opts: { why?: string } = {}): boolean {
     if (this.queue.some((q) => q.key === key)) return false
     // 不唤醒的类别：会话休眠时留在队列里，等它因别的原因醒来（变 idle）后随 flush 一并投递
-    const entry: QueuedInjection = { key, text: sanitizeInput(text), ...DELIVERY_RULES[kind], createdAt: (this.opts.now ?? Date.now)(), ...(opts.why !== undefined ? { why: opts.why } : {}) }
+    const entry: QueuedInjection = { key, text: sanitizeInput(text), ...DELIVERY_RULES[kind], kind, createdAt: (this.opts.now ?? Date.now)(), ...(opts.why !== undefined ? { why: opts.why } : {}) }
     this.push(entry)
     this.opts.onQueued?.(key)
-    if (entry.persist) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, ...(entry.immediate ? { immediate: true } : {}), ...(entry.why !== undefined ? { why: entry.why } : {}) })
+    if (entry.persist) this.opts.persist?.add({ key, text: entry.text, createdAt: entry.createdAt, kind, ...(entry.immediate ? { immediate: true } : {}), ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
     return true
   }
@@ -138,11 +140,13 @@ export class SessionInjector {
     else this.queue.splice(at, 0, entry)
   }
 
-  /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。app 事件不唤醒收件人，用户消息（immediate）照常唤醒。 */
-  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean; why?: string }): void {
+  /** 启动时把落盘的待投递条目放回队列（不重复落盘；同 key 已在队列中则忽略）。按类别（kind）恢复：没有类别的旧条目，用户消息（immediate）照常唤醒，其余不唤醒。 */
+  restore(entry: { key: string; text: string; createdAt: number; immediate?: boolean; why?: string; kind?: MessageKind }): void {
     if (this.queue.some((q) => q.key === entry.key)) return
     const immediate = entry.immediate === true
-    this.push({ key: entry.key, text: entry.text, ...DELIVERY_RULES[immediate ? 'user' : 'passive'], createdAt: entry.createdAt, ...(entry.why !== undefined ? { why: entry.why } : {}) })
+    // 旧条目没有类别：按原来的方式恢复（用户消息立即写出，其余不唤醒）
+    const kind: MessageKind = entry.kind ?? (immediate ? 'user' : 'passive')
+    this.push({ key: entry.key, text: entry.text, ...DELIVERY_RULES[kind], kind, createdAt: entry.createdAt, ...(entry.why !== undefined ? { why: entry.why } : {}) })
     this.flush()
   }
 
