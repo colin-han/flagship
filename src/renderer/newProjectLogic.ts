@@ -9,8 +9,8 @@ import type { CreateProjectResult, PreflightRequest } from '@shared/ipc'
 import type { ExtraPrompts, ProjectConfig, ProjectSettingsPatch, SessionConfig } from '@shared/types'
 import { newProjectSessions, parseWorkerCounts, type WorkerCountsInput } from '@shared/workerCounts'
 import { HEAD_BASE, type PreflightFixId, type PreflightItem, type PreflightLevel } from '@shared/projectPreflight'
-import { normalizeSubRepos, sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE, type SubRepoConfig } from '@shared/subRepos'
-import { subReposFormOf, type SubRepoForm } from './subReposLogic'
+import { normalizeSubRepos, sameSubRepos, withoutLegacyBranch, type SubRepoConfig } from '@shared/subRepos'
+import { subReposFormOf, subReposOfForm, type SubRepoForm } from './subReposLogic'
 import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks, type MergeChecksForm } from './mergeChecksLogic'
 
 export { defaultProfileName, profileChoiceOf, SLUG_RE, slugify } from '@shared/projectDefaults'
@@ -121,7 +121,8 @@ export interface ProjectSettingsForm {
   researchSlot: ModelSlot
   /** app 自动合并（TK-557） */
   appMerge: boolean
-  /** 登记的子仓库 */
+  pushAfterMerge: boolean
+  /** 子仓库列表 */
   subRepos: SubRepoForm[]
 }
 
@@ -143,8 +144,20 @@ export function settingsFormOf(cfg: ProjectConfig): ProjectSettingsForm {
     research: cfg.research === true,
     researchSlot: cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT,
     appMerge: cfg.appMerge === true,
+    pushAfterMerge: cfg.pushAfterMerge === true,
     subRepos: subReposFormOf(cfg.subRepos)
   }
+}
+
+/** 由 app 合并：打开了开关，或有子仓库（一律由 app 合并） */
+export const formAppMerge = (f: Pick<ProjectSettingsForm, 'appMerge' | 'subRepos'>): boolean => f.appMerge || f.subRepos.length > 0
+
+/** 有子仓库时，还没设置检查命令的仓库：改了它们的任务会等着 */
+export function reposWithoutChecks(f: Pick<ProjectSettingsForm, 'mergeChecks' | 'subRepos'>): string[] {
+  if (f.subRepos.length === 0) return []
+  const main = mergeChecksOfForm(f.mergeChecks)
+  const subs = subReposOfForm(f.subRepos).filter((r) => r.checks === undefined || r.checks.length === 0)
+  return [...(main.ok && !main.value?.commands.length ? ['主仓库'] : []), ...subs.map((r) => r.path)]
 }
 
 /** 表单校验：不合法返回原因，合法返回 null。 */
@@ -163,11 +176,10 @@ export function settingsFormProblem(f: ProjectSettingsForm): string | null {
   const checks = mergeChecksOfForm(f.mergeChecks)
   if (!checks.ok) return checks.error
   if (f.research && !f.directToArchitect) return '「调研交给只读临时 agent」要和「消息直达 Architect」一起打开'
-  if (f.appMerge && !checks.value) return '「app 自动合并」需要先设置合并检查'
-  if (f.mergeChecks.verify && !f.appMerge) return '「合并前验证」要先打开「app 自动合并」'
-  if (f.appMerge && f.subRepos.length > 0) return SUB_REPOS_BLOCK_APP_MERGE
+  if (f.appMerge && f.subRepos.length === 0 && !checks.value) return '「app 自动合并」需要先设置合并检查'
+  if (f.mergeChecks.verify && !formAppMerge(f)) return '「合并前验证」要先打开「app 自动合并」'
   try {
-    normalizeSubRepos(f.subRepos, '')
+    normalizeSubRepos(subReposOfForm(f.subRepos), '')
   } catch (e) {
     return errMsg(e)
   }
@@ -211,17 +223,19 @@ export function settingsPatchOf(
   if (f.research !== (cfg.research === true)) patch.research = f.research ? true : null
   if (f.researchSlot !== (cfg.researchSlot ?? DEFAULT_RESEARCH_SLOT)) patch.researchSlot = f.researchSlot === DEFAULT_RESEARCH_SLOT ? null : f.researchSlot
   if (f.appMerge !== (cfg.appMerge === true)) patch.appMerge = f.appMerge ? true : null
+  if (f.pushAfterMerge !== (cfg.pushAfterMerge === true)) patch.pushAfterMerge = f.pushAfterMerge ? true : null
   if (JSON.stringify(f.subRepos) !== JSON.stringify(subReposFormOf(cfg.subRepos))) {
     const next = subReposPatch(f.subRepos, cfg.mainBranch)
-    if (next && !sameSubRepos(next, cfg.subRepos)) patch.subRepos = next.length > 0 ? next : null
+    // 待决定的原工作分支由 app 维护，不随表单提交
+    if (next && !sameSubRepos(next, withoutLegacyBranch(cfg.subRepos))) patch.subRepos = next.length > 0 ? next : null
   }
   return Object.keys(patch).length > 0 ? patch : undefined
 }
 
-/** 登记列表规整后的值；不合法返回 undefined（原因由 settingsFormProblem 显示） */
+/** 子仓库列表规整后的值；不合法返回 undefined（原因由 settingsFormProblem 显示） */
 function subReposPatch(form: readonly SubRepoForm[], mainBranch: string): SubRepoConfig[] | undefined {
   try {
-    return normalizeSubRepos(form, mainBranch) ?? []
+    return normalizeSubRepos(subReposOfForm(form), mainBranch) ?? []
   } catch {
     return undefined
   }
@@ -236,7 +250,14 @@ function sortKeys(o: ExtraPrompts | undefined): Array<[string, string | undefine
 export type FormOutcome =
   | { kind: 'done' }
   | { kind: 'confirmBranch'; branch: string; branches: string[]; suggested?: string }
+  | { kind: 'askRemote'; ask: RemoteAsk }
   | { kind: 'error'; message: string }
+
+/** 创建时连不上主仓库的远端；带 remotes = 没有 origin，要选用哪个 */
+export interface RemoteAsk {
+  message: string
+  remotes?: string[]
+}
 
 /** 「主工作分支不存在」确认框的状态（TK-519）：可选基线分支与默认选中项。 */
 export interface BranchConfirm {
@@ -262,6 +283,8 @@ export function nextFormState(result: CreateProjectResult): FormOutcome {
   if (result.code === 'BRANCH_MISSING' && result.branch) {
     return { kind: 'confirmBranch', branch: result.branch, branches: result.baseBranches ?? [], ...(result.suggestedBase !== undefined ? { suggested: result.suggestedBase } : {}) }
   }
+  if (result.code === 'REMOTE_UNREACHABLE') return { kind: 'askRemote', ask: { message: result.message } }
+  if (result.code === 'REMOTE_CHOICE') return { kind: 'askRemote', ask: { message: result.message, remotes: result.remotes ?? [] } }
   return { kind: 'error', message: result.message }
 }
 

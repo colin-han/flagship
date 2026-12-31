@@ -1,3 +1,5 @@
+import { occupiesWorker } from '@flagship/board-core'
+import { isRunningStatus } from '@shared/sessionState'
 import type { SessionRuntime, Task } from '@shared/types'
 
 export type SessionMenuAction = 'open' | 'config' | 'start' | 'stop' | 'restart' | 'restart-fresh' | 'disable' | 'enable' | 'delete'
@@ -12,7 +14,7 @@ export interface SessionMenuItem {
 }
 
 /** 会话是否在运行（可停止 / 重启）：离线、失败与休眠的会话只能启动（休眠的有活时会自动唤醒）。 */
-export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => s.status !== 'offline' && s.status !== 'failed' && s.status !== 'dormant'
+export const isRunning = (s: Pick<SessionRuntime, 'status'>): boolean => isRunningStatus(s.status)
 
 /**
  * 行尾 ⋯ 菜单与右键菜单的条目（TK-282，D-52）：按「打开 / 运行 / 危险」三组组织。
@@ -106,7 +108,7 @@ export function clampMenuPosition(
  * 提示它们会通过恢复流程（task_list / task_get）接续。
  */
 export function freshRestartConfirm(sessionName: string, tasks: readonly Pick<Task, 'id' | 'status' | 'assignee'>[]): string {
-  const own = tasks.filter((t) => t.assignee === sessionName && (t.status === 'in_progress' || t.status === 'rejected')).map((t) => t.id)
+  const own = tasks.filter((t) => t.assignee === sessionName && occupiesWorker(t)).map((t) => t.id)
   const base = `以新会话重启 ${sessionName}？会丢弃该会话的对话历史，从头开始；名下进行中的任务会通过恢复流程（task_list / task_get）接续。`
   return own.length > 0 ? `${base}\n\n名下进行中的任务：${own.join('、')}` : base
 }

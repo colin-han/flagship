@@ -3,6 +3,7 @@ import { withReplyPrefix } from '../../shared/reply'
 import type { Attachment, ConfigTarget, ReplyTo } from '../../shared/types'
 import { PARKED_SEPARATOR } from './taskReview'
 import { cleanControl } from './triageBridge'
+import { inputPrefix } from '../../shared/messagePrefix'
 
 /** app 直接送达的用户消息（TK-555，lead-slot.md §4）：注入 key、正文格式与「是否已经写进会话」的判断。 */
 
@@ -21,7 +22,7 @@ export const inputSeqOfKey = (key: string): number | undefined => {
 export function directMessage(seq: number, text: string, o: { replyTo?: ReplyTo; attachments?: readonly Attachment[]; configTargets?: readonly ConfigTarget[] } = {}): string {
   const adjust = (o.configTargets ?? []).map((t) => `[调整 ${t.kind === 'monitor' ? 'Monitor' : t.kind} ${t.name}]`).join(' ')
   const body = `用户消息：${adjust ? `${adjust}\n` : ''}${cleanControl(text)}${attachmentSection(o.attachments)}`
-  return `[input #${seq}]\n${withReplyPrefix(body, o.replyTo)}`
+  return `${inputPrefix(seq)}\n${withReplyPrefix(body, o.replyTo)}`
 }
 
 /**

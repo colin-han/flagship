@@ -1,6 +1,8 @@
 import { spawn as spawnChild } from 'node:child_process'
+import { ensureLoopbackNoProxy } from '../session/loginEnv'
 import { homedir } from 'node:os'
 import { createClaudeCli, resolveClaudeBinary, type ClaudeCli } from '../session/claudeCli'
+import { sessionSettingsDir } from '../session/settingsFile'
 import { cleanEnv } from '../session/modelProvider'
 import type { PtyProcess } from '../session/ptyHub'
 import type { ChatProcess } from '../project/setupAssistant'
@@ -48,7 +50,7 @@ export class ClaudeRuntimeService {
   }
 
   cli(): ClaudeCli {
-    this.cliInstance ??= this.h.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.h.baseEnv })
+    this.cliInstance ??= this.h.deps.cli ?? createClaudeCli({ binary: this.claudeBinary(), baseEnv: this.h.baseEnv, settingsDir: sessionSettingsDir(this.h.deps.paths.dataDir) })
     return this.cliInstance
   }
 
@@ -87,7 +89,7 @@ export class ClaudeRuntimeService {
 
   /** 建项目助手（TK-478）：在仓库里拉起 stream-json 多轮会话（参数见 setupAssistantArgs），环境同「去信任」终端；stdin / stdout 走管道。 */
   spawnSetup(cwd: string, args: string[]): ChatProcess {
-    const env = { ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv }
+    const env = ensureLoopbackNoProxy({ ...cleanEnv(this.h.baseEnv), ...this.h.sessionEnv })
     recordExec('proc:setup')
     const child = spawnChild(this.claudeBinary(), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
     child.stdout.setEncoding('utf8')

@@ -1,5 +1,7 @@
+import { isWorkingStatus } from '../../shared/sessionState'
 import { switchOn } from '../../shared/roleSwitches'
-import { dependencyState, waitingFor } from '@flagship/board-core'
+import type { MessageKind } from '../project/delivery'
+import { dependencyState, waitingFor, isTaskClosed, isTaskUnstarted, occupiesWorker } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
 import {
   availabilityOf,
@@ -33,9 +35,10 @@ import { HANDOFF_GRACE_MS, MutexOps } from './mutexOps'
 import { ConditionOps } from './conditionOps'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** ResourceOps 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'store' | 'taskCycle' | 'terminals' | 'wakeSession'>
+export type ResourceOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'deliver' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'store' | 'taskCycle' | 'terminals' | 'wakeSession'>
 
 /**
  * 中断后清空输入框（手工验证所得）：Claude Code 在一轮还没输出就被 Esc 打断时，会把原提示词放回输入框，
@@ -46,10 +49,8 @@ export const INTERRUPT_CLEAR_DELAY_MS = 1_500
 export const CLEAR_INPUT = '\x15'.repeat(20)
 
 /** 已结束的任务状态：不能再申请独占 */
-const FINISHED = new Set(['merged', 'released', 'done', 'cancelled'])
 
 /** 会话当前一轮仍在运行（忙碌 / 等待确认） */
-const RUNNING = new Set(['busy', 'waiting'])
 
 
 // ---------- 注入给会话的通知 ----------
@@ -61,25 +62,25 @@ const untilText = (until: number | null): string => (until === null ? '' : `，�
 const resumeText = (def: ResourceDef): string => (availabilityOf(def) === 'never' ? '当前已禁止独占，解除后继续' : '等下一个可独占期继续')
 
 export const yieldNoticeMessage = (taskId: string, def: ResourceDef, req: ExclusiveRequest, until: number | null, graceMin: number): string =>
-  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。你执行中的 ${taskId} 已被 app 挂起。` +
+  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。你执行中的 ${taskId} 已被 app 挂起。` +
   `请在安全点停下：先关掉正在使用的互斥资源（如本地服务栈，app 会自动释放并在恢复后让你排最前），提交 WIP、停掉你自己启动的进程（压测、监视、长时间命令），用 task_update(id="${taskId}", note=…) 写明停在哪，然后结束本轮，不要再改代码。` +
   `${graceMin} 分钟后仍在运行的会话会被中断当前一轮（不结束进程，但你启动的子进程不会被停掉）。资源回到共享后任务自动回到 todo，优先派回你。`
 
 export const reviewerYieldMessage = (def: ResourceDef, req: ExclusiveRequest, until: number | null, ids: readonly string[]): string =>
-  `[flagship-event] 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
+  `${FLAGSHIP_EVENT} 资源让出：${def.name}将被独占（${req.project} ${req.task}${untilText(until)}）。正在做的这一个合并可以做完（或 git merge --abort 并丢弃临时分支，让 worktree 恢复干净），然后结束本轮，不要再处理其他待合并任务` +
   `${ids.length > 0 ? `（${ids.join('、')} 已由 app 记为合并暂缓）` : ''}；资源回到共享后 app 会通知你继续。`
 
 export const expiryWarnMessage = (taskId: string, def: ResourceDef, until: number): string =>
-  `[flagship-event] 可独占期将于 ${formatHM(until)} 结束（${taskId} 持有${def.name}的独占锁）。不要再启动长时间运行的脚本，准备收尾，到点前提交 WIP；到期未完成的任务会被挂起，等下一个可独占期继续（优先派回你）。`
+  `${FLAGSHIP_EVENT} 可独占期将于 ${formatHM(until)} 结束（${taskId} 持有${def.name}的独占锁）。不要再启动长时间运行的脚本，准备收尾，到点前提交 WIP；到期未完成的任务会被挂起，等下一个可独占期继续（优先派回你）。`
 
 export const windowEndMessage = (taskId: string, def: ResourceDef): string =>
-  `[flagship-event] ${def.name}的可独占期已结束，${taskId} 已被 app 挂起（${resumeText(def)}，优先派回你）。请立即提交 WIP、停掉你自己启动的进程，用 task_update 写明停在哪，然后结束本轮。`
+  `${FLAGSHIP_EVENT} ${def.name}的可独占期已结束，${taskId} 已被 app 挂起（${resumeText(def)}，优先派回你）。请立即提交 WIP、停掉你自己启动的进程，用 task_update 写明停在哪，然后结束本轮。`
 
 export const pendingMissedMessage = (reqs: readonly ExclusiveRequest[]): string =>
-  `[flagship-event] 独占申请 ${reqs.map((r) => `${r.id}（${r.task}）`).join('、')} 在可独占期结束时仍未获用户批准，已顺延到下一个可独占期；不再需要的请用 resource_cancel 撤回。`
+  `${FLAGSHIP_EVENT} 独占申请 ${reqs.map((r) => `${r.id}（${r.task}）`).join('、')} 在可独占期结束时仍未获用户批准，已顺延到下一个可独占期；不再需要的请用 resource_cancel 撤回。`
 
 export const taskSkippedMessage = (req: ExclusiveRequest, detail: string, windowEnd: number | null): string =>
-  `[flagship-event] 独占申请 ${req.id}（${req.task}）对应的任务仍处于挂起（${detail}），${windowEnd === null ? '不会为它让出本机，解除挂起后自动排队执行' : '本可独占期不会为它让出本机，今晚未执行'}。` +
+  `${FLAGSHIP_EVENT} 独占申请 ${req.id}（${req.task}）对应的任务仍处于挂起（${detail}），${windowEnd === null ? '不会为它让出本机，解除挂起后自动排队执行' : '本可独占期不会为它让出本机，今晚未执行'}。` +
   `请解除挂起（task_update(status="todo")）或改用 waitFor.resources 等独占；不再需要独占的请用 resource_cancel 撤回申请。`
 
 export const interruptedNote = (session: string, why: string): string => `${why}：app 中断了 ${session} 的当前一轮（等同于按 Esc，会话进程保留，可继续接收消息）`
@@ -178,7 +179,7 @@ export class ResourceOps {
       board = new BoardStore(dir, new EventLog(dir))
     }
     const t = await board.getTask(task).catch(() => undefined)
-    return t && (FINISHED.has(t.status) ? 'ended' : 'open')
+    return t && (isTaskClosed(t) ? 'ended' : 'open')
   }
 
   private resourceFree(id: string): boolean | undefined {
@@ -255,7 +256,7 @@ export class ResourceOps {
     await ctx.board.validateTaskIds(ids)
     for (const id of ids) {
       const t = await ctx.board.getTask(id)
-      if (FINISHED.has(t.status)) throw new Error(`${id} 已结束（${t.status}），不能申请独占`)
+      if (isTaskClosed(t)) throw new Error(`${id} 已结束（${t.status}），不能申请独占`)
     }
     for (const id of ids) {
       const t = await ctx.board.getTask(id)
@@ -291,7 +292,7 @@ export class ResourceOps {
 
   private sessionRunning(ctx: ProjectContext, name: string): boolean {
     const st = ctx.sessions.list().find((r) => r.name === name)?.status
-    return st !== undefined && RUNNING.has(st)
+    return st !== undefined && isWorkingStatus(st)
   }
 
   /** 让出 / 独占的目标任务（项目 slug + 任务号），共享时 undefined。只有它不算共享持有者、不被让出 */
@@ -318,7 +319,7 @@ export class ResourceOps {
       if (!ctx) continue
       const t = await ctx.board.getTask(r.task).catch(() => undefined)
       if (!t) continue
-      if (FINISHED.has(t.status)) out[r.id] = { state: 'ended', taskStatus: t.status }
+      if (isTaskClosed(t)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
         if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
@@ -397,9 +398,9 @@ export class ResourceOps {
     await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'todo', refreshAffinity: true, note: `${note}${waiting ? `；还在等 ${waiting}，拿到后派单` : ''}` })
   }
 
-  private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(key, text)
+  /** 资源通知：一次性的（让出、到期、顺延、缺席）用 reminder，重启后不补送（过时就没有意义，TK-735）；其余默认 notice */
+  private notify(ctx: ProjectContext, name: string, key: string, text: string, kind: MessageKind = 'notice'): void {
+    this.h.deliver(ctx, name, key, text, kind)
   }
 
   /** 执行锁状态机的副作用（不回调 ResourceService 的修改方法，避免与它的串行队列互等） */
@@ -426,7 +427,7 @@ export class ResourceOps {
             const set = this.yielders.get(slug) ?? new Set<string>()
             set.add(owner)
             this.yielders.set(slug, set)
-            this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin))
+            this.notify(ctx, owner, `resource-yield:${t.id}:${e.request.id}`, yieldNoticeMessage(t.id, def, e.request, until(), def.preemptGraceMin), 'reminder')
           }
           ctx.fullTest.yieldResource()
           if (switchOn(ctx.cfg, 'appMerge')) continue // app 自己看资源状态，回到共享后接着合并
@@ -436,7 +437,7 @@ export class ResourceOps {
           const busy = this.service.busyText(e.resource) ?? '资源让出中'
           for (const id of reviewIds) ctx.mergeDefer.defer(id, 'resource', busy)
           if (reviewer && (reviewIds.length > 0 || this.sessionRunning(ctx, reviewer))) {
-            this.notify(ctx, reviewer, `resource-yield:reviewer:${e.request.id}`, reviewerYieldMessage(def, e.request, until(), reviewIds))
+            this.notify(ctx, reviewer, `resource-yield:reviewer:${e.request.id}`, reviewerYieldMessage(def, e.request, until(), reviewIds), 'reminder')
           }
         }
         return
@@ -460,7 +461,7 @@ export class ResourceOps {
         }
         const end = e.windowEnd === null ? '' : `，至 ${formatHM(e.windowEnd)}`
         const t = await ctx.board.getTask(e.request.task).catch(() => undefined)
-        if (t && (t.status === 'todo' || t.status === 'blocked')) {
+        if (t && isTaskUnstarted(t)) {
           // 互斥资源刚被抢走 / 检查报忙：不能占着整机独占空等（TK-592）
           if (!this.mutex.free(e.request.project, t)) {
             await this.service.requeue(e.request.id, '授锁时互斥资源不可用')
@@ -482,7 +483,7 @@ export class ResourceOps {
       case 'expiryWarn': {
         const ctx = this.h.contexts.get(e.request.project)
         const t = ctx ? await ctx.board.getTask(e.request.task).catch(() => undefined) : undefined
-        if (ctx && t?.assignee) this.notify(ctx, t.assignee, `resource-expiry:${e.request.id}:${e.windowEnd}`, expiryWarnMessage(t.id, def, e.windowEnd))
+        if (ctx && t?.assignee) this.notify(ctx, t.assignee, `resource-expiry:${e.request.id}:${e.windowEnd}`, expiryWarnMessage(t.id, def, e.windowEnd), 'reminder')
         return
       }
       case 'handedBack': {
@@ -497,11 +498,11 @@ export class ResourceOps {
       case 'windowEnd': {
         const ctx = this.h.contexts.get(e.request.project)
         const t = ctx ? await ctx.board.getTask(e.request.task).catch(() => undefined) : undefined
-        if (!ctx || !t || (t.status !== 'in_progress' && t.status !== 'rejected')) return
+        if (!ctx || !t || !occupiesWorker(t)) return
         const owner = t.assignee
         await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { reason: `${WINDOW_END_REASON}：${resumeText(def)}（${e.request.id}）` }, note: `${def.name}的可独占期已结束，任务挂起，${resumeText(def)}` })
         if (owner) {
-          this.notify(ctx, owner, `resource-window-end:${e.request.id}:${Date.now()}`, windowEndMessage(t.id, def))
+          this.notify(ctx, owner, `resource-window-end:${e.request.id}:${Date.now()}`, windowEndMessage(t.id, def), 'reminder')
           if (this.sessionRunning(ctx, owner)) this.interruptSession(ctx, owner, `${def.name}的可独占期已结束`)
         }
         return
@@ -525,7 +526,7 @@ export class ResourceOps {
       case 'taskSkipped': {
         const ctx = this.h.contexts.get(e.request.project)
         const a = ctx?.sessionNames.architect
-        if (ctx && a) this.notify(ctx, a, `resource-skipped:${e.request.id}:${e.windowEnd}`, taskSkippedMessage(e.request, e.detail, e.windowEnd))
+        if (ctx && a) this.notify(ctx, a, `resource-skipped:${e.request.id}:${e.windowEnd}`, taskSkippedMessage(e.request, e.detail, e.windowEnd), 'reminder')
         return
       }
       case 'pendingMissed': {
@@ -534,7 +535,7 @@ export class ResourceOps {
         for (const [slug, reqs] of byProject) {
           const ctx = this.h.contexts.get(slug)
           const a = ctx?.sessionNames.architect
-          if (ctx && a) this.notify(ctx, a, `resource-missed:${reqs.map((r) => r.id).join(',')}:${Date.now()}`, pendingMissedMessage(reqs))
+          if (ctx && a) this.notify(ctx, a, `resource-missed:${reqs.map((r) => r.id).join(',')}:${Date.now()}`, pendingMissedMessage(reqs), 'reminder')
         }
         return
       }

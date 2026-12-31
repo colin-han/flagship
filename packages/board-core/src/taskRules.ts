@@ -18,6 +18,15 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatu
   cancelled: []
 }
 
+/**
+ * 只有 app 能做的迁移（在上表之外）：派单、父任务停止验收退回等待、子任务解决完主线冲突接着做。
+ * 会话经 task_update 不能走这些。
+ */
+export const APP_TRANSITIONS: Readonly<Partial<Record<TaskStatus, readonly TaskStatus[]>>> = {
+  todo: ['in_progress'],
+  review: ['todo', 'in_progress']
+}
+
 export class InvalidTransitionError extends Error {
   constructor(
     public readonly id: string,
@@ -34,9 +43,9 @@ export class InvalidTransitionError extends Error {
  * 校验一次状态迁移（状态不变时不校验）：不在迁移表里抛 InvalidTransitionError；
  * 进入过 review（reviewed）的任务不能直接标为 done（有代码改动的任务应走合并）。
  */
-export function assertTransition(task: Pick<Task, 'id' | 'status' | 'reviewed'>, to: TaskStatus): void {
+export function assertTransition(task: Pick<Task, 'id' | 'status' | 'reviewed'>, to: TaskStatus, by?: 'app'): void {
   if (to === task.status) return
-  if (!ALLOWED_TRANSITIONS[task.status].includes(to)) throw new InvalidTransitionError(task.id, task.status, to)
+  if (!ALLOWED_TRANSITIONS[task.status].includes(to) && !(by === 'app' && APP_TRANSITIONS[task.status]?.includes(to))) throw new InvalidTransitionError(task.id, task.status, to)
   if (to === 'done' && task.reviewed) throw new Error(`任务 ${task.id} 已提交过合并请求，有代码改动的任务请走 merge_request，不能直接标为 done`)
 }
 

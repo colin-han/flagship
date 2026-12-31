@@ -5,14 +5,14 @@ import { ACTIVITY_ROLE, ACTIVITY_SESSION, COORDINATOR_COST_SLUG, JEV_EVAL_ROLE, 
 import { COORDINATOR_NAME } from '../../shared/coordinator'
 import { isMonitor, roleGroup } from '../../shared/roles'
 import type { FlagshipEvent, ProjectConfig, Task } from '../../shared/types'
-import { ownedMergeDir } from '../review/mergeDir'
-import { ownedParentDirs } from '../review/parentDirs'
+import { ownedAppDirs } from '../git/appDirs'
 import { encodeProjectDir } from '../session/contextUsage'
 import { ProjectCostIndex } from './costIndex'
 import type { MinuteRow } from './minuteStore'
 import { activityEntriesToRecords, activityMinuteRows, activityUsageFile, readActivityUsage, researchUsageFile, reviewUsageFile } from './activityUsage'
 import { evalUsageFile, jevEntriesToRecords, jevMinuteRows, readJevUsage, triageUsageFile } from './jevUsage'
 import { costByTask, costRealtime, costSummary, costTimeline, type CostProjectData, type CostRealtimeProject } from './queries'
+import { asArray, readDataFile } from '../store/dataFile'
 
 /** sessions.json 里与成本相关的部分：当前 sessionId 与历次 sessionId 的起止时间。 */
 interface SessionsRecord {
@@ -106,12 +106,8 @@ export class CostService {
   }
 
   private async readSetupSessions(): Promise<SetupSessionRecord[]> {
-    try {
-      const v = JSON.parse(await readFile(this.setupFile(), 'utf8')) as unknown
-      return Array.isArray(v) ? v.filter((r): r is SetupSessionRecord => typeof (r as SetupSessionRecord)?.sessionName === 'string' && typeof (r as SetupSessionRecord)?.repoPath === 'string') : []
-    } catch {
-      return []
-    }
+    const v = (await readDataFile(this.setupFile(), asArray)) ?? []
+    return v.filter((r): r is SetupSessionRecord => typeof (r as SetupSessionRecord)?.sessionName === 'string' && typeof (r as SetupSessionRecord)?.repoPath === 'string')
   }
 
   /** 登记一个建项目助手会话（启动时调用）：之后它的费用要么随创建计入新项目，要么计入「未归属」。 */
@@ -182,7 +178,7 @@ export class CostService {
           const cwds = new Set([...(this.deps.sessionCwds ?? defaultSessionCwds)(current()), ...Object.values(rec).flatMap((r) => (r.cwd ? [r.cwd] : []))])
           // app 建的目录：关掉「app 自动合并」、父任务目录删除之后，全量重算仍要能找到以前的用量
           const projectDir = this.deps.projectDir(cfg.slug)
-          for (const d of [ownedMergeDir(projectDir, current()), ...ownedParentDirs(projectDir, current(), true).map((x) => x.dir)]) if (d !== undefined) cwds.add(d)
+          for (const d of ownedAppDirs(projectDir, current(), { gone: true, groups: ['merge', 'parent'] })) cwds.add(d.dir)
           if (current().setupAssistantSession) {
             cwds.add(current().repoPath) // 建项目助手的 cwd 是所选仓库（TK-475）
             // 助手中途换过仓库（TK-481）：换仓库前的 transcript 在旧仓库的目录里

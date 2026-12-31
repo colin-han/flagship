@@ -1,8 +1,11 @@
+import { classifyEvent } from '../../../src/main/notifier'
+import { eventAction } from '../../../src/shared/eventAction'
 import { execFile } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { sessionSettingsDir, sessionSettingsPath } from '../../../src/main/session/settingsFile'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeCli } from '../../../src/main/session/claudeCli'
 import { BUILTIN_PROFILES, configureProfiles, type StartSpec } from '../../../src/main/session/modelProvider'
@@ -181,6 +184,20 @@ describe('SessionManager', () => {
     await chmod(sessionsFile(), 0o644)
     await m.removeSession('worker-1')
     expect((await stat(sessionsFile())).mode & 0o777).toBe(0o600)
+  })
+
+  it('removeSession 同时删掉这个会话带密钥的设置文件，别的会话的保留', async () => {
+    const m = make()
+    await m.start('triage')
+    await m.start('worker-1')
+    const dir = sessionSettingsDir(paths.dataDir)
+    await mkdir(dir, { recursive: true })
+    const [gone, kept] = [sessionSettingsPath(dir, starts[1].name), sessionSettingsPath(dir, starts[0].name)]
+    await writeFile(gone, '{}')
+    await writeFile(kept, '{}')
+    await m.removeSession('worker-1')
+    await expect(stat(gone)).rejects.toThrow()
+    expect((await stat(kept)).isFile()).toBe(true)
   })
 
   it('trusts repo for repo cwd and ensures worktree + trust for worktree cwd', async () => {
@@ -1331,6 +1348,20 @@ describe('SessionManager', () => {
     await m.markUnrecoverable('triage', '自动拉起 3 次仍失败')
     expect(m.list().find((r) => r.role === 'triage')).toMatchObject({ status: 'failed', error: '自动拉起 3 次仍失败' })
     expect((await events.list()).some((e) => e.kind === 'error' && e.text.includes('3 次仍失败'))).toBe(true)
+  })
+
+  it.each([
+    ['最后一次失败是启动失败', '自动拉起 3 次仍失败（最后一次：判定启动失败）', 'session_start'],
+    ['最后一次失败是初始化失败', '自动拉起 3 次仍失败（最后一次：worktree 初始化失败）', 'session_setup'],
+    ['其他原因：不归类、不通知', '自动拉起 3 次仍失败（最后一次：启动后会话进入 offline 状态）', undefined]
+  ])('TK-730 自动拉起放弃：%s', async (_name, reason, what) => {
+    const m = make()
+    await m.markUnrecoverable('triage', reason)
+    const e = (await events.list()).find((x) => x.kind === 'error' && x.text === reason)
+    if (!e?.ref) throw new Error('没有记下错误事件')
+    const action = eventAction(e)
+    expect(action?.type === 'failure' ? action.what : undefined).toBe(what)
+    expect(classifyEvent(e, 'demo', new Set([e.ref])) !== undefined).toBe(what !== undefined)
   })
 
   it('restart on an offline session does not throw and starts it', async () => {

@@ -1,12 +1,12 @@
+import { isTaskClosed } from '@flagship/board-core'
+import { isBusyStatus } from '../../shared/sessionState'
 import type { ProjectContext } from './types'
 import { errMsg } from './constants'
-import type { TaskStatus } from '../../shared/types'
 
 /** 后台项目满足“无事可做”后的宽限期：期间任一条件不再满足就取消（TK-331）。 */
 export const BACKGROUND_IDLE_GRACE_MS = 60_000
 
 /** 视为“未结束”的任务状态（done / merged / released / cancelled 之外都算）。 */
-const OPEN_TASK: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'review', 'rejected', 'blocked'])
 
 /** 一个后台项目当前还有多少“活”。 */
 export interface BackgroundActivity {
@@ -16,7 +16,7 @@ export interface BackgroundActivity {
   schedulers: number
   /** 启用中的 Monitor 数（停用、归档的不算） */
   monitors: number
-  /** 正在忙（busy / starting）的会话数；app 自己在合并、跑全量测试时各加一 */
+  /** 正在忙（见 isBusyStatus）的会话数；app 自己在合并、跑全量测试时各加一 */
   busySessions: number
 }
 
@@ -29,10 +29,10 @@ export function isBackgroundIdle(a: BackgroundActivity): boolean {
 export async function inspectBackground(ctx: ProjectContext): Promise<BackgroundActivity> {
   const [tasks, schedulers, monitors] = await Promise.all([ctx.board.listTasks(), ctx.schedulers.list(), ctx.monitors.list()])
   return {
-    openTasks: tasks.filter((t) => OPEN_TASK.has(t.status)).length,
+    openTasks: tasks.filter((t) => !isTaskClosed(t)).length,
     schedulers: schedulers.filter((x) => x.enabled && !x.archived).length + (ctx.cfg.mergeChecks?.full?.nightly ? 1 : 0),
     monitors: monitors.filter((m) => m.config.enabled && !m.config.archived).length,
-    busySessions: ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
+    busySessions: ctx.sessions.list().filter((s) => isBusyStatus(s.status)).length + (ctx.appMerge.working ? 1 : 0) + (ctx.fullTest.working ? 1 : 0) + (ctx.research.working ? 1 : 0)
   }
 }
 

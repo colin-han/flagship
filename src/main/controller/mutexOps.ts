@@ -1,3 +1,5 @@
+import { occupiesWorker, isTaskClosed } from '@flagship/board-core'
+import { isWorkingStatus } from '../../shared/sessionState'
 import { mutexClaims, isYieldReason, type ExclusiveRequest } from '../../shared/resources'
 import {
   dequeueWaiter,
@@ -25,7 +27,7 @@ import {
 } from '../../shared/mutexResources'
 import { grantText, grantWaitPhrase, type GrantDeferral, type GrantItem } from '../../shared/resourceGrants'
 import { isConditionId } from '../../shared/conditionResources'
-import { notReadyReason, OCCUPYING, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
+import { notReadyReason, planDispatch, type Assignment, type DispatchInput } from '../../shared/dispatchRules'
 import type { Phase, Task } from '../../shared/types'
 import { runMutexCheck } from '../resources/mutexCheck'
 import type { GrantBroker } from '../resources/grantBroker'
@@ -33,8 +35,10 @@ import type { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
+import type { MessageKind } from '../project/delivery'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
-export type MutexOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'wakeSession'>
+export type MutexOpsHost = Pick<AppController, 'baseEnv' | 'checkDispatch' | 'contexts' | 'deps' | 'deliver' | 'notifier' | 'notifyAssigned' | 'reportWatchdog' | 'wakeSession'>
 
 export const MUTEX_CHECK_RETRY_MS = 60_000
 /** 检查为空闲后，这么久之内授予才算数；超过就重新检查 */
@@ -52,19 +56,19 @@ const usageText = (def: MutexResourceDef): string => (def.usage ? `使用说明�
 const outputText = (detail: string | undefined): string => (detail ? `（检查命令的输出，仅供参考：${detail}）` : '')
 
 export const mutexGrantedMessage = (taskId: string, def: MutexResourceDef): string =>
-  `[flagship-event] ${taskId} 派单时已取得「${def.name}」（${def.id}），现在归它使用。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；任务离开执行中时会自动释放。${usageText(def)}`
+  `${FLAGSHIP_EVENT} ${taskId} 派单时已取得「${def.name}」（${def.id}），现在归它使用。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；任务离开执行中时会自动释放。${usageText(def)}`
 /** 持有本机独占的任务等到了答复：没有挂起过，原地继续 */
 export const mutexHeldGrantedMessage = (taskId: string, def: MutexResourceDef): string =>
-  `[flagship-event] ${taskId} 已拿到「${def.name}」（${def.id}），本机独占也还在，请继续。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")。${usageText(def)}`
+  `${FLAGSHIP_EVENT} ${taskId} 已拿到「${def.name}」（${def.id}），本机独占也还在，请继续。用完先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")。${usageText(def)}`
 export const jointSuspendedMessage = (taskId: string, names: string, why: string, graceMin: number): string =>
-  `[flagship-event] ${taskId} 申请的互斥资源现在不能给（${why}），任务已挂起，本机独占也要让出来。请立即：关掉正在使用的互斥资源，提交 WIP，停掉你自己启动的进程，用 task_update(id="${taskId}", note=…) 写明做到哪、恢复后下一步做什么以保存进度，然后结束本轮。` +
+  `${FLAGSHIP_EVENT} ${taskId} 申请的互斥资源现在不能给（${why}），任务已挂起，本机独占也要让出来。请立即：关掉正在使用的互斥资源，提交 WIP，停掉你自己启动的进程，用 task_update(id="${taskId}", note=…) 写明做到哪、恢复后下一步做什么以保存进度，然后结束本轮。` +
   `最多等 ${graceMin} 分钟，之后仍在运行会中断当前一轮并释放独占。app 已登记一起申请本机独占和${names}，不用重新申请或批准；两个都能给时自动恢复派单。`
 export const mutexRemindMessage = (taskId: string, def: MutexResourceDef, usedMs: number): string =>
-  `[flagship-event] ${taskId} 已占用「${def.name}」（${def.id}）${formatDuration(usedMs)}。用完了请先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；还在用就继续，不必回复。`
+  `${FLAGSHIP_EVENT} ${taskId} 已占用「${def.name}」（${def.id}）${formatDuration(usedMs)}。用完了请先关掉，再 resource_release(taskId="${taskId}", resource="${def.id}")；还在用就继续，不必回复。`
 export const mutexStillBusyMessage = (taskId: string, def: MutexResourceDef, detail: string | undefined): string =>
-  `[flagship-event] 你在 ${taskId} 里用过的「${def.name}」（${def.id}）已释放，但检查发现它仍被占用${outputText(detail)}。如果是你启动的，请现在关掉（只停你自己启动的进程）；不是你启动的就忽略。${usageText(def)}`
+  `${FLAGSHIP_EVENT} 你在 ${taskId} 里用过的「${def.name}」（${def.id}）已释放，但检查发现它仍被占用${outputText(detail)}。如果是你启动的，请现在关掉（只停你自己启动的进程）；不是你启动的就忽略。${usageText(def)}`
 export const mutexForceReleasedMessage = (taskId: string, def: MutexResourceDef): string =>
-  `[flagship-event] 用户已强制释放 ${taskId} 占用的「${def.name}」（${def.id}）。请立即关掉你启动的部分；之后还要用，重新 resource_acquire。${usageText(def)}`
+  `${FLAGSHIP_EVENT} 用户已强制释放 ${taskId} 占用的「${def.name}」（${def.id}）。请立即关掉你启动的部分；之后还要用，重新 resource_acquire。${usageText(def)}`
 
 export interface AcquireResult {
   granted: boolean
@@ -82,7 +86,6 @@ interface Candidate {
   resources: string[]
 }
 
-const FINISHED: ReadonlySet<Task['status']> = new Set(['merged', 'released', 'done', 'cancelled'])
 const keyOf = (project: string, task: string): string => `${project}:${task}`
 const mutexWaits = (t: Task): string[] => (t.status === 'blocked' ? (t.blockedOn?.resources ?? []).filter(isMutexId) : [])
 
@@ -512,7 +515,7 @@ export class MutexOps {
     if (t.status !== 'blocked' || !t.lastAssignee || !t.unassignedAt) return false
     const until = Date.parse(t.unassignedAt) + HANDOFF_GRACE_MS
     const st = ctx.sessions.list().find((r) => r.name === t.lastAssignee)?.status
-    if (now >= until || (st !== 'busy' && st !== 'waiting') || input.tasks.some((x) => x.assignee === t.lastAssignee && OCCUPYING.has(x.status))) return false
+    if (now >= until || (st === undefined || !isWorkingStatus(st)) || input.tasks.some((x) => x.assignee === t.lastAssignee && occupiesWorker(x))) return false
     this.graceUntil = Math.min(this.graceUntil ?? until, until)
     return true
   }
@@ -589,7 +592,7 @@ export class MutexOps {
     await this.service.mutateMutex((m) => {
       for (const w of m.queue) if (w.project === ctx.cfg.slug && w.task === t.id) this.unhold(w)
     })
-    if (t.assignee) this.notify(ctx, t.assignee, `mutex-suspended:${t.id}:${this.clock.now()}`, `[flagship-event] ${t.id} 申请的${names}没有拿到，任务已挂起并排队。请提交 WIP，用 task_update(id="${t.id}", note=…) 写明做到哪、拿到后下一步做什么，然后结束本轮；空出来后 app 会自动恢复并派单。`)
+    if (t.assignee) this.notify(ctx, t.assignee, `mutex-suspended:${t.id}:${this.clock.now()}`, `${FLAGSHIP_EVENT} ${t.id} 申请的${names}没有拿到，任务已挂起并排队。请提交 WIP，用 task_update(id="${t.id}", note=…) 写明做到哪、拿到后下一步做什么，然后结束本轮；空出来后 app 会自动恢复并派单。`)
   }
 
   /** 改为普通排队：按任务优先级分级，不再排最前 */
@@ -641,7 +644,7 @@ export class MutexOps {
         const x = requests.find((y) => y.id === r.id)
         if (x) delete x.joint
       })
-      if (!FINISHED.has(t.status)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note: `独占申请 ${r.id} 已撤回，和${this.namesOf(joint.mutexes)}的联合申请作废；任务保持${t.status === 'blocked' ? '挂起，由 Architect 决定怎么继续' : '现状'}` })
+      if (!isTaskClosed(t)) await ctx.board.updateTask(t.id, APP_EVENT_ACTOR, { note: `独占申请 ${r.id} 已撤回，和${this.namesOf(joint.mutexes)}的联合申请作废；任务保持${t.status === 'blocked' ? '挂起，由 Architect 决定怎么继续' : '现状'}` })
       return
     }
     const leaving = r.status === 'running' && r.handback !== undefined
@@ -817,7 +820,7 @@ export class MutexOps {
       return { tellUser, stale }
     })
     const ctx = stale ? this.openProject(stale.project) : undefined
-    if (stale && ctx && Object.values(ctx.sessionNames).includes(stale.worker)) this.notify(ctx, stale.worker, `mutex-still-busy:${def.id}:${stale.releasedAt}`, mutexStillBusyMessage(stale.task, def, r.detail))
+    if (stale && ctx && Object.values(ctx.sessionNames).includes(stale.worker)) this.notify(ctx, stale.worker, `mutex-still-busy:${def.id}:${stale.releasedAt}`, mutexStillBusyMessage(stale.task, def, r.detail), 'reminder')
     if (tellUser) this.tellUser(project, def.id, '占用检查连续失败', `「${def.name}」的占用检查命令连续失败${outputText(r.detail)}，暂不授予，等它的任务会一直排队。请到「设置 → 资源」检查命令`)
     return r
   }
@@ -922,7 +925,7 @@ export class MutexOps {
       this.afterRelease(h.resource)
       const name = this.service.mutexDef(h.resource)?.name ?? h.resource
       const t = await ctx.board.getTask(h.task).catch(() => undefined)
-      if (t && !FINISHED.has(t.status)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目停止，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
+      if (t && !isTaskClosed(t)) await ctx.board.updateTask(h.task, APP_EVENT_ACTOR, { note: `项目停止，已自动释放「${name}」（${h.resource}）；继续时还要用请重新 resource_acquire` }).catch((e: unknown) => console.error('[互斥资源] 写入进展失败：', errMsg(e)))
     }
   }
 
@@ -945,7 +948,7 @@ export class MutexOps {
       const def = this.service.mutexDef(h.resource)
       if (!def) continue
       const ctx = this.openProject(h.project)
-      if (tell.worker && ctx) this.notify(ctx, h.worker, `mutex-remind:${h.resource}:${h.acquiredAt}`, mutexRemindMessage(h.task, def, used))
+      if (tell.worker && ctx) this.notify(ctx, h.worker, `mutex-remind:${h.resource}:${h.acquiredAt}`, mutexRemindMessage(h.task, def, used), 'reminder')
       if (tell.user) this.tellUser(h.project, h.worker, '互斥资源占用过久', `${h.task} 已占用「${def.name}」${formatDuration(used)}仍未释放；确认不再使用后，可在「设置 → 资源」强制释放`)
     }
   }
@@ -985,9 +988,8 @@ export class MutexOps {
     )
   }
 
-  private notify(ctx: ProjectContext, name: string, key: string, text: string): void {
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(key, text)
+  private notify(ctx: ProjectContext, name: string, key: string, text: string, kind: MessageKind = 'notice'): void {
+    this.h.deliver(ctx, name, key, text, kind)
   }
 
   /** 需要用户亲自处理的提示：项目开着时走统一告警出口，否则直接发系统通知 */

@@ -3,6 +3,7 @@
  * 「文件和行确实在这次改动里」。新增 / 删除行标新文件里的行号；整个删掉的文件用旧行号。
  */
 import { execBounded } from '../proc/boundedExec'
+import { isSecretPath } from '../session/secretPaths'
 
 export interface ChangedFile {
   path: string
@@ -14,7 +15,8 @@ export interface ChangedFile {
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-export function parseDiff(diff: string): ChangedFile[] {
+/** prefix：子仓库里的文件，路径前加上它的目录 */
+export function parseDiff(diff: string, prefix = ''): ChangedFile[] {
   const files: ChangedFile[] = []
   for (const block of diff.split(/^diff --git /m).slice(1)) {
     const rows = block.split('\n')
@@ -28,8 +30,9 @@ export function parseDiff(diff: string): ChangedFile[] {
     const deleted = header.includes('+++ /dev/null') || header.some((r) => r.startsWith('deleted file mode'))
     // 没有 ---/+++ 行（二进制、空文件、只改权限）时从首行取：不识别改名，两边路径相同
     const first = /^a\/(.*) b\/\1$/.exec(rows[0] ?? '')
-    const path = named('+++ ') ?? named('--- ') ?? first?.[1]
-    if (path === undefined) continue
+    const own = named('+++ ') ?? named('--- ') ?? first?.[1]
+    if (own === undefined) continue
+    const path = `${prefix}${own}`
     const lines = new Set<number>()
     const out: string[] = []
     let oldLine = 0
@@ -51,7 +54,9 @@ export function parseDiff(diff: string): ChangedFile[] {
       if (mark !== '-') newLine++
     }
     const note = deleted ? '（整个文件被删除，行号是删除前的）' : head < 0 ? '（没有可显示的文本改动）' : ''
-    files.push({ path, text: [`=== ${path} ${note}`.trimEnd(), ...out].join('\n'), lines })
+    // 只读 agent 读不了的文件，改动里的内容也不给
+    if (isSecretPath(own)) files.push({ path, text: `=== ${path} （密钥或凭据文件，内容不提供）`, lines })
+    else files.push({ path, text: [`=== ${path} ${note}`.trimEnd(), ...out].join('\n'), lines })
   }
   return files
 }
@@ -60,8 +65,8 @@ const git = async (cwd: string, args: string[], signal?: AbortSignal): Promise<s
   (await execBounded('git', ['-c', 'core.quotePath=false', ...args], { cwd, maxBuffer: 256 * 1024 * 1024, ...(signal ? { signal } : {}) })).stdout
 
 /** 不跑外部 diff / textconv：改动内容不可信。 */
-export async function readChanges(cwd: string, base: string, head: string, signal?: AbortSignal): Promise<ChangedFile[]> {
-  return parseDiff(await git(cwd, ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', base, head, '--'], signal))
+export async function readChanges(cwd: string, base: string, head: string, signal?: AbortSignal, prefix?: string): Promise<ChangedFile[]> {
+  return parseDiff(await git(cwd, ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', base, head, '--'], signal), prefix)
 }
 
 /** 某个提交里的文件内容；不存在返回 undefined。 */

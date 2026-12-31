@@ -1,6 +1,6 @@
 import type { SessionRuntime } from '@shared/types'
 import { roleGroup, type RoleGroup } from '@shared/roles'
-import { isAbnormalSession } from './attention'
+import { isAbnormalSession } from '@shared/sessionState'
 import { glossaryHint } from '@shared/glossary'
 import { NEW_WORKER_REF } from './components/labels'
 

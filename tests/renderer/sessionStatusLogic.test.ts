@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionRuntime } from '../../src/shared/types'
-import { dotStatus, isErrorState, staleHint, stuckLabel } from '../../src/renderer/sessionStatusLogic'
+import { dotStatus, staleHint, stuckLabel } from '../../src/renderer/sessionStatusLogic'
+import { isErrorState } from '../../src/shared/sessionState'
 
 const s = (over: Partial<SessionRuntime> = {}): SessionRuntime => ({ name: 'p-w', role: 'w', model: 'm', cwd: '', status: 'idle', ...over })
 

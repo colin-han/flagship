@@ -1,4 +1,5 @@
 import { roleGroup, type RoleGroup } from './roles'
+import { isBusyStatus } from './sessionState'
 import type { SessionStatus } from './types'
 
 /** 批量重启的范围：全部 / 某个分组（infra、worker）/ 提示词落后的会话。 */
@@ -11,9 +12,6 @@ export interface RestartCandidate {
   /** 提示词落后于当前文件 */
   promptStale?: boolean
 }
-
-/** 正在忙的会话：重启会打断它们的工作（busy / starting / waiting 应答）。 */
-export const isBusyStatus = (s: SessionStatus): boolean => s === 'busy' || s === 'starting' || s === 'waiting'
 
 export function inScope(c: RestartCandidate, scope: RestartScope): boolean {
   if (scope.kind === 'all') return true

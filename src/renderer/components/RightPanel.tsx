@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Discussion, Task } from '@shared/types'
 import { REJECTION_LABEL } from '@shared/rejection'
+import { switchOn } from '@shared/roleSwitches'
 import { seenKey, unreadBadgeCount } from '../commentLogic'
 import { useStore } from '../store'
 import { showsRejection } from '../rejectionLogic'
@@ -12,7 +13,7 @@ import { GLOSSARY, glossaryHint, TASK_FLOW, type GlossaryKey } from '@shared/glo
 import { executorOf, foldChips, requirementBadge, rowWait, secondaryChips, shortWait, statusGlossaryHint } from '../taskRowLogic'
 import { displayStatus, shortCommit, taskTimeOf } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
-import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, unmergedToMain, type ArchiveKindFilter } from '@flagship/board-core'
+import { activePhase, ARCHIVE_FILTER_LABEL, ARCHIVE_KIND_FILTERS, countUnreadDiscussions, dependencyLabel, DISCUSSION_KIND_LABEL, discussionKindOf, isDiscussionUnread, latestAgentMarker, unmergedToMain, type ArchiveKindFilter, isTaskUnstarted } from '@flagship/board-core'
 import { useNow } from '../useNow'
 import { useWaitOf } from '../useWait'
 import { queueTextOf } from '@shared/taskWait'
@@ -228,7 +229,10 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
   const status = rowStatusOf(t, shown, now, hasRelease, allTasks, full)
   const executor = executorOf(t, useNameBook())
   const runMode = useStore((s) => s.settings?.settings.runMode)
-  const appMerge = useStore((s) => s.projects.find((p) => p.slug === s.currentSlug)?.appMerge === true)
+  const appMerge = useStore((s) => {
+    const p = s.projects.find((x) => x.slug === s.currentSlug)
+    return p !== undefined && switchOn(p, 'appMerge')
+  })
   // 待发布 / 已完成的时间固定显示（TK-379），不进 chip 折叠
   const time = taskTimeOf(t, new Date(now))
   const chips = foldChips(
@@ -237,7 +241,7 @@ function TaskItem({ t, now, n, showPhase, fold }: { t: Task; now: number; n?: nu
       wait: queue ? { text: shortWait(queue), title: queue } : undefined,
       holding: heldMutexNames(mutexes, slug, t.id),
       req: isTaskDone(t) ? undefined : requirementBadge(t, runMode),
-      dep: t.dependsOn?.length && t.status !== 'todo' && t.status !== 'blocked' ? { title: dependencyLabel(t, allTasks) ?? '' } : undefined,
+      dep: t.dependsOn?.length && !isTaskUnstarted(t) ? { title: dependencyLabel(t, allTasks) ?? '' } : undefined,
       schedule: badge,
       rejection: showsRejection(t) && t.lastRejection ? REJECTION_LABEL[t.lastRejection.reason] : undefined,
       merge: pendingRelease ? { text: t.mergeUnknown ? '无法判定' : shortCommit(t.mergeCommit), title: t.mergeUnknown ? '无法判定合并提交，可在详情中手动标为已完成' : (t.mergeCommit ?? '') } : undefined,

@@ -37,7 +37,7 @@ import type { NetworkStateView } from './network'
 import type { UpdateState, ReleaseLevel, ReleaseState, ReleaseOutcome, InstallOutcome } from './update'
 import type { MemoryView, ClaudeMemoryView, SaveMemoryResult } from './memory'
 import type { DispatchWait } from '../taskWait'
-import type { StartNowResult, DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView } from './project'
+import type { StartNowResult, DispatchWaitsPush, PhaseCreateInput, PhaseUpdatePatch, TaskDispatchPatch, TaskTimingPatch, CreateProjectOptions, CreateProjectResult, PreflightRequest, ApplyFixesRequest, SessionAction, Unsubscribe, RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult, RepoSettingsReadView, RepoBranchRequest } from './project'
 
 /** renderer → main 的全部能力；preload 以 `window.flagship` 暴露。 */
 /** 已打开的项目（绑定了窗口的）：本窗口的项目与其他项目。 */
@@ -121,7 +121,7 @@ export interface FlagshipApi {
   /** 给助手发一条消息（回复经 onSetupAssistantChat 推送） */
   setupAssistantSend(id: string, text: string): Promise<void>
   /** 用预览草案创建项目（与助手的 setup_create 同一条路径）；成功后经 onProjectChanged 切到新项目 */
-  setupAssistantCreate(id: string, opts?: { createMainBranchFrom?: string }): Promise<CreateProjectResult>
+  setupAssistantCreate(id: string, opts?: Omit<CreateProjectOptions, 'setupAssistantId'>): Promise<CreateProjectResult>
   /** 用户在预览里修改草案，返回新草案；不合法时抛错 */
   setupAssistantApply(id: string, op: import('../setupDraft').DraftOp): Promise<import('../setupDraft').SetupDraft>
   /** 取消：结束助手、丢弃草案 */
@@ -396,6 +396,8 @@ export interface FlagshipApi {
   applyRepoProjectSettings(): Promise<RepoSettingsApplyResult>
   /** 「知道了」（本机看板 TK-27）：标记某个问题（issueKey）已知晓，之后它的重复报告不再标红，直到问题解除后再次出现 */
   acknowledgeIssue(issueKey: string): Promise<void>
+  /** 把一张 PNG 写进剪贴板（TK-738） */
+  copyImage(png: Uint8Array): Promise<void>
   /** 逐个重启本项目全部会话。 */
   restartAllSessions(): Promise<void>
   /** 批量重启（范围：全部 / 分组 / 提示词落后的）；onlyIdle 时跳过忙碌会话。按会话串行，进度经 onRestartProgress 推送 */
@@ -492,11 +494,30 @@ export interface FlagshipApi {
   researchView(): Promise<import('../research').ResearchView | null>
   researchCancel(id: string): Promise<void>
   onResearch(cb: (view: import('../research').ResearchView) => void): Unsubscribe
-  /** 扫描主工作目录和各会话目录里的子仓库 */
-  subReposScan(): Promise<import('../subRepos').SubRepoCandidate[]>
-  subReposCheck(repos: { path: string; branch?: string }[]): Promise<import('../subRepos').SubRepoRegistrationCheck[]>
+  /** 创建项目前：仓库目录里自动找到的子仓库 */
+  repoSubRepos(repoPath: string, worktreeRoot?: string): Promise<string[]>
+  /** 手工添加前核对；input 是绝对路径或相对仓库目录的路径 */
+  subRepoAddCheck(req: { repoPath: string; worktreeRoot?: string; input: string; listed: string[] }): Promise<import('../subRepos').SubRepoAddCheck>
+  /** 创建项目前：联网查一个仓库的工作分支，只查不建 */
+  repoBranchCheck(req: RepoBranchRequest): Promise<import('../repoBranch').RepoBranchCheck>
+  /** 当前项目的子仓库：远端检查、缺不缺、等用户决定的原工作分支，以及列表外新出现的 */
+  subReposView(): Promise<import('../subRepos').SubReposView>
+  /** 重新扫描：多了的直接加进列表，少了的列出来等确认 */
+  subReposRescan(): Promise<import('../subRepos').SubRepoRescan>
+  /** 确认后把仓库目录里已经没有的移出列表；不删文件 */
+  subReposRemoveGone(paths: string[]): Promise<void>
+  /** 重新检查一个子仓库的远端；可以改用别的远端，或按上次拉取的结果继续 */
+  subRepoRetry(path: string, opts: { remote?: string; lastFetch?: boolean }): Promise<void>
+  /** 以前单独填的工作分支：create = 从它建出和主工作分支同名的分支；否则直接用同名分支 */
+  subRepoLegacy(path: string, create: boolean): Promise<void>
+  /** 用户确认后：把某个会话目录里的独立克隆换成 worktree，工作区的文件不动 */
+  subRepoConvert(path: string, role: string): Promise<void>
   /** 任务改过的子仓库，以及各自是否已合入 */
   taskSubRepos(taskId: string): Promise<import('../subRepos').SubRepoChangeView[]>
+  /** 合入后推送工作分支：正在推和最近一次的结果；没有打开项目时为 null */
+  branchPushView(): Promise<import('../branchPush').BranchPushView | null>
+  branchPushRetry(): Promise<void>
+  onBranchPush(cb: (view: import('../branchPush').BranchPushView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
   appMergeLog(): Promise<import('../appMerge').AppMergeLog | null>

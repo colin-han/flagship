@@ -1,3 +1,4 @@
+import { isFreeStatus } from '../../shared/sessionState'
 import { IPC_PUSH } from '../../shared/ipc'
 import { isWorker } from '../../shared/roles'
 import { isPhaseComplete, phaseProgress, phaseSummaryStats, sortPhases } from '@flagship/board-core'
@@ -18,7 +19,7 @@ import type { AppController } from '../appController'
 import { planReasonChecks, REASON_ASKED } from '../project/reasonChecks'
 
 /** TaskCycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'injectorFor' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'sleeps' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
+export type TaskCycleServiceHost = Pick<AppController, 'autoRestartStale' | 'checkAutoFetch' | 'checkHibernate' | 'checkReleased' | 'contexts' | 'deps' | 'deliver' | 'notifyAssigned' | 'overview' | 'quota' | 'reportWatchdog' | 'resources' | 'sleeps' | 'startReleasedChecks' | 'wakeSession' | 'workers'>
 
 /** task-manager 例行走查（TK-33）、每天时段、计划任务到期与派单检查 */
 export class TaskCycleService {
@@ -163,7 +164,7 @@ export class TaskCycleService {
       const st = this.scheduleState.get(key)
       if (!st) {
         this.scheduleState.set(key, { noticeAt: now, warned: false })
-        this.h.injectorFor(ctx, t.assignee).enqueueOnce(`schedule-end:${t.id}`, scheduleEndMessage(t.id, window))
+        this.h.deliver(ctx, t.assignee, `schedule-end:${t.id}`, scheduleEndMessage(t.id, window), 'reminder')
         ctx.events
           .append({ actor: APP_EVENT_ACTOR, kind: 'task_updated', ref: t.id, text: `${t.id} 的每天时段已结束（${window}），已通知 ${t.assignee} 暂停并释放` })
           .catch((e: unknown) => console.error('[每天时段] 写入事件失败：', errMsg(e)))
@@ -250,7 +251,7 @@ export class TaskCycleService {
       // 开启了"完成后自动进入下一阶段"：不建讨论，交给 architect 核对退出标准（达标才切换，否则由 architect 询问用户）
       const architect = ctx.sessionNames.architect
       if (!architect) return
-      this.h.injectorFor(ctx, architect).enqueueOnce(`phase-auto:${active.id}`, autoAdvanceMessage(active, next, phaseSummaryStats(active.id, tasks)))
+      this.h.deliver(ctx, architect, `phase-auto:${active.id}`, autoAdvanceMessage(active, next, phaseSummaryStats(active.id, tasks)), 'notice')
       await ctx.board.updatePhase(active.id, APP_EVENT_ACTOR, { completionNotifiedAt: new Date().toISOString() })
       await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'phase_updated', ref: active.id, text: `${active.id} 任务已全部结束（${done}/${total}）：已开启自动进入下一阶段，已通知 architect 核对退出标准` })
       return
@@ -344,7 +345,7 @@ export class TaskCycleService {
       const status = rt?.status ?? 'offline'
       const until = this.unavailable.get(key(name))
       if (until !== undefined && until <= now) this.unavailable.delete(key(name))
-      if (status === 'idle' || status === 'dormant') {
+      if (status !== undefined && isFreeStatus(status)) {
         if (!this.idleSince.has(key(name))) this.idleSince.set(key(name), now)
       } else this.idleSince.delete(key(name))
       return {
@@ -390,8 +391,7 @@ export class TaskCycleService {
     if (architect === undefined) return
     const issues = await new DependencyNotices(ctx.dir).takeNew(findDependencyIssues(await ctx.board.listTasks()))
     if (issues.length === 0) return
-    this.h.wakeSession(ctx, architect)
-    this.h.injectorFor(ctx, architect).enqueueOnce(`dependency:${issues.map((i) => i.key).join('|')}`, dependencyMessage(issues), { durable: true })
+    this.h.deliver(ctx, architect, `dependency:${issues.map((i) => i.key).join('|')}`, dependencyMessage(issues), 'notice')
     await ctx.events.append({ actor: APP_EVENT_ACTOR, kind: 'task_review', ref: architect, text: `依赖检查发现 ${issues.length} 个问题，已通知 ${architect}：${issues.map((i) => i.text).join('；')}` })
   }
 
@@ -416,7 +416,7 @@ export class TaskCycleService {
     const unfinished = countUnfinished(await ctx.board.listTasks(), await ctx.board.listPhases())
     if (!shouldReview({ now, lastAt: state.at, intervalMin, changes, unfinished, hasTaskManager: true })) return
     this.reviewState.set(ctx.cfg.slug, { at: now, seq: lastSeq, lastReviewAt: now })
-    this.h.injectorFor(ctx, name).enqueueOnce('task-review', reviewMessage(changes, state.lastReviewAt))
+    this.h.deliver(ctx, name, 'task-review', reviewMessage(changes, state.lastReviewAt), 'reminder')
     await ctx.events.append({
       actor: APP_EVENT_ACTOR,
       kind: 'task_review',

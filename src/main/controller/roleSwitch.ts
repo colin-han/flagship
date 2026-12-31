@@ -1,6 +1,8 @@
+import { isRunningStatus } from '../../shared/sessionState'
+import { sessionViews } from './sessionViews'
 import { isTaskClosed } from '@flagship/board-core'
 import { IPC_PUSH } from '../../shared/ipc'
-import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, visibleRuntimes, type RoleSwitchKey } from '../../shared/roleSwitches'
+import { activeSessionNames, ROLE_SWITCH_KEYS, ROLE_SWITCHES, retiredRoles, switchedOnText, switchOn, type RoleSwitchKey } from '../../shared/roleSwitches'
 import type { SessionConfig, SessionStatus } from '../../shared/types'
 import { labelOfSessionName } from '../../shared/workerIdentity'
 import type { AppController } from '../appController'
@@ -8,16 +10,16 @@ import { taskOfReviewBranch } from '../git/reviewLanding'
 import { mergeRequestMessage } from '../project/mergeNotice'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
 import type { ProjectContext } from './types'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** RoleSwitchService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type RoleSwitchServiceHost = Pick<AppController, 'contexts' | 'injectorFor' | 'overview' | 'pushProject' | 'userInput' | 'wakeSession' | 'checkDispatch'>
+export type RoleSwitchServiceHost = Pick<AppController, 'contexts' | 'deliver' | 'injectorFor' | 'overview' | 'pushProject' | 'userInput' | 'wakeSession' | 'checkDispatch'>
 
 /** 会话空闲满这么久才算手上没活（SendMessage 送达、回合之间有短暂空闲）。 */
 export const RETIRE_IDLE_MS = 30_000
 /** 收尾最多等这么久：会话卡住时不能让切换永远完不成；停止后仍没处理的输入由 app 直接送达。 */
 export const RETIRE_MAX_WAIT_MS = 10 * 60_000
 
-const ALIVE: ReadonlySet<SessionStatus> = new Set<SessionStatus>(['idle', 'busy', 'waiting', 'starting'])
 
 /** 某个开关的专属步骤；通用的停止 / 恢复 / 隐藏由 RoleSwitchService 处理。 */
 export interface RoleSwitchHooks {
@@ -71,7 +73,7 @@ export class RoleSwitchService {
     const names = roles.filter((r) => ctx.sessionNames[r] !== undefined)
     this.pushSessions(ctx)
     await ctx.events
-      .append({ actor, kind: 'session_status', text: names.length === 0 ? (on ? switchedOnText(key) : `已关闭「${label}」`) : on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行` })
+      .append({ actor, kind: 'session_status', text: names.length === 0 ? (on ? switchedOnText(key) : `已关闭「${label}」`) : on ? `${switchedOnText(key)}：${names.join('、')} 处理完手上的消息后停止，配置与 memory 保留` : `已关闭「${label}」：${names.join('、')} 恢复运行`, action: { type: 'role_switch', key, on } })
       .catch((e: unknown) => console.error('[开关] 写入事件失败：', errMsg(e)))
     if (on) {
       await this.hooks[key].onEnabled?.(ctx)
@@ -98,13 +100,13 @@ export class RoleSwitchService {
 
   private restore(ctx: ProjectContext, back: readonly string[]): void {
     // 启动要几十秒，不挡住设置保存；期间发来的消息照旧排队
-    const alive = new Set(ctx.sessions.list().filter((r) => ALIVE.has(r.status)).map((r) => r.role)) // 还没停下就关掉了：继续用
+    const alive = new Set(ctx.sessions.list().filter((r) => isRunningStatus(r.status)).map((r) => r.role)) // 还没停下就关掉了：继续用
     for (const role of back) if (!alive.has(role)) void ctx.sessions.start(role).catch((e: unknown) => console.error(`[开关] 恢复 ${role} 失败：`, errMsg(e)))
   }
 
   /** 推给界面的会话列表（不含被停用的角色）。 */
   private pushSessions(ctx: ProjectContext): void {
-    this.h.pushProject(ctx.cfg.slug, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+    this.h.pushProject(ctx.cfg.slug, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     this.h.overview.changed()
   }
 
@@ -143,10 +145,10 @@ export class RoleSwitchService {
     const status = (): SessionStatus | undefined => ctx.sessions.list().find((r) => r.role === role)?.status
     const hooks = this.hooks[key]
     const before = status()
-    if (this.done.has(id) && (before === undefined || !ALIVE.has(before))) return true
+    if (this.done.has(id) && (before === undefined || !isRunningStatus(before))) return true
     const drained = await hooks.drained(ctx, role)
     const st = status()
-    if (st === undefined || !ALIVE.has(st)) {
+    if (st === undefined || !isRunningStatus(st)) {
       ctx.manuallyStopped.add(name) // 巡检不当作意外离线，也不自动拉起
       await hooks.takeOver?.(ctx, role)
       this.forget(ctx, role)
@@ -191,7 +193,7 @@ const INLINE_MEMORY_MAX = 4000
 export function directModeNotice(memories: ReadonlyArray<{ role: string; content: string; file: string }>): string {
   const kept = memories.filter((m) => m.content.trim() !== '')
   const lines = [
-    '[flagship-event] 用户打开了「消息直达 Architect」：triage 与 task-manager 停用，用户消息由 app 直接送给你（首行 [input #n]，回应时传 inputSeq=n）。',
+    `${FLAGSHIP_EVENT} 用户打开了「消息直达 Architect」：triage 与 task-manager 停用，用户消息由 app 直接送给你（首行 [input #n]，回应时传 inputSeq=n）。`,
     '看板操作、重启会话、指令明确的小任务与计划任务、任务状态的查询改由你处理，做法见 guide(board)；疑似僵尸任务、会话可能卡住、依赖问题由 app 直接通知你。',
     '你的提示词会在空闲时自动重启后更新，在那之前以本条为准。'
   ]
@@ -210,8 +212,7 @@ export function directToArchitectHooks(h: () => RoleSwitchServiceHost): RoleSwit
     onEnabled: async (ctx) => {
       const architect = ctx.sessionNames['architect']
       const memories = await Promise.all(ROLE_SWITCHES.directToArchitect.roles.map(async (role) => ({ role, content: (await ctx.memory.read(role)).content, file: ctx.memory.pathOf(role) })))
-      h().wakeSession(ctx, architect)
-      h().injectorFor(ctx, architect).enqueueOnce(`direct-on:${Date.now()}`, directModeNotice(memories), { durable: true })
+      h().deliver(ctx, architect, `direct-on:${Date.now()}`, directModeNotice(memories), 'notice')
     },
     drained: async (ctx, role) => {
       if (role === 'triage') return h().userInput.drainTriage(ctx)
@@ -233,19 +234,22 @@ function redirectQueue(h: RoleSwitchServiceHost, ctx: ProjectContext, role: stri
   for (const key of inj.keys()) {
     const q = inj.cancel(key)
     if (!q || key === 'task-review' || key === 'memory-updated') continue
-    h.wakeSession(ctx, architect)
-    h.injectorFor(ctx, architect).enqueueOnce(q.key, q.text, { durable: true })
+    h.deliver(ctx, architect, q.key, q.text, 'notice')
   }
 }
 
 /** reviewer 会话的目录；没有 reviewer 会话的项目用同样的位置。app 自动合并时搬成合并目录（review/mergeDir.ts），搬不了就接着用它。 */
-export const mergeSessionConfig = (ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> => ctx.cfg.sessions.find((s) => s.role === 'reviewer') ?? { role: 'reviewer', cwd: 'worktree' }
+export function mergeSessionConfig(ctx: Pick<ProjectContext, 'cfg'>): Pick<SessionConfig, 'role' | 'cwd'> {
+  const own = ctx.cfg.sessions.find((s) => s.role === 'reviewer')
+  // reviewer 没有自己的 worktree 的旧项目，有子仓库时也由 app 合并：不能用它在的仓库目录
+  return own === undefined || (own.cwd !== 'worktree' && switchOn(ctx.cfg, 'appMerge')) ? { role: 'reviewer', cwd: 'worktree' } : own
+}
 
 /** reviewer 会话还在运行：app 要等它停下才能用它的目录。 */
-export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && ALIVE.has(r.status))
+export const reviewerAlive = (ctx: Pick<ProjectContext, 'sessions'>): boolean => ctx.sessions.list().some((r) => r.role === 'reviewer' && isRunningStatus(r.status))
 
 export const APP_MERGE_ON_NOTICE =
-  '[flagship-event] 用户打开了「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。'
+  `${FLAGSHIP_EVENT} 这个项目改为「app 自动合并」：以后由 app 自己合并，你将停用。手上正在做的这一个按原来的方式做完并记录结果，然后停下；其余待合并的任务不用处理，由 app 接手。`
 
 /** 「app 自动合并」的专属步骤（TK-557）。 */
 export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
@@ -267,7 +271,7 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     },
     onEnabled: async (ctx) => {
       cancelQueued(ctx)
-      if (reviewerAlive(ctx)) h().injectorFor(ctx, ctx.sessionNames['reviewer']).enqueueOnce(`app-merge-on:${Date.now()}`, APP_MERGE_ON_NOTICE)
+      if (reviewerAlive(ctx)) h().deliver(ctx, ctx.sessionNames['reviewer'], `app-merge-on:${Date.now()}`, APP_MERGE_ON_NOTICE, 'notice')
       ctx.appMerge.kick()
     },
     drained: async (ctx) => {
@@ -285,8 +289,8 @@ export function appMergeHooks(h: () => RoleSwitchServiceHost): RoleSwitchHooks {
     beforeRestore: async (ctx) => {
       await ctx.appMerge.stopped()
       const reviewer = ctx.sessionNames['reviewer']
-      if (reviewer === undefined || ctx.cfg.appMerge) return
-      for (const t of await ctx.board.listTasks('review')) h().injectorFor(ctx, reviewer).enqueueOnce(`merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'))
+      if (reviewer === undefined || switchOn(ctx.cfg, 'appMerge')) return
+      for (const t of await ctx.board.listTasks('review')) h().deliver(ctx, reviewer, `merge-request:${t.id}`, mergeRequestMessage(t, t.assignee ? labelOfSessionName(t.assignee, ctx.cfg.sessions, ctx.sessionNames) : '（无）'), 'notice')
     }
   }
 }

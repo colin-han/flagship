@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { MODEL_SLOTS } from '../../shared/modelProfiles'
 import { draftSummary, type DraftOp, type SetupDraft } from '../../shared/setupDraft'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../../shared/projectSettingsFile'
-import type { CreateProjectResult } from '../../shared/ipc'
+import type { CreateProjectOptions, CreateProjectResult } from '../../shared/ipc'
+import { MAIN_REPO } from '../../shared/repoBranch'
 import { baseBranchAsk } from '../../shared/projectPreflight'
 import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
 
@@ -16,10 +17,7 @@ import { NOT_TRUSTED_CODE } from '../project/setupAssistant'
 export const SETUP_MCP_PROJECT = '_setup'
 
 /** 用草案创建项目的选项（setup_create 与界面按钮相同） */
-export interface SetupCreateOptions {
-  /** 主工作分支不存在且用户已确认时，从该分支创建 */
-  createMainBranchFrom?: string
-}
+export type SetupCreateOptions = Omit<CreateProjectOptions, 'setupAssistantId'>
 
 export interface SetupToolContext {
   /** 助手会话 id（setup-N） */
@@ -145,12 +143,12 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
     'setup_create',
     {
       description:
-        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库路径、主工作分支、任务数，以及所有非默认的设置。失败会返回原因（如缺主工作分支、分支不存在；仓库还没被 Claude Code 信任时提示用户点聊天里的「去信任」卡片，不要重试），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认「从哪个分支创建」后传 createMainBranchFrom（本地分支名；仓库没有本地分支时传 HEAD，表示从当前提交创建）再调用',
-      inputSchema: { createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/).optional() }
+        '用右侧预览的当前内容创建项目（与界面「创建项目」按钮完全相同：整体校验、失败回滚、启动团队），成功后切到新项目、本会话随即结束。只在用户明确表示要创建时调用；调用前先用一句话复述名称、仓库路径、主工作分支、任务数，以及所有非默认的设置。失败会返回原因（如缺主工作分支、分支不存在；仓库还没被 Claude Code 信任时提示用户点聊天里的「去信任」卡片，不要重试），请在对话里说明并追问，不要自行编造设置。主工作分支不存在时，用户确认「从哪个分支创建」后传 createMainBranchFrom（本地分支名；仓库没有本地分支时传 HEAD，表示从当前提交创建）再调用。创建时会联网查远端有没有主工作分支，已有就直接用；连不上时由用户选重试（直接再调用）或按上次拉取的结果继续（useLastFetch=true）；没有 origin 时由用户选远端（remote=…）',
+      inputSchema: { createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/).optional(), remote: z.string().max(200).optional(), useLastFetch: z.boolean().optional() }
     },
-    async ({ createMainBranchFrom }): Promise<ToolResult> => {
+    async ({ createMainBranchFrom, remote, useLastFetch }): Promise<ToolResult> => {
       try {
-        const r = await ctx.create(createMainBranchFrom ? { createMainBranchFrom } : {})
+        const r = await ctx.create({ ...(createMainBranchFrom ? { createMainBranchFrom } : {}), ...(remote ? { remote } : {}), ...(useLastFetch ? { lastFetch: [MAIN_REPO] } : {}) })
         if (r.ok) return { content: [{ type: 'text', text: '项目已创建，团队正在启动，窗口已切到新项目；本会话即将结束，不需要再做什么。' }] }
         if (r.code === NOT_TRUSTED_CODE) {
           return { content: [{ type: 'text', text: `${r.message}请在对话里提示用户点聊天里「去信任」卡片上的按钮完成确认；不要自行重试 setup_create，用户确认后再创建。` }], isError: true }
@@ -158,7 +156,11 @@ export function registerSetupTools(server: McpServer, ctx: SetupToolContext): vo
         const text =
           r.code === 'BRANCH_MISSING' && r.branch
             ? `主工作分支 ${r.branch} 不存在。${baseBranchAsk(r.baseBranches, r.suggestedBase)}确认后用 setup_create(createMainBranchFrom=…) 再调用`
-            : `创建失败：${r.message}`
+            : r.code === 'REMOTE_UNREACHABLE'
+              ? `${r.message}\n不要当成远端没有这个分支。请问用户：重试（再调用一次），还是按上次拉取的结果继续（useLastFetch=true）？`
+              : r.code === 'REMOTE_CHOICE'
+                ? `${r.message}\n可选的远端：${(r.remotes ?? []).join('、')}。请问用户用哪个，再用 setup_create(remote=…) 调用`
+                : `创建失败：${r.message}`
         return { content: [{ type: 'text', text }], isError: true }
       } catch (e) {
         return { content: [{ type: 'text', text: `创建失败：${e instanceof Error ? e.message : String(e)}` }], isError: true }

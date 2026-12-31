@@ -1,3 +1,5 @@
+import { isTaskClosed, occupiesWorker } from '@flagship/board-core'
+import { isAbnormalSession } from '@shared/sessionState'
 import type { Discussion, SessionRuntime, Task, TaskStatus } from '@shared/types'
 import { STALL_ACTIVE_MS, STALL_REVIEW_MS, stalledForMs } from '@shared/taskStall'
 import { TASK_STATUS_LABEL } from './components/labels'
@@ -33,11 +35,6 @@ export function stallHint(t: Task, ms: number, appMerge = false): string {
   const minutes = Math.floor(ms / 60_000)
   const age = minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`
   return t.status === 'review' ? `待合并已 ${age}无进展，${appMerge ? '原因见左栏「合并」' : 'reviewer 可能未收到合并请求'}` : `${TASK_STATUS_LABEL[t.status]}已 ${age}无进展，负责人可能卡住了`
-}
-
-/** 异常会话：失败、离线、环境自检不一致，或巡检发现异常（卡住 / 意外离线 / 主工作目录不干净 / MCP 异常）。 */
-export function isAbnormalSession(s: SessionRuntime): boolean {
-  return s.status === 'failed' || s.status === 'offline' || s.envOk === false || s.alert !== undefined
 }
 
 export function countAbnormalSessions(sessions: SessionRuntime[]): number {
@@ -78,7 +75,7 @@ export const REJECTED_REPEAT_ALERT = 3
  * 其余打回（冲突、检查失败）worker 会自行处理，不显示黄 / 橙色。
  */
 export function isRejectionAlert(t: Task, now: number): boolean {
-  if (t.status !== 'rejected' && t.status !== 'in_progress') return false
+  if (!occupiesWorker(t)) return false
   if ((t.rejectionCount ?? 0) >= REJECTED_REPEAT_ALERT) return true
   if (t.status !== 'rejected') return false
   const age = now - Date.parse(t.updatedAt)
@@ -92,5 +89,5 @@ export function isAttention(item: Discussion | Task, now?: number): boolean {
 }
 
 export function isTaskDone(t: Task): boolean {
-  return t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled'
+  return isTaskClosed(t)
 }

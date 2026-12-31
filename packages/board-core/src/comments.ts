@@ -1,11 +1,11 @@
+import { isTaskClosed } from './taskStatus'
 import type { BoardTask as Task, TaskComment, TaskStatus } from './types'
 
 export const USER_AUTHOR = 'user'
 
 /** 留言开放的状态：提交合并（review）起关闭，merged / released / done / cancelled 同样关闭；被打回（rejected）重新开放。 */
-const OPEN_STATUSES: ReadonlySet<TaskStatus> = new Set(['todo', 'blocked', 'in_progress', 'rejected'])
 
-export const canComment = (status: TaskStatus): boolean => OPEN_STATUSES.has(status)
+export const canComment = (status: TaskStatus): boolean => (!isTaskClosed({ status: status }) && status !== 'review')
 
 const isUser = (c: Pick<TaskComment, 'author'>): boolean => c.author === USER_AUTHOR
 

@@ -1,3 +1,4 @@
+import { isBusyStatus, isDownStatus, isFreeStatus, isWorkingStatus } from '../shared/sessionState'
 import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
@@ -7,8 +8,9 @@ import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
-import { needsConfirm } from '@flagship/board-core'
+import { needsConfirm, isTaskLanded, occupiesWorker } from '@flagship/board-core'
 import { findZombieSuspects, MULTI_REPORT_INTERVAL_MS, ZOMBIE_NOTIFY_INTERVAL_MS, zombieMessage } from './project/zombieTasks'
+import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
 /** 巡检告警事件（error 事件）的文本前缀：`巡检：<标签>：<详情>`，notifier 据此发系统通知。 */
 export const WATCHDOG_PREFIX = '巡检：'
@@ -71,7 +73,7 @@ const VERIFY_STALE_MIN = 90
 
 const appMergeNote = (v: AppMergeView, taskId: string): string => {
   const held = v.held.find((h) => h.taskId === taskId)
-  if (held) return `（合并停下：${held.reason}；可以在左栏「合并」里重试）`
+  if (held) return `（${held.auto ? `暂不能合并：${held.reason}；处理好后自动继续` : `合并停下：${held.reason}；可以在左栏「合并」里重试`}）`
   const verify = v.verify
   if (verify?.current?.taskId === taskId) return `（正在做合并前验证：${verify.current.step}）`
   if (verify?.queue.includes(taskId)) return `（等待合并前验证${verify.waiting ? `：${verify.waiting}` : ''}）`
@@ -401,21 +403,21 @@ export class Watchdog {
     const problems: Problem[] = []
 
     // 1. 负责人离线（in_progress / rejected）：记录会话离线起点（含用户手动停止的）
-    const owners = new Set(tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee).map((x) => x.assignee as string))
+    const owners = new Set(tasks.filter((x) => occupiesWorker(x) && x.assignee).map((x) => x.assignee as string))
     for (const name of [...this.ownerDownSince.keys()]) {
       if (!name.startsWith(`${p.slug}:`)) continue
       const s = name.slice(p.slug.length + 1)
       const st = status.get(s)
-      if (!owners.has(s) || (st !== 'offline' && st !== 'failed')) this.ownerDownSince.delete(name)
+      if (!owners.has(s) || st === undefined || !isDownStatus(st)) this.ownerDownSince.delete(name)
     }
     for (const owner of owners) {
       const st = status.get(owner)
-      if (st !== 'offline' && st !== 'failed') continue
+      if (st === undefined || !isDownStatus(st)) continue
       const key = `${p.slug}:${owner}`
       const since = this.ownerDownSince.get(key) ?? now
       this.ownerDownSince.set(key, since)
       if (this.awake(since, now) < t.taskOwnerOfflineMin * MIN) continue
-      const ids = tasks.filter((x) => (x.status === 'in_progress' || x.status === 'rejected') && x.assignee === owner).map((x) => x.id)
+      const ids = tasks.filter((x) => occupiesWorker(x) && x.assignee === owner).map((x) => x.id)
       problems.push({
         key: `task-owner-offline:${owner}`,
         session: owner,
@@ -484,7 +486,7 @@ export class Watchdog {
         if (quotaWait) reviewerNote = `（reviewer 所在账号额度用完，${quotaWait.replace(/^限额中，/, '')}，恢复后自动唤醒）`
         else reviewerNote = '（reviewer 休眠，已唤醒）'
         this.deps.wakeSession?.(p.slug, reviewer.name)
-        this.deps.notifyReviewer?.(p.slug, `review-wake:${x.id}:${x.updatedAt}`, `[flagship-event] ${x.id} 在 review，请合并${x.branch ? `，分支 ${x.branch}` : ''}（你休眠期间的合并请求没有送达）`)
+        this.deps.notifyReviewer?.(p.slug, `review-wake:${x.id}:${x.updatedAt}`, `${FLAGSHIP_EVENT} ${x.id} 在 review，请合并${x.branch ? `，分支 ${x.branch}` : ''}（你休眠期间的合并请求没有送达）`)
       }
       const age = this.awake(Date.parse(x.updatedAt), now)
       if (Number.isFinite(age) && age >= t.taskReviewStaleMin * MIN) {
@@ -506,7 +508,7 @@ export class Watchdog {
       const vk = `${p.slug}:${x.id}`
       if (x.status !== 'merged' || !x.branch || this.mergedVerified.has(vk)) continue
       const parent = x.parentId === undefined ? undefined : tasks.find((p) => p.id === x.parentId)?.status
-      if (x.parentId !== undefined && parent !== 'merged' && parent !== 'released') continue // 还在父任务分支上
+      if (x.parentId !== undefined && (parent === undefined || !isTaskLanded({ status: parent }))) continue // 还在父任务分支上
       // 有 mergeCommit 时以它为准：分支被删除或被别的项目的同名分支覆盖（TK-202）时，分支 ref 不再可靠
       const viaCommit = x.mergeCommit ? await this.deps.commitMerged?.(p.slug, x.mergeCommit) : undefined
       const merged = viaCommit === true ? true : await this.deps.branchMerged?.(p.slug, x.branch)
@@ -572,17 +574,17 @@ export class Watchdog {
     for (const s of p.sessions) {
       const k = `${p.slug}:${s.name}`
       if (held.has(s.name)) this.idleSince.delete(k)
-      else if (s.status === 'idle' || s.status === 'dormant') {
+      else if (isFreeStatus(s.status)) {
         if (!this.idleSince.has(k)) this.idleSince.set(k, now)
-      } else if (s.status === 'busy' || s.status === 'waiting') this.idleSince.delete(k)
+      } else if (isWorkingStatus(s.status)) this.idleSince.delete(k)
     }
     const live = new Set<string>()
     for (const x of tasks) {
-      if ((x.status !== 'in_progress' && x.status !== 'rejected') || !x.assignee) continue
+      if (!occupiesWorker(x) || !x.assignee) continue
       const key = `${p.slug}:${x.id}`
       const st = statusOf.get(x.assignee)
-      if (st === 'busy' || st === 'waiting' || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
-      if (st !== 'idle' && st !== 'dormant') {
+      if ((st !== undefined && isWorkingStatus(st)) || held.has(x.assignee)) continue // 负责人在干活 / 等待网络确认：清零（不加入 live）
+      if (st === undefined || !isFreeStatus(st)) {
         if (this.idleNudged.has(key)) live.add(key) // starting 等过渡状态：保留已催办的记录
         continue
       }
@@ -621,7 +623,7 @@ export class Watchdog {
     const architect = p.sessions.find((s) => s.role === 'architect')
     const since = this.waitCheckedAt.get(p.slug) ?? now
     this.waitCheckedAt.set(p.slug, now)
-    const blocked = !architect || architect.status === 'busy' || architect.status === 'waiting' || architect.status === 'starting' || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
+    const blocked = !architect || isBusyStatus(architect.status) || this.deps.quotaWait?.(p.slug, architect.name) !== undefined
     const { escalate } = await waits.advance(tasks, blocked ? 0 : this.awake(since, now))
     for (const e of escalate) {
       this.deps.report({
@@ -655,7 +657,7 @@ export class Watchdog {
         if (!this.busySince.has(s.name)) this.busySince.set(s.name, now)
       } else this.busySince.delete(s.name)
       // 离线 / 失败起点（手动停止不算）
-      const down = (s.status === 'offline' || s.status === 'failed') && !p.manuallyStopped.has(s.name)
+      const down = isDownStatus(s.status) && !p.manuallyStopped.has(s.name)
       if (down) {
         if (!this.offlineSince.has(s.name)) this.offlineSince.set(s.name, now)
       } else this.offlineSince.delete(s.name)
@@ -727,7 +729,7 @@ export class Watchdog {
       // 先记下再 await：下一轮巡检与本轮重叠时不重复发
       state.manager = true
       if (user) state.user = true
-      const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && (x.status === 'in_progress' || x.status === 'rejected'))
+      const tasks = ((await d.tasks?.(p.slug)) ?? []).filter((x) => x.assignee === s.name && occupiesWorker(x))
       const label = d.sessionLabel?.(p.slug, s.name) ?? s.name
       const userLabel = d.userLabel?.(p.slug, s.name) ?? s.name
       const minutes = Math.floor(silent / MIN)
@@ -736,7 +738,7 @@ export class Watchdog {
       if (manager) {
         const tm = p.sessions.find((x) => x.role === (p.stuckRole ?? 'task-manager'))
         if (tm && tm.name !== s.name) {
-          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `[flagship-event] 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
+          d.nudgeSession?.(p.slug, tm.name, `stuck-manager:${s.name}:${since}`, `${FLAGSHIP_EVENT} 可能卡住：${label}${status}。请查看并提醒该会话（合法的长任务确认后忽略即可）；不要结束它的子进程。`)
         }
       }
       if (user) {
@@ -763,7 +765,7 @@ export class Watchdog {
     const exclude = this.deps.longRunExclude?.() ?? DEFAULT_LONGRUN_EXCLUDE
     const active = new Set<string>()
     for (const s of p.sessions) {
-      const cmds = s.pid !== undefined && s.status !== 'offline' && s.status !== 'failed' ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
+      const cmds = s.pid !== undefined && !isDownStatus(s.status) ? longRunning(procs, s.pid, t.longRunMin * MIN, exclude, now) : []
       this.longByName.set(s.name, cmds)
       this.deps.setLongRunning(p.slug, s.name, cmds.length > 0 ? cmds : undefined)
       for (const c of cmds) {
@@ -866,7 +868,7 @@ export class Watchdog {
     // 分开判定时用另一个键，免得 reviewer 目录的状态清掉主工作目录的计时
     const key = dirtyAlert ? `dirty:${p.slug}` : `reviewer-dirty:${p.slug}`
     this.mergingProjects.delete(p.slug)
-    if (!reviewer || !reviewer.cwd || reviewer.status === 'offline' || reviewer.status === 'failed') {
+    if (!reviewer || !reviewer.cwd || isDownStatus(reviewer.status)) {
       this.dirtySince.delete(key)
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined

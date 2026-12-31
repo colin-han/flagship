@@ -18,7 +18,7 @@ import { WorktreeSetupService } from './git/worktreeSetup'
 import { IntegrationDirtyOps } from './controller/integrationDirtyOps'
 import { IntegrationSetupOps } from './controller/integrationSetupOps'
 import { collectDirtyDetail, formatDirtyDetail } from './git/integrationDirty'
-import { realGit } from './artifacts/artifactGit'
+import { realArtifactGitDeps, realGit } from './artifacts/artifactGit'
 import { configureProfiles } from './session/modelProvider'
 import { buildSessionEnv } from './session/loginEnv'
 import { PtyHub } from './session/ptyHub'
@@ -39,6 +39,7 @@ import { InterventionTracker } from './session/intervention'
 import { Releaser } from './update/release'
 import { defaultGit, SelfUpdater } from './update/selfUpdate'
 import { whenLocksIdle } from './store/atomicFile'
+import { setDataFileNotifier } from './store/dataFile'
 import { RestartGate } from './restartGate'
 import { DEFAULT_LONGRUN_EXCLUDE } from './procScan'
 import { BoardStore } from './store/boardStore'
@@ -84,9 +85,13 @@ import type { AssistantToolContext } from './research/assistantTools'
 import { fullText } from './research/report'
 import type { ResearchView } from '../shared/research'
 import type { AppMergeLog, AppMergeView } from '../shared/appMerge'
+import type { BranchPushView } from '../shared/branchPush'
 import type { TaskVerifyView } from '../shared/verify'
 import type { VerifyScoreView } from '../shared/verifyReview'
-import type { SubRepoCandidate, SubRepoChangeView, SubRepoRegistrationCheck } from '../shared/subRepos'
+import { mountBeforeSetup } from './git/subRepoMounts'
+import { MERGE_DIR_NAME } from '../shared/roles'
+import type { SubRepoRegistry } from './project/subRepoRegistry'
+import type { SubRepoChangeView } from '../shared/subRepos'
 import { BoardIpcService } from './controller/boardIpc'
 import { SearchService } from './search/searchService'
 import { ReleaseGitService } from './controller/releaseGit'
@@ -210,8 +215,11 @@ export class AppController {
   private readonly appErrorSeen = new Map<string, { count: number; at: number }>()
   readonly baseEnv: NodeJS.ProcessEnv
   readonly sessionEnv: Record<string, string>
+  private readonly disposeDataFileNotifier: () => void
 
   constructor(readonly deps: AppControllerDeps) {
+    // 数据文件损坏改名留底时告诉用户（TK-726）
+    this.disposeDataFileNotifier = setDataFileNotifier((m) => this.reportAppError(m))
     this.sessionIo = new SessionIoService(this)
     this.timeline = new TimelineOps(this)
     this.injection = new InjectionService(this)
@@ -261,9 +269,7 @@ export class AppController {
           board: c.board,
           notifyArchitect: (key, text) => {
             const a = c.sessionNames['architect']
-            if (!a) return
-            this.wakeSession(c, a)
-            this.injectorFor(c, a).enqueueOnce(key, text)
+            if (a) this.injection.deliver(c, a, key, text, 'notice')
           },
           event: async (text, ref) => {
             await c.events.append({ actor: APP_EVENT_ACTOR, kind: 'session_status', ...(ref ? { ref } : {}), text })
@@ -334,9 +340,7 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         const name = ctx?.sessionNames['architect']
         if (!ctx || name === undefined) return false
-        // 与派单 / @ 一样：先唤醒，消息走落盘的待投递队列（app 重启不丢）
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text, { wake: false })
+        this.injection.deliver(ctx, name, key, text, 'notice')
         return true
       },
       timeline: async (slug, ref, text) => {
@@ -358,7 +362,19 @@ export class AppController {
       show: ({ title, body, slug, ref }) => deps.host.notify({ title, body, onClick: () => void this.updates.revealProject(slug, ref) })
     })
     // worktree 钩子与会话一样用登录 shell 的 PATH/LANG/代理（GUI 启动时 process.env 残缺）。
-    this.setup = new WorktreeSetupService({ paths: deps.paths, run: deps.worktreeSetup, env: this.baseEnv })
+    this.setup = new WorktreeSetupService({
+      paths: deps.paths,
+      run: deps.worktreeSetup,
+      env: this.baseEnv,
+      prepare: async (cfg, role, dir, integration) => {
+        // 父任务目录、全量测试目录、验证目录只支持主仓库
+        if (!integration && role !== MERGE_DIR_NAME && !cfg.sessions.some((s) => s.role === role)) return
+        // 正在创建的项目还没有上下文，子仓库的本体都在仓库目录里
+        const places = (await this.contexts.get(cfg.slug)?.subRepos.places()) ?? { base: [cfg.repoPath], sessions: [] }
+        const r = await mountBeforeSetup((deps.artifactGit ?? realArtifactGitDeps()).git, { root: dir, integration, all: cfg.subRepos ?? [], mainBranch: cfg.mainBranch, places })
+        for (const [path, why] of Object.entries(r.problems)) console.warn(`[子仓库] ${dir} 里的 ${path}：${why}`)
+      }
+    })
     this.restartGate = new RestartGate({
       pendingHead: () => {
         const s = this.updater.state
@@ -490,7 +506,7 @@ export class AppController {
         const ctx = this.contexts.get(slug)
         // 打开「消息直达 Architect」后由 architect 处理（TK-555）
         const to = ctx?.sessionNames[switchOn(ctx.cfg, 'directToArchitect') ? 'architect' : 'task-manager']
-        if (ctx && to) this.injection.injectorFor(ctx, to).enqueueOnce(key, text)
+        if (ctx && to) this.injection.deliver(ctx, to, key, text, 'reminder')
       },
       wakeSession: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -498,15 +514,13 @@ export class AppController {
       },
       nudgeSession: (slug, name, key, text) => {
         const ctx = this.contexts.get(slug)
-        if (!ctx) return
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+        if (ctx) this.injection.deliver(ctx, name, key, text, 'reminder')
       },
       architectWaits: (slug) => this.contexts.get(slug)?.architectWaits,
       notifyArchitect: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const a = ctx?.sessionNames.architect
-        if (ctx && a) this.injection.injectorFor(ctx, a).enqueueOnce(key, text)
+        if (ctx && a) this.injection.deliver(ctx, a, key, text, 'reminder')
       },
       sessionLabel: (slug, name) => {
         const ctx = this.contexts.get(slug)
@@ -526,7 +540,7 @@ export class AppController {
       notifyReviewer: (slug, key, text) => {
         const ctx = this.contexts.get(slug)
         const r = ctx?.sessionNames.reviewer
-        if (ctx && r) this.injection.injectorFor(ctx, r).enqueueOnce(key, text)
+        if (ctx && r) this.injection.deliver(ctx, r, key, text, 'reminder')
       },
       setAlert: (slug, session, text, kind) => this.contexts.get(slug)?.sessions.setAlert(session, text, kind),
       setStuck: (slug, session, minutes) => this.contexts.get(slug)?.sessions.setStuck(session, minutes),
@@ -828,9 +842,7 @@ export class AppController {
       },
       deliverToSession: (role, key, text) => {
         const name = activeSessionNames(ctx.cfg, ctx.sessionNames)[role]
-        if (name === undefined) return
-        this.injection.wakeSession(ctx, name)
-        this.injection.injectorFor(ctx, name).enqueueOnce(key, text)
+        if (name !== undefined) this.injection.deliver(ctx, name, key, text, 'notice')
       },
       ...(switchOn(ctx.cfg, 'directToArchitect') ? {} : { notifyTriage: (text: string) => ctx.bridge.notice(text) }),
       currentSlug: ctx.cfg.slug,
@@ -864,6 +876,7 @@ export class AppController {
 
   dispose(): void {
     this.stopMonitorsForExit()
+    this.disposeDataFileNotifier()
     this.resources.dispose()
     this.external.service.dispose()
     this.smartNetwork.dispose()
@@ -877,6 +890,7 @@ export class AppController {
       ctx.login.dispose()
       // 正在跑的合并 / 直改检查是独立进程组，app 退出不会带走它们（本机看板 TK-575）
       ctx.appMerge.stop()
+      ctx.branchPush.stop()
       ctx.fullTest.stop()
       ctx.research.stop()
       ctx.quick.stop()
@@ -1109,9 +1123,11 @@ export class AppController {
   /** app 自动合并（TK-557）：左栏「合并」行与它的弹窗 */
   async researchView(windowId: WindowId): Promise<ResearchView | null> { return (await this.contextOf(windowId)?.research.view()) ?? null }
   async researchCancel(windowId: WindowId, id: string): Promise<void> { await this.requireBound(windowId).research.cancel(id, 'user') }
-  subReposScan(windowId: WindowId): Promise<SubRepoCandidate[]> { return this.requireBound(windowId).subRepos.scan() }
-  subReposCheck(windowId: WindowId, repos: { path: string; branch?: string }[]): Promise<SubRepoRegistrationCheck[]> { return this.requireBound(windowId).subRepos.registrationChecks(repos) }
+  subRepoList(windowId: WindowId): SubRepoRegistry { return this.requireBound(windowId).subRepoList }
+  subRepoConvert(windowId: WindowId, path: string, role: string): Promise<void> { return this.requireBound(windowId).subRepos.convertClone(path, role) }
   async taskSubRepos(windowId: WindowId, taskId: string): Promise<SubRepoChangeView[]> { const ctx = this.requireBound(windowId); return ctx.subRepos.view(await ctx.board.getTask(taskId)) }
+  branchPushView(windowId: WindowId): BranchPushView | null { return this.contextOf(windowId)?.branchPush.view() ?? null }
+  branchPushRetry(windowId: WindowId): Promise<void> { return this.requireBound(windowId).branchPush.retry() }
   appMergeView(windowId: WindowId): AppMergeView | null { return this.contextOf(windowId)?.appMerge.view() ?? null }
   async appMergeLog(windowId: WindowId): Promise<AppMergeLog | null> { return (await this.requireBound(windowId).appMerge.log()) ?? null }
   async fullTestView(windowId: WindowId): Promise<FullTestView | null> { return (await this.contextOf(windowId)?.fullTest.view()) ?? null }
@@ -1221,6 +1237,7 @@ export class AppController {
   discussionMarkUnread(...a: Parameters<SessionIoService['discussionMarkUnread']>): ReturnType<SessionIoService['discussionMarkUnread']> { return this.sessionIo.discussionMarkUnread(...a) }
   setDiscussionPinned(...a: Parameters<SessionIoService['setDiscussionPinned']>): ReturnType<SessionIoService['setDiscussionPinned']> { return this.sessionIo.setDiscussionPinned(...a) }
   setDiscussionStatus(...a: Parameters<SessionIoService['setDiscussionStatus']>): ReturnType<SessionIoService['setDiscussionStatus']> { return this.sessionIo.setDiscussionStatus(...a) }
+  deliver(...a: Parameters<InjectionService['deliver']>): ReturnType<InjectionService['deliver']> { return this.injection.deliver(...a) }
   injectorFor(...a: Parameters<InjectionService['injectorFor']>): ReturnType<InjectionService['injectorFor']> { return this.injection.injectorFor(...a) }
   deliverReport(...a: Parameters<InjectionService['deliverReport']>): void { this.injection.deliverReport(...a) }
   hasReport(...a: Parameters<InjectionService['hasReport']>): Promise<boolean> { return this.injection.hasReport(...a) }

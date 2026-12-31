@@ -1,3 +1,4 @@
+import { isTaskClosed, occupiesWorker } from '@flagship/board-core'
 import path from 'node:path'
 import { withExecScope } from '../execStats'
 import type { StartNowResult, TaskDispatchPatch, TaskTimingPatch } from '../../shared/ipc'
@@ -14,9 +15,10 @@ import type { ProjectContext, WindowId } from './types'
 import { inputKey } from '../project/directInput'
 import type { MainInput } from '../store/boardStore'
 import type { AppController } from '../appController'
+import { FLAGSHIP_EVENT, inputPrefix } from '../../shared/messagePrefix'
 
 /** ReleaseGitService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ReleaseGitServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'injectorFor' | 'requireBound' | 'resources' | 'taskCycle'>
+export type ReleaseGitServiceHost = Pick<AppController, 'checkDispatch' | 'contexts' | 'deps' | 'deliver' | 'requireBound' | 'resources' | 'taskCycle'>
 
 /** 待发布 / 已发布判定（TK-67）与 Git 状态段（TK-66） */
 export class ReleaseGitService {
@@ -102,7 +104,7 @@ export class ReleaseGitService {
   async updateTaskDispatch(windowId: WindowId, taskId: string, patch: TaskDispatchPatch): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const t = await ctx.board.getTask(taskId)
-    if (t.status === 'merged' || t.status === 'released' || t.status === 'done' || t.status === 'cancelled') throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
+    if (isTaskClosed(t)) throw new Error(`任务 ${taskId} 已收尾（${t.status}），不能再改级别`)
     await ctx.board.updateTask(taskId, USER, {
       ...(patch.level !== undefined ? { level: patch.level } : {}),
       ...(patch.tentative !== undefined ? { tentative: patch.tentative } : {})
@@ -118,10 +120,13 @@ export class ReleaseGitService {
     const before = await ctx.board.getTask(taskId)
     await ctx.board.updateTask(taskId, USER, { status: 'blocked', waitFor })
     const owner = before.assignee
-    if (owner && (before.status === 'in_progress' || before.status === 'rejected')) {
-      this.h.injectorFor(ctx, owner).enqueueOnce(
+    if (owner && occupiesWorker(before)) {
+      this.h.deliver(
+        ctx,
+        owner,
         `task-blocked:${taskId}:${Date.now()}`,
-        `[flagship-event] 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`
+        `${FLAGSHIP_EVENT} 用户把 ${taskId} 挂起了（等待：${waitFor.reason ?? waitFor.discussions?.join('、') ?? waitFor.note ?? '见任务详情'}）：任务已不再归你，请提交现有进度到任务分支后去领别的任务；解除挂起后会沿用原分支。`,
+        'notice'
       )
     }
   }
@@ -135,11 +140,12 @@ export class ReleaseGitService {
   async addTaskComment(windowId: WindowId, taskId: string, body: string, input?: MainInput): Promise<void> {
     const ctx = this.h.requireBound(windowId)
     const task = await ctx.board.getTask(taskId)
-    const target = task.assignee && (task.status === 'in_progress' || task.status === 'rejected') ? task.assignee : undefined
+    const target = task.assignee && occupiesWorker(task) ? task.assignee : undefined
     const architect = target ? undefined : ctx.sessionNames['architect']
     const to = target ?? architect
     const { comment, seq } = await ctx.board.addComment(taskId, USER, body, { delivery: to ? deliveredTo(to) : DELIVERY_PENDING, ...(input ? { input } : {}) })
-    if (to) this.h.injectorFor(ctx, to).enqueueOnce(inputKey(seq), `[input #${seq}]\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`)
+    // 用户的话：忙碌时也立即写出并落盘（与讨论回复一致，TK-724）
+    if (to) this.h.deliver(ctx, to, inputKey(seq), `${inputPrefix(seq)}\n${target ? userCommentMessage(taskId, comment) : unassignedCommentMessage(taskId, task.status, comment)}`, 'user')
   }
 
   gitDeps(): GitDeps | undefined {

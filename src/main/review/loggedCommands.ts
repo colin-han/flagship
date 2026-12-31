@@ -17,8 +17,8 @@ export interface CommandResult {
   timedOut?: true
 }
 
-/** 执行一条命令，输出追加到 logFile；base = 合入的分支（不是主工作分支时） */
-export type ExecCommand = (o: { command: string; cwd: string; signal: AbortSignal; logFile: string; timeoutSec: number; onSpawn: (pid: number, token?: string) => void; base?: string }) => Promise<SetupResult>
+/** 执行一条命令，输出追加到 logFile；base = 合入的分支（不是主工作分支时）；root = cwd 是子仓库时，它所在的合并目录 */
+export type ExecCommand = (o: { command: string; cwd: string; signal: AbortSignal; logFile: string; timeoutSec: number; onSpawn: (pid: number, token?: string) => void; base?: string; root?: string }) => Promise<SetupResult>
 
 export const tail = (s: string, n: number): string => (s.length > n ? s.slice(-n) : s)
 
@@ -60,7 +60,7 @@ export class LoggedCommands {
     }
   }
 
-  async run(o: { logFile: string; cwd: string; command: string; timeoutSec: number; signal: AbortSignal; base?: string }): Promise<CommandResult> {
+  async run(o: { logFile: string; cwd: string; command: string; timeoutSec: number; signal: AbortSignal; base?: string; root?: string }): Promise<CommandResult> {
     await appendFile(o.logFile, `$ ${o.command}\n`)
     const from = (await stat(o.logFile)).size
     const r = await this.tracked((onSpawn) => this.d.exec({ ...o, onSpawn }))

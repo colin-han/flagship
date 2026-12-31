@@ -1,5 +1,6 @@
 import { AttachPolicy, DEFAULT_ATTACH_POLICY, type PolicySession } from '../session/attachPolicy'
-import { ATTACH_CHECK_MS, PENDING_WRITE_TTL_MS, ALIVE, errMsg } from './constants'
+import { isAliveStatus, isDownStatus } from '../../shared/sessionState'
+import { ATTACH_CHECK_MS, PENDING_WRITE_TTL_MS, errMsg } from './constants'
 import type { ProjectContext, WindowId } from './types'
 import type { AppController } from '../appController'
 
@@ -90,10 +91,10 @@ export class TerminalAttachService {
     for (const ctx of this.h.contexts.values()) {
       if (!ctx.activated) continue
       for (const rt of ctx.sessions.list()) {
-        const alive = ALIVE.has(rt.status) && Boolean(rt.bgId)
+        const alive = isAliveStatus(rt.status) && Boolean(rt.bgId)
         sessions.push({ name: rt.name, alive, status: rt.status })
         if (alive && rt.bgId) bgIds.set(rt.name, rt.bgId)
-        else if (rt.status === 'offline' || rt.status === 'failed') this.h.ptyHub.detach(rt.name)
+        else if (isDownStatus(rt.status)) this.h.ptyHub.detach(rt.name)
       }
       if (ctx.bridge.pending > 0) injecting.add(ctx.triageName)
       for (const [n, inj] of ctx.injectors) if (inj.pending > 0) injecting.add(n)

@@ -24,7 +24,7 @@ type Answered = Omit<FlagshipApi, Silent>
 const EXPECTED = new Set<string>([
   'listProjects', 'getCurrentProject', 'getSessions', 'panelEvents', 'timelinePage', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
-  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'verifyLog', 'taskVerify', 'verifyScore', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
+  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'branchPushView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'verifyLog', 'taskVerify', 'verifyScore', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
   'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
   'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
 ])
@@ -98,8 +98,12 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
 
     resourcePendingList: async () => world().resources.pending,
     appMergeView: async () => null,
-    subReposScan: async () => [],
-    subReposCheck: async () => [],
+    branchPushView: async () => null,
+    repoSubRepos: async () => [],
+    subRepoAddCheck: async () => ({ ok: false, reason: '演示里不能添加' }),
+    repoBranchCheck: async (req) => ({ state: 'use-local', branch: req.branch, remotes: [] }),
+    subReposView: async () => ({ repos: [], added: [] }),
+    subReposRescan: async () => ({ added: [], gone: [] }),
     taskSubRepos: async () => [],
     researchView: async () => null,
     appMergeLog: async () => null,

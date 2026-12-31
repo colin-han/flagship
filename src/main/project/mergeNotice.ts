@@ -2,7 +2,9 @@ import { join } from 'node:path'
 import type { Task } from '../../shared/types'
 import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
-import type { LandingResult } from '../git/reviewLanding'
+import type { LandingGroup, LandingResult } from '../git/reviewLanding'
+import type { MessageKind } from './delivery'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 合并流程的 app 通知（D-81 q5，TK-422）：
@@ -18,14 +20,14 @@ const quoteTitle = (t: Pick<Task, 'title'>): string => `《${t.title}》`
 
 /** 合并请求：注入 reviewer。 */
 export const mergeRequestMessage = (t: Pick<Task, 'id' | 'title' | 'branch'>, ownerLabel: string): string =>
-  `[flagship-event] 合并请求 ${t.id}${quoteTitle(t)}，分支 ${t.branch ?? '（未知）'}，负责人 ${ownerLabel}`
+  `${FLAGSHIP_EVENT} 合并请求 ${t.id}${quoteTitle(t)}，分支 ${t.branch ?? '（未知）'}，负责人 ${ownerLabel}`
 
 const tail = (s: string, n: number): string => (s.length > n ? `…${s.slice(s.length - n)}` : s)
 
 /** 合并结果：注入任务负责人（已合并 / 被打回）。 */
 export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'mergeCommit' | 'reviewNote' | 'lastRejection' | 'conflicts'> & Partial<Pick<Task, 'parentId'>>, opinionFrom = 'reviewer 意见'): string {
   if (t.status === 'merged') {
-    return `[flagship-event] ${t.id}${quoteTitle(t)} ${t.parentId ? `已合入父任务 ${t.parentId} 的分支` : '已合并'}${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
+    return `${FLAGSHIP_EVENT} ${t.id}${quoteTitle(t)} ${t.parentId ? `已合入父任务 ${t.parentId} 的分支` : '已合并'}${t.mergeCommit ? `（提交 ${t.mergeCommit.slice(0, 7)}）` : ''}${t.reviewNote ? `。${opinionFrom}（非阻塞）：${t.reviewNote}` : ''}`
   }
   const r = t.lastRejection
   const parts = [`原因 ${r?.reason ?? 'other'}`]
@@ -33,13 +35,13 @@ export function mergeResultMessage(t: Pick<Task, 'id' | 'title' | 'status' | 'me
   if (conflicts.length > 0) parts.push(`冲突文件：${conflicts.join(', ')}`)
   if (r?.note) parts.push(`说明：${r.note}`)
   if (r?.checkOutput) parts.push(`checkOutput 末尾：${tail(r.checkOutput.trim(), CHECK_OUTPUT_TAIL)}`)
-  return `[flagship-event] ${t.id}${quoteTitle(t)} 合并被打回（${parts.join('；')}）。task_get 看全文，处理后再 merge_request`
+  return `${FLAGSHIP_EVENT} ${t.id}${quoteTitle(t)} 合并被打回（${parts.join('；')}）。task_get 看全文，处理后再 merge_request`
 }
 
-export const resumeMergeMessage = (ids: readonly string[]): string => `[flagship-event] 合并暂缓的原因已解除，可以继续合并：${ids.join('、')}（task_list 确认仍是 review 状态再处理）`
+export const resumeMergeMessage = (ids: readonly string[]): string => `${FLAGSHIP_EVENT} 合并暂缓的原因已解除，可以继续合并：${ids.join('、')}（task_list 确认仍是 review 状态再处理）`
 
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
-  `[flagship-event] 主工作目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理主工作目录（或通知用户）后才能继续`
+  `${FLAGSHIP_EVENT} 主工作目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理主工作目录（或通知用户）后才能继续`
 
 /** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在临时分支上合入最新主工作分支后重新验证。 */
 export const STALE_LANDING_HINT = '主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证'
@@ -50,7 +52,7 @@ export function staleLandingText(main: string, files: readonly string[]): string
   return `${STALE_LANDING_HINT}（当前 ${main.slice(0, 7)}：git merge --no-edit ${main.slice(0, 7)}，重跑检查后用新的 HEAD 再调 merge_result）${list}`
 }
 
-export const staleLandingMessage = (taskId: string, text: string): string => `[flagship-event] ${taskId} 暂缓的快进没有完成：${text}`
+export const staleLandingMessage = (taskId: string, text: string): string => `${FLAGSHIP_EVENT} ${taskId} 暂缓的快进没有完成：${text}`
 
 export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource'
 
@@ -74,12 +76,12 @@ export interface PendingLanding {
   note?: string
   /** 调用 merge_result 的会话（记录合并结果的 actor） */
   actor: string
-  /** 放行子仓库核对的理由 */
-  subRepoWaiver?: string
+  /** 一起合入的子仓库（app 合并多仓库项目的任务） */
+  group?: LandingGroup
   /** 快进哪个分支；不填 = 主工作分支（子任务合入父任务的分支） */
   target?: string
-  /** 快进后怎么记录；不填 = 任务转为已合并 */
-  record?: () => Promise<void>
+  /** 快进后怎么记录（commit = 快进后的提交）；不填 = 任务转为已合并 */
+  record?: (commit: string) => Promise<void>
   /** 把主线同步进父任务分支：和任务状态无关，只看 valid */
   sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
@@ -111,9 +113,9 @@ export interface MergeDeferDeps {
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
-  land?: (commit: string, target?: string) => Promise<LandingResult>
-  /** 快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
-  gate?: (taskId: string, landing: PendingLanding) => Promise<string | undefined>
+  land?: (commit: string, target?: string, group?: LandingGroup) => Promise<LandingResult>
+  /** reviewer 登记的合并：快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
+  gate?: (taskId: string) => Promise<string | undefined>
   /** 暂缓的快进完成后记录合并结果（任务转 merged、通知负责人） */
   onLanded?: (taskId: string, landing: PendingLanding, commit: string) => Promise<void>
   log?: (m: string) => void
@@ -134,13 +136,13 @@ export class MergeDeferTracker {
   constructor(private readonly deps: MergeDeferDeps) {}
 
   private landSerial(taskId: string, landing: PendingLanding): Promise<LandingResult> {
-    const { commit, target } = landing
+    const { commit, target, group } = landing
     const land = this.deps.land
     if (!land) return Promise.resolve({ kind: 'invalid', message: '当前环境不支持由 app 快进主工作分支' })
     const next = this.landing.then(async (): Promise<LandingResult> => {
-      // 合入父任务分支、同步主线不算「已合并」，不核对
-      const missing = target === undefined ? await this.deps.gate?.(taskId, landing) : undefined
-      return missing === undefined ? land(commit, target) : { kind: 'invalid', message: missing }
+      // app 自己合并的（有 onSettled）由它保证各仓库一起合入
+      const missing = landing.onSettled === undefined ? await this.deps.gate?.(taskId) : undefined
+      return missing === undefined ? land(commit, target, group) : { kind: 'invalid', message: missing }
     })
     this.landing = next.catch(() => undefined)
     return next
@@ -278,7 +280,7 @@ export class MergeDeferTracker {
     this.entries.delete(id)
     if (r.kind === 'landed') {
       try {
-        if (landing.record) await landing.record()
+        if (landing.record) await landing.record(r.commit)
         else await this.deps.onLanded?.(id, landing, r.commit)
       } catch (e) {
         // app 自动合并会自己补记录；reviewer 的合并照旧抛出，由 tick 记日志
@@ -323,7 +325,7 @@ export interface MergeNotifyDeps {
   /** 由 app 自动合并（TK-557） */
   byApp?: boolean
   /** 唤醒（休眠时）并注入；同 key 排队中不重复 */
-  deliver: (sessionName: string, key: string, text: string) => void
+  deliver: (sessionName: string, key: string, text: string, kind: MessageKind) => void
   /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
   resourceBusy?: () => string | undefined
   /** 拿不到共享锁：走现有的「合并暂缓」，资源回到共享后通知 reviewer 继续 */
@@ -343,11 +345,11 @@ export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_reque
       await deps.deferForResource(taskId, busy)
       return
     }
-    if (reviewer) deps.deliver(reviewer, `merge-request:${taskId}`, mergeRequestMessage(t, t.assignee ? deps.label(t.assignee) : '（无）'))
+    if (reviewer) deps.deliver(reviewer, `merge-request:${taskId}`, mergeRequestMessage(t, t.assignee ? deps.label(t.assignee) : '（无）'), 'notice')
     return
   }
   const owner = t.assignee ?? t.lastAssignee
   if (!owner) return
   const quick = t.status === 'rejected' && t.lastRejection?.reason === 'checks_failed' ? await deps.quickNotice?.() : undefined
-  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t, deps.byApp ? '审查意见' : undefined)}${quick ? `。${quick}` : ''}`)
+  deps.deliver(owner, `merge-result:${taskId}:${seq}`, `${mergeResultMessage(t, deps.byApp ? '审查意见' : undefined)}${quick ? `。${quick}` : ''}`, 'notice')
 }

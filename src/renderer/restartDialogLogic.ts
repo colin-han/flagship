@@ -1,6 +1,7 @@
 import type { Task } from '@shared/types'
 import type { SessionRuntime } from '@shared/types'
-import { inScope, isBusyStatus, type RestartScope } from '@shared/restartPlan'
+import { inScope, type RestartScope } from '@shared/restartPlan'
+import { isBusyStatus } from '@shared/sessionState'
 import { currentTasksOf } from './currentTask'
 
 export interface RestartDialogInfo {

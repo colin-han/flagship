@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { TaskComment, TaskStatus } from '../../../src/shared/types'
 import { claimCommentHint, deliveredTo, DELIVERY_PENDING, unassignedCommentMessage } from '../../../src/shared/comments'
 import { ReleaseGitService, type ReleaseGitServiceHost } from '../../../src/main/controller/releaseGit'
+import { SessionInjector } from '../../../src/main/project/taskReview'
+import type { MessageKind } from '../../../src/main/project/delivery'
 
 interface FakeTask {
   status: TaskStatus
@@ -24,7 +26,7 @@ function harness(task: FakeTask, sessionNames: Record<string, string>): { svc: R
   }
   const host = {
     requireBound: () => ctx,
-    injectorFor: (_c: unknown, to: string) => ({ enqueueOnce: (key: string, text: string) => void injected.push({ to, key, text }) })
+    deliver: (_c: unknown, to: string, key: string, text: string) => void injected.push({ to, key, text })
   } as unknown as ReleaseGitServiceHost
   return { svc: new ReleaseGitService(host), deliveries, injected }
 }
@@ -77,5 +79,103 @@ describe('认领提示（TK-508）', () => {
     expect(text).toContain('TK-9')
     expect(text).toContain('请先做 A')
     expect(text).toContain('replyTo=3')
+  })
+})
+
+/**
+ * 用户在任务上留言，负责人正忙（TK-724）：留言是用户的话，要像讨论回复一样忙碌时也立即写出，并落盘（app 重启不丢）。
+ * 这里用真实的 SessionInjector，看的是实际写出与落盘。
+ */
+describe('任务留言的投递（TK-724）', () => {
+  /** 每个会话一个真实的注入器；写出、落盘、送达都记下来 */
+  function liveHarness(task: FakeTask, status: 'busy' | 'idle', writeFails = false) {
+    const writes: { session: string; text: string }[] = []
+    const persisted = new Map<string, Map<string, { key: string; text: string; createdAt: number }>>()
+    const added: string[] = []
+    const injectors = new Map<string, SessionInjector>()
+    const injectorFor = (_c: unknown, session: string): SessionInjector => {
+      let inj = injectors.get(session)
+      if (!inj) {
+        const store = persisted.get(session) ?? new Map<string, { key: string; text: string; createdAt: number }>()
+        persisted.set(session, store)
+        inj = new SessionInjector({
+          write: (s, text) => {
+            if (writeFails) throw new Error('终端未就绪')
+            writes.push({ session: s, text })
+          },
+          sessionName: session,
+          getStatus: () => status,
+          persist: {
+            add: (e) => {
+              added.push(e.key)
+              store.set(e.key, { key: e.key, text: e.text, createdAt: e.createdAt })
+            },
+            remove: (k) => void store.delete(k)
+          },
+          now: () => 1000
+        })
+        injectors.set(session, inj)
+      }
+      return inj
+    }
+    const ctx = {
+      sessionNames: names,
+      board: {
+        getTask: () => Promise.resolve(task),
+        addComment: () => Promise.resolve({ comment: { n: 1, body: 'hi', author: 'user', at: 't', delivery: deliveredTo('demo-worker-1') }, seq: 42 })
+      }
+    }
+    const deliver = (c: unknown, session: string, key: string, text: string, kind: MessageKind): void => void injectorFor(c, session).enqueueOnce(key, text, kind)
+    const host = { requireBound: () => ctx, deliver } as unknown as ReleaseGitServiceHost
+    return { svc: new ReleaseGitService(host), writes, persisted, added, injectors }
+  }
+
+  it('负责人忙碌时：留言立即写出，并落盘', async () => {
+    const h = liveHarness({ status: 'in_progress', assignee: 'demo-worker-1' }, 'busy')
+    await h.svc.addTaskComment(1 as never, 'TK-1', 'hi')
+    expect(h.writes).toHaveLength(1)
+    expect(h.writes[0]).toMatchObject({ session: 'demo-worker-1' })
+    expect(h.writes[0].text).toContain('[input #42]')
+    expect(h.added).toEqual(['input:42']) // 入队时落盘
+    expect([...(h.persisted.get('demo-worker-1')?.keys() ?? [])]).toEqual([]) // 送达后删除
+  })
+
+  it('负责人空闲时：照常写出，送达后删除落盘记录', async () => {
+    const h = liveHarness({ status: 'in_progress', assignee: 'demo-worker-1' }, 'idle')
+    await h.svc.addTaskComment(1 as never, 'TK-1', 'hi')
+    expect(h.writes).toHaveLength(1)
+    expect(h.added).toEqual(['input:42'])
+    expect([...(h.persisted.get('demo-worker-1')?.keys() ?? [])]).toEqual([])
+  })
+
+  it('重启后补发：落盘但未送达的留言放回队列只送达一次；已送达的不再补发', async () => {
+    const h = liveHarness({ status: 'in_progress', assignee: 'demo-worker-1' }, 'busy', true)
+    await h.svc.addTaskComment(1 as never, 'TK-1', 'hi')
+    expect(h.writes).toEqual([]) // 写出失败，留在队列
+    const store = h.persisted.get('demo-worker-1') ?? new Map()
+    expect([...store.keys()]).toEqual(['input:42'])
+
+    // 第一次重启：从落盘恢复，空闲后送达一次，并删除落盘记录
+    const restart = (writes: string[], status: 'idle' | 'busy' = 'idle'): SessionInjector => {
+      const inj = new SessionInjector({
+        write: (_s, text) => void writes.push(text),
+        sessionName: 'demo-worker-1',
+        getStatus: () => status,
+        persist: { add: () => undefined, remove: (k) => void store.delete(k) },
+        now: () => 2000
+      })
+      for (const e of [...store.values()]) inj.restore(e)
+      return inj
+    }
+    const first: string[] = []
+    restart(first).flush()
+    expect(first).toHaveLength(1)
+    expect(first[0]).toContain('[input #42]')
+    expect([...store.keys()]).toEqual([])
+
+    // 第二次重启：已送达的不再补发
+    const second: string[] = []
+    restart(second).flush()
+    expect(second).toEqual([])
   })
 })

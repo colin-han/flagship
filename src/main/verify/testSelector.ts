@@ -36,8 +36,6 @@ export interface SelectInput {
   reference: readonly string[]
   /** 这个任务上次验证时没通过的测试 */
   failedBefore: readonly string[]
-  /** 进程启动后立即回调（pid 也是进程组号） */
-  onSpawn?: (pid: number) => void
 }
 
 export type SelectResult = { usage: VerifyUsage[] } & ({ ok: true; raw: RawSelection } | { ok: false; reason: string; retryable: boolean })

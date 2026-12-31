@@ -1,5 +1,6 @@
 import { pickRunner, type LoginAction, type LoginProfileState, type LoginView } from '../shared/login'
 import type { SessionStatus } from '../shared/types'
+import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
 // 认证失效 / 登录成功的输出模式表：集中定义，便于补充。只匹配文本片段，不读取、不记录任何凭据内容。
 export const AUTH_ERROR_PATTERNS: readonly RegExp[] = [
@@ -63,7 +64,7 @@ export interface LoginFlowDeps {
 export const LOGIN_TIMEOUT_MS = 10 * 60_000
 export const RECOVER_MS = 2 * 60_000
 export const DISMISS_MS = 10 * 60_000
-export const RECOVERY_MESSAGE = '[flagship-event] 登录已恢复，请继续之前被中断的工作'
+export const RECOVERY_MESSAGE = `${FLAGSHIP_EVENT} 登录已恢复，请继续之前被中断的工作`
 const TAIL_MAX = 4000
 
 interface Watch {

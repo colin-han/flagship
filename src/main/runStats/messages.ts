@@ -2,6 +2,9 @@
  * 从事件流（加少量讨论 / 审查 / 送达记录）里提取「用户发出的消息」和针对它的首个答复（TK-558）。
  * 纯函数，不做 IO；口径见 docs/requirements/run-status.md。
  */
+import type { TaskStatus } from '../../shared/types'
+import { isTaskClosed } from '@flagship/board-core'
+import { eventAction, type EventAction } from '../../shared/eventAction'
 import type { FlagshipEvent } from '../../shared/types'
 import type { MessageSource, NoReplyReason, StatMessage } from '../../shared/runStats'
 import { answeredSeq, responsesByInput } from '../../shared/inputStatus'
@@ -71,13 +74,17 @@ const clip = (s: string): string => {
   return line.length > 80 ? `${line.slice(0, 80)}…` : line
 }
 
-const DISCUSSION_REPLY = /^回复讨论 (D-\d+)$/
-const DISCUSSION_STATUS = /状态变为 (\S+)/
-const COMMENT_NO = /留言 #(\d+)/
-const COMMENT_REPLY = /回复 #(\d+)/
-const TASK_STATUS = /状态 \S+ → (\S+?)(?:，|$)/
+const isDiscussionReply = (e: FlagshipEvent): boolean => eventAction(e)?.type === 'discussion_reply'
+const commentOf = (e: FlagshipEvent): Extract<EventAction, { type: 'task_comment' }> | undefined => {
+  const a = eventAction(e)
+  return a?.type === 'task_comment' ? a : undefined
+}
 
-const CLOSED_TASK: ReadonlySet<string> = new Set(['merged', 'released', 'done', 'cancelled'])
+const isMergedResult = (e: FlagshipEvent): boolean => {
+  const a = eventAction(e)
+  return a?.type === 'merge' && a.result === 'merged'
+}
+
 
 export function extractMessages(input: MessageInput): StatMessage[] {
   const { project, events, now } = input
@@ -86,18 +93,21 @@ export function extractMessages(input: MessageInput): StatMessage[] {
 
   // ---- 讨论 / 任务 / 审查里的用户留言 ----
   const drafts: Draft[] = []
-  const titles = new Map(events.flatMap((e) => (e.kind === 'discussion_created' && e.ref ? [[e.ref, e.text.replace(/^创建(审查|讨论)：/, '')] as const] : [])))
+  const titles = new Map(events.flatMap((e) => {
+    const a = e.kind === 'discussion_created' && e.ref ? eventAction(e) : undefined
+    return a?.type === 'discussion_create' ? [[e.ref as string, a.title] as const] : []
+  }))
   const reviewTimes = input.threads.flatMap((t) => t.entries.filter((x) => x.author === USER).map((x) => ({ id: t.discussion, at: x.at })))
   const isReviewSubmit = (id: string, at: number): boolean => reviewTimes.some((r) => r.id === id && Math.abs(r.at - at) <= DUAL_WRITE_MS)
   for (const e of events) {
     if (e.actor !== USER || e.ref === undefined) continue
     const at = ts(e)
-    if ((e.kind === 'discussion_replied' && DISCUSSION_REPLY.test(e.text)) || e.kind === 'discussion_created') {
+    if ((e.kind === 'discussion_replied' && isDiscussionReply(e)) || e.kind === 'discussion_created') {
       if (isReviewSubmit(e.ref, at)) continue
       drafts.push({ project, source: 'discussion', sentAt: at, ref: e.ref, preview: clip(`${e.ref} ${titles.get(e.ref) ?? ''}`), inferred: false, resultInferred: false, seq: e.seq, ...(e.kind === 'discussion_created' ? { created: true as const } : {}) })
     } else if (e.kind === 'task_commented') {
-      const no = COMMENT_NO.exec(e.text)?.[1]
-      drafts.push({ project, source: 'task', sentAt: at, ref: e.ref, preview: `${e.ref} 留言 #${no ?? '?'}`, inferred: false, resultInferred: false, seq: e.seq, ...(no ? { commentNo: Number(no) } : {}) })
+      const no = commentOf(e)?.no
+      drafts.push({ project, source: 'task', sentAt: at, ref: e.ref, preview: `${e.ref} 留言 #${no ?? '?'}`, inferred: false, resultInferred: false, seq: e.seq, ...(no !== undefined ? { commentNo: no } : {}) })
     }
   }
 
@@ -130,7 +140,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
   const linked = new Map<number, FlagshipEvent[]>()
   for (const e of events) {
     const to = answeredSeq(e)
-    if (to === undefined || !isAgent(e.actor) || !(REPLY_KINDS.has(e.kind) || e.kind === 'task_commented' || (e.kind === 'discussion_replied' && DISCUSSION_REPLY.test(e.text)))) continue
+    if (to === undefined || !isAgent(e.actor) || !(REPLY_KINDS.has(e.kind) || e.kind === 'task_commented' || (e.kind === 'discussion_replied' && isDiscussionReply(e)))) continue
     linked.set(to, [...(linked.get(to) ?? []), e])
   }
   const routing = buildRouting([...events])
@@ -140,17 +150,19 @@ export function extractMessages(input: MessageInput): StatMessage[] {
   const closedAt = new Map<string, number[]>()
   for (const e of events) {
     if (e.ref === undefined) continue
-    if (e.kind === 'discussion_replied' && isAgent(e.actor) && DISCUSSION_REPLY.test(e.text)) agentReplies.set(e.ref, [...(agentReplies.get(e.ref) ?? []), e])
+    if (e.kind === 'discussion_replied' && isAgent(e.actor) && isDiscussionReply(e)) agentReplies.set(e.ref, [...(agentReplies.get(e.ref) ?? []), e])
     else if (e.kind === 'task_commented' && isAgent(e.actor)) {
-      const n = COMMENT_REPLY.exec(e.text)?.[1]
-      if (n) commentReplies.set(`${e.ref}#${n}`, [...(commentReplies.get(`${e.ref}#${n}`) ?? []), e])
+      const n = commentOf(e)?.replyTo
+      if (n !== undefined) commentReplies.set(`${e.ref}#${n}`, [...(commentReplies.get(`${e.ref}#${n}`) ?? []), e])
     } else if (e.kind === 'discussion_status') {
-      const s = DISCUSSION_STATUS.exec(e.text)?.[1]
+      const a = eventAction(e)
+      const s = a?.type === 'discussion_status' ? a.to : undefined
       if (s === 'settled' || s === 'closed') closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
     } else if (e.kind === 'task_updated') {
-      const s = TASK_STATUS.exec(e.text)?.[1]
-      if (s && CLOSED_TASK.has(s)) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
-    } else if (e.kind === 'merge_result' && e.text.startsWith('已合并')) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
+      const a = eventAction(e)
+      const s = a?.type === 'task_status' ? a.to : undefined
+      if (s && isTaskClosed({ status: s as TaskStatus })) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
+    } else if (e.kind === 'merge_result' && isMergedResult(e)) closedAt.set(e.ref, [...(closedAt.get(e.ref) ?? []), ts(e)])
   }
 
   // ---- 送达：时间线上的送达记录；更早的历史用 run-log 里的，按注入 key 对应 ----

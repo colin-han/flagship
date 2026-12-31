@@ -1,5 +1,8 @@
+import type { TaskStatus } from '../../shared/types'
+import { occupiesWorker } from '@flagship/board-core'
 import type { CostCategory } from '../../shared/cost'
 import type { FlagshipEvent } from '../../shared/types'
+import { taskFlowStep } from '../../shared/taskFlow'
 
 /** 归集结果：一个任务，或任务以外的类别。 */
 export type Attribution = { kind: 'task'; id: string } | { kind: 'category'; category: CostCategory }
@@ -26,8 +29,6 @@ export interface AttributionDeps {
   ignoreActors?: readonly string[]
 }
 
-const TO_STATUS = /状态 (\w+) → (\w+)/
-const CLOSING: ReadonlySet<string> = new Set(['review', 'done', 'cancelled', 'merged', 'todo', 'blocked', 'released'])
 
 /**
  * 基于 events.jsonl 的任务事件构建归集器：
@@ -62,17 +63,19 @@ export function buildAttributor(deps: AttributionDeps): (session: string, t: num
     if (!e.ref) continue
     const ts = Date.parse(e.ts)
     if (!Number.isFinite(ts)) continue
-    if (e.kind === 'task_updated') {
-      const m = TO_STATUS.exec(e.text)
-      if (e.text.startsWith('认领任务') && !ignore.has(e.actor)) {
-        open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
-      } else if (m) {
-        const to = m[2]
-        if (to === 'in_progress' && !ignore.has(e.actor) && !workerOpen.has(e.ref)) {
-          const role = deps.roleOf(e.actor)
-          if (role && !deps.isInfra(role)) open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
-        } else if (CLOSING.has(to)) close(workerOpen, e.ref, ts)
-      }
+    const step = taskFlowStep(e)
+    if (step?.kind === 'claim') {
+      // worker 确认接受派单（或旧格式认领）：从这里开始计入。派单本身是 app 发的，不算 worker 开工
+      if (!ignore.has(e.actor)) open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
+    } else if (step?.kind === 'status') {
+      if (step.to === 'in_progress' && !ignore.has(e.actor) && !workerOpen.has(e.ref)) {
+        // 打回后重新置为 in_progress 等情形：没有开着的窗口时才开
+        const role = deps.roleOf(e.actor)
+        if (role && !deps.isInfra(role)) open(workerOpen, { task: e.ref, start: ts, end: Infinity, session: e.actor })
+      } else if (!occupiesWorker({ status: step.to as TaskStatus })) close(workerOpen, e.ref, ts)
+    } else if (step?.kind === 'reclaim') {
+      // 收回派单：原负责人的窗口结束，之后的消息不再计入
+      close(workerOpen, e.ref, ts)
     } else if (e.kind === 'merge_requested') {
       close(workerOpen, e.ref, ts)
       open(reviewOpen, { task: e.ref, start: ts, end: Infinity, role: 'reviewer' })

@@ -1,3 +1,4 @@
+import { isTaskClosed } from '@flagship/board-core'
 import type { ProjectConfig, Task } from './types'
 
 /** 生效的发布分支：项目配置了且不同于主工作分支才算；否则 merged 直接视为已完成（不产生 released）。 */
@@ -16,7 +17,6 @@ export type TaskStage = 'open' | 'pending' | 'done'
  * - done / cancelled 始终已完成，不参与发布判定。
  */
 export function taskStage(t: Pick<Task, 'status'>, hasRelease: boolean): TaskStage {
-  if (t.status === 'merged') return hasRelease ? 'pending' : 'done'
-  if (t.status === 'released' || t.status === 'done' || t.status === 'cancelled') return 'done'
-  return 'open'
+  if (!isTaskClosed(t)) return 'open'
+  return t.status === 'merged' && hasRelease ? 'pending' : 'done'
 }

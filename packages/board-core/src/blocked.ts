@@ -1,6 +1,6 @@
 import type { Discussion, BoardTask as Task } from './types'
-import { unmergedToMain } from './mainTasks'
-import { dependencyState, DEPENDENCY_DONE, type DepInfo } from './dependencies'
+import { IN_MAIN_LABEL, TASK_STATUS_NAME, unmergedToMain } from './taskStatus'
+import { dependencyState, type DepInfo } from './dependencies'
 
 /** 挂起（blocked，TK-159）的"等什么"：前置任务沿用 dependsOn；讨论号与自由文本原因存在 blockedOn。 */
 export interface WaitingFor {
@@ -83,8 +83,8 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const mergedVerb = (id: string): string => {
     const x = byId.get(id)
-    if (x && unmergedToMain(x, tasks)) return '已合入父任务'
-    return x?.status === 'merged' ? '已合并' : '已完成'
+    if (x && unmergedToMain(x, tasks)) return IN_MAIN_LABEL
+    return TASK_STATUS_NAME[x?.status ?? 'done']
   }
   const out: BlockedAction[] = []
   for (const t of tasks) {
@@ -126,4 +126,3 @@ export function planBlockedReconcile(tasks: readonly Task[], discussions: readon
   return out
 }
 
-export { DEPENDENCY_DONE }

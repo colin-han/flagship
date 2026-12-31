@@ -300,7 +300,7 @@ export function apply(ctx) {
       c.systemPrompt.section({
         name: 'flagship:policy',
         order: 900,
-        text: 'flagship:policy-marker — 项目任务用 task_*，会话内分工用 team_task_*；需要用户决定的事先找相关讨论。',
+        text: 'flagship:policy-marker — 项目任务用 task_*，会话内分工用 team_task_*；需要用户决定的事先找相关话题。',
         interpolate: false,
         retirement: 'flagship:policy no longer applies.',
       })

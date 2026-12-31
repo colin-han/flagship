@@ -1,16 +1,16 @@
+import { isTaskFinished } from './taskStatus'
 import type { BoardTask as Task, TaskStatus } from './types'
 
 /** 依赖算"已满足"的任务状态：已合并 / 已发布 / 已完成。 */
-export const DEPENDENCY_DONE: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['merged', 'released', 'done'])
 
 export type DepInfo = Pick<Task, 'id' | 'status'> & Partial<Pick<Task, 'parentId'>>
 
 /** 子任务合入父任务分支只对同一个父任务内的依赖算满足，对外要等父任务合回主工作分支。 */
 function isDone(dep: DepInfo, task: Partial<Pick<Task, 'parentId'>>, byId: ReadonlyMap<string, DepInfo>): boolean {
-  if (!DEPENDENCY_DONE.has(dep.status)) return false
+  if (!isTaskFinished(dep)) return false
   if (dep.parentId === undefined || dep.status !== 'merged' || dep.parentId === task.parentId) return true
   const main = byId.get(dep.parentId)
-  return main !== undefined && DEPENDENCY_DONE.has(main.status)
+  return main !== undefined && isTaskFinished(main)
 }
 
 export interface DependencyState {

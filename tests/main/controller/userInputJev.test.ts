@@ -10,6 +10,7 @@ import type { AppSettings } from '../../../src/main/settings'
 import { JEV_KEY_NAME } from '../../../src/shared/jev'
 import { manualClock, type ManualClock } from '../../helpers/clock'
 import { waitFor } from '../../helpers/waitFor'
+import { DELIVERY_RULES, type MessageKind } from '../../../src/main/project/delivery'
 
 /** Jev 作 triage 路由（TK-467）：UserInputService 的投递分流。Jev 客户端用注入的 fetch，超时用手动时钟，不访问网络、不依赖真实耗时。 */
 
@@ -31,7 +32,7 @@ interface Rig {
   settings: AppSettings
   secrets: Record<string, string>
   bridge: string[]
-  injected: Array<{ session: string; key: string; text: string; opts?: { immediate?: boolean; why?: string } }>
+  injected: Array<{ session: string; key: string; text: string; kind?: MessageKind; opts?: { why?: string } }>
   woken: string[]
   events: FlagshipEvent[]
   fetchBodies: string[]
@@ -85,7 +86,10 @@ beforeEach(async () => {
     settingsOps: { readSecrets: () => secrets },
     hibernate: { noteUserMessage: () => undefined },
     wakeSession: (_ctx: unknown, name: string) => void woken.push(name),
-    injectorFor: (_ctx: unknown, session: string) => ({ enqueueOnce: (key: string, text: string, opts?: { immediate?: boolean; why?: string }) => void injected.push({ session, key, text, ...(opts ? { opts } : {}) }) })
+    deliver: (_ctx: unknown, session: string, key: string, text: string, kind: MessageKind, opts?: { why?: string }) => {
+      if (DELIVERY_RULES[kind].wake) woken.push(session)
+      injected.push({ session, key, text, kind, ...(opts ? { opts } : {}) })
+    }
   } as unknown as UserInputServiceHost
   const svc = new UserInputService(host)
   rig = { svc, ctx: ctx as unknown as Rig['ctx'], settings, secrets, bridge, injected, woken, events, fetchBodies, respond, clock }
@@ -120,7 +124,7 @@ describe('triage 路由开关（TK-467）', () => {
     await waitFor(() => expect(rig.injected).toHaveLength(1))
     expect(rig.bridge).toHaveLength(0)
     expect(rig.woken).toEqual(['demo-architect'])
-    expect(rig.injected).toEqual([{ session: 'demo-architect', key: `input:${seq}`, text: `[input #${seq}]\n用户消息：界面上加个暗色主题`, opts: { immediate: true, why: '由 Jev 路由，confidence 0.95' } }])
+    expect(rig.injected).toEqual([{ session: 'demo-architect', key: `input:${seq}`, text: `[input #${seq}]\n用户消息：界面上加个暗色主题`, kind: 'user', opts: { why: '由 Jev 路由，confidence 0.95' } }])
     expect(routed()).toHaveLength(0)
     // 候选只有 architect / task-manager：worker 与 triage 不在其中
     const body = JSON.parse(rig.fetchBodies[0]) as { questions: { recipient: { criteria: Record<string, string> } } }

@@ -1,6 +1,7 @@
+import { isFreeStatus } from './sessionState'
 import type { Phase, SessionStatus, Task } from './types'
 import type { ModelPrice } from './cost'
-import { type TaskLevel, subtasksOf } from '@flagship/board-core'
+import { type TaskLevel, subtasksOf, occupiesWorker } from '@flagship/board-core'
 import { readinessItems, type DispatchWait } from './taskWait'
 
 // 任务分配规则（D-32 / D-40，docs/requirements/dispatch.md）：纯函数，主进程派单引擎与界面共用。
@@ -173,7 +174,6 @@ const comparePick = (a: DispatchWorkerState, b: DispatchWorkerState): number =>
   a.name.localeCompare(b.name)
 
 /** 占用 worker 的任务状态（review 中的不算占用）。 */
-export const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'rejected'])
 
 export interface DispatchWorkerState {
   name: string
@@ -278,11 +278,11 @@ export function planDispatch(input: DispatchInput): DispatchPlan {
   }
   ready.sort(compareForDispatch)
 
-  const occupying = tasks.filter((t) => OCCUPYING.has(t.status) && t.assignee)
+  const occupying = tasks.filter((t) => occupiesWorker(t) && t.assignee)
   const busy = new Set(occupying.map((t) => t.assignee as string))
   const tierOf = new Map(workers.map((w) => [w.name, w.tier]))
   const free = workers
-    .filter((w) => (w.status === 'idle' || w.status === 'dormant') && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
+    .filter((w) => isFreeStatus(w.status) && !busy.has(w.name) && !w.stale && !w.unavailable && !w.limited)
     .sort(comparePick)
   const limit = input.maxConcurrent ?? workers.length
   let active = occupying.length

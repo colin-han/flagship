@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AppMergeLog } from '../../shared/appMerge'
 import { openTestFixes } from '../../shared/fullTest'
@@ -20,6 +19,7 @@ import type { EventLog } from '../store/eventLog'
 import { mergedCommit } from './mergedCommit'
 import { listTests, parseReference, resolveSelection, staleTests } from './selection'
 import type { TestSelector } from './testSelector'
+import { asArray, asObject, keptCounter, maxNumber, readDataFile, saveCounter } from '../store/dataFile'
 
 /**
  * 合并前验证（docs/requirements/verification-agent.md 第 2 节，docs/requirements/merge-checks.md §7）。
@@ -349,9 +349,7 @@ export class Verifier {
     const started = this.d.now()
     for (let i = 0; ; i++) {
       this.step(cur, i === 0 ? '选择测试' : `选择测试（第 ${i + 1} 次）`)
-      const r = await this.cmds.tracked((onSpawn) =>
-        this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, staleInMemory, tests, reference: draft.reference, failedBefore, onSpawn }, cur.ctl.signal)
-      )
+      const r = await this.d.select({ taskId: t.id, cwd: at.dir, base: draft.base, head: at.commit, background, memory: memory.content, staleInMemory, tests, reference: draft.reference, failedBefore }, cur.ctl.signal)
       draft.usage.push(...r.usage)
       this.alive(cur)
       if (r.ok) {
@@ -421,7 +419,7 @@ export class Verifier {
     ].join('。')
     const lastRejection = { reason: 'checks_failed' as const, note, at: new Date(this.d.now()).toISOString(), checkOutput: truncateCheckOutput(f.stable.map((x) => `$ ${x.command}\n${x.output}`).join('\n\n')) }
     await this.d.board.updateTask(t.id, this.d.appActor, { status: 'rejected', conflicts: [], lastRejection, note })
-    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：无` })
+    await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回，冲突文件：无`, action: { type: 'merge', result: 'rejected' } })
   }
 
   /** 没验证成：按完整的合并检查合并，并告诉用户。 */
@@ -492,12 +490,7 @@ export class Verifier {
 
   /** 全部记录，旧的在前。 */
   async records(): Promise<VerifyRecord[]> {
-    try {
-      return JSON.parse(await readFile(join(this.d.dir, VERIFY_RECORDS_FILE), 'utf8')) as VerifyRecord[]
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.d.log(`[合并前验证] 读不了记录：${errText(e)}`)
-      return []
-    }
+    return ((await readDataFile(join(this.d.dir, VERIFY_RECORDS_FILE), asArray)) ?? []) as VerifyRecord[]
   }
 
   // ---------- 工具 ----------
@@ -560,17 +553,15 @@ export class Verifier {
   }
 
   private async read(): Promise<State> {
-    try {
-      const s = JSON.parse(await readFile(join(this.d.dir, VERIFY_FILE), 'utf8')) as Partial<State>
-      return { seq: s.seq ?? 0, marks: s.marks ?? {}, ...(s.running !== undefined ? { running: s.running } : {}) }
-    } catch {
-      return { seq: 0, marks: {} }
-    }
+    const file = join(this.d.dir, VERIFY_FILE)
+    const s = (await readDataFile(file, asObject, (raw) => saveCounter(file, maxNumber(raw, /"seq":\s*(\d+)/g)))) as Partial<State> | undefined
+    return { seq: await keptCounter(file, s?.seq ?? 0), marks: s?.marks ?? {}, ...(s?.running !== undefined ? { running: s.running } : {}) }
   }
 
   private async save(fn: (s: State) => void): Promise<void> {
     fn(this.state)
     const file = join(this.d.dir, VERIFY_FILE)
+    await saveCounter(file, this.state.seq)
     await withLock(`${file}.lock`, () => writeFileAtomic(file, JSON.stringify(this.state, null, 2)))
   }
 }

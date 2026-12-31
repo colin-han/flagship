@@ -2,12 +2,14 @@
  * 协调者能查到的内容：所有项目的任务、讨论、等用户处理的事、会话状态、计划任务，以及全局的资源与额度。
  * 全部只读；给出去之前先打码。没有运行的项目直接读看板文件。
  */
-import { copyableBody } from '@flagship/board-core'
+import { SESSION_STATUS_LABEL, sessionProblem } from '../../shared/sessionState'
+import { copyableBody, isTaskClosed, TASK_STATUS_NAME, taskStatusName } from '@flagship/board-core'
+import { effectiveReleaseBranch } from '../../shared/release'
 import type { AgentRequest } from '../../shared/agentControl'
 import { agentOpLine } from '../../shared/agentControl'
 import type { ExternalPendingCard } from '../../shared/externalMessages'
 import { AVAILABILITY_LABEL, availabilityOf, type ResourceSnapshot } from '../../shared/resources'
-import { formatWait, sessionProblem, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
+import { formatWait, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { quotaFallbackText, quotaWindowText } from '../../shared/quotaUsage'
 import { stalledForMs } from '../../shared/taskStall'
 import type { Discussion, DiscussionStatus, Phase, ProjectConfig, Scheduler, SessionRuntime, Task, TaskStatus } from '../../shared/types'
@@ -48,10 +50,7 @@ export interface QueriesDeps {
 }
 
 const STATE_TEXT: Record<OverviewProject['state'], string> = { running: '运行中', background: '后台运行', hibernated: '休眠', closed: '没有运行' }
-const TASK_TEXT: Record<TaskStatus, string> = { todo: '待派单', in_progress: '执行中', review: '待合并', rejected: '已打回', blocked: WAITING_LABEL, merged: '已合并', released: '已发布', done: '已完成', cancelled: '已取消' }
 const DISCUSSION_TEXT: Record<DiscussionStatus, string> = { 'needs-user': '等你回答', answered: '已回答', discussing: '讨论中', settled: '已定论', closed: '已关闭' }
-const SESSION_TEXT: Record<SessionRuntime['status'], string> = { busy: '忙碌', idle: '空闲', waiting: '等待中', offline: '离线', starting: '启动中', failed: '失败', dormant: '休眠' }
-const FINISHED: ReadonlySet<TaskStatus> = new Set(['merged', 'released', 'done', 'cancelled'])
 
 export const LIST_DEFAULT = 50
 export const LIST_MAX = 200
@@ -142,16 +141,16 @@ export class CoordinatorQueries {
         const waitOf = await this.waits(cfg, src, all)
         const statusOf = (t: Task): string => {
           const wait = waitOf(t)
-          return wait ? `${WAITING_LABEL} · ${wait.text}` : TASK_TEXT[t.status]
+          return wait ? `${WAITING_LABEL} · ${wait.text}` : taskStatusName(t, all, effectiveReleaseBranch(cfg) !== undefined)
         }
-        const tasks = all.filter((t) => (f.status ? t.status === f.status : !FINISHED.has(t.status)))
+        const tasks = all.filter((t) => (f.status ? t.status === f.status : !isTaskClosed(t)))
         tasks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         return this.limited(
           tasks.map((t) => `- ${cfg.slug}/${t.id} [${statusOf(t)}] ${t.priority} ${t.title}${t.assignee ? `（${this.who(cfg, src, t.assignee)}）` : ''}，更新于 ${time(t.updatedAt)}`),
           f.limit
         )
       },
-      f.status ? `没有「${TASK_TEXT[f.status]}」的任务` : '没有未完成的任务'
+      f.status ? `没有「${TASK_STATUS_NAME[f.status]}」的任务` : '没有未完成的任务'
     )
   }
 
@@ -181,11 +180,12 @@ export class CoordinatorQueries {
     const [cfg] = await this.pick(project)
     const src = this.d.source(cfg)
     const t = await src.board.getTask(id)
-    const wait = (await this.waits(cfg, src, await src.board.listTasks()))(t)
+    const all = await src.board.listTasks()
+    const wait = (await this.waits(cfg, src, all))(t)
     const meta = [
       `# ${cfg.slug}/${t.id} ${t.title}`,
       ...(src.sessions ? [] : [`（${NOT_RUNNING}）`]),
-      `状态：${wait ? WAITING_LABEL : TASK_TEXT[t.status]}，优先级 ${t.priority}，级别 ${t.level ?? '未定'}，负责人 ${this.who(cfg, src, t.assignee) || '无'}`,
+      `状态：${wait ? WAITING_LABEL : taskStatusName(t, all, effectiveReleaseBranch(cfg) !== undefined)}，优先级 ${t.priority}，级别 ${t.level ?? '未定'}，负责人 ${this.who(cfg, src, t.assignee) || '无'}`,
       `创建于 ${time(t.createdAt)}，更新于 ${time(t.updatedAt)}`,
       ...(wait ? [`在等：${wait.items.map((i) => i.text).join('；')}`] : []),
       ...(t.dependsOn?.length ? [`依赖：${t.dependsOn.join('、')}`] : []),
@@ -235,7 +235,7 @@ export class CoordinatorQueries {
             '停摆的任务（很久没有进展）',
             tasks.flatMap((t) => {
               const ms = stalledForMs(t, now)
-              return ms === undefined ? [] : [`- ${ref(t.id)} [${TASK_TEXT[t.status]}] ${t.title}（${this.who(cfg, src, t.assignee) || '没有负责人'}），已 ${formatWait(ms)} 没有更新`]
+              return ms === undefined ? [] : [`- ${ref(t.id)} [${taskStatusName(t, tasks, effectiveReleaseBranch(cfg) !== undefined)}] ${t.title}（${this.who(cfg, src, t.assignee) || '没有负责人'}），已 ${formatWait(ms)} 没有更新`]
             })
           )
         ]
@@ -251,11 +251,11 @@ export class CoordinatorQueries {
       project,
       async (cfg, src) => {
         if (!src.sessions) return [`配置了 ${cfg.sessions.length} 个会话，现在都没有启动`]
-        const tasks = (await src.board.listTasks()).filter((t) => t.assignee !== undefined && !FINISHED.has(t.status))
+        const tasks = (await src.board.listTasks()).filter((t) => t.assignee !== undefined && !isTaskClosed(t))
         return src.sessions.map((s) => {
           const own = tasks.filter((t) => t.assignee === s.name).map((t) => `${cfg.slug}/${t.id} ${t.title}`)
-          const problem = sessionProblem(s, src.expectedOffline?.has(s.name) ?? false)
-          return `- ${this.who(cfg, src, s.name)}：${SESSION_TEXT[s.status]}，模型 ${s.model}${own.length > 0 ? `，在做 ${own.join('；')}` : ''}${s.quota ? `，${s.quota.text}` : ''}${problem ? `，异常：${oneLine(problem, 200)}` : ''}`
+          const problem = sessionProblem(src.expectedOffline?.has(s.name) ? { ...s, expectedOffline: true } : s)
+          return `- ${this.who(cfg, src, s.name)}：${SESSION_STATUS_LABEL[s.status]}，模型 ${s.model}${own.length > 0 ? `，在做 ${own.join('；')}` : ''}${s.quota ? `，${s.quota.text}` : ''}${problem ? `，异常：${oneLine(problem, 200)}` : ''}`
         })
       },
       '没有会话'

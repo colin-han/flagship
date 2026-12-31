@@ -48,7 +48,7 @@
 | **发布分支** | Release Branch | | 项目设置里填的、发布到的长期分支，如 `main` | |
 | **发布临时分支** | Temporary Release Branch | `releaseTempBranch` | 发布脚本建的 `release/v<版本>`，发布完不再使用 | 发布分支（指 `release/v…` 时） |
 | **远端默认分支** | Remote Default Branch | `defaultBranch` | 远端仓库设定的默认分支 | |
-| **起点** | Start Point | | 子仓库的任务从哪个提交开始：有工作分支就是它，没有就是远端默认分支（待实现） | 基线（指这个意思时） |
+| **起点** | Start Point | | 子仓库的任务从哪个提交开始：有工作分支就是它，没有就是远端默认分支 | 基线（指这个意思时） |
 
 ## 4. 角色和会话
 
@@ -57,7 +57,7 @@
 | **会话** | Session | | 一个运行中的 Claude Code | |
 | **Architect** | Architect | | 讨论需求、做设计、拆任务的会话 | architect（在正文里）、Lead、主脑 |
 | **worker** | Worker | | 实现任务的会话 | 执行者（作名称时）、工位 |
-| **reviewer** | Reviewer | | 没打开「app 自动合并」时，负责合并的会话 | 审查者 |
+| **reviewer** | Reviewer | | 没打开「app 自动合并」、也没有子仓库时，负责合并的会话 | 审查者 |
 | **Monitor** | Monitor | | 分析监视脚本输出的会话 | 监视器、监视会话 |
 | **调研助手** | Research Assistant | `research` | 回答只读问题的一次性会话 | 调研助理、只读临时 agent |
 | **合并审查** | Merge Review | | app 合并前，核对改动有没有违背用户决定的一次性会话 | 一次性审查、评审 |

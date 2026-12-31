@@ -1,3 +1,6 @@
+import { isBusyStatus } from '../../shared/sessionState'
+import { ONE_SHOT_PROCS_DIR, recoverOneShots } from '../session/oneShotClaude'
+import { sessionViews } from './sessionViews'
 import { MERGE_DIR_NAME } from '../../shared/roles'
 import { isMergedTransition } from '../project/mergeRecord'
 import { promises as fs } from 'node:fs'
@@ -12,22 +15,29 @@ import { GitSetupError } from '../git/gitService'
 import type { FlagshipEvent, ProjectConfig, SessionRuntime } from '../../shared/types'
 import { createProject, sessionNamesOf } from '../project/createProject'
 import { persistSetupChat } from '../project/setupChatLog'
+import { mainBranchSetup } from '../project/mainBranchSetup'
+import { initSubRepoState } from '../project/subRepoRegistry'
+import { checkSubRepoAdd, scanSubRepos } from '../project/subRepoList'
+import { checkRepoBranch, publicCheck, realNet, type RepoBranchDeps } from '../git/repoBranch'
+import { MAIN_REPO, type RepoBranchCheck } from '../../shared/repoBranch'
+import { applySubRepoEdit, normalizeSubRepos, withFound, type SubRepoAddCheck, type SubRepoConfig } from '../../shared/subRepos'
 import { applyFixes, checkSetupRepo, checkSetupTrust, probeProviders, runPreflight, type PreflightDeps } from '../project/preflight'
 import { readFromRepo } from '../project/settingsFile'
 import { parseProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
 import { realArtifactGitDeps } from '../artifacts/artifactGit'
 import { ensureTrusted as realEnsureTrusted } from '../session/trust'
 import { resolveProfile } from '../session/modelProvider'
+import { removeSettingsFile, sessionSettingsDir, sessionSettingsPath } from '../session/settingsFile'
 import { preflightProviders, USE_DEFAULT } from '../../shared/modelProfiles'
 import type { PreflightItem, PreflightProviderProbe } from '../../shared/projectPreflight'
-import type { ApplyFixesRequest, PreflightRequest, RepoSettingsReadView } from '../../shared/ipc'
+import type { ApplyFixesRequest, PreflightRequest, RepoBranchRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
 import type { ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
-import { switchOn, visibleRuntimes } from '../../shared/roleSwitches'
+import { switchOn } from '../../shared/roleSwitches'
 import type { SetupCreateOptions } from '../mcp/setupTools'
 import { fullTestLine } from '../../shared/fullTest'
 import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './constants'
@@ -52,7 +62,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'deliver' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
 /** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
 const AGENT_MESSAGE_MS = 30_000
@@ -112,7 +122,42 @@ export class ProjectLifecycleService {
 
   /** 执行用户勾选的修复；不提交、不推送。 */
   projectApplyFixes(req: ApplyFixesRequest): Promise<string[]> {
-    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, this.preflightDeps(req.repoPath, req.modelProfile))
+    return applyFixes(req, req.fixes, { name: req.name?.trim() || 'Flagship 项目', ...(req.base ? { base: req.base } : {}) }, {
+      ...this.preflightDeps(req.repoPath, req.modelProfile),
+      mainBranch: mainBranchSetup(this.repoBranchDeps(), req, req.lastFetch === true)
+    })
+  }
+
+  /** 查工作分支用的 git；联网的那个测试里可以换掉 */
+  private repoBranchDeps(): RepoBranchDeps {
+    const { git } = this.h.deps.artifactGit ?? realArtifactGitDeps()
+    return { git, net: this.h.deps.netGit ?? realNet(git) }
+  }
+
+  repoSubRepos(repoPath: string, worktreeRoot?: string): Promise<string[]> {
+    return scanSubRepos(this.repoBranchDeps().git, { root: repoPath, ...(worktreeRoot ? { worktreeRoot } : {}) })
+  }
+
+  subRepoAddCheck(req: { repoPath: string; worktreeRoot?: string; input: string; listed: string[] }): Promise<SubRepoAddCheck> {
+    return checkSubRepoAdd(this.repoBranchDeps().git, { root: req.repoPath, ...(req.worktreeRoot ? { worktreeRoot: req.worktreeRoot } : {}) }, req.input, req.listed)
+  }
+
+  /** 联网查一个仓库的工作分支；只更新远端跟踪引用，不建分支。 */
+  async repoBranchCheck(req: RepoBranchRequest): Promise<RepoBranchCheck> {
+    const sub = req.path !== MAIN_REPO
+    return publicCheck(await checkRepoBranch(this.repoBranchDeps(), join(req.repoPath, req.path), req.branch, { sub, ...(req.remote ? { remote: req.remote } : {}), ...(req.lastFetch ? { lastFetch: true } : {}) }))
+  }
+
+  /** 新项目的子仓库列表：自动找到的全部带上；传进来的多出来的算手工添加，逐个核对，不符合就不创建。 */
+  private async newProjectSubRepos(cfg: ProjectConfig, given: readonly SubRepoConfig[] | undefined): Promise<SubRepoConfig[]> {
+    const { git } = this.repoBranchDeps()
+    const at = { root: cfg.repoPath, worktreeRoot: cfg.worktreeRoot }
+    const { list, fresh } = applySubRepoEdit(undefined, normalizeSubRepos(given ?? cfg.subRepos, cfg.mainBranch), await scanSubRepos(git, at))
+    for (const p of fresh) {
+      const c = await checkSubRepoAdd(git, at, p, list.filter((r) => r.path !== p).map((r) => r.path))
+      if (!c.ok) throw new Error(`不能添加子仓库：${c.reason}`)
+    }
+    return withFound(list, await scanSubRepos(git, at))
   }
 
   defaultWorktreeRoot(slug: string): string {
@@ -167,7 +212,7 @@ export class ProjectLifecycleService {
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
-    return this.createProject(windowId, cfg, { setupAssistantId: setupId, ...(opts.createMainBranchFrom ? { createMainBranchFrom: opts.createMainBranchFrom } : {}) })
+    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId })
   }
 
   /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
@@ -211,6 +256,11 @@ export class ProjectLifecycleService {
         }
         validateSlug(cfg.slug)
         if (this.h.contexts.has(cfg.slug)) throw new Error(`项目 ${cfg.slug} 已存在`)
+        if (opts?.remote !== undefined) cfg = { ...cfg, remote: opts.remote }
+        const found = await this.newProjectSubRepos(cfg, opts?.subRepos)
+        cfg = { ...cfg, subRepos: found }
+        if (found.length === 0) delete cfg.subRepos
+        const lastFetch = opts?.lastFetch ?? []
         // 上下文里的配置必须已带 worker 编号与显示名（createProject 里也会补，这里先补一遍保证 ctx.cfg 与落盘一致）
         const ids = fillMissingIdentities(cfg)
         const ctx = this.h.contexts_.buildContext({ ...cfg, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId })
@@ -219,11 +269,13 @@ export class ProjectLifecycleService {
           store: this.h.store,
           boardFor: () => ctx.board,
           setup: this.h.setup,
+          mainBranch: mainBranchSetup(this.repoBranchDeps(), cfg, lastFetch.includes(MAIN_REPO)),
           // 全部校验、保存与提示词写出成功后才在本窗口打开新项目并启动团队。
           sessionsFor: () => ({
             reconcile: async (setupResults) => {
               // 创建对话留档（TK-520）：项目文件都已写成功（失败回滚不会走到这里）、窗口切到新项目之前写，主入口一打开就能读到；写失败只记日志，不影响创建
               if (chatLog) await persistSetupChat(this.h.deps.paths.projectDir(cfg.slug), chatLog, (e) => console.error(`[项目] 项目 ${cfg.slug} 的创建对话留档写入失败：`, errMsg(e)))
+              await initSubRepoState(this.h.deps.paths.projectDir(cfg.slug), cfg.subRepos, lastFetch)
               // 新项目一开始就用消息数据库（TK-559）；建不成时照常使用文件，下次打开再试
               await openTimeline(this.h.deps.paths.projectDir(cfg.slug))
                 .then((notes) => this.reportTimeline(ctx, notes))
@@ -248,7 +300,7 @@ export class ProjectLifecycleService {
         return { ok: true }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
-        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message, ...(e.bases ? { baseBranches: e.bases.branches, ...(e.bases.suggested !== undefined ? { suggestedBase: e.bases.suggested } : {}) } : {}) }
+        if (e instanceof GitSetupError) return { ok: false, code: e.code, branch: e.branch, message, ...(e.remotes ? { remotes: e.remotes } : {}), ...(e.bases ? { baseBranches: e.bases.branches, ...(e.bases.suggested !== undefined ? { suggestedBase: e.bases.suggested } : {}) } : {}) }
         // 非预期失败：记录堆栈便于排查（错误对象不含令牌等敏感值）。
         console.error(`[项目] 创建项目 ${cfg.slug} 失败：`, e instanceof Error ? (e.stack ?? message) : message)
         return { ok: false, message }
@@ -506,7 +558,10 @@ export class ProjectLifecycleService {
     const slug = ctx.cfg.slug
     let starting: Promise<void>
     // app 自动合并（TK-557）：先结束上次留下的进程、补上没记录的合并；没有遗留时什么也不做
+    // 审查、验证等一次性 agent 可能还在合并目录里读文件，先结束
+    await recoverOneShots(join(ctx.dir, ONE_SHOT_PROCS_DIR)).catch((e: unknown) => console.error(`[一次性 agent] 项目 ${slug} 清理残留进程失败：`, errMsg(e)))
     await ctx.appMerge.recover().catch((e: unknown) => console.error(`[app 合并] 项目 ${slug} 恢复失败：`, errMsg(e)))
+    await this.h.setup.recover(slug).catch((e: unknown) => console.error(`[初始化] 项目 ${slug} 清理残留进程失败：`, errMsg(e)))
     try {
       // 先确认在线会话（休眠 / 手动停止的保持原状）；需要拉起的会话在 starting 里后台启动（TK-227）
       starting = (await ctx.sessions.reconcileStaged()).starting
@@ -539,7 +594,7 @@ export class ProjectLifecycleService {
     this.activate(ctx)
     this.h.deps.host.onWindowProject(windowId, ctx.cfg)
     this.h.deps.host.send(windowId, IPC_PUSH.projectChanged, ctx.cfg)
-    this.h.deps.host.send(windowId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+    this.h.deps.host.send(windowId, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     if (slug === this.h.selfProject) {
       this.h.deps.host.send(windowId, IPC_PUSH.updateStatus, this.h.updater.state)
       void this.h.updater.refresh()
@@ -567,7 +622,7 @@ export class ProjectLifecycleService {
     if (ctx) {
       this.h.deps.host.onWindowProject(newId, ctx.cfg)
       this.h.deps.host.send(newId, IPC_PUSH.projectChanged, ctx.cfg)
-      this.h.deps.host.send(newId, IPC_PUSH.sessions, visibleRuntimes(ctx.cfg, ctx.sessions.list()))
+      this.h.deps.host.send(newId, IPC_PUSH.sessions, sessionViews(ctx, ctx.sessions.list()))
     }
     this.broadcastRunning()
     this.h.windowState.saveState()
@@ -640,17 +695,18 @@ export class ProjectLifecycleService {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
-    // 初始化脚本结束后再补齐登记过的子仓库（TK-667）
-    void this.h.integrationSetup.catchUp(ctx).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
+    // 初始化脚本结束后再补齐子仓库（TK-667）
+    void ctx.subRepos.open().then(() => this.h.integrationSetup.catchUp(ctx)).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
     // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
-    // 有没登记的子仓库时在主入口说明一次
-    void ctx.subRepos.announce().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
+    // 子仓库列表：转换旧配置、做完没做的远端检查，有增减时提示去重新扫描
+    void ctx.subRepoList.open().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
     void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
+    void ctx.branchPush.start().catch((e: unknown) => console.error('[推送] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
       // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
@@ -666,6 +722,7 @@ export class ProjectLifecycleService {
       if (e.kind === 'task_updated' && e.ref) void ctx.appMerge.taskChanged(e.ref)
       // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
       if (isMergedTransition(e)) void ctx.subRepos.syncMounts()
+      if (isMergedTransition(e) && e.ref) void this.pushMerged(ctx, e.ref)
       // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
       if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
       // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
@@ -702,7 +759,7 @@ export class ProjectLifecycleService {
       // 后台项目也要记忙闲（运行状态页，TK-558）
       void ctx.runLog.sessions(all)
       if (!ctx.activated) return
-      const list = visibleRuntimes(ctx.cfg, all)
+      const list = sessionViews(ctx, all)
       this.h.pushProject(slug, IPC_PUSH.sessions, list)
       this.h.overview.changed()
       this.h.loadingScreen.refreshLoadingProgress(slug, list)
@@ -737,6 +794,15 @@ export class ProjectLifecycleService {
     }
   }
 
+  /** 合入主工作分支后推送（设置打开时）；子任务只是合入父任务的分支，不推。 */
+  private async pushMerged(ctx: ProjectContext, taskId: string): Promise<void> {
+    try {
+      if ((await ctx.board.getTask(taskId)).parentId === undefined) await ctx.branchPush.request()
+    } catch (e) {
+      console.error(`[推送] ${taskId} 合入后没能开始推送：`, errMsg(e))
+    }
+  }
+
   /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
   private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
     try {
@@ -755,10 +821,7 @@ export class ProjectLifecycleService {
           label: (name) => labelOfSessionName(name, ctx.cfg.sessions, ctx.sessionNames),
           byApp,
           reviewerName: () => ctx.sessionNames.reviewer,
-          deliver: (name, key, text) => {
-            this.h.wakeSession(ctx, name)
-            this.h.injectorFor(ctx, name).enqueueOnce(key, text)
-          },
+          deliver: (name, key, text, kind) => void this.h.deliver(ctx, name, key, text, kind),
           resourceBusy: () => this.h.resources.service.busyText(),
           deferForResource: async (id, reason) => {
             ctx.mergeDefer.defer(id, 'resource', reason)
@@ -788,6 +851,7 @@ export class ProjectLifecycleService {
     ctx.monitors.deactivate() // 项目关闭：kill 全部 watch 脚本（进程组）
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
+    ctx.branchPush.stop()
     ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
@@ -801,7 +865,7 @@ export class ProjectLifecycleService {
   private async confirmBusy(windowId: WindowId | undefined, slug: string, action: string): Promise<boolean> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx) return true
-    const busy = ctx.sessions.list().filter((s) => s.status === 'busy' || s.status === 'starting').map((s) => s.name)
+    const busy = ctx.sessions.list().filter((s) => isBusyStatus(s.status)).map((s) => s.name)
     if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
@@ -847,6 +911,7 @@ export class ProjectLifecycleService {
       }
       this.deactivate(ctx)
       await ctx.appMerge.stopped()
+      await ctx.branchPush.settled()
       await ctx.fullTest.stopped()
       await ctx.research.stopped()
       await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
@@ -968,6 +1033,7 @@ export class ProjectLifecycleService {
         if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
+        this.removeSessionSettings(cfg)
         const ops = { ...this.archiveOps(cfg, 'archive'), ...(opts.discard ? { discard: opts.discard } : {}) }
         // 归档记录写进事件日志（随数据一起打包，恢复后时间线里能看到）
         await new EventLog(ops.projectDir)
@@ -1082,6 +1148,12 @@ export class ProjectLifecycleService {
    * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
    * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
    */
+  /** 归档、删除后会话不会再用原来的参数重启：删掉带密钥的设置文件（settingsFile.ts）。 */
+  private removeSessionSettings(cfg: ProjectConfig): void {
+    const dir = sessionSettingsDir(this.h.deps.paths.dataDir)
+    for (const s of cfg.sessions) removeSettingsFile(sessionSettingsPath(dir, this.h.deps.paths.sessionName(cfg.slug, s.role)))
+  }
+
   async deleteProject(windowId: WindowId, slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult> {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
@@ -1093,6 +1165,7 @@ export class ProjectLifecycleService {
       if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
     }
     const { failed } = await this.closeNow(slug)
+    this.removeSessionSettings(cfg)
     closeTimeline(this.h.deps.paths.projectDir(slug))
     const report = await this.h.windowState.serial(() => cleanupProject(this.h.deps.paths.dataDir, cfg, opts, this.h.deps.gitDeps))
     const skipped = report.items.filter((i) => !i.ok)

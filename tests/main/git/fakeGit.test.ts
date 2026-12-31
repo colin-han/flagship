@@ -56,7 +56,7 @@ function play(root: string, steps: readonly Step[], git: (cwd: string, args: str
     }
     const input = !Array.isArray(s) && 'input' in s ? s.input : undefined
     const [dir, args] = Array.isArray(s) ? ['.', s] : ['in' in s ? s.in : '.', s.git]
-    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root)), n, input)
+    const r = git(join(root, 'repo', dir), args.map((a) => a.replaceAll('<root>', root).replace('<head>', () => git(join(root, 'repo', dir), ['rev-parse', 'HEAD'], n).out.trim())), n, input)
     return `${dir}$ git ${args.join(' ')}\n[${r.code}] ${r.out}${r.code === 0 ? '' : `\n! ${firstLine(r.err)}`}`.replaceAll(root, '<root>')
   })
   const files: string[] = []
@@ -138,8 +138,27 @@ describe('假 git 与真 git 结果一致', () => {
       g('branch'), g('branch --list', 'feat/*'), g('rev-list --count main..dev'), g('rev-list --left-right --count main...dev'), g('rev-list main..dev'), g('merge-base main dev'), g('merge-base --is-ancestor main dev'), g('merge-base --is-ancestor dev main'),
       g('for-each-ref --format=%(refname:short)%09%(objectname) refs/heads'), g('for-each-ref --contains dev --format=%(refname) refs/heads'),
       g('branch -d dev'), g('branch -D dev'), g('branch -D dev'), g('branch -D main'), g('switch -q --detach HEAD'), g('branch --show-current'), g('rev-parse --abbrev-ref HEAD'), g('symbolic-ref -q HEAD'), g('switch -q main'), g('symbolic-ref --short HEAD'),
-      g('update-ref refs/keep/a HEAD'), g('update-ref refs/keep/a HEAD nope'), g('rev-parse refs/keep/a'), g('update-ref -d refs/keep/a'), g('rev-parse --verify -q refs/keep/a'), g('branch -m main trunk'), g('branch --show-current'),
+      g('update-ref refs/keep/a HEAD'), g('update-ref refs/keep/a HEAD nope'), g('rev-parse refs/keep/a'), g('update-ref refs/keep/a HEAD 0000000000000000000000000000000000000000'), g('update-ref -d refs/keep/a'), g('update-ref refs/keep/b HEAD 0000000000000000000000000000000000000000'), g('rev-parse refs/keep/b'), g('update-ref -d refs/keep/b'), g('rev-parse --verify -q refs/keep/a'), g('branch -m main trunk'), g('branch --show-current'),
       g('config user.x v'), g('config user.x'), g('config --unset user.x'), g('config user.x'), g('branch --no-track other trunk'), g('switch --quiet --detach'), g('branch --show-current'), g('switch -q trunk'), g('switch nope'), g('checkout nope'), g('rev-parse --abbrev-ref @{upstream}')
+    ])
+  })
+
+  it('远端：列出、只查指定的引用、拉取指定分支、目录被记成 submodule', () => {
+    compare([
+      ...start,
+      g('remote'), g('init -q -b trunk ../up'), at('../up', 'commit -q --allow-empty -m', '远端'), at('../up', 'branch work'), at('../up', 'branch a/work'),
+      g('remote add origin <root>/up'), g('remote add backup <root>/none'), g('remote add origin x'), g('remote'),
+      g('ls-remote --symref origin HEAD refs/heads/work'), g('ls-remote --symref origin HEAD refs/heads/nope'), g('ls-remote --symref backup HEAD refs/heads/work'),
+      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/work:refs/remotes/origin/work +refs/heads/trunk:refs/remotes/origin/trunk'),
+      g('fetch --quiet --no-tags --no-recurse-submodules origin +refs/heads/nope:refs/remotes/origin/nope'),
+      g('fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules ../up +refs/heads/*:refs/x/heads/* +refs/tags/*:refs/x/tags/* +HEAD:refs/x/HEAD'), g('for-each-ref refs/x/'), g('fetch --quiet --no-tags --no-recurse-submodules backup +refs/heads/work:refs/remotes/backup/work'),
+      g('for-each-ref'), g('symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk'), g('symbolic-ref -q refs/remotes/origin/HEAD'), g('rev-parse --verify --quiet refs/remotes/origin/HEAD'),
+      g('branch --no-track work refs/remotes/origin/work'), g('config branch.work.remote origin'), g('config branch.work.merge refs/heads/work'), g('rev-parse --abbrev-ref work@{upstream}'),
+      g('commit -q --allow-empty -m', '本地'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'), g('rev-parse refs/remotes/origin/made'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'),
+      g('commit -q --allow-empty -m', '又一个'), g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/made'), at('../up', 'log --format=%s made'),
+      g('push --no-follow-tags --no-recurse-submodules origin <head>:refs/heads/work'), at('../up', 'for-each-ref refs/heads'), g('push --no-follow-tags --no-recurse-submodules backup <head>:refs/heads/work'),
+      g('init -q libs/sub'), at('libs/sub', 'commit -q --allow-empty -m', 'sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree'),
+      g('update-index --add --cacheinfo', '160000,1111111111111111111111111111111111111111,libs/sub'), at('libs/sub', 'rev-parse --path-format=absolute --show-toplevel --git-common-dir --show-superproject-working-tree')
     ])
   })
 
@@ -165,6 +184,20 @@ describe('假 git 与真 git 结果一致', () => {
     ])
   })
 
+  it('变基：重放、变空的丢掉、冲突后中止', () => {
+    const off = ['updateRefs', 'autoStash', 'rebaseMerges', 'autoSquash'].flatMap((k) => ['-c', `rebase.${k}=false`])
+    const rebase = (...more: string[]): string[] => [...off, 'rebase', '--quiet', ...more]
+    compare([
+      ...start,
+      g('switch -q -c t1'), put('a.txt', lines(12, { 1: 't1' })), g('commit -q -am', 't1 改'), put('t1.txt', 't1\n'), g('add -A'), g('commit -q -m', 't1 加'),
+      g('switch -q -c r1'), rebase('--no-fork-point', 'main'), g('rev-parse HEAD'),
+      g('switch -q main'), put('a.txt', lines(12, { 12: 'main' })), g('commit -q -am', 'main 前进'),
+      g('switch -q r1'), rebase('--no-fork-point', 'main'), g('log --format=%H%x20%P%x20%s'), g('status --porcelain=v2 --branch'), g('branch'), g('rev-parse t1'),
+      g('switch -q -c c1 t1'), put('a.txt', lines(12, { 1: 't1', 12: 'c1' })), g('commit -q -am', 'c1 冲突'), rebase('--no-fork-point', 'main'), g('diff --name-only --diff-filter=U -z'), g('branch --show-current'), g('rebase --abort'), g('branch --show-current'), g('status --porcelain'), g('log --format=%s'), g('rebase --abort'),
+      g('switch -q -c same t1~2'), put('a.txt', lines(12, { 12: 'main' })), g('commit -q -am', '和 main 一样'), rebase('--no-fork-point', 'main'), g('rev-parse HEAD main'), g('status --porcelain')
+    ])
+  })
+
   it('worktree：新建、列出、占用、登记残留、删除', () => {
     compare([
       ...start,
@@ -174,7 +207,11 @@ describe('假 git 与真 git 结果一致', () => {
       { del: '../wt/two' }, g('worktree list --porcelain'), g('worktree add ../wt/two main'), g('worktree prune'), g('worktree list --porcelain'), g('worktree add ../wt/two'), g('worktree remove --force --force ../wt/two'), g('worktree remove ../wt/none'), g('worktree remove .'),
       g('worktree add -q ../wt/three'), g('worktree move ../wt/three ../wt/four'), g('worktree list --porcelain'), at('../wt/four', 'status --porcelain=v2 --branch'),
       // 目录被直接改名：登记还是旧位置，repair 补上
-      { from: '../wt/four', to: '../wt/five' }, g('worktree list --porcelain'), g('worktree repair ../wt/five'), g('worktree repair ../wt/five'), g('worktree list --porcelain'), at('../wt/five', 'switch --quiet --detach'), g('hash-object -w a.txt docs/b.md')
+      { from: '../wt/four', to: '../wt/five' }, g('worktree list --porcelain'), g('worktree repair ../wt/five'), g('worktree repair ../wt/five'), g('worktree list --porcelain'), at('../wt/five', 'switch --quiet --detach'),
+      // 没跟踪的同名文件：不覆盖（真 git 默认会盖掉被忽略的，--no-overwrite-ignore 不会）
+      g('switch -q -c env'), put('.env', '1\n'), g('add .env'), g('commit -q -m', 'env'), g('switch -q main'), put('../wt/five/.env', '本机\n'), at('../wt/five', 'switch --quiet --no-overwrite-ignore --detach env'), at('../wt/five', 'branch --show-current'),
+      // 先不检出文件，之后按现有文件重建暂存区
+      g('worktree add --no-checkout --detach ../wt/bare main'), at('../wt/bare', 'status --porcelain'), at('../wt/bare', 'reset --quiet'), at('../wt/bare', 'status --porcelain'), g('hash-object -w a.txt docs/b.md')
     ])
   })
 

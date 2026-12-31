@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { ASSISTANT_TOOLS } from './assistantTools'
-import { secretDenyRules } from './secretPaths'
+import { readOnlyArgs } from '../session/oneShotClaude'
 
 export const RESEARCH_PROMPT = [
   '你是只读的调研助手：查清一个问题，把答案交回来。你改不了任何东西，也不能联系别人或再派人。',
@@ -19,12 +19,8 @@ export const RESEARCH_PROMPT = [
   '<needs_lead>需要负责人做决定或采取行动时写一句是什么；不需要就留空</needs_lead>'
 ].join('\n')
 
-export const researchArgs = (o: { model: string; mcpConfig: string; resume?: string }): string[] => [
-  '-p', '--model', o.model, '--system-prompt', RESEARCH_PROMPT, '--tools', 'Read,Grep,Glob', '--allowedTools', ASSISTANT_TOOLS.map((t) => `mcp__flagship__${t}`).join(','),
-  '--permission-mode', 'default', '--setting-sources', '', '--settings', JSON.stringify({ permissions: { deny: secretDenyRules() } }),
-  '--strict-mcp-config', '--mcp-config', o.mcpConfig, '--disable-slash-commands', '--output-format', 'json',
-  ...(o.resume !== undefined ? ['--resume', o.resume, '--fork-session'] : [])
-]
+export const researchArgs = (o: { model: string; mcpConfig: string; resume?: string }): string[] =>
+  readOnlyArgs({ model: o.model, system: RESEARCH_PROMPT, mcp: { config: o.mcpConfig, allowedTools: ASSISTANT_TOOLS.map((t) => `mcp__flagship__${t}`) }, keepSession: true, ...(o.resume !== undefined ? { resume: o.resume } : {}) })
 
 export interface PreviousAnswer {
   id: string

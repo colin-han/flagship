@@ -6,9 +6,10 @@ import { killPlan, scanProcesses, type ProcInfo } from '../procScan'
 import { EXEC_LOG_MS, PROC_SCAN_MIN_MS, USER } from './constants'
 import type { WindowId } from './types'
 import type { AppController } from '../appController'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /** OverloadService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type OverloadServiceHost = Pick<AppController, 'deps' | 'injectorFor' | 'requireBound'>
+export type OverloadServiceHost = Pick<AppController, 'deps' | 'deliver' | 'requireBound'>
 
 /** 系统过载、长时间运行的命令、子进程统计（TK-75 / TK-81） */
 export class OverloadService {
@@ -95,7 +96,7 @@ export class OverloadService {
       if (alive()) signal('SIGKILL')
     }, this.h.deps.proc?.killGraceMs ?? 10_000)
     timer.unref?.()
-    this.h.injectorFor(ctx, rt.name).enqueueOnce(`cmd-killed:${pid}`, `[flagship-event] 你在后台运行的命令 ${cmd.summary} 已被用户终止（运行 ${cmd.minutes} 分钟）`)
+    this.h.deliver(ctx, rt.name, `cmd-killed:${pid}`, `${FLAGSHIP_EVENT} 你在后台运行的命令 ${cmd.summary} 已被用户终止（运行 ${cmd.minutes} 分钟）`, 'notice')
     await ctx.events.append({ actor: USER, kind: 'session_status', ref: rt.name, text: `已终止 ${rt.name} 下的命令 ${cmd.summary}（运行 ${cmd.minutes} 分钟）` }).catch(() => undefined)
     return { ok: true }
   }

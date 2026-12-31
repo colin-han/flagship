@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { isRunningStatus, isWritableStatus } from '../../shared/sessionState'
 import { join } from 'node:path'
 import {
   cleanBody,
@@ -25,6 +25,7 @@ import {
 import type { AgentListEntry, SessionStatus } from '../../shared/types'
 import { writeFileAtomic } from '../store/atomicFile'
 import { wrapInput } from '../project/triageBridge'
+import { asObject, readDataFile } from '../store/dataFile'
 
 export const STATE_FILE = 'external-messages.json'
 /** 命令最多等这么久看能不能写入；等不到就回「已排队」（命令整体上限 5 秒） */
@@ -111,8 +112,6 @@ export interface ExternalMessageDeps {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const WRITABLE = new Set(['idle', 'busy'])
-const GONE = new Set<SessionStatus>(['dormant', 'offline', 'failed'])
 
 /** 从 pid 沿父进程向上走，返回第一个命中 hits 的进程号。 */
 export function ancestorIn(pid: number, parents: ReadonlyMap<number, number>, hits: ReadonlySet<number>): number | undefined {
@@ -150,15 +149,15 @@ export class ExternalMessageService {
   }
 
   async start(): Promise<void> {
-    const raw = await readFile(join(this.deps.dataDir, STATE_FILE), 'utf8').catch(() => undefined)
-    if (raw !== undefined) {
-      try {
-        const f = JSON.parse(raw) as Partial<StateFile>
+    try {
+      const f = (await readDataFile(join(this.deps.dataDir, STATE_FILE), asObject)) as Partial<StateFile> | undefined
+      if (f) {
         this.state = { sources: f.sources ?? [], queue: f.queue ?? [], reminders: f.reminders ?? [], ...(f.cliTarget ? { cliTarget: f.cliTarget } : {}) }
         this.nextId = Math.max(0, ...this.state.queue.map((q) => q.id)) + 1
-      } catch {
-        this.log(`${STATE_FILE} 不是合法 JSON，按空状态处理（所有来源需重新确认）`)
       }
+    } catch (e) {
+      // 不拦住启动：本次按空状态运行，保存会被拒绝，原文件不动
+      this.log(errMsg(e))
     }
     this.schedule()
   }
@@ -201,7 +200,7 @@ export class ExternalMessageService {
     if (refused) return { code: refused.code, message: refused.message, sessions: [] }
     const sessions = targets.map((t): ExternalSessionInfo => {
       const e = alive ? entryOf(t, alive) : undefined
-      const status = e ? (e.status ?? t.status) : alive && !GONE.has(t.status) ? 'offline' : t.status
+      const status = e ? (e.status ?? t.status) : alive && isRunningStatus(t.status) ? 'offline' : t.status
       return { project: t.project, projectName: t.projectName, name: t.label, ...(t.id ? { id: t.id } : {}), role: t.role, status, pid: (alive ? e?.pid : t.pid) ?? null }
     })
     return { code: EXIT.ok, sessions }
@@ -383,8 +382,8 @@ export class ExternalMessageService {
     // 便宜的条件先判断：读一次会话列表要启动 claude CLI，不必要就不读
     const candidates = this.pendingSessions().filter((s) => {
       const t = targets.get(s)
-      if (!t || GONE.has(t.status)) return false
-      if (!this.force.has(s) && !WRITABLE.has(t.status)) return false
+      if (!t || !isRunningStatus(t.status)) return false
+      if (!this.force.has(s) && !isWritableStatus(t.status)) return false
       return !this.deps.userTyping(s) && this.deps.ready(s)
     })
     if (candidates.length === 0) return
@@ -392,7 +391,7 @@ export class ExternalMessageService {
     for (const s of candidates) {
       this.force.delete(s)
       const e = entryOf(targets.get(s) as ExternalTarget, alive)
-      if (!e || !WRITABLE.has(e.status ?? '')) continue
+      if (!e || !isWritableStatus(e.status)) continue
       if (e.status === 'busy' && this.deps.now() - startedMs(e) < STARTUP_HOLD_MS) continue
       if (await this.deps.dialogOpen(s)) continue
       // 以上有等待：写之前再确认一次，之后到写完全部是同步的
@@ -523,7 +522,7 @@ function entryOf(t: ExternalTarget, alive: readonly AgentListEntry[]): AgentList
 }
 
 function isGone(t: ExternalTarget, alive: AgentListEntry[] | undefined): boolean {
-  return alive ? entryOf(t, alive) === undefined : GONE.has(t.status)
+  return alive ? entryOf(t, alive) === undefined : !isRunningStatus(t.status)
 }
 
 function startedMs(e: AgentListEntry): number {

@@ -1,4 +1,5 @@
-import { needsConfirm } from '@flagship/board-core'
+import { needsConfirm, TASK_STATUSES, isTaskUnstarted } from '@flagship/board-core'
+import { waitLookup, type TaskWait } from '../../shared/taskWait'
 import type { ResearchStartInput } from '../research/researchService'
 import { freeBranchName } from '../git/branchName'
 import { mainClaimText, mainTag, mainTaskLines } from './mainTaskText'
@@ -35,7 +36,7 @@ import { resolveRejectionReason, truncateCheckOutput } from '../../shared/reject
 import { describeReport, type RestartReport } from '../../shared/restartPlan'
 import type { Discussion, Phase, ProjectConfig, Rejection, Task, TaskStatus } from '../../shared/types'
 import { MODEL_SLOTS, type ModelProfiles, type ModelSlot, type ModelSlotSpec } from '../../shared/modelProfiles'
-import { type BoardStore, slugify, waitingText } from '../store/boardStore'
+import { type BoardStore, slugify } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
 import type { SessionManager } from '../session/sessionManager'
 import { type MemoryStore, MemoryConflictError } from '../store/memoryStore'
@@ -51,7 +52,7 @@ import { isConditionId } from '../../shared/conditionResources'
 import type { Scheduler } from '../../shared/types'
 import { DEFER_REASON_LABEL, staleLandingText, type DeferReason, type PendingLanding } from '../project/mergeNotice'
 import type { LandingResult } from '../git/reviewLanding'
-import { recordMerged, withWaiver } from '../project/mergeRecord'
+import { recordMerged } from '../project/mergeRecord'
 import type { SubRepoService } from '../project/subRepoService'
 import { SUB_REPO_STATE_LABEL } from '../../shared/subRepos'
 import { discussionConclusion } from '../project/discussionTaskSync'
@@ -126,7 +127,7 @@ export interface ToolContext {
   /** 合并 / 标记完成前的把关（本机看板 D-10 / TK-62）：任务关联着开着的讨论时，负责人必须先在其中一条里回复过，否则抛错（信息里写明怎么做）。缺省时不把关 */
   discussionGate?: (taskId: string, action: 'merge_request' | 'task_update') => Promise<void>
   /** 子仓库（docs/requirements/multi-repo.md）：请求合并时记录改动，登记「已合并」前核对；缺省时只看主仓库 */
-  subRepos?: Pick<SubRepoService, 'collect' | 'gate' | 'view'>
+  subRepos?: Pick<SubRepoService, 'collect' | 'gate' | 'view'> & Partial<Pick<SubRepoService, 'prepareClaim'>>
   /** 任意仓库（根仓库 + 嵌套子仓库）里是否已有该本地分支（TK-202：分支撞名检测；缺省视为都不存在） */
   branchExists?: (branch: string) => Promise<boolean>
   /** 项目附件目录（TK-225：images 附图复制到这里）；缺省不支持附图 */
@@ -216,17 +217,7 @@ const DISCUSSIONS_HELP =
 const discussionsInput = z.array(z.string()).optional().describe('关联的讨论 D-n 列表；task_update 时整体替换，空数组清除')
 const QUICK_HELP = '标记为「确认」类（D-98）：一次性、独立、一张表单问完、答完不再追问；定论后立即归档。拿不准不要标；绑定文件的讨论恒为「文档」。之后你再发带问题的提问评论、或用户在答复之外追加文字，会自动升级为普通讨论'
 const QUESTIONS_HELP = '结构化选择题（界面渲染成可点选的表单；默认全部题必答，可以不答的问题标 optional: true）。有选择题时用它，不要只写“回复编号”'
-const taskStatus = z.enum([
-  'todo',
-  'in_progress',
-  'review',
-  'rejected',
-  'blocked',
-  'merged',
-  'released',
-  'done',
-  'cancelled'
-])
+const taskStatus = z.enum(TASK_STATUSES)
 /** task_update 可设置的状态：released 只能由 app 根据 git 事实触发。 */
 const updatableStatus = taskStatus.exclude(['released'])
 
@@ -241,18 +232,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   const mode = (): RunMode => ctx.runMode?.() ?? DEFAULT_RUN_MODE
   const { board, events, session } = ctx
   /** 登记「已合并」前核对子仓库；没合入的抛错并写明是哪个。 */
-  const assertSubReposMerged = async (t: Task, waiver?: string): Promise<void> => {
-    const missing = await ctx.subRepos?.gate(t, waiver !== undefined ? { waiver } : {})
+  const assertSubReposMerged = async (t: Task): Promise<void> => {
+    const missing = await ctx.subRepos?.gate(t)
     if (missing !== undefined) throw new Error(missing)
-  }
-  /** 放行理由：只有 reviewer 能写，不能为空；与子仓库无关的任务不接受。 */
-  const checkedWaiver = (t: Task, merged: boolean, raw: string | undefined): string | undefined => {
-    if (raw === undefined) return undefined
-    if (!merged) throw new Error('subRepoWaiver 只在 merged=true 时使用')
-    if (callerRole() !== 'reviewer') throw new Error('只有 reviewer 可以放行子仓库的核对')
-    if (raw.trim() === '') throw new Error('subRepoWaiver 必须写明放行的理由')
-    if (!ctx.project.subRepos?.length && !t.subRepoChanges?.length) throw new Error('本项目没有登记子仓库，不需要 subRepoWaiver')
-    return raw.trim()
   }
   const subRepoLines = async (t: Task): Promise<string> => {
     const list = (await ctx.subRepos?.view(t)) ?? []
@@ -864,6 +846,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       })
   )
 
+  /** 等待原因与界面同一份判断（shared/taskWait.ts） */
+  const waits = async (tasks: readonly Task[], discussions: readonly Discussion[]): Promise<(t: Task) => TaskWait | undefined> =>
+    waitLookup({ now: Date.now(), project: ctx.resources?.project ?? null, tasks, discussions, phases: await board.listPhases(), resources: ctx.resources?.snapshot() ?? null })
+
   server.registerTool(
     'task_list',
     {
@@ -877,13 +863,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const full = await board.listTasks(status)
         const list = since === undefined ? full : full.filter((t) => Date.parse(t.updatedAt) > since)
         const all = status === undefined ? full : await board.listTasks()
-        const discussions = list.some((t) => t.status === 'blocked') ? await board.listDiscussions() : []
+        const discussions = list.some(isTaskUnstarted) ? await board.listDiscussions() : []
+        const waitOf = await waits(all, discussions)
         return list.length === 0
           ? '（无任务）'
           : list
               .map(
                 (t) =>
-                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${t.status === 'blocked' ? `（挂起：${blockedSummary(t, all, discussions)}）` : ''}`
+                  `- ${t.id} [${t.status}] ${t.priority} ${t.title}${mainTag(t, all)}${t.phase ? ` [${t.phase}]` : ''}${t.dependsOn?.length ? ` ${dependencyLabel(t, all)}` : ''}${t.assignee ? `（${labelOf(t.assignee)}）` : ''}${t.selfAssigned ? '（architect 自己执行）' : ''} ${levelText(t)}${t.schedule ? `（每天时段 ${t.schedule.window}${t.schedule.tz ? ` ${t.schedule.tz}` : ''}）` : ''}${t.pausedReason ? `（已暂停：${t.pausedReason}${t.notBefore ? `；${t.notBefore} 之前不派` : ''}）` : ''}${waitSuffix(t, waitOf(t), all, discussions)}`
               )
               .join('\n')
       })
@@ -910,7 +897,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (t.subRepoChanges?.length) lines.push(await subRepoLines(t))
         if (t.schedule) lines.push(`每天时段：${t.schedule.window}${t.schedule.tz ? `（${t.schedule.tz}）` : '（本机时区）'}，窗口外不派单；窗口结束时 app 会通知负责人暂停${t.schedule.skipUntil && Date.parse(t.schedule.skipUntil) > Date.now() ? `；用户要求跳过本次等待，${t.schedule.skipUntil} 前视为在时段内` : ''}`)
         if (t.pausedReason) lines.push(`已暂停：${t.pausedReason}${t.notBefore ? `（${t.notBefore} 之前不派）` : ''}`)
-        if (t.status === 'blocked') lines.push(`挂起：${blockedSummary(t, await board.listTasks(), await board.listDiscussions())}${waitingFor(t).resources.length > 0 ? `（${mutexWaitOf(ctx.resources, t.id) ?? conditionWaitOf(ctx.resources, waitingFor(t).resources) ?? '等独占申请'}；轮到时由 app 自动解除）` : waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
+        const waiting = isTaskUnstarted(t) ? { tasks: await board.listTasks(), discussions: await board.listDiscussions() } : undefined
+        const wait = waiting ? (await waits(waiting.tasks, waiting.discussions))(t) : undefined
+        if (t.status === 'todo' && wait) lines.push(`等待中：${waitItems(wait)}`)
+        if (t.status === 'blocked' && waiting) lines.push(`挂起：${blockedSummary(t, wait, waiting.tasks, waiting.discussions)}${waitingFor(t).resources.length > 0 ? `（${mutexWaitOf(ctx.resources, t.id) ?? conditionWaitOf(ctx.resources, waitingFor(t).resources) ?? '等独占申请'}；轮到时由 app 自动解除）` : waitingFor(t).tasks.length + waitingFor(t).discussions.length > 0 && !waitingFor(t).reason ? '（条件全部满足后自动解除）' : '（只有原因或带原因，需手动 task_update(status="todo") 解除）'}`)
         if (t.dependsOn?.length) lines.push(dependencyLabel(t, await board.listTasks()) ?? '')
         if (t.conflicts?.length) lines.push(`冲突文件：${t.conflicts.join(', ')}`)
         const linkedIds = linkedDiscussionIds(t)
@@ -950,7 +940,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const hint = claimCommentHint(t.id, t.comments, new Set(architectName ? [deliveredTo(architectName)] : []))
         if (hint) await board.markCommentsDelivered(t.id, session).catch(() => undefined)
         const parent = t.parentId === undefined ? undefined : await board.getTask(t.parentId)
-        const reminder = conditionReminder(ctx.resources, t, 'claim')
+        // 认领已经记下；整理子仓库做不成也只是写进返回
+        const reminder = `${(await ctx.subRepos?.prepareClaim?.(t, session)) ?? ''}${conditionReminder(ctx.resources, t, 'claim')}`
         if (t.main || parent) return `已确认任务 ${t.id}（in_progress，开始执行）。${mainClaimText(t, parent, ctx.project, current.branch !== undefined)}${hint}${reminder}`
         if (current.branch) {
           return `已确认任务 ${t.id}（in_progress，开始执行），沿用已有分支：${t.branch}。请先 git switch 到该分支并合并主工作分支（git merge ${ctx.project.mainBranch}），在已有提交的基础上继续，不要重新切分支${hint}${reminder}`
@@ -1013,7 +1004,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         // 标记完成前的把关（本机看板 D-10 / TK-62）：关联着开着的讨论时，负责人要先在里面回复过
         if (status === 'done' && ctx.discussionGate) await ctx.discussionGate(id, 'task_update')
         // 手动标「已合并」同样要核对子仓库；放行只能由 reviewer 用 merge_result
-        if (status === 'merged') await assertSubReposMerged(await board.getTask(id))
+        if (status === 'merged') {
+          const cur = await board.getTask(id)
+          // 父任务要验收后由 app 合回，子任务要由 app 合进父任务分支：手动标记会绕过这两步（TK-732）
+          if ((cur.main || cur.parentId !== undefined) && cur.status !== 'merged') throw new Error(`${id} 是${cur.main ? '父任务' : '子任务'}，不能手动标为已合并：用 merge_request 请求合并`)
+          await assertSubReposMerged(cur)
+        }
         const t = await board.updateTask(id, session, {
           ...(waitFor !== undefined ? { waitFor } : {}),
           notBefore,
@@ -1418,7 +1414,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         // 子任务只是先把主线冲突的解决交上来，自己的内容还没做，不用回复
         const before = await board.getTask(taskId)
         if (ctx.discussionGate && !before.syncFix) await ctx.discussionGate(taskId, 'merge_request')
-        // 登记了子仓库的项目：查负责人目录里各子仓库改了什么，有没提交或放错分支的改动就拒绝
+        // 有子仓库的项目：查负责人目录里各子仓库改了什么，有没提交或放错分支的改动就拒绝
         const changes = await ctx.subRepos?.collect(before, session)
         const recorded = changes ?? (before.subRepoChanges !== undefined ? null : undefined)
         const t = await board.updateTask(taskId, session, { status: 'review', ...(recorded !== undefined ? { subRepoChanges: recorded } : {}) })
@@ -1480,7 +1476,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         '记录合并结果（app 随后自动通知任务负责人已合并 / 被打回及原因，TK-422）：merged=true 为验证通过（note 为非阻塞的需求一致性意见时会存为任务的审查意见），否则为驳回。' +
         'merged=true 时传 commit = 临时分支 review/TK-n-… 验证通过后的 HEAD（git rev-parse HEAD；TK-514）：app 持锁把主工作分支快进到它并删除临时分支；验证期间主工作分支前进了则拒绝（要在临时分支上合入最新主工作分支后重新验证）；发布锁 / 文档锁 / 主工作目录不干净挡住时记为暂缓，解除后 app 自动快进并记录，不用再调用。' +
         '驳回时用 reason 标明类型：conflict（合并冲突，同时传 conflicts）、checks_failed（合并前检查失败，checkOutput 传失败命令及其输出末尾，超过 8000 字符只保留尾部）、other；传了 conflicts 且未给 reason 时默认 conflict。' +
-        '登记了子仓库的项目：merged=true 时 app 先核对任务改过的子仓库都已合入各自的工作分支，缺了就拒绝并写明是哪个；用压缩提交等改变提交号的方式合入、确认内容已在的，传 subRepoWaiver=理由放行（仅 reviewer，理由记进任务进展）',
+        '有子仓库的项目：merged=true 时 app 先核对任务改过的子仓库都已合入各自的工作分支，缺了就拒绝并写明是哪个；这类任务由 app 接手合并，不用再处理',
       inputSchema: {
         taskId: z.string(),
         merged: z.boolean(),
@@ -1488,21 +1484,19 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         conflicts: z.array(z.string()).optional(),
         note: z.string().optional(),
         reason: z.enum(['conflict', 'checks_failed', 'other']).optional(),
-        checkOutput: z.string().optional(),
-        subRepoWaiver: z.string().optional()
+        checkOutput: z.string().optional()
       }
     },
-    ({ taskId, merged, commit, conflicts, note, reason, checkOutput, subRepoWaiver }) =>
+    ({ taskId, merged, commit, conflicts, note, reason, checkOutput }) =>
       guarded(async () => {
         const own = await board.getTask(taskId)
-        const waiver = checkedWaiver(own, merged, subRepoWaiver)
         if (own.parentId || own.main) throw new Error(`${taskId} 是${own.main ? '父任务' : '子任务'}，只能由 app 自动合并`)
         if (merged && commit?.trim()) {
           // TK-514：reviewer 在自己的 worktree 验证完，由 app 快进主工作分支
           if (!ctx.landMerge) throw new Error('当前环境不支持由 app 快进（不要传 commit）')
           const t = await board.getTask(taskId)
           if (t.status !== 'review') throw new Error(`${taskId} 当前是 ${t.status}，不是待合并（review）状态`)
-          const landing: PendingLanding = { commit: commit.trim(), actor: session, ...(note?.trim() ? { note: note.trim() } : {}), ...(waiver !== undefined ? { subRepoWaiver: waiver } : {}) }
+          const landing: PendingLanding = { commit: commit.trim(), actor: session, ...(note?.trim() ? { note: note.trim() } : {}) }
           const r = await ctx.landMerge(taskId, landing)
           if (r.kind === 'invalid') throw new Error(r.message)
           if (r.kind === 'stale') throw new Error(staleLandingText(r.main, r.files))
@@ -1510,7 +1504,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             await board.updateTask(taskId, session, { note: `验证通过，主工作分支快进暂缓：${r.detail}（原因解除后 app 自动快进到 ${landing.commit.slice(0, 7)} 并记录合并结果）` })
             return `${taskId} 已验证通过，但主工作分支暂时不能快进（${r.detail}）。app 已记为暂缓，原因解除后自动快进并通知负责人；你不需要再调用 merge_result，临时分支保留到快进完成，可以继续处理下一个任务`
           }
-          const detail = await recordMerged({ board, events }, session, { taskId, mergeCommit: r.commit, ...(note ? { note } : {}), ...(waiver !== undefined ? { subRepoWaiver: waiver } : {}) })
+          const detail = await recordMerged({ board, events }, session, { taskId, mergeCommit: r.commit, ...(note ? { note } : {}) })
           return `${detail}（主工作分支已快进到 ${r.commit.slice(0, 7)}${r.removed.length > 0 ? `，已删除临时分支 ${r.removed.join('、')}` : ''}）`
         }
         const rejection: Rejection | undefined = merged
@@ -1522,21 +1516,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               ...(note?.trim() ? { note: note.trim() } : {}),
               ...(checkOutput?.trim() ? { checkOutput: truncateCheckOutput(checkOutput) } : {})
             }
-        if (merged) await assertSubReposMerged(own, waiver)
+        if (merged) await assertSubReposMerged(own)
         const mergeCommit = merged ? await ctx.resolveMergeCommit?.().catch(() => undefined) : undefined
         await board.updateTask(taskId, session, {
           status: merged ? 'merged' : 'rejected',
           ...(mergeCommit ? { mergeCommit } : {}),
           conflicts: merged ? [] : (conflicts ?? []),
-          note: withWaiver(note, waiver),
-          ...(waiver !== undefined ? { subRepoWaiver: waiver } : {}),
+          note,
           ...(rejection ? { lastRejection: rejection } : {}),
           ...(merged && note?.trim() ? { reviewNote: note.trim() } : {})
         })
         const detail = merged
           ? `已合并 ${taskId}`
           : `合并 ${taskId} 被驳回，冲突文件：${(conflicts ?? []).join(', ') || '无'}`
-        await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail })
+        await events.append({ actor: session, kind: 'merge_result', ref: taskId, text: detail, action: { type: 'merge', result: merged ? 'merged' : 'rejected' } })
         return detail
       })
   )
@@ -1714,7 +1707,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (all.some((e) => e.kind === 'routed' && e.inputSeq === inputSeq && e.actor === session && parseRoute(e).target === targetName)) throw new Error(`#${inputSeq} 已经转交给 ${targetName}`)
         const original = `${input.text}${attachmentSection(input.attachments)}`
         ctx.deliverToSession(targetRole, `handoff:${inputSeq}:${me}:${targetRole}`, handoffMessage(me, reason, original))
-        await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq })
+        await events.append({ actor: session, kind: 'routed', text: `→ ${targetName}: 由 ${me} 转交，原因：${reason}`, inputSeq, action: { type: 'route', target: targetName } })
         await events.append(buildMisrouteEvent(session, { inputSeq, from: me, to: targetRole, reason, text: input.text }))
         ctx.notifyTriage?.(handoffFeedback(inputSeq, me, targetRole, reason))
         return `已把用户输入 #${inputSeq} 转交给 ${targetName}${direct ? '' : '；已反馈给 triage'}。不要再自己回答用户。`
@@ -1739,6 +1732,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           actor: session,
           kind: 'routed',
           text: `→ ${target}: ${summary}`,
+          action: { type: 'route', target },
           ...(ref ? { ref } : {}),
           ...(inputSeq !== undefined ? { inputSeq } : {})
         })
@@ -1748,9 +1742,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 }
 
 /** 挂起摘要：正在等什么 + 已满足的条件（TK-283）。 */
-function blockedSummary(t: Task, tasks: readonly Task[], discussions: readonly Discussion[]): string {
+const waitItems = (wait: TaskWait): string => wait.items.map((i) => i.text).join('；')
+
+function blockedSummary(t: Task, wait: TaskWait | undefined, tasks: readonly Task[], discussions: readonly Discussion[]): string {
   const st = waitingStatus(t, tasks, discussions)
-  const waiting = waitingText(t, { tasks, discussions })
   const done = [...st.doneTasks, ...st.doneDiscussions]
-  return `等待 ${waiting || '（无）'}${done.length > 0 ? `；已满足：${done.join('、')}` : ''}`
+  return `${wait ? waitItems(wait) : '（无）'}${done.length > 0 ? `；已满足：${done.join('、')}` : ''}`
+}
+
+/** 任务列表里的等待原因：挂起的总是写；待派单的只在确实在等什么时写。 */
+function waitSuffix(t: Task, wait: TaskWait | undefined, tasks: readonly Task[], discussions: readonly Discussion[]): string {
+  if (t.status === 'blocked') return `（挂起：${blockedSummary(t, wait, tasks, discussions)}）`
+  return wait ? `（等待中：${waitItems(wait)}）` : ''
 }

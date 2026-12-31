@@ -10,7 +10,8 @@ import { PendingInjectionStore } from '../../../src/main/project/pendingInjectio
 import { TimelineLinks } from '../../../src/main/project/timelineLinks'
 import type { AppSettings } from '../../../src/main/settings'
 import { JEV_KEY_NAME } from '../../../src/shared/jev'
-import { buildRouting, deliveredWhileBusy } from '../../../src/shared/routing'
+import { isBusyNote } from '../../../src/shared/eventAction'
+import { buildRouting } from '../../../src/shared/routing'
 import type { FlagshipEvent, ProjectConfig, SessionStatus } from '../../../src/shared/types'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -97,7 +98,7 @@ function boot(events: FlagshipEvent[] = []): Rig {
     contexts: new Map([['demo', ctx]]),
     requireBound: () => ctx,
     wakeSession: (c: ProjectContext, name: string) => void injection.wakeSession(c, name),
-    injectorFor: (c: ProjectContext, name: string) => injection.injectorFor(c, name)
+    deliver: (...a: Parameters<InjectionService['deliver']>) => injection.deliver(...a)
   } as unknown as UserInputServiceHost
   return { svc: new UserInputService(host), injection, ctx, written, events, alerts }
 }
@@ -183,7 +184,7 @@ describe('启用时间线数据库', () => {
     await rig.svc.sendUserInputTo(rig.ctx, '界面上加个暗色主题')
     await waitFor(() => expect(rig.written).toHaveLength(1))
     expect(notes).toEqual(['已送达（收件人正忙） · 由 Jev 路由，confidence 0.95'])
-    expect(deliveredWhileBusy({ summary: notes[0] as string })).toBe(true)
+    expect(isBusyNote(notes[0] as string)).toBe(true)
     expect(routed(rig)).toHaveLength(0)
   })
 })
@@ -215,7 +216,7 @@ describe('排队超时', () => {
 describe('app 事件', () => {
   it('收件人 busy 时仍排队，空闲后才写出', () => {
     const rig = boot()
-    rig.injection.injectorFor(rig.ctx, 'demo-architect').enqueueOnce('task-review', '[flagship-event] 例行走查')
+    rig.injection.injectorFor(rig.ctx, 'demo-architect').enqueueOnce('task-review', '[flagship-event] 例行走查', 'reminder')
     expect(rig.written).toHaveLength(0)
     status = 'idle'
     rig.injection.flushInjectors(rig.ctx)

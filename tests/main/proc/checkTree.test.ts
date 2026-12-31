@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runSetupCommand } from '../../../src/main/git/worktreeSetup'
-import { killLeftover, markProcess } from '../../../src/main/review/leftoverProcess'
+import { clearMarker, killLeftover, killLeftoversIn, markIn, markProcess } from '../../../src/main/review/leftoverProcess'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { waitFor } from '../../helpers/waitFor'
 
@@ -101,5 +101,47 @@ describe('检查命令的进程清理（本机看板 TK-575）', { timeout: REAL
     await done
     expect(await killLeftover(marker, tmp)).toBe(true)
     await gone(pid)
+  })
+
+  describe('多条命令的登记（直改检查、初始化脚本）', () => {
+    const marked = (hang: boolean) => {
+      const markers = join(tmp, 'procs')
+      let file = ''
+      const done = run({ onSpawn: (pid, token) => (file = markIn(markers, { pid, cwd: tmp, token })) }, hang)
+      return { markers, done, clear: () => clearMarker(file) }
+    }
+
+    it('检查：组长退出后残留靠标记结束', async () => {
+      const { markers, done } = marked(false)
+      const pid = await spawned()
+      await done
+      await killLeftoversIn(markers, 'tree')
+      await gone(pid)
+    })
+
+    it('初始化脚本还在跑：只结束它的进程组，单独成组的后台服务保留', async () => {
+      const { markers, done } = marked(true)
+      const pid = await spawned()
+      await killLeftoversIn(markers, 'group')
+      expect((await done).ok).toBe(false)
+      expect(alive(pid)).toBe(true)
+    })
+
+    it('初始化脚本已经结束：它启动的后台服务不动', async () => {
+      const { markers, done } = marked(false)
+      const pid = await spawned()
+      await done
+      await killLeftoversIn(markers, 'group')
+      expect(alive(pid)).toBe(true)
+    })
+
+    it('正常结束后清掉登记', async () => {
+      const { markers, done, clear } = marked(false)
+      const pid = await spawned()
+      await done
+      clear()
+      await killLeftoversIn(markers, 'tree')
+      expect(alive(pid)).toBe(true)
+    })
   })
 })

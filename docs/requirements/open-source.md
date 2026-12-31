@@ -16,7 +16,7 @@
 | 贡献指南 | `CONTRIBUTING.md`（中文为主，可附英文摘要）：开发环境、检查命令（`yarn lint / typecheck / test / e2e`，Volta 可选）、提交规范、公开仓库规则摘要；`.github/` 下 issue 模板（bug / feature）与 PR 模板 |
 | 行为准则 | 加 `CODE_OF_CONDUCT.md`（Contributor Covenant 2.1） |
 | 安全披露 | 加 `SECURITY.md`：**只通过 GitHub 私密安全公告（Security Advisories）报告**，不公开邮箱；行为准则的联系方式同样指向 GitHub（不留邮箱） |
-| CI | **先不加**（用户决定）。以后需要时另开讨论 |
+| CI | **先不加**（用户决定）。以后需要时另开话题 |
 | 本机假设 | 清理本机绝对路径（改为 `/repo`、`~/projects/demo` 之类占位）；排查代码与脚本里对作者环境的硬编码，陌生环境 `yarn install && yarn dev` 能跑起来；Volta 不是必需；`release.sh` 与签名在文档中标为维护者专用并说明缺证书时的行为 |
 
 ## 不在范围内

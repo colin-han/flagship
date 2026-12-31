@@ -1,3 +1,4 @@
+import { isAliveStatus } from '../shared/sessionState'
 import type { SessionStatus, Task } from '../shared/types'
 import {
   parseQuotaError,
@@ -9,6 +10,7 @@ import {
   type QuotaLimit
 } from '../shared/quota'
 import type { TranscriptApiError } from './session/contextUsage'
+import { FLAGSHIP_EVENT } from '../shared/messagePrefix'
 
 /** 限额引擎看到的一个会话（跨项目；profile 键为 `official` 或第三方 profile 名）。 */
 export interface QuotaTarget {
@@ -60,7 +62,6 @@ export interface QuotaDeps {
 export const QUOTA_RECENT_MS = 30 * 60_000
 /** 同一账号"重置时间未知"的限额反复触发时，通知至少隔这么久一次。 */
 const NOTICE_GAP_MS = 3 * 3600_000
-const ALIVE: ReadonlySet<SessionStatus> = new Set(['busy', 'idle', 'waiting'])
 
 const PROFILE_LABEL = (p: string): string => (p === 'official' ? '官方 Claude 账号' : `profile ${p}`)
 
@@ -172,10 +173,10 @@ export class QuotaEngine {
         this.syncTargetBadge(t, lim)
         if (lim) {
           // 限额期间被手动启动 / 恢复起来的会话：同样休眠，不白白报错
-          if (ALIVE.has(t.status) && !lim.sessions.some((s) => s.slug === t.slug && s.role === t.role)) await this.sleepSession(lim, t)
+          if (isAliveStatus(t.status) && !lim.sessions.some((s) => s.slug === t.slug && s.role === t.role)) await this.sleepSession(lim, t)
           continue
         }
-        if (!ALIVE.has(t.status) || !t.sessionId || !t.cwd) continue
+        if (!isAliveStatus(t.status) || !t.sessionId || !t.cwd) continue
         const err = await this.deps.readError(t)
         if (!err) continue
         const at = err.at ? Date.parse(err.at) : NaN
@@ -204,7 +205,7 @@ export class QuotaEngine {
     const mine = this.deps.targets().filter((t) => t.profile === profile)
     const slept: QuotaTarget[] = []
     for (const t of mine) {
-      if (ALIVE.has(t.status) && (await this.sleepSession(lim, t))) slept.push(t)
+      if (isAliveStatus(t.status) && (await this.sleepSession(lim, t))) slept.push(t)
     }
     // 进行中的任务：保留在原 worker 名下并留进展记录；重置时间太远（> 6 小时，通常是每周限额）则释放给别的账号的 worker 接手
     const long = parsed.resetAt !== undefined && parsed.resetAt - now > QUOTA_LONG_MS
@@ -258,7 +259,7 @@ export class QuotaEngine {
         this.deps.wake(t)
         if (!t.isWorker) continue
         for (const task of await this.deps.activeTasks(t)) {
-          this.deps.continueTask(t, task.id, `[flagship-event] 限额已重置，继续 ${task.id}`)
+          this.deps.continueTask(t, task.id, `${FLAGSHIP_EVENT} 限额已重置，继续 ${task.id}`)
         }
       }
       // 限额期间被跳过的自动唤醒（TK-275）：目标会话没有因限额休眠（之前就空闲休眠），不在 sessions 里，这里补唤醒；积压的注入消息随 flush 投递

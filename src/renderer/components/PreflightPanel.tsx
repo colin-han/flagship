@@ -9,13 +9,18 @@ interface Props {
   disabled: boolean
   /** 预检结果变化（null = 尚无结果 / 路径为空） */
   onItems: (items: PreflightItem[] | null) => void
+  /** 远端检查的结果改写「主工作分支」一项 */
+  adjust: (items: PreflightItem[]) => PreflightItem[]
+  /** 建主工作分支时用的远端选择 */
+  remote: { remote?: string; lastFetch?: boolean }
   /** 用户改选已有分支作为主工作分支 */
   onPickMainBranch: (branch: string) => void
 }
 
 /** 新建项目预检面板（TK-210）：逐项 ✓/⚠/✗、修复建议，勾选后一键补全（不提交、不推送）。 */
-export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Props): React.JSX.Element | null {
-  const [items, setItems] = useState<PreflightItem[] | null>(null)
+export function PreflightPanel({ form, disabled, onItems, adjust, remote, onPickMainBranch }: Props): React.JSX.Element | null {
+  const [raw, setItems] = useState<PreflightItem[] | null>(null)
+  const items = raw && adjust(raw)
   const [loading, setLoading] = useState(false)
   const [skipped, setSkipped] = useState<ReadonlySet<PreflightFixId>>(new Set())
   const [base, setBase] = useState<string | undefined>()
@@ -70,7 +75,7 @@ export function PreflightPanel({ form, disabled, onItems, onPickMainBranch }: Pr
     setApplying(true)
     setMessage(null)
     try {
-      const done = await window.flagship.projectApplyFixes({ ...req, fixes, ...(chosenBase ? { base: chosenBase } : {}) })
+      const done = await window.flagship.projectApplyFixes({ ...req, ...remote, fixes, ...(chosenBase ? { base: chosenBase } : {}) })
       setMessage(done.length > 0 ? done.join('；') : '没有需要补全的内容')
       await run()
     } catch (e) {

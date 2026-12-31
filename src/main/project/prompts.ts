@@ -36,7 +36,7 @@ export interface PromptVars {
   extraPrompts?: ExtraPrompts
   /** 合并前检查（TK-421）：渲染进 reviewer / worker 提示词；缺省 = 回退说明 */
   mergeChecks?: MergeChecks
-  /** 登记的子仓库：只渲染进 reviewer / worker 提示词 */
+  /** 子仓库：只渲染进 reviewer / worker 提示词 */
   subRepos?: SubRepoConfig[]
   /** role → 对外标识（D-56）：architect / worker 为 `W-n（显示名）`，缺省用角色名 */
   identities?: Record<string, string>
@@ -219,7 +219,7 @@ export function renderPrompt(role: string, vars: PromptVars): string {
   const instr = tplName === 'monitor' ? monitorDirSection(vars.monitorDirs?.[role]) + monitorInstructionsSection(vars.monitorInstructions?.[role]) : ''
   // 合并前检查（TK-421）：角色模板之后、本项目约定之前；只给 reviewer 与 worker
   const checks = tplName === 'reviewer' || tplName === 'worker' ? neutralize(mergeChecksSection(vars.mergeChecks, tplName, vars.switches?.includes('appMerge'))) : ''
-  const subRepos = tplName === 'reviewer' || tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, tplName, vars.mainBranch)) : ''
+  const subRepos = tplName === 'worker' ? neutralize(subReposSection(vars.subRepos, vars.mainBranch)) : ''
   return `${out}${instr}${checks}${subRepos}${projectSection(role, vars, tplName === 'worker')}${memorySection(role, vars.memories?.[role] ?? '')}`
 }
 

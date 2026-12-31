@@ -1,4 +1,5 @@
 import type { FlagshipEvent } from './types'
+import { FLAGSHIP_EVENT } from './messagePrefix'
 
 /** 用户消息发出超过这个时间就不再提供"移到其他项目"，防止误点（TK-137）。 */
 export const MOVE_MAX_AGE_MS = 24 * 60 * 60 * 1000
@@ -22,4 +23,4 @@ export function movedInputs(events: readonly FlagshipEvent[]): Map<number, strin
 }
 
 /** 通知原收件人作废的注入文本。 */
-export const inputMovedNotice = (seq: number, targetName: string): string => `[flagship-event] 用户消息 #${seq} 发错了项目，已移到 ${targetName}，请忽略它，已经开始的相关工作请停下并说明`
+export const inputMovedNotice = (seq: number, targetName: string): string => `${FLAGSHIP_EVENT} 用户消息 #${seq} 发错了项目，已移到 ${targetName}，请忽略它，已经开始的相关工作请停下并说明`

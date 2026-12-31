@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { HEAVY_GIT_TIMEOUT_MS } from '../../helpers/timeouts'
 import { WorktreeSetupService } from '../../../src/main/git/worktreeSetup'
 import { APP_ACTOR, createProject, type CreateProjectDeps } from '../../../src/main/project/createProject'
+import { mainBranchSetup } from '../../../src/main/project/mainBranchSetup'
+import { realGit } from '../../../src/main/artifacts/artifactGit'
+import { realNet } from '../../../src/main/git/repoBranch'
 import { promptFilePath } from '../../../src/main/project/prompts'
 import { resolveAppPaths, type AppPaths } from '../../../src/main/paths'
 import { applyFixes, type PreflightDeps } from '../../../src/main/project/preflight'
@@ -451,5 +454,59 @@ describe('createProject', () => {
       await expect(createProject(project('newbranch'), deps(), { createMainBranchFrom: 'main' })).rejects.toThrow(/已存在/)
       expect(await branchList('newbranch')).toBe('')
     })
+  })
+})
+
+describe('创建时查远端有没有主工作分支（D-169）', () => {
+  const git0 = realGit()
+  const setup = (cfg: ProjectConfig, lastFetch = false): CreateProjectDeps => ({ ...deps(), mainBranch: mainBranchSetup({ git: git0, net: realNet(git0) }, cfg, lastFetch) })
+  const cfgOf = (): ProjectConfig => project('work')
+  let up: string
+  beforeEach(async () => {
+    up = path.join(tmp, 'up')
+    await fs.mkdir(up)
+    await git(up, 'init', '-b', 'main')
+    await git(up, 'config', 'user.name', 'Test')
+    await git(up, 'config', 'user.email', 'test@example.com')
+    await git(up, 'commit', '--allow-empty', '-m', 'up')
+    await git(repo, 'remote', 'add', 'origin', up)
+  })
+
+  it('本地没有、远端有：直接用远端的，不问从哪个分支新建；用户给了基线也以远端为准', async () => {
+    await git(up, 'branch', 'work')
+    await createProject(cfgOf(), setup(cfgOf()), { createMainBranchFrom: 'main' })
+    expect(await git(repo, 'rev-parse', 'work')).toBe(await git(up, 'rev-parse', 'work'))
+  })
+
+  it('本地和远端都没有：照旧让用户选从哪个分支新建', async () => {
+    await expect(createProject(cfgOf(), setup(cfgOf()))).rejects.toMatchObject({ code: 'BRANCH_MISSING' })
+    await createProject(cfgOf(), setup(cfgOf()), { createMainBranchFrom: 'develop' })
+    expect(await git(repo, 'rev-parse', 'work')).toBe(await git(repo, 'rev-parse', 'develop'))
+  })
+
+  it('连不上、要选远端、两边各有新提交：都不创建，什么也没改；选了按上次拉取的结果继续后可以创建', async () => {
+    await git(repo, 'remote', 'add', 'gone', path.join(tmp, 'nowhere'))
+    const gone = { ...cfgOf(), remote: 'gone' }
+    await expect(createProject(gone, setup(gone), { createMainBranchFrom: 'main' })).rejects.toMatchObject({ code: 'REMOTE_UNREACHABLE' })
+    const nope = { ...cfgOf(), remote: 'nope' }
+    await expect(createProject(nope, setup(nope))).rejects.toMatchObject({ code: 'REMOTE_CHOICE', remotes: ['gone', 'origin'] })
+    await git(repo, 'branch', 'work')
+    await git(up, 'branch', 'work')
+    await expect(createProject(cfgOf(), setup(cfgOf()))).rejects.toThrow('各有新提交')
+    expect(await exists(path.join(tmp, 'wts'))).toBe(false)
+    expect(await store.list()).toEqual([])
+    await createProject(gone, setup(gone, true))
+    expect(await exists(path.join(tmp, 'wts', 'worker-1'))).toBe(true)
+  })
+
+  it('预检补全建主工作分支：远端有就用远端的；连不上时不从基线新建', async () => {
+    const files: PreflightFixId[] = ['createMainBranch']
+    const pre = (cfg: ProjectConfig): PreflightDeps => ({ usedBy: async () => [], claude: async () => ({ available: true }), mainBranch: setup(cfg).mainBranch })
+    const gone = { ...cfgOf(), remote: 'gone' }
+    await git(repo, 'remote', 'add', 'gone', path.join(tmp, 'nowhere'))
+    await expect(applyFixes(cfgOf(), files, { name: 'Demo', base: 'main' }, pre(gone))).rejects.toThrow('连不上远端 gone')
+    expect(await git(repo, 'branch', '--list', 'work')).toBe('')
+    await git(up, 'branch', 'work')
+    expect(await applyFixes(cfgOf(), files, { name: 'Demo', base: 'main' }, pre(cfgOf()))).toEqual(['已用 origin 上的 work 建好本地分支'])
   })
 })

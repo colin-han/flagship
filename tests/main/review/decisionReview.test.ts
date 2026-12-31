@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { secretDenyRules } from '../../../src/main/session/secretPaths'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -156,6 +157,15 @@ describe('一次性审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
     expect(r.opinions).toEqual(['命名可以更清楚'])
   })
 
+  it('一起合入的子仓库：改动写成「子仓库路径/文件」，不带路径的对不上', async () => {
+    const only = (): Promise<unknown> => reviewer()({ taskId: 'TK-1', cwd: repo, base: head, head, subRepos: [{ path: 'libs/web', cwd: repo, base, head }] }, new AbortController().signal)
+    await answer(claudeResult(violationJson({ file: 'libs/web/src/export.ts' })))
+    expect(await only()).toMatchObject({ verdict: 'violation', violations: [{ file: 'libs/web/src/export.ts', line: 5 }] })
+    expect(await read('stdin')).toContain('libs/web/src/export.ts')
+    await answer(claudeResult(violationJson()))
+    expect(await only()).toMatchObject({ verdict: 'ok' })
+  })
+
   it('需求文档里的原话也算', async () => {
     await answer(claudeResult(violationJson({ quote: '导出文件必须用 UTF-8 编码', source: 'R1' })))
     const r = await run()
@@ -248,7 +258,9 @@ describe('一次性审查', { timeout: REAL_PROCESS_TIMEOUT_MS }, () => {
     expect(value('--permission-mode')).toBe('default')
     expect(value('--setting-sources')).toBe('')
     for (const f of ['--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands']) expect(args).toContain(f)
-    for (const f of ['--mcp-config', '--dangerously-skip-permissions', '--settings', '--allowedTools']) expect(args).not.toContain(f)
+    for (const f of ['--mcp-config', '--dangerously-skip-permissions', '--allowedTools']) expect(args).not.toContain(f)
+    // --settings 只用来禁读密钥文件，不带 Provider 的 env
+    expect(JSON.parse(value('--settings') ?? '')).toEqual({ permissions: { deny: secretDenyRules() } })
     expect(args.join('\n')).not.toContain('sk-secret-value')
     const env = await read('env')
     expect(env).toContain('ANTHROPIC_BASE_URL=http://127.0.0.1:1')

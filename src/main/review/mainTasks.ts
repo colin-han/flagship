@@ -1,3 +1,4 @@
+import { setTaskStatus } from '../store/taskStatus'
 import { answeredForms, CONFIRM_QUESTION_ID, entryFormKey, formatMinute, isTaskClosed, mainStepOf, parseAnswer, parseDiscussionBody, parseForm, renderFormBlock, subtasksOf, type DiscussionEntry, type FormQuestion } from '@flagship/board-core'
 import type { Discussion, Rejection, Task } from '../../shared/types'
 import type { GitResult } from '../artifacts/artifactGit'
@@ -5,6 +6,7 @@ import { parseNumstat } from '../git/taskChanges'
 import { worktreeBranches } from '../git/reviewLanding'
 import type { BoardStore } from '../store/boardStore'
 import type { EventLog } from '../store/eventLog'
+import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
  * 父任务与子任务（docs/requirements/subtasks.md）里由 app 做的两件事：
@@ -184,20 +186,20 @@ export class MainTasks {
       delete x.main.confirm
       if (choice === 'land') x.main.confirmed = { at, discussion }
       else if (choice === 'rework') {
-        x.status = 'rejected'
+        setTaskStatus(x, 'rejected', new Date(at))
         x.lastRejection = { reason: 'other', at, note: text } satisfies Rejection
-      } else x.status = 'cancelled'
+      } else setTaskStatus(x, 'cancelled', new Date(at))
       applied = true
       return true
     })
     if (!applied) return
     if (choice === 'land') return this.d.onConfirmed()
-    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回：${text}` })
+    if (choice === 'rework') await this.d.events.append({ actor: this.d.appActor, kind: 'merge_result', ref: t.id, text: `合并 ${t.id} 被驳回：${text}`, action: { type: 'merge', result: 'rejected' } })
     this.d.notifyArchitect(
       `main-confirm:${t.id}:${discussion}`,
       choice === 'rework'
-        ? `[flagship-event] ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在父任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
-        : `[flagship-event] ${t.id}《${t.title}》：${text}。父任务和没完成的子任务已取消`
+        ? `${FLAGSHIP_EVENT} ${t.id}《${t.title}》：${text}。小问题由验收的 worker 直接在父任务分支上改；需要另外开发的，用 task_create(parent="${t.id}") 加子任务，完成后会重新验收、重新问用户`
+        : `${FLAGSHIP_EVENT} ${t.id}《${t.title}》：${text}。父任务和没完成的子任务已取消`
     )
   }
 

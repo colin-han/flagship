@@ -1,3 +1,4 @@
+import { isRunningStatus } from '../shared/sessionState'
 import type { SessionStatus } from '../shared/types'
 
 /** 意外离线自动拉起（TK-193）的节奏：第一次在发现离线 10 秒后（避开正在进行的启停），之后按退避；最多 3 次。 */
@@ -104,7 +105,7 @@ export class OfflineRecoverer {
     const st = this.states.get(c.name)
     if (!st) return
     if (this.deps.isManuallyStopped(c.name)) return void this.states.delete(c.name)
-    const down = c.status === 'offline' || c.status === 'failed' || c.status === 'dormant'
+    const down = !isRunningStatus(c.status)
     if (!down) {
       // 在线：已放弃的说明用户手动处理好了，直接清；拉起成功的稳定运行一段时间后清
       if (st.gaveUp || (st.okAt !== undefined && now - st.okAt >= STABLE_MS)) this.states.delete(c.name)

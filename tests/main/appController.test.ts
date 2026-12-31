@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { RESEARCH_ACTOR } from '../../src/shared/research'
 import { enableTimeline } from '../helpers/timelineBackend'
 import { inspectBackground } from '../../src/main/controller/backgroundIdleClose'
@@ -4777,7 +4778,7 @@ describe('消息直达 Architect（TK-555）', () => {
     await controller.openProject(1, 'alpha')
     await turnOn()
     await ready('architect')
-    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步')
+    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步', 'reminder')
     await controller.sendUserInput(1, '停')
     await waitFor(() => expect(writesTo('architect')).toHaveLength(1))
     expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
@@ -4800,7 +4801,7 @@ describe('消息直达 Architect（TK-555）', () => {
     await controller.openProject(1, 'alpha')
     await ready('architect')
     const id = await askDiscussion()
-    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步')
+    controller.injection.injectorFor(ctxOf(), 'alpha-architect').enqueueOnce('ev', '[flagship-event] 走一步', 'reminder')
     await controller.replyDiscussion(1, id, '按方案 A')
     await waitFor(() => expect(writesTo('architect').some((w) => w.includes('按方案 A'))).toBe(true))
     expect(ptyWrites.some((w) => w.includes('走一步'))).toBe(false)
@@ -5003,22 +5004,97 @@ describe('app 自动合并的开关（TK-557）', () => {
     expect(ctxOf().cfg.directToArchitect).toBeUndefined() // 两个开关互不依赖
   })
 
-  it('登记子仓库与「app 自动合并」互斥，两边都写明原因；登记后写进 reviewer 与 worker 的提示词，取消后去掉', async () => {
+  it('子仓库：手工添加后写进 worker 的提示词，并改由 app 合并；移除后都恢复', async () => {
+    const repo = join(tmp, 'sub-root')
+    const lib = join(repo, 'deep/x/lib')
+    await mkdir(lib, { recursive: true })
+    for (const d of [repo, lib]) execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d })
+    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: repo })
     await controller.openProject(1, 'alpha')
     const prompt = (role: string): Promise<string> => readFile(join(ctxOf().dir, 'prompts', `${role}.md`), 'utf8')
     await expect(controller.updateProjectSettings(1, { subRepos: [{ path: '../x' }] })).rejects.toThrow('不能超出项目目录')
-    await controller.updateProjectSettings(1, { subRepos: [{ path: 'libs/web/' }] })
-    expect(ctxOf().cfg.subRepos).toEqual([{ path: 'libs/web' }])
-    expect(await prompt('reviewer')).toContain('先合子仓库，后登记')
+    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x' }] })).rejects.toThrow('不是独立的 git 仓库')
+    await controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x/lib/', checks: ['make check'] }] })
+    expect(ctxOf().cfg.subRepos).toEqual([{ path: 'deep/x/lib', manual: true, checks: ['make check'] }])
+    expect(await prompt('reviewer')).not.toContain('## 子仓库（项目设置）')
+    expect([await roles(), ctxOf().appMerge.view().enabled]).toEqual([ROLES.filter((r) => r !== 'reviewer'), true]) // 不用先设合并检查
     expect(await prompt('worker-1')).toContain('同名任务分支')
     expect(await prompt('architect')).not.toContain('## 子仓库（项目设置）')
-    await expect(controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })).rejects.toThrow('登记了子仓库的项目不能打开「app 自动合并」')
     await controller.updateProjectSettings(1, { subRepos: [] })
     expect(ctxOf().cfg.subRepos).toBeUndefined()
-    expect(await prompt('reviewer')).not.toContain('## 子仓库（项目设置）')
-    await controller.updateProjectSettings(1, { appMerge: true, mergeChecks: checks })
-    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'libs/web' }] })).rejects.toThrow('打开了「app 自动合并」的项目不能登记子仓库')
-    expect(ctxOf().cfg.subRepos).toBeUndefined()
+    expect(await prompt('worker-1')).not.toContain('## 子仓库（项目设置）')
+    expect([await roles(), ctxOf().appMerge.view().enabled]).toEqual([ROLES, false])
+  })
+
+  it('升级前就有子仓库、由 reviewer 合并的：第一次打开时改由 app 合并，reviewer 做完手上的再停；不看它有没有自己的 worktree', async () => {
+    const repo = join(tmp, 'sub-root')
+    const lib = join(repo, 'libs/web')
+    await mkdir(lib, { recursive: true })
+    for (const d of [repo, lib]) execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d })
+    const store = new ProjectStore(paths)
+    const cfg = await store.get('alpha')
+    if (!cfg) throw new Error('no cfg')
+    await store.save({ ...cfg, repoPath: repo, subRepos: [{ path: 'libs/web' }], sessions: cfg.sessions.map((s) => (s.role === 'reviewer' ? { ...s, cwd: 'integration' as const } : s)) })
+    await controller.openProject(1, 'alpha')
+    const switched = async (): Promise<number> => (await controller.listEvents(1)).filter((e) => e.text.startsWith('已打开「app 自动合并」')).length
+    await waitFor(async () => expect(await switched()).toBe(1))
+    expect(await roles()).toEqual(ROLES.filter((r) => r !== 'reviewer'))
+    expect(ctxOf().cfg.appMerge).toBeUndefined() // 用户自己的开关不动
+    // 只在第一次切换
+    await ctxOf().subRepoList.open()
+    expect(await switched()).toBe(1)
+    // 关不掉：开关只记下用户的选择
+    await controller.updateProjectSettings(1, { appMerge: true })
+    await controller.updateProjectSettings(1, { appMerge: null })
+    expect([ctxOf().appMerge.view().enabled, await switched()]).toEqual([true, 1])
+  })
+
+  it('合入后推送工作分支：默认不推；打开后合入主工作分支才推，子任务合入父任务分支不推；直改合入也推', async () => {
+    const repo = join(tmp, 'push-repo')
+    const up = join(tmp, 'push-up')
+    for (const d of [repo, up]) await mkdir(d)
+    const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    git(repo, 'init', '-q', '-b', 'main')
+    git(up, 'init', '-q', '-b', 'other')
+    git(repo, 'config', 'user.name', 'T')
+    git(repo, 'config', 'user.email', 't@example.invalid')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', '1')
+    git(repo, 'remote', 'add', 'origin', up)
+    await new ProjectStore(paths).save({ ...project('alpha'), repoPath: repo })
+    await controller.openProject(1, 'alpha')
+    const ctx = ctxOf()
+    const asked = vi.spyOn(ctx.branchPush, 'request')
+    const merge = async (over: { parentId?: string } = {}): Promise<void> => {
+      const t = await ctx.board.createTask({ title: 'T', body: 'b', priority: 'P1', createdBy: 'user' })
+      if (over.parentId !== undefined) await ctx.board.editTask(t.id, 'flagship', undefined, (x) => void (x.parentId = over.parentId))
+      await ctx.board.editTask(t.id, 'flagship', undefined, (x) => void (x.status = 'review'))
+      await ctx.board.updateTask(t.id, 'flagship', { status: 'merged' })
+    }
+    const heads = (): string => git(up, 'for-each-ref', '--format=%(refname) %(objectname)')
+    await merge()
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+    await asked.mock.results[0]?.value
+    expect([controller.branchPushView(1), heads()]).toEqual([{ enabled: false, running: false }, ''])
+    await expect(controller.branchPushRetry(1)).rejects.toThrow('没有打开')
+
+    await controller.updateProjectSettings(1, { pushAfterMerge: true })
+    expect(ctx.cfg.pushAfterMerge).toBe(true)
+    await merge({ parentId: 'TK-99' })
+    await merge()
+    await waitFor(() => expect(heads()).toBe(`refs/heads/main ${git(repo, 'rev-parse', 'main')}`))
+    expect(asked).toHaveBeenCalledTimes(2) // 子任务没有触发
+    await waitFor(() => expect(controller.branchPushView(1)?.last?.repos).toEqual([{ state: 'pushed' }]))
+
+    git(repo, 'switch', '-q', '--detach')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', '直改')
+    const quick = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'switch', '-q', 'main')
+    const { land } = (ctx.quick as unknown as { d: { land: (c: string) => Promise<{ kind: string }> } }).d
+    expect(await land(quick)).toMatchObject({ kind: 'landed' })
+    await waitFor(() => expect(heads()).toBe(`refs/heads/main ${quick}`))
+
+    await controller.updateProjectSettings(1, { pushAfterMerge: null })
+    expect(ctx.cfg).not.toHaveProperty('pushAfterMerge')
   })
 
   it('父任务与子任务：没打开时不能建；有没收尾的父任务时不能关', async () => {

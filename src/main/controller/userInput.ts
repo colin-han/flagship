@@ -4,7 +4,7 @@ import { join, resolve, sep } from 'node:path'
 import { attachmentMarkdown, ALLOWED_IMAGE_MIME, extOfMime, MAX_ATTACHMENTS_PER_MESSAGE, mimeOfPath, validateAttachment } from '../../shared/attachments'
 import type { OpenProjects } from '../../shared/ipc'
 import type { Attachment, ConfigTarget, FlagshipEvent, ReplyTo } from '../../shared/types'
-import { canComment } from '@flagship/board-core'
+import { canComment, isTaskClosed } from '@flagship/board-core'
 import { commentClosedReason } from '../../shared/comments'
 import { repoFileMessagePrefix } from '../../shared/discussionRepo'
 import { fileMessagePrefix, fileRefTitle, isBindableFile, previewKindByExt } from '../../shared/fileRefs'
@@ -27,7 +27,8 @@ import { buildAgentEntries } from '../project/agents'
 import { routeWithJev } from '../project/jevTriage'
 import { projectFileRoot } from './integration'
 import { directMessage, inputKey, inputSeqOfKey, targetMarkOf } from '../project/directInput'
-import { activeSessionNames, switchedOnText, switchOn } from '../../shared/roleSwitches'
+import { eventAction } from '../../shared/eventAction'
+import { activeSessionNames, switchOn } from '../../shared/roleSwitches'
 
 /** 限额休眠 triage 时，只重新入队这段时间内发出的未转发输入（更早的由「未送达」告警与手动重发处理）。 */
 export const REQUEUE_WINDOW_MS = 30 * 60_000
@@ -51,7 +52,7 @@ export function replyDirectRecipient(
   return o.mentions.length === 1 && o.mentions[0] === to ? to : undefined
 }
 
-export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'injectorFor' | 'quota' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
+export type UserInputServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'deps' | 'hibernate' | 'deliver' | 'quota' | 'requireBound' | 'wakeSession' | 'replyDiscussion' | 'addTaskComment' | 'settingsOps'>
 
 /** 用户输入：发送 / 移动与转发 / 图片附件 / 丢失检测与重发（TK-31 / TK-57 / TK-136） */
 export class UserInputService {
@@ -148,8 +149,7 @@ export class UserInputService {
     const to = wanted.length > 0 ? wanted : names['architect'] === undefined ? [] : [names['architect']]
     const message = directMessage(seq, text, o)
     for (const name of to) {
-      this.h.wakeSession(ctx, name)
-      this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), message, { immediate: true })
+      this.h.deliver(ctx, name, inputKey(seq), message, 'user')
     }
   }
 
@@ -194,7 +194,10 @@ export class UserInputService {
   async takeOverTriage(ctx: ProjectContext, now: number = Date.now()): Promise<void> {
     await this.drainTriage(ctx)
     const events = await ctx.events.list()
-    const on = events.findLast((e) => e.kind === 'session_status' && e.text.startsWith(switchedOnText('directToArchitect')))?.seq ?? 0
+    const on = events.findLast((e) => {
+      const a = e.kind === 'session_status' ? eventAction(e) : undefined
+      return a?.type === 'role_switch' && a.key === 'directToArchitect' && a.on
+    })?.seq ?? 0
     const unhandled = await this.unhandledInputs(ctx, (e) => e.seq < on && now - Date.parse(e.ts) < REQUEUE_WINDOW_MS)
     for (const e of unhandled) await this.reinject(ctx, e)
   }
@@ -204,8 +207,7 @@ export class UserInputService {
    * 这里不记 routed：送达时才记（时间线显示「→ 收件人」，说明里带 why），此前它仍算未送达，超时告警、可重新发送。
    */
   private deliverDirect(ctx: ProjectContext, name: string, text: string, seq: number, attachments: readonly Attachment[], replyTo: ReplyTo | undefined, why: string): void {
-    this.h.wakeSession(ctx, name)
-    this.h.injectorFor(ctx, name).enqueueOnce(inputKey(seq), directMessage(seq, text, { attachments, ...(replyTo ? { replyTo } : {}) }), { immediate: true, why })
+    this.h.deliver(ctx, name, inputKey(seq), directMessage(seq, text, { attachments, ...(replyTo ? { replyTo } : {}) }), 'user', { why })
   }
 
   private async routeViaJev(ctx: ProjectContext, text: string, seq: number, attachments: readonly Attachment[], key: string, viaTriage: () => void): Promise<void> {
@@ -223,7 +225,7 @@ export class UserInputService {
       .filter((e) => e.kind === 'user_input' && e.seq < seq)
       .slice(-3)
       .map((e) => ({ text: e.text, recipients: (routes.get(e.seq) ?? []).map((r) => r.target).filter((t) => t !== '') }))
-    const board = (await ctx.board.listTasks()).filter((t) => !['merged', 'released', 'done', 'cancelled'].includes(t.status)).map((t) => ({ id: t.id, title: t.title }))
+    const board = (await ctx.board.listTasks()).filter((t) => !isTaskClosed(t)).map((t) => ({ id: t.id, title: t.title }))
     const fetchFn: JevFetch = this.h.deps.jevFetch ?? ((url, init) => fetch(url, init))
     const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
     const settings = this.h.deps.settings
@@ -492,7 +494,7 @@ export class UserInputService {
     for (const r of buildRouting(events).routes.get(inputSeq) ?? []) {
       const name = known.has(r.target) ? r.target : ctx.sessionNames[r.target]
       if (!name) continue
-      this.h.injectorFor(ctx, name).enqueueOnce(`input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), { wake: false })
+      this.h.deliver(ctx, name, `input-moved:${inputSeq}:${name}`, inputMovedNotice(inputSeq, targetName), 'passive')
     }
   }
 

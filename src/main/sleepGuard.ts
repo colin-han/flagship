@@ -1,5 +1,6 @@
+import { isTaskPending } from '@flagship/board-core'
 import type { SleepGuardInfo } from '../shared/types'
-import type { Task, TaskStatus } from '../shared/types'
+import type { Task } from '../shared/types'
 
 /**
  * 有未完成任务时阻止系统空闲休眠（TK-98）。
@@ -11,7 +12,6 @@ import type { Task, TaskStatus } from '../shared/types'
  */
 
 /** 未完成的任务状态（claimed 为历史兼容）。 */
-const UNFINISHED: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'review', 'rejected'])
 
 /**
  * 未完成任务数：todo / in_progress / review / rejected；
@@ -19,7 +19,7 @@ const UNFINISHED: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'rev
  */
 export function countUnfinishedForSleep(tasks: readonly Task[], now: number, notBeforeMaxMs: number): number {
   return tasks.filter((t) => {
-    if (!UNFINISHED.has(t.status)) return false
+    if (!isTaskPending(t)) return false
     if (t.status === 'todo' && t.notBefore !== undefined) {
       const at = Date.parse(t.notBefore)
       if (Number.isFinite(at) && at - now > notBeforeMaxMs) return false

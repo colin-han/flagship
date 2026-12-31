@@ -7,6 +7,7 @@ import path, { join } from 'node:path'
 import type { ProjectConfig, SessionConfig, WorktreeSetup } from '../../shared/types'
 import type { AppPaths } from '../paths'
 import { CHECK_TOKEN_ENV, killProcessTree } from '../proc/killTree'
+import { clearMarker, killLeftoversIn, markIn } from '../review/leftoverProcess'
 import { DirGate } from './dirGate'
 import { IntegrationSetup, type IntegrationSetupOptions } from './integrationSetup'
 import { logName, withToolPath } from '../update/selfUpdate'
@@ -124,11 +125,15 @@ export interface WorktreeSetupServiceOptions {
   /** 主工作目录初始化读 git 公共目录（放文档锁）；测试注入 */
   git?: IntegrationSetupOptions['git']
   sleep?: IntegrationSetupOptions['sleep']
+  /** 初始化脚本执行之前先建好子仓库（docs/requirements/multi-repo.md §6）；失败不影响脚本执行 */
+  prepare?: (cfg: ProjectConfig, role: string, dir: string, integration: boolean) => Promise<void>
 }
 
 /** worktree 创建后的钩子脚本（worktreeSetup）：只在新建时自动执行，也可手动对已有 worktree 重跑。 */
 export class WorktreeSetupService {
   private readonly running = new Set<string>()
+  /** 正在执行的脚本的进程登记 */
+  private readonly markers = new Set<string>()
   /** 按目录独占：往 worktree 里补建子仓库时用它和新建、初始化错开（TK-707） */
   readonly gate = new DirGate()
   /** 主工作目录的初始化：独立的执行记录、并发合并与文档锁 */
@@ -148,6 +153,15 @@ export class WorktreeSetupService {
     return join(this.opts.paths.projectDir(slug), 'logs')
   }
 
+  private markerDir(slug: string): string {
+    return join(this.opts.paths.projectDir(slug), 'setup-procs')
+  }
+
+  /** 结束上次 app 退出时还没跑完的脚本；跑完的脚本启动的后台服务不动。 */
+  recover(slug: string): Promise<void> {
+    return killLeftoversIn(this.markerDir(slug), 'group', this.markers)
+  }
+
   /** 在 dir 中执行项目配置的钩子；未配置返回 undefined。 */
   async run(cfg: ProjectConfig, session: Pick<SessionConfig, 'role'>, dir: string, signal?: AbortSignal): Promise<SetupResult | undefined> {
     const setup: WorktreeSetup | undefined = cfg.worktreeSetup
@@ -162,7 +176,13 @@ export class WorktreeSetupService {
     }
   }
 
+  private async prepare(cfg: ProjectConfig, role: string, dir: string, integration: boolean): Promise<void> {
+    if (!cfg.subRepos?.length) return
+    await this.opts.prepare?.(cfg, role, dir, integration).catch((e: unknown) => console.warn(`[子仓库] ${role} 初始化前没有建好子仓库：${e instanceof Error ? e.message : String(e)}`))
+  }
+
   private async exec(cfg: ProjectConfig, role: string, dir: string, integration: boolean, signal?: AbortSignal): Promise<SetupResult> {
+    await this.prepare(cfg, role, dir, integration)
     const setup = cfg.worktreeSetup as WorktreeSetup
     const logFile = join(this.logDir(cfg.slug), logName(`worktree-setup-${role}`, (this.opts.now ?? (() => new Date()))()))
     const env = setupEnv(this.opts.env ?? process.env, this.opts.home ?? homedir(), {
@@ -175,7 +195,12 @@ export class WorktreeSetupService {
     // 脚本靠它分辨自己是不是在主工作目录里（会话触发时 FLAGSHIP_ROLE 是会话角色，不能靠角色判断）
     if (integration) env.FLAGSHIP_INTEGRATION = '1'
     else delete env.FLAGSHIP_INTEGRATION
+    let marker: string | undefined
     return (this.opts.run ?? runSetupCommand)({
+      onSpawn: (pid, token) => {
+        marker = markIn(this.markerDir(cfg.slug), { pid, cwd: dir, token })
+        this.markers.add(marker)
+      },
       command: setup.command,
       timeoutSec: setup.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_SEC,
       cwd: dir,
@@ -183,6 +208,10 @@ export class WorktreeSetupService {
       logFile,
       ...(signal ? { signal } : {}),
       ...(this.opts.shellArgs ? { shellArgs: this.opts.shellArgs } : {})
+    }).finally(() => {
+      if (marker === undefined) return
+      this.markers.delete(marker)
+      clearMarker(marker)
     })
   }
 
@@ -212,7 +241,10 @@ export class WorktreeSetupService {
     // 建和初始化占着这个目录，期间不往里面补子仓库
     return this.gate.run(resolved.dir, async () => {
       if ((early ?? (await create())) !== 'created') return { created: false }
-      if (!cfg.worktreeSetup) return { created: true }
+      if (!cfg.worktreeSetup) {
+        await this.prepare(cfg, session.role, resolved.dir, false)
+        return { created: true }
+      }
       // 记成正在运行：这时手动重跑和以前一样直接报错
       const key = `${cfg.slug}/${session.role}`
       this.running.add(key)

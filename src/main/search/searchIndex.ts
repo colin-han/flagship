@@ -1,5 +1,4 @@
 import { activeSessionConfigs } from '../../shared/roleSwitches'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SearchDoc, SearchHit, SearchResult, SearchTab, RecentEntry } from '../../shared/search'
 import { pushRecent, resolveRecent, searchDocs } from '../../shared/search'
@@ -9,6 +8,7 @@ import { labelOfSessionName } from '../../shared/workerIdentity'
 import { waitLookup, type BoardWaitContext } from '../../shared/taskWait'
 import { writeFileAtomic } from '../store/atomicFile'
 import { agentDoc, boundDiscussionDoc, discussionDoc, monitorDoc, phaseDoc, schedulerDoc, taskDoc } from './searchDocs'
+import { asArray, readDataFile } from '../store/dataFile'
 
 /**
  * ⌘P 全局搜索的项目索引（TK-320 / D-59）：看板 / scheduler / Monitor 的文档缓存在内存里，项目事件流有新事件时标脏，
@@ -19,7 +19,7 @@ import { agentDoc, boundDiscussionDoc, discussionDoc, monitorDoc, phaseDoc, sche
 /** 索引需要的项目数据来源（ProjectContext 的子集，便于测试注入）。 */
 export interface SearchSource {
   dir: string
-  cfg: Pick<ProjectConfig, 'sessions'>
+  cfg: Pick<ProjectConfig, 'sessions'> & Partial<Pick<ProjectConfig, 'releaseBranch' | 'mainBranch'>>
   sessionNames: Readonly<Record<string, string>>
   listTasks(): Promise<Task[]>
   listDiscussions(): Promise<Discussion[]>
@@ -61,8 +61,10 @@ export class ProjectSearchIndex {
     const label = (name: string): string => labelOfSessionName(name, src.cfg.sessions, src.sessionNames)
     const [tasks, discussions, phases, schedulers, monitors] = await Promise.all([src.listTasks(), src.listDiscussions(), src.listPhases(), src.listSchedulers(), src.listMonitors()])
     const monitorDocs = await Promise.all(monitors.map(async (m) => monitorDoc(m, await src.monitorInstructions(m.name).catch(() => undefined))))
+    const releaseBranch = src.cfg.releaseBranch?.trim()
+    const hasRelease = !!releaseBranch && releaseBranch !== src.cfg.mainBranch
     const waitOf = waitLookup({ ...src.waitInputs(), tasks, discussions, phases })
-    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks, waitOf(t))), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
+    this.docs = [...tasks.map((t) => taskDoc(t, label, tasks, waitOf(t), hasRelease)), ...discussions.map(discussionDoc), ...discussions.filter((d) => d.repoPath !== undefined).map(boundDiscussionDoc), ...monitorDocs, ...schedulers.map(schedulerDoc), ...phases.map(phaseDoc)]
     this.builtAt = this.now()
   }
 
@@ -92,14 +94,8 @@ export class ProjectSearchIndex {
 
   private async loadRecent(): Promise<RecentEntry[]> {
     if (this.recent) return this.recent
-    try {
-      const raw: unknown = JSON.parse(await readFile(join(this.src.dir, RECENT_FILE), 'utf8'))
-      const list = Array.isArray(raw) ? raw : []
-      this.recent = list.filter((e): e is RecentEntry => typeof e === 'object' && e !== null && typeof (e as RecentEntry).ref === 'string' && typeof (e as RecentEntry).at === 'string')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error('[搜索] 读取最近访问失败：', err instanceof Error ? err.message : String(err))
-      this.recent = []
-    }
+    const list = (await readDataFile(join(this.src.dir, RECENT_FILE), asArray)) ?? []
+    this.recent = list.filter((e): e is RecentEntry => typeof e === 'object' && e !== null && typeof (e as RecentEntry).ref === 'string' && typeof (e as RecentEntry).at === 'string')
     return this.recent
   }
 

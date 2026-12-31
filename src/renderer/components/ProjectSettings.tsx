@@ -13,14 +13,17 @@ import { THEME_COLORS, themeColorOf } from '@shared/projectTheme'
 import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, type ProjectSettingsSection } from '../projectSettingsLogic'
 import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
+import { BranchPushStatus } from './BranchPushStatus'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
 import { useFullTest } from '../fullTestStore'
 import { sameMergeChecks } from '../mergeChecksLogic'
-import { sameSubRepos, SUB_REPOS_BLOCK_APP_MERGE } from '@shared/subRepos'
+import { switchOn } from '@shared/roleSwitches'
+import { sameSubRepos, SUB_REPOS_NEED_APP_MERGE } from '@shared/subRepos'
 import { SubReposEditor } from './SubReposEditor'
+import { rebaseSubRepos } from '../subReposLogic'
 import { USE_DEFAULT } from '@shared/modelProfiles'
-import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
+import { defaultProfileOptionText, errMsg, settingsFormOf, settingsFormProblem, formAppMerge, reposWithoutChecks, settingsPatchOf, type ProjectSettingsForm } from '../newProjectLogic'
 
 /** 项目设置：名称、目标、worktree 初始化命令（非破坏性字段）。修改只影响之后新建的 worktree。 */
 export function ProjectSettings(): React.JSX.Element | null {
@@ -28,6 +31,12 @@ export function ProjectSettings(): React.JSX.Element | null {
   const close = useStore((s) => s.closeProjectSettings)
   const [form, setForm] = useState<ProjectSettingsForm | null>(() => (project ? settingsFormOf(project) : null))
   const releaseUnavailable = useFullTest((s) => s.view?.releaseUnavailable)
+  // 重新扫描等操作马上改了子仓库列表：没保存的修改接到新列表上
+  const [subReposBase, setSubReposBase] = useState(project?.subRepos)
+  if (project && form && !sameSubRepos(project.subRepos, subReposBase)) {
+    setSubReposBase(project.subRepos)
+    setForm({ ...form, subRepos: rebaseSubRepos(form.subRepos, subReposBase, project.subRepos) })
+  }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [section, setSection] = useState<ProjectSettingsSection>(() => {
@@ -77,6 +86,8 @@ export function ProjectSettings(): React.JSX.Element | null {
     setForm({ ...form, ...p })
   }
   const problem = settingsFormProblem(form)
+  const byApp = formAppMerge(form)
+  const unchecked = reposWithoutChecks(form)
   const change = settingsPatchOf(project, form)
 
   const save = async (e: React.FormEvent): Promise<void> => {
@@ -89,8 +100,8 @@ export function ProjectSettings(): React.JSX.Element | null {
       setForm(settingsFormOf(next))
       // 附加提示词 / 合并检查变化：受影响的会话需重启才会读到新提示词（合并检查写进 reviewer 与 worker 的提示词）
       const keys = changedExtraKeys(project.extraPrompts, next.extraPrompts)
-      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', ...(next.appMerge ? [] : ['reviewer']))
-      if (!sameSubRepos(project.subRepos, next.subRepos)) keys.push('worker', 'reviewer')
+      if (!sameMergeChecks(project.mergeChecks, next.mergeChecks)) keys.push('worker', ...(switchOn(next, 'appMerge') ? [] : ['reviewer']))
+      if (!sameSubRepos(project.subRepos, next.subRepos)) keys.push('worker')
       const roles = new Set(keys.flatMap((k) => rolesAffectedBy(k, next.sessions)))
       setRestartRoles([...roles])
     } catch (err) {
@@ -335,30 +346,40 @@ export function ProjectSettings(): React.JSX.Element | null {
               <Hint
                 short={
                   <>
-                    {form.appMerge ? 'app' : 'reviewer'} 合并前按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。
-                    {form.appMerge ? null : <><strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。</>}
+                    {byApp ? 'app' : 'reviewer'} 合并前按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。
+                    {byApp ? null : <><strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。</>}
                   </>
                 }
                 more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
               />
-              <MergeChecksEditor appMerge={form.appMerge} value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
+              <MergeChecksEditor appMerge={byApp} value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">
-                <input type="checkbox" checked={form.appMerge} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving || (form.subRepos.length > 0 && !form.appMerge)} data-testid="setting-app-merge" />
+                <input type="checkbox" checked={byApp} onChange={(e) => patch({ appMerge: e.target.checked })} disabled={saving || form.subRepos.length > 0} data-testid="setting-app-merge" />
                 <span>{projectSettingLabel('appMerge')}</span>
               </label>
-              <Hint
+              {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-forced">{SUB_REPOS_NEED_APP_MERGE}。</div> : <Hint
                 short="停用 reviewer，由 app 自己合并、执行上面的检查。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
                 more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
+              />}
+              {unchecked.length > 0 ? <div className="hint warn" data-testid="app-merge-unchecked">还没设置检查命令：{unchecked.join('、')}。改了它们的任务会停在待合并，设置好后自动继续；子仓库在下面设置，也可以选「不需要检查」。</div> : null}
+              <h3>推送</h3>
+              <label className="row" data-setting-id="pushAfterMerge">
+                <input type="checkbox" checked={form.pushAfterMerge} onChange={(e) => patch({ pushAfterMerge: e.target.checked })} disabled={saving} data-testid="setting-push-after-merge" />
+                <span>{projectSettingLabel('pushAfterMerge')}</span>
+              </label>
+              <Hint
+                short={`任务合入后，app 把主仓库和全部子仓库的工作分支（${project.mainBranch}）推到远端，远端没有的就新建。关闭时都不推。`}
+                more="推送前先查一遍：有一个仓库的远端有本地没有的提交，或连不上，就都不推并告诉你。从不强制推送，只推工作分支，不推任务分支和标签。没有远端的仓库跳过。推送失败不影响已合入的结果，下次合入时会补推。"
               />
-              {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-blocked">{SUB_REPOS_BLOCK_APP_MERGE}</div> : null}
+              {project.pushAfterMerge ? <BranchPushStatus slug={project.slug} /> : null}
               <h3 data-setting-id="subRepos">{projectSettingLabel('subRepos')}</h3>
               <Hint
-                short="项目里还有别的 git 仓库时在这里登记。登记后，任务改过的仓库都合入各自的工作分支，才会标为「已合并」。"
-                more="worker 请求合并时，app 查它目录里每个登记的子仓库：有没提交的改动、提交不在任务分支上、仓库缺失，都会拒绝。工作分支留空 = 与主工作分支同名。合并仍由 reviewer 做，app 只核对有没有合入，不能证明检查跑过。保存后需重启 reviewer 与 worker 生效。"
+                short={`仓库目录里的其他 git 仓库（向下两层）自动列在这里，工作分支一律和主工作分支同名（${project.mainBranch}）。合并时，任务改过的仓库各跑各的检查，都通过才一起合入各自的工作分支。`}
+                more="更深的、或在被跳过的目录里的，用「添加子仓库…」手工添加；不支持 submodule。自动找到的只要还在仓库目录里就不能移除。worker 请求合并时，app 查它目录里每个子仓库：有没提交的改动、提交不在任务分支上、仓库缺失，都会拒绝。列表变了以后，重启 worker 才会读到新的提示词。"
               />
-              <SubReposEditor value={form.subRepos} mainBranch={project.mainBranch} blocked={form.appMerge} disabled={saving} onChange={(subRepos) => patch({ subRepos })} />
+              <SubReposEditor project={project} value={form.subRepos} disabled={saving} onChange={(subRepos) => patch({ subRepos })} />
               <h3 data-setting-id="quarantine">{projectSettingLabel('quarantine')}</h3>
               <Hint short="主工作目录里混进了未跟踪文件（如外部进程写出的临时文件）时，可在异常提示里把它们移到隔离区；这里查看隔离区的批次并恢复。" />
               <div className="row actions">

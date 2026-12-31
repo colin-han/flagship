@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { AppData } from '../../../src/main/research/appData'
 import { buildResearchInput, parseAnswer } from '../../../src/main/research/prompt'
 import { redactOutput } from '../../../src/main/research/redactOutput'
-import { isSecretPath, secretDenyRules, secretSandboxRegexes } from '../../../src/main/research/secretPaths'
+import { isSecretPath, secretDenyRules, secretSandboxRegexes } from '../../../src/main/session/secretPaths'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
 

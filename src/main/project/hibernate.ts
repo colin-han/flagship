@@ -1,3 +1,5 @@
+import { hasUnfinishedWork } from '@flagship/board-core'
+import { isBusyStatus } from '../../shared/sessionState'
 import type { Phase, SessionRuntime, Task } from '../../shared/types'
 import { pendingTasks } from './dispatch'
 
@@ -25,8 +27,6 @@ export interface HibernateInput {
   lastUserMessageAt?: number
 }
 
-const OCCUPYING: ReadonlySet<Task['status']> = new Set(['in_progress', 'review', 'rejected'])
-const QUIET: ReadonlySet<SessionRuntime['status']> = new Set(['idle', 'offline', 'dormant'])
 
 /**
  * 阻止休眠的原因列表（空 = 可以进入"空闲计时"）：
@@ -37,11 +37,12 @@ const QUIET: ReadonlySet<SessionRuntime['status']> = new Set(['idle', 'offline',
  */
 export function hibernateBlockers(i: HibernateInput): string[] {
   const out: string[] = []
-  const busyTasks = i.tasks.filter((t) => OCCUPYING.has(t.status))
+  const busyTasks = i.tasks.filter((t) => hasUnfinishedWork(t))
   if (busyTasks.length > 0) out.push(`有进行中的任务：${busyTasks.map((t) => t.id).join('、')}`)
   const ready = pendingTasks(i.tasks, i.now, i.phases)
   if (ready.length > 0) out.push(`有可派出的 todo：${ready.map((t) => t.id).join('、')}`)
-  const active = i.sessions.filter((s) => !QUIET.has(s.status))
+  // 在忙（含等用户答复）或启动失败的会话都阻止休眠
+  const active = i.sessions.filter((s) => isBusyStatus(s.status) || s.status === 'failed')
   if (active.length > 0) out.push(`会话未空闲：${active.map((s) => `${s.name}(${s.status})`).join('、')}`)
   if (i.pendingInjection) out.push('有排队中的消息注入')
   const typing = i.sessions.filter((s) => {

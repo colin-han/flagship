@@ -15,6 +15,11 @@ import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
 import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type BranchConfirm, type NewProjectFormValues } from '../newProjectLogic'
 import { BaseBranchConfirm } from './BaseBranchConfirm'
+import { RepoBranchPanel } from './RepoBranchPanel'
+import { useRepoBranches } from '../useRepoBranches'
+import { mainBranchBlock, subReposOfForm, withRemoteCheck } from '../subReposLogic'
+import { MAIN_REPO } from '@shared/repoBranch'
+import { normalizeSubRepos } from '@shared/subRepos'
 import { PathHint } from './PathHint'
 import { usePathInput } from '../usePathInput'
 import { WorkerCountsField } from './WorkerCountsField'
@@ -67,7 +72,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmBranch, setConfirmBranch] = useState<BranchConfirm | null>(null)
-  const [preflight, setPreflight] = useState<PreflightItem[] | null>(null)
+  const [preflightOf, setPreflight] = useState<{ repo: string; items: PreflightItem[] | null }>({ repo: '', items: null })
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const rootSeq = useRef(0)
   // 仓库设置文件预填（D-6 / TK-23）：仓库路径或主工作分支变化后，读仓库里该分支的 .flagship/settings-<分支>.json
@@ -171,10 +176,25 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
     }
   }
 
+  // 刚换仓库路径时，上一个仓库的预检结果不算数
+  const preflight = preflightOf.repo === repo.path ? preflightOf.items : null
+  // 是有提交的仓库才查远端；本地分支有增减（刚补全过）时主仓库重查
+  const mainItem = preflight?.find((i) => i.id === 'mainBranch')
+  const branches = useRepoBranches({ repoPath: repo.path, worktreeRoot: root.path, branch: form.mainBranch, enabled: repo.path !== '' && mainItem !== undefined, localKey: mainItem?.title ?? '' })
+  const adjust = (items: PreflightItem[]): PreflightItem[] => withRemoteCheck(items, branches.main)
+  const subReposProblem = ((): string | null => {
+    try {
+      normalizeSubRepos(subReposOfForm(branches.subs), form.mainBranch)
+      return null
+    } catch (e) {
+      return errMsg(e)
+    }
+  })()
+
   const slugInvalid = form.slug !== '' && !SLUG_RE.test(form.slug)
   const slugEmpty = form.name.trim() !== '' && form.slug === ''
   const pathReason = repo.error ? `仓库路径：${repo.error}` : root.error ? `Worktree 根目录：${root.error}` : repo.pending || root.pending ? '正在解析路径…' : null
-  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (pathReason ?? missingReason(formValues) ?? preflightBlockReason(preflight))
+  const reason = defaults.length === 0 ? '正在加载默认会话配置…' : (pathReason ?? missingReason(formValues) ?? mainBranchBlock(branches.main) ?? subReposProblem ?? preflightBlockReason(preflight && adjust(preflight)))
   const ready = reason === null
   // 高级区有字段错误时自动展开，免得「创建」不可用的原因藏在折叠里。
   // worktree 根目录只在用户手动清空后才算错误：初始为空是异步计算默认值的过渡态，不应展开。
@@ -190,11 +210,20 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
       // 成功后由 onProjectChanged 推送切换到新项目并关闭表单。
       const result = await window.flagship.createProject(
         buildProjectConfig(formValues, defaults),
-        base ? { createMainBranchFrom: base } : undefined
+        {
+          ...(base ? { createMainBranchFrom: base } : {}),
+          ...(branches.mainRemote ? { remote: branches.mainRemote } : {}),
+          ...(branches.lastFetch.length > 0 ? { lastFetch: branches.lastFetch } : {}),
+          ...(branches.subs.length > 0 ? { subRepos: subReposOfForm(branches.subs) } : {})
+        }
       )
       const next = nextFormState(result)
       if (next.kind === 'confirmBranch') setConfirmBranch({ branch: next.branch, branches: next.branches, ...(next.suggested !== undefined ? { suggested: next.suggested } : {}) })
-      else if (next.kind === 'error') setError(next.message)
+      else if (next.kind === 'askRemote') {
+        setError(next.ask.message)
+        // 重试和改选远端在「远端的工作分支」里
+        branches.retry(MAIN_REPO)
+      } else if (next.kind === 'error') setError(next.message)
     } catch (err) {
       setError(errMsg(err))
     } finally {
@@ -248,7 +277,8 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
       </label>
       <WorkerCountsField value={form.workers ?? workerCountsInputOf(DEFAULT_WORKER_COUNTS)} onChange={(workers) => patch({ workers })} disabled={submitting} />
       {/* 用 formValues：带默认选中的模型 Profile（没手动选过时 form.modelProfile 是空串，预检会按未引用 Profile 回退到 claude-official） */}
-      <PreflightPanel form={formValues} disabled={submitting} onItems={setPreflight} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
+      <PreflightPanel form={formValues} disabled={submitting} onItems={(items) => setPreflight({ repo: repo.path, items })} adjust={adjust} remote={{ ...(branches.mainRemote ? { remote: branches.mainRemote } : {}), ...(branches.lastFetch.includes(MAIN_REPO) ? { lastFetch: true } : {}) }} onPickMainBranch={(mainBranch) => patch({ mainBranch })} />
+      {mainItem && repo.path !== '' ? <RepoBranchPanel state={branches} branch={form.mainBranch.trim()} repoPath={repo.path} worktreeRoot={root.path} disabled={submitting} /> : null}
       <div className="field">
         <span className="field-head">
           项目目标（选填，Markdown）
