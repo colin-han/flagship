@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
 import { landReviewedCommit } from '../../../src/main/git/reviewLanding'
 import { MergeDeferTracker, type PendingLanding } from '../../../src/main/project/mergeNotice'
+import { DirGate } from '../../../src/main/git/dirGate'
 import { SubRepoService } from '../../../src/main/project/subRepoService'
 import type { NewEvent } from '../../../src/main/store/eventLog'
 import type { ProjectConfig, SessionConfig, Task } from '../../../src/shared/types'
@@ -63,6 +64,7 @@ beforeEach(async () => {
   await mkdir(join(tmp, 'data'), { recursive: true })
   cfg = { slug: 'demo', name: 'Demo', repoPath: repo, mainBranch: 'develop', goal: '', worktreeRoot: join(tmp, 'wts'), subRepos: [{ path: 'libs/web' }], sessions: [session('worker-1')] }
   svc = new SubRepoService({
+    gate: new DirGate(),
     cfg: () => cfg,
     dir: join(tmp, 'data'),
     git: realGit(),

@@ -410,6 +410,8 @@ export class ContextFactory {
       this.h.injectorFor(ctx, r).enqueueOnce(key, text)
     }
     ctx.subRepos = new SubRepoService({
+      gate: this.h.setup.gate,
+      active: () => ctx.activated,
       cfg: () => ctx.cfg,
       dir,
       git: docGit.git,
