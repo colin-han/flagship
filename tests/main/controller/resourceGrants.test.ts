@@ -2,6 +2,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { occupancyText } from '../../../src/main/coordinator/grantText'
+import { resourceListText } from '../../../src/main/mcp/resourceTools'
+import { queueHint } from '../../../src/renderer/resourceLogic'
+import { queuedRequestText } from '../../../src/shared/taskWait'
 import { CoordinatorOps, coordinatorDir, coordinatorSessionName, type CoordinatorOpsHost } from '../../../src/main/controller/coordinatorOps'
 import { COORDINATOR_MCP_SESSION, type CoordinatorToolContext } from '../../../src/main/coordinator/tools'
 import { ResourceOps, type ResourceOpsHost } from '../../../src/main/controller/resourceOps'
@@ -78,7 +82,7 @@ function makeProject(slug: string, workers: string[]): Proj {
 }
 
 /** 新建一套控制器（同一数据目录再建一次 = app 重启） */
-async function boot(): Promise<void> {
+async function boot(restoring = false, restored = false): Promise<void> {
   const host = {
     contexts,
     sleeps: new SleepLedger(clock.now),
@@ -109,7 +113,11 @@ async function boot(): Promise<void> {
   cycle = new TaskCycleService(h as unknown as TaskCycleServiceHost)
   h.taskCycle = cycle
   opened.push(ops)
-  await ops.start()
+  if (restoring) ops.beginRestore()
+  const starting = ops.start()
+  // restored = 没有要恢复的项目：锁文件还没读完恢复就结束了
+  if (restored) await ops.endRestore()
+  await starting
   await settle()
 }
 async function reboot(): Promise<void> {
@@ -1227,5 +1235,225 @@ describe('协调者接入发放', () => {
     const third = await turn(3)
     expect(third.text).toContain('联合申请')
     expect(third.text).toContain('local:compute、MX-1')
+  })
+})
+
+describe('没有运行的项目不参与发放（TK-745）', () => {
+  /** 与停止项目一致：停用后交回它占着的资源 */
+  async function stop(p: Proj): Promise<void> {
+    Object.assign(p.ctx, { activated: false })
+    for (const k of p.status.keys()) p.status.set(k, 'offline')
+    await ops.projectStopped(p.ctx)
+    await settle()
+  }
+  /** 与打开项目一致 */
+  async function open(p: Proj): Promise<void> {
+    for (const k of p.status.keys()) p.status.set(k, 'idle')
+    Object.assign(p.ctx, { activated: true })
+    await ops.projectOpened(p.ctx)
+    await settle()
+  }
+  const request = (id: string): string | undefined => ops.snapshot().requests.find((r) => r.id === id)?.status
+
+  for (const coordinated of [true, false]) {
+    describe(`由协调者安排资源：${coordinated ? '开' : '关'}`, () => {
+      beforeEach(async () => {
+        settings.coordinatorResources = coordinated
+        await mk(a, 'a 的测量')
+        await mk(b, 'b 的测量')
+      })
+
+      it('不询问、不让出、不授锁，后面别的项目照常拿到；重新打开后按原位置继续，不用重新批准', async () => {
+        await exclusive(a, 'TK-1')
+        await exclusive(b, 'TK-1')
+        await stop(a)
+        await always()
+        await flush()
+        if (coordinated) {
+          expect(asked.flatMap((q) => keysOf(q))).not.toContain('XR-1')
+          await give('XR-2')
+        }
+        expect(running()).toEqual(['XR-2'])
+        expect(request('XR-1')).toBe('approved')
+        expect(ops.snapshot().stopped).toEqual(['a'])
+        await finish(b, 'TK-1')
+        await flush()
+        expect(phase()).toBe('shared')
+
+        await open(a)
+        await flush()
+        if (coordinated) await give('XR-1')
+        expect(running()).toEqual(['XR-1'])
+        expect(ops.snapshot().stopped).toBeUndefined()
+      })
+
+      it('持有独占时停止：释放锁、申请回队列、任务挂起写明原因；重新打开后授锁自动解除', async () => {
+        await always()
+        await exclusive(a, 'TK-1')
+        await flush()
+        if (coordinated) await give('XR-1')
+        expect((await get(a, 'TK-1')).status).toBe('in_progress')
+        await stop(a)
+        expect(phase()).toBe('shared')
+        expect(request('XR-1')).toBe('suspended')
+        const t = await get(a, 'TK-1')
+        expect(t.status).toBe('blocked')
+        expect(t.blockedOn?.reason).toContain('项目没有运行')
+
+        await open(a)
+        await flush()
+        if (coordinated) await give('XR-1')
+        expect(running()).toEqual(['XR-1'])
+        expect((await get(a, 'TK-1')).status).toBe('in_progress')
+      })
+
+      it('正在为它让出时停止：停止让出，别的项目被挂起的任务恢复', async () => {
+        await begin(b, 'w1')
+        await always()
+        await exclusive(a, 'TK-1')
+        await flush()
+        if (coordinated) await give('XR-1')
+        expect(phase()).toBe('yielding')
+        expect((await get(b, 'TK-2')).status).toBe('blocked')
+        await stop(a)
+        expect(phase()).toBe('shared')
+        expect((await get(b, 'TK-2')).status).not.toBe('blocked')
+      })
+    })
+  }
+
+  it('已经在询问的作废，旧答复不再生效', async () => {
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await flush()
+    const old = last('XR-1').version
+    await stop(a)
+    expect((await ops.grants.answer([{ key: 'XR-1', version: old, give: true, reason: '可以给' }]))[0]).toMatchObject({ ok: false })
+    await settle()
+    expect(phase()).toBe('shared')
+  })
+
+  it('「现在就给」：项目没有运行时给不了，写明原因', async () => {
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await stop(a)
+    await expect(ops.grantNow('XR-1')).rejects.toThrow('项目没有运行')
+  })
+
+  it('联合申请交回独占的途中停止：不卡住，锁释放', async () => {
+    await ops.mutex.createDef({ name: '本地栈' })
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await flush()
+    await give('XR-1')
+    const worker = (await get(a, 'TK-1')).assignee as string
+    await a.board.claimTask('TK-1', worker, 'task/TK-1')
+    a.status.set(worker, 'busy')
+    await ops.mutex.acquire(a.ctx, worker, 'TK-1', 'MX-1')
+    await settle()
+    await flush()
+    await defer('a:TK-1', { until: new Date(clock.now() + 30 * MIN).toISOString() })
+    expect(ops.snapshot().requests[0]).toMatchObject({ status: 'running', joint: { mutexes: ['MX-1'] } })
+    await stop(a)
+    expect(phase()).toBe('shared')
+    expect(request('XR-1')).toBe('suspended')
+    expect((await get(a, 'TK-1')).status).toBe('blocked')
+  })
+
+  it('资源面板、resource_list、协调者看到的都写明项目没有运行', async () => {
+    await ops.mutex.createDef({ name: '本地栈' })
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await begin(b, 'w1')
+    await ops.mutex.acquire(b.ctx, 'b-w1', 'TK-1', 'MX-1')
+    await stop(b)
+    await stop(a)
+    await mk(b, '录制', { resources: [{ resource: 'MX-1', mode: 'exclusive' }] })
+    const why = '项目没有运行，打开后继续排队'
+    const snap = ops.snapshot()
+    const xr = snap.requests[0]
+    expect(queuedRequestText(xr, snap, clock.now())).toBe(why)
+    expect(queueHint(snap, clock.now())).toBe(`队列中有 1 条申请，${why}`)
+    expect(resourceListText(snap, clock.now())).toContain(`XR-1 a TK-1：已批准（排队）（批次 XR-1，理由：性能测量）；${why}`)
+    expect(occupancyText(snap)).toContain(`XR-1 a TK-1（${why}）`)
+  })
+
+  it('会话休眠或离线、后台运行的项目仍算运行，照常发放', async () => {
+    await mk(a, '性能测量')
+    for (const k of a.status.keys()) a.status.set(k, 'dormant')
+    await always()
+    await exclusive(a, 'TK-1')
+    await flush()
+    await give('XR-1')
+    expect(running()).toEqual(['XR-1'])
+    expect(ops.snapshot().stopped).toBeUndefined()
+  })
+
+  it('app 重启：还没恢复的项目不丢独占；恢复结束仍没运行才释放', async () => {
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await flush()
+    await give('XR-1')
+    await settle()
+    ops.dispose()
+    contexts.delete('a')
+    await boot(true)
+    expect(running()).toEqual(['XR-1'])
+
+    // 陆续恢复上来：锁还在
+    contexts.set('a', a.ctx)
+    await ops.projectOpened(a.ctx)
+    await ops.endRestore()
+    await settle()
+    expect(running()).toEqual(['XR-1'])
+
+    ops.dispose()
+    contexts.delete('a')
+    await boot(true)
+    await ops.endRestore()
+    await settle()
+    expect(phase()).toBe('shared')
+    expect(request('XR-1')).toBe('suspended')
+    expect((await get(a, 'TK-1')).status).toBe('blocked')
+  })
+
+  it('app 重启：恢复结束得比读锁文件快，也照样释放没运行项目的独占', async () => {
+    await mk(a, '性能测量')
+    await always()
+    await exclusive(a, 'TK-1')
+    await flush()
+    await give('XR-1')
+    await settle()
+    ops.dispose()
+    contexts.delete('a')
+    await boot(true, true)
+    expect(phase()).toBe('shared')
+    expect(request('XR-1')).toBe('suspended')
+    expect((await get(a, 'TK-1')).status).toBe('blocked')
+  })
+
+  it('互斥资源：没有运行的项目排队保留位置，不询问、不授予；现在就给写明原因', async () => {
+    await ops.mutex.createDef({ name: '本地栈' })
+    await begin(a, 'w1')
+    await ops.mutex.acquire(a.ctx, 'a-w1', 'TK-1', 'MX-1')
+    a.status.set('a-w1', 'idle')
+    await settle()
+    await flush()
+    const old = last('a:TK-1').version
+    await stop(a)
+    expect((await ops.grants.answer([{ key: 'a:TK-1', version: old, give: true, reason: '可以给' }]))[0]).toMatchObject({ ok: false })
+    await expect(ops.grantNow('a:TK-1')).rejects.toThrow('项目没有运行')
+    await mk(b, '录制', { resources: [{ resource: 'MX-1', mode: 'exclusive' }] })
+    await settle()
+    await flush()
+    await give('b:TK-1')
+    expect(holder()).toBe('b TK-1')
+    expect(ops.snapshot().mutexes?.[0].queue.map((w) => w.project)).toEqual(['a'])
+    expect(ops.snapshot().stopped).toEqual(['a'])
   })
 })

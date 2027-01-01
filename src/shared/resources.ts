@@ -129,7 +129,12 @@ export interface ResourceLocksFile {
 export const HISTORY_MAX = 30
 
 /** 资源锁全貌（IPC 推送给界面） */
+/** 该项目没有运行时，它在等的申请、排队项要写的说明；运行中返回 undefined（TK-745） */
+export const stoppedText = (snap: Pick<ResourceSnapshot, 'stopped'>, project: string): string | undefined => (snap.stopped?.includes(project) ? NOT_RUNNING_QUEUE_TEXT : undefined)
+
 export interface ResourceSnapshot {
+  /** 有申请或排队、但没有运行的项目（TK-745）：它们打开后继续排队 */
+  stopped?: string[]
   resources: ResourceDef[]
   states: ResourceLockState[]
   requests: ExclusiveRequest[]
@@ -335,7 +340,7 @@ export function queueHead(requests: readonly ExclusiveRequest[], resource: strin
  * - ended：任务已结束（done / cancelled / merged / released）——申请收尾，不让出；
  * 没有给出的申请（项目没打开、任务读不到）按 ok 处理，保持原有行为。
  */
-export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string; /** 只差互斥资源的占用检查还没出结果 */ checking?: true } | { state: 'ended'; taskStatus: string }
+export type RequestTaskState = { state: 'ok' } | { state: 'blocked'; detail: string; /** 只差互斥资源的占用检查还没出结果（或项目还没恢复完）：保持现状 */ checking?: true; /** 项目没有运行（TK-745） */ stopped?: true } | { state: 'ended'; taskStatus: string }
 
 export type RequestTaskStates = Readonly<Record<string, RequestTaskState>>
 
@@ -357,15 +362,15 @@ export function onlyWaitsForRequest(t: { blockedOn?: { discussions?: readonly st
 }
 
 /** 队首中此刻可以开始、任务也能执行的申请；同时返回要收尾的（任务已结束）与被跳过的（任务因别的原因挂起） */
-export function pickHead(requests: readonly ExclusiveRequest[], resource: string, now: number, states: RequestTaskStates = {}): { head?: ExclusiveRequest; ended: { request: ExclusiveRequest; taskStatus: string }[]; skipped: { request: ExclusiveRequest; detail: string }[] } {
+export function pickHead(requests: readonly ExclusiveRequest[], resource: string, now: number, states: RequestTaskStates = {}): { head?: ExclusiveRequest; ended: { request: ExclusiveRequest; taskStatus: string }[]; skipped: { request: ExclusiveRequest; detail: string; stopped?: true }[] } {
   const ended: { request: ExclusiveRequest; taskStatus: string }[] = []
-  const skipped: { request: ExclusiveRequest; detail: string }[] = []
+  const skipped: { request: ExclusiveRequest; detail: string; stopped?: true }[] = []
   let head: ExclusiveRequest | undefined
   for (const r of queueOf(requests, resource)) {
     if (r.notBefore && Date.parse(r.notBefore) > now) continue
     const st = states[r.id]
     if (st?.state === 'ended') ended.push({ request: r, taskStatus: st.taskStatus })
-    else if (st?.state === 'blocked') skipped.push({ request: r, detail: st.detail })
+    else if (st?.state === 'blocked') skipped.push({ request: r, detail: st.detail, ...(st.stopped ? { stopped: true as const } : {}) })
     else if (!head) head = r
   }
   return { ...(head ? { head } : {}), ended, skipped }
@@ -537,9 +542,9 @@ export function stepLock(input: StepInput): StepOutput {
     }
     if (open) {
       const key = open.end === null ? 'always' : iso(open.end)
-      for (const { request, detail } of p.skipped) {
-        // 联合申请等互斥资源空出来是正常的，不用申请方处理
-        if (request.joint || state.skipNotified?.[request.id] === key) continue
+      for (const { request, detail, stopped } of p.skipped) {
+        // 联合申请等互斥资源空出来、项目没有运行都是正常的，不用申请方处理
+        if (stopped || request.joint || state.skipNotified?.[request.id] === key) continue
         state = { ...state, skipNotified: { ...state.skipNotified, [request.id]: key } }
         effects.push({ kind: 'taskSkipped', resource, request, detail, windowEnd: open.end })
       }
@@ -572,8 +577,9 @@ export function stepLock(input: StepInput): StepOutput {
 
   if (state.phase === 'yielding') {
     const target = requests.find((r) => r.id === state.request)
-    if (!open || !target || !QUEUED.has(target.status)) {
-      // 不再能授权（时段已过 / 已禁止）或申请被撤回：回到共享
+    const targetState = input.taskStates?.[state.request ?? '']
+    if (!open || !target || !QUEUED.has(target.status) || (targetState?.state === 'blocked' && targetState.stopped)) {
+      // 不再能授权（时段已过 / 已禁止）、申请被撤回或它的项目停了：回到共享
       toShared()
       return { state, requests, effects }
     }
@@ -655,6 +661,11 @@ export function validateResourceDef(d: ResourceDef): void {
 /** 挂起原因前缀：因资源让出 / 可独占期结束而挂起的任务，释放后自动恢复 */
 export const YIELD_REASON_PREFIX = '资源让出：'
 export const WINDOW_END_REASON = '可独占期结束'
+/** 停止项目时交回独占的任务的挂起原因（TK-745）：和可独占期结束一样，下次授锁时自动解除 */
+export const PROJECT_STOPPED_REASON = '项目没有运行'
+export const NOT_RUNNING_QUEUE_TEXT = '项目没有运行，打开后继续排队'
+/** 因失去独占锁而挂起，再次授锁时自动解除 */
+export const isLockLostReason = (reason: string | undefined): boolean => reason?.startsWith(WINDOW_END_REASON) === true || reason?.startsWith(PROJECT_STOPPED_REASON) === true
 
 export function yieldReason(def: Pick<ResourceDef, 'name'>, req: Pick<ExclusiveRequest, 'project' | 'task'>): string {
   return `${YIELD_REASON_PREFIX}${def.name}将被独占（${req.project} ${req.task}）`

@@ -4,6 +4,7 @@ import { conditionsOfTask, isConditionId } from './conditionResources'
 import { isMutexId, mutexWaiterText, waiterKey, type MutexView } from './mutexResources'
 import { grantOf, grantText } from './resourceGrants'
 import {
+  stoppedText,
   activeRequest,
   availabilityOf,
   currentWindow,
@@ -154,6 +155,8 @@ function exclusiveStartText(def: ResourceDef | undefined, from: number, now: num
 
 /** 排队中的独占申请此刻在等什么：协调者的决定优先，否则是独占时段。资源面板与任务列表、详情共用。 */
 export function queuedRequestText(r: ExclusiveRequest, snap: ResourceSnapshot, now: number): string {
+  const stopped = stoppedText(snap, r.project)
+  if (stopped) return stopped
   const from = Math.max(now, r.notBefore ? Date.parse(r.notBefore) : 0)
   const entry = grantOf(snap.grants, r.id)
   // 联合申请的「先不给」在交给询问记录之前写在申请上

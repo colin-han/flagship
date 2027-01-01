@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { formatDuration, isMutexId, mutexWaitText, type MutexView } from '../../shared/mutexResources'
 import { cleanConditionText, CONDITION_USAGE_MAX, conditionHintLines, conditionsOfTask, isConditionId, type ConditionSubmit, type ConditionView } from '../../shared/conditionResources'
-import { availabilityOf, AVAILABILITY_LABEL, formatHM, lockStatusText, queueOf, type Availability, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
+import { availabilityOf, AVAILABILITY_LABEL, formatHM, lockStatusText, queueOf, stoppedText, type Availability, type ExclusiveRequest, type ResourceSnapshot } from '../../shared/resources'
 
 /**
  * 资源与独占锁的 MCP 工具（TK-492，docs/requirements/resources.md §8）：
@@ -47,10 +47,10 @@ const AVAILABILITY_NOTE: Record<Availability, string> = {
   window: '只在可独占期内授权'
 }
 
-export function requestLine(r: ExclusiveRequest, mode: Availability = 'window'): string {
+export function requestLine(r: ExclusiveRequest, mode: Availability = 'window', stopped?: string): string {
   const status = r.status === 'suspended' && mode !== 'window' ? '已挂起（回到队列）' : STATUS_LABEL[r.status]
   const extra = [r.notBefore ? `从 ${fmtTime(r.notBefore)} 起排队` : '', r.note ?? ''].filter(Boolean).join('；')
-  return `- ${r.id} ${r.project} ${r.task}：${status}（批次 ${r.batch}，理由：${r.reason}${extra ? `；${extra}` : ''}）`
+  return `- ${r.id} ${r.project} ${r.task}：${status}（批次 ${r.batch}，理由：${r.reason}${extra ? `；${extra}` : ''}）${stopped ? `；${stopped}` : ''}`
 }
 
 /** resource_list 的文本：每个资源的定义、当前状态、队列与待批准的申请 */
@@ -66,25 +66,25 @@ export function resourceListText(snap: ResourceSnapshot, now: number): string {
     out.push(`当前：${lockStatusText(def, state, snap.requests, now) ?? '共享（所有任务可正常执行）'}`)
     const queue = queueOf(snap.requests, def.id)
     out.push(`### 独占队列（${queue.length}）`)
-    out.push(queue.length === 0 ? '（空）' : queue.map((r) => requestLine(r, mode)).join('\n'))
+    out.push(queue.length === 0 ? '（空）' : queue.map((r) => requestLine(r, mode, stoppedText(snap, r.project))).join('\n'))
     const pending = snap.requests.filter((r) => r.resource === def.id && r.status === 'pending')
     if (pending.length > 0) out.push(`### 待用户批准（${pending.length}）\n${pending.map((r) => requestLine(r, mode)).join('\n')}`)
     const running = snap.requests.find((r) => r.resource === def.id && r.status === 'running')
     if (running) out.push(`持锁：${running.project} ${running.task}，${state?.windowEnd ? `至 ${formatHM(Date.parse(state.windowEnd))}` : '没有结束时间'}`)
   }
-  for (const v of snap.mutexes ?? []) out.push(mutexText(v, now))
+  for (const v of snap.mutexes ?? []) out.push(mutexText(v, now, snap))
   for (const v of snap.conditions ?? []) out.push(conditionText(v))
   return out.join('\n')
 }
 
 /** 互斥资源：使用者、已用时长、队列、使用说明。不含占用检查命令的原文 */
-function mutexText(v: MutexView, now: number): string {
+function mutexText(v: MutexView, now: number, snap: ResourceSnapshot): string {
   const checked = v.lastCheck && v.lastCheck.status !== 'idle' ? `\n最近一次占用检查：${v.lastCheck.status === 'busy' ? '占用' : '失败'}${v.lastCheck.detail ? `（命令输出，仅供参考：${v.lastCheck.detail}）` : ''}` : ''
   return [
     `## ${v.name}（${v.id}，互斥资源：同一时间只能有一个任务使用）`,
     `当前：${v.holder ? `${v.holder.project} ${v.holder.task} 正在使用，已用 ${formatDuration(now - Date.parse(v.holder.acquiredAt))}` : '没有任务使用'}${checked}`,
     `### 等待队列（${v.queue.length}）`,
-    v.queue.length === 0 ? '（空）' : v.queue.map((w, i) => `${i + 1}. ${w.project} ${w.task}（${fmtTime(w.enqueuedAt)} 起）`).join('\n'),
+    v.queue.length === 0 ? '（空）' : v.queue.map((w, i) => `${i + 1}. ${w.project} ${w.task}（${fmtTime(w.enqueuedAt)} 起）${stoppedText(snap, w.project) ? `；${stoppedText(snap, w.project)}` : ''}`).join('\n'),
     `### 使用说明\n${v.usage || '（未填写）'}`
   ].join('\n')
 }
