@@ -23,7 +23,7 @@
 .cost-project-name { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
 .cost-project-menu label { display: flex; align-items: center; gap: 6px; }
 
-/* 讨论 Pin（TK-91）：条目悬停显示 📌，已 Pin 的常显实心；按钮占位固定，不造成抖动 */
+/* 话题 Pin（TK-91）：条目悬停显示 📌，已 Pin 的常显实心；按钮占位固定，不造成抖动 */
 .pin-btn { flex: none; width: 22px; height: 20px; padding: 0; background: none; border: none; border-radius: 4px; cursor: pointer; line-height: 1; font-size: 12px; opacity: 0; filter: grayscale(1); transition: opacity 120ms ease; }
 .discussion-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 0.7; }
 .pin-btn.on { opacity: 1; filter: none; }
@@ -32,7 +32,7 @@
 .unread-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .discussion-item.unread .item-text { font-weight: 700; }
 .discussion-item.pinned { border-left-color: var(--accent); }
-/* 讨论组头右上角的「收藏」入口与弹出列表（TK-474） */
+/* 话题组头右上角的「收藏」入口与弹出列表（TK-474） */
 .favorites-menu { position: relative; flex: none; padding-right: 4px; }
 .favorites-btn { padding: 2px 8px; background: none; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
 .favorites-btn:hover, .favorites-btn[aria-expanded='true'] { color: var(--text); background: var(--bg-hover); }

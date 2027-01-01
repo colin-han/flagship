@@ -5,7 +5,7 @@ import { TimelineDb, type NewItem } from './timelineDb'
 import type { FlagshipEvent } from '../../../shared/types'
 
 /**
- * 按项目目录共用的数据库连接：事件日志、看板、状态窗口读同一个项目时只开一个连接、只存一份事件缓存。
+ * 按项目数据目录共用的数据库连接：事件日志、看板、状态窗口读同一个项目时只开一个连接、只存一份事件缓存。
  * `timeline.db` 存在 = 已启用；不存在 = 还没迁移，继续读写原来的文件。
  */
 export const TIMELINE_FILE = 'timeline.db'

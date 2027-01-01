@@ -6,6 +6,8 @@ import { ReleaseBranchSelect } from './ReleaseBranchSelect'
 import { IconPicker } from './IconPicker'
 import { PreflightPanel } from './PreflightPanel'
 import { MergeChecksEditor } from './MergeChecksEditor'
+import { CheckSwitches } from './CheckSetupPanel'
+import { DEFAULT_CHECK_SWITCHES } from '@shared/checkSetup'
 import { EMPTY_MERGE_CHECKS_FORM, mergeChecksOfForm } from '../mergeChecksLogic'
 import type { PreflightItem } from '@shared/projectPreflight'
 import { repoSettingsNotice } from '@shared/projectSettingsFile'
@@ -13,7 +15,7 @@ import type { RepoSettingsReadView } from '@shared/ipc'
 import { REPO_PREFILL_LABELS, repoPrefillKey, repoPrefillOf, repoPrefillWarning, restoreRepoPrefill, withDerivedSlug } from '../repoSettingsPrefill'
 import { useRestartBlocker } from '../useRestartBlocker'
 import { USE_DEFAULT } from '@shared/modelProfiles'
-import { buildProjectConfig, defaultProfileOptionText, errMsg, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type BranchConfirm, type NewProjectFormValues } from '../newProjectLogic'
+import { buildProjectConfig, defaultProfileOptionText, errMsg, formChecks, formCheckSwitches, missingReason, nextFormState, preflightBlockReason, profileChoiceOf, SLUG_RE, slugify, type BranchConfirm, type NewProjectFormValues } from '../newProjectLogic'
 import { BaseBranchConfirm } from './BaseBranchConfirm'
 import { RepoBranchPanel } from './RepoBranchPanel'
 import { useRepoBranches } from '../useRepoBranches'
@@ -214,7 +216,8 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           ...(base ? { createMainBranchFrom: base } : {}),
           ...(branches.mainRemote ? { remote: branches.mainRemote } : {}),
           ...(branches.lastFetch.length > 0 ? { lastFetch: branches.lastFetch } : {}),
-          ...(branches.subs.length > 0 ? { subRepos: subReposOfForm(branches.subs) } : {})
+          ...(branches.subs.length > 0 ? { subRepos: subReposOfForm(branches.subs) } : {}),
+          checkSwitches: formCheckSwitches(formValues)
         }
       )
       const next = nextFormState(result)
@@ -292,6 +295,10 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           <textarea rows={6} value={form.goal} onChange={(e) => patch({ goal: e.target.value })} disabled={submitting} data-testid="new-project-goal" />
         )}
       </div>
+      <div className="field">
+        <span className="field-head">检查</span>
+        <CheckSwitches cfg={formChecks(form)} value={form.checkSwitches ?? DEFAULT_CHECK_SWITCHES} onChange={(checkSwitches) => patch({ checkSwitches })} disabled={submitting} />
+      </div>
       <details
         className="field advanced-step"
         data-testid="new-project-advanced"
@@ -349,7 +356,7 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           ) : (
             <em
               className="hint"
-              title="所有会话自动绑定该 Profile 的对应槽位：architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档。建好后想单独改某个会话的模型，到会话设置里改。"
+              title="所有会话自动绑定该 Profile 的对应槽位：Architect → plan，triage / task-manager → triage，reviewer → reviewer，worker 按 H / M / L 档。建好后想单独改某个会话的模型，到会话设置里改。"
             >
               决定每个角色用哪个模型，保持默认即可。
             </em>
@@ -385,8 +392,8 @@ export function NewProjectForm({ initialRepoPath = '', onUseAssistant }: Props =
           <em className="hint">每个新建的 worktree 创建后，用 bash -lc 在该目录执行一次（相对仓库根目录或绝对路径）；失败不阻止会话启动，可在会话详情中重跑。</em>
         </label>
         <details className="field merge-checks-step" data-testid="new-project-merge-checks">
-          <summary className="field-head">合并前检查（选填，可跳过）</summary>
-          <em className="hint">reviewer 合并任务分支前按这些命令检查，任一失败即打回；worker 提交合并前也会先跑。不填则 reviewer 读仓库 CLAUDE.md 的「合并前必须通过的检查」，没有就只合并不检查。建好后可在项目设置里修改。</em>
+          <summary className="field-head">自己填写检查命令（选填）</summary>
+          <em className="hint">填了就直接用，不再由 Architect 配置。建好后可在项目设置里修改。</em>
           <MergeChecksEditor value={form.mergeChecks ?? EMPTY_MERGE_CHECKS_FORM} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={submitting} />
         </details>
       </details>

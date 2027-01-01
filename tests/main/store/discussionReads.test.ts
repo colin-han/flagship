@@ -19,8 +19,8 @@ afterEach(async () => {
 const create = (title: string, needsUser = false): Promise<{ id: string }> => board.createDiscussion({ title, body: '问题', needsUser, createdBy: 'architect' })
 const unread = async (id: string): Promise<boolean> => isDiscussionUnread(await board.getDiscussion(id), await board.discussionReads())
 
-describe('讨论已读状态（TK-306）', () => {
-  it('首次启用迁移：现有讨论除 needs-user 外都视为已读，并落盘', async () => {
+describe('话题已读状态（TK-306）', () => {
+  it('首次启用迁移：现有话题除 needs-user 外都视为已读，并落盘', async () => {
     const a = await create('讨论中')
     const b = await create('等回答', true)
     expect(await unread(a.id)).toBe(false)
@@ -28,7 +28,7 @@ describe('讨论已读状态（TK-306）', () => {
     expect(JSON.parse(await readFile(join(dir, 'discussion-reads.json'), 'utf8'))).toMatchObject({ version: 1, reads: { [a.id]: 0 } })
   })
 
-  it('迁移之后新建的 agent 讨论是未读；标为已读后不再未读，重复标记不算变化', async () => {
+  it('迁移之后新建的 agent 话题是未读；标为已读后不再未读，重复标记不算变化', async () => {
     await create('旧')
     await board.discussionReads()
     const d = await create('新')
@@ -58,7 +58,7 @@ describe('讨论已读状态（TK-306）', () => {
     expect(await board.discussionReads()).toEqual({ [d.id]: 0 })
   })
 
-  it('讨论不存在：标记抛错', async () => {
+  it('话题不存在：标记抛错', async () => {
     await expect(board.markDiscussionRead('D-99')).rejects.toThrow('D-99')
   })
 })

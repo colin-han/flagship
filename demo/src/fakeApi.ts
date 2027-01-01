@@ -24,9 +24,9 @@ type Answered = Omit<FlagshipApi, Silent>
 const EXPECTED = new Set<string>([
   'listProjects', 'getCurrentProject', 'getSessions', 'panelEvents', 'timelinePage', 'listDiscussions', 'discussionReads', 'listTasks', 'listPhases', 'listSchedulers', 'listMonitors', 'getSettings', 'getDispatchWaits',
   'listStartedProjects', 'listBackgroundProjects', 'listAppErrors', 'getSystemLoad', 'getLoginState', 'getSleepGuard', 'getRestartGate', 'getAppLocation', 'getSigningStatus', 'getUpdateStatus', 'getReleaseStatus',
-  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'branchPushView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'verifyLog', 'taskVerify', 'verifyScore', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
-  'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionQuestionHistory', 'setIntervention', 'reportRestartBlocked',
-  'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'integrationDirInfo', 'listSkills', 'searchRecordRecent'
+  'getLoadingState', 'getPendingDetail', 'welcomeShouldShow', 'appMergeView', 'branchPushView', 'checkSetupView', 'appMergeLog', 'fullTestView', 'fullTestLog', 'verifyLog', 'taskVerify', 'verifyScore', 'researchView', 'resourceSnapshot', 'resourcePendingList', 'externalSnapshot', 'listArchiveRequests', 'takeArchiveConfirm', 'networkState', 'agentRequestList', 'setupAssistantStart',
+  'setupAssistantCheckTrust', 'defaultWorktreeRoot', 'listRepoBranches', 'readSetupChat', 'getPhaseStats', 'getTaskChanges', 'getGitSnapshot', 'discussionTopicHistory', 'setIntervention', 'reportRestartBlocked',
+  'getMemory', 'readClaudeMemory', 'readAttachment', 'discussionMarkRead', 'setupAssistantStop', 'userTyping', 'fileRefsCheck', 'mainWorkDirInfo', 'listSkills', 'searchRecordRecent'
 ])
 
 export interface FakeApi {
@@ -37,7 +37,7 @@ export interface FakeApi {
   calls(): number
 }
 
-/** 需要用户回复、且当前没打开着的讨论算未读，其余已读。 */
+/** 需要用户回复、且当前没打开着的话题算未读，其余已读。 */
 export function readsOf(frame: DemoFrame): DiscussionReads {
   return Object.fromEntries(frame.world.discussions.filter((d) => d.status !== 'needs-user' || frame.ui.detail === d.id).map((d) => [d.id, Number.MAX_SAFE_INTEGER]))
 }
@@ -92,13 +92,14 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     setupAssistantCheckTrust: async () => ({ trusted: true }),
     setupAssistantCreate: async () => ({ ok: true }),
     defaultWorktreeRoot: async (slug) => `~/.flagship/worktrees/${slug}`,
-    integrationDirInfo: async () => ({ slug: project().slug, dir: project().repoPath, branch: project().mainBranch, exists: true, repoPath: project().repoPath }),
+    mainWorkDirInfo: async () => ({ slug: project().slug, dir: project().repoPath, branch: project().mainBranch, exists: true, repoPath: project().repoPath }),
     listRepoBranches: async () => (world().setup.draft.settings.mainBranch ? [world().setup.draft.settings.mainBranch] : []),
     getGitSnapshot: async () => ({ at: Date.now(), mainBranch: project().mainBranch, remote: { ahead: 0, behind: 0, noRemote: true }, sessions: [] }),
 
     resourcePendingList: async () => world().resources.pending,
     appMergeView: async () => null,
     branchPushView: async () => null,
+    checkSetupView: async () => null,
     repoSubRepos: async () => [],
     subRepoAddCheck: async () => ({ ok: false, reason: '演示里不能添加' }),
     repoBranchCheck: async (req) => ({ state: 'use-local', branch: req.branch, remotes: [] }),
@@ -142,7 +143,7 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     listModelProviders: async () => ['claude-official'],
     listCoserProfiles: empty,
     searchRecent: empty,
-    discussionQuestionHistory: empty,
+    discussionTopicHistory: empty,
     defaultSessions: async () => world().project?.sessions ?? [],
     getDispatchWaits: async () => ({}),
     getSettings: settings,
@@ -266,11 +267,11 @@ export function createFakeApi(log: (message: string) => void = (m) => console.in
     conditionUpdate: idle,
     conditionTest: idle,
     agentRequestDecide: idle,
-    integrationDirtyView: idle,
-    integrationQuarantine: idle,
-    integrationRestore: idle,
-    integrationSetupView: async () => ({ dir: '/repo/integration', exists: false, isRepoDir: false, state: 'none' }),
-    rerunIntegrationSetup: async () => ({ ok: true })
+    mainWorkDirDirtyView: idle,
+    mainWorkDirQuarantine: idle,
+    mainWorkDirRestore: idle,
+    mainWorkDirSetupView: async () => ({ dir: '/repo/integration', exists: false, isRepoDir: false, state: 'none' }),
+    rerunMainWorkDirSetup: async () => ({ ok: true })
   }
 
   const cache = new Map<string, unknown>()

@@ -53,7 +53,7 @@ interface Props {
   requireChange?: boolean
   /** 新增模式：显示名输入框（选填），按项目内已有显示名校验唯一；留空时预览自动生成的名字（D-56） */
   nameMode?: { existingNames: string[] }
-  /** 非 worker 角色（如 architect）没有取任务过滤 */
+  /** 非 worker 角色（如 Architect）没有取任务过滤 */
   hideTier?: boolean
   onSubmit(value: WorkerConfigValue): void
 }

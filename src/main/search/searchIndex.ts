@@ -11,7 +11,7 @@ import { agentDoc, boundDiscussionDoc, discussionDoc, monitorDoc, phaseDoc, sche
 import { asArray, readDataFile } from '../store/dataFile'
 
 /**
- * ⌘P 全局搜索的项目索引（TK-320 / D-59）：看板 / scheduler / Monitor 的文档缓存在内存里，项目事件流有新事件时标脏，
+ * ⌘P 全局搜索的项目索引（TK-320 / D-59）：看板 / 计划任务 / Monitor 的文档缓存在内存里，项目事件流有新事件时标脏，
  * 下次查询再重建（同一时刻只重建一次）；会话（agent）状态变化频繁且来自内存，每次查询现算。
  * 最近访问存在项目数据目录的 `search-recent.json`，按项目、跨窗口共享。
  */

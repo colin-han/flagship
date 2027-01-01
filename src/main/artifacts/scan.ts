@@ -21,7 +21,7 @@ const IGNORED = new Set(['node_modules'])
 const visible = (name: string): boolean => !name.startsWith('.') && !IGNORED.has(name)
 const rel = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`)
 
-/** 递归取文件夹内全部文件的最大 mtime（不含讨论文件）。 */
+/** 递归取文件夹内全部文件的最大 mtime（不含话题文件）。 */
 async function folderMtime(abs: string): Promise<number> {
   let max = 0
   const entries = await readdir(abs, { withFileTypes: true }).catch(() => [])

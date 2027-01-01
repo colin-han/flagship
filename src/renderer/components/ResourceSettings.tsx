@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { availabilityOf, formatHM, LOCAL_COMPUTE, queueOf, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
+import { availabilityOf, formatHM, LOCAL_COMPUTE, queueOf, stoppedText, type ExclusiveRequest, type ResourceDef } from '@shared/resources'
 import { grantOf } from '@shared/resourceGrants'
 import { jointLabel, queuedRequestText } from '@shared/taskWait'
 import { errMsg } from '../newProjectLogic'
@@ -189,7 +189,7 @@ function Queue({ resource, queue, nameOf }: { resource: string; queue: readonly 
   // 由协调者安排时，待批准和已发放的申请也列出来（不能调整顺序）
   const others = active ? (snap?.requests ?? []).filter((r) => r.resource === resource && (r.status === 'pending' || r.status === 'running')) : []
   const statusOf = (r: ExclusiveRequest): string =>
-    active && snap ? queuedRequestText(r, snap, now) : `${REQUEST_STATUS_LABEL[r.status]}${r.notBefore ? `（${new Date(r.notBefore).toLocaleDateString()} 起）` : ''}`
+    snap && (active || stoppedText(snap, r.project)) ? queuedRequestText(r, snap, now) : `${REQUEST_STATUS_LABEL[r.status]}${r.notBefore ? `（${new Date(r.notBefore).toLocaleDateString()} 起）` : ''}`
   return (
     <div className="resource-queue" data-testid="resource-queue">
       <span className="settings-label">独占队列</span>

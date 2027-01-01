@@ -37,7 +37,7 @@ export type EventAction =
   | { type: 'task_status'; from: string; to: string }
   | { type: 'merge'; result: 'merged' | 'rejected'; intoParent?: boolean }
   | { type: 'discussion_create'; title: string; review?: boolean }
-  /** 在讨论里回复一条（更新主题、类别升级等说明不算） */
+  /** 在话题里回复一条（更新正文、类别升级等说明不算） */
   | { type: 'discussion_reply' }
   | { type: 'discussion_status'; to: string }
   | { type: 'discussion_pin'; pinned: boolean }
@@ -84,7 +84,7 @@ const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const routinePatterns = ROUTINE_STATUS_GLOBS.map((g) => new RegExp(`^${g.split('*').map(escaped).join('[\\s\\S]*')}$`))
 export const isLegacyRoutineText = (text: string): boolean => routinePatterns.some((p) => p.test(text))
 
-/** 事件没有 ref 的旧记录：从文字里取任务 / 讨论号。 */
+/** 事件没有 ref 的旧记录：从文字里取任务 / 话题号。 */
 export function eventRef(e: Pick<FlagshipEvent, 'ref' | 'text'>, pattern: RegExp): string | undefined {
   if (e.ref && pattern.test(e.ref)) return e.ref
   return pattern.exec(e.text)?.[0]

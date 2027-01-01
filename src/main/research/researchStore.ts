@@ -25,7 +25,7 @@ export interface ResearchRecord {
   target?: string
   /** 接着哪一次 */
   continueFrom?: string
-  /** 回应的是哪条用户消息；没有时结果只给 Lead */
+  /** 回应的是哪条用户消息；没有时结果只给 Architect */
   inputSeq?: number
   createdAt: string
   status: ResearchStatus
@@ -58,7 +58,7 @@ export interface ResearchRecord {
   sessionUsage?: SummaryUsage[]
   /** 结果已写给用户的时间（不需要写的也记上） */
   userSentAt?: string
-  /** 报告已写进 Lead 会话的时间（不需要送的也记上） */
+  /** 报告已写进 Architect 会话的时间（不需要送的也记上） */
   leadSentAt?: string
 }
 
@@ -66,7 +66,7 @@ export const isFinal = (s: ResearchStatus): boolean => s === 'done' || s === 'fa
 export const researchDir = (projectDir: string): string => join(projectDir, 'research')
 const FILE_RE = /^R-(\d+)\.json$/
 
-/** 每次调研一个文件：`<项目目录>/research/R-n.json`。先写盘再改状态，app 随时退出都能接着处理。 */
+/** 每次调研一个文件：`<项目数据目录>/research/R-n.json`。先写盘再改状态，app 随时退出都能接着处理。 */
 export class ResearchStore {
   private records: Map<string, ResearchRecord> | undefined
   private loading: Promise<Map<string, ResearchRecord>> | undefined

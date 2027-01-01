@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isMonitor } from '../../shared/roles'
-import { dirExists } from '../git/integrationDir'
+import { dirExists } from '../git/mainWorkDir'
 import { encodeProjectDir } from '../session/contextUsage'
 import { dedupeDisplayNames, fillMissingIdentities } from '../../shared/workerIdentity'
 import { IPC_PUSH, type CreateProjectOptions, type CreateProjectResult } from '../../shared/ipc'
@@ -33,7 +33,8 @@ import type { PreflightItem, PreflightProviderProbe } from '../../shared/project
 import type { ApplyFixesRequest, PreflightRequest, RepoBranchRequest, RepoSettingsReadView } from '../../shared/ipc'
 import { writePromptFiles } from '../project/prompts'
 import type { LoadingState } from '../../shared/loading'
-import type { ProjectSeed } from '../../shared/setupDraft'
+import type { CheckItem } from '../../shared/checkSetup'
+import { draftCheckSwitches, type ProjectSeed } from '../../shared/setupDraft'
 import type { SetupChatLog } from '../../shared/setupChat'
 import { defaultSessions, defaultWorktreeRoot, validateSlug } from '../store/projectStore'
 import { profileChoiceOf, setupProjectConfig, setupSlugOf } from '../../shared/projectDefaults'
@@ -44,7 +45,7 @@ import { SLEEP_GUARD_KINDS, BOARD_KINDS, APP_EVENT_ACTOR, errMsg } from './const
 import type { WindowId, ProjectContext } from './types'
 import type { AppController } from '../appController'
 import { cleanupProject, cleanupRisks } from '../git/projectCleanup'
-import { nestedRiskError, unconfirmedRisks, type NestedRisk } from '../../shared/nestedRisk'
+import { subRepoRiskError, unconfirmedRisks, type SubRepoRisk } from '../../shared/subRepoRisk'
 import { archiveProjectData, archiveRisks, previewArchive, readArchiveInfo, restoreProjectData, sessionWorktreeDirs, type ArchiveOps } from '../git/projectArchive'
 import type { ResolvedPlan } from '../git/archivePlan'
 import { resolveArchiveDir } from '../settings'
@@ -62,7 +63,7 @@ import { RestoreWatchdog } from './restoreWatchdog'
 import { collectRestoreScene } from './restoreDiagnostics'
 
 /** ProjectLifecycleService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
-export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'deliver' | 'injectorFor' | 'integrationSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
+export type ProjectLifecycleServiceHost = Pick<AppController, 'backgroundProjects' | 'bindings' | 'contextOf' | 'contexts' | 'contexts_' | 'cost' | 'deps' | 'external' | 'flushInjectors' | 'deliver' | 'injectorFor' | 'mainWorkDirSetup' | 'interventions' | 'loadingScreen' | 'overview' | 'pendingDetail' | 'probeProfile' | 'ptyHub' | 'pushProject' | 'recordIntervention' | 'releaser' | 'reportAppError' | 'restartBlocked' | 'restartGate' | 'resources' | 'restorePendingInjections' | 'selfProject' | 'settingsOps' | 'setup' | 'setupAssistants' | 'sleepGuard' | 'smartNetwork' | 'started' | 'staleLogin' | 'store' | 'taskCycle' | 'terminals' | 'updater' | 'updates' | 'wakeSession' | 'windowState' | 'windowsOf' | 'workers' | 'roleSwitch'>
 
 /** 多久读一次 agent 之间的新消息；会话建对象、答复用户前也会读一次 */
 const AGENT_MESSAGE_MS = 30_000
@@ -197,6 +198,7 @@ export class ProjectLifecycleService {
    */
   async createFromSetup(windowId: WindowId, setupId: string, opts: SetupCreateOptions = {}): Promise<CreateProjectResult> {
     let cfg: ProjectConfig
+    let checkSwitches: CheckItem[]
     try {
       const { draft, repoPath } = this.h.setupAssistants.seedFor(windowId, setupId)
       const slug = setupSlugOf(draft.settings.name, repoPath, draft.settings.slug)
@@ -208,11 +210,12 @@ export class ProjectLifecycleService {
       const modelProfile = profileChoiceOf(draft.settings.modelProfile ?? '', profiles, settings.defaultModelProfile)
       if (modelProfile === '') throw new Error('还没有模型 Profile：请先在设置页的「模型」页创建')
       const worktreeRoot = draft.settings.worktreeRoot?.trim() || this.defaultWorktreeRoot(slug)
+      checkSwitches = draftCheckSwitches(draft.settings)
       cfg = setupProjectConfig(draft, { repoPath, slug, worktreeRoot, modelProfile }, defaultSessions())
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) }
     }
-    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId })
+    return this.createProject(windowId, cfg, { ...opts, setupAssistantId: setupId, checkSwitches })
   }
 
   /** 建项目助手设置的全局校验（需要读设置，纯函数校验在 applyDraftOp 里）：模型 Profile 必须存在；返回错误原因，通过为 null。 */
@@ -288,6 +291,7 @@ export class ProjectLifecycleService {
               }
               for (const [role, r] of Object.entries(setupResults ?? {})) await ctx.sessions.reportSetup(role, r)
               await this.startTeam(ctx, { background: windowId === undefined })
+              if (opts?.checkSwitches?.length) await ctx.checkSetup.created(opts.checkSwitches).catch((e: unknown) => console.error(`[合并检查] 项目 ${cfg.slug} 没能交给 Architect 配置：`, errMsg(e)))
               if (windowId === undefined) {
                 this.h.deps.host.broadcast(IPC_PUSH.projectsChanged)
                 this.h.overview.changed()
@@ -309,8 +313,8 @@ export class ProjectLifecycleService {
   }
 
   /**
-   * 显示名去重迁移（D-56 补充）：worker / Monitor / scheduler 三类合起来显示名不能重名（大小写不敏感）。
-   * 旧数据有重名时，按 worker（编号）→ Monitor（编号）→ scheduler（S-n）的顺序保留先出现的，给后面的追加 ` (2)`，写日志。幂等。
+   * 显示名去重迁移（D-56 补充）：worker / Monitor / 计划任务三类合起来显示名不能重名（大小写不敏感）。
+   * 旧数据有重名时，按 worker（编号）→ Monitor（编号）→ 计划任务（S-n）的顺序保留先出现的，给后面的追加 ` (2)`，写日志。幂等。
    */
   async dedupeDisplayNames(ctx: ProjectContext): Promise<void> {
     const workers = ctx.cfg.sessions.filter((x) => x.workerId !== undefined && x.displayName).sort((a, b) => (a.workerId ?? 0) - (b.workerId ?? 0))
@@ -406,7 +410,7 @@ export class ProjectLifecycleService {
     const added = filled.added
     progress?.('migrateReleaseBranch（迁移配置）')
     const reviewerMoved = await this.h.workers.migrateReviewerWorktree(await this.h.updates.migrateReleaseBranch(filled.cfg))
-    const cwdMoved = await this.h.workers.migrateRepoSessionsToIntegration(reviewerMoved.cfg)
+    const cwdMoved = await this.h.workers.migrateRepoSessionsToMainWorkDir(reviewerMoved.cfg)
     const cfg = cwdMoved.cfg
     // 消息和事件迁移到数据库（TK-559）：在读看板之前；已迁移的项目立即返回
     progress?.('openTimeline（消息数据库）')
@@ -447,7 +451,7 @@ export class ProjectLifecycleService {
   }
 
   /**
-   * 启动恢复：以后台方式（没有窗口，D-57）启动项目——激活（派单、scheduler、Monitor、注入照常）并对账会话。
+   * 启动恢复：以后台方式（没有窗口，D-57）启动项目——激活（派单、计划任务、Monitor、注入照常）并对账会话。
    * 已启动则不做事；失败只上报。
    */
   startInBackground(slug: string): Promise<void> {
@@ -681,38 +685,40 @@ export class ProjectLifecycleService {
         ctx.reportsPending = false
         this.h.flushInjectors(ctx)
       })
+    void this.h.resources.projectOpened(ctx).catch((e: unknown) => console.error('[资源] 项目运行后重新评估失败：', errMsg(e)))
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
-    // 讨论入库（D-74）：先把旧的 Artifact 讨论迁移成文档讨论（一次性、可重入），再开始跟随已绑定的文件
+    // 话题入库（D-74）：先把旧的 Artifact 话题迁移成文档话题（一次性、可重入），再开始跟随已绑定的文件
     void ctx
       .migrateArtifacts()
       .then((r) => {
         if (r.skipped) return
-        console.log(`[迁移] 项目 ${slug}：Artifact 讨论已迁移为文档讨论（新建 ${r.created.length} 个讨论，删除 ${r.removed} 个 .discussion.json）`)
+        console.log(`[迁移] 项目 ${slug}：Artifact 话题已迁移为文档话题（新建 ${r.created.length} 个话题，删除 ${r.removed} 个 .discussion.json）`)
         this.h.pushProject(slug, IPC_PUSH.boardChanged)
       })
-      .catch((e: unknown) => console.error(`[迁移] 项目 ${slug} 的 Artifact 讨论迁移失败（下次打开重试）：`, errMsg(e)))
+      .catch((e: unknown) => console.error(`[迁移] 项目 ${slug} 的 Artifact 话题迁移失败（下次打开重试）：`, errMsg(e)))
       .finally(() => {
         if (ctx.activated) ctx.repoDocs.start()
       })
     ctx.agentControl.start() // agent 操控（TK-356）：作废超时的待确认请求
     // 初始化脚本结束后再补齐子仓库（TK-667）
-    void ctx.subRepos.open().then(() => this.h.integrationSetup.catchUp(ctx)).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
+    void ctx.subRepos.open().then(() => this.h.mainWorkDirSetup.catchUp(ctx)).catch((e: unknown) => console.error('[主工作目录初始化] 补跑失败：', errMsg(e))).then(() => ctx.subRepos.syncMounts())
     ctx.mergeDefer.start() // reviewer 暂缓合并的跟踪（TK-422）
     // 小改动直改（D-122）：重新跑被中断的检查，继续没完成的合入
     void ctx.quick.activate().catch((e: unknown) => console.error('[直改] 启动恢复失败：', errMsg(e)))
-    // 刷新主工作目录、清理遗留的临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
+    // 刷新主工作目录、清理遗留的合并临时分支 review/*（TK-514：已合入的，和任务已不在 review 的）
     void ctx.reviewHousekeeping?.().catch((e: unknown) => console.error('[合并] 启动整理失败：', errMsg(e)))
     // 子仓库列表：转换旧配置、做完没做的远端检查，有增减时提示去重新扫描
     void ctx.subRepoList.open().catch((e: unknown) => console.error('[子仓库] 扫描失败：', errMsg(e)))
     // 全量测试：上次没跑完的重新排上，补跑错过的，同步发布拦截标记
     void ctx.fullTest.start().catch((e: unknown) => console.error('[全量测试] 启动失败：', errMsg(e)))
+    void ctx.checkSetup.start().catch((e: unknown) => console.error('[合并检查] 启动失败：', errMsg(e)))
     void ctx.branchPush.start().catch((e: unknown) => console.error('[推送] 启动失败：', errMsg(e)))
     ctx.pushListener = (e: FlagshipEvent) => {
       this.h.pushProject(slug, IPC_PUSH.event, e)
-      // 主入口发到讨论 / 任务里的话，同时就是那里的一条记录（TK-560）
+      // 主入口发到话题 / 任务里的话，同时就是那里的一条记录（TK-560）
       if (BOARD_KINDS.has(e.kind) || e.entryNo !== undefined) this.h.pushProject(slug, IPC_PUSH.boardChanged)
       if (SLEEP_GUARD_KINDS.has(e.kind)) void this.h.sleepGuard.refresh()
-      // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即让调度检查一次（签名不变则不会重复注入）
+      // 任务合并 / 完成 / 取消可能解锁依赖它的下游任务（TK-127）：立即做一次派单检查（签名不变则不会重复注入）
       // 请求合并也会让任务离开执行中：有互斥资源时要立即释放（TK-544）
       if (e.kind === 'merge_result' || e.kind === 'task_updated' || (e.kind === 'merge_requested' && this.h.resources.service.mutexDefs().length > 0)) void this.h.taskCycle.checkDispatch()
       // 被禁用的 worker 手上任务离开 in_progress / rejected 后立即下线（TK-215）
@@ -723,9 +729,9 @@ export class ProjectLifecycleService {
       // 有任务合入后，app 挂的子仓库跟到工作分支最新（TK-667）
       if (isMergedTransition(e)) void ctx.subRepos.syncMounts()
       if (isMergedTransition(e) && e.ref) void this.pushMerged(ctx, e.ref)
-      // 尝试性父任务的确认：请求合并、任务变化、讨论里有回复或状态变化
-      if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.mainTasks.check()
-      // 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的讨论就叫醒 Architect 回执行结果
+      // 尝试性父任务的确认：请求合并、任务变化、话题里有回复或状态变化
+      if (e.kind === 'merge_requested' || e.kind === 'task_updated' || e.kind === 'discussion_replied' || e.kind === 'discussion_status') void ctx.parentTasks.check()
+      // 任务 → 话题同步（本机看板 D-10 / TK-62）：合并 / 标记完成时，关联着已定论的话题就叫醒 Architect 回执行结果
       if ((e.kind === 'merge_result' || e.kind === 'task_updated') && e.ref) void this.syncFinishedTask(ctx, e)
       // 任务离开 in_progress（merge_request / done / cancelled / 释放）是 worker 的重启时机：立即检查一次（TK-107）
       if (e.kind === 'task_updated' && this.h.staleLogin.autoRestartStale() && ctx.sessions.list().some((s) => s.promptStale)) {
@@ -737,11 +743,11 @@ export class ProjectLifecycleService {
       .catch((e: unknown) => console.error(`[迁移] 项目 ${slug} 显示名去重失败：`, errMsg(e)))
       .then(() => ctx.monitors.activate())
       .catch((e: unknown) => console.error(`[monitor] 项目 ${slug} 启动脚本失败：`, errMsg(e)))
-    // 启动时全量对账挂起状态（TK-159）：旧数据里"todo 且依赖未满足"的任务转为 blocked；依赖 / 讨论已满足的挂起任务解除
-    // D-32：先一次性清掉旧的指定执行者 / claimed 状态，再对账
+    // 启动时全量对账挂起状态（TK-159）：旧数据里"todo 且依赖未满足"的任务转为 blocked；依赖 / 话题已满足的挂起任务解除
+    // D-32：先一次性清掉旧的指定 worker / claimed 状态，再对账
     ctx.board
       .migrateDispatch()
-      .then((n) => (n > 0 ? console.log(`[派单] 项目 ${slug}：迁移了 ${n} 个旧任务（清空指定执行者 / claimed 状态）`) : undefined))
+      .then((n) => (n > 0 ? console.log(`[派单] 项目 ${slug}：迁移了 ${n} 个旧任务（清空指定 worker / claimed 状态）`) : undefined))
       .catch((e: unknown) => console.error(`[派单] 项目 ${slug} 迁移旧任务失败：`, errMsg(e)))
       .then(() => ctx.board.reconcileBlocked())
       .catch((e: unknown) => console.error(`[挂起] 项目 ${slug} 启动对账失败：`, errMsg(e)))
@@ -782,7 +788,7 @@ export class ProjectLifecycleService {
     })
   }
 
-  /** 任务合并 / 标记完成 → 关联讨论（本机看板 D-10 / TK-62）：写记录、叫醒 Architect。失败只记日志，不影响任务本身。 */
+  /** 任务合并 / 标记完成 → 关联话题（本机看板 D-10 / TK-62）：写记录、叫醒 Architect。失败只记日志，不影响任务本身。 */
   private async syncFinishedTask(ctx: ProjectContext, e: FlagshipEvent): Promise<void> {
     const sync = ctx.taskDiscussionSync
     const kind = finishKindOfEvent(e)
@@ -790,7 +796,7 @@ export class ProjectLifecycleService {
     try {
       await sync.onFinished(await ctx.board.getTask(e.ref), kind)
     } catch (err) {
-      console.error(`[任务同步] ${e.ref}（${kind === 'merged' ? '已合并' : '已标记完成'}）同步到关联讨论失败：`, errMsg(err))
+      console.error(`[任务同步] ${e.ref}（${kind === 'merged' ? '已合并' : '已标记完成'}）同步到关联话题失败：`, errMsg(err))
     }
   }
 
@@ -803,7 +809,7 @@ export class ProjectLifecycleService {
     }
   }
 
-  /** 合并请求 → reviewer；合并结果 → 任务负责人（architect 自己执行的任务就是 architect）。休眠的先唤醒；失败只记日志。 */
+  /** 合并请求 → reviewer；合并结果 → 任务负责人（Architect 自己执行的任务就是 Architect）。休眠的先唤醒；失败只记日志。 */
   private async notifyMerge(ctx: ProjectContext, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
     try {
       // app 自动合并（TK-557）；关掉后手上的还没做完时也不通知，reviewer 恢复时会收到全部待合并的任务
@@ -822,6 +828,11 @@ export class ProjectLifecycleService {
           byApp,
           reviewerName: () => ctx.sessionNames.reviewer,
           deliver: (name, key, text, kind) => void this.h.deliver(ctx, name, key, text, kind),
+          checksPending: () => ctx.checkSetup.gateReason(),
+          deferForChecks: async (id, reason) => {
+            ctx.mergeDefer.defer(id, 'checks', reason)
+            await ctx.board.updateTask(id, APP_EVENT_ACTOR, { note: `暂不能合并：${reason}。任务仍在待合并，配置好后自动继续` })
+          },
           resourceBusy: () => this.h.resources.service.busyText(),
           deferForResource: async (id, reason) => {
             ctx.mergeDefer.defer(id, 'resource', reason)
@@ -852,6 +863,7 @@ export class ProjectLifecycleService {
     ctx.repoDocs.stop()
     ctx.appMerge.stop()
     ctx.branchPush.stop()
+    ctx.checkSetup.stop()
     ctx.fullTest.stop()
     ctx.research.stop()
     ctx.mergeDefer.stop()
@@ -867,6 +879,7 @@ export class ProjectLifecycleService {
     if (!ctx) return true
     const busy = ctx.sessions.list().filter((s) => isBusyStatus(s.status)).map((s) => s.name)
     if (ctx.appMerge.activity !== undefined) busy.push(`app：${ctx.appMerge.activity}`)
+    if (ctx.checkSetup.working) busy.push('合并检查：正在试跑')
     if (ctx.fullTest.working) busy.push(`全量测试：${fullTestLine(await ctx.fullTest.view())}`)
     for (const r of (await ctx.research.view()).items) busy.push(`调研助手 ${r.id}（${r.question.slice(0, 60)}）`)
     if (busy.length === 0) return true
@@ -913,15 +926,15 @@ export class ProjectLifecycleService {
       await ctx.appMerge.stopped()
       await ctx.branchPush.settled()
       await ctx.fullTest.stopped()
+      await ctx.checkSetup.stopped()
       await ctx.research.stopped()
-      await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
+      await this.h.resources.projectStopped(ctx).catch((e: unknown) => console.error('[资源] 停止项目时交回资源失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
       // 不等结果的后台写入（看板对账、待送达消息、运行记录等）还在写时，删除项目会失败，或把目录又建出来（TK-576）
       await ctx.runLog.idle()
       await whenLocksIdle(ctx.dir)
       this.h.contexts.delete(slug)
-      if (this.h.resources.service.mutexDefs().length > 0) void this.h.taskCycle.checkDispatch() // 释放的互斥资源可以给别的项目了
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
       this.h.windowState.saveState()
       if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)
@@ -1030,7 +1043,7 @@ export class ProjectLifecycleService {
         if (cfg.archived) throw new Error(`项目 ${cfg.name} 已经归档`)
         // 子仓库里有没确认过的内容：连项目都不停（TK-665）
         const unconfirmed = unconfirmedRisks(await archiveRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps, opts.plan?.include.map((i) => i.path), opts.plan?.cleanup.map((i) => i.path)), opts.discard)
-        if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+        if (unconfirmed.length > 0) throw new Error(subRepoRiskError(unconfirmed))
         this.archiveProgress(slug, 'archive', 'closing')
         const { failed: unstopped } = await this.closeNowUnlocked(slug)
         this.removeSessionSettings(cfg)
@@ -1137,7 +1150,7 @@ export class ProjectLifecycleService {
   }
 
   /** 删除项目时勾选删除 worktree 会丢的子仓库内容（TK-665，界面逐项确认用） */
-  async deletePreview(slug: string): Promise<NestedRisk[]> {
+  async deletePreview(slug: string): Promise<SubRepoRisk[]> {
     validateSlug(slug)
     const cfg = await this.h.store.get(slug)
     if (!cfg) throw new Error(`项目 ${slug} 不存在`)
@@ -1146,7 +1159,7 @@ export class ProjectLifecycleService {
 
   /**
    * 删除项目：先关闭，再按选项删除 worktree / 已合入的 task 分支，最后删除 `<数据目录>/projects/<slug>/`。
-   * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主分支绝不触碰。
+   * 名称确认由界面完成，这里再校验一次 confirmName。主仓库目录与主工作分支绝不触碰。
    */
   /** 归档、删除后会话不会再用原来的参数重启：删掉带密钥的设置文件（settingsFile.ts）。 */
   private removeSessionSettings(cfg: ProjectConfig): void {
@@ -1162,7 +1175,7 @@ export class ProjectLifecycleService {
     if (!(await this.confirmBusy(windowId, slug, '删除'))) return { ok: false, cancelled: true }
     if (opts.worktrees) {
       const unconfirmed = unconfirmedRisks(await cleanupRisks(cfg, this.h.deps.paths.projectDir(slug), this.h.deps.gitDeps), opts.discard)
-      if (unconfirmed.length > 0) throw new Error(nestedRiskError(unconfirmed))
+      if (unconfirmed.length > 0) throw new Error(subRepoRiskError(unconfirmed))
     }
     const { failed } = await this.closeNow(slug)
     this.removeSessionSettings(cfg)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { DIRTY_KIND_LABEL, QUARANTINE_KEEP, type IntegrationDirtyView, type QuarantineBatch } from '@shared/integrationDirty'
+import { DIRTY_KIND_LABEL, QUARANTINE_KEEP, type MainWorkDirDirtyView, type QuarantineBatch } from '@shared/mainWorkDirDirty'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 
@@ -17,7 +17,7 @@ export function QuarantineDialog(): React.JSX.Element | null {
 
 function QuarantineBody(): React.JSX.Element {
   const close = useStore((s) => s.closeQuarantineDialog)
-  const [view, setView] = useState<IntegrationDirtyView | null>(null)
+  const [view, setView] = useState<MainWorkDirDirtyView | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +25,7 @@ function QuarantineBody(): React.JSX.Element {
 
   const load = async (): Promise<void> => {
     try {
-      setView(await window.flagship.integrationDirtyView())
+      setView(await window.flagship.mainWorkDirDirtyView())
       setError(null)
     } catch (e) {
       setError(errMsg(e))
@@ -33,7 +33,7 @@ function QuarantineBody(): React.JSX.Element {
   }
 
   useEffect(() => {
-    window.flagship.integrationDirtyView().then(setView).catch((e: unknown) => setError(errMsg(e)))
+    window.flagship.mainWorkDirDirtyView().then(setView).catch((e: unknown) => setError(errMsg(e)))
   }, [])
 
   const detail = view?.detail
@@ -42,7 +42,7 @@ function QuarantineBody(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const r = await window.flagship.integrationQuarantine()
+      const r = await window.flagship.mainWorkDirQuarantine()
       setInfo(`已移到隔离区（批次 ${r.batch.id}，${r.batch.entries.length} 个文件）${r.clean ? '；主工作目录已干净，合并会自动继续' : '；主工作目录仍有其他改动'}`)
       setConfirming(false)
       await load()
@@ -56,7 +56,7 @@ function QuarantineBody(): React.JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const r = await window.flagship.integrationRestore(b.id)
+      const r = await window.flagship.mainWorkDirRestore(b.id)
       setInfo(`已恢复批次 ${r.id} 的 ${r.entries.length} 个文件`)
       await load()
     } catch (e) {

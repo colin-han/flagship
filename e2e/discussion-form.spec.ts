@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论表单的建议项预选（TK-249）：主入口同时有两张含同一题号 q1 的提问卡片时，
+ * 话题表单的建议项预选（TK-249）：主入口同时有两张含同一题号 q1 的提问卡片时，
  * 各自的建议项都要是选中状态，点其中一张不影响另一张（radio 的 name 不能只用题号，否则落进同一个浏览器 radio 组）。
  */
 
@@ -23,7 +23,7 @@ const formBody = (question: string, recommended: number): string =>
 
 test.beforeAll(async () => {
   app = await launchApp()
-  // 播种两个等待用户回答的讨论（各带一张 q1 单选表单）和对应的 question_to_user 事件（主入口按事件渲染提问卡片）
+  // 播种两个等待用户回答的话题（各带一张 q1 单选表单）和对应的 question_to_user 事件（主入口按事件渲染提问卡片）
   const projectDir = join(app.env.dataDir, 'projects', 'epsilon')
   mkdirSync(join(projectDir, 'discussions'), { recursive: true })
   const seeds = [

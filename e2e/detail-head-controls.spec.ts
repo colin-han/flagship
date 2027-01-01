@@ -30,7 +30,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Head，并打开一条讨论的详情', async () => {
+test('创建项目 Head，并打开一条话题的详情', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Head', repoPath: app.env.repoPath })
   await expect(page.locator('[data-testid="project-switch"]')).toContainText('Head')
@@ -38,7 +38,7 @@ test('创建项目 Head，并打开一条讨论的详情', async () => {
   writeFileSync(join(projectDir(), 'discussions', 'D-1-head.md'), discussion('D-1', '标题栏播种问题'))
   // 新写的文件不会自己产生事件：建一个阶段触发项目刷新
   await page.evaluate(() => (globalThis as unknown as { flagship: { createPhase(i: { title: string }): Promise<unknown> } }).flagship.createPhase({ title: '触发刷新' }))
-  // 等播种的讨论进入列表再按 ⌘1（与 detail-pin 同理，TK-541）
+  // 等播种的话题进入列表再按 ⌘1（与 detail-pin 同理，TK-541）
   await expect(page.locator('.discussion-item').first()).toBeVisible({ timeout: 30_000 })
   await page.keyboard.press('Meta+1')
   await expect(page.getByTestId('detail-drawer')).toBeVisible({ timeout: 20_000 })

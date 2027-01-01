@@ -54,7 +54,7 @@ describe('按段读取', () => {
     expect(p.cursor?.seq).toBe(p.entries[1]?.seq)
   })
 
-  it('从外面放进来的讨论文件：打开前先把里面的记录收进来，只收一次', async () => {
+  it('从外面放进来的话题文件：打开前先把里面的记录收进来，只收一次', async () => {
     const meta = ['id: D-9', 'title: 放进来的', 'status: discussing', `createdBy: ${ARCH}`, 'subscribers: []', 'linkedDocs: []', "createdAt: '2026-01-01T00:00:00.000Z'", "updatedAt: '2026-01-01T00:00:00.000Z'"]
     await mkdir(join(dir, 'discussions'), { recursive: true })
     await writeFile(join(dir, 'discussions', 'D-9-x.md'), `---\n${meta.join('\n')}\n---\n\n主题\n\n## 讨论记录\n\n### 2026-01-01 10:00 · ${ARCH}\n\n第一句\n\n### 2026-01-01 10:01 · user\n\n第二句\n`)
@@ -66,7 +66,7 @@ describe('按段读取', () => {
     expect((await board.getDiscussion('D-9')).body).toBe(before)
   })
 
-  it('讨论里的回复只有一条，带正文、所在的组和总数', async () => {
+  it('话题里的回复只有一条，带正文、所在的组和总数', async () => {
     const d = await mk('一')
     await board.replyDiscussion(d, 'user', '在讨论里说的')
     await board.replyDiscussion(d, ARCH, '收到')
@@ -78,7 +78,7 @@ describe('按段读取', () => {
     expect(p.counts).toEqual({ [d]: 2 })
   })
 
-  it('在讨论里说的话促成了别的讨论：仍在说的那组，另外带上它的标签', async () => {
+  it('在话题里说的话促成了别的话题：仍在说的那组，另外带上它的标签', async () => {
     const d1 = await mk('一')
     await board.replyDiscussion(d1, 'user', '另开一个')
     const u = last()
@@ -114,7 +114,7 @@ describe('按段读取', () => {
 })
 
 describe('详情', () => {
-  it('讨论：自己的全部，加上关联任务的事件，不含任务的留言', async () => {
+  it('话题：自己的全部，加上关联任务的事件，不含任务的留言', async () => {
     const d = await mk('一')
     const t = (await board.createTask({ title: 'x', body: '', priority: 'P1', level: 3, createdBy: ARCH })).id
     await board.addComment(t, 'user', '任务里的留言')
@@ -178,7 +178,7 @@ describe('筛选、搜索、未读', () => {
     expect(readActors([...list, ...list.slice(0, 1)])).toEqual(['user', ARCH])
   })
 
-  it('面板要用的事件：讨论状态、memory 变化、Roadmap 往来', async () => {
+  it('面板要用的事件：话题状态、memory 变化、Roadmap 往来', async () => {
     await say('不相关')
     await events.append({ actor: 'user', kind: 'user_input', text: '看下路线图', targetRef: 'Roadmap' })
     await say('答复路线图')
@@ -201,7 +201,7 @@ it('同一张表单只收一次答案', async () => {
   await board.replyDiscussion(d, 'user', '再补充一句')
 })
 
-it('促成讨论的对话全部列给 agent，不占其余消息的名额', async () => {
+it('促成话题的对话全部列给 agent，不占其余消息的名额', async () => {
   const u = await ask('最初的需求')
   await events.append({ actor: ARCH, kind: 'scheduler_created', ref: 'S-1', text: '新建计划任务', inputSeq: u })
   for (let i = 1; i <= 25; i++) await events.append({ actor: 'user', kind: 'user_input', text: `第 ${i} 句` }, { objects: [{ object: 'S-1', role: 'posted' }] })
@@ -227,7 +227,7 @@ it('没有启用数据库的项目：从旧文件读，内容相同，文件变�
   log.close()
 })
 
-it('提问新建的讨论：题目并进提问卡片，组里只算一条；没有卡片的照常算', async () => {
+it('提问新建的话题：题目并进提问卡片，组里只算一条；没有卡片的照常算', async () => {
   const form = `选哪个\n\n<!-- flagship-form ${JSON.stringify({ questions: [{ id: 'q', prompt: '选哪个？', type: 'single', options: ['甲', '乙'] }] })} -->`
   const make = async (card: boolean): Promise<string> => {
     const d = (await board.createDiscussion({ title: '选', body: '主题', createdBy: ARCH, needsUser: true, questionEntry: form })).id

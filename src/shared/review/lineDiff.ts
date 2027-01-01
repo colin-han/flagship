@@ -1,5 +1,5 @@
 /**
- * 「审查」讨论的行级 / 行内差异（docs/requirements/quick-change.md §3）。
+ * 「审查」话题的行级 / 行内差异（docs/requirements/quick-change.md §3）。
  * 显示、增删行数、意见换版本后的定位都用同一套算法，看到的和算出来的始终一致。纯函数。
  */
 

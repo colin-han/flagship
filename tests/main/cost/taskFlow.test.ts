@@ -11,7 +11,7 @@ import type { FlagshipEvent } from '../../../src/shared/types'
 /**
  * 任务流转事件（TK-725）：用真实的写入函数（BoardStore 的派单 / 确认 / 收回 / 状态迁移）产生事件，
  * 再交给费用归集与运行统计，检查 worker 的用量是否算到任务上。事件文字不在这里手写。
- * 只有「旧的认领」用的是历史文字（旧版本写入的，现在的代码不再产生）。
+ * 只有「旧的接受」用的是历史文字（旧版本写入的，现在的代码不再产生）。
  */
 
 const MIN = 60_000
@@ -153,7 +153,7 @@ describe('派单、确认与状态流转（真实写入函数产生的事件）'
 })
 
 describe('旧格式（历史事件，现在的代码不再产生）', () => {
-  it('旧的「认领任务」事件仍然开窗，直到请求合并', () => {
+  it('旧的「接受任务」事件仍然开窗，直到请求合并', () => {
     const ev = (min: number, actor: string, kind: FlagshipEvent['kind'], ref: string, text: string, seq: number): FlagshipEvent => ({
       seq,
       ts: new Date(at(min)).toISOString(),

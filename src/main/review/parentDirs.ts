@@ -7,7 +7,7 @@ import { asObject, readDataFile } from '../store/dataFile'
 
 /**
  * 父任务目录（docs/requirements/subtasks.md §6「父任务目录」）：每个进行中的父任务一个 `<worktreeRoot>/parent-TK-n`，
- * 同步主线在里面做，不占用合并目录。
+ * 同步主工作分支在里面做，不占用合并目录。
  *
  * 目录只检出提交（detached），不占住父任务分支：验收和解决冲突的 worker 要在自己的目录里检出它。
  * 归属登记与通用判断见 git/appDirs.ts。
@@ -39,7 +39,7 @@ export interface ParentDirsDeps {
   git: (cwd: string, args: readonly string[]) => Promise<GitResult>
   exists: (path: string) => Promise<boolean>
   /** 里面的子仓库有删掉就会丢的内容（或查不了）时的说明 */
-  nestedRisk: (dir: string) => Promise<string | undefined>
+  subRepoRisk: (dir: string) => Promise<string | undefined>
   /** 有进程在用这个目录（或查不了）时的说明 */
   inUse: (dir: string) => Promise<string | undefined>
   /** 目录不存在就从 branch 的最新提交建出来（检出提交，不检出分支）；返回是否新建 */
@@ -131,7 +131,7 @@ export class ParentDirs {
     const name = parentDirName(taskId)
     const dir = await this.d.pathOf(name)
     if (!(await this.d.exists(dir))) return this.set(taskId, { gone: true })
-    const why = (await this.unsaved(taskId, dir, [...(branch !== undefined ? [branch] : []), mainBranch])) ?? (await this.d.nestedRisk(dir))
+    const why = (await this.unsaved(taskId, dir, [...(branch !== undefined ? [branch] : []), mainBranch])) ?? (await this.d.subRepoRisk(dir))
     if (why !== undefined) {
       if (this.entries[taskId]?.kept) return
       await this.d.notifyUser(taskId, `父任务 ${taskId} 已结束，但它的目录 \`${dir}\` ${why}，所以没有删除。处理好之后可以自己删掉这个目录，或等下次打开项目时由 app 删除。`)

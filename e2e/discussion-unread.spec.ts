@@ -5,8 +5,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论已读状态（TK-306）：讨论区组头数字只计「最新 agent 消息未读」的讨论，卡片显示未读标记；
- * 打开讨论自动已读，右键「标为未读」恢复；用户自己的回复不产生未读。
+ * 话题已读状态（TK-306）：话题区组头数字只计「最新 agent 消息未读」的话题，卡片显示未读标记；
+ * 打开话题自动已读，右键「标为未读」恢复；用户自己的回复不产生未读。
  */
 
 let app: AppInstance
@@ -50,7 +50,7 @@ test('未读标记与组头数字：自动已读、右键标为未读、用户�
   await expect(cardA).toBeVisible({ timeout: 30_000 })
   const badge = window.locator('.right-panel .section-head .badge, .right-panel .badge').first()
 
-  // 三个讨论里 agent 最新消息都没读过（丙：最新 agent 消息在用户回复之前，也未读）：数字 3，卡片有蓝点
+  // 三个话题里 agent 最新消息都没读过（丙：最新 agent 消息在用户回复之前，也未读）：数字 3，卡片有蓝点
   await expect(cardA.locator('[data-testid="discussion-unread"]')).toBeVisible()
   await expect(cardB.locator('[data-testid="discussion-unread"]')).toBeVisible()
   await expect(badge).toHaveText('3')
@@ -62,14 +62,14 @@ test('未读标记与组头数字：自动已读、右键标为未读、用户�
   await expect(badge).toHaveText('2')
   await window.screenshot({ path: screenshotPath('92-discussion-read') })
 
-  // 打开甲：已读；已读的 needs-user 讨论乙也不计入数字
+  // 打开甲：已读；已读的 needs-user 话题乙也不计入数字
   await cardA.click()
   await expect(cardA.locator('[data-testid="discussion-unread"]')).toHaveCount(0)
   await cardB.click()
   await expect(cardB.locator('[data-testid="discussion-unread"]')).toHaveCount(0)
   await expect(window.locator('.right-panel .badge').first()).toHaveCount(0)
 
-  // 右键「标为未读」：标记和数字恢复（打开着的讨论会先收起详情）
+  // 右键「标为未读」：标记和数字恢复（打开着的话题会先收起详情）
   await cardA.click({ button: 'right' })
   await window.locator('[data-testid="board-menu-mark-read"]').click()
   await expect(cardA.locator('[data-testid="discussion-unread"]')).toBeVisible()

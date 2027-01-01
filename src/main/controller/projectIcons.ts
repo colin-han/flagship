@@ -1,8 +1,8 @@
 import { realpath } from 'node:fs/promises'
 import { isFileIcon, normalizeIcon, type IconDataResult } from '../../shared/projectIcon'
-import { integrationDirMissing } from '../../shared/integrationDir'
+import { mainWorkDirMissing } from '../../shared/mainWorkDir'
 import { IconFileCache, listIconCandidates, relativeInRepo } from '../project/iconFile'
-import { integrationLocationOf } from '../git/integrationDir'
+import { mainWorkDirLocationOf } from '../git/mainWorkDir'
 import { defaultGit } from '../update/selfUpdate'
 import { validateSlug } from '../store/projectStore'
 import type { ProjectConfig } from '../../shared/types'
@@ -46,12 +46,12 @@ export class ProjectIconService {
   }
 
   /** 已有项目的主工作目录；还没创建时返回原因（不退回仓库目录）。 */
-  private async integrationRootOf(cfg: ProjectConfig): Promise<RootResult> {
+  private async mainWorkDirRootOf(cfg: ProjectConfig): Promise<RootResult> {
     const hit = this.roots.get(cfg.slug)
     const now = Date.now()
     if (hit && hit.repoPath === cfg.repoPath && now - hit.at < ROOT_TTL_MS) return hit.result
-    const loc = await integrationLocationOf(cfg, (cwd, args) => defaultGit(cwd, [...args]))
-    const r: RootResult = loc.exists ? { dir: loc.dir } : { error: integrationDirMissing({ dir: loc.dir, branch: loc.branch }) }
+    const loc = await mainWorkDirLocationOf(cfg, (cwd, args) => defaultGit(cwd, [...args]))
+    const r: RootResult = loc.exists ? { dir: loc.dir } : { error: mainWorkDirMissing({ dir: loc.dir, branch: loc.branch }) }
     this.roots.set(cfg.slug, { repoPath: cfg.repoPath, at: now, result: r })
     return r
   }
@@ -72,7 +72,7 @@ export class ProjectIconService {
     if (!cfg) return {}
     // 仓库目录一致才认（新建项目时 slug 可能临时与某个已有项目相同）
     const same = cfg.repoPath === repoPath || (await realpath(cfg.repoPath).catch(() => '')) === (await realpath(repoPath).catch(() => ''))
-    return same ? this.integrationRootOf(cfg) : {}
+    return same ? this.mainWorkDirRootOf(cfg) : {}
   }
 
   /** 项目配置的图标是仓库文件时返回其 data URL；文件删除 / 超限 / 越界等失败返回原因（界面回退为默认图标并显示原因）。 */
@@ -81,7 +81,7 @@ export class ProjectIconService {
     if (!cfg) return { ok: false, reason: `项目 ${slug} 不存在` }
     const icon = normalizeIcon(cfg.icon).icon
     if (!isFileIcon(icon)) return { ok: false, reason: '该项目没有使用仓库文件作为图标' }
-    const root = await this.integrationRootOf(cfg)
+    const root = await this.mainWorkDirRootOf(cfg)
     return root.dir !== undefined ? this.iconFiles.read(root.dir, icon.path) : { ok: false, reason: root.error }
   }
 

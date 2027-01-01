@@ -7,9 +7,9 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 讨论 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
- * 任务详情显示「关联讨论」、讨论详情显示「关联任务」与结论卡片，互相可点击跳转；
- * 用户在讨论里回复后，关联任务的进展记录自动多一条「用户在 D-n 回复」。
+ * 话题 ↔ 任务双向关联与结论区（D-95 A + B，TK-468）：
+ * 任务详情显示「关联话题」、话题详情显示「关联任务」与结论卡片，互相可点击跳转；
+ * 用户在话题里回复后，关联任务的进展记录自动多一条「用户在 D-n 回复」。
  */
 
 let app: AppInstance
@@ -28,13 +28,13 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-/** architect 建的讨论号（新项目自带一个需求讨论，编号由创建结果决定） */
+/** Architect 建的话题号（新项目自带一个需求话题，编号由创建结果决定） */
 let DID = ''
 
 const drawer = () => app.window.getByTestId('detail-drawer')
 const title = () => drawer().locator('.drawer-title')
 
-/** 以 architect 会话的身份直连 MCP 调用工具（同 attention-bar.spec） */
+/** 以 Architect 会话的身份直连 MCP 调用工具（同 attention-bar.spec） */
 async function callAsArchitect(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = join(app.env.dataDir, 'projects', SLUG, 'mcp')
   const { url, headers } = await waitForMcpConfig(dir, (n) => n === `${SLUG}-architect.json` || n === `${SLUG}-dev-architect.json`, 30_000)
@@ -48,7 +48,7 @@ async function callAsArchitect(name: string, args: Record<string, unknown>): Pro
   }
 }
 
-test('创建项目，architect 建讨论（带结论段）与关联它的任务', async () => {
+test('创建项目，Architect 建话题（带结论段）与关联它的任务', async () => {
   await createProjectViaUi(app.window, { name: 'Links', repoPath: app.env.repoPath })
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Links')
   const d = await callAsArchitect('discussion_create', { title: '导出格式', body: '要支持哪些导出格式。\n\n## 结论\n\n- 先做 CSV\n- JSON 以后再说', needsUser: false })
@@ -57,11 +57,11 @@ test('创建项目，architect 建讨论（带结论段）与关联它的任务'
   expect(DID).not.toBe('')
   const t = await callAsArchitect('task_create', { title: '实现 CSV 导出', body: '## 背景\n见讨论\n\n## 要做什么\nCSV\n\n## 验收条件\n能导出', priority: 'P2', level: 4, discussions: [DID] })
   expect(t.isError, t.text).toBe(false)
-  expect(t.text).toContain(`关联讨论 ${DID}`)
+  expect(t.text).toContain(`关联话题 ${DID}`)
   await expect(app.window.locator('.task-item', { hasText: 'TK-1' })).toBeVisible({ timeout: 20_000 })
 })
 
-test('任务详情显示关联讨论，点击打开讨论：关联任务列表与结论卡片可见，点回任务', async () => {
+test('任务详情显示关联话题，点击打开话题：关联任务列表与结论卡片可见，点回任务', async () => {
   const { window } = app
   await window.locator('.task-item', { hasText: 'TK-1' }).first().click()
   await expect(title()).toContainText('TK-1')
@@ -83,7 +83,7 @@ test('任务详情显示关联讨论，点击打开讨论：关联任务列表�
   await expect(title()).toContainText('TK-1')
 })
 
-test('用户在讨论里回复：关联任务的进展记录自动追加「用户在 D-n 回复」；定论后结论卡片变为已定论', async () => {
+test('用户在话题里回复：关联任务的进展记录自动追加「用户在 D-n 回复」；定论后结论卡片变为已定论', async () => {
   const { window } = app
   await drawer().getByTestId('task-discussions').locator(`a[data-ref="${DID}"]`).click()
   await expect(title()).toContainText(DID)

@@ -3,10 +3,10 @@ import type { Discussion, FlagshipEvent } from '@shared/types'
 import { ARCHIVE_KIND_FILTERS, discussionKindOf, kindsShownBy, type ArchiveKindFilter } from '@flagship/board-core'
 import { sortDiscussions } from './attention'
 
-/** 已定论满这么久后，讨论折叠进"已归档"组（仅影响显示，不改存储）。TK-439：由 5 分钟延长为 20 分钟，避免还没聊完的讨论过快找不到。 */
+/** 已定论满这么久后，话题折叠进"已归档"组（仅影响显示，不改存储）。TK-439：由 5 分钟延长为 20 分钟，避免还没聊完的话题过快找不到。 */
 export const ARCHIVE_AFTER_MS = 20 * 60_000
 
-/** 每个讨论最后一次变为 settled 的时间（毫秒），取自 discussion_status 事件。 */
+/** 每个话题最后一次变为 settled 的时间（毫秒），取自 discussion_status 事件。 */
 export function settledTimes(events: readonly FlagshipEvent[]): Map<string, number> {
   const out = new Map<string, number>()
   for (const e of events) {
@@ -25,7 +25,7 @@ export function settledAtOf(d: Pick<Discussion, 'id' | 'updatedAt'>, times: Read
   return times.get(d.id) ?? Date.parse(d.updatedAt)
 }
 
-/** 该讨论此刻是否应归档：未被 Pin，且已关闭（closed，立即）或已定论且定论满 ARCHIVE_AFTER_MS（20 分钟）（Pin 优先于一切；D-1 与其他讨论一视同仁）。时间无法解析时不归档。 */
+/** 该话题此刻是否应归档：未被 Pin，且已关闭（closed，立即）或已定论且定论满 ARCHIVE_AFTER_MS（20 分钟）（Pin 优先于一切；D-1 与其他话题一视同仁）。时间无法解析时不归档。 */
 export function isArchived(d: Pick<Discussion, 'id' | 'status' | 'updatedAt' | 'pinned' | 'quick' | 'repoPath' | 'review'>, times: ReadonlyMap<string, number>, now: number): boolean {
   if (d.pinned) return false
   // 已关闭（作废，TK-469）：不再讨论，立即归入同一组，不等 20 分钟
@@ -62,11 +62,11 @@ export function saveArchiveFilterFor(storage: Pick<Storage, 'setItem'>, slug: st
     // 存储不可用时筛选仅在本次运行内有效。
   }
 }
-/** 被 Pin 的讨论最后活动满这么久后折入「收藏」（TK-474）。 */
+/** 被 Pin 的话题最后活动满这么久后折入「收藏」（TK-474）。 */
 export const FAVORITE_AFTER_MS = 24 * 60 * 60_000
 
 /**
- * 该 Pin 的讨论此刻是否折入「收藏」（TK-474）：被 Pin、不是等待回答，且最后活动（updatedAt：agent / 用户回复、表单作答、状态与主题更新都会刷新；Pin 本身不刷新）距今满 FAVORITE_AFTER_MS。
+ * 该 Pin 的话题此刻是否折入「收藏」（TK-474）：被 Pin、不是等待回答，且最后活动（updatedAt：agent / 用户回复、表单作答、状态与主题更新都会刷新；Pin 本身不刷新）距今满 FAVORITE_AFTER_MS。
  * 等待回答（needs-user）立即留在置顶区，不等 24 小时；时间无法解析时不折入。
  */
 export function isFavorite(d: Pick<Discussion, 'status' | 'updatedAt' | 'pinned'>, now: number): boolean {
@@ -76,10 +76,10 @@ export function isFavorite(d: Pick<Discussion, 'status' | 'updatedAt' | 'pinned'
 }
 
 /**
- * 讨论拆成活跃、已归档与收藏（不修改入参）：
+ * 话题拆成活跃、已归档与收藏（不修改入参）：
  * - 活跃：被 Pin 的置顶（Pin 之间按更新时间倒序），其后是等待回答 / 已回答 / 讨论中，以及定论不足 ARCHIVE_AFTER_MS（20 分钟）的；
- * - 已归档：按定论时间倒序。状态变回非 settled 的讨论自然回到活跃区；
- * - 收藏：Pin 的讨论久未更新（{@link isFavorite}），按最后活动时间倒序，显示在讨论组头的「收藏」入口里，不进活跃区也不进已归档。
+ * - 已归档：按定论时间倒序。状态变回非 settled 的话题自然回到活跃区；
+ * - 收藏：Pin 的话题久未更新（{@link isFavorite}），按最后活动时间倒序，显示在话题组头的「收藏」入口里，不进活跃区也不进已归档。
  */
 export function splitDiscussions(ds: readonly Discussion[], events: readonly FlagshipEvent[], now: number): { active: Discussion[]; archived: Discussion[]; favorites: Discussion[] } {
   const times = settledTimes(events)
@@ -92,8 +92,8 @@ export function splitDiscussions(ds: readonly Discussion[], events: readonly Fla
 }
 
 /**
- * "下一个问题"（TK-112）：在右栏显示顺序（active：Pin 置顶 + 现有排序）的 needs-user 讨论里，
- * 取当前讨论之后的第一个，到末尾回到第一个；当前不是 needs-user 时取第一个；没有其他则 undefined。
+ * "下一个问题"（TK-112）：在右栏显示顺序（active：Pin 置顶 + 现有排序）的 needs-user 话题里，
+ * 取当前话题之后的第一个，到末尾回到第一个；当前不是 needs-user 时取第一个；没有其他则 undefined。
  */
 export function nextQuestionId(active: readonly Pick<Discussion, 'id' | 'status'>[], currentId: string): string | undefined {
   const asks = active.filter((d) => d.status === 'needs-user')
@@ -111,8 +111,8 @@ export function isNextQuestionKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ct
 }
 
 /**
- * "上一个问题"（TK-287，与 {@link nextQuestionId} 对称）：在右栏显示顺序里，取当前讨论之前的第一个 needs-user（向前找），
- * 到开头时回到最后一个；当前讨论不是 needs-user 时直接取最后一个；除当前外没有 needs-user 时 undefined。
+ * "上一个问题"（TK-287，与 {@link nextQuestionId} 对称）：在右栏显示顺序里，取当前话题之前的第一个 needs-user（向前找），
+ * 到开头时回到最后一个；当前话题不是 needs-user 时直接取最后一个；除当前外没有 needs-user 时 undefined。
  */
 export function prevQuestionId(active: readonly Pick<Discussion, 'id' | 'status'>[], currentId: string): string | undefined {
   const others = active.filter((d) => d.status === 'needs-user' && d.id !== currentId)

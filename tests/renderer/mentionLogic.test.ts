@@ -80,14 +80,14 @@ const disc = (id: string, status: Discussion['status'], title = id): Discussion 
 const task = (id: string, status: Task['status'], title: string): Task => ({ id, title, status, priority: 'P1', createdBy: 'a' }) as Task
 const phase = (id: string, status: Phase['status'], order: number, title = id): Phase => ({ id, title, status, order }) as Phase
 
-describe('对象候选（讨论 / 任务 / 阶段，TK-230）', () => {
+describe('对象候选（话题 / 任务 / 阶段，TK-230）', () => {
   const objs = {
     discussions: [disc('D-1', 'settled', '旧讨论'), disc('D-2', 'discussing', '发布流程'), disc('D-3', 'needs-user')],
     tasks: [task('TK-1', 'merged', '老任务'), task('TK-2', 'in_progress', '做发布'), task('TK-3', 'review', '审查中')],
     phases: [phase('P-1', 'done', 1), phase('P-2', 'active', 2, '稳定期')]
   }
   const all = toCandidates([], {}, [], [], objs)
-  it('讨论：进行中在前（编号大的在前），已定论在后', () => {
+  it('话题：进行中在前（编号大的在前），已定论在后', () => {
     expect(all.filter((x) => x.kind === 'discussion').map((x) => x.role)).toEqual(['D-3', 'D-2', 'D-1'])
   })
   it('任务：未收尾在前；留言已关闭的灰显不可选并注明', () => {
@@ -101,7 +101,7 @@ describe('对象候选（讨论 / 任务 / 阶段，TK-230）', () => {
   it('阶段：进行中 / 未来期在前', () => {
     expect(all.filter((x) => x.kind === 'phase').map((x) => x.role)).toEqual(['P-2', 'P-1'])
   })
-  it('按编号数字或标题模糊匹配；分组顺序 讨论 → 任务 → 阶段', () => {
+  it('按编号数字或标题模糊匹配；分组顺序 话题 → 任务 → 阶段', () => {
     expect(filterCandidates(all, '发布').map((x) => x.role)).toEqual(['D-2', 'TK-2'])
     expect(filterCandidates(all, '2').map((x) => x.role)).toEqual(['D-2', 'TK-2', 'P-2'])
   })
@@ -168,7 +168,7 @@ describe('fileCandidates：文件补全项区分类型（TK-37）', () => {
     ],
     create: 'docs/new.md'
   }
-  it('条目 summary 标出「文档」；已绑定的带讨论号', () => {
+  it('条目 summary 标出「文档」；已绑定的带话题号', () => {
     const list = fileCandidates(search)
     expect(list).toHaveLength(3)
     expect(list[0]?.summary).toBe('文档')

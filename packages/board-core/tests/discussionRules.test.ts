@@ -36,7 +36,7 @@ describe('回复后的状态', () => {
     expect(replyStatus(asked, 'user', '还没答', undefined, { answerIfNeedsUser: true })).toBeUndefined()
   })
 
-  it('用户回复已定论的文档讨论 / 已关闭的讨论 → 重新打开为 answered', () => {
+  it('用户回复已定论的文档话题 / 已关闭的话题 → 重新打开为 answered', () => {
     expect(replyStatus(disc({ status: 'settled', repoPath: 'docs/a.md' }), 'user', '再改改', undefined)).toBe('answered')
     expect(replyStatus(disc({ status: 'settled' }), 'user', '再改改', undefined)).toBeUndefined()
     expect(replyStatus(disc({ status: 'closed' }), 'user', '还要讨论', undefined)).toBe('answered')
@@ -50,19 +50,19 @@ describe('回复后的状态', () => {
 })
 
 describe('定论前的结论段校验（D-95）', () => {
-  it('md 主题有非空 ## 结论 段才能定论；已定论的不再检查', () => {
+  it('md 正文有非空 ## 结论 段才能定论；已定论的不再检查', () => {
     const none = disc({ body: '主题\n\n## 讨论记录\n' })
     const empty = disc({ body: '主题\n\n## 结论\n\n## 讨论记录\n' })
     const ok = disc({ body: '主题\n\n## 结论\n\n采用方案 A\n\n## 讨论记录\n' })
     expect(markdownConclusion(none)).toBeUndefined()
     expect(markdownConclusion(empty)).toBeUndefined()
     expect(markdownConclusion(ok)).toBe('采用方案 A')
-    expect(() => assertCanSettle(none, markdownConclusion(none))).toThrow('D-1 的主题里没有「结论」段，不能定论')
+    expect(() => assertCanSettle(none, markdownConclusion(none))).toThrow('D-1 的正文里没有「结论」段，不能定论')
     expect(() => assertCanSettle(ok, markdownConclusion(ok))).not.toThrow()
     expect(() => assertCanSettle({ ...none, status: 'settled' }, undefined)).not.toThrow()
   })
 
-  it('text 主题豁免：主题是文件原文、没有结论段也能定论（定论那条回复就是结论）', () => {
+  it('text 正文豁免：正文是文件原文、没有结论段也能定论（定论那条回复就是结论）', () => {
     const text = disc({ body: '【文本主题】文本文件主题 · 3 行\n\n## 讨论记录\n', topicFormat: 'text' })
     expect(markdownConclusion(text)).toBeUndefined()
     expect(() => assertCanSettle(text, undefined)).not.toThrow()

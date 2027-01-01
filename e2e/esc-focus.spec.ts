@@ -4,7 +4,7 @@ import { screenshotPath } from './helpers/env'
 
 /**
  * Esc 收起详情面板后的焦点去向；干预中 ⌃C 结束干预；只读终端里按 Esc 回主入口（TK-322）。
- * 详情面板用 ⇧⌘M 打开的 Roadmap 面板代替（同样是 detailRef 面板）。
+ * 详情面板用 ⇧⌘M 打开的路线图面板代替（同样是 detailRef 面板）。
  */
 
 let app: AppInstance

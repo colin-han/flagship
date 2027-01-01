@@ -97,7 +97,7 @@ describe('summarizeGroup', () => {
     expect(s.alert).toBe(false)
   })
 
-  it('讨论：新建、回复次数与状态变化', () => {
+  it('话题：新建、回复次数与状态变化', () => {
     reset()
     const s = summarizeGroup([
       ev('discussion_replied', '回复讨论 D-1', 'D-1'),
@@ -105,7 +105,7 @@ describe('summarizeGroup', () => {
       ev('discussion_status', '讨论 D-1 状态变为 settled', 'D-1'),
       ev('discussion_created', '创建讨论：x', 'D-2')
     ])
-    expect(s.segments).toEqual(['讨论 D-1 回复 ×2 → settled、D-2 新建'])
+    expect(s.segments).toEqual(['话题 D-1 回复 ×2 → settled、D-2 新建'])
   })
 
   it('合并打回不再带警示（中性），错误才带；打回仍如实计数', () => {

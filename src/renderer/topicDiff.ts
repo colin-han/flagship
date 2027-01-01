@@ -1,5 +1,5 @@
 /**
- * 讨论主题的改动标记（TK-570）：当前版本与所选基准的行级差异、写到 markdown 块元素上的标记、对比基准的取值。纯函数。
+ * 话题正文的改动标记（TK-570）：当前版本与所选基准的行级差异、写到 markdown 块元素上的标记、对比基准的取值。纯函数。
  */
 import { diffRows, type DiffRow } from '@flagship/board-core'
 import { diffTexts, inlineDiff, splitLines } from '@shared/review/lineDiff'
@@ -148,13 +148,13 @@ export function rehypeTopicMarks(changes: TopicChanges) {
   }
 }
 
-/** 本次运行内用户对某个讨论选过的基准；forVersion = 选择时的主题版本。 */
+/** 本次运行内用户对某个话题选过的基准；forVersion = 选择时的正文版本。 */
 export interface BaselineChoice {
   baseline: number | 'none'
   forVersion: number
 }
 
-/** 当前应对比的版本号；null = 不标记。默认上一个版本；主题有新版本时回到默认，「不比较」保持。 */
+/** 当前应对比的版本号；null = 不标记。默认上一个版本；正文有新版本时回到默认，「不比较」保持。 */
 export function resolveBaseline(choice: BaselineChoice | undefined, version: number): number | null {
   if (version <= 1 || choice?.baseline === 'none') return null
   return choice && choice.forVersion === version ? (choice.baseline as number) : version - 1

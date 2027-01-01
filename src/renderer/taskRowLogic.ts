@@ -6,7 +6,7 @@ import { LEVEL_HINT, levelOf, tiersFor, type RunMode } from '@shared/dispatchRul
 import { IN_MAIN_LABEL, unmergedToMain } from '@flagship/board-core'
 import { isRejectionAlert, isStalled, isTaskDone } from './attention'
 
-/** 右栏任务条目的纯逻辑（TK-200）：主状态、执行者短名、组内排序、次要信息折叠。 */
+/** 右栏任务条目的纯逻辑（TK-200）：主状态、负责人短名、组内排序、次要信息折叠。 */
 
 /** 查任务的等待状态（shared/taskWait 的 waitLookup）；没有在等的返回 undefined。 */
 export type WaitOf = (t: Task) => TaskWait | undefined
@@ -76,7 +76,7 @@ export interface Executor {
   title: string
 }
 
-/** 负责人（D-32 起没有指定执行者）：名字表里有（带编号的会话）显示显示名 + W-n，否则显示短名；tooltip 写完整名。 */
+/** 负责人（D-32 起没有指定 worker）：名字表里有（带编号的会话）显示显示名 + W-n，否则显示短名；tooltip 写完整名。 */
 export function executorOf(t: Pick<Task, 'assignee'>, book?: NameBook): Executor | null {
   if (!t.assignee) return null
   const l = book?.get(t.assignee)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SessionIoService, type SessionIoServiceHost } from '../../../src/main/controller/sessionIo'
 
-/** 从主入口回复直改的审查讨论：撤回「合入」失败时回复照常保存并通知订阅者，同时告诉用户「合入」可能仍有效（TK-649）。 */
+/** 从主入口回复直改的审查话题：撤回「合入」失败时回复照常保存并通知订阅者，同时告诉用户「合入」可能仍有效（TK-649）。 */
 
 interface Watchdog {
   slug: string
@@ -34,7 +34,7 @@ const rig = (withdraw: () => Promise<void>) => {
   return { svc, watchdogs, notified }
 }
 
-describe('从主入口回复审查讨论（TK-649）', () => {
+describe('从主入口回复审查话题（TK-649）', () => {
   it('撤回失败：回复照常保存并通知订阅者，并发出一条告警', async () => {
     const { svc, watchdogs, notified } = rig(async () => {
       throw new Error('磁盘不可写')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fuzzyPathScore, looksLikeNewFilePath, normalizeRepoPath, repoBindingState, repoDocKind, repoDocTitle, repoStateText, topicMainForRepoPath } from '../../src/shared/discussionRepo'
 
-describe('讨论绑定仓库文件：路径规则（D-74 §2.2）', () => {
+describe('话题绑定仓库文件：路径规则（D-74 §2.2）', () => {
   it('规范化合法路径，识别文档类型', () => {
     expect(normalizeRepoPath(' ./docs//a.md ')).toEqual({ path: 'docs/a.md', kind: 'md' })
     expect(normalizeRepoPath('docs\\b.markdown')).toEqual({ path: 'docs/b.markdown', kind: 'md' })

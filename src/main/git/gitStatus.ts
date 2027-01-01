@@ -13,7 +13,7 @@ import {
   type GitFileChange,
   type GitSessionEntry,
   type GitSnapshot,
-  type NestedRepoStatus,
+  type SubRepoStatus,
   type RepoStatus,
   type WorktreeStatus
 } from '../../shared/git'
@@ -228,7 +228,7 @@ export async function repoStatus(dir: string, mainBranch: string, deps: GitDeps 
 const SKIP_DIRS: ReadonlySet<string> = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
 
 /** worktree 根目录下深度 ≤ maxDepth、自带 .git 的子目录（找到后不再向下）。返回相对路径。 */
-export async function findNestedRepos(
+export async function findSubRepos(
   root: string,
   deps: GitDeps = realDeps,
   opts: { maxDepth?: number; /** 隐藏目录与构建产物也看 */ hidden?: boolean; /** 找到仓库后继续向下找 */ descend?: boolean } = {}
@@ -251,9 +251,9 @@ export async function findNestedRepos(
 
 /** worktree 的状态：根目录 + 嵌套子仓库（与同名主工作分支比较，子仓库没有该分支时 vsMain.missing）。 */
 export async function worktreeStatus(dir: string, mainBranch: string, deps: GitDeps = realDeps, mainOid?: Promise<string | undefined>): Promise<WorktreeStatus> {
-  const [self, rels] = await Promise.all([repoStatus(dir, mainBranch, deps, mainOid), findNestedRepos(dir, deps)])
-  const nested: NestedRepoStatus[] = await Promise.all(rels.map(async (rel) => ({ ...(await repoStatus(path.join(dir, rel), mainBranch, deps)), rel })))
-  return { ...self, nested }
+  const [self, rels] = await Promise.all([repoStatus(dir, mainBranch, deps, mainOid), findSubRepos(dir, deps)])
+  const nested: SubRepoStatus[] = await Promise.all(rels.map(async (rel) => ({ ...(await repoStatus(path.join(dir, rel), mainBranch, deps)), rel })))
+  return { ...self, subRepos: nested }
 }
 
 /** 主工作分支与远端的差异：上游取 `<branch>@{upstream}`，没有就用 `origin/<branch>`；都没有则"无远端"。 */
@@ -288,7 +288,7 @@ export async function compareBranches(repo: string, a: string, b: string, deps: 
   return { a, b, ahead: left, behind: right, onlyA, onlyB }
 }
 
-/** 本地与远端分支名（供选择 git 主分支）；去掉 `origin/HEAD`。 */
+/** 本地与远端分支名（供选择 git 主工作分支）；去掉 `origin/HEAD`。 */
 export async function listBranches(repo: string, deps: GitDeps = realDeps): Promise<string[]> {
   const out = await deps.run(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])
   return out.split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.endsWith('/HEAD'))

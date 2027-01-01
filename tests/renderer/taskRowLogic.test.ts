@@ -50,7 +50,7 @@ describe('mainStatusOf：每个任务一个主状态', () => {
   })
 })
 
-describe('执行者：负责人短名', () => {
+describe('worker：负责人短名', () => {
   it('短名去掉项目前缀', () => {
     expect(shortSessionName('flagship-worker-ui')).toBe('worker-ui')
     expect(shortSessionName('solo')).toBe('solo')
@@ -143,7 +143,7 @@ describe('级别标识与等待原因（D-40）', () => {
     expect(requirementBadge({}).text).toBe('L3')
     expect(requirementBadge({ level: 5 }).text).toBe('L5')
     expect(requirementBadge({ level: 5 }).title).toContain('本任务 5 级：小改动、做法明确；可接档位 L')
-    expect(requirementBadge({ level: 5 }).title).toContain('难度 L1–L5')
+    expect(requirementBadge({ level: 5 }).title).toContain('难度级别 L1–L5')
     expect(requirementBadge({ level: 2 })?.title).toContain('可接档位 H / M')
   })
 
@@ -153,7 +153,7 @@ describe('级别标识与等待原因（D-40）', () => {
     expect(shortWait('没有空闲 worker')).toBe('没有空闲 worker')
   })
 
-  it('secondaryChips：排队原因排在未读之后、依赖之前；复杂度标识在时间类之后', () => {
+  it('secondaryChips：排队原因排在未读之后、依赖之前；难度级别标识在时间类之后', () => {
     const chips = secondaryChips({ unread: 1, wait: { text: '没有空闲 worker', title: '没有空闲 worker' }, dep: { title: 't' }, req: { text: 'L·明确', title: 't' }, rejection: '冲突' })
     expect(chips.map((c) => c.key)).toEqual(['unread', 'wait', 'dep', 'req', 'rejection'])
     expect(chips[1]).toMatchObject({ text: '⏳ 没有空闲 worker', tone: 'waiting' })

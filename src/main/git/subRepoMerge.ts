@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
-import type { GitResultFn } from './integrationDir'
+import type { GitResultFn } from './mainWorkDir'
 import { startPoint, type StartPoint } from './subRepoStart'
 
 /**
@@ -63,7 +63,7 @@ export async function mounted(git: GitResultFn, root: string, rel: string): Prom
  * 找子仓库的本体（返回能查到它的一个目录）：以仓库目录里的那份为准；那里没有时找从别处挂过来的 worktree，它们共用同一份分支；
  * 都是独立克隆时用主工作目录里的，会话自己的克隆不算。
  */
-export async function sharedRepo(git: GitResultFn, base: SubRepoRoots, sessions: SubRepoRoots, rel: string): Promise<string | undefined> {
+export async function subRepoSource(git: GitResultFn, base: SubRepoRoots, sessions: SubRepoRoots, rel: string): Promise<string | undefined> {
   const repoDir = base.at(-1)
   const source = repoDir === undefined ? undefined : await mounted(git, repoDir, rel)
   if (source && !('problem' in source)) return source.dir
@@ -125,7 +125,7 @@ export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPla
       return { state: 'blocked', reason: `外层子仓库 ${outer.path} 还没补上，没有补建` }
     }
   }
-  const shared = await sharedRepo(git, t.places.base, t.places.sessions, t.repo.path)
+  const shared = await subRepoSource(git, t.places.base, t.places.sessions, t.repo.path)
   if (!shared) return { state: 'blocked', reason: '缺少它，但仓库目录和主工作目录里也没有（会话目录里的都是独立克隆），app 不自动补建' }
   const start = await startPoint(git, shared, t.repo, t.mainBranch)
   if ('problem' in start) return { state: 'blocked', reason: `缺少它，${start.problem}` }
@@ -136,7 +136,7 @@ export async function planFill(git: GitResultFn, t: FillTarget): Promise<FillPla
 /** 设置页的核对结果（TK-702）：problems 是会让请求合并被拒的问题；unknown 是查不了的原因。 */
 export interface RegistrationCheck {
   problems: string[]
-  /** 缺这个仓库、会自动补建的 worker 目录（TK-706） */
+  /** 缺这个仓库、会自动补建的会话目录（TK-706） */
   willMount?: string[]
   /** 里面是独立克隆的会话目录 */
   clones?: Array<{ role: string; name: string }>
@@ -144,7 +144,7 @@ export interface RegistrationCheck {
 }
 
 /**
- * 核对请求合并会不会被拒（只读）：哪些 worker 目录里缺这个仓库、找不到它的本体。工作分支另由远端检查负责。
+ * 核对请求合并会不会被拒（只读）：哪些 worker 会话目录里缺这个仓库、找不到它的本体。工作分支另由远端检查负责。
  * 没有问题返回空列表；查询失败单独给出原因，不当作没问题。
  */
 export async function registrationCheck(
@@ -158,7 +158,7 @@ export async function registrationCheck(
 ): Promise<RegistrationCheck> {
   const problems: string[] = []
   const unknown: string[] = []
-  const shared = await sharedRepo(git, places.base, places.sessions, repo.path)
+  const shared = await subRepoSource(git, places.base, places.sessions, repo.path)
   if (shared === undefined) {
     // 各处都查不了时，不能说成「找不到」
     const roots = [...places.base, ...places.sessions]
@@ -184,7 +184,7 @@ export async function registrationCheck(
     const fill = usable && (await planFill(git, { root: w.dir, repo, all, mainBranch, places })).state === 'fill'
     ;(fill ? willMount : missing).push(w.role)
   }
-  if (missing.length > 0) problems.push(`这些 worker 目录里缺这个仓库：${missing.join('、')}`)
+  if (missing.length > 0) problems.push(`这些 worker 会话目录里缺这个仓库：${missing.join('、')}`)
   return { problems, ...(willMount.length > 0 ? { willMount } : {}), ...(unknown.length > 0 ? { unknown: unknown.join('；') } : {}) }
 }
 
@@ -236,7 +236,7 @@ export const CLONE_HINT = '请用户在项目设置 → 合并检查 → 子仓�
  * 没有新提交就放行，不要求有任务分支或工作分支。
  */
 async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, repo: SubRepoConfig, all: readonly SubRepoConfig[], mainBranch: string, taskBranch: string | undefined): Promise<SubRepoChange | { problem: string } | undefined> {
-  const shared = await sharedRepo(git, places.base, places.sessions, repo.path)
+  const shared = await subRepoSource(git, places.base, places.sessions, repo.path)
   const start = shared === undefined ? undefined : await startPoint(git, shared, repo, mainBranch)
   const taskRef = taskBranch === undefined ? undefined : `refs/heads/${taskBranch}`
   const m = await mounted(git, root, repo.path)
@@ -292,7 +292,7 @@ async function inspect(git: GitResultFn, root: string, places: SubRepoPlaces, re
   return { path: repo.path, branch: subRepoBranch(repo, mainBranch), commit: tip }
 }
 
-/** 查 worker 目录里列表里的每个子仓库；任何一个有问题都抛错并逐个写明。 */
+/** 查 worker 会话目录里列表里的每个子仓库；任何一个有问题都抛错并逐个写明。 */
 export async function collectSubRepoChanges(
   git: GitResultFn,
   input: { root: string; places: SubRepoPlaces; repos: readonly SubRepoConfig[]; mainBranch: string; taskBranch?: string; /** 改了它的任务现在不能合并的原因 */ blocked?: (path: string) => Promise<string | undefined> }
@@ -317,7 +317,7 @@ export async function collectSubRepoChanges(
 export async function checkSubRepoChanges(git: GitResultFn, places: SubRepoPlaces, changes: readonly SubRepoChange[]): Promise<SubRepoChangeView[]> {
   const out: SubRepoChangeView[] = []
   for (const c of changes) {
-    const dir = await sharedRepo(git, places.base, places.sessions, c.path)
+    const dir = await subRepoSource(git, places.base, places.sessions, c.path)
     out.push({ ...c, ...(dir ? await contained(git, dir, c.commit, c.branch) : { state: 'unknown' as const, detail: '仓库目录和主工作目录里都没有它，各会话目录里的都是独立克隆' }) })
   }
   return out

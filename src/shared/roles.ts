@@ -13,21 +13,25 @@ export const FULL_TEST_DIR_NAME = 'full-test'
 /** 合并前验证目录的名字（`<worktreeRoot>/verify`）；验证 agent 的 memory 也用它。 */
 export const VERIFY_DIR_NAME = 'verify'
 
+/** 试跑合并检查命令用的目录 `<worktreeRoot>/check-trial` */
+export const TRIAL_DIR_NAME = 'check-trial'
+
 /** 父任务目录的名字（`<worktreeRoot>/parent-TK-n`）。 */
 export const parentDirName = (taskId: string): string => `parent-${taskId}`
 
 /** 不能用作自定义 worker 名的保留角色名。 */
-export const RESERVED_ROLES: readonly string[] = [...INFRA_ROLES, 'architect', MERGE_DIR_NAME, FULL_TEST_DIR_NAME, VERIFY_DIR_NAME]
+export const RESERVED_ROLES: readonly string[] = [...INFRA_ROLES, 'architect', MERGE_DIR_NAME, FULL_TEST_DIR_NAME, VERIFY_DIR_NAME, TRIAL_DIR_NAME]
 
 /** 新建会话前调用；已有会话不检查。 */
 export function assertRoleAllowed(role: string): void {
   if (role === MERGE_DIR_NAME) throw new Error(`${MERGE_DIR_NAME} 是保留名（合并目录用），会话不能使用`)
   if (role === FULL_TEST_DIR_NAME) throw new Error(`${FULL_TEST_DIR_NAME} 是保留名（全量测试目录用），会话不能使用`)
   if (role === VERIFY_DIR_NAME) throw new Error(`${VERIFY_DIR_NAME} 是保留名（合并前验证目录用），会话不能使用`)
+  if (role === TRIAL_DIR_NAME) throw new Error(`${TRIAL_DIR_NAME} 是保留名（试跑检查命令的目录用），会话不能使用`)
   if (/^parent-tk-\d+$/i.test(role)) throw new Error(`${role} 是保留名（父任务目录用），会话不能使用`)
 }
 
-/** architect 是第一个 worker，与其他 worker 一样归 worker 组；未知角色默认归 worker 组（含自定义名的 worker）。 */
+/** Architect 是第一个 worker，与其他 worker 一样归 worker 组；未知角色默认归 worker 组（含自定义名的 worker）。 */
 export function roleGroup(role: string): RoleGroup {
   return INFRA_ROLES.includes(role) ? 'infra' : 'worker'
 }

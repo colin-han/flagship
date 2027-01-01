@@ -1,7 +1,7 @@
 import { access, readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import type { DirEntry, DirListing, FileTreeStatus, GitChange, GitChangeKind } from '../../shared/fileRefs'
-import { findNestedRepos } from '../git/gitStatus'
+import { findSubRepos } from '../git/gitStatus'
 import { execBounded } from '../proc/boundedExec'
 import { isInside, REPO_TREE_TIMEOUT_MS } from './projectFiles'
 import { listSubRepos, subRepoOf } from './subRepos'
@@ -108,7 +108,7 @@ async function markIgnored(root: string, dir: string, entries: DirEntry[], neste
 /** 批量读若干个目录（各读一层）；某一个失败只影响它自己。 */
 export async function listDirs(root: string, dirs: readonly string[]): Promise<DirListing[]> {
   const realRoot = await realpath(root)
-  const nested = await findNestedRepos(realRoot)
+  const nested = await findSubRepos(realRoot)
   return Promise.all(dirs.map((d) => listDir(realRoot, realRoot, d, nested)))
 }
 

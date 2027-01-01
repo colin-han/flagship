@@ -12,7 +12,7 @@ import { recordMerged } from '../../../src/main/project/mergeRecord'
 import { SubRepoRegistry } from '../../../src/main/project/subRepoRegistry'
 import { SubRepoService } from '../../../src/main/project/subRepoService'
 import { AppMerger } from '../../../src/main/review/appMerger'
-import type { DecisionReviewInput, DecisionReviewer } from '../../../src/main/review/decisionReview'
+import type { MergeReviewInput, MergeReviewer } from '../../../src/main/review/mergeReview'
 import { MergeSubRepos } from '../../../src/main/review/mergeSubRepos'
 import { BoardStore } from '../../../src/main/store/boardStore'
 import { EventLog } from '../../../src/main/store/eventLog'
@@ -53,7 +53,7 @@ let cfg: ProjectConfig
 let told: string[]
 let blocked: Record<string, string>
 let busy: string | undefined
-let review: DecisionReviewer
+let review: MergeReviewer
 let apps: App[]
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -110,7 +110,7 @@ const ran = async (): Promise<string[]> => (await fs.readFile(path.join(tmp, 'ra
 const log = (name: string): string => `echo ${name} >> "${tmp}/ran"`
 const setSub = (p: string, change: Partial<SubRepoConfig>): void => void (cfg = { ...cfg, subRepos: (cfg.subRepos ?? []).map((r) => (r.path === p ? { ...r, ...change } : r)) })
 const without = (p: string): void => void (cfg = { ...cfg, subRepos: (cfg.subRepos ?? []).map((r) => (r.path === p ? { path: r.path } : r)) })
-/** 合并目录里每个仓库都干净、没有停在分支上，临时分支都删了 */
+/** 合并目录里每个仓库都干净、没有停在分支上，合并临时分支都删了 */
 const expectClean = async (): Promise<void> => {
   await waitFor(async () => expect((JSON.parse(await fs.readFile(path.join(data, 'app-merge.json'), 'utf8').catch(() => '{}')) as { run?: unknown }).run).toBeUndefined())
   for (const w of ALL) {
@@ -502,10 +502,10 @@ describe('打回：所有仓库都不动', () => {
 
   it('审查看所有改过的仓库；不通过时都不动', async () => {
     const d = await board.createDiscussion({ title: '导出格式', body: '用哪种格式？', createdBy: 'user', status: 'discussing' } as Parameters<BoardStore['createDiscussion']>[0])
-    const seen: DecisionReviewInput[] = []
+    const seen: MergeReviewInput[] = []
     review = async (i) => {
       seen.push(i)
-      return { verdict: 'violation', violations: [{ decision: '用 CSV', quote: '用 CSV', file: `${WEB}/w.txt`, line: 1, why: '写成了别的' }], opinions: [], usage: [] } as unknown as Awaited<ReturnType<DecisionReviewer>>
+      return { verdict: 'violation', violations: [{ decision: '用 CSV', quote: '用 CSV', file: `${WEB}/w.txt`, line: 1, why: '写成了别的' }], opinions: [], usage: [] } as unknown as Awaited<ReturnType<MergeReviewer>>
     }
     const t = await reviewTask({ '.': ['m.txt', 'm\n'], [WEB]: ['w.txt', 'w\n'] }, { discussions: [d.id] })
     const before = tips()
@@ -533,7 +533,7 @@ describe('打回：所有仓库都不动', () => {
   })
 })
 
-describe('解决主线同步冲突的子任务', () => {
+describe('解决主工作分支同步冲突的子任务', () => {
   it('改了子仓库：打回并写明是哪个，不会当作没改', async () => {
     cfg = { ...cfg, appMerge: true }
     const m = await board.createTask({ title: '父', body: 'b', priority: 'P1', createdBy: 'user', level: 3, tentative: true })

@@ -2,7 +2,7 @@ import { researchHeading } from '../../shared/research'
 import type { ResearchRecord } from './researchStore'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
-/** 写给用户与 Lead 的文字。 */
+/** 写给用户与 Architect 的文字。 */
 
 const REPORT_KEY = /^research:(R-\d+)$/
 export const reportKey = (id: string): string => `research:${id}`
@@ -14,7 +14,7 @@ export const transcriptHasReport = (transcript: string, id: string): boolean => 
 
 const clip = (s: string, max: number, id: string): string => (s.length > max ? `${s.slice(0, max)}…（完整内容见 research_get(id="${id}")）` : s)
 
-/** 需要马上让 Lead 知道的：要它决定或行动、没查成。其余随它的下一条消息送达。 */
+/** 需要马上让 Architect 知道的：要它决定或行动、没查成。其余随它的下一条消息送达。 */
 export const isUrgent = (r: ResearchRecord): boolean => r.status === 'failed' || r.inputSeq === undefined || Boolean(r.needsLead)
 
 export function leadReport(r: ResearchRecord): string {

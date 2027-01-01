@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { fileRefOf, normalizeFileRef, type DirListing, type FileTreeStatus, type SubRepoInfo } from '@shared/fileRefs'
 import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
-import { useIntegrationDir } from '../integrationDir'
+import { useMainWorkDir } from '../mainWorkDir'
 import { buildRows, changesByDir, dirChangesTitle, fileTreeTarget, filterFiles, GIT_CHANGE_LABEL, isActiveFile, loadAllDefault, loadCompactEnabled, loadExpandedFor, saveAllDefault, saveCompactEnabled, saveExpandedFor, type AllDefault, type FileTreeRow } from '../fileTreeLogic'
 import { dirIconKindOf, fileIconKindOfPath } from '../fileIconLogic'
 import { FileTypeIcon } from './FileTypeIcon'
@@ -12,7 +12,7 @@ const subRepoTitle = (r: SubRepoInfo): string => `子仓库 ${r.path}${r.branch 
 const LINK_HINT: Record<NonNullable<FileTreeRow['link']>, string> = {
   file: '符号链接',
   dir: '指向目录的符号链接',
-  outside: '符号链接指向项目目录之外：不能预览或展开',
+  outside: '符号链接指向主工作目录之外：不能预览或展开',
   broken: '符号链接的目标不存在'
 }
 /** 分批渲染（本机看板 TK-45）：全部展开后行数可能上万（19000 行一次性渲染实测约 5.1s，明显卡顿），先渲染前 500 行，滚动到底再续。 */
@@ -25,7 +25,7 @@ const ROW_BATCH = 500
  */
 export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): React.JSX.Element {
   const slug = useStore((s) => s.currentSlug) ?? ''
-  const info = useIntegrationDir(slug, refreshToken)
+  const info = useMainWorkDir(slug, refreshToken)
   if (info === undefined) return <div className="file-tree-location file-tree-location-pending" data-testid="file-tree-location" />
   const label = info.exists ? `主工作分支 ${info.branch}` : `主工作分支 ${info.branch} · 主工作目录尚未创建`
   const differs = info.dir !== info.repoPath
@@ -39,7 +39,7 @@ export function FileTreeLocation({ refreshToken }: { refreshToken?: unknown }): 
   )
 }
 
-/** 右栏「文件」页（TK-32）：主工作目录文件树，点文件在详情面板预览；md / html 已绑定讨论的直接打开该讨论。 */
+/** 右栏「文件」页（TK-32）：主工作目录文件树，点文件在详情面板预览；md / html 已绑定话题的直接打开该话题。 */
 export function FileTreeTab({ visible }: { visible: boolean }): React.JSX.Element {
   const slug = useStore((s) => s.currentSlug) ?? ''
   return <FileTreeBody key={slug} slug={slug} visible={visible} />
@@ -165,7 +165,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
     return () => document.removeEventListener('scroll', onScrollCapture, true)
   }, [rowLimit, rows.length])
 
-  // 详情面板当前打开的文件变化：自动展开上级目录并滚动到可见（主入口点了文件链接、或从别处打开了绑定讨论时）。
+  // 详情面板当前打开的文件变化：自动展开上级目录并滚动到可见（主入口点了文件链接、或从别处打开了绑定话题时）。
   // 上级目录直接从目标路径推导；没读过的目录展开后逐层读进来，目标行出现时再滚。
   const target = fileTreeTarget(detailRef, discussions)
   const targetPath = target?.path
@@ -253,7 +253,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
   const changeOf = useMemo(() => new Map((status?.changes ?? []).map((c) => [c.path, c.kind])), [status])
   const dirChanges = useMemo(() => changesByDir(status?.changes ?? []), [status])
 
-  // 绑定了讨论的文件（路径 → 讨论）：行尾显示讨论号标记
+  // 绑定了话题的文件（路径 → 话题）：行尾显示话题号标记
   const boundByPath = useMemo(() => {
     const m = new Map<string, { id: string; title: string }>()
     for (const d of discussions) {
@@ -283,7 +283,7 @@ function FileTreeBody({ slug, visible }: { slug: string; visible: boolean }): Re
   const boundMark = (path: string): React.JSX.Element | null => {
     const bound = boundByPath.get(path)
     return bound !== undefined ? (
-      <span className="file-tree-bound" title={`已绑定讨论：${bound.title}`} data-testid="file-tree-bound">
+      <span className="file-tree-bound" title={`已绑定话题：${bound.title}`} data-testid="file-tree-bound">
         {bound.id}
       </span>
     ) : null

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { archivePreviewSummary, type ArchivePreview } from '../../shared/projectArchive'
-import { nestedRiskError } from '../../shared/nestedRisk'
+import { subRepoRiskError } from '../../shared/subRepoRisk'
 import type { AgentOp, JsonValue } from '../../shared/agentControl'
 import type { WorkerTier } from '../../shared/dispatchRules'
 import { assertRoleAllowed } from '../../shared/roles'
@@ -80,7 +80,7 @@ export interface ProjectCreateInput {
   themeColor?: string
   modelProfile?: string
   worktreeSetup?: { command: string; timeoutSec?: number }
-  /** 合并前检查（TK-421）；缺省 = reviewer 回退读仓库 CLAUDE.md */
+  /** 合并检查（TK-421）；缺省 = reviewer 回退读仓库 CLAUDE.md */
   mergeChecks?: MergeChecks
   /** 缺省 = 默认会话组（triage / architect / 4 个 worker / reviewer / task-manager） */
   sessions?: SessionConfig[]
@@ -115,7 +115,7 @@ export interface MiscDeps {
   setArchived: (archived: boolean) => Promise<void>
   /** 归档预检（D-69）：确认弹窗里展示 worktree 数、会打包保存的未提交改动、预计释放空间；缺省不展示 */
   archivePreview?: () => Promise<ArchivePreview>
-  /** 项目有 architect：归档走归档前沟通（§11），先建归档请求与讨论，不直接归档 */
+  /** 项目有 Architect：归档走归档前沟通（§11），先建归档请求与话题，不直接归档 */
   archiveViaRequest?: () => boolean
   // 重启
   roster: () => string[]
@@ -217,7 +217,7 @@ export async function planProjectCreate(deps: MiscDeps, input: ProjectCreateInpu
   if (cfg.icon) ops.push(row('icon', '图标', cfg.icon as unknown as JsonValue))
   if (cfg.themeColor) ops.push(row('themeColor', '主题色', cfg.themeColor))
   if (cfg.worktreeSetup) ops.push(row('worktreeSetup', 'worktree 初始化钩子（会执行命令）', cfg.worktreeSetup as unknown as JsonValue, true))
-  if (cfg.mergeChecks) ops.push(row('mergeChecks', '合并前检查（会执行命令）', cfg.mergeChecks as unknown as JsonValue, true))
+  if (cfg.mergeChecks) ops.push(row('mergeChecks', '合并检查（会执行命令）', cfg.mergeChecks as unknown as JsonValue, true))
   return ops
 }
 
@@ -236,10 +236,10 @@ export async function planProjectArchive(deps: MiscDeps, archived: boolean): Pro
   const checked = archived && deps.archivePreview ? await deps.archivePreview() : undefined
   const viaRequest = archived && deps.archiveViaRequest?.() === true
   // 子仓库里会丢的内容只能由用户在界面上逐项确认（TK-665）；走归档请求的项目到确认框里确认
-  if (!viaRequest && checked?.risks?.length) throw new Error(nestedRiskError(checked.risks))
+  if (!viaRequest && checked?.risks?.length) throw new Error(subRepoRiskError(checked.risks))
   const preview = checked ? archivePreviewSummary(checked) : undefined
   const after = viaRequest
-    ? `发起归档请求（不会立即归档）：app 在本项目建「归档准备」讨论，由 architect 与用户确认打包 / 清理清单，讨论定论后弹确认框，用户确认才归档${preview ? `；预检：${preview}` : ''}`
+    ? `发起归档请求（不会立即归档）：app 在本项目建「归档准备」话题，由 Architect 与用户确认打包 / 清理清单，话题定论后弹确认框，用户确认才归档${preview ? `；预检：${preview}` : ''}`
     : archived
       ? `已归档（先停止项目，停止全部会话；你自己的会话也会停止）${preview ? `：${preview}` : ''}`
       : '未归档（解包数据、按原分支重建 worktree；不自动打开）'

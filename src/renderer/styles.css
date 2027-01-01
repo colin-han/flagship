@@ -14,23 +14,23 @@
 @import './styles/09-session-status.css'; /* 会话行状态、重启阻塞、context、附件、Git 状态段、登录与卡住提示 */
 @import './styles/10-cost.css'; /* 状态窗口、过载提示 */
 @import './styles/11-terminal-status.css'; /* 终端只读 / 干预、休眠 */
-@import './styles/12-project-icon.css'; /* 项目图标、讨论 Pin */
-@import './styles/13-task-scheduler.css'; /* 任务每天时段、运行记录、讨论修改记录 */
+@import './styles/12-project-icon.css'; /* 项目图标、话题 Pin */
+@import './styles/13-task-scheduler.css'; /* 任务每天时段、运行记录、话题修改记录 */
 @import './styles/14-theme-shortcuts.css'; /* 项目主题色、发送按钮、回复、快捷键提示与列表 */
-@import './styles/15-roadmap-board.css'; /* Roadmap、右栏任务条目、选择题、正文图片 / mermaid、时间线工具条 */
+@import './styles/15-roadmap-board.css'; /* 路线图、右栏任务条目、选择题、正文图片 / mermaid、时间线工具条 */
 @import './styles/16-settings-pages.css'; /* 设置页分页与 W-n 弱标签、概览创建的任务 */
 @import './styles/17-search-palette.css'; /* ⌘P 全局搜索 */
 @import './styles/18-settings-project.css'; /* 项目设置页、合并检查编辑器、settings-kit、模型与 Provider 卡片 */
 @import './styles/19-agent-confirm.css'; /* agent 操控确认、项目归档弹窗 */
-@import './styles/20-discussion-task-detail.css'; /* 讨论主题、入库状态条、任务详情重排 */
+@import './styles/20-discussion-task-detail.css'; /* 话题正文、入库状态条、任务详情重排 */
 @import './styles/21-settings-nav.css'; /* 设置页分组导航与运行模式表 */
 @import './styles/22-glossary.css'; /* 术语 tooltip 与图例 */
 @import './styles/23-onboarding.css'; /* 欢迎页与空态说明卡片 */
 @import './styles/24-help.css'; /* 帮助面板 */
 @import './styles/25-sidebar-toolbar.css'; /* 左栏底部单行工具栏 */
 @import './styles/26-triage-router.css'; /* 设置页 triage 路由提醒 */
-@import './styles/27-discussion-close.css'; /* 讨论关闭原因输入 */
-@import './styles/28-discussion-kind.css'; /* 讨论分级标签与归档筛选 */
+@import './styles/27-discussion-close.css'; /* 话题关闭原因输入 */
+@import './styles/28-discussion-kind.css'; /* 话题分级标签与归档筛选 */
 @import './styles/28-input-status.css'; /* 主入口输入处理状态行 */
 @import './styles/29-setup-assistant.css'; /* 建项目助手 */
 @import './styles/30-file-preview.css'; /* 文件预览详情 */
@@ -42,10 +42,10 @@
 @import './styles/35-setup-chat-card.css'; /* 主入口顶部的项目创建对话卡片 */
 @import './styles/36-archive-request.css'; /* 归档前沟通：状态徽标、侧栏提示、清单确认框 */
 @import './styles/37-external-messages.css'; /* 外部程序的消息：确认卡、设置页、时间线条目 */
-@import './styles/38-review.css'; /* 「审查」讨论：diff 与按行意见 */
+@import './styles/38-review.css'; /* 「审查」话题：diff 与按行意见 */
 @import './styles/39-app-merge.css'; /* app 自动合并：左栏「合并」行与合并页面 */
 @import './styles/40-copy.css'; /* 一键复制按钮 */
-@import './styles/41-topic-diff.css'; /* 讨论主题改动标记与对比基准 */
+@import './styles/41-topic-diff.css'; /* 话题正文改动标记与对比基准 */
 @import './styles/42-timeline.css'; /* 时间线：对象分组、所属标签、长内容折叠（主入口与各详情共用） */
 @import './styles/43-subtasks.css'; /* 父任务与子任务：层级、详情、合回确认（TK-574） */
 @import './styles/44-research.css'; /* 调研助手：左栏进行中的调研 */
@@ -54,3 +54,4 @@
 @import './styles/47-full-test.css'; /* 全量测试：设置、页面 */
 @import './styles/48-verify.css'; /* 合并前验证：任务详情里的测试清单 */
 @import './styles/49-sticky-root-heads.css'; /* 根分组标题常驻：左栏分组、右栏看板标题（TK-698） */
+@import './styles/50-check-setup.css'; /* 合并检查的开关与配置状态 */

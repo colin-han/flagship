@@ -1,4 +1,4 @@
-import { IntegrationSetupRow } from './IntegrationSetupRow'
+import { MainWorkDirSetupRow } from './MainWorkDirSetupRow'
 import { MODEL_SLOTS, SLOT_LABEL, type ModelSlot } from '@shared/modelProfiles'
 import { DEFAULT_RESEARCH_SLOT } from '@shared/research'
 import { useEffect, useRef, useState } from 'react'
@@ -14,10 +14,11 @@ import { PROJECT_SETTINGS_SECTIONS, extraTabsWithContent, projectSettingsDirty, 
 import { PROJECT_SETTINGS_ENTRY_KEY, SETTINGS_PAGE_KEY, gotoSettingsPage } from '../settingsLayout'
 import { DangerZone, SettingsSaveBar, SettingsSectionNav } from './settingsKit'
 import { BranchPushStatus } from './BranchPushStatus'
+import { CheckSetupPanel } from './CheckSetupPanel'
 import { MergeChecksEditor } from './MergeChecksEditor'
 import { RepoSettingsSection } from './RepoSettingsSection'
 import { useFullTest } from '../fullTestStore'
-import { sameMergeChecks } from '../mergeChecksLogic'
+import { mergeChecksFormOf, mergeChecksOfForm, sameMergeChecks } from '../mergeChecksLogic'
 import { switchOn } from '@shared/roleSwitches'
 import { sameSubRepos, SUB_REPOS_NEED_APP_MERGE } from '@shared/subRepos'
 import { SubReposEditor } from './SubReposEditor'
@@ -36,6 +37,17 @@ export function ProjectSettings(): React.JSX.Element | null {
   if (project && form && !sameSubRepos(project.subRepos, subReposBase)) {
     setSubReposBase(project.subRepos)
     setForm({ ...form, subRepos: rebaseSubRepos(form.subRepos, subReposBase, project.subRepos) })
+  }
+  // 开关和 Architect 的配置马上生效：没改过的部分跟着变，正在改的留着
+  const [checksBase, setChecksBase] = useState({ mergeChecks: project?.mergeChecks, appMerge: project?.appMerge })
+  if (project && form && (project.mergeChecks !== checksBase.mergeChecks || project.appMerge !== checksBase.appMerge)) {
+    setChecksBase({ mergeChecks: project.mergeChecks, appMerge: project.appMerge })
+    const typed = mergeChecksOfForm(form.mergeChecks)
+    setForm({
+      ...form,
+      ...(typed.ok && sameMergeChecks(typed.value, checksBase.mergeChecks) ? { mergeChecks: mergeChecksFormOf(project.mergeChecks) } : {}),
+      ...(form.appMerge === (checksBase.appMerge === true) ? { appMerge: project.appMerge === true } : {})
+    })
   }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -336,23 +348,28 @@ export function ProjectSettings(): React.JSX.Element | null {
                 }
                 more="脚本环境变量：FLAGSHIP_PROJECT、FLAGSHIP_ROLE、FLAGSHIP_WORKTREE、FLAGSHIP_MAIN_BRANCH、FLAGSHIP_REPO，另有 CI=1、BOOTSTRAP_NO_LIVE=1；在主工作目录里运行时另有 FLAGSHIP_INTEGRATION=1（子仓库的同名分支可能已被别的目录检出，此时可改用 git worktree add --detach）。主工作目录新建后自动执行；已存在而没执行过的，打开项目时补跑一次（仓库目录除外），失败不自动重试。"
               />
-              <IntegrationSetupRow />
+              <MainWorkDirSetupRow />
             </section>
           ) : null}
 
           {section === 'merge' ? (
             <section className="settings-section" aria-label="合并检查">
               <h3 data-setting-id="mergeChecks">{projectSettingLabel('mergeChecks')}</h3>
+              <Hint short="打开开关后，由 Architect 看仓库填好命令，你确认、app 试跑通过后生效。开关马上生效，不用保存。" />
+              <CheckSetupPanel project={project} locked={change?.mergeChecks !== undefined || change?.appMerge !== undefined || change?.subRepos !== undefined ? '这一页有没保存的修改：先保存或放弃，再用上面的开关。' : undefined} />
+              <details className="field merge-checks-step" data-testid="merge-checks-advanced">
+              <summary className="field-head">高级设置：自己填写命令</summary>
               <Hint
                 short={
                   <>
-                    {byApp ? 'app' : 'reviewer'} 合并前按这里的命令检查，任一失败即打回；worker 提交合并前也会先跑一遍。
+                    {byApp ? 'app' : 'reviewer'} 合并前按这里的命令检查，任一失败即打回；worker 请求合并前也会先跑一遍。
                     {byApp ? null : <><strong>全部留空</strong> = 不声明，reviewer 改读仓库 CLAUDE.md 的「合并前必须通过的检查」。</>}
                   </>
                 }
-                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。保存后需重启会话生效。"
+                more="分档按顺序匹配：任务分支改动的文件全部命中某档的 glob（* 不跨 /，** 匹配多层目录）时用这一档的命令，都不命中用默认命令。在这里保存的命令直接生效，不试跑。保存后需重启会话生效。"
               />
               <MergeChecksEditor appMerge={byApp} value={form.mergeChecks} onChange={(mergeChecks) => patch({ mergeChecks })} disabled={saving} autoRelease={{ unavailable: releaseUnavailable }} />
+              </details>
               {restartHint}
               <h3>自动合并</h3>
               <label className="row" data-setting-id="appMerge">
@@ -361,7 +378,7 @@ export function ProjectSettings(): React.JSX.Element | null {
               </label>
               {form.subRepos.length > 0 ? <div className="hint" data-testid="app-merge-forced">{SUB_REPOS_NEED_APP_MERGE}。</div> : <Hint
                 short="停用 reviewer，由 app 自己合并、执行上面的检查。需要先设置合并检查。合并后还要部署或验证的项目不适合打开。"
-                more="检查失败会重跑一次，仍失败才打回；关联了讨论的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
+                more="检查失败会重跑一次，仍失败才打回；关联了话题的任务会先核对有没有违背你的决定。进度、命令输出和取消在左栏的「合并」里。打开或关闭时，正在进行的合并先按原方式做完；reviewer 的配置和 memory 都保留，关掉开关即恢复。"
               />}
               {unchecked.length > 0 ? <div className="hint warn" data-testid="app-merge-unchecked">还没设置检查命令：{unchecked.join('、')}。改了它们的任务会停在待合并，设置好后自动继续；子仓库在下面设置，也可以选「不需要检查」。</div> : null}
               <h3>推送</h3>

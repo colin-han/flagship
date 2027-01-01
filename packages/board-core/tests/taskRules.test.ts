@@ -39,7 +39,7 @@ describe('字段规范化', () => {
   it('slug 与等待条件文案', () => {
     expect(slugify('Fix the Bug')).toBe('fix-the-bug')
     expect(slugify('中文')).toBe('item')
-    expect(waitingText({ dependsOn: ['TK-2'], blockedOn: { discussions: ['D-3'], reason: '等环境' } })).toBe('任务 TK-2；讨论 D-3；等环境')
+    expect(waitingText({ dependsOn: ['TK-2'], blockedOn: { discussions: ['D-3'], reason: '等环境' } })).toBe('任务 TK-2；话题 D-3；等环境')
     expect(waitingText({ blockedOn: { resources: ['XR-2'] } })).toBe('独占申请 XR-2')
     expect(waitingText({ blockedOn: { resources: ['XR-2', 'MX-1'] } })).toBe('独占申请 XR-2；互斥资源 MX-1')
     expect(waitingText({ dependsOn: ['TK-2', 'TK-4'] }, { tasks: [{ id: 'TK-2', status: 'merged' }, { id: 'TK-4', status: 'todo' }], discussions: [] })).toBe('任务 TK-4')

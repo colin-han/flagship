@@ -289,15 +289,15 @@ describe('调用方校验（agentTools）', () => {
   const project = { slug: 'alpha', name: 'Alpha', sessions: [{ role: 'architect', model: 'm', cwd: 'project', workerId: 0, displayName: 'Architect' }, { role: 'w-2', kind: 'worker', model: 'm', cwd: 'worktree', workerId: 2, displayName: 'W-M-1' }] } as unknown as ProjectConfig
   const sessionNames = { architect: 'alpha-architect', 'w-2': 'alpha-worker-2', triage: 'alpha-triage' }
 
-  it('非 architect 拒绝；跨项目拒绝；本项目 slug / 名字都可以', () => {
-    expect(() => assertAgentWriter({ project, session: 'alpha-worker-2', sessionNames }, undefined)).toThrow(/仅 architect 可用/)
-    expect(() => assertAgentWriter({ project, session: 'alpha-triage', sessionNames }, undefined)).toThrow(/仅 architect 可用/)
+  it('非 Architect 拒绝；跨项目拒绝；本项目 slug / 名字都可以', () => {
+    expect(() => assertAgentWriter({ project, session: 'alpha-worker-2', sessionNames }, undefined)).toThrow(/仅 Architect 可用/)
+    expect(() => assertAgentWriter({ project, session: 'alpha-triage', sessionNames }, undefined)).toThrow(/仅 Architect 可用/)
     expect(() => assertAgentWriter({ project, session: 'alpha-architect', sessionNames }, 'beta')).toThrow(/只能修改你所在的项目/)
     expect(() => assertAgentWriter({ project, session: 'alpha-architect', sessionNames }, 'alpha')).not.toThrow()
     expect(() => assertAgentWriter({ project, session: 'alpha-architect', sessionNames }, 'Alpha')).not.toThrow()
   })
 
-  it('经 MCP 调用：非 architect 被拒、不进入确认；architect 得到待确认编号', async () => {
+  it('经 MCP 调用：非 Architect 被拒、不进入确认；Architect 得到待确认编号', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agent-tools-'))
     try {
       let sessions = project.sessions
@@ -335,7 +335,7 @@ describe('调用方校验（agentTools）', () => {
       }
       const denied = await call('alpha-worker-2', { session: 'W-2', displayName: 'X', reason: 'r' })
       expect(denied.isError).toBe(true)
-      expect(denied.content[0].text).toMatch(/仅 architect 可用/)
+      expect(denied.content[0].text).toMatch(/仅 Architect 可用/)
       const cross = await call('alpha-architect', { session: 'W-2', displayName: 'X', reason: 'r', project: 'beta' })
       expect(cross.content[0].text).toMatch(/只能修改你所在的项目/)
       expect(await svc.list()).toEqual([])

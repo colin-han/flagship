@@ -124,7 +124,7 @@ describe('迁移', () => {
     const old = await files()
     const r = await ensureTimeline(dir)
     expect(r).toMatchObject({ comments: 2, looseComments: 0, unreadable: 0, renumbered: 0, skippedFiles: [] })
-    // 创建讨论时自带的题目没有单独的事件
+    // 创建话题时自带的题目没有单独的事件
     expect(r?.looseEntries).toBe(1)
     expect(await snapshot()).toBe(before)
     const now = await files()
@@ -168,7 +168,7 @@ describe('迁移', () => {
     await board.replyDiscussion('D-2', 'user', '迁移后的新回复')
     await board.addComment('TK-1', 'user', '迁移后的留言', {})
     await events.append({ actor: 'user', kind: 'user_input', text: '迁移后的消息' })
-    // 主入口发到讨论、任务里的话只有一条事件，同时是那里的记录
+    // 主入口发到话题、任务里的话只有一条事件，同时是那里的记录
     await board.replyDiscussion('D-2', 'user', '主入口发到讨论的', undefined, { input: { text: '主入口发到讨论的' } })
     await board.addComment('TK-1', 'user', '主入口发到任务的', { input: { text: '主入口发到任务的' } })
     const before = await snapshot()

@@ -108,6 +108,11 @@ export function AgentConfirmDialog(): React.JSX.Element | null {
         <h3>
           agent 请求确认 · {req.id} <LevelTag level={req.level} />
         </h3>
+        {req.summary ? (
+          <p className="agent-summary" data-testid="agent-summary">
+            {req.summary}
+          </p>
+        ) : null}
         <div className="agent-info">
           <InfoRow title="调用者">{req.callerLabel}</InfoRow>
           <InfoRow title="工具">
@@ -119,9 +124,16 @@ export function AgentConfirmDialog(): React.JSX.Element | null {
             {req.reason}
           </InfoRow>
         </div>
-        <AgentDiffView ops={req.ops} />
+        {req.summary ? (
+          <details className="agent-card-details" data-testid="agent-commands">
+            <summary>查看要执行的命令</summary>
+            <AgentDiffView ops={req.ops} />
+          </details>
+        ) : (
+          <AgentDiffView ops={req.ops} />
+        )}
         <p className="hint">
-          允许后由 app 执行；执行前会核对「改前」值，目标已被改动时作废。{minutesLeft} 分钟内不处理将自动作废。
+          {req.summary && req.tool === 'flagship_project_update' ? '允许后 app 先试跑一次，跑得起来才生效，在那之前设置不变；' : '允许后由 app 执行；'}执行前会核对「改前」值，目标已被改动时作废。{minutesLeft} 分钟内不处理将自动作废。
           {pending.length > 1 ? ` 之后还有 ${pending.length - 1} 个请求待确认。` : ''}
         </p>
         <label className="form-field">
@@ -162,7 +174,7 @@ export function AgentRequestCard({ event }: { event: FlagshipEvent }): React.JSX
     <div className="agent-card" data-testid="agent-card" data-status={req.status}>
       <div className="agent-card-head">
         <span className={`tag agent-status-${req.status}`} data-testid="agent-card-status">
-          {AGENT_REQUEST_STATUS_LABEL[req.status]}
+          {req.held ? '已允许' : AGENT_REQUEST_STATUS_LABEL[req.status]}
         </span>
         <LevelTag level={req.level} />
         <span className="mono">{req.tool}</span>
@@ -180,7 +192,9 @@ export function AgentRequestCard({ event }: { event: FlagshipEvent }): React.JSX
         <summary>查看改动对照</summary>
         <AgentDiffView ops={req.ops} />
       </details>
+      {req.summary ? <div>{req.summary}</div> : null}
       <div className="hint">理由：{req.reason}</div>
+      {req.held ? <div className="hint">{req.held}</div> : null}
       {detail ? <div className="hint">{detail}</div> : null}
     </div>
   )

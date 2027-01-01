@@ -8,6 +8,7 @@ import type { TaskLevel, WorkerTier } from './dispatchRules'
 import type { ModelProfiles, ModelSlot } from './modelProfiles'
 import type { SmartProfiles } from './smartProfiles'
 import type { MergeChecks } from './mergeChecks'
+/** `'integration'` 是固定的配置值（已写进用户的项目配置），指主工作目录。 */
 export type CwdKind = 'repo' | 'worktree' | 'integration'
 export interface SessionConfig {
   /** 角色名，同时是会话名的后缀（`<slug>-<role>`）；worker 可自定义，如 ui-worker */
@@ -25,7 +26,7 @@ export interface SessionConfig {
   disabled?: WorkerDisabled
   /** 绑定的模型 Profile 槽位（TK-278）：设置后实际模型与 modelProvider 跟随项目引用的 Profile 切换，model / modelProvider 字段仅作回退 */
   profileSlot?: ModelSlot
-  /** worker 编号（D-56，TK-290）：项目内自增、删除后不复用；对外引用写成 `W-n`。只有 architect（固定 0）与 worker 有 */
+  /** worker 编号（D-56，TK-290）：项目内自增、删除后不复用；对外引用写成 `W-n`。只有 Architect（固定 0）与 worker 有 */
   workerId?: number
   /** 显示名（D-56）：创建时生成一次（之后改槽位 / 模型不变），可手动改，项目内唯一。只有带编号的会话有 */
   displayName?: string
@@ -68,7 +69,7 @@ export interface ProjectSettingsPatch {
   pushAfterMerge?: boolean | null
   /** 子仓库列表：整体替换；手工添加的可以加、可以移除，自动找到的不能移除（规则见 shared/subRepos.ts 的 applySubRepoEdit） */
   subRepos?: import('./subRepos').SubRepoConfig[] | null
-  /** 调研交给只读临时 agent：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
+  /** 调研交给调研助手：false / null = 关闭；没打开「消息直达 Architect」时不能打开 */
   research?: boolean | null
   /** 调研助手用哪个模型槽位；null = 缺省（M 档 worker） */
   researchSlot?: ModelSlot | null
@@ -90,7 +91,7 @@ export interface ProjectConfig {
   worktreeRoot: string
   /** 创建 worktree 后的钩子脚本（选填） */
   worktreeSetup?: WorktreeSetup
-  /** 合并前检查（D-81 / TK-421）：命令列表 + 分档，渲染进 reviewer / worker 提示词；缺省 = 回退读仓库 CLAUDE.md */
+  /** 合并检查（D-81 / TK-421）：命令列表 + 分档，渲染进 reviewer / worker 提示词；缺省 = 回退读仓库 CLAUDE.md */
   mergeChecks?: MergeChecks
   /** 项目级附加提示词（markdown）：common 给所有会话，worker 给所有 worker，其余键按角色名 */
   extraPrompts?: ExtraPrompts
@@ -110,7 +111,7 @@ export interface ProjectConfig {
   pushAfterMerge?: boolean
   /** 子仓库（docs/requirements/multi-repo.md）；缺省 = 没有，合并时只看主仓库 */
   subRepos?: import('./subRepos').SubRepoConfig[]
-  /** 调研交给只读临时 agent（docs/requirements/readonly-agents.md）；缺省关闭 */
+  /** 调研交给调研助手（docs/requirements/readonly-agents.md）；缺省关闭 */
   research?: boolean
   /** 调研助手用的模型槽位；缺省 M 档 worker */
   researchSlot?: ModelSlot
@@ -132,7 +133,7 @@ export interface ModelProvider {
   clear: string[]
 }
 
-// 讨论 / 任务 / 阶段的通用类型来自看板核心包（D-108 M0）；Task 在 BoardTask 之上加 Flagship 专属字段
+// 话题 / 任务 / 阶段的通用类型来自看板核心包（D-108 M0）；Task 在 BoardTask 之上加 Flagship 专属字段
 export type { Discussion, DiscussionStatus, Phase, PhaseStatus, Priority, TaskComment, TaskStatus } from '@flagship/board-core'
 export type RejectionReason = 'conflict' | 'checks_failed' | 'other'
 export interface Rejection {
@@ -153,7 +154,7 @@ export interface Task extends BoardTask {
   /** app 派单的时间（ISO）；worker 用 task_claim 确认后写 confirmedAt，2 分钟内没确认 / 没动静则收回 */
   dispatchedAt?: string
   confirmedAt?: string
-  /** architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
+  /** Architect 自己执行（D-79，task_create selfAssign）：创建即 in_progress、负责人是 Architect，不进派单；任务一旦被释放 / 挂起 / 收回（回到 todo）标记即清除，按普通任务处理 */
   selfAssigned?: boolean
   branch?: string
   conflicts?: string[]
@@ -182,8 +183,8 @@ export interface Task extends BoardTask {
   /** 资源声明（TK-492，docs/requirements/resources.md）：不写 = 本机计算资源的共享访问；改成独占需要用户批准 */
   resources?: import('./resources').TaskResourceClaim[]
 }
-/** 计划任务（scheduler，S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
-/** 被 @ 的配置对象：Monitor 或 scheduler 的名字（TK-149） */
+/** 计划任务（S-n）生成任务用的模板（正文模板在 Scheduler.body 里） */
+/** 被 @ 的配置对象：Monitor 或计划任务 的名字（TK-149） */
 export interface ConfigTarget {
   kind: 'monitor' | 'scheduler'
   name: string
@@ -263,7 +264,7 @@ export type EventKind =
   | 'task_commented'
   /** 执行中任务的负责人闲置，app 已催办（TK-308） */
   | 'task_nudged'
-  /** 催办后仍无进展，已通知 architect（TK-308，时间线告警） */
+  /** 催办后仍无进展，已通知 Architect（TK-308，时间线告警） */
   | 'task_stall_escalated'
   | 'merge_requested'
   | 'merge_result'
@@ -316,13 +317,13 @@ export interface FlagshipEvent {
   ack?: boolean
   /** user_input 事件：用户用 @ 指名的会话名（app 解析，triage 原样转发给它们） */
   mentions?: string[]
-  /** @ 的是 Monitor / scheduler 的配置对象（TK-149）：消息改交 architect 调整它们，不发给 Monitor 会话 */
+  /** @ 的是 Monitor / 计划任务的配置对象（TK-149）：消息改交 Architect 调整它们，不发给 Monitor 会话 */
   configTargets?: ConfigTarget[]
-  /** user_input 事件：发给哪个对象（D-n / TK-n / P-n，TK-230）：讨论 / 任务直接投递（不经 triage），阶段交 architect */
+  /** user_input 事件：发给哪个对象（D-n / TK-n / P-n，TK-230）：话题 / 任务直接投递（不经 triage），阶段交 Architect */
   targetRef?: string
   /** user_input 事件：targetRef 是用户在输入框里用 @ 选中的，显示时在正文前补上 @；点「回复」、在详情里发的没有（TK-561） */
   viaMention?: true
-  /** user_input 事件：直接写进讨论 / 任务时（TK-560），它就是 targetRef 里的第几条记录 */
+  /** user_input 事件：直接写进话题 / 任务时（TK-560），它就是 targetRef 里的第几条记录 */
   entryNo?: number
   /** 读取时补上、不存在事件里：已经送达哪些会话（用户的消息）。note 只有 app 直接送达主入口消息时才有 */
   deliveredTo?: { session: string; at: string; note?: string }[]
@@ -338,7 +339,7 @@ export interface FlagshipEvent {
   movedFrom?: string
   /** user_input 事件：这条输入是对哪条消息的回复（TK-147） */
   replyTo?: ReplyTo
-  /** user_input 事件：architect 标记它接着哪一条主入口消息说（TK-609）；只影响主时间线的分组 */
+  /** user_input 事件：Architect 标记它接着哪一条主入口消息说（TK-609）；只影响主时间线的分组 */
   followUpOf?: number
   /** user_input 事件：用户把它移出了会话，不再接受 followUp 标记 */
   followUpBlocked?: true
@@ -350,7 +351,7 @@ export interface FlagshipEvent {
   level?: 'warn' | 'info'
   /** 稳定的问题标识（本机看板 TK-27）：同一问题重复出现时用它合并累计 */
   issueKey?: string
-  /** 已有任务 / 讨论在处理这个问题（文本里的 TK-n / D-n 未结束，或调用方显式给出） */
+  /** 已有任务 / 话题在处理这个问题（文本里的 TK-n / D-n 未结束，或调用方显式给出） */
   trackedBy?: string[]
   /** 同一 issueKey 的重复报告：累计次数与首次出现时间（ISO） */
   repeat?: { count: number; since: string }
@@ -518,9 +519,9 @@ export interface WatchdogThresholds {
   taskReviewStaleMin: number
   /** review 任务的分支已合入主工作分支，持续多少分钟还没有 merge_result 才告警（给 reviewer 正常合并→记录结果之间留宽限期，TK-153） */
   taskReviewMergedMin: number
-  /** 讨论处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个讨论只提醒一次） */
+  /** 话题处于 answered（用户已回答）超过多少分钟、订阅者仍没有后续动作时，提醒订阅者处理（每个话题只提醒一次） */
   discussionAnsweredMin: number
-  /** 讨论停在 needs-user（等用户回答）超过多少分钟，提醒 architect 决定催问还是关闭（每个讨论只提醒一次，TK-469；默认 7 天） */
+  /** 话题停在 needs-user（等用户回答）超过多少分钟，提醒 Architect 决定催问还是关闭（每个话题只提醒一次，TK-469；默认 7 天） */
   discussionNeedsUserMin: number
   /** reviewer 的合并进行超过多少分钟才提示"合并长时间未完成"（进行中的合并本身是中性信息） */
   mergeStaleMin: number

@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { SubRepoConfig } from '../../shared/subRepos'
 import { writeFileAtomic } from '../store/atomicFile'
-import { parseWorktreeList, type GitResultFn } from './integrationDir'
+import { parseWorktreeList, type GitResultFn } from './mainWorkDir'
 import { dirtyFiles, dirtyText, mounted } from './subRepoMerge'
 import { onRef } from './subRepoMounts'
 

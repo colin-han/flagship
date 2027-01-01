@@ -6,7 +6,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * TK-543：「正在做什么」最多两行、超出省略、悬停看完整文字；reviewer 停在临时分支上合并时显示可点开的任务标签。
+ * TK-543：「正在做什么」最多两行、超出省略、悬停看完整文字；reviewer 停在合并临时分支上合并时显示可点开的任务标签。
  */
 
 let app: AppInstance
@@ -76,7 +76,7 @@ test('一行 / 两行 / 超长省略；reviewer 合并中显示任务标签并�
   expect(await measure(lineOf('task-manager'))).toEqual({ lines: 2, clipped: true })
   await page.locator('.sidebar').screenshot({ path: screenshotPath('543-activity-lines') })
 
-  // reviewer 切到临时分支、任务在 review（工作目录干净，没有 MERGE_HEAD）
+  // reviewer 切到合并临时分支、任务在 review（工作目录干净，没有 MERGE_HEAD）
   const now = new Date()
   const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join('')
   const taskFile = ['---', 'id: "TK-1"', 'title: "合并示例任务"', 'status: "review"', 'priority: "P2"', 'createdBy: "e2e"', `createdAt: "${now.toISOString()}"`, `updatedAt: "${now.toISOString()}"`, '---', '', '## 背景', '', 'e2e。', '', '## 进展记录', ''].join('\n')

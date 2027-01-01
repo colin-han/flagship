@@ -1,4 +1,4 @@
-/* 时间线（docs/requirements/unified-timeline.md §4）：主入口和讨论、任务、计划任务、Monitor 的详情共用 */
+/* 时间线（docs/requirements/unified-timeline.md §4）：主入口和话题、任务、计划任务、Monitor 的详情共用 */
 .timeline-list { flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* 位置由 useTimelineScroll 保持，浏览器自带的滚动锚定会重复补偿 */
 .drawer-scroll:has(.timeline-list) { overflow-anchor: none; }
@@ -30,7 +30,7 @@
 .event.ev-question.waiting { box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 55%, transparent); }
 .question-summary { display: block; width: 100%; padding: 0; background: none; border: none; color: var(--text-dim); font: inherit; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 
-/* 「更新了主题」系统提示行（TK-483）：时间与「查看改动」不收缩不换行，说明占剩余宽度单行截断；点击展开后换行 */
+/* 「更新了正文」系统提示行（TK-483）：时间与「查看改动」不收缩不换行，说明占剩余宽度单行截断；点击展开后换行 */
 .topic-update { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 8px; font-size: 12px; color: var(--text-dim); }
 .topic-update > time, .topic-update > .link-btn { flex: 0 0 auto; white-space: nowrap; }
 .topic-update-text { min-width: 0; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

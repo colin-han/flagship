@@ -49,7 +49,7 @@ const script: DemoScript = {
               at: '2026-01-05T09:01:00+08:00',
               changes: [
                 { op: 'say', role: 'user', text: '给清单加上搜索，合并到 develop' },
-                { op: 'say', role: 'assistant', text: '好的，已填好右侧预览：\n\n- 主工作分支 `develop`\n- 一个待确认的讨论' },
+                { op: 'say', role: 'assistant', text: '好的，已填好右侧预览：\n\n- 主工作分支 `develop`\n- 一个待确认的话题' },
                 { op: 'draft', set: { settings: { mainBranch: 'develop', goal: project.goal }, requirement: '在清单顶部加搜索框。', discussions: [{ key: 'd1', title: '搜索范围', body: '搜索哪些内容？' }] } }
               ],
               highlight: '[data-testid="setup-preview"]'

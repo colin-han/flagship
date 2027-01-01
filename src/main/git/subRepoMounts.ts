@@ -2,9 +2,9 @@ import { appendFile, lstat, mkdir, readFile, realpath, stat, writeFile } from 'n
 import path from 'node:path'
 import type { SubRepoConfig } from '../../shared/subRepos'
 import { realGit } from '../artifacts/artifactGit'
-import { findNestedRepos, realDeps } from './gitStatus'
-import type { GitResultFn } from './integrationDir'
-import { CLONE_HINT, dirtyFiles, dirtyText, planFill, sharedRepo, type FillPlan, type FillTarget, type Mounted } from './subRepoMerge'
+import { findSubRepos, realDeps } from './gitStatus'
+import type { GitResultFn } from './mainWorkDir'
+import { CLONE_HINT, dirtyFiles, dirtyText, planFill, subRepoSource, type FillPlan, type FillTarget, type Mounted } from './subRepoMerge'
 import { startPoint } from './subRepoStart'
 
 /**
@@ -116,7 +116,7 @@ async function syncOne(git: GitResultFn, t: Target): Promise<Outcome> {
   const { dir, common, own } = plan
   const repoDir = await realpath(path.join(t.places.base.at(-1) ?? t.main, t.repo.path)).catch(() => undefined)
   // 仓库目录归用户使用，检出什么都不动
-  if (own) return dir === repoDir || dir === (await sharedRepo(git, t.places.base, t.places.sessions, t.repo.path)) ? {} : { problem: '是独立克隆，不会跟着更新' }
+  if (own) return dir === repoDir || dir === (await subRepoSource(git, t.places.base, t.places.sessions, t.repo.path)) ? {} : { problem: '是独立克隆，不会跟着更新' }
   if (dir !== repoDir) {
     const r = await releaseWorkBranch(git, dir, t)
     if (r.problem !== undefined) return { problem: r.problem }
@@ -191,8 +191,8 @@ const recordOf = (rel: string, m: Mounted): MountRecord => ({ path: rel, dir: m.
  * 初始化脚本执行之前：把子仓库都建好，脚本就不会自己去建重复的仓库和多余的分支。已有的不动。
  * 合并目录可能是整个搬过来的，里面的子仓库在本体那边还登记着旧位置，一并改过来。
  */
-export async function mountBeforeSetup(git: GitResultFn, o: Omit<FillTarget, 'repo'> & { integration: boolean }): Promise<SyncResult> {
-  if (o.integration) return syncSubRepoMounts(git, { ...o, main: o.root })
+export async function mountBeforeSetup(git: GitResultFn, o: Omit<FillTarget, 'repo'> & { isMainWorkDir: boolean }): Promise<SyncResult> {
+  if (o.isMainWorkDir) return syncSubRepoMounts(git, { ...o, main: o.root })
   for (const repo of o.all) {
     const plan = await planFill(git, { ...o, repo }).catch(() => undefined)
     if (plan?.state === 'present' && !plan.own) await git(plan.common, ['worktree', 'repair', plan.dir])
@@ -205,7 +205,7 @@ async function lossIfRemoved(git: GitResultFn, dir: string): Promise<string | un
   const head = await out(git, dir, ['rev-parse', 'HEAD'])
   if (!(await onRef(git, dir, head))) return `当前提交 ${head.slice(0, 7)} 不在任何分支上`
   // 里面被忽略的仓库不会让 git 拒绝删除
-  const inner = await findNestedRepos(dir, realDeps, { maxDepth: 4, hidden: true, descend: true })
+  const inner = await findSubRepos(dir, realDeps, { maxDepth: 4, hidden: true, descend: true })
   return inner.length > 0 ? `里面还有别的仓库（${inner.join('、')}）` : undefined
 }
 

@@ -1,5 +1,5 @@
 import type { Task, TaskStatus } from '@shared/types'
-import { IN_MAIN_LABEL, isTaskClosed, mainStepOf, subtaskProgress, subtasksOf, taskDelivery, unmergedToMain, type MainStep } from '@flagship/board-core'
+import { IN_MAIN_LABEL, isTaskClosed, parentStepOf, subtaskProgress, subtasksOf, taskDelivery, unmergedToMain, type ParentStep } from '@flagship/board-core'
 import { stageLabel, displayStatus } from './taskDisplay'
 import { WAITING_LABEL, type TaskWait } from '@shared/taskWait'
 import { mainStatusOf, rowWait, taskNumber, type MainStatus } from './taskRowLogic'
@@ -23,7 +23,7 @@ export function taskStatusText(t: Task, tasks: readonly Task[], hasRelease: bool
 /** 待发布组头的数量：合回之后的子任务照常计入，没合回的不算。 */
 export const pendingCount = (tasks: readonly Task[], hasRelease: boolean): number => tasks.filter((t) => taskDelivery(t, tasks, hasRelease) === 'pending').length
 
-const STEP_STATUS: Partial<Record<MainStep, Pick<MainStatus, 'label' | 'tone' | 'kind'>>> = {
+const STEP_STATUS: Partial<Record<ParentStep, Pick<MainStatus, 'label' | 'tone' | 'kind'>>> = {
   subtasks: { kind: 'running', label: '进行中', tone: 'warn' },
   verify: { kind: 'todo', label: '待验收', tone: 'neutral' },
   verifying: { kind: 'running', label: '验收中', tone: 'warn' },
@@ -34,7 +34,7 @@ const STEP_STATUS: Partial<Record<MainStep, Pick<MainStatus, 'label' | 'tone' | 
 /** 父任务那一行的状态（步骤 · 完成数）；已合回 / 取消 / 等待中 / 打回时返回 undefined，按普通任务显示。 */
 export function mainRowStatus(t: Task, tasks: readonly Task[], wait?: TaskWait): MainStatus | undefined {
   if (t.status === 'blocked' || t.status === 'rejected' || rowWait(t, wait)) return undefined
-  const step = mainStepOf(t, tasks)
+  const step = parentStepOf(t, tasks)
   const base = step === undefined ? undefined : STEP_STATUS[step]
   if (!base) return undefined
   const { finished, total } = subtaskProgress(t.id, tasks)

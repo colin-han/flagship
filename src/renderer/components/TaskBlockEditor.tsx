@@ -4,7 +4,7 @@ import { useStore } from '../store'
 import { errMsg } from '../newProjectLogic'
 import { canBlock, parseDiscussionIds } from '../blockLogic'
 
-/** 任务详情「调整」里的「先等着…」（TK-159）：写明等什么、可选关联讨论号；后端写进展与事件。已经在等的由顶部的等待说明显示。 */
+/** 任务详情「调整」里的「先等着…」（TK-159）：写明等什么、可选关联话题号；后端写进展与事件。已经在等的由顶部的等待说明显示。 */
 export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
   const refreshBoard = useStore((s) => s.refreshBoard)
   const [editing, setEditing] = useState(false)
@@ -44,7 +44,7 @@ export function TaskBlockEditor({ t }: { t: Task }): React.JSX.Element | null {
             <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="app 判断不了的事（如：等对方接口上线），由 Architect 核对后继续" data-testid="block-reason" />
           </label>
           <label className="timing-row">
-            <span>关联讨论</span>
+            <span>关联话题</span>
             <input value={discussions} onChange={(e) => setDiscussions(e.target.value)} placeholder="可选，如 D-12, D-15：全部定论后自动继续" data-testid="block-discussions" />
           </label>
           <div className="row actions">

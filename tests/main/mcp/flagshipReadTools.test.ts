@@ -61,7 +61,7 @@ async function connect(extra: Partial<FlagshipReadSource> = {}, ctxExtra: Partia
     effective: (role) => ({
       model: role === 'architect' ? 'opus' : 'sonnet',
       modelProvider: role === 'architect' ? 'claude-official' : 'glm',
-      // 槽位上限 400k 被窗口 200k 截断（architect）；worker-1 用会话自己的 400k
+      // 槽位上限 400k 被窗口 200k 截断（Architect）；worker-1 用会话自己的 400k
       contextLimit: role === 'architect' ? { limit: 200_000, source: 'slot', beforeWindow: 400_000 } : { limit: 400_000, source: 'session' }
     }),
     log: (m) => logs.push(m),

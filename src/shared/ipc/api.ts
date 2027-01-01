@@ -1,4 +1,4 @@
-import type { IntegrationSetupView } from '../integrationSetup'
+import type { MainWorkDirSetupView } from '../mainWorkDirSetup'
 import type { WorkerTier } from '../dispatchRules'
 import type { IconDataResult } from '../projectIcon'
 import type { MonitorCreateInput, MonitorDetail, MonitorUpdateInput, MonitorView } from '../monitor'
@@ -7,10 +7,10 @@ import type { RunStats, RunStatsQuery } from '../runStats'
 import type { CostByTask, CostRange, CostRealtime, CostRealtimeQuery, CostSummary, CostTimeline, CostTimelineQuery } from '../cost'
 import type { SigningInfo } from '../signing'
 import type { AppLocationInfo, ConfigTarget, SleepGuardInfo, Attachment, Discussion, DiscussionStatus, FlagshipEvent, ProjectConfig, ProjectSettingsPatch, SessionConfig, SessionRuntime, ScreenSnapshot, SettingsPatch, Task, ExecStatsView, SystemLoadInfo, Scheduler, Phase } from '../types'
-import type { DiscussionReads, PhaseSummaryStats, QuestionVersion } from '@flagship/board-core'
+import type { DiscussionReads, PhaseSummaryStats, TopicVersion } from '@flagship/board-core'
 import type { ReviewAction, ReviewAnchor, ReviewMode, ReviewView } from '../review/types'
 import type { DiscussionTopicInfo } from '../discussionTopic'
-import type { IntegrationDirInfo } from '../integrationDir'
+import type { MainWorkDirInfo } from '../mainWorkDir'
 import type { ArchiveInfo, ArchivePreview, ArchiveProgress, ArchiveResult, UnarchiveResult } from '../projectArchive'
 import type { ArchiveConfirmPush, ArchivePlanView, ArchiveRequest, ArchiveStartResult } from '../archiveRequest'
 import type { RepoFileSearch } from '../discussionRepo'
@@ -28,7 +28,7 @@ import type { TimelineCriteria, TimelineCursor, TimelinePage, TimelinePageReques
 import type { LoginAction, LoginView } from '../login'
 import type { RestartProgress, RestartReport, RestartScope } from '../restartPlan'
 import type { LoadingState } from '../loading'
-import type { IntegrationDirtyView, QuarantineBatch, QuarantineResult } from '../integrationDirty'
+import type { MainWorkDirDirtyView, QuarantineBatch, QuarantineResult } from '../mainWorkDirDirty'
 import type { BranchCompare, GitSnapshot, TaskChanges } from '../git'
 import type { SettingsView } from './settings'
 import type { ModelSlot } from '../modelProfiles'
@@ -88,9 +88,9 @@ export interface FlagshipApi {
   unarchiveProject(slug: string): Promise<UnarchiveResult>
   /** 恢复并打开（TK-523）：reopen = 聚焦已有窗口或新开窗口（总览）；switch = 在发起窗口里切换（侧栏） */
   restoreAndOpenProject(slug: string, openAs: 'reopen' | 'switch'): Promise<UnarchiveResult>
-  /** 点「归档」（归档前沟通 §11）：没有 architect → direct（走原来的预检 + 确认）；否则新建或返回进行中的归档请求 */
+  /** 点「归档」（归档前沟通 §11）：没有 Architect → direct（走原来的预检 + 确认）；否则新建或返回进行中的归档请求 */
   archiveRequestStart(slug: string): Promise<ArchiveStartResult>
-  /** 取消归档请求：讨论关闭并写明原因 */
+  /** 取消归档请求：话题关闭并写明原因 */
   archiveRequestCancel(id: string): Promise<void>
   /** 确认框数据：预检 + 清单各项大小 + 预计压缩包大小与释放空间 */
   archivePlanView(id: string): Promise<ArchivePlanView>
@@ -101,7 +101,7 @@ export interface FlagshipApi {
   /** 总览窗口取走待弹的确认框（发起窗口已关闭时）；没有为 null */
   takeArchiveConfirm(): Promise<ArchiveConfirmPush | null>
   /** 删除各 worktree 会丢的子仓库内容（TK-665） */
-  deletePreview(slug: string): Promise<import('../nestedRisk').NestedRisk[]>
+  deletePreview(slug: string): Promise<import('../subRepoRisk').SubRepoRisk[]>
   /** 删除项目：confirmName 须与项目名一致；opts 两项默认不勾 */
   deleteProject(slug: string, confirmName: string, opts: ProjectDeleteOptions): Promise<ProjectDeleteResult>
   /** 新建项目预检（只读）：逐项 ✓/⚠/✗ 与修复建议（TK-210） */
@@ -139,7 +139,7 @@ export interface FlagshipApi {
   ptyResize(name: string, cols: number, rows: number): Promise<void>
   /** 本窗口正在看哪个会话的终端（null = 没有）：只有可见的终端才会建立 claude attach（TK-116） */
   setTerminalViewed(name: string | null): Promise<void>
-  /** 右栏、memory、Roadmap 面板要用的少数事件（讨论状态、memory 变化、Roadmap 往来） */
+  /** 右栏、memory、路线图面板要用的少数事件（话题状态、memory 变化、路线图往来） */
   panelEvents(): Promise<FlagshipEvent[]>
   /** 时间线的一段：主时间线，或某个对象的（docs/requirements/unified-timeline.md §12） */
   timelinePage(req: TimelinePageRequest): Promise<TimelinePage>
@@ -154,20 +154,20 @@ export interface FlagshipApi {
   /** 时间线里出现过的发送者 */
   timelineActors(): Promise<string[]>
   listDiscussions(): Promise<Discussion[]>
-  /** 讨论问题陈述被改掉的历史版本（TK-131），按版本号升序 */
-  discussionQuestionHistory(id: string): Promise<QuestionVersion[]>
-  /** html 主题的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；主题不是 html / 版本不存在时为 null */
+  /** 话题正文被改掉的历史版本（TK-131），按版本号升序 */
+  discussionTopicHistory(id: string): Promise<TopicVersion[]>
+  /** html 正文的预览地址（flagship-artifact://…/index.html，沙箱 iframe 加载）；version 缺省 = 当前版本，给了历史版本号则指向该版本的 topic 副本；正文不是 html / 版本不存在时为 null */
   discussionTopicInfo(id: string, version?: number): Promise<DiscussionTopicInfo | null>
-  /** html 主题主文件的源码（TK-569，复制页面文字用）；取不到返回 null */
+  /** html 正文主文件的源码（TK-569，复制页面文字用）；取不到返回 null */
   discussionTopicHtml(id: string, version?: number): Promise<string | null>
-  /** 讨论已读状态快照（TK-306）：讨论 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
+  /** 话题已读状态快照（TK-306）：话题 id → 已读到的最新 agent 消息序号；首次读取时按迁移规则初始化 */
   discussionReads(): Promise<DiscussionReads>
   /** 标为已读 / 未读；状态变化时推送 boardChanged 给该项目的所有窗口 */
   discussionMarkRead(id: string): Promise<void>
   discussionMarkUnread(id: string): Promise<void>
   listTasks(): Promise<Task[]>
   replyDiscussion(id: string, body: string, status?: DiscussionStatus): Promise<void>
-  /** 审查讨论（D-122）的内容：version 缺省 = 最新版；mode = prev 时文件只含相对上一版的改动 */
+  /** 审查话题（D-122）的内容：version 缺省 = 最新版；mode = prev 时文件只含相对上一版的改动 */
   reviewView(id: string, version?: number, mode?: ReviewMode): Promise<ReviewView>
   /** 存一条没提交的意见（按 draft.id 覆盖）：新意见带 anchor，回复 / 重新打开带 threadId */
   reviewSaveDraft(id: string, draft: { id: string; body: string; threadId?: string; anchor?: Omit<ReviewAnchor, 'code'> }): Promise<void>
@@ -180,21 +180,21 @@ export interface FlagshipApi {
   reviewAction(id: string, action: ReviewAction, version: number): Promise<string>
   /** closed（作废）必须带 reason */
   setDiscussionStatus(id: string, status: DiscussionStatus, reason?: string): Promise<void>
-  /** Pin / 取消 Pin 讨论（只有用户可以改；被 Pin 的讨论不归档并置顶） */
+  /** Pin / 取消 Pin 话题（只有用户可以改；被 Pin 的话题不归档并置顶） */
   setDiscussionPinned(id: string, pinned: boolean): Promise<void>
   /** replyToSeq：回复主入口里的某条消息（TK-147），默认送给原消息发送者 */
   sendUserInput(text: string, attachments?: Attachment[], replyToSeq?: number): Promise<void>
-  /** 主入口 @ 讨论 / 任务 / 阶段后发送（TK-230）：讨论 = 以用户身份回复；任务 = 留言；阶段 = 交 architect（首行 `[关于阶段 P-n]`） */
-  /** Roadmap 面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 architect */
+  /** 主入口 @ 话题 / 任务 / 阶段后发送（TK-230）：话题 = 以用户身份回复；任务 = 留言；阶段 = 交 Architect（首行 `[关于阶段 P-n]`） */
+  /** 路线图面板输入框发送（TK-233）：phase 缺省 = 针对整个路线图，交 Architect */
   sendToRoadmap(phase: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
   /** viaMention：用 @ 选中对象发的传 true；点「回复」、在详情里发的不传 */
   sendToObject(kind: MentionObjectKind | ConfigTarget['kind'], id: string, text: string, attachments?: Attachment[], viaMention?: boolean): Promise<void>
   /**
-   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（只能是 md / html 文档）。已绑定讨论的文件 → 追加回复（已定论的重新打开）；
-   * 没有绑定的（含还不存在的）→ 新建绑定该文件的讨论，用户的话是第一条评论。返回涉及的讨论号（与 paths 去重后的顺序一致）
+   * 主入口 @ 文件后发送（D-74 §4）：paths 是相对仓库根目录的文件路径（只能是 md / html 文档）。已绑定话题的文件 → 追加回复（已定论的重新打开）；
+   * 没有绑定的（含还不存在的）→ 新建绑定该文件的话题，用户的话是第一条评论。返回涉及的话题号（与 paths 去重后的顺序一致）
    */
   sendToFiles(paths: string[], text: string, attachments?: Attachment[]): Promise<string[]>
-  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档（项里带 kind）按路径模糊匹配；输入像一个新文件的路径但文件不存在时带「新建文档」项 */
+  /** @ 文件补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定话题的 md / html 文档（项里带 kind）按路径模糊匹配；输入像一个新文件的路径但文件不存在时带「新建文档」项 */
   repoFileSearch(query: string): Promise<RepoFileSearch>
   /** 批量检查哪些相对路径是项目主工作目录里真实存在的文件（TK-488，只读；越界 / 符号链接逃逸的当作不存在） */
   fileRefsCheck(paths: string[]): Promise<Record<string, boolean>>
@@ -212,22 +212,22 @@ export interface FlagshipApi {
    * 文件页正在浏览的目录：主工作目录（检出主工作分支的目录，本机看板 TK-47）与主工作分支。
    * 主工作目录不一定等于项目的仓库目录 repoPath；界面不自己拼这个路径，一律从这里取。主工作目录还没创建时 exists = false。
    */
-  integrationDirInfo(): Promise<IntegrationDirInfo>
+  mainWorkDirInfo(): Promise<MainWorkDirInfo>
   /** 在系统文件管理器中显示该文件 */
   fileReveal(path: string): Promise<void>
   /**
-   * 文件预览下的输入（TK-488 / 本机看板 D-7）：文件已绑定讨论 → 追加回复；md / html → 新建并绑定该文件的讨论；其他文件 → 新建普通讨论（主题引用文件路径与行号）。
-   * 含不可见字符的文件、超过 1MB 的文件不能转为讨论：报错「该文件不能转为讨论：<原因>」。返回讨论号（界面据此切到该讨论）
+   * 文件预览下的输入（TK-488 / 本机看板 D-7）：文件已绑定话题 → 追加回复；md / html → 新建并绑定该文件的话题；其他文件 → 新建普通话题（正文引用文件路径与行号）。
+   * 含不可见字符的文件、超过 1MB 的文件不能转为话题：报错「该文件不能转为话题：<原因>」。返回话题号（界面据此切到该话题）
    */
   sendToFilePreview(path: string, line: number | undefined, text: string, attachments?: Attachment[]): Promise<string>
-  /** 讨论绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
+  /** 话题绑定仓库文件 / 改路径（文件存在时 app 执行 git mv 并提交）/ 解除绑定（path = null）；返回结果说明 */
   discussionBind(id: string, path: string | null): Promise<string>
-  /** 放弃草稿：主题回到仓库文件 */
+  /** 放弃草稿：正文回到仓库文件 */
   discussionDiscardDraft(id: string): Promise<void>
   /** 绑定文件在仓库里的当前版本（「与仓库文件对比」）：md 全文 / text 原文 / html 预览地址；没有绑定或文件不在为 null */
   discussionRepoVersion(id: string): Promise<{ kind: 'md'; content: string } | { kind: 'html'; url: string } | null>
   /**
-   * 旧的 text 主题（D-151 起只读）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；
+   * 旧的 text 正文（D-151 起只读）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；
    * 该版本不是 text 格式、或副本不存在时为 null
    */
   discussionTextTopic(id: string, version?: number): Promise<string | null>
@@ -244,7 +244,7 @@ export interface FlagshipApi {
   onCostUpdated(cb: () => void): Unsubscribe
   /** 项目图标文件（TK-99）：读取项目仓库中被指定为图标的文件（data URL，按 mtime 缓存）；不是文件图标时返回失败原因 */
   projectIconData(slug: string): Promise<IconDataResult>
-  /** 与本项目有关的跨项目话题（界面展示用，只读） */
+  /** 与本项目有关的跨项目消息（界面展示用，只读） */
   crossProjectThreads(slug: string): Promise<XThread[]>
   /**
    * 预览仓库里的某个图片文件（选择器 / 项目设置页）。slug 是已有项目且 repoPath 是它的仓库目录时，在它的主工作目录里找；
@@ -267,7 +267,7 @@ export interface FlagshipApi {
   saveAttachment(data: Uint8Array, mime: string): Promise<{ path: string; mime: string }>
   /** 读取附件图片为 data URL（时间线缩略图 / 放大预览） */
   readAttachment(path: string): Promise<string>
-  /** 用户开始输入（草稿从空变非空）：主进程预唤醒休眠中的 triage / architect / task-manager（TK-295；节流在主进程） */
+  /** 用户开始输入（草稿从空变非空）：主进程预唤醒休眠中的 triage / Architect / task-manager（TK-295；节流在主进程） */
   userTyping(): Promise<void>
   /** 复制的文件在磁盘上的绝对路径（Electron webUtils.getPathForFile）；剪贴板里的截图等没有路径，返回空串 */
   pathForFile(file: File): string
@@ -310,7 +310,7 @@ export interface FlagshipApi {
   updateTaskDispatch(taskId: string, patch: TaskDispatchPatch): Promise<void>
   /** 派单引擎当前对各项目 todo 任务的等待原因（slug → 任务号 → 原因）；之后的变化经 onDispatchWaits 推送 */
   getDispatchWaits(): Promise<Record<string, Record<string, DispatchWait>>>
-  /** 用户让任务先等着（TK-159）：记录要等的讨论 / 原因 */
+  /** 用户让任务先等着（TK-159）：记录要等的话题 / 原因 */
   setTaskBlocked(taskId: string, waitFor: { discussions?: string[]; reason?: string; note?: string }): Promise<void>
   /** 「现在就做」（D-150）：跳过可以跳过的等待。seen = 用户确认过要跳过的事（WaitItem.key）；按提交时的最新状态核对 */
   startTaskNow(taskId: string, seen: string[]): Promise<StartNowResult>
@@ -341,7 +341,7 @@ export interface FlagshipApi {
   archiveMonitor(name: string): Promise<void>
   /** 读取某个历史版本的全文（界面做 diff 预览） */
   readMonitorHistory(name: string, kind: 'script' | 'instructions', version: string): Promise<string>
-  /** 计划任务（scheduler）：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
+  /** 计划任务：列表（含已归档）/ 详情 / 启用·停用 / 立即运行 / 归档 */
   listSchedulers(): Promise<Scheduler[]>
   getScheduler(id: string): Promise<Scheduler>
   setSchedulerEnabled(id: string, enabled: boolean): Promise<Scheduler>
@@ -381,11 +381,11 @@ export interface FlagshipApi {
   /** 手动重新运行 worktree 初始化；失败以 ok=false 返回 */
   rerunWorktreeSetup(role: string): Promise<{ ok: boolean; error?: string }>
   /** 主工作目录的 worktree 初始化状态 */
-  integrationSetupView(): Promise<IntegrationSetupView>
+  mainWorkDirSetupView(): Promise<MainWorkDirSetupView>
   /** 对主工作目录重新运行 worktree 初始化；失败以 ok=false 返回 */
-  rerunIntegrationSetup(): Promise<{ ok: boolean; error?: string }>
+  rerunMainWorkDirSetup(): Promise<{ ok: boolean; error?: string }>
   /** 在文件管理器里定位主工作目录上次初始化的日志 */
-  revealIntegrationSetupLog(): Promise<void>
+  revealMainWorkDirSetupLog(): Promise<void>
   /** 修改项目名称 / 目标 / worktree 初始化命令（null 清除）；只影响之后新建的 worktree */
   updateProjectSettings(patch: ProjectSettingsPatch): Promise<ProjectConfig>
   /** 「保存到仓库」状态：读仓库设置文件并与本地比较（D-6 / TK-21） */
@@ -517,6 +517,14 @@ export interface FlagshipApi {
   /** 合入后推送工作分支：正在推和最近一次的结果；没有打开项目时为 null */
   branchPushView(): Promise<import('../branchPush').BranchPushView | null>
   branchPushRetry(): Promise<void>
+  /** 「合并检查」各开关的配置进度（TK-723） */
+  checkSetupView(): Promise<import('../checkSetup').CheckSetupView | null>
+  /** 打开 / 关闭；没配置过的交给 Architect 配置。appMerge = 一起打开「app 自动合并」 */
+  checkSetupSwitch(key: import('../checkSetup').CheckKey, on: boolean, opts?: { appMerge?: boolean }): Promise<void>
+  /** 让 Architect（重新）配置，可以附一句要求 */
+  checkSetupConfigure(key: import('../checkSetup').CheckKey, ask?: string): Promise<void>
+  checkSetupAct(key: import('../checkSetup').CheckKey, action: import('../checkSetup').CheckAction): Promise<void>
+  onCheckSetup(cb: (view: import('../checkSetup').CheckSetupView) => void): Unsubscribe
   onBranchPush(cb: (view: import('../branchPush').BranchPushView) => void): Unsubscribe
   appMergeView(): Promise<import('../appMerge').AppMergeView | null>
   /** 正在执行（或最近一次）的命令输出 */
@@ -580,7 +588,7 @@ export interface FlagshipApi {
   dismissUpdateNotice(): Promise<void>
   /** 本窗口是否有未提交的输入或进行中的提交：任一窗口为 true，自动重启就等待；变为 false 时重新判定。 */
   reportRestartBlocked(blocked: boolean): Promise<void>
-  /** 通知点击新建窗口后暂存的详情引用（讨论 D-n、任务 TK-n、`session:<名>`）；取走即清除。 */
+  /** 通知点击新建窗口后暂存的详情引用（话题 D-n、任务 TK-n、`session:<名>`）；取走即清除。 */
   getPendingDetail(): Promise<string | null>
   /** 通知点击：在已打开的项目窗口里打开详情。 */
   onOpenDetail(cb: (ref: string) => void): Unsubscribe
@@ -608,11 +616,11 @@ export interface FlagshipApi {
   /** 主进程创建子进程次数统计（设置页「高级」查看）；reset=true 时返回后清零 */
   getExecStats(reset?: boolean): Promise<ExecStatsView>
   /** 主工作目录不干净的明细 + 隔离区批次（TK-487）；干净时 detail 为空 */
-  integrationDirtyView(): Promise<IntegrationDirtyView>
+  mainWorkDirDirtyView(): Promise<MainWorkDirDirtyView>
   /** 把主工作目录的未跟踪文件移到隔离区（界面确认后调用；agent 没有对应工具） */
-  integrationQuarantine(): Promise<QuarantineResult>
+  mainWorkDirQuarantine(): Promise<QuarantineResult>
   /** 恢复隔离区的一个批次（原处有同名文件则拒绝） */
-  integrationRestore(batchId: string): Promise<QuarantineBatch>
+  mainWorkDirRestore(batchId: string): Promise<QuarantineBatch>
   /** 首次启动欢迎页（TK-453）：是否该显示（没有「已看过」标记且还没有项目）；看完 / 跳过后写标记 */
   welcomeShouldShow(): Promise<boolean>
   welcomeDismiss(): Promise<void>

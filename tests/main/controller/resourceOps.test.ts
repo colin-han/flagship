@@ -79,6 +79,7 @@ function makeOps(): ResourceOps {
           kick: () => void p.appMerge.calls.push('继续')
         },
         mergeDefer: { tick: async () => void (p.mergeTicks += 1), defer: (id: string, reason: string, detail?: string) => void p.deferred.push({ id, reason, ...(detail ? { detail } : {}) }) },
+        checkSetup: { working: false, yieldResource: () => undefined, tick: async () => undefined },
         fullTest: {
           get working() {
             return p.fullTest.working
@@ -432,7 +433,7 @@ describe('资源锁接线（TK-492）', () => {
       expect(ops.service.stateOf().phase).toBe('exclusive')
     })
 
-    it('其他原因的挂起：不让出机器，通知申请方 architect 一次；解除挂起后同一晚就让出', async () => {
+    it('其他原因的挂起：不让出机器，通知申请方 Architect 一次；解除挂起后同一晚就让出', async () => {
       const a = await makeProject('a')
       const b = await makeProject('b')
       await mk(a, '性能测量')
@@ -453,7 +454,7 @@ describe('资源锁接线（TK-492）', () => {
       await advanceTo(ops, t(23))
       expect(injected.filter((x) => x.key.startsWith('resource-skipped'))).toHaveLength(1)
       expect(ops.snapshot().history.some((h) => h.text.includes('跳过独占申请'))).toBe(true)
-      // architect 解除挂起 → 下一次推进就进入让出
+      // Architect 解除挂起 → 下一次推进就进入让出
       await a.board.updateTask('TK-1', 'a-architect', { status: 'todo' })
       await ops.service.tick()
       expect(ops.service.stateOf()).toMatchObject({ phase: 'yielding', request: id })
@@ -489,6 +490,6 @@ describe('独占时段模式下的通知文字（TK-583）', () => {
       expect(text).not.toMatch(/至 |NaN|undefined/)
     }
     expect(windowEndMessage('TK-3', { ...DEFAULT_LOCAL_COMPUTE, availability: 'never' })).toContain('当前已禁止独占，解除后继续')
-    expect(taskSkippedMessage(req, '等讨论', null)).toContain('解除挂起后自动排队执行')
+    expect(taskSkippedMessage(req, '等话题', null)).toContain('解除挂起后自动排队执行')
   })
 })

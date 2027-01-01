@@ -179,7 +179,7 @@ describe('增减', () => {
     await init(join(repo, 'api'))
     const r = reg()
     await r.open()
-    // worker 目录里是一份独立克隆，任务分支上有新提交
+    // worker 会话目录里是一份独立克隆，任务分支上有新提交
     const mine = await init(join(tmp, 'wts/worker-1/libs/web'))
     git(mine, 'switch', '-q', '-c', 'task/TK-1-item')
     await commit(mine, 'b.txt')

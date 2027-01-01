@@ -9,7 +9,7 @@ const ev = (kind: EventKind, extra: Partial<FlagshipEvent> = {}): FlagshipEvent 
 const input = (extra: Partial<FlagshipEvent> = {}): FlagshipEvent => ev('user_input', extra)
 
 describe('decideFollowUp', () => {
-  it('跳过回应、讨论里发的、@ 对象的和已移走的，接到上一条主入口独立消息', () => {
+  it('跳过回应、话题里发的、@ 对象的和已移走的，接到上一条主入口独立消息', () => {
     seq = 0
     const first = input()
     const moved = input()

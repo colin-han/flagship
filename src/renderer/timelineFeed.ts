@@ -176,7 +176,7 @@ export function useFeed(slug: string, query: TimelineQuery): { feed: TimelineFee
   const key = JSON.stringify(query)
   const feed = useMemo(() => feedFor(slug, JSON.parse(key) as TimelineQuery), [slug, key])
   const state = useSyncExternalStore(feed.subscribe, feed.snapshot)
-  // 换了筛选条件，或讨论多关联了一个任务：新的读到之前先显示原来的，不闪空白
+  // 换了筛选条件，或话题多关联了一个任务：新的读到之前先显示原来的，不闪空白
   const [last, setLast] = useState({ slug, feed, state })
   if (state.ready && last.state !== state) setLast({ slug, feed, state })
   return state.ready || state.error !== undefined || last.slug !== slug ? { feed, state } : last

@@ -7,7 +7,7 @@ import type { ReviewService } from '../review/reviewService'
 import type { QuickChangeService } from '../review/quickChangeService'
 import type { ArtifactMigrationResult } from '../discussionRepo/artifactMigration'
 import type { ArchiveOps } from '../git/projectArchive'
-import type { IntegrationLocation } from '../git/integrationDir'
+import type { MainWorkDirLocation } from '../git/mainWorkDir'
 import type { AgentControlService } from '../agentControl/agentControlService'
 import type { ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { JevFetch } from '../project/jevRouter'
@@ -25,10 +25,11 @@ import type { MergeDeferTracker } from '../project/mergeNotice'
 import type { FullTestService } from '../fullTest/fullTestService'
 import type { AppMerger } from '../review/appMerger'
 import type { BranchPush } from '../project/branchPush'
+import type { CheckSetupService } from '../checkSetup/checkSetupService'
 import type { SubRepoService } from '../project/subRepoService'
 import type { SubRepoRegistry } from '../project/subRepoRegistry'
 import type { ResearchService } from '../research/researchService'
-import type { MainTasks } from '../review/mainTasks'
+import type { ParentTasks } from '../review/parentTasks'
 import type { DiscussionTaskSync } from '../project/discussionTaskSync'
 import type { TaskDiscussionSync } from '../project/taskDiscussionSync'
 import { TriageBridge } from '../project/triageBridge'
@@ -238,7 +239,7 @@ export interface AppControllerDeps {
   /** Artifact 提交用的 git（TK-339，测试注入；缺省真实 git + 真实 sleep） */
   artifactGit?: ArtifactGitDeps
   /** 联网查远端工作分支用的 git（测试注入；缺省有超时、不弹认证输入） */
-  netGit?: import('../git/integrationDir').GitResultFn
+  netGit?: import('../git/mainWorkDir').GitResultFn
   /** 智能 Profile 的网关检测（TK-333）：测试注入读取函数与间隔；缺省读真实默认网关（或 FLAGSHIP_GATEWAY_FILE），轮询 60 秒 */
   gateway?: { read?: () => Promise<GatewayInfo | undefined>; pollMs?: number; confirmDelayMs?: number; allowFastPoll?: boolean; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void }
   /** 读会话记录末尾（TK-555：重启后核对用户消息是否已送达）；测试注入，缺省读真实 transcript */
@@ -252,7 +253,7 @@ export interface AppControllerDeps {
 }
 
 export interface ProjectContext {
-  /** 挂起后等 architect 处理的任务（TK-563） */
+  /** 挂起后等 Architect 处理的任务（TK-563） */
   architectWaits: ArchitectWaits
   cfg: ProjectConfig
   dir: string
@@ -271,7 +272,7 @@ export interface ProjectContext {
   /** 统一告警出口（本机看板 TK-27）：问题上报按规则定级与合并 */
   issues: IssuesService
   board: BoardStore
-  /** 计划任务（scheduler）：存储与到点生成任务 */
+  /** 计划任务：存储与到点生成任务 */
   schedulers: SchedulerService
   /** monitor（监视型会话，TK-120）：配置存储、脚本常驻运行与分批注入 */
   monitors: MonitorService
@@ -294,26 +295,26 @@ export interface ProjectContext {
   pending: PendingInjectionStore
   /** 各角色的专属 memory */
   memory: MemoryStore
-  /** 讨论入库（D-74）：讨论绑定仓库文件、主题跟随文件、草稿与定论提交、@ 文件 */
+  /** 话题入库（D-74）：话题绑定仓库文件、正文跟随文件、草稿与定论提交、@ 文件 */
   repoDocs: RepoDocService
-  /** 「审查」讨论（D-122）：改动的各个版本、检查结果、按行意见与草稿 */
+  /** 「审查」话题（D-122）：改动的各个版本、检查结果、按行意见与草稿 */
   reviews: ReviewService
   /** 小改动直改（D-122） */
   quick: QuickChangeService
-  /** Artifact → 文档讨论的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
+  /** Artifact → 文档话题的一次性迁移（D-74 §7，可重入）：项目激活时执行 */
   migrateArtifacts: () => Promise<ArtifactMigrationResult>
   /** agent 操控 Flagship（TK-356）：写入类请求的确认、执行与免确认授权 */
   agentControl: AgentControlService
-  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 architect */
+  /** reviewer 暂缓合并的跟踪（TK-422）：条件解除后通知 reviewer 继续，主工作目录长时间不干净通知 Architect */
   mergeDefer: MergeDeferTracker
   /** 主工作目录（检出主工作分支的目录，TK-514）：激活时与每次快进后刷新；巡检据此判定「主工作目录不干净」 */
-  integrationDir?: string
+  mainWorkDir?: string
   /**
    * 主工作目录的位置（检出主工作分支的目录，本机看板 TK-47）：文件树 / 文件预览 / 文件引用的根目录都从这里来，不用仓库目录 repoPath。
    * 每次调用重新解析（不缓存）：主工作分支被检出到别的 worktree 后，下一次调用就跟过去。
    */
-  integrationLocation?: () => Promise<IntegrationLocation>
-  /** 合并相关的启动整理（TK-514）：刷新 integrationDir、清理遗留的临时分支 review/*；项目激活时执行 */
+  mainWorkDirLocation?: () => Promise<MainWorkDirLocation>
+  /** 合并相关的启动整理（TK-514）：刷新 mainWorkDir、清理遗留的合并临时分支 review/*；项目激活时执行 */
   reviewHousekeeping?: () => Promise<void>
   /** 子仓库：记录改动、合入核对、补齐各目录 */
   subRepos: SubRepoService
@@ -325,6 +326,8 @@ export interface ProjectContext {
   appMerge: AppMerger
   /** 合入后推送工作分支 */
   branchPush: BranchPush
+  /** 「合并检查」的开关与配置流程（TK-723） */
+  checkSetup: CheckSetupService
   /** 验证 agent 的 memory；没写过时先用仓库里的初始内容 */
   verifyMemory: () => Promise<MemorySnapshot>
   /** 验证 agent 的漏选记录、考核和 memory 改进 */
@@ -333,13 +336,13 @@ export interface ProjectContext {
   research: ResearchService
   /** 刚激活，上次没送到的调研报告还没放回队列：先不往会话里写消息 */
   reportsPending?: boolean
-  /** 父任务与子任务：派单前同步主线、合回前的用户确认 */
-  mainTasks: MainTasks
+  /** 父任务与子任务：派单前同步主工作分支、合回前的用户确认 */
+  parentTasks: ParentTasks
   /** 合并用的 worktree 当前检出的分支；目录不存在或游离时 undefined */
   mergeWorktreeBranch: () => Promise<string | undefined>
-  /** 讨论 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
+  /** 话题 → 任务同步（D-95，TK-468）：用户回复与定论结论记进关联任务并通知负责人 */
   discussionSync?: DiscussionTaskSync
-  /** 任务 → 讨论同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的讨论要有负责人的回复），之后在关联讨论里记录并叫醒 Architect */
+  /** 任务 → 话题同步（本机看板 D-10 / TK-62）：合并 / 标记完成前把关（开着的话题要有负责人的回复），之后在关联话题里记录并叫醒 Architect */
   taskDiscussionSync?: TaskDiscussionSync
   /** 激活时挂在 events 上的推送监听（停用时只摘它自己） */
   pushListener?: (e: FlagshipEvent) => void

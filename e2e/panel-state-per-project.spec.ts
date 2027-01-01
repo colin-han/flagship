@@ -70,7 +70,7 @@ test('右栏页签（TK-31）：看板 / Git / 文件；Git 内容只在 Git 页
   await expect(c.locator('[data-testid="right-page-git"] .git-body')).toHaveCount(1)
   await expect(c.locator('[data-testid="right-page-board"] .git-body')).toHaveCount(0)
 
-  // 种一条未读讨论：看板页签角标 = 未读讨论数 + 需关注任务数
+  // 种一条未读话题：看板页签角标 = 未读话题数 + 需关注任务数
   const dir = join(app.env.dataDir, 'projects', 'taba', 'discussions')
   mkdirSync(dir, { recursive: true })
   writeFileSync(
@@ -83,7 +83,7 @@ test('右栏页签（TK-31）：看板 / Git / 文件；Git 内容只在 Git 页
   const boardBadge = c.getByTestId('panel-tab-board').locator('.badge')
   await expect(boardBadge).toBeVisible()
   const tabBadgeText = await boardBadge.textContent()
-  // 角标 = 讨论段角标 + 任务段角标之和（两个段头角标在同一页里）
+  // 角标 = 话题段角标 + 任务段角标之和（两个段头角标在同一页里）
   const sectionBadges = await c.locator('[data-testid="right-page-board"] .board-section-head .badge').allTextContents()
   const sum = sectionBadges.reduce((acc, t) => acc + Number(t), 0)
   expect(String(sum)).toBe(tabBadgeText)

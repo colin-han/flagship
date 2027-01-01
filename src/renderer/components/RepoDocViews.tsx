@@ -9,7 +9,7 @@ import { DiffRowView } from './DiffRowView'
 import { TopicFrame, useTopicInfo } from './HtmlTopic'
 
 /**
- * 讨论入库（D-74）的界面：讨论详情里的绑定条
+ * 话题入库（D-74）的界面：话题详情里的绑定条
  * （路径、类型标记、状态标记、与仓库文件对比、绑定 / 改路径 / 解除 / 放弃草稿）。规格见 docs/requirements/discussion-repo.md §6。
  */
 
@@ -76,8 +76,8 @@ export function RepoCompare({ d, onClose }: { d: Discussion; onClose(): void }):
 type Pending = { kind: 'bind' | 'rename' } | { kind: 'unbind' | 'discard' }
 
 /**
- * 讨论详情里的绑定条：标题下的绑定路径（点击复制）+ 状态标记 +「与仓库文件对比」+ 文档菜单（绑定仓库文件 / 改路径 / 解除绑定 / 放弃草稿）。
- * 没有绑定的讨论只显示「绑定仓库文件…」。解除绑定与放弃草稿是破坏性的，要在条内确认。
+ * 话题详情里的绑定条：标题下的绑定路径（点击复制）+ 状态标记 +「与仓库文件对比」+ 文档菜单（绑定仓库文件 / 改路径 / 解除绑定 / 放弃草稿）。
+ * 没有绑定的话题只显示「绑定仓库文件…」。解除绑定与放弃草稿是破坏性的，要在条内确认。
  */
 function PendingButton({ banner }: { banner: PendingBanner }): React.JSX.Element {
   return (
@@ -206,7 +206,7 @@ export function RepoBindingBar({ d, compareOpen, onToggleCompare, banner }: { d:
       ) : null}
       {pending && (pending.kind === 'unbind' || pending.kind === 'discard') ? (
         <div className="repo-bar-form repo-confirm" data-testid="repo-confirm" role="alert">
-          <span>{pending.kind === 'unbind' ? '解除绑定后文件留在仓库，讨论保留当前主题作为普通主题，之后不再同步。确认解除？' : '放弃草稿后，主题回到仓库里的文件内容，草稿不可恢复。确认放弃？'}</span>
+          <span>{pending.kind === 'unbind' ? '解除绑定后文件留在仓库，话题保留当前正文作为普通正文，之后不再同步。确认解除？' : '放弃草稿后，正文回到仓库里的文件内容，草稿不可恢复。确认放弃？'}</span>
           <button
             type="button"
             className="btn small danger"

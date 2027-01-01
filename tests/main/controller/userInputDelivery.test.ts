@@ -103,7 +103,7 @@ function boot(events: FlagshipEvent[] = []): Rig {
   return { svc: new UserInputService(host), injection, ctx, written, events, alerts }
 }
 
-/** 一条 architect 发给用户的消息，供「回复直达」引用。 */
+/** 一条 Architect 发给用户的消息，供「回复直达」引用。 */
 const agentMessage = (): FlagshipEvent => ({ seq: 1, ts: new Date().toISOString(), actor: 'demo-architect', kind: 'message_to_user', text: '进展：已完成 80%' }) as FlagshipEvent
 
 const routed = (rig: Rig): FlagshipEvent[] => rig.events.filter((e) => e.kind === 'routed')

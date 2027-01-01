@@ -29,7 +29,7 @@ export interface CostServiceDeps {
   /** 项目的事件与任务（缺省读磁盘上的 events.jsonl / tasks，由调用方注入） */
   events: (slug: string) => Promise<FlagshipEvent[]>
   tasks: (slug: string) => Promise<Task[]>
-  /** 讨论标题：调研的费用可能记在讨论上 */
+  /** 话题标题：调研的费用可能记在话题上 */
   discussions?: (slug: string) => Promise<Array<{ id: string; title: string }>>
   /** 价格覆盖（settings.costPrices） */
   prices?: () => Readonly<Record<string, ModelPrice>> | undefined
@@ -252,22 +252,22 @@ export class CostService {
     this.deps.onChange?.()
   }
 
-  /** Jev 分诊调用记录（项目目录下 jev-usage.jsonl，TK-485） */
+  /** Jev 分诊调用记录（项目数据目录下 jev-usage.jsonl，TK-485） */
   private triageEntries(slug: string): ReturnType<typeof readJevUsage> {
     return readJevUsage(triageUsageFile(this.deps.projectDir(slug)))
   }
 
-  /** 活动总结调用记录（项目目录下 activity-usage.jsonl，TK-540） */
+  /** 活动总结调用记录（项目数据目录下 activity-usage.jsonl，TK-540） */
   private activityEntries(slug: string): ReturnType<typeof readActivityUsage> {
     return readActivityUsage(activityUsageFile(this.deps.projectDir(slug)))
   }
 
-  /** 一次性审查调用记录（项目目录下 review-usage.jsonl，TK-556） */
+  /** 合并审查调用记录（项目数据目录下 review-usage.jsonl，TK-556） */
   private reviewEntries(slug: string): ReturnType<typeof readActivityUsage> {
     return readActivityUsage(reviewUsageFile(this.deps.projectDir(slug)))
   }
 
-  /** 调研助手调用记录（项目目录下 research-usage.jsonl） */
+  /** 调研助手调用记录（项目数据目录下 research-usage.jsonl） */
   private researchEntries(slug: string): ReturnType<typeof readActivityUsage> {
     return readActivityUsage(researchUsageFile(this.deps.projectDir(slug)))
   }

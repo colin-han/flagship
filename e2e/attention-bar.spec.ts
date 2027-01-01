@@ -8,8 +8,8 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 主入口输入框上方的「等你回答」提醒条（TK-457 / TK-464 / TK-648）：只显示等待回答（needs-user）且有未读 agent 消息的讨论；
- * 点击打开第一项，打开即已读，条目随之消失；已读但仍等你回答的讨论不在这里；进行中的讨论、任务留言与 Monitor 待批准、配置变更都不在这里。
+ * 主入口输入框上方的「等你回答」提醒条（TK-457 / TK-464 / TK-648）：只显示等待回答（needs-user）且有未读 agent 消息的话题；
+ * 点击打开第一项，打开即已读，条目随之消失；已读但仍等你回答的话题不在这里；进行中的话题、任务留言与 Monitor 待批准、配置变更都不在这里。
  */
 
 let app: AppInstance
@@ -40,7 +40,7 @@ function seedDiscussion(id: string, title: string, status: string): void {
   )
 }
 
-/** 以 architect 会话的身份直连 MCP 调用工具（同 agent-control.spec） */
+/** 以 Architect 会话的身份直连 MCP 调用工具（同 agent-control.spec） */
 async function callAsArchitect(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = join(app.env.dataDir, 'projects', SLUG, 'mcp')
   const { url, headers } = await waitForMcpConfig(dir, (n) => n === `${SLUG}-architect.json` || n === `${SLUG}-dev-architect.json`, 30_000)
@@ -77,7 +77,7 @@ test('Monitor 待批准与配置变更待确认不在摘要条里（它们有各
   await expect(page.locator('[data-testid="attention-bar"]')).toHaveCount(0)
 })
 
-test('未读的等待回答讨论：计数、点击打开即已读、条目消失；已读但仍等你回答的讨论不显示', async () => {
+test('未读的等待回答话题：计数、点击打开即已读、条目消失；已读但仍等你回答的话题不显示', async () => {
   const page = app.window
   seedDiscussion('D-31', '要不要加深色主题', 'needs-user')
   seedDiscussion('D-32', '默认端口用哪个', 'needs-user')
@@ -86,10 +86,10 @@ test('未读的等待回答讨论：计数、点击打开即已读、条目消�
 
   const bar = page.locator('[data-testid="attention-bar"]')
   await expect(bar).toBeVisible({ timeout: 30_000 })
-  // 三个讨论都有未读 agent 消息（不论状态）
-  // 只有两个等待回答的讨论计入（D-33 进行中不提醒）
+  // 三个话题都有未读 agent 消息（不论状态）
+  // 只有两个等待回答的话题计入（D-33 进行中不提醒）
   const chip = bar.locator('[data-testid="attention-discussion"]')
-  await expect(chip).toHaveText('2 个讨论')
+  await expect(chip).toHaveText('2 个话题')
   await page.screenshot({ path: screenshotPath('200-attention-bar') })
 
   // 点击打开第一项：打开即已读，剩一个时直接显示编号和标题
@@ -108,7 +108,7 @@ test('未读的等待回答讨论：计数、点击打开即已读、条目消�
   await page.screenshot({ path: screenshotPath('201-attention-after-read') })
 })
 
-test('⌘D 逐个打开等你回答的讨论；提醒栏上一直显示 ⌘D 提示', async () => {
+test('⌘D 逐个打开等你回答的话题；提醒栏上一直显示 ⌘D 提示', async () => {
   const page = app.window
   seedDiscussion('D-34', '第三个问题：是否保留旧接口', 'needs-user')
   seedDiscussion('D-35', '第四个问题：日志保留几天', 'needs-user')
@@ -118,7 +118,7 @@ test('⌘D 逐个打开等你回答的讨论；提醒栏上一直显示 ⌘D 提
   await expect(bar).toBeVisible({ timeout: 30_000 })
   // 提示不随按键：没有按住 ⌘ 也显示
   await expect(bar.locator('[data-testid="kbd-hint"]')).toHaveText('⌘D')
-  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('2 个讨论')
+  await expect(bar.locator('[data-testid="attention-discussion"]')).toHaveText('2 个话题')
   await page.screenshot({ path: screenshotPath('202-attention-question-cycle') })
 
   const drawer = page.locator('[data-testid="detail-drawer"], .detail-drawer').first()

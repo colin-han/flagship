@@ -1,8 +1,8 @@
 import { ambiguousNameMessage, matchDisplayName } from './workerIdentity'
 
 /**
- * Monitor 与 scheduler 的编号和显示名（D-56 补充，TK-293）。
- * 存储里的内部名（目录名 / 会话角色名 / scheduler 的 name 字段）不变，对外引用用编号 `M-n` / `S-n`，界面与输出显示 `M-n（显示名）`。
+ * Monitor 与计划任务的编号和显示名（D-56 补充，TK-293）。
+ * 存储里的内部名（目录名 / 会话角色名 / 计划任务的 name 字段）不变，对外引用用编号 `M-n` / `S-n`，界面与输出显示 `M-n（显示名）`。
  */
 
 const M_RE = /^M-([1-9]\d*)$/
@@ -18,7 +18,7 @@ export const parseMonitorRef = (ref: string): number | undefined => {
 /** 新 Monitor 的内部名：`m-<编号>`（同时是会话角色名与 Monitor 数据目录名）。 */
 export const internalMonitorName = (id: number): string => `m-${id}`
 
-/** `S-n` → 序号；scheduler 的 id 本身就是 `S-n`。 */
+/** `S-n` → 序号；计划任务的 id 本身就是 `S-n`。 */
 export const parseSchedulerRef = (ref: string): number | undefined => {
   const m = S_RE.exec(ref.trim())
   return m ? Number(m[1]) : undefined
@@ -36,7 +36,7 @@ export function monitorLabel(name: string, c: Pick<MonitorIdentityConfig, 'monit
   return c.displayName ? `${monitorRef(c.monitorId)}（${c.displayName}）` : monitorRef(c.monitorId)
 }
 
-/** scheduler 对外标签 `S-n（显示名）`。 */
+/** 计划任务对外标签 `S-n（显示名）`。 */
 export const schedulerLabel = (id: string, name: string): string => (name ? `${id}（${name}）` : id)
 
 export interface MonitorMigrationItem {

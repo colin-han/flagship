@@ -33,6 +33,7 @@ import { runMutexCheck } from '../resources/mutexCheck'
 import type { GrantBroker } from '../resources/grantBroker'
 import type { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { runningProject } from './projectRunning'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 import type { MessageKind } from '../project/delivery'
@@ -120,7 +121,9 @@ export class MutexOps {
     /** 挂起任务在等的条件是否都满足 */
     private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean,
     /** 授予前先询问（D-147）；它不生效时按原规则 */
-    private readonly grants: GrantBroker
+    private readonly grants: GrantBroker,
+    /** app 还在启动恢复项目 */
+    private readonly restoring: () => boolean
   ) {}
 
   dispose(): void {
@@ -395,8 +398,7 @@ export class MutexOps {
   }
 
   private openProject(slug: string): ProjectContext | undefined {
-    const ctx = this.h.contexts.get(slug)
-    return ctx?.activated ? ctx : undefined
+    return runningProject(this.h.contexts, slug)
   }
 
   private wantsQueue(ctx: ProjectContext, t: Task, tasks: readonly Task[], phases: readonly Phase[], now: number): string[] {
@@ -689,10 +691,17 @@ export class MutexOps {
       const found = new Map<string, Candidate>()
       const ready: GrantItem[] = []
       const direct: string[] = []
+      const gone = new Set<string>()
       for (const key of order) {
         const w = queue.find((x) => keyOf(x.project, x.task) === key) as MutexWaiter
         if (failed.has(key)) continue
-        if (!this.openProject(w.project) || this.inFlight.has(key)) {
+        const stopped = !this.openProject(w.project)
+        // 项目没有运行：不询问，已经在问的作废（启动恢复中的保持现状）
+        if (stopped && !this.restoring()) {
+          gone.add(key)
+          continue
+        }
+        if (stopped || this.inFlight.has(key)) {
           hold.add(key)
           continue
         }
@@ -704,7 +713,7 @@ export class MutexOps {
         else if (!this.grants.needsAsk(key) || (this.checksPassed(w.project, c.resources) && !(await this.taskHeld(c)))) ready.push(this.itemOf(c))
       }
       // 有联合申请的由独占那条一起问，不单独留记录
-      const alone = order.filter((key) => !this.service.snapshot().requests.some((r) => r.joint && keyOf(r.project, r.task) === key && this.service.activeRequestOf(r.project, r.task)?.id === r.id))
+      const alone = order.filter((key) => !gone.has(key) && !this.service.snapshot().requests.some((r) => r.joint && keyOf(r.project, r.task) === key && this.service.activeRequestOf(r.project, r.task)?.id === r.id))
       this.grants.sync('mutex', { alive: new Set(alone), ready, hold })
       for (const key of [...direct, ...this.grants.allowed('mutex', order)]) {
         const c = found.get(key)
@@ -732,9 +741,9 @@ export class MutexOps {
     this.schedule()
   }
 
-  /** 主任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
+  /** 父任务分支还没同步好，先不派；原地等着的任务已经在做，不受影响 */
   private async taskHeld(c: Candidate): Promise<boolean> {
-    return c.held === undefined && (await c.ctx.mainTasks.gate(c.task)) !== undefined
+    return c.held === undefined && (await c.ctx.parentTasks.gate(c.task)) !== undefined
   }
 
   private async fifoPass(): Promise<void> {
@@ -856,7 +865,7 @@ export class MutexOps {
         if (task.status === 'blocked') await ctx.board.updateTask(task.id, APP_EVENT_ACTOR, { status: 'todo', note: `已轮到使用${names}，自动解除挂起` })
         await ctx.board.dispatchTask(task.id, assignment.worker, `${assignment.text}，已取得${names}`)
       } catch (e) {
-        console.error(`[互斥资源] 派发 ${project} ${task.id} → ${assignment.worker} 失败，退回占用：`, errMsg(e))
+        console.error(`[互斥资源] 派单 ${project} ${task.id} → ${assignment.worker} 失败，退回占用：`, errMsg(e))
         await this.service.mutateMutex((m, _now, history, requests) => {
           const r = requests.find((x) => x.project === project && x.task === task.id && x.status === 'running')
           if (r && joint) r.joint = joint

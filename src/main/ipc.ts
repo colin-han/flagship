@@ -11,6 +11,7 @@ import type { ProjectConfig } from '../shared/types'
 import type { AppController } from './appController'
 import { isKnownProfile } from './session/modelProvider'
 import { ICON_FILE_EXTS, normalizeIcon } from '../shared/projectIcon'
+import { CHECK_ITEM_IDS, isCheckKey, type CheckKey } from '../shared/checkSetup'
 import { normalizeMergeChecks } from '../shared/mergeChecks'
 import { MAX_SUB_REPOS } from '../shared/subRepos'
 import { defaultSessions, validateSlug } from './store/projectStore'
@@ -22,7 +23,7 @@ import { SEARCH_TABS } from '../shared/search'
 import { parsePortableField, type PortableExtraKey, type PortableProjectSettings } from '../shared/projectSettingsFile'
 import { disabledSessionPlugins } from '../shared/sessionPlugins'
 import { scanSkills, SkillCache } from './skills/scanSkills'
-import { integrationLocationOf } from './git/integrationDir'
+import { mainWorkDirLocationOf } from './git/mainWorkDir'
 import { defaultGit } from './update/selfUpdate'
 
 // ---- 入参校验：renderer 传来的一切都视为不可信 ----
@@ -69,7 +70,8 @@ export const worktreeSetup = z
     timeoutSec: z.number().int().min(1).max(86_400).optional()
   })
   .strict()
-// 合并前检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+// 合并检查（TK-421）：结构与限制由共享的 normalizeMergeChecks 校验，规整后的值入库
+const checkKey = z.custom<CheckKey>((v) => typeof v === 'string' && isCheckKey(v), '没有这一项')
 const mergeChecksSchema = z.unknown().transform((v, ctx) => {
   try {
     const mc = normalizeMergeChecks(v)
@@ -180,7 +182,7 @@ const disableInput = z.object({ disabled: z.boolean(), until: z.string().max(40)
 const setupAssistantId = z.string().regex(/^setup-[a-z0-9]{1,12}-\d{1,9}$/, '建项目助手编号不合法')
 // 作为 git branch 的基线参数：禁止以 - 开头
 const createProjectOpts = z
-  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional(), remote: remoteName.optional(), lastFetch: z.array(subRepoPath).max(MAX_SUB_REPOS + 1).optional(), subRepos: subReposSchema.optional() })
+  .object({ createMainBranchFrom: z.string().regex(/^[A-Za-z0-9][\w./-]{0,199}$/, '基线分支名不合法').optional(), setupAssistantId: setupAssistantId.optional(), remote: remoteName.optional(), lastFetch: z.array(subRepoPath).max(MAX_SUB_REPOS + 1).optional(), subRepos: subReposSchema.optional(), checkSwitches: z.array(z.enum(CHECK_ITEM_IDS)).optional() })
   .strict()
   .optional()
 const name = z.string().min(1).max(200)
@@ -218,6 +220,7 @@ const draftOp = z.discriminatedUnion('op', [
       worktreeRoot: z.string().max(2000).optional(),
       worktreeSetup: z.string().max(1000).optional(),
       mergeChecks: mergeChecksSchema.nullable().optional(),
+      checkSwitches: z.array(z.enum(CHECK_ITEM_IDS)).optional(),
       modelProfile: z.string().max(100).optional(),
       // 来自仓库项目设置文件的可移植设置（TK-23）：结构与限制和设置文件同一套，交给共享的解析器校验
       themeColor: z.string().max(20).optional(),
@@ -234,7 +237,7 @@ const draftOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('task'), key: z.string().max(20).optional(), title: z.string().max(500), body: draftText, priority: z.enum(['P0', 'P1', 'P2']).optional(), level: z.number().int().optional() }).strict(),
   z.object({ op: z.literal('remove'), key: z.string().max(20) }).strict()
 ])
-const discussionId = z.string().regex(/^D-\d+$/, '讨论编号不合法')
+const discussionId = z.string().regex(/^D-\d+$/, '话题编号不合法')
 const reviewDraftId = z.string().regex(/^[\w-]{1,64}$/, '草稿编号不合法')
 const reviewText = z.string().max(20_000)
 const reviewDraft = z
@@ -375,7 +378,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.listDiscussions, (e) => c.listDiscussions(e.sender.id))
   handle(IPC.discussionTopicInfo, (e, id: unknown, version: unknown) => c.discussionTopicInfo(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
   handle(IPC.discussionTopicHtml, (e, id: unknown, version: unknown) => c.discussionTopicHtml(e.sender.id, parse(discussionId, id, 'id'), parse(z.number().int().min(1).optional(), version, 'version')))
-  handle(IPC.discussionQuestionHistory, (e, id: unknown) => c.discussionQuestionHistory(e.sender.id, parse(discussionId, id, 'id')))
+  handle(IPC.discussionTopicHistory, (e, id: unknown) => c.discussionTopicHistory(e.sender.id, parse(discussionId, id, 'id')))
   handle(IPC.listTasks, (e) => c.listTasks(e.sender.id))
   handle(IPC.replyDiscussion, (e, id: unknown, body: unknown, status: unknown) =>
     c.replyDiscussion(
@@ -444,9 +447,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.switchToInstalled, () => c.switchToInstalled())
   handle(IPC.updateSettings, (_e, p: unknown) => c.updateSettings(parse(settingsPatch, p, 'patch')))
   handle(IPC.rerunWorktreeSetup, (e, r: unknown) => c.rerunWorktreeSetup(e.sender.id, parse(role, r, 'role')))
-  handle(IPC.integrationSetupView, (e) => c.integrationSetup.view(e.sender.id))
-  handle(IPC.rerunIntegrationSetup, (e) => c.integrationSetup.rerun(e.sender.id))
-  handle(IPC.revealIntegrationSetupLog, (e) => c.integrationSetup.revealLog(e.sender.id))
+  handle(IPC.mainWorkDirSetupView, (e) => c.mainWorkDirSetup.view(e.sender.id))
+  handle(IPC.rerunMainWorkDirSetup, (e) => c.mainWorkDirSetup.rerun(e.sender.id))
+  handle(IPC.revealMainWorkDirSetupLog, (e) => c.mainWorkDirSetup.revealLog(e.sender.id))
   handle(IPC.updateProjectSettings, (e, p: unknown) => c.updateProjectSettings(e.sender.id, parse(projectSettingsPatch, p, 'patch')))
   handle(IPC.compareRepoProjectSettings, (e) => c.compareRepoProjectSettings(e.sender.id))
   handle(IPC.saveRepoProjectSettings, (e) => c.saveRepoProjectSettings(e.sender.id))
@@ -456,9 +459,9 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.restartAllSessions, (e) => c.restartAllSessions(e.sender.id))
   handle(IPC.getSystemLoad, () => c.getSystemLoad())
   handle(IPC.getExecStats, (_e, reset) => c.getExecStats(reset === true))
-  handle(IPC.integrationDirtyView, (e) => c.integrationDirty.view(e.sender.id))
-  handle(IPC.integrationQuarantine, (e) => c.integrationDirty.quarantine(e.sender.id))
-  handle(IPC.integrationRestore, (e, id: unknown) => c.integrationDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
+  handle(IPC.mainWorkDirDirtyView, (e) => c.mainWorkDirDirty.view(e.sender.id))
+  handle(IPC.mainWorkDirQuarantine, (e) => c.mainWorkDirDirty.quarantine(e.sender.id))
+  handle(IPC.mainWorkDirRestore, (e, id: unknown) => c.mainWorkDirDirty.restore(e.sender.id, parse(z.string().regex(/^[0-9]{8}-[0-9]{6}(-[0-9]+)?$/), id, 'batchId')))
   handle(IPC.welcomeShouldShow, () => c.welcomeShouldShow())
   handle(IPC.welcomeDismiss, () => c.welcomeDismiss())
   handle(IPC.killCommand, (e, r: unknown, p: unknown) => c.killCommand(e.sender.id, parse(role, r, 'role'), parse(z.number().int().min(2), p, 'pid')))
@@ -485,7 +488,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
     if (!p) return []
     // 项目级 skill 是主工作分支上的文件：在主工作目录（检出主工作分支的目录）里扫，不读仓库目录的工作区；
     // 主工作目录还没创建时只有用户级与插件的
-    const loc = await integrationLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
+    const loc = await mainWorkDirLocationOf(p, (cwd, args) => defaultGit(cwd, [...args]))
     return scanSkills({ repoPath: p.repoPath, projectDir: loc.exists ? loc.dir : null, disabledPlugins: disabledSessionPlugins(c.deps.settings.disabledSessionPlugins), log: (m) => console.warn(m) })
   })
   handle(IPC.listSkills, async (_e, slug: unknown) => skillCache.list(slugArg(slug)))
@@ -535,6 +538,10 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.researchView, (e) => c.researchView(e.sender.id))
   handle(IPC.researchCancel, (e, id: unknown) => c.researchCancel(e.sender.id, parse(z.string().regex(/^R-\d+$/), id, 'id')))
   handle(IPC.branchPushView, (e) => c.branchPushView(e.sender.id))
+  handle(IPC.checkSetupView, (e) => c.checkSetupView(e.sender.id))
+  handle(IPC.checkSetupSwitch, (e, key, on, opts) => c.checkSetupSwitch(e.sender.id, parse(checkKey, key, 'key'), parse(z.boolean(), on, 'on'), parse(z.object({ appMerge: z.boolean().optional() }).strict().optional(), opts ?? undefined, 'opts')))
+  handle(IPC.checkSetupConfigure, (e, key, ask) => c.checkSetupConfigure(e.sender.id, parse(checkKey, key, 'key'), parse(z.string().max(500).optional(), ask ?? undefined, 'ask')))
+  handle(IPC.checkSetupAct, (e, key, action) => c.checkSetupAct(e.sender.id, parse(checkKey, key, 'key'), parse(z.enum(['cancel', 'retry', 'open', 'keep']), action, 'action')))
   handle(IPC.branchPushRetry, (e) => c.branchPushRetry(e.sender.id))
   handle(IPC.appMergeView, (e) => c.appMergeView(e.sender.id))
   handle(IPC.appMergeLog, (e) => c.appMergeLog(e.sender.id))
@@ -592,7 +599,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.sendToRoadmap, (e, p: unknown, t: unknown, a: unknown) =>
     c.sendToRoadmap(e.sender.id, parse(z.string().regex(/^P-\d+$/).optional(), p ?? undefined, 'phase'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))
   )
-  // 讨论入库（D-74）
+  // 话题入库（D-74）
   const repoPath = z.string().min(1).max(1000)
   handle(IPC.sendToFiles, (e, p: unknown, t: unknown, a: unknown) => c.sendToFiles(e.sender.id, parse(z.array(repoPath).min(1).max(20), p, 'paths'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments')))
   handle(IPC.repoFileSearch, (e, q: unknown) => c.repoFileSearch(e.sender.id, parse(z.string().max(1000), q, 'query')))
@@ -603,7 +610,7 @@ export function registerIpc(c: AppController, isAppUrl: (url: string) => boolean
   handle(IPC.repoSubTree, (e, repo) => c.repoSubTree(e.sender.id, String(repo)))
   handle(IPC.fileTreeList, (e, dirs) => c.fileTreeList(e.sender.id, Array.isArray(dirs) ? dirs.map(String) : []))
   handle(IPC.fileTreeStatus, (e) => c.fileTreeStatus(e.sender.id))
-  handle(IPC.integrationDirInfo, (e) => c.integrationDirInfo(e.sender.id))
+  handle(IPC.mainWorkDirInfo, (e) => c.mainWorkDirInfo(e.sender.id))
   handle(IPC.fileReveal, (e, p: unknown) => c.fileReveal(e.sender.id, parse(repoPath, p, 'path')))
   handle(IPC.sendToFilePreview, (e, p: unknown, l: unknown, t: unknown, a: unknown) =>
     c.sendToFilePreview(e.sender.id, parse(repoPath, p, 'path'), parse(z.number().int().min(1).optional(), l ?? undefined, 'line'), parse(text, t, 'text'), parse(attachmentList, a ?? [], 'attachments'))

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Task } from '../../shared/types'
-import { collectDirtyDetail, formatDirtyDetail } from '../git/integrationDirty'
+import { collectDirtyDetail, formatDirtyDetail } from '../git/mainWorkDirDirty'
 import { ARTIFACT_LOCK, RELEASE_LOCK, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { LandingGroup, LandingResult } from '../git/reviewLanding'
 import type { MessageKind } from './delivery'
@@ -43,8 +43,8 @@ export const resumeMergeMessage = (ids: readonly string[]): string => `${FLAGSHI
 export const dirtyAlertMessage = (ids: readonly string[], minutes: number, detail: string): string =>
   `${FLAGSHIP_EVENT} 主工作目录已连续 ${minutes} 分钟不干净（${detail}），暂缓合并 / 快进的任务：${ids.join('、')}。需要有人清理主工作目录（或通知用户）后才能继续`
 
-/** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在临时分支上合入最新主工作分支后重新验证。 */
-export const STALE_LANDING_HINT = '主工作分支已前进，请在临时分支上合入最新主工作分支后重新验证'
+/** 验证期间主工作分支前进了（TK-514）：快进被拒，要 reviewer 在合并临时分支上合入最新主工作分支后重新验证。 */
+export const STALE_LANDING_HINT = '主工作分支已前进，请在合并临时分支上合入最新主工作分支后重新验证'
 
 export function staleLandingText(main: string, files: readonly string[]): string {
   const shown = files.slice(0, 20)
@@ -54,23 +54,24 @@ export function staleLandingText(main: string, files: readonly string[]): string
 
 export const staleLandingMessage = (taskId: string, text: string): string => `${FLAGSHIP_EVENT} ${taskId} 暂缓的快进没有完成：${text}`
 
-export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource'
+export type DeferReason = 'release_lock' | 'artifact_lock' | 'dirty' | 'resource' | 'checks'
 
 export const DEFER_REASON_LABEL: Record<DeferReason, string> = {
   release_lock: '发布同步中（flagship-release.lock）',
   artifact_lock: '文档写入中（flagship-artifact.lock）',
   dirty: '主工作目录不干净',
-  resource: '本机计算资源被独占'
+  resource: '本机计算资源被独占',
+  checks: '合并检查还没配置好'
 }
 
-/** 主工作目录不干净超过这个时长，通知 architect。 */
+/** 主工作目录不干净超过这个时长，通知 Architect。 */
 export const DIRTY_ALERT_MS = 30 * 60_000
 /** 暂缓条件的检查间隔。 */
 export const DEFER_CHECK_MS = 15_000
 
 /** reviewer 验证通过、等待 app 快进主工作分支的合并（TK-514）。 */
 export interface PendingLanding {
-  /** 临时分支验证通过后的 HEAD */
+  /** 合并临时分支验证通过后的 HEAD */
   commit: string
   /** merge_result 的 note（审查意见） */
   note?: string
@@ -82,7 +83,7 @@ export interface PendingLanding {
   target?: string
   /** 快进后怎么记录（commit = 快进后的提交）；不填 = 任务转为已合并 */
   record?: (commit: string) => Promise<void>
-  /** 把主线同步进父任务分支：和任务状态无关，只看 valid */
+  /** 把主工作分支同步进父任务分支：和任务状态无关，只看 valid */
   sync?: boolean
   /** 重试快进前确认验证仍然有效（app 自动合并）；返回 false 时放弃这次快进 */
   valid?: () => Promise<boolean>
@@ -112,6 +113,8 @@ export interface MergeDeferDeps {
   notifyArchitect: (key: string, text: string) => void
   /** 本机计算资源不处于共享状态时的说明（如「资源被独占至 08:00」）；共享返回 undefined（TK-492） */
   resourceBusy?: () => string | undefined
+  /** 新项目的合并检查还没配置好时的说明（TK-723）；可以合并返回 undefined */
+  checksPending?: () => Promise<string | undefined>
   /** 把主工作分支快进到 commit（TK-514，reviewLanding.landReviewedCommit）；缺省时不支持快进暂缓 */
   land?: (commit: string, target?: string, group?: LandingGroup) => Promise<LandingResult>
   /** reviewer 登记的合并：快进前核对子仓库是否都已合入（每次尝试都核对，包括暂缓后的重试）；不能快进时返回原因 */
@@ -206,7 +209,7 @@ export class MergeDeferTracker {
     }, DEFER_CHECK_MS)
   }
 
-  /** 检查一轮（测试直接调用）：解除的条件合并成一条通知；不干净超时通知 architect（只一次）。 */
+  /** 检查一轮（测试直接调用）：解除的条件合并成一条通知；不干净超时通知 Architect（只一次）。 */
   async tick(): Promise<void> {
     const { path, mainBranch } = this.deps.repo()
     for (const id of [...this.entries.keys()]) {
@@ -238,6 +241,7 @@ export class MergeDeferTracker {
         continue
       }
       if (d.reason === 'resource') blocked = this.deps.resourceBusy?.() !== undefined
+      else if (d.reason === 'checks') blocked = (await this.deps.checksPending?.()) !== undefined
       else if (d.reason === 'release_lock') blocked = await this.deps.exists(join(commonDir, RELEASE_LOCK))
       else if (d.reason === 'artifact_lock') blocked = await this.deps.exists(join(commonDir, ARTIFACT_LOCK))
       else {
@@ -328,18 +332,26 @@ export interface MergeNotifyDeps {
   deliver: (sessionName: string, key: string, text: string, kind: MessageKind) => void
   /** 资源锁（TK-492）：拿不到本机计算资源的共享锁时的原因（如「资源被独占至 08:00」）；能拿到返回 undefined */
   resourceBusy?: () => string | undefined
+  /** 合并检查还没配置好（TK-723）：先不通知 reviewer，配置好后再通知 */
+  checksPending?: () => Promise<string | undefined>
+  deferForChecks?: (taskId: string, reason: string) => Promise<void>
   /** 拿不到共享锁：走现有的「合并暂缓」，资源回到共享后通知 reviewer 继续 */
   deferForResource?: (taskId: string, reason: string) => Promise<void>
 }
 
 /**
- * 合并请求 → reviewer（同一任务排队中不重复）；合并结果 → 任务负责人（architect 自己执行的任务负责人就是 architect）。
+ * 合并请求 → reviewer（同一任务排队中不重复）；合并结果 → 任务负责人（Architect 自己执行的任务负责人就是 Architect）。
  * seq 是触发它的事件序号，让每次合并结果各发一条（被打回后重新请求再被打回也要通知）。
  */
 export async function notifyMergeEvent(deps: MergeNotifyDeps, kind: 'merge_requested' | 'merge_result', taskId: string, seq: number): Promise<void> {
   const t = await deps.getTask(taskId)
   if (kind === 'merge_requested') {
     const reviewer = deps.reviewerName()
+    const pending = await deps.checksPending?.()
+    if (pending !== undefined && deps.deferForChecks) {
+      await deps.deferForChecks(taskId, pending)
+      return
+    }
     const busy = deps.resourceBusy?.()
     if (busy && deps.deferForResource) {
       await deps.deferForResource(taskId, busy)

@@ -17,7 +17,7 @@ const discussion = (id: string, title: string): string =>
 
 test.beforeAll(async () => {
   app = await launchApp()
-  // 讨论在项目创建后再播种（创建项目会建 D-1）；任务可以提前播种
+  // 话题在项目创建后再播种（创建项目会建 D-1）；任务可以提前播种
   mkdirSync(join(projectDir(), 'tasks'), { recursive: true })
   // review 状态：不会被派单引擎碰；updatedAt 很早 → 同时算停滞
   writeFileSync(
@@ -117,7 +117,7 @@ const taskFile = (id: string, status: string, phase: string): string =>
 
 type FlagshipApi = { listPhases(): Promise<{ id: string; title: string; status: string }[]>; startPhase(id: string): Promise<unknown> }
 
-test('Roadmap 进度条（TK-258）：节点数与阶段数一致，进行中阶段按已收尾比例填充并标「当前」，点击节点在主窗口打开该阶段', async () => {
+test('路线图进度条（TK-258）：节点数与阶段数一致，进行中阶段按已收尾比例填充并标「当前」，点击节点在主窗口打开该阶段', async () => {
   const main = app.window
   const api = (): Promise<{ id: string; title: string; status: string }[]> => main.evaluate(() => (globalThis as unknown as { flagship: FlagshipApi }).flagship.listPhases())
   const [first] = await api()
@@ -139,7 +139,7 @@ test('Roadmap 进度条（TK-258）：节点数与阶段数一致，进行中阶
   if (!planned) throw new Error('缺少第二个阶段')
   await expect(bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`)).toHaveAttribute('data-fill', '0')
   await overview.screenshot({ path: screenshotPath('53-overview-roadmap') })
-  // 点击未开始阶段的节点：主窗口详情抽屉打开 Roadmap，并选中该阶段；总览是过渡窗口，切到项目窗口后自动关闭（TK-312）
+  // 点击未开始阶段的节点：主窗口详情抽屉打开路线图，并选中该阶段；总览是过渡窗口，切到项目窗口后自动关闭（TK-312）
   await bar.locator(`[data-testid="roadmap-node"][data-phase="${planned.id}"]`).click()
   const drawer = main.locator('[data-testid="detail-drawer"]')
   await expect(drawer).toBeVisible({ timeout: 20_000 })

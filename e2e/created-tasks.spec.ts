@@ -5,7 +5,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * Monitor 设置页「概览」的「创建的任务」列表（TK-304）；scheduler 的生成任务以「运行记录」为唯一入口（TK-309）：
+ * Monitor 设置页「概览」的「创建的任务」列表（TK-304）；计划任务的生成任务以「运行记录」为唯一入口（TK-309）：
  * 概览只放一行入口，运行记录表的「已生成」行带任务标题与优先级 / 级别。
  */
 
@@ -28,7 +28,7 @@ test.afterAll(async () => {
   await closeApp(app)
 })
 
-test('创建项目 Mu，新建 Monitor，播种 scheduler 与任务', async () => {
+test('创建项目 Mu，新建 Monitor，播种 计划任务与任务', async () => {
   const page = app.window
   await createProjectViaUi(page, { name: 'Mu', repoPath: app.env.repoPath })
   await page.getByRole('button', { name: '新增 Monitor' }).click()
@@ -58,7 +58,7 @@ test('创建项目 Mu，新建 Monitor，播种 scheduler 与任务', async () =
   await expect(page.locator('.scheduler-row').first()).toBeVisible({ timeout: 30_000 })
 })
 
-test('scheduler 概览：只放生成任务的入口行；点「查看运行记录」切到运行记录', async () => {
+test('计划任务概览：只放生成任务的入口行；点「查看运行记录」切到运行记录', async () => {
   const page = app.window
   await page.locator('.scheduler-row').first().click()
   const entry = page.locator('[data-testid="scheduler-created-entry"]')
@@ -71,7 +71,7 @@ test('scheduler 概览：只放生成任务的入口行；点「查看运行记�
   await expect(page.locator('[data-testid="scheduler-log"]')).toBeVisible()
 })
 
-test('scheduler 运行记录：已生成行显示任务号、标题、状态与优先级 / 级别，点击打开任务详情', async () => {
+test('计划任务运行记录：已生成行显示任务号、标题、状态与优先级 / 级别，点击打开任务详情', async () => {
   const page = app.window
   const log = page.locator('[data-testid="scheduler-log"]')
   await expect(log).toBeVisible({ timeout: 15_000 })

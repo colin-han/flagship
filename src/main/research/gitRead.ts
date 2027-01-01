@@ -2,7 +2,7 @@
  * 调研助手的 git 只读查询：参数由 app 拼，助手只能给提交、路径、作者这类值，给不了选项。
  * 只读提交里的内容，不看工作区；命中密钥清单的文件一律不给。
  */
-import { readChanges, readFileAt } from '../review/decisionDiff'
+import { readChanges, readFileAt } from '../review/mergeReviewDiff'
 import { execBounded } from '../proc/boundedExec'
 import { hasControlChar, isSecretPath } from '../session/secretPaths'
 
@@ -53,6 +53,13 @@ export class GitReader {
     const sha = out.trim()
     if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`找不到提交或分支：${ref}`)
     return sha
+  }
+
+  /** 当前分支与本地、远端分支，每个附最新提交。 */
+  async branches(): Promise<string> {
+    const current = await this.git(this.cwd, ['symbolic-ref', '--short', '--quiet', 'HEAD']).then((o) => o.trim(), () => '')
+    const list = (await this.git(this.cwd, ['for-each-ref', '--format=%(refname:short)  %(objectname:short) %(committerdate:iso-strict-local)  %(subject)', 'refs/heads', 'refs/remotes'])).trimEnd()
+    return `当前分支：${current || '（游离 HEAD）'}\n\n${list || '（还没有任何提交）'}`
   }
 
   async log(i: GitLogInput): Promise<string> {

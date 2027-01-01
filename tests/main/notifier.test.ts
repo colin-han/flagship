@@ -8,7 +8,7 @@ const ev = (kind: EventKind, text: string, ref?: string, actor = 'p-architect'):
 const classify = (e: FlagshipEvent): NotificationCandidate | undefined => classifyEvent(e, 'Proj', sessions)
 
 describe('classifyEvent', () => {
-  it('讨论变为 needs-user', () => {
+  it('话题变为 needs-user', () => {
     expect(classify(ev('discussion_status', '讨论 D-2 状态变为 needs-user', 'D-2'))).toMatchObject({ key: 'discussion:D-2', ref: 'D-2' })
     expect(classify(ev('discussion_status', '讨论 D-2 状态变为 settled', 'D-2'))).toBeUndefined()
     expect(classify(ev('discussion_status', '讨论 D-2 状态变为 discussing', 'D-2'))).toBeUndefined()
@@ -18,7 +18,7 @@ describe('classifyEvent', () => {
     expect(classify(ev('discussion_status', '讨论 D-2 状态变为 needs-user', 'D-2', 'user'))).toBeUndefined()
   })
 
-  it('合并被驳回（冲突或检查失败）通知，成功不通知', () => {
+  it('合并被打回（冲突或检查失败）通知，成功不通知', () => {
     expect(classify(ev('merge_result', '合并 TK-3 被驳回，冲突文件：a.ts', 'TK-3'))).toMatchObject({ key: 'merge:TK-3', ref: 'TK-3' })
     expect(classify(ev('merge_result', '已合并 TK-3', 'TK-3'))).toBeUndefined()
   })

@@ -3,7 +3,7 @@ import {
   assertRefName,
   branchVsRemote,
   compareBranches,
-  findNestedRepos,
+  findSubRepos,
   listBranches,
   parseCommits,
   parseLeftRight,
@@ -113,12 +113,12 @@ describe('repoStatus', () => {
   })
 })
 
-describe('findNestedRepos / worktreeStatus', () => {
+describe('findSubRepos / worktreeStatus', () => {
   const dirs = { '/w': ['backend', 'docs', 'node_modules', '.hidden'], '/w/backend': ['elm-backend', 'misc'], '/w/backend/elm-backend': ['deep'], '/w/docs': [] }
   const existing = ['/w/backend/elm-backend/.git', '/w/node_modules/.git']
   it('深度 ≤ 2、含 .git 的子目录；跳过 node_modules 与隐藏目录；找到后不再向下', async () => {
-    expect(await findNestedRepos('/w', deps(() => '', dirs, existing))).toEqual(['backend/elm-backend'])
-    expect(await findNestedRepos('/w', deps(() => '', { '/w': ['a'], '/w/a': ['b'], '/w/a/b': ['c'] }, ['/w/a/b/c/.git']))).toEqual([])
+    expect(await findSubRepos('/w', deps(() => '', dirs, existing))).toEqual(['backend/elm-backend'])
+    expect(await findSubRepos('/w', deps(() => '', { '/w': ['a'], '/w/a': ['b'], '/w/a/b': ['c'] }, ['/w/a/b/c/.git']))).toEqual([])
   })
   it('worktreeStatus 汇总根仓库与子仓库，子仓库没有主工作分支时标注', async () => {
     const d = deps(
@@ -133,8 +133,8 @@ describe('findNestedRepos / worktreeStatus', () => {
     )
     const w = await worktreeStatus('/w', 'develop', d)
     expect(w.vsMain).toEqual({ ahead: 1, behind: 0 })
-    expect(w.nested).toHaveLength(1)
-    expect(w.nested[0]).toMatchObject({ rel: 'backend/elm-backend', vsMain: { missing: true } })
+    expect(w.subRepos).toHaveLength(1)
+    expect(w.subRepos[0]).toMatchObject({ rel: 'backend/elm-backend', vsMain: { missing: true } })
   })
 })
 
@@ -298,7 +298,7 @@ describe('snapshotProject：引用没动就不重复算差异与最近提交 (TK
     expect(second.vsRelease).toEqual(first.vsRelease)
   })
 
-  it('工作区改动每次都读最新；主分支或 HEAD 一动立即重算', async () => {
+  it('工作区改动每次都读最新；主工作分支或 HEAD 一动立即重算', async () => {
     const { state, calls, snap, count } = setup()
     await snap()
     state.dirty = '? new.txt\n'

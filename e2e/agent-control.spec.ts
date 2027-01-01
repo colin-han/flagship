@@ -7,7 +7,7 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * agent 操控 Flagship（D-67 / TK-356）：architect 经 MCP 调用 R1 工具 flagship_session_update →
+ * agent 操控 Flagship（D-67 / TK-356）：Architect 经 MCP 调用 R1 工具 flagship_session_update →
  * 项目窗口弹出确认框（调用者 / 工具 / 级别 / 逐字段 diff / 理由）→ 允许 → app 执行、左栏生效、时间线卡片显示已执行；
  * 再发一个请求 → 拒绝（附备注）→ 不生效、卡片显示已拒绝。
  */
@@ -30,7 +30,7 @@ test.afterAll(async () => {
 const SLUG = 'kappa'
 const rowOf = (role: string) => app.window.locator('.session-row').filter({ has: app.window.locator(`[data-role="${role}"]`) })
 
-/** 以 architect 会话的身份（app 写在项目数据目录 mcp/ 下的配置）直连 MCP 调用工具，返回文本结果 */
+/** 以 Architect 会话的身份（app 写在项目数据目录 mcp/ 下的配置）直连 MCP 调用工具，返回文本结果 */
 async function callAsArchitect(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const dir = join(app.env.dataDir, 'projects', SLUG, 'mcp')
   const { url, headers } = await waitForMcpConfig(dir, (n) => n === `${SLUG}-architect.json` || n === `${SLUG}-dev-architect.json`, 30_000)
@@ -49,7 +49,7 @@ test('创建项目 Kappa', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Kappa')
 })
 
-test('architect 请求改 worker 显示名：弹窗显示 diff 与理由，允许后生效', async () => {
+test('Architect 请求改 worker 显示名：弹窗显示 diff 与理由，允许后生效', async () => {
   const page = app.window
   const r = await callAsArchitect('flagship_session_update', { session: 'W-1', displayName: '前端组', reason: '按职责统一命名' })
   expect(r.isError).toBe(false)

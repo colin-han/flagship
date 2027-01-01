@@ -76,13 +76,13 @@ test('无项目空态有「三步开始」卡片；创建项目后主入口有�
   await expect(card).toBeHidden()
 })
 
-test('Roadmap 为空时显示引导卡片，按钮把规划请求填入输入框', async () => {
+test('路线图为空时显示引导卡片，按钮把规划请求填入输入框', async () => {
   const { window: page } = app
   await page.keyboard.press('Meta+Shift+M')
   const card = page.locator('[data-testid="onboarding-roadmap"]')
   await expect(card).toBeVisible()
   await page.screenshot({ path: screenshotPath('onboarding-roadmap-card') })
   await page.locator('[data-testid="roadmap-plan-btn"]').click()
-  // Roadmap 面板有自己的输入框（草稿键 roadmap）：只预填，不发送
+  // 路线图面板有自己的输入框（草稿键 roadmap）：只预填，不发送
   await expect(page.locator('[data-testid="roadmap-input"] textarea')).toHaveValue(/阶段/)
 })

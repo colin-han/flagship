@@ -8,7 +8,7 @@
 .project-settings .extra-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .project-settings .extra-preview { margin-left: auto; border-color: var(--accent); color: var(--accent); }
 .project-settings .extra-preview.primary { color: inherit; }
-/* 合并前检查编辑器（TK-421）：设置页与新建项目表单共用 */
+/* 合并检查编辑器（TK-421）：设置页与新建项目表单共用 */
 .merge-checks { display: flex; flex-direction: column; gap: 10px; }
 .merge-tier { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .merge-tier-head { display: flex; gap: 4px; align-items: center; }
@@ -126,10 +126,10 @@
 .repo-settings-diff-label { font-weight: 600; }
 .repo-settings-diff-values { font-size: 12px; color: var(--text-dim, inherit); opacity: 0.85; overflow-wrap: anywhere; }
 .repo-settings-actions { align-items: center; }
-.integration-setup { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-.integration-setup-head { display: flex; align-items: center; gap: 10px; }
-.integration-setup-head button { margin-left: auto; }
-.integration-setup-state { font-size: 12px; color: var(--text-dim); }
-.integration-setup-state.failed { color: var(--red); }
-.integration-setup .field-error { color: var(--red); font-size: 12px; }
-.integration-setup-log { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+.main-work-dir-setup { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.main-work-dir-setup-head { display: flex; align-items: center; gap: 10px; }
+.main-work-dir-setup-head button { margin-left: auto; }
+.main-work-dir-setup-state { font-size: 12px; color: var(--text-dim); }
+.main-work-dir-setup-state.failed { color: var(--red); }
+.main-work-dir-setup .field-error { color: var(--red); font-size: 12px; }
+.main-work-dir-setup-log { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; white-space: pre-wrap; }

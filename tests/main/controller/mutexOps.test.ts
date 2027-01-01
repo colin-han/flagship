@@ -53,9 +53,10 @@ function makeProject(slug: string, workers: string[]): Proj {
     events,
     sessionNames: { architect: `${slug}-architect`, ...Object.fromEntries(workers.map((w) => [w, `${slug}-${w}`])) },
     sessions: { list: () => [...status].map(([name, st]) => ({ name, status: st })) },
-    mainTasks: { check: async () => undefined, gate: async () => undefined },
+    parentTasks: { check: async () => undefined, gate: async () => undefined },
     appMerge: { active: undefined, yieldResource: () => undefined, kick: () => undefined },
     mergeDefer: { tick: async () => undefined, defer: () => undefined },
+    checkSetup: { working: false, yieldResource: () => undefined, tick: async () => undefined },
     fullTest: { working: false, yieldResource: () => undefined, tick: async () => undefined }
   } as unknown as ProjectContext
   const p = { slug, ctx, board, status }

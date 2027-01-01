@@ -2,7 +2,7 @@
   "name": "@flagship/dsh-plugin",
   "version": "0.0.0",
   "private": true,
-  "description": "Flagship 讨论组件的 DeepSeek Harness 原生插件（D-108 M1）：讨论工具、右侧栏讨论 tab、接管 ask_user_question",
+  "description": "Flagship 话题组件的 DeepSeek Harness 原生插件（D-108 M1）：话题工具、右侧栏话题 tab、接管 ask_user_question",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

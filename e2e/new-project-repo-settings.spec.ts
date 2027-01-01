@@ -125,7 +125,7 @@ test('有设置文件：表单被预填、顶部标明来源；修改后创建�
   const note = form.getByTestId('repo-prefill')
   await expect(note).toBeVisible()
   await expect(note).toContainText(`已从仓库的 .flagship/settings-main.json 读取项目设置（保存于 ${localTime(SAVED_AT)}）`)
-  await expect(note).toContainText('已填：名称、项目目标、发布分支、worktree 初始化命令、合并前检查、模型 Profile')
+  await expect(note).toContainText('已填：名称、项目目标、发布分支、worktree 初始化命令、合并检查、模型 Profile')
   await expect(form.getByTestId('repo-prefill-warn')).toHaveCount(0)
   // 可移植字段来自文件；标识按名称自动生成
   await expect(form.locator('input[placeholder="例如 Flagship"]')).toHaveValue('Repo Demo')

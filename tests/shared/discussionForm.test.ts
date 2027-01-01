@@ -45,7 +45,7 @@ describe('表单正文的生成与解析', () => {
 })
 
 describe('MCP 正文拆分（D-73）', () => {
-  it('questions → 主题不含表单，表单单独成提问评论；旧 options(≥2) → 一道单选；不足 2 项保持旧写法', () => {
+  it('questions → 正文不含表单，表单单独成提问评论；旧 options(≥2) → 一道单选；不足 2 项保持旧写法', () => {
     const withQs = splitQuestionBody('问题', undefined, QS)
     expect(withQs.topic).toBe('问题')
     expect(parseForm(withQs.topic)).toBeNull()
@@ -135,7 +135,7 @@ describe('作答', () => {
     expect(parsed).not.toBeNull()
     const answered = answeredForms(parsed?.entries ?? [])
     expect([...answered.keys()]).toEqual(['entry-0'])
-    expect(parseForm(parsed?.question ?? '')).toEqual(QS) // 问题陈述里的表单仍未作答
+    expect(parseForm(parsed?.topic ?? '')).toEqual(QS) // 正文里的表单仍未作答
     expect(parseForm(parsed?.entries[0]?.body ?? '')).toEqual(QS)
   })
 })

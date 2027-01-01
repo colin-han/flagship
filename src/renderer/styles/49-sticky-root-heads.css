@@ -1,4 +1,4 @@
-/* 根分组标题常驻（TK-698）：左栏会话 / Monitor / Scheduler 的标题，右栏看板的「讨论」「任务」标题。
+/* 根分组标题常驻（TK-698）：左栏会话 / Monitor / 计划任务的标题，右栏看板的「话题」「任务」标题。
    分组容器不占盒子（display: contents），标题的 sticky 范围就是滚动容器；top / bottom 由 stickyRootHeads.ts 写入。 */
 .root-head { position: sticky; z-index: 6; background: var(--bg-panel); }
 /* 收藏等弹层在标题里面（absolute）：聚焦时抬高，免得被另一个固定标题盖住 */

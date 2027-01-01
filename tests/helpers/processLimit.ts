@@ -20,7 +20,7 @@ const LIMITS: Record<string, number> = {
   // 三个仓库各带一个裸仓库当远端，两条关键用例：新建并补推、一个分叉则都不推；实际约 290 次
   'tests/main/git/branchPush.test.ts': 300,
   // 父任务全程（建分支、两次合入、验收、合回）、冲突解决、合入后重启、父任务目录：每条含多次真实合并，合入后还要建父任务目录
-  'tests/main/git/mainTasks.test.ts': 700,
+  'tests/main/git/parentTasks.test.ts': 700,
   'tests/main/git/quickChange.test.ts': 350,
   // 发布与同步脚本：每条都要建带远端的真实仓库再执行脚本
   // TK-696 加了 5 条跳过远端 / 补推的用例（实际约 390 次）

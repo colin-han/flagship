@@ -8,7 +8,7 @@ import { copyValueItems, taskBodyItems } from '../boardMenu'
 import { quoteInto } from '../quoteInto'
 import { MenuZone } from './BoardMenu'
 import { commentDraftKey } from '../commentLogic'
-import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type QuestionVersion, taskStatusName, unmergedToMain, isTaskUnstarted } from '@flagship/board-core'
+import { canComment, dependencyState, isDiscussionUnread, latestCommentN, parseDiscussionBody, pendingQuestionCount, questionComments, scrollTargetIndex, tasksLinkedTo, type TopicVersion, taskStatusName, unmergedToMain, isTaskUnstarted } from '@flagship/board-core'
 import { COMMENTS_CLOSED_TEXT } from '@shared/comments'
 import { isTaskDone } from '../attention'
 import { REJECTION_LABEL } from '@shared/rejection'
@@ -54,7 +54,7 @@ import { formatMergedAt, shortCommit } from '../taskDisplay'
 import { effectiveReleaseBranch } from '@shared/release'
 import { TASK_STATUS_LABEL } from './labels'
 import { taskStatusText } from '../mainView'
-import { MainConfirmCard, MainTaskLine, ParentTaskLine, SubtaskList } from './MainTaskSection'
+import { ParentConfirmCard, ParentTaskStatusLine, ParentTaskLine, SubtaskList } from './ParentTaskSection'
 import {
   DRAWER_DEFAULT_RATIO,
   DRAWER_RATIO_KEY,
@@ -122,7 +122,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const subscribers = d.subscribers.filter((n) => !isAppActor(n))
   const dirty = draft.trim() !== '' || busy
-  // 审查讨论（D-122）：没结束时，底部输入框写整体意见，与按行意见一起提交
+  // 审查话题（D-122）：没结束时，底部输入框写整体意见，与按行意见一起提交
   const review = useReview(d)
   const reviewing = d.review === true && d.status !== 'settled' && d.status !== 'closed'
   const blockingProps = useRestartBlocker(`discussion-reply:${d.id}`, dirty)
@@ -140,7 +140,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
   const tasks = useStore((st) => st.tasks)
   const linked = useMemo(() => tasksLinkedTo(d.id, tasks).map((t) => t.id), [tasks, d.id])
   const query = useMemo(() => ({ of: d.id, ...(linked.length > 0 ? { eventsOf: linked } : {}) }), [d.id, linked])
-  // 打开时：审查讨论停在顶部先看改动；等你回答的停在那条提问；其余到最新一条
+  // 打开时：审查话题停在顶部先看改动；等你回答的停在那条提问；其余到最新一条
   const [start] = useState(() => {
     const entries = parseDiscussionBody(d.body)?.entries ?? []
     if (d.review || entries.length === 0) return 'stay' as const
@@ -156,7 +156,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     else timelineRef.current?.jumpToNo(first.index + 1, { mark: false })
   }, [pendingComments])
 
-  // 草稿存在 store（按讨论 id），切换不会丢。
+  // 草稿存在 store（按话题 id），切换不会丢。
   const gotoNext = useCallback((): void => {
     if (nextId !== undefined) openDetailSilently(nextId)
   }, [nextId, openDetailSilently])
@@ -164,7 +164,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     if (prevId !== undefined) openDetailSilently(prevId)
   }, [prevId, openDetailSilently])
 
-  // Cmd+Shift+↓ / ↑：面板（讨论详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
+  // Cmd+Shift+↓ / ↑：面板（话题详情）打开期间生效，含回复框内；捕获阶段处理，面板未打开时不挂载即不拦截。
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing) return
@@ -182,18 +182,18 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     return () => document.removeEventListener('keydown', onKey, true)
   }, [gotoNext, gotoPrev])
 
-  // html 主题（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
+  // html 正文（D-73）：流式放进滚动区、固定 16:9 钉在顶部；历史版本并排对比
   const topicInfo = useTopicInfo(d)
   const slug = useStore((s) => s.currentSlug) ?? ''
   const [compareOpen, setCompareOpen] = useState(false)
   const version = d.questionVersion ?? 1
-  // html / 文本主题不在讨论正文组件里渲染，版本与对比基准在这里管（TK-570）
+  // html / 文本正文不在话题正文组件里渲染，版本与对比基准在这里管（TK-570）
   const topic = useTopicVersions(d.id, version, d.topicFormat ?? 'md', '', d.topicSource)
-  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as QuestionVersion).editedAt : d.createdAt
+  const topicUpdatedAt = topic.history.length > 0 ? (topic.history[topic.history.length - 1] as TopicVersion).editedAt : d.createdAt
   const htmlTopicNode =
     d.topicFormat === 'html' ? (
       <>
-        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">主题加载中…</div>}
+        {topicInfo ? <HtmlTopicBlock d={d} info={topicInfo} slug={slug} updatedAt={topicUpdatedAt} topic={topic} /> : <div className="hint">正文加载中…</div>}
       </>
     ) : d.topicFormat === 'text' ? (
       <TextTopicBlock d={d} updatedAt={topicUpdatedAt} topic={topic} />
@@ -248,7 +248,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
     const r = statusMenuBtn.current?.getBoundingClientRect()
     setStatusMenu(r ? { x: r.left, y: r.bottom + 2 } : { x: 0, y: 0 })
   }
-  // 审查讨论只能放弃（关闭），或把放弃了的重新打开；已合入由 app 写入，不能手动改
+  // 审查话题只能放弃（关闭），或把放弃了的重新打开；已合入由 app 写入，不能手动改
   const statusChoices: DiscussionStatus[] = d.review ? (reviewing ? ['closed'] : d.status === 'closed' && review.view?.outcome?.kind !== 'converted' ? ['discussing'] : []) : (Object.keys(DISCUSSION_STATUS_LABEL) as DiscussionStatus[])
   const statusMenuItems: PopMenuItem[] = statusChoices.map((s) => ({
     key: s,
@@ -293,7 +293,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
         <div className="discussion-meta-bar" data-testid="discussion-meta-bar">
           {/* 状态只读徽标；修改状态要经「⋯」菜单，避免误改（TK-454） */}
           <span className={`tag tag-${d.status}`} data-testid="discussion-status">{review.view?.outcome?.kind === 'converted' && d.status === 'closed' ? `已转为任务 ${review.view.outcome.taskId}` : discussionStatusLabel(d)}</span>
-          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="讨论操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" disabled={statusChoices.length === 0} onClick={openStatusMenu}>
+          <button ref={statusMenuBtn} type="button" className="btn small" aria-haspopup="menu" aria-label="话题操作菜单" title="修改状态" data-testid="discussion-status-menu-btn" disabled={statusChoices.length === 0} onClick={openStatusMenu}>
             ⋯
           </button>
           <button type="button" className="btn small meta-toggle" aria-expanded={metaOpen} data-testid="discussion-meta-toggle" onClick={() => setMetaOpen((v) => !v)}>
@@ -327,7 +327,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           </>
         ) : null}
       </div>
-      {/* 审查讨论不能绑定仓库文件：没有待回答的提问时整条不显示 */}
+      {/* 审查话题不能绑定仓库文件：没有待回答的提问时整条不显示 */}
       {d.review && pendingComments.length === 0 ? null : <RepoBindingBar d={d} compareOpen={compareOpen} onToggleCompare={() => setCompareOpen((v) => !v)} banner={pendingComments.length > 0 ? { count: pendingComments.length, total: pendingCount, onJump: jumpToPending } : undefined} />}
       {pinnedTopic ? htmlTopicNode : null}
       <div className="drawer-scroll" ref={scrollRef}>
@@ -339,7 +339,7 @@ function DiscussionDetail({ d }: { d: Discussion }): React.JSX.Element {
           ref={topicRef}
           id={d.id}
           body={d.body}
-          questionVersion={d.questionVersion ?? 1}
+          topicVersion={d.questionVersion ?? 1}
           htmlTopic={d.topicFormat === 'html' || d.topicFormat === 'text'}
           topicSlot={
             <>
@@ -460,8 +460,8 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           <span className={`tag ${rowWait(t, wait) ? (wait?.needsUser ? 'status-alert' : 'tag-blocked') : 'tag-neutral'}`} data-testid="task-status">{taskStatusText(t, allTasks, hasRelease, wait)}</span>
           <span className="tag tag-neutral" data-testid="task-priority" title="优先级">{t.priority}</span>
           {t.level ? <span className="tag tag-neutral" data-testid="task-level" title="难度级别">L{t.level}</span> : null}
-          {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="architect 自己执行，不进派单">architect 执行</span> : null}
-          <span className="task-summary-who" title="负责人">{t.assignee ? <Who name={t.assignee} /> : '未认领'}</span>
+          {t.selfAssigned ? <span className="tag tag-neutral" data-testid="task-self-assigned" title="Architect 自己执行，不进派单">Architect 执行</span> : null}
+          <span className="task-summary-who" title="负责人">{t.assignee ? <Who name={t.assignee} /> : '未分配'}</span>
           {phases.length > 0 || t.phase ? (
             <span className="task-summary-phase" data-testid="task-phase">
               <select value={t.phase ?? ''} onChange={(e) => changePhase(e.target.value)} aria-label="所属阶段">
@@ -491,8 +491,8 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
             {dep.satisfied ? ' · 已满足' : dep.cancelled.length > 0 ? ` · ${dep.cancelled.join('、')} 已取消，等 Architect 处理` : ` · 还差 ${dep.unmet.join('、')}`}
           </div>
         ) : null}
+        <ParentTaskStatusLine t={t} />
         <ParentTaskLine t={t} />
-        <MainTaskLine t={t} />
         <TaskLinkedDiscussions t={t} />
         <TaskWaitCard key={t.id} t={t} />
       </div>
@@ -537,7 +537,7 @@ function TaskDetail({ t }: { t: Task }): React.JSX.Element {
           </div>
         ) : null}
         <TaskSubRepos key={`sub-repos:${t.id}`} t={t} />
-        <MainConfirmCard t={t} />
+        <ParentConfirmCard t={t} />
         <SubtaskList t={t} />
         <MenuZone build={() => taskBodyItems(t.body)}>
           <div data-testid="task-body">
@@ -634,7 +634,7 @@ export function ClosedCommentDraft({
   )
 }
 
-/** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），Enter 发送（多行模式 ⌘↩）；提交合并后关闭。 */
+/** 留言输入框：草稿存 store（切换不丢，登记重启阻塞），Enter 发送（多行模式 ⌘↩）；请求合并后关闭。 */
 function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const key = commentDraftKey(t.id)
   const draft = useStore((s) => s.drafts[key] ?? '')
@@ -649,7 +649,7 @@ function TaskCommentInput({ t }: { t: Task }): React.JSX.Element {
   const architectSession = useStore((s) => s.sessions.find((x) => x.role === 'architect')?.name)
   const labelOfName = useLabel()
   const architect = architectSession ? labelOfName(architectSession).text : undefined
-  // 没有负责人的可留言任务（TK-508）：留言由 architect 处理
+  // 没有负责人的可留言任务（TK-508）：留言由 Architect 处理
   const unassigned = isTaskUnstarted(t) || !t.assignee
   useFocusRequest(t.id, inputRef, open)
   const att = useDetailAttachments(key, draft, (text) => setDraftFor(key, text), inputRef)
@@ -993,7 +993,7 @@ function WorkerDetail({ s, current }: { s: SessionRuntime; current?: Task }): Re
 }
 
 /**
- * 自动已读（TK-306）：详情抽屉里打开着某个讨论、窗口可见时，把它标为读到最新的 agent 消息；
+ * 自动已读（TK-306）：详情抽屉里打开着某个话题、窗口可见时，把它标为读到最新的 agent 消息；
  * 打开期间来了新 agent 消息也立即标为已读。窗口不可见（最小化 / 被遮挡）时不标，回到可见再标。
  */
 /** 面板里承担主滚动的元素：可滚动（overflow auto / scroll）且确有溢出的后代里最高的那个；找不到返回 null。 */
@@ -1257,7 +1257,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
     title = '帮助'
     content = <HelpPanel anchor={helpAnchorOf(detailRef)} />
   } else if (kind === 'roadmap') {
-    title = 'Roadmap'
+    title = '路线图'
     content = <RoadmapPanel />
   } else if (kind === 'git') {
     const t = parseGitRef(detailRef)
@@ -1287,7 +1287,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
   } else if (kind === 'discussion') {
     const d = discussions.find((x) => x.id === detailRef)
     title = d ? discussionPanelTitle(d) : detailRef
-    content = d ? <DiscussionDetail key={d.id} d={d} /> : <div className="empty-hint">未找到该讨论</div>
+    content = d ? <DiscussionDetail key={d.id} d={d} /> : <div className="empty-hint">未找到该话题</div>
   } else {
     title = detailRef
     content = <div className="empty-hint">无法显示该引用的详情</div>
@@ -1314,7 +1314,7 @@ export function DetailDrawer({ placement = 'float' }: { placement?: 'float' | 's
           →
           <KbdHint keys={shortcutKeys('detailForward')} className="kbd-hint-inline" />
         </button>
-        {/* Pin（讨论）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
+        {/* Pin（话题）在标题左侧；钉住与关闭在右上角并排（TK-354），都只显示图标，文字放在 title / aria-label 里 */}
         {pinTarget ? (
           <button type="button" className={`drawer-icon-btn drawer-pin-toggle${pinTarget.pinned ? ' on' : ''}`} data-testid="drawer-pin-toggle" aria-pressed={pinTarget.pinned} aria-label={pinTarget.pinned ? '取消 Pin' : 'Pin'} title={pinTarget.pinned ? '取消 Pin（⇧⌘P）' : 'Pin：置顶，不会被归档（⇧⌘P）'} onClick={() => toggleDetailPin()}>
             <PinIcon on={pinTarget.pinned} />

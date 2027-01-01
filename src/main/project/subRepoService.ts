@@ -5,9 +5,9 @@ import { isWorker, MERGE_DIR_NAME } from '../../shared/roles'
 import type { ProjectConfig, SessionConfig, Task } from '../../shared/types'
 import { subRepoBranch, type SubRepoChange, type SubRepoChangeView, type SubRepoConfig } from '../../shared/subRepos'
 import type { DirGate } from '../git/dirGate'
-import type { GitResultFn } from '../git/integrationDir'
+import type { GitResultFn } from '../git/mainWorkDir'
 import { BACKUP_DIR, convertClone, resumeCloneSwaps } from '../git/subRepoClone'
-import { checkSubRepoChanges, collectSubRepoChanges, mounted, registrationCheck, sharedRepo, type RegistrationCheck, type SubRepoPlaces } from '../git/subRepoMerge'
+import { checkSubRepoChanges, collectSubRepoChanges, mounted, registrationCheck, subRepoSource, type RegistrationCheck, type SubRepoPlaces } from '../git/subRepoMerge'
 import { fillSessionSubRepos, MOUNTS_FILE, syncSubRepoMounts, type MountRecord, type SyncResult } from '../git/subRepoMounts'
 import { startPoint } from '../git/subRepoStart'
 import { releaseTaskBranch, tidySubRepos, tidyText, type KnownDir } from '../git/subRepoTidy'
@@ -126,7 +126,7 @@ export class SubRepoService {
 
   /** 哪些会话目录里的它是独立克隆，可以换成 worktree */
   private async clonesOf(path: string, places: SubRepoPlaces, sessions: ReadonlyArray<{ role: string; name: string; dir: string }>): Promise<Array<{ role: string; name: string }>> {
-    const source = await sharedRepo(this.d.git, places.base, places.sessions, path)
+    const source = await subRepoSource(this.d.git, places.base, places.sessions, path)
     if (source === undefined) return []
     const out: Array<{ role: string; name: string }> = []
     for (const s of sessions) {
@@ -149,7 +149,7 @@ export class SubRepoService {
     if (s && this.d.busy?.(s)) throw new Error(`${name} 正在工作，等它空闲后再换`)
     if (this.d.gate.busy(root)) throw new Error(`${name} 的目录正在初始化或补建，稍后再试`)
     const places = await this.places()
-    const source = await sharedRepo(this.d.git, places.base, places.sessions, path)
+    const source = await subRepoSource(this.d.git, places.base, places.sessions, path)
     if (source === undefined) throw new Error('仓库目录里没有它，换不了')
     const r = await this.d.gate.run(root, () => convertClone({ git: this.d.git, dataDir: this.d.dir, root, repo, all: subRepos ?? [], mainBranch, source, backupRoot: join(worktreeRoot, BACKUP_DIR), role, now: Date.now }))
     const kept = r.saved.length > 0 ? `\n本体里没有同名分支可用的提交，保留在：${r.saved.map((b) => `\`${b}\``).join('、')}。` : ''
@@ -170,7 +170,7 @@ export class SubRepoService {
   /** 各 worker 的会话目录里缺不缺、能不能补，哪些会话目录里是独立克隆（只读）。 */
   async checkDirs(all: readonly SubRepoConfig[]): Promise<Array<RegistrationCheck & { path: string }>> {
     const { mainBranch } = this.d.cfg()
-    // 请求合并只由 worker 发出，缺仓库的只关心 worker 目录（architect、reviewer 的目录不影响）
+    // 请求合并只由 worker 发出，缺仓库的只关心 worker 的会话目录（Architect、reviewer 的目录不影响）
     const workerSessions = this.d.cfg().sessions.filter((s) => s.cwd === 'worktree' && isWorker(s))
     const [places, sessions, workers] = await Promise.all([this.places(), this.sessionDirs(), Promise.all(workerSessions.map(async (s) => ({ role: s.displayName ?? s.role, dir: await this.d.sessionDir(s) })))])
     const merge = (await this.mergeDirs()).map((m) => ({ ...m, role: MERGE_DIR_NAME }))
@@ -240,7 +240,7 @@ export class SubRepoService {
     const places = await this.places()
     const out: Array<{ path: string; dir?: string; branch: string }> = []
     for (const r of subRepos) {
-      const dir = await sharedRepo(this.d.git, places.base, places.sessions, r.path)
+      const dir = await subRepoSource(this.d.git, places.base, places.sessions, r.path)
       const start = dir === undefined ? undefined : await startPoint(this.d.git, dir, r, mainBranch)
       out.push({ path: r.path, ...(dir ? { dir } : {}), branch: start && !('problem' in start) ? start.name : subRepoBranch(r, mainBranch) })
     }

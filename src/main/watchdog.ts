@@ -2,9 +2,9 @@ import { isBusyStatus, isDownStatus, isFreeStatus, isWorkingStatus } from '../sh
 import { SleepLedger } from './proc/awakeClock'
 import type { Discussion, LongRunningCmd, MergingInfo, SessionRuntime, SystemLoadInfo, Task, WatchdogThresholds } from '../shared/types'
 import { resolve } from 'node:path'
-import { INTEGRATION_DIRTY_LABEL } from '../shared/integrationDirty'
+import { MAIN_WORK_DIR_DIRTY_LABEL } from '../shared/mainWorkDirDirty'
 import type { AppMergeView } from '../shared/appMerge'
-import { reviewBranchStartedAt, taskOfReviewBranch } from './git/reviewLanding'
+import { mergeBranchStartedAt, taskOfMergeBranch } from './git/reviewLanding'
 import type { ArchitectWaits } from './project/architectWait'
 import { DEFAULT_LONGRUN_EXCLUDE, longRunning, topCpu, type ProcInfo } from './procScan'
 import { escalateMessage, IDLE_ESCALATE_MS, IDLE_NUDGE_MS, nudgeMessage } from './project/idleOwner'
@@ -59,10 +59,10 @@ export interface WatchdogProject {
   manuallyStopped: ReadonlySet<string>
   /** 项目里 triage 的会话名（项目级问题如 MCP 异常挂在它名下通知） */
   anchor: string
-  /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 architect（TK-555） */
+  /** 收「可能卡住」提醒的角色；缺省 task-manager，打开「消息直达 Architect」后为 Architect（TK-555） */
   stuckRole?: string
   /** 主工作目录（检出主工作分支的目录，TK-514）：与 reviewer 的工作目录不同时，「主工作目录不干净」按它判定；缺省 = reviewer 的工作目录（旧项目） */
-  integrationDir?: string
+  mainWorkDir?: string
   /** 打开「app 自动合并」（TK-557）时 app 的合并状态：没有 reviewer 会话，合并进度以它为准 */
   appMerge?: AppMergeView
 }
@@ -92,7 +92,7 @@ export interface WatchdogReport {
   detail: string
   /** 显式级别：需要用户亲自处理的标 error；缺省按告警类别定级 */
   level?: 'error' | 'warn' | 'info'
-  /** 已在跟踪该问题的任务 / 讨论；传空数组 = 即使详情里带任务号也不降级 */
+  /** 已在跟踪该问题的任务 / 话题；传空数组 = 即使详情里带任务号也不降级 */
   trackedBy?: string[]
 }
 
@@ -121,9 +121,9 @@ export interface WatchdogDeps {
   notifyTaskManager?: (slug: string, key: string, text: string) => void
   /** 向某会话注入一条事件并在它休眠时唤醒（TK-308 闲置负责人催办）；没有则不催办 */
   nudgeSession?: (slug: string, sessionName: string, key: string, text: string) => void
-  /** 挂起等 architect 的任务跟踪（TK-563）；缺省则不提醒 */
+  /** 挂起等 Architect 的任务跟踪（TK-563）；缺省则不提醒 */
   architectWaits?: (slug: string) => Pick<ArchitectWaits, 'advance'> | undefined
-  /** 向项目的 architect 注入一条事件（TK-308 停摆升级） */
+  /** 向项目的 Architect 注入一条事件（TK-308 停摆升级） */
   notifyArchitect?: (slug: string, key: string, text: string) => void
   /** 会话名 → 对用户显示的名字（TK-537）；缺省用会话名 */
   sessionLabel?: (slug: string, sessionName: string) => string
@@ -143,17 +143,17 @@ export interface WatchdogDeps {
   branchMerged?: (slug: string, branch: string) => Promise<boolean | undefined>
   /** 合并提交是否已在主工作分支里（TK-202：分支 ref 被移走 / 删除后仍能确认合并完成） */
   commitMerged?: (slug: string, commit: string) => Promise<boolean | undefined>
-  /** 项目的全部讨论（"已回答"超时提醒；缺省则不检查） */
+  /** 项目的全部话题（"已回答"超时提醒；缺省则不检查） */
   discussions?: (slug: string) => Promise<Discussion[]>
-  /** 提醒订阅者处理已回答的讨论（经 SessionBridge；不改状态） */
+  /** 提醒订阅者处理已回答的话题（经 SessionBridge；不改状态） */
   remindAnswered?: (slug: string, d: Discussion, minutes: number) => void
-  /** 讨论停在 needs-user 超时：提醒 architect（天数，TK-469） */
+  /** 话题停在 needs-user 超时：提醒 Architect（天数，TK-469） */
   remindNeedsUser?: (slug: string, d: Discussion, days: number) => void
   /** 主工作目录是否正在合并：存在 MERGE_HEAD 时返回它的修改时间（毫秒，近似合并开始时间），否则 undefined */
   mergeStartedAt?: (cwd: string) => Promise<number | undefined>
   /** MERGE_HEAD 与给定分支的 tip 比对，返回与之相同的分支名（TK-434：多个 review 任务时确定正在合并的是哪一个）；不匹配 / 无 MERGE_HEAD 返回 undefined */
   mergeHeadBranch?: (cwd: string, branches: string[]) => Promise<string | undefined>
-  /** 工作目录当前检出的分支（detached / 不是 git 目录返回 undefined）：reviewer 停在临时分支上 = 正在合并该任务（TK-543） */
+  /** 工作目录当前检出的分支（detached / 不是 git 目录返回 undefined）：reviewer 停在合并临时分支上 = 正在合并该任务（TK-543） */
   currentBranch?: (cwd: string) => Promise<string | undefined>
   /** 任务的快进是否已暂缓（reviewer 已交付 merge_result，不再算正在合并） */
   mergeDeferred?: (slug: string, taskId: string) => boolean
@@ -214,7 +214,7 @@ export class Watchdog {
   }
   private readonly offlineSince = new Map<string, number>()
   private readonly dirtySince = new Map<string, number>()
-  /** 本轮 integrationProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
+  /** 本轮 mainWorkDirProblem 判定“reviewer 正在合并”的项目（TK-273）：这些项目的 review 任务不报 task-review-stale，合并时长由 merge-stale 负责 */
   private readonly mergingProjects = new Set<string>()
   private readonly lastReported = new Map<string, number>()
   /** 长时间运行的命令连续几次巡检在占用 CPU（`slug:longcmd:会话名:pid`） */
@@ -230,15 +230,15 @@ export class Watchdog {
   private readonly mergedVerified = new Set<string>()
   /** 已报告过「不在主工作分支」的 merged 任务（slug:id），每个任务只报一次（本机看板 TK-27） */
   private readonly mergedMissingReported = new Set<string>()
-  /** 已提醒过的"已回答"讨论（slug:id）；离开 answered 状态后清除 */
+  /** 已提醒过的"已回答"话题（slug:id）；离开 answered 状态后清除 */
   private readonly answeredReminded = new Set<string>()
-  /** needs-user 超时已提醒的讨论：key = slug:id，值 = 提醒时的 updatedAt（用户回复后 updatedAt 变了，计时重置、可再提醒） */
+  /** needs-user 超时已提醒的话题：key = slug:id，值 = 提醒时的 updatedAt（用户回复后 updatedAt 变了，计时重置、可再提醒） */
   private readonly needsUserReminded = new Map<string, string>()
   /** 已向 task-manager 提示过的疑似僵尸任务（slug:id → 时间）：6 小时内不重复；不再疑似后清除 */
   private readonly zombieNotified = new Map<string, number>()
   /** 会话开始闲置 / 休眠的时间（slug:会话名）：忙碌时清除（TK-308） */
   private readonly idleSince = new Map<string, number>()
-  /** 各项目上次推进「挂起等 architect」计时的时间（TK-563） */
+  /** 各项目上次推进「挂起等 Architect」计时的时间（TK-563） */
   private readonly waitCheckedAt = new Map<string, number>()
   /** 已催办过的任务（slug:任务号）：催办时间、当时任务的 updatedAt（变了 = 任务有更新，清零）、是否已升级（TK-308） */
   private readonly idleNudged = new Map<string, { at: number; taskUpdatedAt: string; escalated: boolean }>()
@@ -284,7 +284,7 @@ export class Watchdog {
       const problems: Problem[] = [...this.sessionProblems(p, now, t)]
       this.checkLongRunning(p, procs, now, t)
       try {
-        const dirty = await this.integrationProblem(p, now, t)
+        const dirty = await this.mainWorkDirProblem(p, now, t)
         if (dirty) problems.push(dirty)
       } catch (e) {
         this.deps.onError?.(`检查主工作目录失败：${e instanceof Error ? e.message : String(e)}`)
@@ -302,12 +302,12 @@ export class Watchdog {
       try {
         await this.checkNeedsUserStale(p.slug, now, t)
       } catch (e) {
-        this.deps.onError?.(`检查等待回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
+        this.deps.onError?.(`检查等待回答话题失败：${e instanceof Error ? e.message : String(e)}`)
       }
       try {
         await this.checkAnswered(p.slug, now, t)
       } catch (e) {
-        this.deps.onError?.(`检查已回答讨论失败：${e instanceof Error ? e.message : String(e)}`)
+        this.deps.onError?.(`检查已回答话题失败：${e instanceof Error ? e.message : String(e)}`)
       }
       if (mcpDown) {
         problems.push({ key: 'mcp', session: p.anchor, label: 'MCP 服务异常', detail: `本地 MCP 服务连续 ${this.mcpFailures} 次自检无响应，agent 的看板工具可能不可用` })
@@ -344,7 +344,7 @@ export class Watchdog {
     for (const key of activeAlerts) this.alerted.add(key)
   }
 
-  /** 讨论停在 answered 超过阈值（以 updatedAt 为准，任何后续回复 / 状态更新都会刷新）→ 提醒订阅者一次，不改状态。 */
+  /** 话题停在 answered 超过阈值（以 updatedAt 为准，任何后续回复 / 状态更新都会刷新）→ 提醒订阅者一次，不改状态。 */
   private async checkAnswered(slug: string, now: number, t: WatchdogThresholds): Promise<void> {
     if (!this.deps.discussions || !this.deps.remindAnswered) return
     const answered = (await this.deps.discussions(slug)).filter((d) => d.status === 'answered')
@@ -360,7 +360,7 @@ export class Watchdog {
     }
   }
 
-  /** 讨论停在 needs-user 超过阈值（默认 7 天，以 updatedAt 为准）→ 提醒 architect 一次；用户回复后 updatedAt 刷新，计时重置。 */
+  /** 话题停在 needs-user 超过阈值（默认 7 天，以 updatedAt 为准）→ 提醒 Architect 一次；用户回复后 updatedAt 刷新，计时重置。 */
   private async checkNeedsUserStale(slug: string, now: number, t: WatchdogThresholds): Promise<void> {
     if (!this.deps.discussions || !this.deps.remindNeedsUser) return
     const waiting = (await this.deps.discussions(slug)).filter((d) => d.status === 'needs-user')
@@ -446,10 +446,10 @@ export class Watchdog {
     // 3b. 疑似僵尸任务（TK-146）：只通知 task-manager，不改状态
     await this.checkZombies(p, tasks, status, now)
 
-    // 3c. 执行中任务的负责人闲置 / 休眠：催办，仍无进展再通知 architect（TK-308）
+    // 3c. 执行中任务的负责人闲置 / 休眠：催办，仍无进展再通知 Architect（TK-308）
     this.checkIdleOwners(p, tasks, now)
 
-    // 3d. 挂起等 architect 的任务：超时再提醒，仍没处理通知用户（TK-563）
+    // 3d. 挂起等 Architect 的任务：超时再提醒，仍没处理通知用户（TK-563）
     await this.checkArchitectWaits(p, tasks, now)
 
     // 4. review：分支已合入主工作分支（reviewer 漏记 merge_result），或久未出合并结果
@@ -562,7 +562,7 @@ export class Watchdog {
 
   /**
    * 执行中（in_progress / rejected）任务的负责人闲置或休眠 ≥ 15 分钟、任务这段时间没有更新、也没有待投递给它的注入：
-   * 第一次唤醒并注入催办；催办后再过 30 分钟没有变化，通知 architect 并写一条事件（同一轮停摆只升级一次）。
+   * 第一次唤醒并注入催办；催办后再过 30 分钟没有变化，通知 Architect 并写一条事件（同一轮停摆只升级一次）。
    * 负责人忙碌、任务有更新、任务不再执行中都会清零；所属账号限额期间不触发。时长扣除系统休眠。
    */
   private checkIdleOwners(p: WatchdogProject, tasks: readonly Task[], now: number): void {
@@ -610,13 +610,13 @@ export class Watchdog {
         nudged.escalated = true
         const minutes = Math.floor((IDLE_NUDGE_MS + this.awake(nudged.at, now)) / MIN)
         d.notifyArchitect?.(p.slug, `idle-escalate:${x.id}:${now}`, escalateMessage(x, x.assignee, minutes))
-        d.recordEvent?.(p.slug, { kind: 'task_stall_escalated', actor: WATCHDOG_ACTOR, ref: x.id, text: `${x.id} 停摆：负责人 ${x.assignee} 催办后仍无进展，已通知 architect` })
+        d.recordEvent?.(p.slug, { kind: 'task_stall_escalated', actor: WATCHDOG_ACTOR, ref: x.id, text: `${x.id} 停摆：负责人 ${x.assignee} 催办后仍无进展，已通知 Architect` })
       }
     }
     for (const k of [...this.idleNudged.keys()]) if (k.startsWith(`${p.slug}:`) && !live.has(k)) this.idleNudged.delete(k)
   }
 
-  /** 只把 architect 不忙、额度未用完、机器醒着的时间计入等待时长。 */
+  /** 只把 Architect 不忙、额度未用完、机器醒着的时间计入等待时长。 */
   private async checkArchitectWaits(p: WatchdogProject, tasks: readonly Task[], now: number): Promise<void> {
     const waits = this.deps.architectWaits?.(p.slug)
     if (!waits) return
@@ -815,9 +815,9 @@ export class Watchdog {
    * reviewer 在自己的 worktree 里合并（TK-514）时：合并进行中的状态看 reviewer 的工作目录，
    * 「主工作目录不干净」看真正的主工作目录（只有 app 的快进会动它）；两者是同一目录（旧项目）时按原逻辑一起判定。
    */
-  private async integrationProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
+  private async mainWorkDirProblem(p: WatchdogProject, now: number, t: WatchdogThresholds): Promise<Problem | undefined> {
     const reviewer = p.sessions.find((s) => s.role === 'reviewer')
-    const integ = p.integrationDir
+    const integ = p.mainWorkDir
     if (p.appMerge) {
       const busy = this.appMergeProblem(p, p.appMerge, now, t)
       if (busy || !integ) return busy
@@ -836,7 +836,7 @@ export class Watchdog {
     return {
       key,
       session: reviewer?.name ?? p.anchor,
-      label: INTEGRATION_DIRTY_LABEL,
+      label: MAIN_WORK_DIR_DIRTY_LABEL,
       detail: `${integ} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（主工作分支的快进会被暂缓，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
@@ -857,8 +857,8 @@ export class Watchdog {
     return {
       key: `merge-stale:${p.slug}`,
       session: p.anchor,
-      label: c.kind === 'sync' ? '同步主线长时间未完成' : '合并长时间未完成',
-      detail: `${c.kind === 'sync' ? `把主线同步到父任务 ${c.taskId}` : `${c.taskId} 的合并`}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
+      label: c.kind === 'sync' ? '同步主工作分支长时间未完成' : '合并长时间未完成',
+      detail: `${c.kind === 'sync' ? `把主工作分支同步到父任务 ${c.taskId}` : `${c.taskId} 的合并`}已进行 ${minutes} 分钟，当前步骤：${c.step}${c.command ? `（${c.command}）` : ''}`
     }
   }
 
@@ -873,7 +873,7 @@ export class Watchdog {
       if (reviewer) this.deps.setMerging?.(p.slug, reviewer.name, undefined)
       return undefined
     }
-    // 停在临时分支 review/TK-n-… 上且 TK-n 仍在 review（TK-543）：从切分支到 merge_result（含跑检查、合并提交之后）都算正在合并
+    // 停在合并临时分支 review/TK-n-… 上且 TK-n 仍在 review（TK-543）：从切分支到 merge_result（含跑检查、合并提交之后）都算正在合并
     const reviewing = await this.reviewingTask(p, reviewer.cwd)
     if (reviewing) {
       this.dirtySince.delete(key)
@@ -911,7 +911,7 @@ export class Watchdog {
     return {
       key,
       session: reviewer.name,
-      label: INTEGRATION_DIRTY_LABEL,
+      label: MAIN_WORK_DIR_DIRTY_LABEL,
       detail: `${reviewer.cwd} 有未提交的改动已超过 ${Math.floor(this.awake(since, now) / MIN)} 分钟（合并会被"暂缓"，需要用户清理）${files ? `：\n${files}` : ''}`
     }
   }
@@ -928,14 +928,14 @@ export class Watchdog {
     }
   }
 
-  /** reviewer 目录停在某任务的临时分支上、该任务仍在 review 且快进没有暂缓；任务号以分支名为准。 */
+  /** reviewer 目录停在某任务的合并临时分支上、该任务仍在 review 且快进没有暂缓；任务号以分支名为准。 */
   private async reviewingTask(p: WatchdogProject, cwd: string): Promise<{ taskId: string; startedAt?: number } | undefined> {
     const branch = await this.deps.currentBranch?.(cwd)
-    const taskId = branch === undefined ? undefined : taskOfReviewBranch(branch)
+    const taskId = branch === undefined ? undefined : taskOfMergeBranch(branch)
     if (branch === undefined || taskId === undefined || !this.deps.tasks) return undefined
     if (this.deps.mergeDeferred?.(p.slug, taskId)) return undefined
     if (!(await this.deps.tasks(p.slug)).some((x) => x.id === taskId && x.status === 'review')) return undefined
-    const startedAt = reviewBranchStartedAt(branch)
+    const startedAt = mergeBranchStartedAt(branch)
     return { taskId, ...(startedAt === undefined ? {} : { startedAt }) }
   }
 

@@ -7,7 +7,7 @@ import { settleArchivePlan } from './helpers/archive'
 
 /**
  * 项目的关闭、归档与删除（TK-209 / E1）：⚙ 项目菜单 → 关闭 / 归档 / 删除；切换菜单的"显示已归档"开关。
- * 项目有 architect：归档先走归档前沟通（§11），用 e2e/helpers/archive.ts 模拟 architect 提交空清单并定论，再在清单确认框里确认。
+ * 项目有 Architect：归档先走归档前沟通（§11），用 e2e/helpers/archive.ts 模拟 Architect 提交空清单并定论，再在清单确认框里确认。
  */
 
 let app: AppInstance

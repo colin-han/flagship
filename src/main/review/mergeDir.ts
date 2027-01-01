@@ -2,8 +2,8 @@ import { readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GitResult } from '../artifacts/artifactGit'
 import { MERGE_DIR, changesDependencies, depsStale, dirtyFiles, gitOut, headSaved } from '../git/appDirs'
-import { parseWorktreeList } from '../git/integrationDir'
-import { taskOfReviewBranch } from '../git/reviewLanding'
+import { parseWorktreeList } from '../git/mainWorkDir'
+import { taskOfMergeBranch } from '../git/reviewLanding'
 import { writeFileAtomic } from '../store/atomicFile'
 
 /**
@@ -108,7 +108,7 @@ export class MergeDirectory {
     const tip = await gitOut(this.d.git, dir, ['rev-parse', '--verify', `refs/heads/${main}^{commit}`])
     if (!(await depsStale(this.d.git, dir, (await this.entry())?.setupAt, tip))) return
     const branch = await gitOut(this.d.git, dir, ['branch', '--show-current'])
-    if (taskOfReviewBranch(branch) !== undefined || (await dirtyFiles(this.d.git, dir, false)) !== '') return
+    if (taskOfMergeBranch(branch) !== undefined || (await dirtyFiles(this.d.git, dir, false)) !== '') return
     const head = await gitOut(this.d.git, dir, ['rev-parse', 'HEAD'])
     if (!(await headSaved(this.d.git, dir, [(await this.entry())?.setupAt], [main]))) return
     if (head !== tip || branch !== '') await gitOut(this.d.git, dir, ['switch', '--quiet', '--detach', tip])
@@ -129,7 +129,7 @@ export class MergeDirectory {
     if (st.code !== 0) return `读不了 ${legacy} 的状态：${st.stderr.trim()}`
     if (st.stdout.trim() !== '') return '目录里有未提交的改动'
     const branch = (await this.d.git(legacy, ['branch', '--show-current'])).stdout.trim()
-    if (taskOfReviewBranch(branch) !== undefined) return `还停在临时分支 ${branch} 上`
+    if (taskOfMergeBranch(branch) !== undefined) return `还停在合并临时分支 ${branch} 上`
     const busy = await this.d.inUse(legacy)
     if (busy !== undefined) return busy
     const before = await this.phase()

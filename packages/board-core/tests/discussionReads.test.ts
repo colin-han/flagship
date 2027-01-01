@@ -10,7 +10,7 @@ const mk = (createdBy: string, entries: Array<[string, string]> = [], over: { id
 })
 
 describe('latestAgentMarker（TK-306）', () => {
-  it('agent 创建的讨论：问题陈述算第 0 条 agent 消息', () => {
+  it('agent 创建的话题：正文算第 0 条 agent 消息', () => {
     expect(latestAgentMarker(mk('flagship-architect'))).toBe(0)
   })
   it('取作者不是用户的最大序号；用户的回复不计', () => {
@@ -26,7 +26,7 @@ describe('latestAgentMarker（TK-306）', () => {
     const d = { id: 'D-1', createdBy: 'user', body: `问\n\n## 讨论记录\n\n${entry('10:00', 'flagship-worker-1', '已更新主题（v2）：原因')}` }
     expect(latestAgentMarker(d)).toBe(1)
   })
-  it('格式异常（没有讨论记录标题）：按问题陈述作者算', () => {
+  it('格式异常（没有讨论记录标题）：按正文作者算', () => {
     expect(latestAgentMarker({ createdBy: 'architect', body: '只有一段' })).toBe(0)
     expect(latestAgentMarker({ createdBy: 'user', body: '只有一段' })).toBe(-1)
   })
@@ -39,7 +39,7 @@ describe('isDiscussionUnread / countUnreadDiscussions', () => {
     expect(isDiscussionUnread(d, { 'D-1': 2 })).toBe(false)
     expect(isDiscussionUnread(d, { 'D-1': 1 })).toBe(true)
   })
-  it('没有 agent 消息的讨论永远不算未读', () => {
+  it('没有 agent 消息的话题永远不算未读', () => {
     expect(isDiscussionUnread(mk('user', [['10:00', 'user']]), {})).toBe(false)
   })
   it('用户自己回复不产生未读：读到最新后用户再回复仍是已读', () => {
@@ -67,7 +67,7 @@ describe('标为已读 / 未读的值', () => {
 })
 
 describe('initialReads（迁移）', () => {
-  it('现有讨论都视为已读，needs-user 的除外；没有 agent 消息的不写', () => {
+  it('现有话题都视为已读，needs-user 的除外；没有 agent 消息的不写', () => {
     const r = initialReads([
       mk('architect', [['10:00', 'architect']], { id: 'D-1' }),
       mk('architect', [], { id: 'D-2', status: 'needs-user' }),

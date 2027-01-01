@@ -43,7 +43,7 @@ describe('getTaskChanges', () => {
     })
     expect(c).toMatchObject({ kind: 'branch', files: [], error: 'unknown revision' })
   })
-  it('缓存键随分支 / 主分支提交变化，合并提交固定', async () => {
+  it('缓存键随分支 / 主工作分支提交变化，合并提交固定', async () => {
     let n = 0
     const r: GitRun = async () => `sha${n++}\n`
     expect(await taskChangesKey(input, r)).toBe('branch:sha0:sha1')

@@ -7,8 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { recordExec } from '../execStats'
 import { IDLE_UPDATE, type InstallOutcome, type UpdateState } from '../../shared/ipc'
 import type { ProjectConfig } from '../../shared/types'
-import { integrationDirMissing } from '../../shared/integrationDir'
-import { integrationLocationOf, type IntegrationCfg } from '../git/integrationDir'
+import { mainWorkDirMissing } from '../../shared/mainWorkDir'
+import { mainWorkDirLocationOf, type MainWorkDirCfg } from '../git/mainWorkDir'
 import { removeLegacyOverlay } from './legacyOverlay'
 import { clearPending, clearUpdateFailed, readPending, readUpdateFailed, writePending, writeUpdateFailed } from './launchState'
 
@@ -135,9 +135,9 @@ export function installEnv(base: NodeJS.ProcessEnv, home: string, verified = fal
  * 而仓库目录 repoPath 检出的可能是别的分支（脚本可以是别的版本、甚至不存在），所以不读它的工作区。
  * 主工作目录还没创建时报错，不回退仓库目录。只走 git 对象的检查（新版本判定、验证标记）不受影响，仍在仓库目录执行。
  */
-export async function updateScriptDir(project: IntegrationCfg, git: GitRunner): Promise<string> {
-  const loc = await integrationLocationOf(project, (cwd, args) => git(cwd, [...args]))
-  if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
+export async function updateScriptDir(project: MainWorkDirCfg, git: GitRunner): Promise<string> {
+  const loc = await mainWorkDirLocationOf(project, (cwd, args) => git(cwd, [...args]))
+  if (!loc.exists) throw new Error(mainWorkDirMissing({ dir: loc.dir, branch: loc.branch }))
   return loc.dir
 }
 

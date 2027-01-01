@@ -101,7 +101,7 @@ describe('提问评论的回答状态（D-73）', () => {
     expect(questionComments(body)[0]?.answered).toBe(false)
   })
 
-  it('旧讨论：主题里内嵌表单仍可作答，按 question 键判定', () => {
+  it('旧话题：正文里内嵌表单仍可作答，按 question 键判定', () => {
     const topic = appendForm('旧问题', Q1)
     const open = disc(topic)
     expect(questionComments(open)).toMatchObject([{ key: QUESTION_FORM_KEY, index: -1, answered: false }])
@@ -111,13 +111,13 @@ describe('提问评论的回答状态（D-73）', () => {
     expect(pendingQuestionCount(questionComments(open))).toBe(3)
   })
 
-  it('旧主题表单 + 新提问评论并存', () => {
+  it('旧正文表单 + 新提问评论并存', () => {
     const body = disc(appendForm('旧问题', Q1), entry('10:00', 'architect', renderFormBlock(Q2)), entry('10:05', 'user', answerOf(QUESTION_FORM_KEY, Q1, 'x')))
     expect(questionComments(body).map((c) => [c.key, c.resolution])).toEqual([
       [QUESTION_FORM_KEY, 'answered'],
-      [entryFormKey(0), 'replied'] // 其后的用户回复回答的是主题里的表单：算已回复
+      [entryFormKey(0), 'replied'] // 其后的用户回复回答的是正文里的表单：算已回复
     ])
-    // 新提问评论发在主题表单之后、用户还没回复：主题表单被取代，新提问待回答
+    // 新提问评论发在正文表单之后、用户还没回复：正文表单被取代，新提问待回答
     const asked = disc(appendForm('旧问题', Q1), entry('10:00', 'architect', renderFormBlock(Q2)))
     expect(questionComments(asked).map((c) => [c.key, c.resolution])).toEqual([
       [QUESTION_FORM_KEY, 'superseded'],
@@ -169,8 +169,8 @@ describe('答案摘要与 discussion_get 标注', () => {
     expect(sup).toContain('### 2026-12-03 10:02 · architect\n\n> 【提问评论 · 未回答（1 题）】')
   })
 
-  it('旧式主题表单在 ## 讨论记录 前标注', () => {
+  it('旧式正文表单在 ## 讨论记录 前标注', () => {
     const out = annotateQuestionComments(disc(appendForm('旧问题', Q1)))
-    expect(out).toContain(`> 【主题中的提问 · 未回答（3 题）】\n\n${DISCUSSION_LOG_HEADING}`)
+    expect(out).toContain(`> 【正文中的提问 · 未回答（3 题）】\n\n${DISCUSSION_LOG_HEADING}`)
   })
 })

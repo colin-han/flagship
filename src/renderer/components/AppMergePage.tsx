@@ -29,7 +29,7 @@ function CurrentCard({ c, act }: { c: AppMergeCurrent; act: (p: Promise<void>) =
   return (
     <div className="app-merge-current" data-testid={`app-merge-current-${c.kind}`}>
       <div>
-        {c.kind === 'sync' ? '正在把主线同步到父任务 ' : c.parentId ? '正在把 ' : null}
+        {c.kind === 'sync' ? '正在把主工作分支同步到父任务 ' : c.parentId ? '正在把 ' : null}
         {c.taskId ? <TaskLink id={c.taskId} /> : null}
         {c.parentId ? (
           <>

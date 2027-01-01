@@ -1,7 +1,7 @@
 import { AWAKE_BEAT_MS, SleepLedger } from '../../src/main/proc/awakeClock'
 import { describe, expect, it } from 'vitest'
 import type { LongRunningCmd, MergingInfo, SessionRuntime, SessionStatus, SystemLoadInfo, Task } from '../../src/shared/types'
-import { INTEGRATION_DIRTY_LABEL } from '../../src/shared/integrationDirty'
+import { MAIN_WORK_DIR_DIRTY_LABEL } from '../../src/shared/mainWorkDirDirty'
 import type { AppMergeView } from '../../src/shared/appMerge'
 import {
   DEFAULT_WATCHDOG,
@@ -12,7 +12,7 @@ import {
   type WatchdogProject,
   type WatchdogReport
 } from '../../src/main/watchdog'
-import { reviewBranchName } from '../../src/main/git/reviewLanding'
+import { mergeBranchName } from '../../src/main/git/reviewLanding'
 import type { ProcInfo } from '../../src/main/procScan'
 import { classifyEvent } from '../../src/main/notifier'
 import type { Discussion } from '../../src/shared/types'
@@ -230,11 +230,11 @@ describe('MCP 服务自检', () => {
 describe('reviewer 主工作目录不干净', () => {
   const reviewer = (extra: Partial<SessionRuntime> = {}): SessionRuntime => session('reviewer', 'idle', { cwd: '/integration', ...extra })
 
-  it('reviewer 在自己的 worktree 合并（TK-514）：主工作目录不干净按 integrationDir 判定，reviewer 目录的改动不报', async () => {
+  it('reviewer 在自己的 worktree 合并（TK-514）：主工作目录不干净按 mainWorkDir 判定，reviewer 目录的改动不报', async () => {
     const dirty = { integ: false, rv: true }
     const sessions = [session('reviewer', 'idle', { cwd: '/wts/reviewer' })]
     const h = harness(sessions, {
-      projects: () => [{ slug: 'p', sessions, manuallyStopped: new Set(), anchor: 'p-triage', integrationDir: '/repo' }],
+      projects: () => [{ slug: 'p', sessions, manuallyStopped: new Set(), anchor: 'p-triage', mainWorkDir: '/repo' }],
       gitDirty: (cwd) => Promise.resolve(cwd === '/repo' ? dirty.integ : dirty.rv)
     })
     await h.wd.tick()
@@ -246,7 +246,7 @@ describe('reviewer 主工作目录不干净', () => {
     h.clock.t = T0 + 22 * MIN
     await h.wd.tick()
     expect(h.reports).toHaveLength(1)
-    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: INTEGRATION_DIRTY_LABEL })
+    expect(h.reports[0]).toMatchObject({ key: 'dirty:p', session: 'p-reviewer', label: MAIN_WORK_DIR_DIRTY_LABEL })
     expect(h.reports[0].detail).toContain('/repo')
     expect(h.reports[0].detail).toContain('快进会被暂缓')
   })
@@ -255,7 +255,7 @@ describe('reviewer 主工作目录不干净', () => {
     const state: { dirty: boolean; view: AppMergeView } = { dirty: false, view: { enabled: true, queue: [], held: [], current: { kind: 'merge', taskId: 'TK-1', step: '检查 2/4', command: 'yarn test', startedAt: T0 } } }
     const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
     const h = harness([session('worker-1', 'idle')], {
-      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: state.view }],
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', mainWorkDir: '/repo', appMerge: state.view }],
       gitDirty: () => Promise.resolve(state.dirty),
       tasks: () => Promise.resolve([review])
     })
@@ -272,7 +272,7 @@ describe('reviewer 主工作目录不干净', () => {
     await h.wd.tick()
     const texts = h.reports.map((r) => r.detail).join('\n')
     expect(texts).toContain('合并停下：核对用户决定没能完成')
-    expect(h.reports.find((r) => r.label === INTEGRATION_DIRTY_LABEL)).toMatchObject({ session: 'p-architect' })
+    expect(h.reports.find((r) => r.label === MAIN_WORK_DIR_DIRTY_LABEL)).toMatchObject({ session: 'p-architect' })
     expect(texts).not.toContain('reviewer')
   })
 
@@ -280,7 +280,7 @@ describe('reviewer 主工作目录不干净', () => {
     const review = { id: 'TK-1', title: 't', status: 'review', assignee: 'p-worker-1', updatedAt: new Date(T0 - 600 * MIN).toISOString() } as unknown as Task
     const verify = { current: { taskId: 'TK-1', step: '选择测试', startedAt: T0 }, queue: [] }
     const h = harness([session('worker-1', 'idle')], {
-      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], verify } }],
+      projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', mainWorkDir: '/repo', appMerge: { enabled: true, queue: [], held: [], verify } }],
       tasks: () => Promise.resolve([review])
     })
     await h.wd.tick()
@@ -290,15 +290,15 @@ describe('reviewer 主工作目录不干净', () => {
     expect(h.reports.map((r) => r.label)).toContain('合并前验证长时间未完成')
   })
 
-  it('app 合并、同步主线超时：说明是哪个', async () => {
+  it('app 合并、同步主工作分支超时：说明是哪个', async () => {
     const report = async (current: NonNullable<AppMergeView['current']>): Promise<string[]> => {
-      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', integrationDir: '/repo', appMerge: { enabled: true, queue: [], held: [], current } }] })
+      const h = harness([session('worker-1', 'idle')], { projects: () => [{ slug: 'p', sessions: [session('worker-1', 'idle')], manuallyStopped: new Set(), anchor: 'p-architect', mainWorkDir: '/repo', appMerge: { enabled: true, queue: [], held: [], current } }] })
       await h.wd.tick()
       return h.reports.map((r) => `${r.label}：${r.detail}`)
     }
     const day = 24 * 60 * MIN
     expect(await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 })).toEqual([])
-    expect((await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('同步主线长时间未完成：把主线同步到父任务 TK-5')
+    expect((await report({ kind: 'sync', taskId: 'TK-5', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('同步主工作分支长时间未完成：把主工作分支同步到父任务 TK-5')
     expect((await report({ kind: 'merge', taskId: 'TK-6', step: '检查 1/1', startedAt: T0 - day })).join()).toContain('合并长时间未完成：TK-6 的合并')
   })
 
@@ -321,9 +321,9 @@ describe('reviewer 主工作目录不干净', () => {
     await h.wd.tick()
     h.clock.t = T0 + 11 * MIN
     await h.wd.tick()
-    expect(h.reports[0].label).toBe(INTEGRATION_DIRTY_LABEL)
+    expect(h.reports[0].label).toBe(MAIN_WORK_DIR_DIRTY_LABEL)
     expect(h.reports[0].detail).toContain('- p:/integration/stray.tmp（未跟踪，3B）')
-    expect(h.alerts.get('p-reviewer')).toContain(INTEGRATION_DIRTY_LABEL)
+    expect(h.alerts.get('p-reviewer')).toContain(MAIN_WORK_DIR_DIRTY_LABEL)
     const h2 = harness([reviewer()], { dirtyDetail: () => Promise.reject(new Error('git 失败')) })
     h2.state.dirty = true
     await h2.wd.tick()
@@ -564,7 +564,7 @@ describe('任务状态一致性巡检 (TK-49)', () => {
         return Object.assign(h, rec)
       }
 
-      it('闲置满 15 分钟催办一次（含 dormant）；再过 30 分钟无变化通知 architect 并写事件，只升级一次', async () => {
+      it('闲置满 15 分钟催办一次（含 dormant）；再过 30 分钟无变化通知 Architect 并写事件，只升级一次', async () => {
         const h = idleHarness([task('TK-1', 'in_progress', { body: '- 2026-11-26 11:14 · p-worker-1：等 architect 通知恢复后再压测' })], [session('worker-1', 'dormant')])
         await tick(h, 1)
         await tick(h, 10)
@@ -718,11 +718,11 @@ describe('任务状态一致性巡检 (TK-49)', () => {
   })
 
   describe('merged 任务按 mergeCommit 判定（TK-202）', () => {
-    it('分支 ref 被移走 / 覆盖，但 mergeCommit 已在主工作分支里：不告警；mergeCommit 不在主分支则仍按分支判定', async () => {
+    it('分支 ref 被移走 / 覆盖，但 mergeCommit 已在主工作分支里：不告警；mergeCommit 不在主工作分支则仍按分支判定', async () => {
       const h = th([task('TK-1', 'merged', { mergeCommit: 'abc1234' }), task('TK-2', 'merged', { mergeCommit: 'def5678' })], [session('worker-1', 'idle')], {
         commitMerged: async (_slug, c) => (c === 'abc1234' ? true : undefined)
       })
-      h.merged.set('task/TK-1', false) // 分支被另一个项目的同名分支覆盖，已不是主分支的祖先
+      h.merged.set('task/TK-1', false) // 分支被另一个项目的同名分支覆盖，已不是主工作分支的祖先
       h.merged.set('task/TK-2', false)
       await tick(h, 1)
       expect(labels(h)).toEqual(['已合并的任务不在主工作分支'])
@@ -817,7 +817,7 @@ describe('疑似卡住的会话状态 (TK-65)', () => {
   })
 })
 
-describe('已回答的讨论超时提醒', () => {
+describe('已回答的话题超时提醒', () => {
   const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
     id,
     title: id,
@@ -858,7 +858,7 @@ describe('已回答的讨论超时提醒', () => {
     expect(h.reminded).toEqual(['D-1'])
     h.clock.t = T0 + 90 * MIN
     await h.wd.tick()
-    expect(h.reminded).toEqual(['D-1']) // 同一讨论只提醒一次
+    expect(h.reminded).toEqual(['D-1']) // 同一话题只提醒一次
   })
 
   it('订阅者有后续动作（updatedAt 刷新）则重新计时；离开 answered 后再次进入可再提醒', async () => {
@@ -878,7 +878,7 @@ describe('已回答的讨论超时提醒', () => {
   })
 })
 
-describe('needs-user 超 7 天提醒 architect（TK-469）', () => {
+describe('needs-user 超 7 天提醒 Architect（TK-469）', () => {
   const DAY = 24 * 60 * MIN
   const disc = (id: string, status: Discussion['status'], updatedAt: number): Discussion => ({
     id,
@@ -1434,7 +1434,7 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
     return { h, nudges, at, userReports }
   }
 
-  it('打开「消息直达 Architect」后通知 architect；卡住的就是 architect 时不发给它自己（TK-555）', async () => {
+  it('打开「消息直达 Architect」后通知 Architect；卡住的就是 Architect 时不发给它自己（TK-555）', async () => {
     const nudges: string[] = []
     const h = harness([session('worker-1', 'busy'), session('architect', 'busy')], {
       nudgeSession: (_slug, name, key) => void nudges.push(`${name} ${key.split(':')[1]}`),
@@ -1538,10 +1538,10 @@ describe('长时间卡住升级（TK-537 / D-116）：60 分钟通知 task-manag
 
 })
 
-describe('reviewer 在临时分支上合并（TK-543）', () => {
+describe('reviewer 在合并临时分支上合并（TK-543）', () => {
   const reviewer = (): SessionRuntime => session('reviewer', 'busy', { cwd: '/reviewer', pid: 1 })
   const task = (id: string, status: Task['status'] = 'review'): Task => ({ id, status, updatedAt: new Date(T0).toISOString() }) as Task
-  const branchAt = (id: string, at: number): string => reviewBranchName(id, new Date(at))
+  const branchAt = (id: string, at: number): string => mergeBranchName(id, new Date(at))
 
   function rh(over: Partial<WatchdogDeps> = {}) {
     const merging: Array<MergingInfo | undefined> = []
@@ -1565,7 +1565,7 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     expect(x.h.reports).toEqual([])
   })
 
-  it.each(['merged', 'rejected'] as const)('任务变为 %s 后消失，即使仍停在临时分支上', async (status) => {
+  it.each(['merged', 'rejected'] as const)('任务变为 %s 后消失，即使仍停在合并临时分支上', async (status) => {
     const x = rh()
     await x.h.wd.tick()
     x.tasks.v = [task('TK-9', status)]
@@ -1581,7 +1581,7 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
     expect(x.merging.at(-1)?.taskId).toBe('TK-10')
   })
 
-  it('不在临时分支（detached）不显示；快进暂缓的任务不算正在合并', async () => {
+  it('不在合并临时分支（detached）不显示；快进暂缓的任务不算正在合并', async () => {
     const x = rh()
     x.branch.v = undefined
     await x.h.wd.tick()
@@ -1600,7 +1600,7 @@ describe('reviewer 在临时分支上合并（TK-543）', () => {
   })
 })
 
-describe('挂起等 architect 的计时（TK-563）', () => {
+describe('挂起等 Architect 的计时（TK-563）', () => {
   const run = (status: SessionStatus, over: Partial<WatchdogDeps> = {}) => {
     const counted: number[] = []
     const escalate: Array<{ task: string; title: string; reason: string }> = []
@@ -1621,7 +1621,7 @@ describe('挂起等 architect 的计时（TK-563）', () => {
     return { h, counted, escalate, tick }
   }
 
-  it('architect 空闲时计时；忙碌、等待应答时不计', async () => {
+  it('Architect 空闲时计时；忙碌、等待应答时不计', async () => {
     const r = run('idle')
     await r.tick(0)
     await r.tick(5)

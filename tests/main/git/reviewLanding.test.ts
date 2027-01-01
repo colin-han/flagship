@@ -4,7 +4,7 @@ import { readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect } from 'vitest'
 import { ARTIFACT_LOCK, realGit, RELEASE_LOCK } from '../../../src/main/artifacts/artifactGit'
-import { cleanupReviewBranches, landReviewedCommit, reviewBranchName, taskOfReviewBranch, type LandingDeps } from '../../../src/main/git/reviewLanding'
+import { cleanupMergeBranches, landReviewedCommit, mergeBranchName, taskOfMergeBranch, type LandingDeps } from '../../../src/main/git/reviewLanding'
 import { MergeDeferTracker, STALE_LANDING_HINT, type PendingLanding } from '../../../src/main/project/mergeNotice'
 import { REAL_PROCESS_TIMEOUT_MS } from '../../helpers/timeouts'
 import { makeRepo } from './artifactRepo'
@@ -31,7 +31,7 @@ async function setup(): Promise<{
   commonDir: string
   /** 建一个任务分支（从 develop，改一个文件并提交），不动主工作目录的检出 */
   taskBranch: (branch: string, file: string, content: string) => void
-  /** reviewer 在临时分支上合并任务分支并提交，返回临时分支名与 HEAD */
+  /** reviewer 在合并临时分支上合并任务分支并提交，返回合并临时分支名与 HEAD */
   review: (taskId: string, branch: string) => { temp: string; head: string }
 }> {
   const r = await makeRepo()
@@ -60,7 +60,7 @@ async function setup(): Promise<{
       sgit('switch', '-q', '--detach', 'develop')
     },
     review: (taskId, branch) => {
-      const temp = reviewBranchName(taskId, new Date(2026, 0, 2, 3, 4, 5 + n++))
+      const temp = mergeBranchName(taskId, new Date(2026, 0, 2, 3, 4, 5 + n++))
       rgit('switch', '-q', '-c', temp, 'develop')
       rgit('merge', '-q', '--no-ff', '--no-commit', branch)
       rgit('commit', '-q', '--no-edit')
@@ -71,15 +71,15 @@ async function setup(): Promise<{
 
 const branches = (git: (...a: string[]) => string): string[] => git('for-each-ref', '--format=%(refname:short)', 'refs/heads/review/').split('\n').filter((b) => b !== '')
 
-describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => {
-  it('临时分支名与任务号互相对应', () => {
-    expect(reviewBranchName('TK-12', new Date(2026, 11, 16, 9, 5, 7))).toBe('review/TK-12-20261216090507')
-    expect(taskOfReviewBranch('review/TK-12-20261216090507')).toBe('TK-12')
-    expect(taskOfReviewBranch('task/TK-12-x')).toBeUndefined()
+describe('reviewer 合并临时分支 + app 快进主工作分支（TK-514）', () => {
+  it('合并临时分支名与任务号互相对应', () => {
+    expect(mergeBranchName('TK-12', new Date(2026, 11, 16, 9, 5, 7))).toBe('review/TK-12-20261216090507')
+    expect(taskOfMergeBranch('review/TK-12-20261216090507')).toBe('TK-12')
+    expect(taskOfMergeBranch('task/TK-12-x')).toBeUndefined()
   })
 
   both(
-    '正常合并：验证期间主工作目录不动（无半合并状态）；快进到临时分支 HEAD，删除临时分支，reviewer worktree 回到 detached',
+    '正常合并：验证期间主工作目录不动（无半合并状态）；快进到合并临时分支 HEAD，删除合并临时分支，reviewer worktree 回到 detached',
     async () => {
       const s = await setup()
       s.taskBranch('task/TK-1-a', 'src/a.ts', 'export const a = 1\n')
@@ -110,7 +110,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
   )
 
   both(
-    '冲突 / 检查失败：reviewer 丢弃临时分支，主工作目录的 HEAD 与文件始终不变',
+    '冲突 / 检查失败：reviewer 丢弃合并临时分支，主工作目录的 HEAD 与文件始终不变',
     async () => {
       const s = await setup()
       await s.put('README.md', '# 主工作目录上的改动\n')
@@ -121,14 +121,14 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       await writeFile(join(s.reviewer, 'README.md'), '# 冲突的改动\n')
       s.rgit('commit', '-q', '-am', 'feat: c')
       s.rgit('switch', '-q', '--detach', 'develop')
-      const temp = reviewBranchName('TK-3', new Date(2026, 0, 1))
+      const temp = mergeBranchName('TK-3', new Date(2026, 0, 1))
       s.rgit('switch', '-q', '-c', temp, 'develop')
       expect(() => s.rgit('merge', '-q', '--no-ff', '--no-commit', 'task/TK-3-c')).toThrow()
       expect(s.rgit('diff', '--name-only', '--diff-filter=U').trim()).toBe('README.md')
       // 冲突期间主工作目录不受影响
       expect(s.git('rev-parse', 'HEAD').trim()).toBe(before)
       expect(s.git('status', '--porcelain')).toBe('')
-      // 丢弃临时分支
+      // 丢弃合并临时分支
       s.rgit('merge', '--abort')
       s.rgit('switch', '-q', '--detach', 'develop')
       s.rgit('branch', '-q', '-D', temp)
@@ -155,7 +155,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       expect(s.git('rev-parse', 'develop').trim()).toBe(advanced)
       expect(branches(s.git)).toEqual([temp])
       expect(existsSync(join(s.commonDir, ARTIFACT_LOCK))).toBe(false)
-      // reviewer 在同一临时分支合入最新 develop 后重新验证
+      // reviewer 在同一合并临时分支合入最新 develop 后重新验证
       s.rgit('merge', '-q', '--no-edit', 'develop')
       const head2 = s.rgit('rev-parse', 'HEAD').trim()
       expect((await landReviewedCommit(s.repo, 'develop', head2, deps)).kind).toBe('landed')
@@ -267,7 +267,7 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
   )
 
   it(
-    '遗留临时分支清理：已合入的删除；未合入但任务已不在 review 的删除；仍在 review 的保留；检出它的 worktree 回到 detached',
+    '遗留合并临时分支清理：已合入的删除；未合入但任务已不在 review 的删除；仍在 review 的保留；检出它的 worktree 回到 detached',
     async () => {
       const s = await setup()
       s.taskBranch('task/TK-9-i', 'src/i.ts', 'i\n')
@@ -275,19 +275,19 @@ describe('reviewer 临时分支 + app 快进主工作分支（TK-514）', () => 
       s.taskBranch('task/TK-11-k', 'src/k.ts', 'k\n')
       const i = s.review('TK-9', 'task/TK-9-i')
       s.rgit('switch', '-q', '--detach', 'develop')
-      // 已合入（别处快进过，临时分支没删）
+      // 已合入（别处快进过，合并临时分支没删）
       s.git('merge', '-q', '--ff-only', i.head)
       const j = s.review('TK-10', 'task/TK-10-j')
       s.rgit('switch', '-q', '--detach', 'develop')
       const k = s.review('TK-11', 'task/TK-11-k')
-      // reviewer worktree 停在 TK-11 的临时分支上（任务已打回）
+      // reviewer worktree 停在 TK-11 的合并临时分支上（任务已打回）
       const status: Record<string, string> = { 'TK-9': 'merged', 'TK-10': 'review', 'TK-11': 'rejected' }
-      const removed = await cleanupReviewBranches(s.repo, 'develop', deps, { taskStatus: async (id) => status[id] })
+      const removed = await cleanupMergeBranches(s.repo, 'develop', deps, { taskStatus: async (id) => status[id] })
       expect(removed.sort()).toEqual([i.temp, k.temp].sort())
       expect(branches(s.git)).toEqual([j.temp])
       expect(s.rgit('branch', '--show-current').trim()).toBe('')
       // mergedOnly：不删未合入的
-      expect(await cleanupReviewBranches(s.repo, 'develop', deps, { mergedOnly: true })).toEqual([])
+      expect(await cleanupMergeBranches(s.repo, 'develop', deps, { mergedOnly: true })).toEqual([])
       expect(branches(s.git)).toEqual([j.temp])
     },
     REAL_PROCESS_TIMEOUT_MS

@@ -49,7 +49,7 @@
 |---|---|---|
 | 一 | 1 消息投递、2 时间线事件、4 会话状态 | 现在就能开始；1 和 2 分别排在 TK-724、TK-725 之后 |
 | 二 | 3 任务状态、5 app 管理的目录、6 一次性 agent | 等 TK-710（多仓库项目）合回，它正在大改这些代码 |
-| 和 TK-723 一起 | 7 合并检查的字段定义 | TK-723 正好要改这一块 |
+| 和 TK-723 一起 | 7 合并检查的字段定义 | 已完成，用法见「模型 7」 |
 
 - 每个模型一个任务，单独合并，做完一个就能停。
 - 除了表里写明的不一致，不改变现有行为。
@@ -156,13 +156,13 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 
 ## 模型 5：app 管理的目录（TK-733）
 
-**在哪**：`src/main/git/appDirs.ts`。四种目录各自特有的做法仍在原处：`review/mergeDir.ts`（从 reviewer 目录搬迁）、`fullTest/fullTestDir.ts`（全量测试与验证目录）、`review/parentDirs.ts`。
+**在哪**：`src/main/git/appDirs.ts`。各目录自己特有的做法仍在原处：`review/mergeDir.ts`（从 reviewer 目录搬迁）、`fullTest/fullTestDir.ts`（全量测试、验证与试跑目录）、`review/parentDirs.ts`。
 
 **负责什么**：
 
 | 事情 | 用什么 |
 |---|---|
-| 归属登记（登记文件名；没有登记而路径已存在就不碰） | `MERGE_DIR`、`FULL_TEST_DIR`、`VERIFY_DIR`、`PARENT_DIRS_FILE` |
+| 归属登记（登记文件名；没有登记而路径已存在就不碰） | `MERGE_DIR`、`FULL_TEST_DIR`、`VERIFY_DIR`、`TRIAL_DIR`、`PARENT_DIRS_FILE` |
 | 和会话重名（不分大小写） | `nameTaken` |
 | 列出 app 建过的目录（归档、删除项目、费用统计） | `ownedAppDirs` |
 | 建出只检出提交的目录 | `createDetached` |
@@ -200,9 +200,25 @@ app 给会话发消息只走 `InjectionService.deliver(ctx, 会话名, key, text
 **不并入的**：
 
 - 活动总结有意用最小环境和空工作目录、不带任何工具，只共用启动、超时、取消、进程组清理和代理设置。
-- 总协调者和建项目助手是对话式的。建项目助手的参数自己拼，但只读和禁读密钥的规则与这一层相同（`--setting-sources ''` + `denySecretsSettings`），仓库根的 `CLAUDE.md` 由它自己用 Read 读。它放行了 `git show`、`git log`，已经提交进仓库的密钥文件仍能这样读出来。
+- 总协调者和建项目助手是对话式的。建项目助手的参数自己拼，但只读和禁读密钥的规则与这一层相同（`--setting-sources ''` + `denySecretsSettings`），仓库根的 `CLAUDE.md` 由它自己用 Read 读。它没有 Bash（claude 会直接执行 `git show` 这类只读命令，能读出已提交的密钥文件），git 历史和分支走与调研助手相同的受限查询（`git_log` / `git_show` / `git_diff` / `git_blame`，另有 `git_branches`），命中密钥清单的文件不给内容。合并审查同样看不到这些文件的内容，审查意见里按改动列表写明「以下文件内容没有核对」。
 
 **自动检查**：`tests/main/oneShotGuard.test.ts` 找出这一层之外启动 `claude -p` 的代码，例外登记在 `ALLOWED` 里；`tests/main/session/oneShotAgents.test.ts` 逐个断言每种只读 agent 的禁读规则。
+
+## 模型 7：合并检查的字段定义（TK-723）
+
+**在哪**：`src/shared/mergeCheckFields.ts`。
+
+**负责什么**：`mergeChecks` 有哪些字段（含各层子字段）、每个字段给 agent 看的说明。取值规则（长度、条数、单行、`{files}` 不能加引号等）仍只在 `src/shared/mergeChecks.ts` 的 `normalizeMergeChecks`。
+
+**怎么用**：
+
+- **加字段**：先改 `MergeChecks` 类型，再在 `MERGE_CHECK_FIELDS` 里加一行。漏了或写错类型，类型检查就报错。
+- **校验未知字段**：`normalizeMergeChecks` 用 `mergeCheckKeys()` 取这一层允许的字段，不另写名单。
+- **MCP 工具的参数**：`flagship_project_update`、`flagship_project_create` 和建项目助手的 `setup_settings` 都用 `src/main/mcp/mergeChecksParam.ts` 的 `mergeChecksParam`，由字段定义生成；写错的字段会报错，不会被悄悄丢掉。
+
+**和原来不同的地方**：建项目助手现在也认「全量通过后自动发布」（`full.autoRelease`）。
+
+**自动检查**：`tests/main/mcp/mergeChecksFields.test.ts` 核对几个工具接受的字段和定义一致；`tests/main/mergeChecksGuard.test.ts`（TK-741）扫描 `src/`、`packages/`，别处手写一份合并检查的字段名单（对象的属性名或数组里的字符串列出 4 个以上专有字段）就失败。确需例外的登记在该测试的 `EXEMPT`，写明原因（目前只有渲染层的表单状态 `mergeChecksLogic.ts`）。
 
 ## 需要统一的说法
 

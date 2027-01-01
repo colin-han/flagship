@@ -98,6 +98,12 @@ describe('查询', () => {
     expect(await q.taskList({ project: 'demo', limit: 2 })).toContain('共 3 条，只列了 2 条')
   })
 
+  it('按「已合并」筛选没有结果时，说明里的状态名按发布分支显示', async () => {
+    const text = await q.taskList({ status: 'merged' })
+    expect(text).toMatch(/没有「(待发布|已完成)」的任务/)
+    expect(text).not.toContain('没有「已合并」')
+  })
+
   it('找不到、已归档的项目说明原因', async () => {
     await expect(q.taskList({ project: 'nope' })).rejects.toThrow('没有项目 nope')
     await expect(q.taskList({ project: 'old' })).rejects.toThrow('已归档')

@@ -6,7 +6,7 @@ import type { ReviewAction, ReviewMode, ReviewView } from '../../shared/review/t
 import type { SessionAction } from '../../shared/ipc'
 import type { Discussion, DiscussionStatus, FlagshipEvent, ScreenSnapshot, SessionRuntime, Task } from '../../shared/types'
 
-import type { DiscussionReads, QuestionVersion } from '@flagship/board-core'
+import type { DiscussionReads, TopicVersion } from '@flagship/board-core'
 import type { DiscussionTopicInfo } from '../../shared/discussionTopic'
 import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,8 +14,8 @@ import { IPC_PUSH } from '../../shared/ipc'
 import { artifactUrl } from '../artifacts/protocol'
 import { repoPreviewDocId, type RepoFileSearch } from '../../shared/discussionRepo'
 import type { FilePreview, RepoTreeResult } from '../../shared/fileRefs'
-import type { IntegrationDirInfo } from '../../shared/integrationDir'
-import { integrationLocationOfCtx, projectFileRoot } from './integration'
+import type { MainWorkDirInfo } from '../../shared/mainWorkDir'
+import { mainWorkDirLocationOfCtx, projectFileRoot } from './mainWorkDir'
 import { checkProjectFiles, previewProjectFile, projectFileBaseDir, repoTreeEntries, resolveProjectFile, REPO_TREE_TIMEOUT_MS, timeoutGit } from '../files/projectFiles'
 import { listSubRepos, subRepoOf, subRepoTree } from '../files/subRepos'
 import { isIgnoredFile, listDirs, treeStatus } from '../files/fileTreeFs'
@@ -29,7 +29,7 @@ import type { AppController } from '../appController'
 /** SessionIoService 依赖的 AppController 成员（显式列出，其余一律不可见）。 */
 export type SessionIoServiceHost = Pick<AppController, 'bindings' | 'contexts' | 'interventions' | 'ptyHub' | 'pushProject' | 'requireBound' | 'requireSessionName' | 'notifyDiscussionReplied' | 'reportWatchdog' | 'deps'>
 
-/** 窗口会话 / PTY / 干预 / 事件 / 讨论的界面 IPC 操作 */
+/** 窗口会话 / PTY / 干预 / 事件 / 话题的界面 IPC 操作 */
 export class SessionIoService {
   private interventionChain: Promise<void> = Promise.resolve()
 
@@ -122,12 +122,12 @@ export class SessionIoService {
     return this.h.requireBound(windowId).board.listDiscussions()
   }
 
-  /** 讨论问题陈述的历史版本（TK-131，只读）。 */
-  async discussionQuestionHistory(windowId: WindowId, id: string): Promise<QuestionVersion[]> {
-    return this.h.requireBound(windowId).board.questionHistory(id)
+  /** 话题正文的历史版本（TK-131，只读）。 */
+  async discussionTopicHistory(windowId: WindowId, id: string): Promise<TopicVersion[]> {
+    return this.h.requireBound(windowId).board.topicHistory(id)
   }
 
-  /** html 主题的预览信息（D-73）：地址、主文件、布局、版本；version 缺省 = 当前版本。主题不是 html / 该历史版本没有 html 副本返回 null。 */
+  /** html 正文的预览信息（D-73）：地址、主文件、布局、版本；version 缺省 = 当前版本。正文不是 html / 该历史版本没有 html 副本返回 null。 */
   async discussionTopicInfo(windowId: WindowId, id: string, version?: number): Promise<DiscussionTopicInfo | null> {
     const ctx = this.h.requireBound(windowId)
     const info = await ctx.board.topicInfo(id, version)
@@ -137,13 +137,13 @@ export class SessionIoService {
     return { url: artifactUrl(ctx.cfg.slug, docId, info.main), main: info.main, layout: info.layout, version: info.version }
   }
 
-  /** html 主题主文件的源码（TK-569）：version 缺省 = 当前版本；取不到返回 null。 */
+  /** html 正文主文件的源码（TK-569）：version 缺省 = 当前版本；取不到返回 null。 */
   async discussionTopicHtml(windowId: WindowId, id: string, version?: number): Promise<string | null> {
     const info = await this.h.requireBound(windowId).board.topicInfo(id, version)
     return info ? readFile(join(info.dir, info.main), 'utf8').catch(() => null) : null
   }
 
-  /** 预览协议用：讨论 html 主题的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */
+  /** 预览协议用：话题 html 正文的资源目录；docId 形如 `discussion:D-5` 或 `discussion:D-5@v2`，不合法 / 不存在返回 undefined。 */
   async discussionTopicBaseDir(slug: string, docId: string): Promise<string | undefined> {
     const m = /^discussion:(D-\d+)(?:@(?:v(\d+)|(repo)))?$/.exec(docId)
     const ctx = this.h.contexts.get(slug)
@@ -158,12 +158,12 @@ export class SessionIoService {
     return ctx.board.topicVersionDir(id, Number(m[2]))
   }
 
-  /** 用户在讨论详情里绑定仓库文件 / 改路径 / 解除绑定（D-74 §2.3，path = null 解除）；返回结果说明。 */
+  /** 用户在话题详情里绑定仓库文件 / 改路径 / 解除绑定（D-74 §2.3，path = null 解除）；返回结果说明。 */
   async discussionBind(windowId: WindowId, id: string, path: string | null): Promise<string> {
     return (await this.h.requireBound(windowId).repoDocs.bind(id, path, USER)).text
   }
 
-  /** 用户放弃草稿：主题回到仓库文件（D-74 §3.2）。 */
+  /** 用户放弃草稿：正文回到仓库文件（D-74 §3.2）。 */
   async discussionDiscardDraft(windowId: WindowId, id: string): Promise<void> {
     await this.h.requireBound(windowId).repoDocs.discardDraft(id, USER)
   }
@@ -176,26 +176,26 @@ export class SessionIoService {
     return v.kind === 'html' ? { kind: 'html', url: artifactUrl(ctx.cfg.slug, repoPreviewDocId(id), v.main) } : v
   }
 
-  /** 旧的 text 主题（D-151 起只读）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；该版本不是 text 格式 / 副本不存在返回 null。 */
+  /** 旧的 text 正文（D-151 起只读）的原文全文：version 缺省 = 当前版本，给了历史版本号则读该版本；该版本不是 text 格式 / 副本不存在返回 null。 */
   async discussionTextTopic(windowId: WindowId, id: string, version?: number): Promise<string | null> {
     return (await this.h.requireBound(windowId).board.textTopic(id, version)) ?? null
   }
 
-  /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定讨论的 md / html 文档，按路径模糊匹配。 */
+  /** 主入口 @ 文件的补全（D-74 §4）：主工作分支上被 git 跟踪、可以绑定话题的 md / html 文档，按路径模糊匹配。 */
   async repoFileSearch(windowId: WindowId, query: string): Promise<RepoFileSearch> {
     return this.h.requireBound(windowId).repoDocs.searchFiles(query)
   }
 
   // ---------- 文件引用与预览（TK-488，只读，限定在项目主工作目录内） ----------
-  // 这里的根目录都是主工作目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./integration.ts
+  // 这里的根目录都是主工作目录（检出主工作分支的目录，本机看板 TK-47），不是仓库目录 repoPath：见 ./mainWorkDir.ts
 
   /**
    * 主工作目录的信息（界面据此显示正在浏览的目录与分支、识别文件引用的根目录）：主工作分支已经检出时是它所在的 worktree，
    * 还没有检出时是它应该在的位置（此时 exists = false）。界面不自己拼这个路径。
    */
-  async integrationDirInfo(windowId: WindowId): Promise<IntegrationDirInfo> {
+  async mainWorkDirInfo(windowId: WindowId): Promise<MainWorkDirInfo> {
     const ctx = this.h.requireBound(windowId)
-    const loc = await integrationLocationOfCtx(ctx)
+    const loc = await mainWorkDirLocationOfCtx(ctx)
     // 仓库目录也给真实路径：界面用它判断「是不是同一个目录」（dir 是真实路径， macOS 上 /tmp 与 /private/var 这类符号链接要归一）
     const repoPath = await realpath(ctx.cfg.repoPath).catch(() => ctx.cfg.repoPath)
     return { slug: ctx.cfg.slug, dir: loc.dir, branch: loc.branch, exists: loc.exists, repoPath }
@@ -208,7 +208,7 @@ export class SessionIoService {
     return root === undefined ? Object.fromEntries(paths.map((p) => [p, false])) : checkProjectFiles(root, paths)
   }
 
-  /** 文件预览；带上绑定了该文件的讨论（D-74）。主工作目录还没创建时抛错说明原因。 */
+  /** 文件预览；带上绑定了该文件的话题（D-74）。主工作目录还没创建时抛错说明原因。 */
   async filePreview(windowId: WindowId, path: string): Promise<FilePreview | null> {
     const ctx = this.h.requireBound(windowId)
     const root = await projectFileRoot(ctx)
@@ -258,7 +258,7 @@ export class SessionIoService {
   /** 在系统文件管理器中显示该文件。 */
   async fileReveal(windowId: WindowId, path: string): Promise<void> {
     const ctx = this.h.requireBound(windowId)
-    const f = await resolveProjectFile((await integrationLocationOfCtx(ctx)).dir, path)
+    const f = await resolveProjectFile((await mainWorkDirLocationOfCtx(ctx)).dir, path)
     if (!f) throw new Error('文件不存在')
     this.h.deps.host.revealPath?.(f.real)
   }
@@ -267,7 +267,7 @@ export class SessionIoService {
   async projectFileBaseDir(slug: string, docId: string): Promise<string | undefined> {
     const ctx = this.h.contexts.get(slug)
     if (!ctx || !docId.startsWith('file:')) return undefined
-    return projectFileBaseDir((await integrationLocationOfCtx(ctx)).dir, docId.slice('file:'.length))
+    return projectFileBaseDir((await mainWorkDirLocationOfCtx(ctx)).dir, docId.slice('file:'.length))
   }
 
   async listTasks(windowId: WindowId): Promise<Task[]> {
@@ -278,18 +278,18 @@ export class SessionIoService {
     const ctx = this.h.requireBound(windowId)
     let seq = 0
     const d = await ctx.board.replyDiscussion(id, USER, body, status, { answerIfNeedsUser: true, onSaved: (n) => (seq = n), ...(input ? { input } : {}) })
-    // 从主入口回复审查讨论，与在审查里提意见一样：之前点的「合入」作废
+    // 从主入口回复审查话题，与在审查里提意见一样：之前点的「合入」作废
     if (d.review)
       await ctx.reviews.withdraw(id).catch((e: unknown) => {
         const msg = e instanceof Error ? e.message : String(e)
         console.error(`[直改] 撤回 ${id} 的合入失败：`, msg)
         // 「合入」可能仍然有效，之后会被自动合入而用户不知道：告诉用户去审查里处理
-        this.h.reportWatchdog({ slug: ctx.cfg.slug, session: `${ctx.cfg.slug}-architect`, label: '直改的合入没有撤回', detail: `审查讨论 ${id} 的「合入」撤回失败（${msg}），它可能仍会被自动合入；你的回复已保存，请到审查里处理`, level: 'error' })
+        this.h.reportWatchdog({ slug: ctx.cfg.slug, session: `${ctx.cfg.slug}-architect`, label: '直改的合入没有撤回', detail: `审查话题 ${id} 的「合入」撤回失败（${msg}），它可能仍会被自动合入；你的回复已保存，请到审查里处理`, level: 'error' })
       })
     this.h.notifyDiscussionReplied(ctx, d, body, seq)
   }
 
-  // ---------- 审查讨论（D-122） ----------
+  // ---------- 审查话题（D-122） ----------
 
   reviewView(windowId: WindowId, id: string, version?: number, mode?: ReviewMode): Promise<ReviewView> {
     return this.h.requireBound(windowId).reviews.view(id, version, mode)
@@ -318,7 +318,7 @@ export class SessionIoService {
     return this.h.requireBound(windowId).reviews.runAction(id, action, version)
   }
 
-  /** 讨论已读状态快照（TK-306）。 */
+  /** 话题已读状态快照（TK-306）。 */
   async discussionReads(windowId: WindowId): Promise<DiscussionReads> {
     return this.h.requireBound(windowId).board.discussionReads()
   }
@@ -337,12 +337,12 @@ export class SessionIoService {
     await this.h.requireBound(windowId).board.setDiscussionPinned(id, USER, pinned)
   }
 
-  /** 改讨论状态；closed（作废）必须带原因，作为一条留言写入（TK-469）。 */
+  /** 改话题状态；closed（作废）必须带原因，作为一条留言写入（TK-469）。 */
   async setDiscussionStatus(windowId: WindowId, id: string, status: DiscussionStatus, reason?: string): Promise<void> {
     const board = this.h.requireBound(windowId).board
     if (status === 'closed') {
       const text = reason?.trim() ?? ''
-      if (text === '') throw new Error('关闭讨论必须填写原因')
+      if (text === '') throw new Error('关闭话题必须填写原因')
       await board.replyDiscussion(id, USER, `已关闭：${text}`, 'closed')
       return
     }

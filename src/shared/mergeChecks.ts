@@ -1,10 +1,11 @@
 import { DEFAULT_NIGHTLY_AT } from './fullTest'
+import { mergeCheckKeys } from './mergeCheckFields'
 import { isModelSlot, type ModelSlot } from './modelProfiles'
 import { filesPlaceholderQuoted, fillFiles } from './review/quickChange'
 import { globToRegExp } from './review/reviewDiff'
 
 /**
- * 合并前检查（D-81 q1 / TK-421）：项目设置里声明的检查命令与分档，渲染进 reviewer / worker 的提示词。
+ * 合并检查（D-81 q1 / TK-421）：项目设置里声明的检查命令与分档，渲染进 reviewer / worker 的提示词。
  * 没设置时提示词回退到「读仓库 CLAUDE.md 的『合并前必须通过的检查』」。
  */
 
@@ -73,7 +74,7 @@ export interface QuickChecks {
 }
 
 export interface MergeChecks {
-  /** 默认档：按顺序执行，任一失败即打回；至少一条（只设了直改检查或全量测试时可以为空 = 没有声明合并前检查） */
+  /** 默认档：按顺序执行，任一失败即打回；至少一条（只设了直改检查或全量测试时可以为空 = 没有声明合并检查） */
   commands: string[]
   /** 分档：按顺序匹配，第一个命中的档生效；都不命中用默认档 */
   tiers?: MergeCheckTier[]
@@ -127,11 +128,11 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
   if (input === undefined || input === null) return undefined
   if (!isObject(input)) throw new Error('合并检查必须是对象')
   const raw = migrateStressChecks(input) ?? input
-  checkKeys(raw, ['commands', 'tiers', 'full', 'verify', 'notes', 'quick'], '合并检查')
+  checkKeys(raw, mergeCheckKeys(), '合并检查')
   const L = MERGE_CHECK_LIMITS
   const quick = normalizeQuick(raw['quick'])
   const full = normalizeFullTest(raw['full'])
-  // 只设了直改检查或全量测试：默认命令可以为空（合并前检查仍按「没设置」处理）
+  // 只设了直改检查或全量测试：默认命令可以为空（合并检查仍按「没设置」处理）
   const noMerge = (quick !== undefined || full !== undefined) && ['tiers', 'verify', 'notes'].every((k) => raw[k] === undefined || raw[k] === null)
   const commands = lines(raw['commands'] ?? (noMerge ? [] : undefined), '合并检查的默认命令', L.commands, L.commandLength, noMerge)
   const out: MergeChecks = { commands }
@@ -143,7 +144,7 @@ export function normalizeMergeChecks(input: unknown): MergeChecks | undefined {
     const tiers = tiersRaw.map((t, i): MergeCheckTier => {
       const where = `合并检查第 ${i + 1} 个分档`
       if (!isObject(t)) throw new Error(`${where}必须是对象`)
-      checkKeys(t, ['name', 'when', 'commands'], where)
+      checkKeys(t, mergeCheckKeys('tiers'), where)
       const name = typeof t['name'] === 'string' ? t['name'].trim() : ''
       if (name === '') throw new Error(`${where}缺少名称`)
       if (name.length > L.tierName || /[\r\n\0]/.test(name)) throw new Error(`${where}的名称必须是单行且不超过 ${L.tierName} 字符`)
@@ -182,7 +183,7 @@ export function migrateStressChecks(raw: Record<string, unknown>): Record<string
 function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('全量测试必须是对象')
-  checkKeys(raw, ['commands', 'nightly', 'nightlyAt', 'autoRelease'], '全量测试')
+  checkKeys(raw, mergeCheckKeys('full'), '全量测试')
   const L = MERGE_CHECK_LIMITS
   const list = raw['commands']
   if (!Array.isArray(list) || list.length === 0) throw new Error('全量测试的命令至少要有一条')
@@ -190,7 +191,7 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
   const commands = list.map((c: unknown, i): FullTestCommand => {
     const where = `全量测试第 ${i + 1} 条命令`
     if (!isObject(c)) throw new Error(`${where}必须是对象`)
-    checkKeys(c, ['run', 'retry'], where)
+    checkKeys(c, mergeCheckKeys('full', 'commands'), where)
     const [run] = lines([c['run']], where, 1, L.commandLength, false)
     if (c['retry'] === undefined || c['retry'] === null || c['retry'] === '') return { run }
     const [retry] = lines([c['retry']], `${where}的重跑命令`, 1, L.commandLength, false)
@@ -210,7 +211,7 @@ function normalizeFullTest(raw: unknown): FullTestConfig | undefined {
 function normalizeVerify(raw: unknown): VerifyConfig | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('合并前验证必须是对象')
-  checkKeys(raw, ['enabled', 'required', 'groups', 'reference', 'slot'], '合并前验证')
+  checkKeys(raw, mergeCheckKeys('verify'), '合并前验证')
   const L = MERGE_CHECK_LIMITS
   const required = lines(raw['required'], '验证通过后仍要跑的命令', L.commands, L.commandLength, false)
   const list = raw['groups']
@@ -220,7 +221,7 @@ function normalizeVerify(raw: unknown): VerifyConfig | undefined {
   const groups = list.map((g: unknown, i): VerifyTestGroup => {
     const where = `合并前验证第 ${i + 1} 组测试`
     if (!isObject(g)) throw new Error(`${where}必须是对象`)
-    checkKeys(g, ['name', 'files', 'run'], where)
+    checkKeys(g, mergeCheckKeys('verify', 'groups'), where)
     const [name] = lines([g['name']], `${where}的名称`, 1, L.tierName, false)
     if (names.has(name)) throw new Error(`合并前验证的测试组重名：${name}`)
     names.add(name)
@@ -241,7 +242,7 @@ function normalizeVerify(raw: unknown): VerifyConfig | undefined {
 function normalizeQuick(raw: unknown): QuickChecks | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isObject(raw)) throw new Error('直改检查必须是对象')
-  checkKeys(raw, ['commands', 'testCommand', 'testFiles'], '直改检查')
+  checkKeys(raw, mergeCheckKeys('quick'), '直改检查')
   const L = MERGE_CHECK_LIMITS
   const commands = lines(raw['commands'] ?? [], '直改检查', L.commands, L.commandLength, true)
   const test = raw['testCommand'] ?? ''
@@ -299,10 +300,10 @@ function checksBody(mc: MergeChecks): string {
 }
 
 const NOT_DECLARED_REVIEWER =
-  '本项目**未声明**合并前检查：读仓库 `CLAUDE.md`（根目录及相关子目录）里的「合并前必须通过的检查」一节，按它执行；仍然没有就只做合并、不跑检查，并在 `merge_result` 的 `note` 里注明「项目未声明合并前检查，未跑检查」。'
+  '本项目**未声明**合并检查：读仓库 `CLAUDE.md`（根目录及相关子目录）里的「合并前必须通过的检查」一节，按它执行；仍然没有就只做合并、不跑检查，并在 `merge_result` 的 `note` 里注明「项目未声明合并检查，未跑检查」。'
 
 const NOT_DECLARED_WORKER =
-  '本项目**未声明**合并前检查：按仓库 `CLAUDE.md` 里的「合并前必须通过的检查」在任务分支上先跑一遍；没有这一节就按仓库惯例跑 lint 和测试。'
+  '本项目**未声明**合并检查：按仓库 `CLAUDE.md` 里的「合并前必须通过的检查」在任务分支上先跑一遍；没有这一节就按仓库惯例跑 lint 和测试。'
 
 /** 打开合并前验证后，worker 提交前要跑什么。 */
 function verifySection(mc: MergeChecks, v: VerifyConfig): string {
@@ -316,16 +317,16 @@ function verifySection(mc: MergeChecks, v: VerifyConfig): string {
 }
 
 /**
- * 提示词里的「## 合并前检查（项目设置）」一节（以 `\n` 开头，便于直接拼接）。
- * reviewer：在自己 worktree 的临时分支上按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
+ * 提示词里的「## 合并检查（项目设置）」一节（以 `\n` 开头，便于直接拼接）。
+ * reviewer：在自己 worktree 的合并临时分支上按档执行、任一失败即打回；worker：提交 merge_request 前在任务分支上先跑同样的检查。
  */
 export function mergeChecksSection(mc: MergeChecks | undefined, audience: 'reviewer' | 'worker', byApp = false): string {
-  const head = '\n## 合并前检查（项目设置）\n\n'
+  const head = '\n## 合并检查（项目设置）\n\n'
   if (!mc || mc.commands.length === 0) return `${head}${audience === 'reviewer' ? NOT_DECLARED_REVIEWER : NOT_DECLARED_WORKER}\n`
   if (audience === 'worker' && byApp && mc.verify?.enabled) return `${head}${verifySection(mc, mc.verify)}\n`
   const lead =
     audience === 'reviewer'
-      ? '本项目在项目设置里声明了合并前检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'
+      ? '本项目在项目设置里声明了合并检查，**以本节为准**（仓库 `CLAUDE.md` 里的同类说明与本节冲突时，以本节为准）。在你的 worktree 的合并临时分支上（合并已暂存）按选中的档**按顺序**执行，任一命令失败即打回。'
       : (byApp ? 'app' : 'reviewer') + ' 合并前会按下面的检查执行，任一失败即打回。提交 `merge_request` 之前，先在自己的任务分支上按同样的分档跑一遍，全部通过再提交。'
   return `${head}${lead}\n\n${checksBody(mc)}\n`
 }

@@ -95,7 +95,7 @@ describe('搬目录', () => {
     expect([created, setups, await phase()]).toEqual([['merge'], [], 'ready'])
   })
 
-  it('有进程在用、有未提交改动、停在临时分支上：都不搬，继续用原来的；原因只记一次，解除后再搬', async () => {
+  it('有进程在用、有未提交改动、停在合并临时分支上：都不搬，继续用原来的；原因只记一次，解除后再搬', async () => {
     await withDeps()
     const m = boot()
     busy = '有进程在用这个目录（pid 1）'
@@ -215,7 +215,7 @@ describe('依赖变了或上次初始化失败就重装', () => {
     expect(setups).toEqual(['merge', 'merge'])
   })
 
-  it('有未提交的改动、停在临时分支上：不动目录，下次再装', async () => {
+  it('有未提交的改动、停在合并临时分支上：不动目录，下次再装', async () => {
     await boot().prepare()
     await commit('package.json')
     await fs.writeFile(path.join(at('merge'), 'a.txt'), '改了\n')

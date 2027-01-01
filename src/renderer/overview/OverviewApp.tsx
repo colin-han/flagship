@@ -275,7 +275,7 @@ function BackgroundBanner({ projects, busySlug, onOpen, onStop }: { projects: re
     <div className="overview-background" data-testid="overview-background">
       <div className="overview-background-title">
         后台运行中 <span className="count">{projects.length}</span>
-        <span className="overview-background-hint">窗口已关闭，agent、派单、Monitor、scheduler 仍在运行</span>
+        <span className="overview-background-hint">窗口已关闭，agent、派单、Monitor、计划任务仍在运行</span>
       </div>
       <div className="overview-background-row">
         {projects.map((p) => {
@@ -410,7 +410,7 @@ function MasonryGrid({ keys, render }: { keys: readonly string[]; render(key: st
 /** Monitor 运行状态的中文（卡片「Monitor 与计划任务」分组）。 */
 const MONITOR_STATE_TEXT: Record<MonitorView['status']['state'], string> = { starting: '启动中', running: '运行中', backoff: '重试中', failed: '出错', stopped: '已停止' }
 
-/** scheduler 下次触发的相对时间：「下次 xx 后」，已到点显示「即将触发」。 */
+/** 计划任务下次触发的相对时间：「下次 xx 后」，已到点显示「即将触发」。 */
 const nextRunText = (iso: string, now: number): string => {
   const ms = Date.parse(iso) - now
   return ms <= 0 ? '即将触发' : `${formatWait(ms)}后`
@@ -553,14 +553,14 @@ function QuotaMeter({ label, w, now, testid }: { label: string; w: QuotaWindow |
 }
 
 /**
- * Roadmap 进度条（TK-258）：每个阶段一段（等宽），段首是节点（圆点），节点下标注「P-n 标题」；
+ * 路线图进度条（TK-258）：每个阶段一段（等宽），段首是节点（圆点），节点下标注「P-n 标题」；
  * done 整段填满，active 按 已收尾/总数 部分填充并在末端标「当前」，planned 留空。点击节点或分段跳到该阶段。
  */
 function RoadmapBar({ roadmap, onJump }: { roadmap: OverviewProject['roadmap']; onJump(ref: string): void }): React.JSX.Element {
   return (
     <div className="overview-roadmap" data-testid="overview-roadmap">
       <div className="roadmap-summary" data-testid="roadmap-summary">
-        <span className="roadmap-summary-title">Roadmap</span>
+        <span className="roadmap-summary-title">路线图</span>
         <span className="roadmap-summary-text">{roadmapSummary(roadmap)}</span>
       </div>
       <div className="roadmap-track">

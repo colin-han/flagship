@@ -164,7 +164,7 @@ export class TriageBridge {
    * 用户输入。seq 是该输入的 user_input 事件编号：注入时首行带 `[input #seq]`，
    * triage 转发后用 route_note(inputSeq) 把转发记录关联回这条输入。
    * mentions 是 app 解析出的 @ 指名会话：首行追加 `[to: a, b]`，triage 只照此原样转发、不判断收件人。
-   * configTargets 是被 @ 的 Monitor / scheduler（TK-149）：首行追加 `[调整 Monitor <名>]`，收件人里已含 architect，由它按用户要求调整对象本身。
+   * configTargets 是被 @ 的 Monitor / 计划任务（TK-149）：首行追加 `[调整 Monitor <名>]`，收件人里已含 Architect，由它按用户要求调整对象本身。
    * attachments 是随消息发送的图片：正文之后追加「附件：」小节（`[Image #n] 绝对路径`），triage 原样转发。
    */
   userInput(text: string, seq?: number, mentions: readonly string[] = [], attachments?: readonly Attachment[], configTargets: readonly ConfigTarget[] = []): void {

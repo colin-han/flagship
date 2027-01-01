@@ -45,7 +45,7 @@ describe('题目与答案的映射', () => {
 })
 
 describe('QuestionBridge（接管 ask_user_question）', () => {
-  it('没有相关讨论：新建「确认」讨论；等待窗口内作答直接 resolve，之后的中止被忽略', async () => {
+  it('没有相关话题：新建「确认」话题；等待窗口内作答直接 resolve，之后的中止被忽略', async () => {
     const { bridge, board, tracked, late } = setup()
     const ctl = new AbortController()
     const pending = bridge.ask({ sessionId: S1, workspaceId: 'ws', questions: QS, callId: 'call-1', signal: ctl.signal })
@@ -75,7 +75,7 @@ describe('QuestionBridge（接管 ask_user_question）', () => {
     expect(tracked.get('call-2')?.status).toBe('answered')
   })
 
-  it('迟到回复被会话拒绝：答复照写进讨论，提问回到 continued 可重试', async () => {
+  it('迟到回复被会话拒绝：答复照写进话题，提问回到 continued 可重试', async () => {
     const { bridge, tracked, board } = setup(async () => false)
     const ctl = new AbortController()
     void bridge.ask({ sessionId: S1, workspaceId: 'ws', questions: QS, callId: 'call-3', signal: ctl.signal }).catch(() => undefined)
@@ -87,7 +87,7 @@ describe('QuestionBridge（接管 ask_user_question）', () => {
     expect((await board.get('D-1')).body).toContain('flagship-form-answer')
   })
 
-  it('legacy 阻塞版（没有 callId）被中止：标 dropped，之后作答只写讨论', async () => {
+  it('legacy 阻塞版（没有 callId）被中止：标 dropped，之后作答只写话题', async () => {
     const { bridge, tracked } = setup()
     const ctl = new AbortController()
     void bridge.ask({ sessionId: S1, workspaceId: 'ws', questions: QS, signal: ctl.signal }).catch(() => undefined)
@@ -98,7 +98,7 @@ describe('QuestionBridge（接管 ask_user_question）', () => {
     expect(result).toEqual({ delivered: 'none' })
   })
 
-  it('续在会话最近操作过的未定论讨论里；问题里写了 D-n 则续在它里面', async () => {
+  it('续在会话最近操作过的未定论话题里；问题里写了 D-n 则续在它里面', async () => {
     const { bridge, board, focus, tracked } = setup()
     await board.create({ title: '旧讨论', body: '主题', needsUser: false, createdBy: S1 })
     await board.create({ title: '另一个', body: '主题', needsUser: false, createdBy: S1 })
@@ -120,7 +120,7 @@ describe('QuestionBridge（接管 ask_user_question）', () => {
     await expect(bridge.answer('ws', 'D-1', 'entry-0', { q1: { picked: [0], text: '' } }, '', 'session-other')).rejects.toThrow('另一个会话')
   })
 
-  it('用户在 DSH 原生卡片里答了迟到的提问：讨论里同步记一条；自己送回的不重复记', async () => {
+  it('用户在 DSH 原生卡片里答了迟到的提问：话题里同步记一条；自己送回的不重复记', async () => {
     const { bridge, tracked, board } = setup()
     const ctl = new AbortController()
     void bridge.ask({ sessionId: S1, workspaceId: 'ws', questions: QS, callId: 'c-n', signal: ctl.signal }).catch(() => undefined)

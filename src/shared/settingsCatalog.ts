@@ -66,9 +66,9 @@ const THRESHOLD_ITEMS: SettingItem[] = WATCHDOG_FIELDS.map((w) => ({
 }))
 
 export const ITEMS: readonly SettingItem[] = [
-  { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复讨论、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
+  { id: 'notifications', section: 'general', label: '系统通知', hint: '待回复话题、合并失败、会话异常时发 macOS 通知', fields: ['notifications'], keys: ['notifications'] },
   { id: 'showActivity', section: 'general', label: '显示成员正在做什么', hint: '成员忙碌时用官方 Claude 的 Haiku 总结最近活动，显示在左栏名字下面；每个成员最多每分钟一次，每次约 0.0004 美元（全员持续忙碌时每天最多约 0.3 美元，走订阅时消耗额度）。发送的内容只有会话说的话、操作说明与文件名，不含你的输入原文、命令与输出、文件内容', fields: ['showActivity'], keys: ['showActivity'], words: ['haiku', '活动', 'activity'] },
-  { id: 'coordinator', section: 'general', label: '协调者', hint: '不属于任何项目的助手，能查所有项目的任务、讨论、会话和资源，回答你的问题；对项目只读，看不到代码和密钥。只在你找它时启动，费用在状态窗口单独列出。打开后在总览窗口和项目窗口左栏底部可以找到它；关闭后对话和 memory 保留', fields: ['coordinator'], keys: ['coordinator', 'coordinatorSlot'], words: ['跨项目', 'coordinator', 'memory', '记忆'] },
+  { id: 'coordinator', section: 'general', label: '协调者', hint: '不属于任何项目的助手，能查所有项目的任务、话题、会话和资源，回答你的问题；对项目只读，看不到代码和密钥。只在你找它时启动，费用在状态窗口单独列出。打开后在总览窗口和项目窗口左栏底部可以找到它；关闭后对话和 memory 保留', fields: ['coordinator'], keys: ['coordinator', 'coordinatorSlot'], words: ['跨项目', 'coordinator', 'memory', '记忆'] },
   { id: 'coordinatorResources', section: 'resources', label: '由协调者安排资源', hint: '要先打开「通用」里的「协调者」。已批准的独占申请和互斥资源，由协调者决定什么时候给、先给谁；它不能越过独占时段，也不能收回已经给出的资源。关闭后立即恢复原来的规则', fields: ['coordinatorResources'], keys: ['coordinatorResources'], words: ['独占', '互斥', '调度', '资源'] },
   { id: 'preventIdleSleep', section: 'general', label: '阻止空闲休眠', hint: '有未完成任务时不让 Mac 进入空闲休眠（离开电脑一段时间后自动睡眠），团队才能在你离开时继续干活；合上笔记本盖子仍会休眠，无法阻止；左栏底部显示 ☕', fields: ['preventIdleSleep'], keys: ['preventIdleSleep'], words: ['睡眠', 'sleep'] },
   { id: 'sleepGuardNotBeforeHours', section: 'general', label: '暂停任务不计入的时长（小时）', hint: '设了「不早于」时间的暂停任务，距开始还有这么久以上就不算未完成，不会因它阻止休眠', fields: ['sleepGuardNotBeforeHours'], keys: ['sleepGuardNotBeforeHours'], words: ['休眠'] },
@@ -81,11 +81,11 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'coserImport', section: 'models', tab: 'provider', label: '从 coser 导入', hint: '导入 ~/.config/coser/profiles 下的配置', fields: [], keys: ['coser'], words: ['profile', '导入'] },
   { id: 'modelLimits', section: 'models', tab: 'provider', label: '模型窗口、context 上限与价格', hint: '在各 Model Provider 卡片里按模型编辑模型窗口（模型实际能装多少 token，不触发压缩）与价格，一行一个模型；空 = 恢复默认', fields: [], keys: ['contextWindow', 'costPrices'], words: ['模型窗口', '上下文', 'context', '上限', '价格', '价目', 'token', '成本', 'GLM'] },
 
-  { id: 'triageRouter', section: 'sessions', label: 'triage 路由', hint: '用户输入由谁选收件人：Haiku 会话（triage，现状）或 Jev。选 Jev 后，输入原文和看板任务标题会发送给第三方服务 TypeSafe（所有项目）；置信度不够、出错或超时时仍交给 triage 会话；带 @ / 阶段 / 文档 / 讨论 / 任务 / 回复 / skill 标记的输入不调用 Jev。需要在「高级」里配置 Jev API key', fields: ['triageRouter', 'jevConfidence'], keys: ['triageRouter', 'jevConfidence'], words: ['jev', 'haiku', 'typesafe', '分诊', '路由', '置信度', '阈值'] },
+  { id: 'triageRouter', section: 'sessions', label: 'triage 路由', hint: '用户输入由谁选收件人：Haiku 会话（triage，现状）或 Jev。选 Jev 后，输入原文和看板任务标题会发送给第三方服务 TypeSafe（所有项目）；置信度不够、出错或超时时仍交给 triage 会话；带 @ / 阶段 / 文档 / 话题 / 任务 / 回复 / skill 标记的输入不调用 Jev。需要在「高级」里配置 Jev API key', fields: ['triageRouter', 'jevConfidence'], keys: ['triageRouter', 'jevConfidence'], words: ['jev', 'haiku', 'typesafe', '分诊', '路由', '置信度', '阈值'] },
   { id: 'autoRestartStaleSessions', section: 'sessions', label: '空闲时自动重启过期会话', hint: '提示词已更新的会话，空闲 ≥ 1 分钟且 2 分钟内没人在其终端键入时自动重启；关闭后保留「需重启」提示与手动重启入口', fields: ['autoRestartStaleSessions'], keys: ['autoRestartStaleSessions'] },
   { id: 'backgroundStatusLine', section: 'sessions', label: '后台会话显示状态栏', hint: '默认关闭：状态栏每次刷新都会拉起一串进程，而后台会话只有打开终端才看得到', fields: ['backgroundStatusLine'], keys: ['backgroundStatusLine'], words: ['statusline'] },
   { id: 'disabledPlugins', section: 'advanced', label: '会话禁用的插件', hint: '一行一个 name@marketplace；只影响 Flagship 启动的会话，不改 ~/.claude/settings.json；清空 = 不禁用任何插件', fields: ['disabledPlugins'], keys: ['disabledSessionPlugins'], words: ['plugin'] },
-  { id: 'agentGrants', section: 'sessions', label: 'agent 免确认授权', hint: 'architect 修改本项目配置的 R1 请求，确认时勾选「30 分钟内同类不再确认」后生效；会话或 app 重启后失效，可在这里提前撤销', fields: [], keys: ['agentGrants'], words: ['agent 操控', '确认', '授权', 'R1', 'flagship_'] },
+  { id: 'agentGrants', section: 'sessions', label: 'agent 免确认授权', hint: 'Architect 修改本项目配置的 R1 请求，确认时勾选「30 分钟内同类不再确认」后生效；会话或 app 重启后失效，可在这里提前撤销', fields: [], keys: ['agentGrants'], words: ['agent 操控', '确认', '授权', 'R1', 'flagship_'] },
   { id: 'claudePath', section: 'advanced', label: 'claude 路径', hint: '留空 = 自动查找', fields: ['claudePath'], keys: ['claudePath'], words: ['可执行文件'] },
 
   { id: 'runMode', section: 'tasks', label: '运行模式', hint: '决定各档位（H / M / L）的 worker 能接哪些难度级别的任务，见下表；对所有项目生效，切换后下一轮派单起生效，执行中的任务不收回', fields: ['runMode'], keys: ['runMode'], words: ['贫穷', '省成本', '效率', '模式', '档位', '级别'] },
@@ -97,7 +97,7 @@ export const ITEMS: readonly SettingItem[] = [
   { id: 'signing', section: 'advanced', label: '代码签名', hint: '证书签名的版本更新后不会重新弹权限确认；ad-hoc 签名会', fields: [], keys: ['signing', 'codesign'], words: ['证书', 'ad-hoc', 'adhoc', '钥匙串', '权限', '签名'] },
   { id: 'selfProject', section: 'advanced', label: 'app 自身对应的项目', hint: '自动更新与一键发布以这个项目为准', fields: ['selfProject'], keys: ['selfProject'] },
 
-  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：同一个讨论、任务、计划任务、Monitor 或阶段的消息合成一组；其余的，你的一条输入和 agent 对它的回应排成一组。有新消息时整组移到底部。时间线：消息按时间顺序排列。不属于任何对象、也没有关联到输入的消息两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
+  { id: 'mainEntryView', section: 'appearance', label: '主入口显示方式', hint: '对话分组（默认）：同一个话题、任务、计划任务、Monitor 或阶段的消息合成一组；其余的，你的一条输入和 agent 对它的回应排成一组。有新消息时整组移到底部。时间线：消息按时间顺序排列。不属于任何对象、也没有关联到输入的消息两种方式下都按时间排列。切换后立即生效', fields: ['mainEntryView'], keys: ['mainEntryView'], words: ['主入口', '时间线', '对话', '分组', '显示', 'T2'] },
   { id: 'fontSize', section: 'appearance', label: '终端字号', hint: undefined, fields: ['fontSize'], keys: ['terminal', 'fontSize'], words: ['字号', '字体', '终端'] },
   { id: 'lineHeight', section: 'appearance', label: '终端行高', hint: undefined, fields: ['lineHeight'], keys: ['terminal', 'lineHeight'], words: ['行高', '终端'] },
 

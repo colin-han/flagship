@@ -1,7 +1,7 @@
 import { diffTexts, inlineDiff, splitLines, type InlineDiff, type Range } from './lineDiff'
 import type { ReviewFile, ReviewFileInfo, ReviewGroup } from './types'
 
-/** 「审查」讨论的分组、显示行、折叠与两版之间的差异（docs/requirements/quick-change.md §3 / §4）。纯函数。 */
+/** 「审查」话题的分组、显示行、折叠与两版之间的差异（docs/requirements/quick-change.md §3 / §4）。纯函数。 */
 
 /** 单元测试文件的常见写法（glob，相对仓库根目录；`**` 匹配任意多层目录，含零层）。 */
 export const DEFAULT_TEST_PATTERNS: readonly string[] = ['**/*.test.*', '**/*.spec.*', '**/*_test.*', '**/test_*.py', '**/__tests__/**', '**/tests/**', '**/src/test/**']

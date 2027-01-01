@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { GitSessionEntry, NestedRepoStatus, RepoStatus } from '@shared/git'
+import type { GitSessionEntry, SubRepoStatus, RepoStatus } from '@shared/git'
 import { useStore } from '../store'
 import { useNow } from '../useNow'
 import {
@@ -78,7 +78,7 @@ function Row({ refId, name, s, tone, badge, nested, children }: { refId: string;
 
 function SessionRows({ e }: { e: GitSessionEntry }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const nested: NestedRepoStatus[] = e.status.nested
+  const nested: SubRepoStatus[] = e.status.subRepos
   const tone = entryTone(e)
   const badge = e.cwdKind === 'integration' && isDirty(e.status.counts) ? '应保持干净' : undefined
   return (

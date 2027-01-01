@@ -13,7 +13,7 @@ export type BoardMenuAction =
   | { type: 'pin'; id: string; pinned: boolean }
   | { type: 'set-status'; id: string; status: DiscussionStatus }
   | { type: 'start-now'; id: string }
-  /** 讨论标为已读 / 未读（TK-306） */
+  /** 话题标为已读 / 未读（TK-306） */
   | { type: 'mark-read'; id: string; read: boolean }
   /** 把一段文字引用进回复框 / 留言框（草稿里追加 `> ` 引用） */
   | { type: 'quote'; text: string }
@@ -53,7 +53,7 @@ function copyItems(markdown: string, prefix = ''): BoardMenuItem[] {
   ]
 }
 
-/** 讨论详情里的主题卡片；改过的多一个「查看修改记录」。 */
+/** 话题详情里的正文卡片；改过的多一个「查看修改记录」。 */
 export function discussionTopicItems(input: { body: string; edited: boolean }): BoardMenuItem[] {
   const md = stripForm(input.body).trim()
   const items = [...copyItems(md), { key: 'quote', label: '引用回复', action: { type: 'quote', text: md } satisfies BoardMenuAction }]
@@ -71,7 +71,7 @@ export function copyValueItems(label: string, value: string): BoardMenuItem[] {
   return [{ key: 'copy-value', label: `拷贝${label}`, action: { type: 'copy', text: value } }]
 }
 
-/** 右栏讨论行：打开、Pin / 取消 Pin、标为已读 / 未读（传入已读信息时）、改状态（当前状态不列；审查讨论的状态随提交意见 / 合入变化，不在这里改）、拷贝编号。 */
+/** 右栏话题行：打开、Pin / 取消 Pin、标为已读 / 未读（传入已读信息时）、改状态（当前状态不列；审查话题的状态随提交意见 / 合入变化，不在这里改）、拷贝编号。 */
 export function discussionRowItems(d: Pick<Discussion, 'id' | 'status' | 'pinned' | 'review'>, read?: { hasAgentMessage: boolean; unread: boolean }): BoardMenuItem[] {
   return [
     { key: 'open', label: '打开', action: { type: 'open', ref: d.id } },
@@ -92,10 +92,10 @@ export function taskRowItems(t: Pick<Task, 'id' | 'title'>, wait?: Pick<TaskWait
   return items
 }
 
-/** 右栏阶段行：打开 Roadmap、拷贝编号。 */
+/** 右栏阶段行：打开路线图、拷贝编号。 */
 export function phaseRowItems(phaseId: string, roadmapRef: string): BoardMenuItem[] {
   return [
-    { key: 'open', label: '打开 Roadmap', action: { type: 'open', ref: roadmapRef } },
+    { key: 'open', label: '打开路线图', action: { type: 'open', ref: roadmapRef } },
     { key: 'copy-id', label: '拷贝编号', action: { type: 'copy', text: phaseId }, separator: true }
   ]
 }

@@ -30,13 +30,13 @@ export function mentionTrigger(text: string, caret: number): MentionTrigger | nu
   return { start: before.length - m[2].length - 1, query: m[2] }
 }
 
-/** 候选分组：会话 / Monitor / Scheduler（@ 后两者时消息交给 architect 调整它们，TK-149） */
+/** 候选分组：会话 / Monitor / 计划任务（@ 后两者时消息交给 Architect 调整它们，TK-149） */
 export type MentionKind = 'session' | ConfigTarget['kind'] | MentionObjectKind
 
 /** 每个对象分组最多列出的候选数 */
 export const MAX_PER_OBJECT_GROUP = 8
 
-export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', monitor: 'Monitor', scheduler: 'Scheduler', discussion: '讨论', task: '任务', phase: '阶段', file: '文件' }
+export const MENTION_GROUP_LABEL: Record<MentionKind, string> = { session: '会话', monitor: 'Monitor', scheduler: '计划任务', discussion: '话题', task: '任务', phase: '阶段', file: '文件' }
 
 export interface MentionCandidate {
   kind: MentionKind
@@ -45,7 +45,7 @@ export interface MentionCandidate {
   status: SessionRuntime['status']
   /** 附加说明（如 worker 档位） */
   summary?: string
-  /** 对象候选（讨论 / 任务 / 阶段）的标题，参与模糊匹配 */
+  /** 对象候选（话题 / 任务 / 阶段）的标题，参与模糊匹配 */
   title?: string
   /** 显示名与编号（`W-n` / `M-n` / `S-n` / `D-n` / `TK-n` / `P-n`，D-56、TK-294）：列表按 `显示名 (编号) - 描述` 显示，搜索匹配三者；选中后插入标签 `@显示名 (编号)`，提交时序列化为 `@编号`。infra 会话没有编号，只用角色名 */
   display?: string
@@ -73,7 +73,7 @@ const ROLE_DUTY: Record<string, string> = {
   architect: '需求讨论与任务拆解'
 }
 
-/** 会话候选的描述：infra 写职责；worker / architect 写档位（或 architect 的职责）与当前状态。 */
+/** 会话候选的描述：infra 写职责；worker / Architect 写档位（或 Architect 的职责）与当前状态。 */
 function sessionDescription(tier: string | undefined, status: SessionRuntime['status'], role: string): string {
   const first = tier ?? (role === 'architect' ? ROLE_DUTY.architect : roleGroup(role) === 'infra' ? ROLE_DUTY[role] : undefined)
   return [first, SESSION_STATUS_LABEL[status]].filter((x): x is string => !!x).join(' · ')
@@ -81,7 +81,7 @@ function sessionDescription(tier: string | undefined, status: SessionRuntime['st
 
 const num = (id: string): number => Number(id.replace(/\D/g, '')) || 0
 
-/** 对象候选：讨论（进行中在前、已定论在后）、任务（未收尾在前）、阶段（进行中 / 未来期在前）；组内编号大的在前。 */
+/** 对象候选：话题（进行中在前、已定论在后）、任务（未收尾在前）、阶段（进行中 / 未来期在前）；组内编号大的在前。 */
 export function objectCandidates(o: MentionObjects): MentionCandidate[] {
   const out: MentionCandidate[] = []
   const byNum = <T extends { id: string }>(a: T, b: T): number => num(b.id) - num(a.id)
@@ -104,7 +104,7 @@ export function objectCandidates(o: MentionObjects): MentionCandidate[] {
 }
 
 /**
- * 候选列表：会话组（不含 Monitor 对应的会话，避免同一个 Monitor 出现两次）+ Monitor 组 + Scheduler 组（已归档的不列）。
+ * 候选列表：会话组（不含 Monitor 对应的会话，避免同一个 Monitor 出现两次）+ Monitor 组 + 计划任务组（已归档的不列）。
  * monitorRoles：未归档与已归档 Monitor 的会话角色名；monitors / schedulers 为各自的列表。
  */
 export function toCandidates(
@@ -132,7 +132,7 @@ export function toCandidates(
       }
     })
   for (const w of monitors.filter((x) => !x.config.archived).sort((a, b) => a.name.localeCompare(b.name))) {
-    out.push({ kind: 'monitor', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: w.summary || '交 architect 调整', ...(w.config.monitorId !== undefined ? { display: w.config.displayName || monitorRef(w.config.monitorId), ref: monitorRef(w.config.monitorId) } : {}) })
+    out.push({ kind: 'monitor', role: w.name, name: w.sessionName, status: sessions.find((s) => s.role === w.name)?.status ?? 'offline', summary: w.summary || '交 Architect 调整', ...(w.config.monitorId !== undefined ? { display: w.config.displayName || monitorRef(w.config.monitorId), ref: monitorRef(w.config.monitorId) } : {}) })
   }
   for (const s of schedulers.filter((x) => !x.archived)) {
     out.push({ kind: 'scheduler', role: s.name, name: s.id, status: 'offline', display: s.name || s.id, ref: s.id, summary: [cronToText(s.cron ?? ''), s.task?.title ?? s.title].filter((x) => x).join(' · ') })
@@ -143,7 +143,7 @@ export function toCandidates(
 
 const KIND_RANK: Record<MentionKind, number> = { session: 0, monitor: 1, scheduler: 2, discussion: 3, task: 4, phase: 5, file: 6 }
 
-/** 过滤并排序：先按分组（会话 → Monitor → Scheduler）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
+/** 过滤并排序：先按分组（会话 → Monitor → 计划任务）；组内前缀匹配先于子串匹配；会话里 worker 在前、infra 在后，其余保持原顺序。 */
 export function filterCandidates(all: MentionCandidate[], query: string): MentionCandidate[] {
   const q = query.toLowerCase()
   const rank = (c: MentionCandidate): number | null => {
@@ -180,7 +180,7 @@ export const newFileCandidateLabel = (path: string): string => `新建文档 ${p
 
 /**
  * 文件候选（D-74 §4）：来自主进程的文件索引搜索，已按匹配度排好序，不再在渲染端过滤。
- * 条目带类型标签「文档」；已绑定讨论的文件显示 `D-n` 与讨论状态；输入像合法路径但文件不存在时末尾给「新建文档 <路径>」。
+ * 条目带类型标签「文档」；已绑定话题的文件显示 `D-n` 与话题状态；输入像合法路径但文件不存在时末尾给「新建文档 <路径>」。
  */
 export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[] {
   if (!search) return []
@@ -194,7 +194,7 @@ export function fileCandidates(search: RepoFileSearch | null): MentionCandidate[
     ref: f.path,
     summary: ['文档', ...(f.discussion ? [`${f.discussion.id} · ${DISCUSSION_STATUS_LABEL[f.discussion.status]}`] : [])].join(' · ')
   }))
-  if (search.create) out.push({ kind: 'file', role: search.create, name: search.create, status: 'offline', title: newFileCandidateLabel(search.create), display: newFileCandidateLabel(search.create), ref: search.create, summary: '创建讨论并绑定该文件' })
+  if (search.create) out.push({ kind: 'file', role: search.create, name: search.create, status: 'offline', title: newFileCandidateLabel(search.create), display: newFileCandidateLabel(search.create), ref: search.create, summary: '创建话题并绑定该文件' })
   return out
 }
 
@@ -262,7 +262,7 @@ export function tokenBeforeCaret(text: string, caret: number, tokens: Iterable<s
 const escapeMd = (s: string): string => s.replace(/[\\`*_{}[\]()<>#+!|~]/g, '\\$&')
 
 /**
- * 时间线 / 讨论里渲染用户消息：把 `@W-1` / `@M-1` / `@S-1` 显示成加粗的 `@显示名 (W-1)`，显示名取当前值；
+ * 时间线 / 话题里渲染用户消息：把 `@W-1` / `@M-1` / `@S-1` 显示成加粗的 `@显示名 (W-1)`，显示名取当前值；
  * 查不到的编号（已删除、不在本项目）和没有显示名（显示名就是编号）的原样保留。
  */
 export function decorateMentions(text: string, displayOf: (id: string) => string | undefined): string {

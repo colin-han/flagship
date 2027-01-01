@@ -780,7 +780,7 @@ describe('会话 context 占用 (TK-54)', () => {
     const find = async (role: string) => (await controller.getSessions(1)).find((s) => s.role === role)
     await controller.refreshContext()
     expect((await find('worker-1'))?.actualModel).toBe('claude-sonnet-5-5')
-    // 配置为 haiku / opus 的会话（triage / architect 等）与真实的 sonnet 不符 → 报；同一真实模型再刷新不重复
+    // 配置为 haiku / opus 的会话（triage / Architect 等）与真实的 sonnet 不符 → 报；同一真实模型再刷新不重复
     await vi.waitFor(async () => expect((await mismatches()).some((t) => t.includes('claude-sonnet-5-5'))).toBe(true), { timeout: 10_000 })
     await controller.refreshContext()
     await controller.refreshContext()
@@ -1113,7 +1113,7 @@ describe('用户输入注入 triage (TK-22)', () => {
   })
 })
 
-describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
+describe('@ 话题 / 任务 / 阶段后发送 (TK-230)', () => {
   async function ready(): Promise<NonNullable<Awaited<ReturnType<typeof controller.resolveMcp>>>> {
     await controller.openProject(1, 'alpha')
     await watchTerminal('bg-alpha-triage')
@@ -1123,7 +1123,7 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     return ctx
   }
 
-  it('讨论：以用户身份回复（needs-user → answered），时间线记一条带 targetRef 的 user_input，不经 triage 分诊', async () => {
+  it('话题：以用户身份回复（needs-user → answered），时间线记一条带 targetRef 的 user_input，不经 triage 分诊', async () => {
     const ctx = await ready()
     const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
     await controller.sendToObject(1, 'discussion', d.id, '我的回答')
@@ -1146,7 +1146,7 @@ describe('@ 讨论 / 任务 / 阶段后发送 (TK-230)', () => {
     await expect(controller.sendToObject(1, 'task', t.id, '再改一下')).rejects.toThrow('留言已关闭')
   })
 
-  it('阶段：消息交 architect，首行 [关于阶段 P-n]；编号类型不符报错', async () => {
+  it('阶段：消息交 Architect，首行 [关于阶段 P-n]；编号类型不符报错', async () => {
     const ctx = await ready()
     const p = await ctx.board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
     await controller.sendToObject(1, 'phase', p.id, '把目标改成稳定性优先')
@@ -1236,8 +1236,8 @@ describe('resolveMcp 不依赖窗口', () => {
   })
 })
 
-describe('讨论"已回答"状态 (TK-71)', () => {
-  it('用户在等待回答的讨论里回复 → 已回答（不发通知）；显式状态优先；agent 回复不触发', async () => {
+describe('话题"已回答"状态 (TK-71)', () => {
+  it('用户在等待回答的话题里回复 → 已回答（不发通知）；显式状态优先；agent 回复不触发', async () => {
     await controller.openProject(1, 'alpha')
     const ctx = await controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
     const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
@@ -1257,7 +1257,7 @@ describe('讨论"已回答"状态 (TK-71)', () => {
 describe('系统通知 (D4)', () => {
   const mcpCtx = (): ReturnType<typeof controller.resolveMcp> => controller.resolveMcp('alpha', 'alpha-architect', 'tok-alpha-architect')
 
-  it('讨论变为 needs-user、合并被驳回、会话失败各触发一次通知', async () => {
+  it('话题变为 needs-user、合并被打回、会话失败各触发一次通知', async () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcpCtx()
     const d = await ctx?.board.createDiscussion({ title: '问用户', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
@@ -1275,7 +1275,7 @@ describe('系统通知 (D4)', () => {
     expect(notifications).toHaveLength(3)
   })
 
-  it('创建时即 needs-user 的讨论也通知；用户自己的操作不通知', async () => {
+  it('创建时即 needs-user 的话题也通知；用户自己的操作不通知', async () => {
     await controller.openProject(1, 'alpha')
     const ctx = await mcpCtx()
     await ctx?.board.createDiscussion({ title: '直接问用户', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
@@ -1648,7 +1648,7 @@ describe('reviewer 迁到自己的 worktree（TK-514）', () => {
     await controller.openProject(1, 'gamma')
     const cfg = await new ProjectStore(paths).get('gamma')
     expect(cfg?.sessions.find((s) => s.role === 'reviewer')?.cwd).toBe('worktree')
-    // triage / task-manager 同时被迁到主工作目录（TK-49）；architect / worker-1 是用户自定义的 repo，不覆盖
+    // triage / task-manager 同时被迁到主工作目录（TK-49）；Architect / worker-1 是用户自定义的 repo，不覆盖
     expect(cfg?.sessions.filter((s) => ['triage', 'task-manager'].includes(s.role)).every((s) => s.cwd === 'integration')).toBe(true)
     expect(cfg?.sessions.filter((s) => ['architect', 'worker-1'].includes(s.role)).every((s) => s.cwd === 'repo')).toBe(true)
     expect((await controller.getSessions(1)).find((s) => s.role === 'reviewer')?.cwd).toBe('/wt/reviewer')
@@ -1710,7 +1710,7 @@ describe('旧项目补齐 task-manager (TK-11)', () => {
     expect(started.map((s) => s.name)).toContain('gamma-task-manager')
     const triagePrompt = await readFile(join(paths.projectDir('gamma'), 'prompts', 'triage.md'), 'utf8')
     // 提示词不内嵌会话名：按角色描述，会话名经 agent_list 现查
-    expect(triagePrompt).toContain('task-manager（没有时给 architect）')
+    expect(triagePrompt).toContain('task-manager（没有时给 Architect）')
     expect(triagePrompt).not.toContain('gamma-task-manager')
     const events = await controller.listEvents(1)
     const note = events.find((e) => e.text.includes('补入 task-manager'))
@@ -2355,7 +2355,7 @@ describe('跨项目总览 (TK-211)', () => {
     expect(snap.projects.map((p) => p.slug)).toEqual(['alpha'])
   })
 
-  it('讨论变成 needs-user 后推送 overviewChanged（合并推送，不轮询）', async () => {
+  it('话题变成 needs-user 后推送 overviewChanged（合并推送，不轮询）', async () => {
     await controller.openProject(1, 'alpha')
     const a = await boardOf('alpha')
     broadcasts = []
@@ -2496,7 +2496,7 @@ describe('关窗后项目在后台继续运行（D-57 / TK-303）', () => {
       await waitFor(() => expect(controller.contexts.has('alpha')).toBe(false))
       expect(stopped.length).toBeGreaterThan(0)
       const events = await ctx?.events.list()
-      expect(events?.some((e) => e.text.includes('在后台已无任务、scheduler、Monitor，已自动关闭'))).toBe(true)
+      expect(events?.some((e) => e.text.includes('在后台已无任务、计划任务、Monitor，已自动关闭'))).toBe(true)
     })
 
     it('宽限期内出现新任务：不关闭', async () => {
@@ -2703,7 +2703,7 @@ describe('state.json 持久化与恢复', () => {
   })
 
   it('启动恢复不等会话拉起（TK-227）：离线会话在后台启动，ready 先到；休眠 / 手动停止的会话不拉起', async () => {
-    // 让 alpha 的 worker-1 / reviewer 不在线：worker-1 记录为休眠，reviewer 记录为手动停止，architect 普通离线
+    // 让 alpha 的 worker-1 / reviewer 不在线：worker-1 记录为休眠，reviewer 记录为手动停止，Architect 普通离线
     const own = (role: string): string => `alpha-${role}`
     alive = alive.filter((a) => ![own('worker-1'), own('reviewer'), own('architect')].includes(a.name ?? ''))
     const file = join(paths.projectDir('alpha'), 'sessions.json')
@@ -3136,7 +3136,7 @@ describe('每天时段用例不依赖真实时钟（TK-234）', () => {
   })
 
   // 系统时间落在窗口边界两侧：派单引擎读的是注入的时钟，不会抢在测试之前把窗口内的任务派走
-  it.each(['08:59', '09:00', '17:59', '18:00', '23:00'])('系统时间 %s：带 18:00–09:00 时段的任务保持 todo，可手动派单并认领', async (hhmm) => {
+  it.each(['08:59', '09:00', '17:59', '18:00', '23:00'])('系统时间 %s：带 18:00–09:00 时段的任务保持 todo，可手动派单并接受', async (hhmm) => {
     const [h, m] = hhmm.split(':').map(Number)
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 10, 17, h, m, 0))
@@ -3146,8 +3146,8 @@ describe('每天时段用例不依赖真实时钟（TK-234）', () => {
     await controller.checkDispatch() // 用注入的时钟（窗口外）：任务被时段挡住，不会被派走
     expect((await b?.getTask(t?.id ?? ''))?.status).toBe('todo')
     // 派单时间（dispatchedAt）取系统时钟，而派单引擎的“2 分钟未确认则收回”比较的是注入的时钟（FIXED_NOW，12:00）：
-    // 系统时间早于 12:00（08:59 / 09:00）时，引擎一轮就会把刚派出的任务当成超时收回，认领随即失败（TK-274）。
-    // 所以手动派单与认领前把系统时钟对齐到注入时钟，两者之差恒为 0。
+    // 系统时间早于 12:00（08:59 / 09:00）时，引擎一轮就会把刚派出的任务当成超时收回，接受随即失败（TK-274）。
+    // 所以手动派单与接受前把系统时钟对齐到注入时钟，两者之差恒为 0。
     vi.setSystemTime(FIXED_NOW)
     await dispatchSettled(b, t?.id ?? '')
     await b?.claimTask(t?.id ?? '', 'alpha-worker-1', 'task/x')
@@ -3410,7 +3410,7 @@ describe('triage 的 project_peers / input_move（TK-138）', () => {
   })
 })
 
-describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
+describe('@ monitor / scheduler 交给 Architect 调整（TK-149）', () => {
   const triageWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-triage:'))
   const inputs = async (): Promise<FlagshipEvent[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'user_input')
 
@@ -3424,7 +3424,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
   }
   const task = { title: '合并', body: 'b', priority: 'P2' as const }
 
-  it('@ scheduler 名：收件人只有 architect，事件带 configTargets，triage 头部带 [调整 scheduler <名>]', async () => {
+  it('@ scheduler 名：收件人只有 Architect，事件带 configTargets，triage 头部带 [调整 scheduler <名>]', async () => {
     const ctx = await open()
     await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     await controller.sendUserInput(1, '@daily-merge 改成 10 点')
@@ -3434,7 +3434,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     await waitFor(() => expect(triageWrites().some((w) => w.includes('[to: alpha-architect] [调整 scheduler daily-merge]'))).toBe(true))
   })
 
-  it('同时 @ 会话和 scheduler：会话照常收，architect 不重复；未知名字不产生 configTargets；archived 的不识别', async () => {
+  it('同时 @ 会话和 scheduler：会话照常收，Architect 不重复；未知名字不产生 configTargets；archived 的不识别', async () => {
     const ctx = await open()
     const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     await controller.sendUserInput(1, '@worker-1 看下 @daily-merge')
@@ -3448,7 +3448,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     expect(c.configTargets).toBeUndefined()
   })
 
-  it('消息归属（TK-560）：@ 的算 mention，在详情里发的算 posted；都交 architect，读取工具里看得到', async () => {
+  it('消息归属（TK-560）：@ 的算 mention，在详情里发的算 posted；都交 Architect，读取工具里看得到', async () => {
     const ctx = await open()
     const s = await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
@@ -3457,7 +3457,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     await controller.sendToObject(1, 'scheduler', s.id, '周末不跑')
     await controller.sendToObject(1, 'monitor', 'M-1', '阈值调高')
     await expect(controller.sendToObject(1, 'scheduler', 'S-99', 'x')).rejects.toThrow('不存在')
-    // 发到讨论、任务里：用 @ 选中的算 mention，点「回复」发的算 posted
+    // 发到话题、任务里：用 @ 选中的算 mention，点「回复」发的算 posted
     const d = await ctx.board.createDiscussion({ title: '问题', body: 'b', needsUser: false, createdBy: 'alpha-architect' })
     const t = await ctx.board.createTask({ title: '做按钮', body: 'b', priority: 'P1', createdBy: 'alpha-architect' })
     for (const [kind, id] of [['discussion', d.id], ['task', t.id]] as const) {
@@ -3477,7 +3477,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     expect(db?.relatedMessages(s.id).at(-1)).toMatchObject({ seq: reply.seq, role: 'reply' })
   })
 
-  it('@ Monitor 名：只送 architect，不送 Monitor 会话；Monitor 会话不出现在会话收件人里', async () => {
+  it('@ Monitor 名：只送 Architect，不送 Monitor 会话；Monitor 会话不出现在会话收件人里', async () => {
     const ctx = await open()
     await ctx.monitors.create('alpha-architect', { name: '健康监视', script: 'tail -F x.log', instructions: '出现 ERROR 就建任务' })
     await controller.sendUserInput(1, '@M-1 把阈值调高一点')
@@ -3490,7 +3490,7 @@ describe('@ monitor / scheduler 交给 architect 调整（TK-149）', () => {
     await expect(ctx.schedulers.create({ title: 'x', name: '健康监视', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })).rejects.toThrow('已被')
   })
 
-  it('回复（TK-147）与 @ scheduler 并存：回复对象在前，architect 去重，configTargets 保留', async () => {
+  it('回复（TK-147）与 @ scheduler 并存：回复对象在前，Architect 去重，configTargets 保留', async () => {
     const ctx = await open()
     await ctx.schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task, createdBy: 'alpha-architect' })
     const msg = await ctx.events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
@@ -3593,7 +3593,7 @@ describe('回复主入口消息 (TK-147)', () => {
   })
 })
 
-describe('挂起等 architect：通知与不休眠（TK-563）', () => {
+describe('挂起等 Architect：通知与不休眠（TK-563）', () => {
   const MIN = 60_000
   const architectText = (): string => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:')).join('\n')
   const allDormant = async (): Promise<boolean> => (await controller.getSessions(1)).every((s) => s.status === 'dormant')
@@ -3623,7 +3623,7 @@ describe('挂起等 architect：通知与不休眠（TK-563）', () => {
     return { id: t.id, call }
   }
 
-  it('worker 带原因挂起：architect 收到通知，12 分钟后项目没有休眠；处理过后恢复休眠', async () => {
+  it('worker 带原因挂起：Architect 收到通知，12 分钟后项目没有休眠；处理过后恢复休眠', async () => {
     const { id, call } = await setup()
     await call('worker-1', { status: 'blocked', waitFor: { reason: '等决定接口' }, note: '做到一半' })
     await waitFor(() => expect(architectText()).toContain(`${id}《示例任务》`))
@@ -3639,7 +3639,7 @@ describe('挂起等 architect：通知与不休眠（TK-563）', () => {
     expect(await allDormant()).toBe(true)
   })
 
-  it('architect 自己挂起、只等讨论或依赖：不通知，照常休眠', async () => {
+  it('Architect 自己挂起、只等话题或依赖：不通知，照常休眠', async () => {
     const { id, call } = await setup()
     await call('architect', { status: 'blocked', waitFor: { reason: '全局暂停' } })
     const ctx = controller.contexts.get('alpha')
@@ -3852,7 +3852,7 @@ describe('项目空闲自动休眠（TK-133）', () => {
     const q = manualClock(Date.parse('2026-11-20T04:00:00Z'))
     controller = makeController({
       quotaClock: { now: q.now, setTimer: q.setTimer, clearTimer: q.clearTimer },
-      // 只有 architect 报出 5 小时限额（上海 12:00 之前撞到，14:10 重置）
+      // 只有 Architect 报出 5 小时限额（上海 12:00 之前撞到，14:10 重置）
       readApiError: async (_cwd, sessionId) =>
         sessionId.includes('architect') ? { text: "You've hit your 5-hour limit · resets 2:10pm (Asia/Shanghai)", at: new Date(q.now() - 60_000).toISOString(), error: 'rate_limit' } : undefined
     })
@@ -3892,7 +3892,7 @@ describe('开始输入预唤醒（TK-295）', () => {
     expect(await statusOf('triage')).toBe('dormant')
   }
 
-  it('全部休眠时开始输入：只唤醒 triage / architect / task-manager，worker 与 reviewer 保持休眠；时间线记一条事件', async () => {
+  it('全部休眠时开始输入：只唤醒 triage / Architect / task-manager，worker 与 reviewer 保持休眠；时间线记一条事件', async () => {
     await hibernateAll()
     started.length = 0
     const woken = await controller.preWakeOnTyping(1)
@@ -4125,7 +4125,7 @@ describe('临时禁用 worker（TK-215）', () => {
     await expect(controller.setWorkerDisabled(1, 'worker-1', { disabled: true, until: 'soon' })).rejects.toThrow('未来')
   })
 
-  it('MCP worker_set_disabled：只有 architect / task-manager 能用（回调存在）；agent_list 显示禁用', async () => {
+  it('MCP worker_set_disabled：只有 Architect / task-manager 能用（回调存在）；agent_list 显示禁用', async () => {
     await controller.openProject(1, 'alpha')
     const r = await mcp('task-manager')
     const text = await r.setWorkerDisabled?.('worker-1', { disabled: true, reason: '测试' })
@@ -4180,7 +4180,7 @@ describe('模型 Profile（TK-278）', () => {
     expect((await controller.listEvents(1)).some((e) => e.kind === 'session_status' && e.text.includes('alpha-worker-1 模型已改为 glm-5.3-flash'))).toBe(true)
     await controller.sessionAction(1, 'worker-1', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-worker-1', model: 'glm-5.3-flash' })
-    // 写死模型的会话（architect 没绑槽位）：重启仍用自己的模型
+    // 写死模型的会话（Architect 没绑槽位）：重启仍用自己的模型
     await controller.sessionAction(1, 'architect', 'restart')
     expect(started.at(-1)).toEqual({ name: 'alpha-architect', model: 'opus' })
     // 档位由槽位直接决定：worker-1 配置模型是 opus（推断 H），绑 worker-middle 后是 M
@@ -4393,7 +4393,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
 
   it('A 休眠 + 限额：3 条消息排队、不唤醒 triage、不误报未送达；重置后按序补送', async () => {
     const ctx = await boot()
-    errorOf = { role: 'architect', at: nowAt(-60_000) } // architect 撞限额，引擎把同账号会话（含 triage）全部休眠
+    errorOf = { role: 'architect', at: nowAt(-60_000) } // Architect 撞限额，引擎把同账号会话（含 triage）全部休眠
     await controller.quota.scan()
     expect(controller.quota.engine.limitOf('official')).toBeDefined()
     expect(ctx.sessions.list().find((r) => r.role === 'triage')?.status).toBe('dormant')
@@ -4416,7 +4416,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     expect(await alerts()).toEqual([])
     await watchTerminal('bg-alpha-architect')
     ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
-    await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲满宽限期仍没转发：由 app 兜底转给 architect（TK-518），不告警
+    await controller.checkUndelivered(Date.now() + 3 * MIN) // triage 空闲满宽限期仍没转发：由 app 兜底转给 Architect（TK-518），不告警
     expect(await alerts()).toEqual([])
     await waitFor(async () => {
       const routes = [...buildRouting(await controller.listEvents(1)).routes.values()].flat()
@@ -4481,7 +4481,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
     expect((await alerts()).length).toBe(1)
   })
 
-  describe('triage 回合结束仍未转发 → app 兜底转给 architect（TK-518）', () => {
+  describe('triage 回合结束仍未转发 → app 兜底转给 Architect（TK-518）', () => {
     const GRACE = 30_000
     const architectWrites = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
     const routedOf = async (seq: number): Promise<string[]> => (buildRouting(await controller.listEvents(1)).routes.get(seq) ?? []).map((r) => `→ ${r.target}: ${r.summary}`)
@@ -4496,7 +4496,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
       return (await controller.listEvents(1)).find((e) => e.kind === 'user_input')?.seq as number
     }
 
-    it('idle 满宽限期仍无转发记录 → 投递给 architect、记 routed 与兜底事件，不再告警；同一输入只兜底一次', async () => {
+    it('idle 满宽限期仍无转发记录 → 投递给 Architect、记 routed 与兜底事件，不再告警；同一输入只兜底一次', async () => {
       const seq = await sendPlain()
       await watchTerminal('bg-alpha-architect')
       ptyData.get('bg-alpha-architect')?.('\x1b[?2004h')
@@ -4529,7 +4529,7 @@ describe('triage 限额：用户输入排队与补送（TK-296）', () => {
       expect(architectWrites()).toEqual([])
     })
 
-    it('没有 architect：不兜底，输入留给未送达告警', async () => {
+    it('没有 Architect：不兜底，输入留给未送达告警', async () => {
       await sendPlain()
       const ctx = ctxOf()
       const names = ctx.sessionNames as Record<string, string | undefined>
@@ -4719,13 +4719,13 @@ describe('消息直达 Architect（TK-555）', () => {
       await waitFor(async () => expect((await routed()).filter((e) => e.inputSeq === seq).map((e) => e.text)).toEqual([`→ alpha-${role}: 直接送达`]))
     }
 
-    it('主入口：没有 @ → architect，原文一字不差', async () => {
+    it('主入口：没有 @ → Architect，原文一字不差', async () => {
       await controller.sendUserInput(1, '改一下  卡片\n第二行 `code` <b>')
       await expectOnly('architect', '用户消息：改一下  卡片\n第二行 `code` <b>')
       expect(writesTo('worker-1')).toEqual([])
     })
 
-    it('@ 一个会话 → 只给它；@ 多个 → 逐个送达；@ 已停用的角色 → architect', async () => {
+    it('@ 一个会话 → 只给它；@ 多个 → 逐个送达；@ 已停用的角色 → Architect', async () => {
       await controller.sendUserInput(1, '@worker-1 先停一下')
       await expectOnly('worker-1', '用户消息：@worker-1 先停一下')
       expect(writesTo('architect')).toEqual([])
@@ -4736,7 +4736,7 @@ describe('消息直达 Architect（TK-555）', () => {
       await expectOnly('architect', '用户消息：@task-manager 把 TK-1 提为 P0')
     })
 
-    it('回复会话的消息 → 该会话（带引用）；回复已停用角色的消息 → architect', async () => {
+    it('回复会话的消息 → 该会话（带引用）；回复已停用角色的消息 → Architect', async () => {
       const a = await ctxOf().events.append({ actor: 'alpha-worker-1', kind: 'message_to_user', text: '做完了' })
       await controller.sendUserInput(1, '再改一处', [], a.seq)
       const s1 = (await inputs()).at(-1)?.seq
@@ -4747,7 +4747,7 @@ describe('消息直达 Architect（TK-555）', () => {
       await waitFor(() => expect(writesTo('architect').at(-1)).toMatch(new RegExp(`\\[input #${s2}\\]\\n\\[回复 #${b.seq} alpha-task-manager .*："已提为 P0"\\]\\n用户消息：谢谢，再查一下`)))
     })
 
-    it('阶段、Roadmap：交 architect，保留对象标记', async () => {
+    it('阶段、Roadmap：交 Architect，保留对象标记', async () => {
       const p = await ctxOf().board.createPhase({ title: '稳定期', goal: 'g', actor: 'alpha-architect' })
       await controller.sendToObject(1, 'phase', p.id, '改目标')
       await expectOnly('architect', `用户消息：[关于阶段 ${p.id}]\n改目标`)
@@ -4755,7 +4755,7 @@ describe('消息直达 Architect（TK-555）', () => {
       await expectOnly('architect', '用户消息：[关于 Roadmap]\n合并两个阶段')
     })
 
-    it('@ 计划任务 → architect，正文开头标明要调整的对象', async () => {
+    it('@ 计划任务 → Architect，正文开头标明要调整的对象', async () => {
       await ctxOf().schedulers.create({ title: '每日合并', name: 'daily-merge', cron: '0 9 * * *', task: { title: '合并', body: 'b', priority: 'P2' }, createdBy: 'alpha-architect' })
       await controller.sendUserInput(1, '@daily-merge 改成 10 点')
       await expectOnly('architect', '用户消息：[调整 scheduler daily-merge]\n@daily-merge 改成 10 点')
@@ -4787,7 +4787,7 @@ describe('消息直达 Architect（TK-555）', () => {
     await waitFor(async () => expect((await runLog()).map((l) => JSON.parse(l) as unknown)).toEqual([expect.objectContaining({ key: `input:${seq}`, session: 'alpha-architect' })]))
   })
 
-  /** 建一个 architect 订阅、等用户回答的讨论 */
+  /** 建一个 Architect 订阅、等用户回答的话题 */
   const askDiscussion = async (): Promise<string> => {
     const d = await ctxOf().board.createDiscussion({ title: '方案', body: 'b', needsUser: true, createdBy: 'alpha-architect' })
     return d.id
@@ -4796,7 +4796,7 @@ describe('消息直达 Architect（TK-555）', () => {
   /** 时间线上这条回复的送达记录 */
   const replyDeliveries = async (): Promise<string[]> => (await controller.listEvents(1)).filter((e) => e.kind === 'discussion_replied').flatMap((e) => (e.deliveredTo ?? []).map((d) => d.session))
 
-  it('收件人忙碌：用户的讨论回复立即写出，时间线送达记录只有一份（TK-582）', async () => {
+  it('收件人忙碌：用户的话题回复立即写出，时间线送达记录只有一份（TK-582）', async () => {
     alive = alive.map((a) => (a.name === 'alpha-architect' ? { ...a, status: 'busy' as const } : a))
     await controller.openProject(1, 'alpha')
     await ready('architect')
@@ -4809,7 +4809,7 @@ describe('消息直达 Architect（TK-555）', () => {
     expect(await routed()).toEqual([])
   })
 
-  it('讨论回复写出前退出 app：重启后送达一次并删掉落盘条目（TK-582）', async () => {
+  it('话题回复写出前退出 app：重启后送达一次并删掉落盘条目（TK-582）', async () => {
     await controller.openProject(1, 'alpha')
     const id = await askDiscussion()
     await controller.replyDiscussion(1, id, '重启后还要在') // 终端没就绪，还没写出
@@ -4922,7 +4922,7 @@ describe('消息直达 Architect（TK-555）', () => {
     expect(await roles()).toEqual(ROLES)
   })
 
-  it('打开时通知 architect 并附上两个角色的 memory，原文件不动', async () => {
+  it('打开时通知 Architect 并附上两个角色的 memory，原文件不动', async () => {
     await controller.openProject(1, 'alpha')
     await ctxOf().memory.append('triage', '用户喜欢简短的回复', 'user')
     await turnOn()
@@ -4931,7 +4931,7 @@ describe('消息直达 Architect（TK-555）', () => {
     expect((await ctxOf().memory.read('triage')).content).toContain('用户喜欢简短的回复')
   })
 
-  it('不再例行走查；依赖问题通知 architect，同一问题只通知一次', async () => {
+  it('不再例行走查；依赖问题通知 Architect，同一问题只通知一次', async () => {
     await controller.openProject(1, 'alpha')
     await turnOn()
     await ready('architect')
@@ -4961,10 +4961,10 @@ describe('消息直达 Architect（TK-555）', () => {
     await waitFor(async () => expect(await routed()).toHaveLength(1))
   })
 
-  it('没有 architect 会话的项目不能打开', async () => {
+  it('没有 Architect 会话的项目不能打开', async () => {
     await new ProjectStore(paths).save({ ...project('alpha'), sessions: project('alpha').sessions.filter((s) => s.role !== 'architect') })
     await controller.openProject(1, 'alpha')
-    await expect(turnOn()).rejects.toThrow('没有 architect 会话')
+    await expect(turnOn()).rejects.toThrow('没有 Architect 会话')
   })
 })
 
@@ -5012,7 +5012,7 @@ describe('app 自动合并的开关（TK-557）', () => {
     await new ProjectStore(paths).save({ ...project('alpha'), repoPath: repo })
     await controller.openProject(1, 'alpha')
     const prompt = (role: string): Promise<string> => readFile(join(ctxOf().dir, 'prompts', `${role}.md`), 'utf8')
-    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: '../x' }] })).rejects.toThrow('不能超出项目目录')
+    await expect(controller.updateProjectSettings(1, { subRepos: [{ path: '../x' }] })).rejects.toThrow('不能超出仓库目录')
     await expect(controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x' }] })).rejects.toThrow('不是独立的 git 仓库')
     await controller.updateProjectSettings(1, { subRepos: [{ path: 'deep/x/lib/', checks: ['make check'] }] })
     expect(ctxOf().cfg.subRepos).toEqual([{ path: 'deep/x/lib', manual: true, checks: ['make check'] }])
@@ -5179,7 +5179,7 @@ describe('app 自动合并的开关（TK-557）', () => {
   })
 })
 
-describe('调研交给只读临时 agent', () => {
+describe('调研交给调研助手', () => {
   const ctxOf = (): ProjectContextT => controller.contexts.get('alpha') as ProjectContextT
   const toArchitect = (): string[] => ptyWrites.filter((w) => w.startsWith('bg-alpha-architect:'))
   const ready = async (): Promise<void> => {
@@ -5195,7 +5195,7 @@ describe('调研交给只读临时 agent', () => {
     expect(ctxOf().cfg).toMatchObject({ directToArchitect: true, research: true })
     expect(await controller.researchView(1)).toEqual({ items: [] })
     const texts = (await controller.listEvents(1)).map((e) => e.text)
-    expect(texts.some((t) => t.includes('调研交给只读临时 agent'))).toBe(true)
+    expect(texts.some((t) => t.includes('调研交给调研助手'))).toBe(true)
     await controller.updateProjectSettings(1, { directToArchitect: null })
     expect(ctxOf().cfg.research).toBeUndefined()
   })

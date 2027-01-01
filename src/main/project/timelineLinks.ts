@@ -114,7 +114,7 @@ export class TimelineLinks {
         const kind = it.event?.kind ?? ''
         const from = db.brief(trigger)
         const fromUser = from?.type === 'message' && from.author === 'user'
-        // 在讨论或任务里说的，只有触发它的消息也属于这里时才算答复；否则只记由谁触发
+        // 在话题或任务里说的，只有触发它的消息也属于这里时才算答复；否则只记由谁触发
         const answers = fromUser && !CREATES.has(kind) && (TELLS_USER.has(kind) || db.objectsOf(trigger).some((o) => o.object === it.record?.object))
         return answers ? { ...it, replyTo: trigger, guessed: true } : { ...it, cause: trigger }
       })

@@ -197,7 +197,7 @@ describe('迁移（D-56 第 3 条）', () => {
 })
 
 describe('补号（新建项目）', () => {
-  it('默认会话：architect → 0，worker-N → N，显示名按模型；已有编号不变；不改槽位 / Profile', () => {
+  it('默认会话：Architect → 0，worker-N → N，显示名按模型；已有编号不变；不改槽位 / Profile', () => {
     const r = fillMissingIdentities({ sessions: [...infra(), s('architect', { model: 'opus' }), s('worker-1', { model: 'opus' }), s('worker-2'), s('worker-3'), s('worker-4', { model: 'haiku' })] })
     expect(r.sessions.filter((x) => x.workerId !== undefined).map((x) => [x.role, x.workerId, x.displayName])).toEqual([
       ['architect', 0, 'Architect'],

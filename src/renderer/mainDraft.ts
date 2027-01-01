@@ -11,14 +11,14 @@ export interface DraftImage {
   url: string
 }
 
-/** 正在回复的消息（TK-147）：引用条显示用的快照；kind / ref 用来判断回复提问卡片（走讨论回复）。 */
+/** 正在回复的消息（TK-147）：引用条显示用的快照；kind / ref 用来判断回复提问卡片（走话题回复）。 */
 export interface DraftReply {
   seq: number
   actor: string
   ts?: string
   excerpt: string
   kind: string
-  /** 提问卡片对应的讨论 id */
+  /** 提问卡片对应的话题 id */
   ref?: string
 }
 
@@ -30,7 +30,7 @@ export interface MainDraft {
   issued: number
   /** 引用的消息；随草稿一起持久化，发送后清除 */
   reply?: DraftReply
-  /** @ 选中的目标对象（TK-230）：发送时直接投递到该讨论 / 任务 / 阶段；随草稿持久化 */
+  /** @ 选中的目标对象（TK-230）：发送时直接投递到该话题 / 任务 / 阶段；随草稿持久化 */
   target?: MentionObject
 }
 

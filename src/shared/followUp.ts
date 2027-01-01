@@ -2,7 +2,7 @@ import { movedInputs } from './moveInput'
 import type { FlagshipEvent } from './types'
 
 /**
- * 接着上一条说的独立消息（TK-609，docs/requirements/unified-timeline.md §13）：architect 只说「是接着说的」，
+ * 接着上一条说的独立消息（TK-609，docs/requirements/unified-timeline.md §13）：Architect 只说「是接着说的」，
  * 接着哪一条由这里确定。on / off = agent 标记与撤销，remove = 用户移出（之后 agent 再标记也不生效）。
  */
 export type FollowUpAction = 'on' | 'off' | 'remove'
@@ -15,7 +15,7 @@ export interface FollowUpDecision {
   note: string
 }
 
-/** 主入口发的独立消息：不在某个讨论、任务、阶段里说。 */
+/** 主入口发的独立消息：不在某个话题、任务、阶段里说。 */
 const standalone = (e: FlagshipEvent): boolean => e.kind === 'user_input' && e.targetRef === undefined
 
 /** 用户自己已经指明了对象的消息，不接受标记。 */

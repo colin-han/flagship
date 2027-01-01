@@ -5,14 +5,14 @@ import { attachFailureScreenshots, closeApp, createProjectViaUi, launchApp, type
 import { screenshotPath } from './helpers/env'
 
 /**
- * 详情面板与讨论回复（TK-187）：详情开关与切换、讨论回复框粘贴图片、Roadmap 面板（新建 / 开始阶段）。
+ * 详情面板与话题回复（TK-187）：详情开关与切换、话题回复框粘贴图片、路线图面板（新建 / 开始阶段）。
  */
 
 let app: AppInstance
 
 test.beforeAll(async () => {
   app = await launchApp()
-  // 播种一个没有阶段的任务 TK-1：阶段正文提到它却没归属时，Roadmap 面板要能提示并一键归属（TK-231）
+  // 播种一个没有阶段的任务 TK-1：阶段正文提到它却没归属时，路线图面板要能提示并一键归属（TK-231）
   const tasksDir = join(app.env.dataDir, 'projects', 'delta', 'tasks')
   mkdirSync(tasksDir, { recursive: true })
   writeFileSync(
@@ -36,31 +36,31 @@ test('创建项目 Delta', async () => {
   await expect(app.window.locator('[data-testid="project-switch"]')).toContainText('Delta')
 })
 
-test('点击讨论条目打开详情，Esc 关闭', async () => {
+test('点击话题条目打开详情，Esc 关闭', async () => {
   const { window } = app
   await window.locator('.discussion-item').first().click()
   await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
-  // D-1 requirement 讨论的日志
+  // D-1 requirement 话题的日志
   await expect(window.locator('[data-testid="discussion-log"]')).toBeVisible()
   await window.screenshot({ path: screenshotPath('20-discussion-detail') })
   await window.keyboard.press('Escape')
   await expect(window.locator('[data-testid="detail-drawer"]')).toHaveCount(0)
 })
 
-test('详情面板切换：讨论 → Roadmap → 讨论', async () => {
+test('详情面板切换：话题 → 路线图 → 话题', async () => {
   const { window } = app
   await window.locator('.discussion-item').first().click()
   await expect(window.locator('[data-testid="detail-drawer"]')).toBeVisible()
-  // 任务区组头右侧的 Roadmap 入口
+  // 任务区组头右侧的路线图入口
   await window.locator('[data-testid="roadmap-entry"]').click()
   await expect(window.locator('[data-testid="roadmap-panel"]')).toBeVisible()
-  // 再点一次同一讨论条目：详情切回讨论内容
+  // 再点一次同一话题条目：详情切回话题内容
   await window.locator('.discussion-item').first().click()
   await expect(window.locator('[data-testid="discussion-log"]')).toBeVisible()
   await window.keyboard.press('Escape')
 })
 
-test('讨论回复框粘贴图片：附件缩略图 + 占位符，发送后出现在讨论里', async () => {
+test('话题回复框粘贴图片：附件缩略图 + 占位符，发送后出现在话题里', async () => {
   const { window } = app
   await window.locator('.discussion-item').first().click()
   const drawer = window.locator('[data-testid="detail-drawer"]')
@@ -86,12 +86,12 @@ test('讨论回复框粘贴图片：附件缩略图 + 占位符，发送后出�
   // ⌘↩ 发送
   await reply.fill('看到这张截图了 [Image #1]')
   await reply.press('Meta+Enter')
-  // 回复卡片出现在讨论日志里
+  // 回复卡片出现在话题日志里
   await expect(window.locator('[data-testid="discussion-log"]').getByText('看到这张截图了')).toBeVisible({ timeout: 20_000 })
   await window.screenshot({ path: screenshotPath('22-paste-image-sent') })
 })
 
-test('Roadmap 面板：新建阶段并开始', async () => {
+test('路线图面板：新建阶段并开始', async () => {
   const { window } = app
   await window.locator('[data-testid="roadmap-entry"]').click()
   const panel = window.locator('[data-testid="roadmap-panel"]')
@@ -116,7 +116,7 @@ test('Roadmap 面板：新建阶段并开始', async () => {
   await window.screenshot({ path: screenshotPath('23-roadmap-phase') })
 })
 
-test('Roadmap 面板：正文提到但未归属的任务，一键归属', async () => {
+test('路线图面板：正文提到但未归属的任务，一键归属', async () => {
   const { window } = app
   const panel = window.locator('[data-testid="roadmap-panel"]')
   await panel.locator('[data-testid="phase-new"]').click()
@@ -136,7 +136,7 @@ test('Roadmap 面板：正文提到但未归属的任务，一键归属', async 
   await expect(card.locator('.phase-task', { hasText: 'TK-1' })).toBeVisible()
 })
 
-test('Roadmap 面板：自动进入开关与输入框发送（选中阶段 / 取消选中）', async () => {
+test('路线图面板：自动进入开关与输入框发送（选中阶段 / 取消选中）', async () => {
   const { window } = app
   const panel = window.locator('[data-testid="roadmap-panel"]')
   await expect(panel).toBeVisible()
@@ -146,18 +146,18 @@ test('Roadmap 面板：自动进入开关与输入框发送（选中阶段 / 取
   if (!(await toggle.isVisible().catch(() => false))) await card.locator('.phase-toggle').click()
   await toggle.click() // 受控复选框：状态在保存并刷新后才变，不能用 check()
   await expect(card.locator('[data-testid="phase-auto-tag"]')).toBeVisible({ timeout: 20_000 })
-  // 输入框：默认针对整个 Roadmap
+  // 输入框：默认针对整个路线图
   const input = panel.locator('[data-testid="roadmap-input"]')
-  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于路线图')
   // 选中阶段 P-1：提示变成「→ 关于 P-1」，可取消
   await card.locator('[data-testid="phase-select-P-1"]').click()
   await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 P-1')
   await input.getByRole('button', { name: '取消选中的阶段' }).click()
-  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于 Roadmap')
+  await expect(input.locator('[data-testid="roadmap-target"]')).toContainText('关于路线图')
   await card.locator('[data-testid="phase-select-P-1"]').click()
   await input.locator('[data-testid="roadmap-textarea"]').fill('给 P-1 增加一个新的验证条件')
   await input.locator('[data-testid="roadmap-textarea"]').press('Meta+Enter')
-  // 发送后：往来里出现这条消息（目标 P-1），等待 architect 回执
+  // 发送后：往来里出现这条消息（目标 P-1），等待 Architect 回执
   await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('给 P-1 增加一个新的验证条件', { timeout: 20_000 })
   await expect(input.locator('[data-testid="roadmap-exchanges"]')).toContainText('→ P-1')
   await window.screenshot({ path: screenshotPath('25-roadmap-input') })

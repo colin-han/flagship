@@ -347,7 +347,7 @@ describe('登录与验证', () => {
     h.flow.onOutput('p-worker-1', 'Login successful')
     await flush()
     h.flow.onOutput('p-triage', '恢复了')
-    h.fire(2 * MIN) // architect 没响应 → 失败
+    h.fire(2 * MIN) // Architect 没响应 → 失败
     expect(h.flow.view.profiles[0].failures.map((f) => f.session)).toEqual(['p-architect'])
     await h.flow.act({ action: 'restart', profile: 'claude-official' })
     expect(h.restarts).toEqual([['p-architect']])

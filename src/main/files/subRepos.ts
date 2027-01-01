@@ -1,7 +1,7 @@
 import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { RepoTreeResult, SubRepoInfo } from '../../shared/fileRefs'
-import { findNestedRepos } from '../git/gitStatus'
+import { findSubRepos } from '../git/gitStatus'
 import type { GitRunner } from '../update/selfUpdate'
 import { repoTreeEntries } from './projectFiles'
 
@@ -12,7 +12,7 @@ import { repoTreeEntries } from './projectFiles'
 
 /** 扫描子仓库并取当前分支（未检出分支时取提交号）；取不到分支信息的照样列出。 */
 export async function listSubRepos(root: string, git: GitRunner): Promise<SubRepoInfo[]> {
-  const rels = await findNestedRepos(root)
+  const rels = await findSubRepos(root)
   return Promise.all(
     rels.map(async (path): Promise<SubRepoInfo> => {
       const dir = join(root, path)
@@ -29,7 +29,7 @@ export async function listSubRepos(root: string, git: GitRunner): Promise<SubRep
 
 /** 一个子仓库的文件列表，路径带子仓库前缀（相对主工作目录）。只接受扫描得到的子仓库。 */
 export async function subRepoTree(root: string, repo: string, git: GitRunner): Promise<RepoTreeResult> {
-  if (!(await findNestedRepos(root)).includes(repo)) throw new Error(`子仓库不存在：${repo}`)
+  if (!(await findSubRepos(root)).includes(repo)) throw new Error(`子仓库不存在：${repo}`)
   const dir = join(root, repo)
   // `.git` 损坏时 git 会向上找到主仓库，列出来是空的或别人的内容：要当作失败
   const top = (await git(dir, ['rev-parse', '--show-toplevel'])).trim()

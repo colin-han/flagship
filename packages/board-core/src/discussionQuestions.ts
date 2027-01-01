@@ -7,16 +7,16 @@ import { DISCUSSION_LOG_HEADING, parseDiscussionBody, type DiscussionEntry } fro
  * 2. 其后有任意用户回复（文字回复，或回答的是别的表单）→ replied；
  * 3. 其后有 agent 发的新提问评论 → superseded。
  * agent 发的普通留言（不带表单）不取消待回答。同时满足多条时按 1 > 2 > 3 取值。
- * 旧讨论的问题陈述里内嵌的表单（key = `question`）同样适用，保持可答。
+ * 旧话题的正文里内嵌的表单（key = `question`）同样适用，保持可答。
  */
 
 /** 提问评论不再待回答的原因。 */
 export type QuestionResolution = 'answered' | 'replied' | 'superseded'
 
 export interface QuestionComment {
-  /** 表单标识：旧式主题内嵌表单为 `question`，讨论记录第 i 条为 `entry-<i>` */
+  /** 表单标识：旧式正文内嵌表单为 `question`，讨论记录第 i 条为 `entry-<i>` */
   key: string
-  /** 所在记录条目的下标；主题内嵌表单为 -1 */
+  /** 所在记录条目的下标；正文内嵌表单为 -1 */
   index: number
   questions: FormQuestion[]
   /** 不再待回答（resolution 非空）；语义是「不再待回答」而不只是「填了表单」，兼容现有调用方 */
@@ -44,17 +44,17 @@ export function answerSummary(questions: readonly FormQuestion[], answers: FormA
   return questions.map((q) => `${q.id} ${shortAnswer(q, answers[q.id])}`).join(' · ')
 }
 
-/** 讨论里全部提问评论（含旧式主题内嵌表单），按出现顺序；解析不了的正文返回空数组。 */
+/** 话题里全部提问评论（含旧式正文内嵌表单），按出现顺序；解析不了的正文返回空数组。 */
 export function questionComments(body: string): QuestionComment[] {
   const parsed = parseDiscussionBody(body)
   if (!parsed) return []
-  return questionCommentsOf(parsed.question, parsed.entries)
+  return questionCommentsOf(parsed.topic, parsed.entries)
 }
 
 export function questionCommentsOf(topic: string, entries: readonly DiscussionEntry[]): QuestionComment[] {
   const out: QuestionComment[] = []
   const resolve = (key: string, index: number, questions: FormQuestion[]): QuestionComment => {
-    // 只看这条之后的记录（主题内嵌表单 index = -1，即全部记录）；同一表单取最后一次作答
+    // 只看这条之后的记录（正文内嵌表单 index = -1，即全部记录）；同一表单取最后一次作答
     let answers: FormAnswers | undefined
     let userReplied = false
     let superseded = false
@@ -98,8 +98,8 @@ const annotationOf = (c: QuestionComment): string => {
 }
 
 /**
- * 给 agent 读的讨论正文（discussion_get）：在每条提问评论的条目头后面插一行「已回答 / 用户已文字回复 / 已被后续提问取代 / 未回答」标注（已回答带答案摘要）；
- * 旧式主题内嵌表单在 `## 讨论记录` 之前插一行。存储的正文不变。
+ * 给 agent 读的话题正文（discussion_get）：在每条提问评论的条目头后面插一行「已回答 / 用户已文字回复 / 已被后续提问取代 / 未回答」标注（已回答带答案摘要）；
+ * 旧式正文内嵌表单在 `## 讨论记录` 之前插一行。存储的正文不变。
  */
 export function annotateQuestionComments(body: string): string {
   const comments = questionComments(body)
@@ -115,7 +115,7 @@ export function annotateQuestionComments(body: string): string {
     if (FENCE.test(line)) inFence = !inFence
     if (!inFence && !inLog && line.trimEnd() === DISCUSSION_LOG_HEADING) {
       inLog = true
-      if (legacy) out.push(annotationOf(legacy).replace('提问评论', '主题中的提问'), '')
+      if (legacy) out.push(annotationOf(legacy).replace('提问评论', '正文中的提问'), '')
     }
     out.push(line)
     if (inLog && !inFence && ENTRY_HEAD.test(line)) {

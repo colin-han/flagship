@@ -62,7 +62,7 @@ describe('归档请求：状态流转', () => {
 })
 
 describe('归档请求：文案与估算', () => {
-  it('讨论主题：预检结果、默认打包（数据目录 + 未提交改动）、默认清理（存在的 worktree）与可调整范围', () => {
+  it('话题正文：预检结果、默认打包（数据目录 + 未提交改动）、默认清理（存在的 worktree）与可调整范围', () => {
     const t = archiveDiscussionTopic({ id: 'AR-1' }, preview)
     expect(t).toContain('AR-1')
     expect(t).toContain('archive_plan_set')
@@ -72,7 +72,7 @@ describe('归档请求：文案与估算', () => {
     expect(t).toContain('绝不清理')
   })
 
-  it('给 architect 的事件与缺清单提醒带请求号和讨论号', () => {
+  it('给 Architect 的事件与缺清单提醒带请求号和话题号', () => {
     expect(archiveRequestMessage({ id: 'AR-2', discussionId: 'D-9' }, 'Demo')).toMatch(/归档请求 AR-2[\s\S]*D-9[\s\S]*guide\(topic="archive"\)/)
     expect(missingPlanMessage({ id: 'AR-2', discussionId: 'D-9' })).toContain('archive_plan_set(requestId="AR-2"')
   })

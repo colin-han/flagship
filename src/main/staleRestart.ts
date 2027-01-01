@@ -14,7 +14,7 @@ export interface StaleCandidate {
   promptStale?: boolean
   authRequired?: boolean
   stuckMinutes?: number
-  /** worker 组（含 architect）：重启时机是任务边界；infra 组仍是空闲即重启（TK-107） */
+  /** worker 组（含 Architect）：重启时机是任务边界；infra 组仍是空闲即重启（TK-107） */
   isWorker?: boolean
   /** worker 名下有占用中的任务（in_progress / rejected / claimed；review 不算）：不重启，等任务完成 */
   occupied?: boolean
@@ -49,7 +49,7 @@ const LAST_ROLE = 'triage'
 /**
  * 提示词落后（规则升级 / 附加提示词、模型、Model Provider、MCP 工具定义变化）的会话，在空闲时自动重启：
  * 条件（全部满足）——promptStale；idle 已持续 ≥ 60 秒；没有进行中的注入；用户最近 2 分钟没在其终端键入；
- * 不处于"需要登录"或"疑似卡住"。worker 类（含 architect）另需名下没有 in_progress / rejected 任务（任务边界，TK-107）；
+ * 不处于"需要登录"或"疑似卡住"。worker 类（含 Architect）另需名下没有 in_progress / rejected 任务（任务边界，TK-107）；
  * reviewer 合并进行中不重启。一次只重启一个，同一会话 10 分钟内最多自动重启一次；triage 在"符合条件的会话"里排在最后。
  */
 export class StaleRestarter {

@@ -9,7 +9,7 @@ import { OldVersionBanner, TopicBaselineSelect, TopicVersionBody, TopicVersionCo
 import type { TopicVersions } from '../useTopicVersions'
 import { htmlToText } from '@shared/htmlText'
 
-/** html 主题的预览信息（D-73）：当前版本；版本号变化（主题被更新）时重新取。null = 不是 html / 取不到。 */
+/** html 正文的预览信息（D-73）：当前版本；版本号变化（正文被更新）时重新取。null = 不是 html / 取不到。 */
 export function useTopicInfo(d: Discussion, of?: number, enabled?: boolean): DiscussionTopicInfo | null {
   const version = d.questionVersion ?? 1
   const isHtml = enabled ?? d.topicFormat === 'html'
@@ -29,7 +29,7 @@ export function useTopicInfo(d: Discussion, of?: number, enabled?: boolean): Dis
   return isHtml && loaded?.key === key ? loaded.info : null
 }
 
-/** 旧的 text 主题（D-151 起只读）的全文：当前（缺省）或指定历史版本。undefined = 加载中；null = 取不到。 */
+/** 旧的 text 正文（D-151 起只读）的全文：当前（缺省）或指定历史版本。undefined = 加载中；null = 取不到。 */
 export function useTextTopic(d: Discussion, version?: number, enabled?: boolean): string | null | undefined {
   const isText = enabled ?? d.topicFormat === 'text'
   const key = `${d.id}:${version ?? `cur${d.questionVersion ?? 1}`}`
@@ -66,15 +66,15 @@ function usePanelSize(ref: React.RefObject<HTMLElement | null>): { width: number
   return size
 }
 
-/** 沙箱 iframe：只给 allow-scripts（不给 allow-same-origin，主题脚本拿不到 app 的任何权限）。 */
+/** 沙箱 iframe：只给 allow-scripts（不给 allow-same-origin，正文脚本拿不到 app 的任何权限）。 */
 export function TopicFrame({ info, title, style, frameRef, testid }: { info: DiscussionTopicInfo; title: string; style?: React.CSSProperties; frameRef?: React.Ref<HTMLIFrameElement>; testid?: string }): React.JSX.Element {
   return <iframe ref={frameRef} className="topic-frame" sandbox="allow-scripts" src={info.url} title={title} style={style} data-testid={testid ?? 'topic-frame'} data-layout={info.layout} />
 }
 
-/** html 主题某一版页面上的文字（TK-569）：读主文件源码后在本进程里提取，不碰沙箱 iframe、不执行脚本。 */
+/** html 正文某一版页面上的文字（TK-569）：读主文件源码后在本进程里提取，不碰沙箱 iframe、不执行脚本。 */
 export const topicPageText = async (id: string, version?: number): Promise<string> => {
   const html = await window.flagship.discussionTopicHtml(id, version)
-  if (html === null) throw new Error('读不到这一版主题的内容')
+  if (html === null) throw new Error('读不到这一版正文的内容')
   return htmlToText(html)
 }
 
@@ -101,8 +101,8 @@ function FlowFrame({ info, title, panelHeight }: { info: DiscussionTopicInfo; ti
 }
 
 /**
- * 当前主题的 html 渲染块（D-73）：标题行（主题 · v<n> · 更新时间，点击看历史，全屏按钮）+ iframe。
- * pinned（固定 16:9）：宽度撑满、高度 = 宽 × 9/16，最多占面板高度的比例（默认 60%），底部分隔条可拖动，按讨论记住。
+ * 当前正文的 html 渲染块（D-73）：标题行（正文 · v<n> · 更新时间，点击看历史，全屏按钮）+ iframe。
+ * pinned（固定 16:9）：宽度撑满、高度 = 宽 × 9/16，最多占面板高度的比例（默认 60%），底部分隔条可拖动，按话题记住。
  */
 export function HtmlTopicBlock({
   d,
@@ -114,7 +114,7 @@ export function HtmlTopicBlock({
   d: Discussion
   info: DiscussionTopicInfo
   slug: string
-  /** 最近一次更新主题的时间（ISO）；没改过 = 讨论创建时间 */
+  /** 最近一次更新正文的时间（ISO）；没改过 = 话题创建时间 */
   updatedAt: string
   topic: TopicVersions
 }): React.JSX.Element {
@@ -153,7 +153,7 @@ export function HtmlTopicBlock({
   return (
     <section ref={boxRef} className={`topic-box${pinned ? ' topic-pinned' : ' topic-flow'}`} data-testid="topic-box" data-layout={info.layout}>
       <header className="topic-head">
-        <span className="topic-title">主题</span>
+        <span className="topic-title">正文</span>
         <button type="button" className="topic-version" data-testid="topic-version" aria-expanded={topic.menuOpen} title={version > 1 ? '查看历史版本与对比' : '还没有历史版本'} disabled={version <= 1} onClick={() => topic.setMenuOpen(true)}>
           v{version}
         </button>
@@ -162,8 +162,8 @@ export function HtmlTopicBlock({
         </time>
         <span className="topic-spacer" />
         <TopicBaselineSelect d={d} topic={topic} />
-        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} label="复制主题" />
-        <button type="button" className="btn small" data-testid="topic-fullscreen" title="全屏显示主题（Esc 退出）" onClick={fullscreen}>
+        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} label="复制正文" />
+        <button type="button" className="btn small" data-testid="topic-fullscreen" title="全屏显示正文（Esc 退出）" onClick={fullscreen}>
           全屏
         </button>
       </header>
@@ -175,21 +175,21 @@ export function HtmlTopicBlock({
           </div>
         ) : pinned ? (
           <div className="topic-fixed-wrap" style={{ height: fixed.height || undefined }}>
-            <TopicFrame info={info} title={`${d.id} 主题`} style={{ width: fixed.width || '100%', height: fixed.height || '100%' }} testid="topic-frame-fixed" />
+            <TopicFrame info={info} title={`${d.id} 正文`} style={{ width: fixed.width || '100%', height: fixed.height || '100%' }} testid="topic-frame-fixed" />
           </div>
         ) : (
-          <FlowFrame key={`${info.url}`} info={info} title={`${d.id} 主题`} panelHeight={size.height} />
+          <FlowFrame key={`${info.url}`} info={info} title={`${d.id} 正文`} panelHeight={size.height} />
         )}
       </div>
-      {pinned ? <div className="topic-divider" role="separator" aria-orientation="horizontal" aria-label="拖动调整主题高度上限" data-testid="topic-divider" title="拖动调整主题最大高度（按讨论记住）" onPointerDown={onDividerDown} /> : null}
+      {pinned ? <div className="topic-divider" role="separator" aria-orientation="horizontal" aria-label="拖动调整正文高度上限" data-testid="topic-divider" title="拖动调整正文最大高度（按话题记住）" onPointerDown={onDividerDown} /> : null}
       {dragging ? <div className="topic-drag-shield" data-testid="topic-drag-shield" onPointerMove={onShieldMove} onPointerUp={onShieldUp} onPointerCancel={onShieldUp} /> : null}
     </section>
   )
 }
 
 /**
- * 旧的 text 主题（绑定过代码 / 配置文件的讨论，D-151 起只读）：标题行 + 只读代码视图，可查看历史版本和复制。
- * 与 html 主题一样放讨论正文的主题槽位；不参与固定布局。
+ * 旧的 text 正文（绑定过代码 / 配置文件的话题，D-151 起只读）：标题行 + 只读代码视图，可查看历史版本和复制。
+ * 与 html 正文一样放话题正文的正文槽位；不参与固定布局。
  */
 export function TextTopicBlock({ d, updatedAt, topic }: { d: Discussion; updatedAt: string; topic: TopicVersions }): React.JSX.Element {
   const content = useTextTopic(d)
@@ -197,7 +197,7 @@ export function TextTopicBlock({ d, updatedAt, topic }: { d: Discussion; updated
   return (
     <section className="topic-box topic-flow text-topic" data-testid="text-topic-box">
       <header className="topic-head">
-        <span className="topic-title">文本主题（只读） · {d.repoPath ?? ''}</span>
+        <span className="topic-title">文本正文（只读） · {d.repoPath ?? ''}</span>
         <button type="button" className="topic-version" data-testid="text-topic-version" aria-expanded={topic.menuOpen} title={version > 1 ? '查看历史版本' : '还没有历史版本'} disabled={version <= 1} onClick={() => topic.setMenuOpen(true)}>
           v{version}
         </button>
@@ -206,16 +206,16 @@ export function TextTopicBlock({ d, updatedAt, topic }: { d: Discussion; updated
         </time>
         <span className="topic-spacer" />
         <TopicBaselineSelect d={d} topic={topic} />
-        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} currentMd={undefined} label="复制主题" />
+        <TopicVersionCopy d={d} topic={topic} version={topic.viewing ?? version} currentMd={undefined} label="复制正文" />
       </header>
       {topic.viewing !== null ? <OldVersionBanner version={topic.viewing} onBack={() => topic.setViewing(null)} /> : null}
       <div className="topic-body">
         {topic.viewing !== null ? (
           <TopicVersionBody d={d} topic={topic} version={topic.viewing} />
         ) : content === undefined ? (
-          <div className="hint" data-testid="text-topic-loading">主题加载中…</div>
+          <div className="hint" data-testid="text-topic-loading">正文加载中…</div>
         ) : content === null ? (
-          <div className="empty-hint" data-testid="text-topic-missing">主题内容读不到。</div>
+          <div className="empty-hint" data-testid="text-topic-missing">正文内容读不到。</div>
         ) : (
           <CodeView text={content} testid="text-topic-code" language={codeLanguageOf(d.repoPath ?? '', content)} />
         )}

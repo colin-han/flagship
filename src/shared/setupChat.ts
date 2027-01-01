@@ -208,7 +208,7 @@ export class StreamJsonParser {
 
 /** 开场介绍（不调用模型，立即显示） */
 export const SETUP_INTRO =
-  '你好！我是建项目助手。我会先读一下这个仓库，帮你确认**项目名称、主工作分支和目标**，并起草需求文档（D-1）和第一批讨论 / 任务。\n\n右侧预览可以随时查看和修改。准备好后直接告诉我「创建项目」，或者点右下角的按钮。'
+  '你好！我是建项目助手。我会先读一下这个仓库，帮你确认**项目名称、主工作分支和目标**，并起草需求文档（D-1）和第一批话题 / 任务。\n\n右侧预览可以随时查看和修改。准备好后直接告诉我「创建项目」，或者点右下角的按钮。'
 
 /** 开场介绍下的可点击示例 */
 export const SETUP_EXAMPLES = ['先帮我看看这个仓库是做什么的', '主工作分支用 main，按默认设置直接创建', '帮我拆出第一批任务']
@@ -224,7 +224,7 @@ export interface SetupChatLogEntry {
   at: number
 }
 
-/** 项目目录里的 `setup-chat.json`：用 setup 助手创建项目时当初的对话，主入口时间线顶部的「项目创建对话」卡片读它。 */
+/** 项目数据目录里的 `setup-chat.json`：用 setup 助手创建项目时当初的对话，主入口时间线顶部的「项目创建对话」卡片读它。 */
 export interface SetupChatLog {
   slug: string
   /** 项目创建时间（epoch ms） */

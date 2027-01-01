@@ -64,10 +64,10 @@ describe('正文拆分', () => {
       { label: '进展记录 · 11-26', text: '2026-11-26 11:00 · app：第二条' }
     ])
   })
-  it('讨论：讨论记录拆成回复', () => {
+  it('话题：讨论记录拆成回复', () => {
     const { content, history } = splitDiscussionBody('问题陈述\n\n## 讨论记录\n\n### 2026-11-21 10:00 · 用户\n\n回答一\n\n### 2026-11-22 09:00 · architect\n\n回答二')
     expect(content).toBe('问题陈述')
-    expect(history.map((h) => h.label)).toEqual(['讨论回复 · 11-21', '讨论回复 · 11-22'])
+    expect(history.map((h) => h.label)).toEqual(['话题回复 · 11-21', '话题回复 · 11-22'])
   })
   it('拼音首字母', () => {
     expect(initialsOf('关闭窗口')).toBe('gbck')

@@ -44,7 +44,7 @@ export interface CreateProjectDeps {
 
 /** 主进程内部的创建选项：在界面可传的选项之外，带建项目助手的草案（D-96 / TK-472）。 */
 export interface CreateProjectInternalOptions extends CreateProjectOptions {
-  /** 首批内容：D-1 正文与首批讨论 / 任务；只在全新项目上写入，写入失败整体回滚 */
+  /** 首批内容：D-1 正文与首批话题 / 任务；只在全新项目上写入，写入失败整体回滚 */
   seed?: ProjectSeed
 }
 
@@ -71,7 +71,7 @@ export async function createProject(
     ensureWorktree: realEnsureWorktree
   }
   const ensureTrusted = deps.ensureTrusted ?? ((dir: string) => realEnsureTrusted(dir))
-  // 新项目直接分配 worker 编号与显示名（D-56）：architect → W-0，worker-N → W-N；写入 nextWorkerId，读取时不再走旧项目迁移
+  // 新项目直接分配 worker 编号与显示名（D-56）：Architect → W-0，worker-N → W-N；写入 nextWorkerId，读取时不再走旧项目迁移
   const ids = fillMissingIdentities(rawInput)
   const input: ProjectConfig = { ...rawInput, sessions: ids.sessions, nextWorkerId: ids.nextWorkerId }
 
@@ -148,10 +148,10 @@ export async function createProject(
     }
     // subscribe 幂等；每次都补一次，覆盖"创建后订阅前中断"的情况。
     if (architect) await board.subscribe(REQUIREMENT_DISCUSSION_ID, architect)
-    // 首批讨论 / 任务（建项目助手，TK-472）：只写进全新项目，避免重复调用时重复写入
+    // 首批话题 / 任务（建项目助手，TK-472）：只写进全新项目，避免重复调用时重复写入
     if (opts.seed && !prev) await writeSeed(board, opts.seed, architect)
   } catch (e) {
-    // 全新项目写到一半失败：删掉本次写出的项目目录（配置、提示词、看板），不留半截项目；已有项目不动
+    // 全新项目写到一半失败：删掉本次写出的项目数据目录（配置、提示词、看板），不留半截项目；已有项目不动
     if (!prev) await rm(projectDir, { recursive: true, force: true })
     throw e
   }
@@ -162,7 +162,7 @@ export async function createProject(
 async function writeSeed(board: ReturnType<CreateProjectDeps['boardFor']>, seed: ProjectSeed, architect: string | undefined): Promise<void> {
   if (seed.tasks.length > 0 && !board.createTask) throw new Error('看板不支持创建任务')
   for (const d of seed.discussions) {
-    // 用户确认过的讨论交给 architect 跟进（订阅者 = architect，没有则 = 用户）
+    // 用户确认过的话题交给 Architect 跟进（订阅者 = Architect，没有则 = 用户）
     await board.createDiscussion({ title: d.title, body: d.body, needsUser: false, createdBy: SEED_ACTOR, ...(architect ? { subscribers: [architect] } : {}) })
   }
   for (const t of seed.tasks) {

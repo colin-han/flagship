@@ -11,8 +11,8 @@ import {
   tasksLinkedTo
 } from '../src'
 
-describe('讨论 ↔ 任务关联（TK-468）', () => {
-  it('关联讨论 = discussions ∪ 挂起等待的讨论，去重', () => {
+describe('话题 ↔ 任务关联（TK-468）', () => {
+  it('关联话题 = discussions ∪ 挂起等待的话题，去重', () => {
     expect(linkedDiscussionIds({ discussions: ['D-1', 'D-2'], blockedOn: { discussions: ['D-2', 'D-3'] } })).toEqual(['D-1', 'D-2', 'D-3'])
     expect(linkedDiscussionIds({})).toEqual([])
     const tasks = [
@@ -51,7 +51,7 @@ describe('结论段（TK-468）', () => {
     expect(conclusionOfHtml('<p>没有</p>')).toBeUndefined()
   })
 
-  it('同步文案：过长截断并指向讨论；多行原文缩进成引用留在同一列表项', () => {
+  it('同步文案：过长截断并指向话题；多行原文缩进成引用留在同一列表项', () => {
     expect(clipSyncText('a'.repeat(10), 'D-1', 5)).toBe('aaaaa…（已截断，全文见 D-1）')
     expect(replySyncNote({ id: 'D-1' }, '一\n\n二')).toBe('用户在 D-1 回复：\n  > 一\n  >\n  > 二')
     expect(settledSyncNote({ id: 'D-1' }, '采用 A')).toBe('D-1 已定论，结论：\n  > 采用 A')

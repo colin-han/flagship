@@ -43,13 +43,13 @@ export interface RepoStatus {
   error?: string
 }
 
-export interface NestedRepoStatus extends RepoStatus {
+export interface SubRepoStatus extends RepoStatus {
   /** 相对 worktree 根目录的路径，如 backend/elm-backend */
   rel: string
 }
 
 export interface WorktreeStatus extends RepoStatus {
-  nested: NestedRepoStatus[]
+  subRepos: SubRepoStatus[]
 }
 
 export interface BranchVsRemote {

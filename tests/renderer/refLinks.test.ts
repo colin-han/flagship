@@ -45,7 +45,7 @@ describe('findRefs：存在的对象', () => {
     expect(refsOf('Architects 不算')).toEqual([])
   })
 
-  it('已绑定讨论的仓库文件路径链接到该讨论，路径前后是路径字符时不算', () => {
+  it('已绑定话题的仓库文件路径链接到该话题，路径前后是路径字符时不算', () => {
     expect(refsOf('改 docs/requirements/demo.md。')).toEqual(['docs/requirements/demo.md→D-6'])
     expect(refsOf('改 docs/requirements/demo.md.bak')).toEqual([])
     expect(refsOf('改 x/docs/requirements/demo.md')).toEqual([])

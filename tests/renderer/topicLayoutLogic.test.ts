@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clampFixedRatio, dragRatio, fixedFrameSize, FIXED_RATIO_DEFAULT, flowFrameHeight, loadFixedRatio, parseTopicHeightMessage, saveFixedRatio } from '../../src/renderer/topicLayoutLogic'
 
-describe('html 主题布局逻辑（D-73）', () => {
+describe('html 正文布局逻辑（D-73）', () => {
   it('高度上报：只认来自该 iframe 的 flagship-topic-height，高度限制在 120–20000', () => {
     const win = {}
     expect(parseTopicHeightMessage({ type: 'flagship-topic-height', height: 900 }, win, win)).toBe(900)
@@ -37,13 +37,13 @@ describe('html 主题布局逻辑（D-73）', () => {
     expect(dragRatio(0.5, 100, 0)).toBe(0.5)
   })
 
-  it('按讨论记住分隔条比例；没有记录用默认 60%；存储不可用只用内存', () => {
+  it('按话题记住分隔条比例；没有记录用默认 60%；存储不可用只用内存', () => {
     const store = new Map<string, string>()
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
     expect(loadFixedRatio('p', 'D-1', storage)).toBe(FIXED_RATIO_DEFAULT)
     saveFixedRatio('p', 'D-1', 0.4, storage)
     expect(loadFixedRatio('p', 'D-1', storage)).toBe(0.4)
-    expect(loadFixedRatio('p', 'D-2', storage)).toBe(FIXED_RATIO_DEFAULT) // 另一个讨论不受影响
+    expect(loadFixedRatio('p', 'D-2', storage)).toBe(FIXED_RATIO_DEFAULT) // 另一个话题不受影响
     // 只有 localStorage 里有值（重启后）：读出并约束范围
     store.set('flagship:topicRatio:q:D-9', '5')
     expect(loadFixedRatio('q', 'D-9', storage)).toBe(0.85)

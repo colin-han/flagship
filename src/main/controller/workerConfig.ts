@@ -26,8 +26,8 @@ import { isKnownProfile, resolveProfile } from '../session/modelProvider'
 import { normalizeArtifactDir } from '../../shared/artifacts'
 import { diffProjectSettings, parseProjectSettings, serializeProjectSettings, settingsFileName, type ProjectSettingsFile } from '../../shared/projectSettingsFile'
 import { readFromRepo, saveToRepo } from '../project/settingsFile'
-import { integrationLocationOfCtx } from './integration'
-import { integrationDirMissing } from '../../shared/integrationDir'
+import { mainWorkDirLocationOfCtx } from './mainWorkDir'
+import { mainWorkDirMissing } from '../../shared/mainWorkDir'
 import { realArtifactGitDeps, type ArtifactGitDeps } from '../artifacts/artifactGit'
 import type { RepoSettingsApplyResult, RepoSettingsCompareView, RepoSettingsSaveResult } from '../../shared/ipc/project'
 
@@ -95,6 +95,7 @@ export class WorkerConfigService {
     this.h.pushProject(cfg.slug, IPC_PUSH.projectChanged, cfg)
     // 设置或清除全量测试命令、改每晚时间后，界面马上跟上
     ctx.fullTest.refresh()
+    void ctx.checkSetup.tick().catch((e: unknown) => console.error('[合并检查] 检查状态失败：', e instanceof Error ? e.message : String(e)))
     // 打开或关闭合并前验证后，待合并的任务马上按新设置处理
     ctx.appMerge.kick()
   }
@@ -381,7 +382,7 @@ export class WorkerConfigService {
       else if (patch.pushAfterMerge !== undefined) delete next.pushAfterMerge
       if (patch.researchSlot === null) delete next.researchSlot
       else if (patch.researchSlot !== undefined) next.researchSlot = patch.researchSlot
-      if (next.research && !next.directToArchitect) throw new Error('「调研交给只读临时 agent」要和「消息直达 Architect」一起打开')
+      if (next.research && !next.directToArchitect) throw new Error('「调研交给调研助手」要和「消息直达 Architect」一起打开')
       // 有子仓库时可以先不设：缺设置的任务会等着，并提示用户
       if (next.appMerge && !next.subRepos?.length && !next.mergeChecks?.commands.length) throw new Error(cfg.appMerge ? '「app 自动合并」打开时不能清除合并检查，请先关闭它' : '还没有设置合并检查，不能打开「app 自动合并」')
       if (patch.mergeChecks?.verify?.enabled && !cfg.mergeChecks?.verify?.enabled && !switchOn(next, 'appMerge')) throw new Error('「合并前验证」要先打开「app 自动合并」')
@@ -408,7 +409,7 @@ export class WorkerConfigService {
     return this.updateSessionOnCtx(this.h.requireBound(windowId), role, patch)
   }
 
-  /** 同项目内其他 worker / Monitor / scheduler 的显示名（排除 exceptRole 这个会话自己）。 */
+  /** 同项目内其他 worker / Monitor / 计划任务的显示名（排除 exceptRole 这个会话自己）。 */
   private async otherDisplayNames(ctx: ProjectContext, exceptRole?: string): Promise<string[]> {
     const workers = ctx.cfg.sessions.filter((s) => s.role !== exceptRole).flatMap((s) => (s.displayName ? [s.displayName] : []))
     const [monitors, schedulers] = await Promise.all([ctx.monitors.list(), ctx.schedulers.list()])
@@ -425,7 +426,7 @@ export class WorkerConfigService {
     if (!target) throw new Error(`角色 ${role} 不属于当前项目`)
     if (patch.tier !== undefined && !isWorker(target)) throw new Error(`只有 worker 可以设置档位，${role} 不是 worker`)
     if (patch.displayName !== undefined) {
-      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 architect 与 worker 有）`)
+      if (target.workerId === undefined) throw new Error(`${role} 没有编号，不能设置显示名（只有 Architect 与 worker 有）`)
       const problem = validateDisplayName(patch.displayName, await this.otherDisplayNames(ctx, role))
       if (problem) throw new Error(`显示名不合法：${problem}`)
     }
@@ -492,14 +493,14 @@ export class WorkerConfigService {
    * `git show <主工作分支>:<路径>`（只读 git 对象，不碰工作区）；写入则直接报「主工作目录尚未创建」。
    */
   private async settingsRepoDir(ctx: ProjectContext): Promise<string> {
-    const loc = await integrationLocationOfCtx(ctx)
+    const loc = await mainWorkDirLocationOfCtx(ctx)
     return loc.exists ? loc.dir : ctx.cfg.repoPath
   }
 
   /** 「保存到仓库」写入的目录：必须是已经存在的主工作目录，否则直接说明原因（不写仓库目录）。 */
   private async settingsRepoDirForWrite(ctx: ProjectContext): Promise<string> {
-    const loc = await integrationLocationOfCtx(ctx)
-    if (!loc.exists) throw new Error(integrationDirMissing({ dir: loc.dir, branch: loc.branch }))
+    const loc = await mainWorkDirLocationOfCtx(ctx)
+    if (!loc.exists) throw new Error(mainWorkDirMissing({ dir: loc.dir, branch: loc.branch }))
     return loc.dir
   }
 
@@ -871,8 +872,8 @@ export class WorkerConfigService {
   }
 
   /** 旧项目迁移（TK-49，本机看板）：triage / task-manager 仍是 `cwd: 'repo'` 时改为 `integration` 并写回 project.json；调用方对迁移过的角色做 relocate。 */
-  async migrateRepoSessionsToIntegration(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; roles: string[] }> {
-    const { cfg: changed, roles } = migrateDefaultSessionsToIntegration(cfg)
+  async migrateRepoSessionsToMainWorkDir(cfg: ProjectConfig): Promise<{ cfg: ProjectConfig; roles: string[] }> {
+    const { cfg: changed, roles } = migrateDefaultSessionsToMainWorkDir(cfg)
     if (roles.length === 0) return { cfg, roles }
     const saved = await this.h.store.update(cfg.slug, () => changed)
     console.log(`[迁移] 项目 ${cfg.slug}：${roles.join('、')} 的工作目录改为主工作目录（TK-49）`)
@@ -934,7 +935,7 @@ export class WorkerConfigService {
  * 改为 `integration`。纯函数（不写盘）；一次性、幂等——已经是 integration 或被用户自定义成别的值的角色不动。
  * 主工作目录不存在时由会话启动路径创建（与 reviewer 同一处理），创建失败直接报错，不退回仓库目录。
  */
-export function migrateDefaultSessionsToIntegration(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
+export function migrateDefaultSessionsToMainWorkDir(cfg: ProjectConfig): { cfg: ProjectConfig; roles: string[] } {
   const targets = cfg.sessions.filter((s) => (s.role === 'triage' || s.role === 'task-manager') && s.cwd === 'repo')
   if (targets.length === 0) return { cfg, roles: [] }
   const names = new Set(targets.map((t) => t.role))

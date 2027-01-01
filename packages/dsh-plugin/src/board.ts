@@ -8,7 +8,7 @@ import {
   markdownConclusion,
   parseDiscussionBody,
   questionComments,
-  questionEditedText,
+  topicEditedText,
   quickUpgradeNote,
   renderFormBlock,
   replyStatus,
@@ -23,15 +23,15 @@ import type { KeyedMutex } from './mutex'
 import type { DomainStorage } from './storage'
 import type { PluginDiscussion } from './types'
 
-// 一个 workspace 的讨论操作（D-108 M1）：语义与 Flagship 的 BoardStore 一致，规则全部来自 board-core；
-// 去掉了 Flagship 专属的部分（绑定仓库文件、html 主题、inputSeq、附图、关联任务的同步）。
+// 一个 workspace 的话题操作（D-108 M1）：语义与 Flagship 的 BoardStore 一致，规则全部来自 board-core；
+// 去掉了 Flagship 专属的部分（绑定仓库文件、html 正文、inputSeq、附图、关联任务的同步）。
 
 export interface CreateInput {
   title: string
   body: string
   needsUser: boolean
   createdBy: string
-  /** 结构化选择题：另起一条「提问评论」，不放进主题 */
+  /** 结构化选择题：另起一条「提问评论」，不放进正文 */
   questions?: FormQuestion[]
   quick?: boolean
 }
@@ -104,15 +104,15 @@ export class WorkspaceBoard {
         body: `${input.body.trimEnd()}\n\n${DISCUSSION_LOG_HEADING}\n${question}`
       }
       await this.save(d)
-      await this.storage.appendEvent({ actor: input.createdBy, kind: 'discussion_created', ref: id, text: `创建讨论：${d.title}` })
+      await this.storage.appendEvent({ actor: input.createdBy, kind: 'discussion_created', ref: id, text: `创建话题：${d.title}` })
       return withPendingQuestions(d)
     })
   }
 
   /**
-   * 回复讨论，可同时改状态（与 Flagship 的 discussion_reply 一致）：
-   * - closed 必须写原因；settled 前主题末尾要有非空的 `## 结论` 段（已是 settled 的不再检查）；
-   * - quick 讨论里 agent 再次提问、用户在表单外追加文字时自动升级为普通讨论；
+   * 回复话题，可同时改状态（与 Flagship 的 discussion_reply 一致）：
+   * - closed 必须写原因；settled 前正文末尾要有非空的 `## 结论` 段（已是 settled 的不再检查）；
+   * - quick 话题里 agent 再次提问、用户在表单外追加文字时自动升级为普通「讨论」；
    * - 没有显式状态时按 board-core 的 replyStatus 推断。
    */
   async reply(id: string, author: string, body: string, status?: DiscussionStatus, opts: { answerIfNeedsUser?: boolean } = {}): Promise<ReplyResult> {
@@ -130,9 +130,9 @@ export class WorkspaceBoard {
       if (next !== undefined) doc.status = next
       doc.updatedAt = now.toISOString()
       await this.save(doc)
-      await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `回复讨论 ${id}` })
-      if (upgradeNote) await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `讨论 ${id}${upgradeNote}` })
-      if (statusChanged) await this.storage.appendEvent({ actor: author, kind: 'discussion_status', ref: id, text: `讨论 ${id} 状态变为 ${doc.status}` })
+      await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `回复话题 ${id}` })
+      if (upgradeNote) await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `话题 ${id}${upgradeNote}` })
+      if (statusChanged) await this.storage.appendEvent({ actor: author, kind: 'discussion_status', ref: id, text: `话题 ${id} 状态变为 ${doc.status}` })
       const entries = parseDiscussionBody(doc.body)?.entries ?? []
       return { discussion: withPendingQuestions(doc), entryIndex: entries.length - 1, statusChanged }
     })
@@ -147,48 +147,48 @@ export class WorkspaceBoard {
   }
 
   /**
-   * 更新 md 主题（`## 讨论记录` 之前的部分）：旧版本存进 history，同一次写入以 author 的名义追加「已更新主题（v<n>）：<reason>」。
-   * 已定论的讨论也允许更新（用来写最终结论）。
+   * 更新 md 正文（`## 讨论记录` 之前的部分）：旧版本存进 history，同一次写入以 author 的名义追加「已更新正文（v<n>）：<reason>」。
+   * 已定论的话题也允许更新（用来写最终结论）。
    */
   async updateTopic(id: string, author: string, content: string, reason: string): Promise<PluginDiscussion> {
     if (!reason.trim()) throw new Error('必须附修改原因 reason（说明改了什么、为什么）')
-    if (!content.trim()) throw new Error('主题不能为空')
+    if (!content.trim()) throw new Error('正文不能为空')
     return this.locked(async () => {
       const doc = await this.storage.getDiscussion(id)
       const parts = splitDiscussionBody(doc.body)
-      if (!parts) throw new Error(`讨论 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改主题`)
+      if (!parts) throw new Error(`话题 ${id} 的正文格式异常（缺少“${DISCUSSION_LOG_HEADING}”标题），不能修改正文`)
       const next = content.replace(/\r\n/g, '\n').trim()
-      if (next === parts.question) throw new Error('新的主题与当前内容相同，没有修改')
-      if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.question !== next) throw new Error(`主题内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为讨论主题`)
+      if (next === parts.topic) throw new Error('新的正文与当前内容相同，没有修改')
+      if (splitDiscussionBody(`${next}\n\n${parts.log}`)?.topic !== next) throw new Error(`正文内容里有单独一行的“${DISCUSSION_LOG_HEADING}”标题或未闭合的代码块，无法作为话题正文`)
       const prev = doc.questionVersion ?? 1
       const version = prev + 1
       const now = this.now()
-      doc.history = [...(doc.history ?? []), { version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), content: parts.question }]
-      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${discussionEntry(now, author, questionEditedText(version, reason))}`
+      doc.history = [...(doc.history ?? []), { version: prev, editedAt: now.toISOString(), editedBy: author, reason: reason.trim(), content: parts.topic }]
+      doc.body = `${next}\n\n${parts.log.trimEnd()}\n\n${discussionEntry(now, author, topicEditedText(version, reason))}`
       doc.questionVersion = version
       doc.updatedAt = now.toISOString()
       await this.save(doc)
-      await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `更新讨论 ${id} 的主题（v${version}）：${reason.trim()}` })
+      await this.storage.appendEvent({ actor: author, kind: 'discussion_replied', ref: id, text: `更新话题 ${id} 的正文（v${version}）：${reason.trim()}` })
       return withPendingQuestions(doc)
     })
   }
 
   /**
-   * 用户在 tab 里定论：主题还没有结论段时，先把用户写的结论追加到主题末尾（`## 结论`），再定论。
-   * 主题已有结论段时 conclusion 可以为空。text 主题不追加（原文里不能有结论段）：用户写的结论放进定论那条回复。
+   * 用户在 tab 里定论：正文还没有结论段时，先把用户写的结论追加到正文末尾（`## 结论`），再定论。
+   * 正文已有结论段时 conclusion 可以为空。text 正文不追加（原文里不能有结论段）：用户写的结论放进定论那条回复。
    */
   async settleByUser(id: string, conclusion: string, note: string): Promise<PluginDiscussion> {
     const d = await this.storage.getDiscussion(id)
     const text = conclusion.trim()
     if (d.topicFormat === 'text') {
-      // text 主题是文件原文（Flagship 的文本文件讨论，本机看板 D-7），不能往里写结论段：结论就是定论这条回复
+      // text 正文是文件原文（Flagship 的文本文件话题，本机看板 D-7），不能往里写结论段：结论就是定论这条回复
       const body = [text, note.trim()].filter(Boolean).join('\n\n') || '定论。'
       return (await this.reply(id, USER_AUTHOR, body, 'settled')).discussion
     }
     if (markdownConclusion(d) === undefined) {
-      if (text === '') throw new Error('定论前要写结论：主题里还没有「结论」段')
-      const topic = splitDiscussionBody(d.body)?.question ?? ''
-      await this.updateTopic(id, USER_AUTHOR, `${topic.trimEnd()}\n\n${CONCLUSION_HEADING}\n\n${text}`, '用户在讨论 tab 里写下结论并定论')
+      if (text === '') throw new Error('定论前要写结论：正文里还没有「结论」段')
+      const topic = splitDiscussionBody(d.body)?.topic ?? ''
+      await this.updateTopic(id, USER_AUTHOR, `${topic.trimEnd()}\n\n${CONCLUSION_HEADING}\n\n${text}`, '用户在话题 tab 里写下结论并定论')
     }
     return (await this.reply(id, USER_AUTHOR, note.trim() || '定论。', 'settled')).discussion
   }

@@ -7,7 +7,7 @@ import { tierOf } from '../../shared/mergeChecks'
 import { checksBlockMerge, FILES_PLACEHOLDER, filesPlaceholderQuoted, fillFiles, QUICK_LINE_LIMIT, QUICK_MAX_FILES, quickSizeOf, sameChanges, testsToRun } from '../../shared/review/quickChange'
 import type { ReviewApproval, ReviewCheckRun, ReviewChecks, ReviewFileInfo, ReviewVersion } from '../../shared/review/types'
 import type { GitResult } from '../artifacts/artifactGit'
-import { dropReviewBranch, worktreeBranches, type LandingResult } from '../git/reviewLanding'
+import { dropMergeBranch, worktreeBranches, type LandingResult } from '../git/reviewLanding'
 import { withLock, writeFileAtomic } from '../store/atomicFile'
 import type { BoardStore } from '../store/boardStore'
 import { mergeHeadOf, mergeLatest, undoMerge, type SyncRecord } from './branchSync'
@@ -18,12 +18,12 @@ import { shortSha } from './reviewText'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
 
 /**
- * 小改动直改（docs/requirements/quick-change.md §2 / §4–6）：Architect 在独立分支上改完，app 统计规模、运行检查、开审查讨论；
+ * 小改动直改（docs/requirements/quick-change.md §2 / §4–6）：Architect 在独立分支上改完，app 统计规模、运行检查、开审查话题；
  * 用户点「合入」后，app 把主工作分支快进到用户看过的那个提交；主工作分支有新提交时，先由 app 合进直改分支（TK-636）。
  *
  * - 合入只有用户点按钮这一个入口，agent 没有对应工具。
  * - 检查在检出改动分支的目录里跑；开始前和结束后都核对提交与工作区，保证检查的就是要合入的内容。
- * - `quick-changes.json` 记录没结束的直改、正在跑的检查，合入意向记在审查讨论里：app 重启后接着做。
+ * - `quick-changes.json` 记录没结束的直改、正在跑的检查，合入意向记在审查话题里：app 重启后接着做。
  *   快进之后、记录结果之前退出的，重启时看到提交已在主工作分支里就只补记录，不会重复合入。
  */
 
@@ -198,7 +198,7 @@ export class QuickChangeService {
   /** 改动分支不再需要了：检出它的目录停到 at 上（有未提交改动就不动它），再删掉分支。失败不影响结果。 */
   private async dropBranch(branch: string, at: string): Promise<void> {
     try {
-      await dropReviewBranch({ git: this.d.git, exists: async () => false, now: this.d.now }, this.d.repo().path, branch, at, await this.dirOf(branch))
+      await dropMergeBranch({ git: this.d.git, exists: async () => false, now: this.d.now }, this.d.repo().path, branch, at, await this.dirOf(branch))
     } catch (e) {
       this.d.log(`[直改] 清理分支 ${branch} 失败：${errText(e)}`)
     }
@@ -206,7 +206,7 @@ export class QuickChangeService {
 
   // ---------- 发起与提交（Architect） ----------
 
-  /** 预留讨论编号，从主工作分支切出独立分支。 */
+  /** 预留话题编号，从主工作分支切出独立分支。 */
   async start(input: { title: string; actor: string; undoOf?: string }): Promise<{ id: string; branch: string }> {
     const title = input.title.trim()
     if (title === '') throw new Error('标题不能为空')
@@ -273,7 +273,7 @@ export class QuickChangeService {
     if (busy && this.commandsOf(snap.files, job.testCommand).length > 0) throw new Error(`暂时不能运行检查：${busy}。稍后再提交`)
     await this.update((s) => void ((s.items[id] as Item).job = job))
     this.launch(id)
-    return `已提交（功能代码 ${size.lines} 行、${size.files} 个文件）。app 正在运行检查，期间不要改动这个工作区；${disc ? '通过后追加新的一版' : '通过后开审查讨论'}，结果会通知你，先结束本轮`
+    return `已提交（功能代码 ${size.lines} 行、${size.files} 个文件）。app 正在运行检查，期间不要改动这个工作区；${disc ? '通过后追加新的一版' : '通过后开审查话题'}，结果会通知你，先结束本轮`
   }
 
   /** 改动分支检出在哪个目录：检查要在那里跑，且不能有没提交的内容（否则检查的不是要合入的东西）。 */
@@ -285,7 +285,7 @@ export class QuickChangeService {
     return dir
   }
 
-  /** 直改没有任务号，提交说明里要写讨论编号。 */
+  /** 直改没有任务号，提交说明里要写话题编号。 */
   private async assertCommitMessages(id: string, snap: ReviewSnapshot): Promise<void> {
     const log = await this.out(this.d.repo().path, ['log', '--no-merges', '--format=%h%x00%B%x01', `${snap.base}..${snap.head}`])
     const missing = log.split('\x01').map((c) => c.trim().split('\0')).filter(([sha, msg]) => sha && !new RegExp(`\\b${id}\\b`).test(msg ?? ''))
@@ -360,7 +360,7 @@ export class QuickChangeService {
     const names = failed.map((r) => `\`${r.command}\``).join('、')
     const disc = await this.discussion(id)
     if (disc && OPEN.has(disc.status)) await this.d.board.replyDiscussion(id, this.d.appActor, `新提交的改动没有通过检查，没有生成新版本：${names}`)
-    this.notify(id, `检查没有通过，${disc ? '没有生成新的一版' : '没有开审查讨论'}。修好后重新 quick_change_submit；修不好就告诉用户，改为建任务。\n${outputsOf(failed)}`)
+    this.notify(id, `检查没有通过，${disc ? '没有生成新的一版' : '没有开审查话题'}。修好后重新 quick_change_submit；修不好就告诉用户，改为建任务。\n${outputsOf(failed)}`)
   }
 
   private async onPassed(id: string, item: Item, job: Job, snap: ReviewSnapshot, checks: ReviewChecks): Promise<void> {
@@ -369,7 +369,7 @@ export class QuickChangeService {
       await this.d.reviews.create({ id, title: job.title, body: item.undoOf ? `${job.body}\n\n撤销 ${item.undoOf}。` : job.body, branch: item.branch, actor: item.actor, note: job.note, checks, snapshot: snap, ...(job.inputSeq !== undefined ? { inputSeq: job.inputSeq } : {}) })
       if (item.undoOf) await this.d.reviews.setUndo(item.undoOf, { at: new Date(this.d.now()).toISOString(), discussion: id })
       await this.clearJob(id)
-      this.notify(id, `审查讨论已开，等用户点「合入」或提意见；用户在回复里说“可以”不算同意合入`)
+      this.notify(id, `审查话题已开，等用户点「合入」或提意见；用户在回复里说“可以”不算同意合入`)
       return
     }
     if (!OPEN.has(disc.status)) {
@@ -409,7 +409,7 @@ export class QuickChangeService {
     })
   }
 
-  /** 没有合入：作废合入意向，在讨论里写明原因，让 Architect 处理。 */
+  /** 没有合入：作废合入意向，在话题里写明原因，让 Architect 处理。 */
   private async reject(id: string, why: string, todo: string): Promise<string> {
     await this.d.reviews.setApproval(id, undefined)
     await this.d.board.replyDiscussion(id, this.d.appActor, `没有合入：${why}`, 'discussing')
@@ -446,7 +446,7 @@ export class QuickChangeService {
       this.launchSync(id)
       return `${why}，完成后自动合入`
     }
-    // 被挡住：排队，解除后自动合入；同一个原因只在讨论里写一次
+    // 被挡住：排队，解除后自动合入；同一个原因只在话题里写一次
     const why = r.block === 'release_lock' ? '正在发布' : r.block === 'artifact_lock' ? 'app 正在写入文档' : `主工作目录不干净：${r.detail}`
     if (approval.reason !== why) {
       if (!(await this.d.reviews.updateApproval(id, { ...approval, state: 'waiting', reason: why }))) return ''
@@ -620,7 +620,7 @@ export class QuickChangeService {
     })
   }
 
-  /** 建任务，任务分支从已有的改动切出；审查讨论已开的关闭它。在 serial 里执行。返回任务号。 */
+  /** 建任务，任务分支从已有的改动切出；审查话题已开的关闭它。在 serial 里执行。返回任务号。 */
   private async convert(id: string, input: { head: string; body: string; why: string }): Promise<string> {
     const item = (await this.read()).items[id]
     const disc = await this.discussion(id)
@@ -634,7 +634,7 @@ export class QuickChangeService {
       body: [
         `## 背景\n\n原来是小改动直改 ${id}，${input.why}。\n\n${about}`,
         `## 要做什么\n\n- 改动已提交在任务分支上，在它的基础上接着做，不要重新切分支。${comments.length > 0 ? `\n- 处理审查里还没解决的意见：\n${comments.join('\n')}` : ''}`,
-        '## 验收条件\n\n- [ ] 「背景」里说明的改动已完成，审查意见已处理\n- [ ] 项目的合并前检查全部通过'
+        '## 验收条件\n\n- [ ] 「背景」里说明的改动已完成，审查意见已处理\n- [ ] 项目的合并检查全部通过'
       ].join('\n\n'),
       priority: 'P0',
       level: 3,
@@ -719,7 +719,7 @@ export class QuickChangeService {
     await this.tick()
   }
 
-  /** 上次退出时结果已写下、讨论还没定论 / 关闭：补完。返回这个直改是否已经结束。 */
+  /** 上次退出时结果已写下、话题还没定论 / 关闭：补完。返回这个直改是否已经结束。 */
   private async finishRecorded(id: string): Promise<boolean> {
     const data = await this.d.reviews.data(id).catch(() => undefined)
     const o = data?.outcome

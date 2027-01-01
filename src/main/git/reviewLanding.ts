@@ -1,11 +1,11 @@
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ARTIFACT_LOCK, LAND_LOCK_MARK, heldBySetup, RELEASE_LOCK, tryAcquire, type GitResult } from '../artifacts/artifactGit'
-import { parseWorktreeList } from './integrationDir'
+import { parseWorktreeList } from './mainWorkDir'
 
 /**
- * reviewer 的合并落地（TK-514）：reviewer（或 app）在合并目录里从主工作分支最新提交切出临时分支 `review/TK-n-<时间戳>`，
- * `git merge --no-ff <任务分支>` 并跑完合并检查；验证通过后由 app 把主工作分支**快进**到临时分支的 HEAD。
+ * reviewer 的合并落地（TK-514）：reviewer（或 app）在合并目录里从主工作分支最新提交切出合并临时分支 `review/TK-n-<时间戳>`，
+ * `git merge --no-ff <任务分支>` 并跑完合并检查；验证通过后由 app 把主工作分支**快进**到合并临时分支的 HEAD。
  * 主工作目录（检出主工作分支的目录）全程只有这一步 `git merge --ff-only`，不会出现半合并、未验证的状态。
  *
  * 快进前提（任一不满足就不动主工作分支）：
@@ -15,6 +15,7 @@ import { parseWorktreeList } from './integrationDir'
  * - 主工作目录没有进行中的合并，`ff-only` 没被未提交改动挡住。
  */
 
+/** 固定前缀，指合并临时分支。 */
 export const REVIEW_BRANCH_PREFIX = 'review/'
 
 export interface LandingDeps {
@@ -28,7 +29,7 @@ export interface LandingDeps {
 export type LandingBlock = 'release_lock' | 'artifact_lock' | 'dirty'
 
 export type LandingResult =
-  /** 已快进（或主工作分支早已是这个提交）；removed 是顺带删掉的临时分支 */
+  /** 已快进（或主工作分支早已是这个提交）；removed 是顺带删掉的合并临时分支 */
   | { kind: 'landed'; commit: string; removed: string[] }
   /** 验证期间主工作分支前进了：files 是主工作分支上新增的改动（相对两者的合并基点） */
   | { kind: 'stale'; main: string; files: string[] }
@@ -72,19 +73,19 @@ export async function checkoutBlock(deps: LandingDeps, dir: string, from: string
   return hit.length > 0 ? `${dir} 里没提交的改动会被覆盖：${hit.slice(0, 5).join('、')}${hit.length > 5 ? ' 等' : ''}` : undefined
 }
 
-/** 临时分支的名字：`review/TK-n-<yyyymmddHHMMSS>`。 */
-export function reviewBranchName(taskId: string, now: Date): string {
+/** 合并临时分支的名字：`review/TK-n-<yyyymmddHHMMSS>`。 */
+export function mergeBranchName(taskId: string, now: Date): string {
   const p = (n: number): string => String(n).padStart(2, '0')
   return `${REVIEW_BRANCH_PREFIX}${taskId}-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
 }
 
-/** 临时分支对应的任务号；不是临时分支返回 undefined。 */
-export function taskOfReviewBranch(branch: string): string | undefined {
+/** 合并临时分支对应的任务号；不是合并临时分支返回 undefined。 */
+export function taskOfMergeBranch(branch: string): string | undefined {
   return /^review\/(TK-\d+)-/.exec(branch)?.[1]
 }
 
-/** 临时分支名里的时间戳（本机时间）= 开始合并的时间（毫秒）；取不到返回 undefined。 */
-export function reviewBranchStartedAt(branch: string): number | undefined {
+/** 合并临时分支名里的时间戳（本机时间）= 开始合并的时间（毫秒）；取不到返回 undefined。 */
+export function mergeBranchStartedAt(branch: string): number | undefined {
   const m = /^review\/TK-\d+-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(branch)
   if (!m) return undefined
   const [y, mo, d, h, mi, s] = m.slice(1).map(Number)
@@ -92,10 +93,10 @@ export function reviewBranchStartedAt(branch: string): number | undefined {
 }
 
 /**
- * 删除一个临时分支：检出它的 worktree 先回到 detached（停在 `detachAt`），工作区不干净时不动它（返回 false）。
+ * 删除一个合并临时分支：检出它的 worktree 先回到 detached（停在 `detachAt`），工作区不干净时不动它（返回 false）。
  * force：未合入的分支也删（`-D`）。
  */
-export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
+export async function dropMergeBranch(deps: LandingDeps, repo: string, branch: string, detachAt: string, checkedOutIn: string | undefined): Promise<boolean> {
   if (checkedOutIn) {
     if ((await out(deps, checkedOutIn, ['status', '--porcelain', '--untracked-files=no'])) !== '') return false
     if (!(await ok(deps, checkedOutIn, ['switch', '--detach', detachAt]))) return false
@@ -104,8 +105,8 @@ export async function dropReviewBranch(deps: LandingDeps, repo: string, branch: 
 }
 
 /**
- * 把主工作分支快进到 commit（reviewer 临时分支验证通过后的 HEAD）。不抛错：所有结果都在返回值里。
- * 成功后删除已合入主工作分支的临时分支，检出它的合并目录回到 detached。
+ * 把主工作分支快进到 commit（reviewer 的合并临时分支验证通过后的 HEAD）。不抛错：所有结果都在返回值里。
+ * 成功后删除已合入主工作分支的合并临时分支，检出它的合并目录回到 detached。
  * group：一起合入的子仓库。确认全部仓库（含主仓库）都能前进之后，先前进它们，最后才是主工作分支。
  */
 export async function landReviewedCommit(repo: string, mainBranch: string, commit: string, deps: LandingDeps, group?: LandingGroup): Promise<LandingResult> {
@@ -113,7 +114,7 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   try {
     sha = await out(deps, repo, ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])
   } catch {
-    return { kind: 'invalid', message: `提交 ${commit} 不存在（应传临时分支验证通过后的 HEAD，git rev-parse HEAD）` }
+    return { kind: 'invalid', message: `提交 ${commit} 不存在（应传合并临时分支验证通过后的 HEAD，git rev-parse HEAD）` }
   }
   const commonDir = await out(deps, repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (await deps.exists(join(commonDir, RELEASE_LOCK))) return { kind: 'blocked', block: 'release_lock', detail: '发布脚本正在同步主工作分支（flagship-release.lock）' }
@@ -159,17 +160,17 @@ export async function landReviewedCommit(repo: string, mainBranch: string, commi
   } finally {
     await unlink(lock).catch(() => undefined)
   }
-  const removed = await cleanupReviewBranches(repo, mainBranch, deps, { mergedOnly: true }).catch(() => [])
+  const removed = await cleanupMergeBranches(repo, mainBranch, deps, { mergedOnly: true }).catch(() => [])
   return { kind: 'landed', commit: landed, removed }
 }
 
 /**
- * 清理临时分支 `review/*`（TK-514 兜底）：
+ * 清理合并临时分支 `review/*`（TK-514 兜底）：
  * - 已合入主工作分支的：删除；
  * - 未合入、且 `taskStatus` 给出的任务状态不是 review 的（任务已合并 / 打回 / 取消、或查不到）：也删除；
  * mergedOnly 时只做第一种。检出它的 worktree 工作区不干净时跳过（下次再清）。返回删掉的分支。
  */
-export async function cleanupReviewBranches(
+export async function cleanupMergeBranches(
   repo: string,
   mainBranch: string,
   deps: LandingDeps,
@@ -184,10 +185,10 @@ export async function cleanupReviewBranches(
     const merged = await ok(deps, repo, ['merge-base', '--is-ancestor', branch, main])
     let drop = merged
     if (!drop && !opts.mergedOnly && opts.taskStatus) {
-      const task = taskOfReviewBranch(branch)
+      const task = taskOfMergeBranch(branch)
       drop = task === undefined || (await opts.taskStatus(task)) !== 'review'
     }
-    if (drop && (await dropReviewBranch(deps, repo, branch, main, checkedOut.get(branch)))) removed.push(branch)
+    if (drop && (await dropMergeBranch(deps, repo, branch, main, checkedOut.get(branch)))) removed.push(branch)
   }
   return removed
 }

@@ -1,0 +1,61 @@
+/* 「合并检查」的开关与配置状态 */
+.check-setup {
+  display: flex;
+  flex-direction: column;
+}
+.check-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+/* 表单里的 label 默认竖排，开关这一行要横排 */
+.check-setup .check-item > label.row {
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding: 0;
+  cursor: pointer;
+}
+.check-setup .check-item > .row {
+  padding: 0;
+}
+.check-item input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.check-setup .check-item-name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.check-item-status {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.check-item-actions:empty {
+  display: none;
+}
+.check-item summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.check-item ul {
+  margin: 2px 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow: auto;
+}
+.check-item-output {
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.agent-summary {
+  margin: 8px 0;
+  font-size: 14px;
+}

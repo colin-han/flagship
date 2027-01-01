@@ -1,5 +1,5 @@
 /**
- * 从事件流（加少量讨论 / 审查 / 送达记录）里提取「用户发出的消息」和针对它的首个答复（TK-558）。
+ * 从事件流（加少量话题 / 审查 / 送达记录）里提取「用户发出的消息」和针对它的首个答复（TK-558）。
  * 纯函数，不做 IO；口径见 docs/requirements/run-status.md。
  */
 import type { TaskStatus } from '../../shared/types'
@@ -10,7 +10,7 @@ import type { MessageSource, NoReplyReason, StatMessage } from '../../shared/run
 import { answeredSeq, responsesByInput } from '../../shared/inputStatus'
 import { buildRouting } from '../../shared/routing'
 
-/** 主入口里算「答复」的事件：发给用户的消息、提问，以及回应这条输入而开的讨论（给用户看 / 答的内容）。建任务不算。 */
+/** 主入口里算「答复」的事件：发给用户的消息、提问，以及回应这条输入而开的话题（给用户看 / 答的内容）。建任务不算。 */
 export const REPLY_KINDS: ReadonlySet<FlagshipEvent['kind']> = new Set<FlagshipEvent['kind']>(['message_to_user', 'post_to_user', 'question_to_user', 'discussion_created'])
 
 /** 超过这么久还没答复的不再列为「未答复」。 */
@@ -19,9 +19,9 @@ export const EXPIRE_MS = 7 * 24 * 60 * 60_000
 export const FORM_GRACE_MS = 24 * 60 * 60_000
 /** 靠时间推测的对应关系最多跨这么久：再晚的回话多半与这条消息无关。 */
 export const GUESS_MAX_MS = 2 * 60 * 60_000
-/** 讨论里隔了这么久才有的回话，对应关系标为推测。 */
+/** 话题里隔了这么久才有的回话，对应关系标为推测。 */
 export const DISCUSSION_SURE_MS = 24 * 60 * 60_000
-/** user_input 与同时写进讨论 / 任务的那一份，时间差在此之内算同一条。 */
+/** user_input 与同时写进话题 / 任务的那一份，时间差在此之内算同一条。 */
 const DUAL_WRITE_MS = 5_000
 
 const USER = 'user'
@@ -54,18 +54,18 @@ export interface MessageInput {
   events: readonly FlagshipEvent[]
   deliveries: readonly Delivery[]
   threads: readonly ReviewThreadInfo[]
-  /** 这条用户讨论留言是否只有表单答复（没有附带文字） */
+  /** 这条用户话题留言是否只有表单答复（没有附带文字） */
   isFormOnly?: (discussionId: string, at: number) => boolean
   now: number
 }
 
 interface Draft extends StatMessage {
-  /** 主入口输入的 seq（与讨论 / 任务合并后仍保留，用于 inputSeq 归属与送达记录） */
+  /** 主入口输入的 seq（与话题 / 任务合并后仍保留，用于 inputSeq 归属与送达记录） */
   inputSeq?: number
-  /** 在事件流里的位置（讨论 / 任务消息按它找之后的答复） */
+  /** 在事件流里的位置（话题 / 任务消息按它找之后的答复） */
   seq: number
   commentNo?: number
-  /** 新建讨论的那条事件 */
+  /** 新建话题的那条事件 */
   created?: true
 }
 
@@ -91,7 +91,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
   const ts = (e: FlagshipEvent): number => Date.parse(e.ts)
   const moved = new Set(events.flatMap((e) => (e.kind === 'input_moved' && e.inputSeq !== undefined ? [e.inputSeq] : [])))
 
-  // ---- 讨论 / 任务 / 审查里的用户留言 ----
+  // ---- 话题 / 任务 / 审查里的用户留言 ----
   const drafts: Draft[] = []
   const titles = new Map(events.flatMap((e) => {
     const a = e.kind === 'discussion_created' && e.ref ? eventAction(e) : undefined
@@ -111,7 +111,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     }
   }
 
-  // ---- 主入口输入；同时写进讨论 / 任务的只算一条（现在只存一份，带 entryNo；以前存了两份，按时间认） ----
+  // ---- 主入口输入；同时写进话题 / 任务的只算一条（现在只存一份，带 entryNo；以前存了两份，按时间认） ----
   for (const e of events) {
     if (e.kind !== 'user_input' || moved.has(e.seq)) continue
     const at = ts(e)
@@ -192,7 +192,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
     if (delivered !== undefined) m.deliveredAt = Math.max(delivered, m.sentAt)
   }
 
-  /** 同一讨论里同一条回复答复了多条留言时，记下最早的那条，其余（没有送达记录的）标为推测。 */
+  /** 同一话题里同一条回复答复了多条留言时，记下最早的那条，其余（没有送达记录的）标为推测。 */
   const answeredBy = new Set<number>()
   const resultBy = new Set<number>()
   type Candidate = { at: number; inferred: boolean }
@@ -202,7 +202,7 @@ export function extractMessages(input: MessageInput): StatMessage[] {
       const wanted = (e: FlagshipEvent): boolean => !resultOnly || !e.ack
       const all = linked.get(m.inputSeq ?? m.seq) ?? linked.get(m.seq)
       const direct = all?.find(wanted)
-      // 按送达先后推断的：就在这个讨论或任务里答的算准，在别处答的标为推测
+      // 按送达先后推断的：就在这个话题或任务里答的算准，在别处答的标为推测
       const guess = direct?.inputSeq === undefined && direct?.answers?.guessed === true && direct.ref !== m.ref
       if (direct && !(guess && ts(direct) - m.sentAt > GUESS_MAX_MS)) return { at: ts(direct), inferred: guess }
       // 带 inputSeq 回过就不再推测（与主入口的处理状态一致）

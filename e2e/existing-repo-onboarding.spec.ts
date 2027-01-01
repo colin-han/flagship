@@ -23,7 +23,7 @@ import { screenshotPath } from './helpers/env'
  * 输入 1 接受（由 stub 写临时 HOME 的 ~/.claude.json，代表 Claude Code），其他输入拒绝并退出。
  *
  * 每个用例自建仓库与项目，互不依赖（失败后 Playwright 换新 app 也能独立跑）。
- * "能建任务"：任务由 agent 经 MCP 建（界面没有建任务入口），这里用 architect 会话的 MCP 配置直连 app 的 MCP 服务建一个任务，
+ * "能建任务"：任务由 agent 经 MCP 建（界面没有建任务入口），这里用 Architect 会话的 MCP 配置直连 app 的 MCP 服务建一个任务，
  * 再在界面右栏确认它出现。
  */
 
@@ -99,7 +99,7 @@ interface Case {
 }
 
 /** 项目的主工作目录（主工作分支的 worktree）：仓库目录检出的是别的分支时，预检补全落在这里（本机看板 TK-50）。 */
-async function integrationOf(page: Page, slug: string): Promise<{ dir: string; git: (...args: string[]) => string }> {
+async function mainWorkDirOf(page: Page, slug: string): Promise<{ dir: string; git: (...args: string[]) => string }> {
   const root: string = await page.evaluate((s) => (globalThis as unknown as { flagship: { defaultWorktreeRoot(slug: string): string } }).flagship.defaultWorktreeRoot(s), slug)
   const dir = join(root, 'integration')
   return { dir, git: (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim() }
@@ -167,7 +167,7 @@ async function onboard(c: Case): Promise<Page> {
   await expect(overview.locator(`[data-testid="overview-project-${c.slug}"]`)).toBeVisible({ timeout: 30_000 })
   await overview.screenshot({ path: screenshotPath(`${c.shot}-4-overview`) })
 
-  // 能建任务：architect 经 MCP 建任务，右栏出现
+  // 能建任务：Architect 经 MCP 建任务，右栏出现
   const title = `${c.name} 的第一个任务`
   const created = await createTaskViaMcp(c.slug, title)
   expect(created).toContain('已创建任务 TK-1')
@@ -179,8 +179,13 @@ async function onboard(c: Case): Promise<Page> {
 /** 点「去信任」，等内置终端出现 claude 的信任提示，输入答案并回车（1 = 接受，其他 = 拒绝）。 */
 async function answerTrustPrompt(page: Page, answer: string, shot: string): Promise<void> {
   const panel = page.locator('[data-testid="preflight"]')
-  await panel.locator('[data-testid="trust-start"]').click()
+  // 按钮贴着窗口底边时点击：终端出现在按钮下方，要自己滚进可视区（否则 xterm 暂停绘制、用户也看不到）
+  await panel.locator('[data-testid="trust-start"]').evaluate((el) => {
+    el.scrollIntoView({ block: 'end' })
+    ;(el as HTMLElement).click()
+  })
   const term = panel.locator('[data-testid="trust-terminal"]')
+  await expect(term).toBeInViewport({ ratio: 0.9 })
   await expect(term).toContainText('Do you trust the files in this folder?', { timeout: 20_000 })
   if (answer === '1') await page.screenshot({ path: screenshotPath(`${shot}-1b-trust-terminal`), fullPage: true })
   const input = term.locator('textarea.xterm-helper-textarea')
@@ -206,7 +211,7 @@ function stubSessions(): string {
   return existsSync(f) ? readFileSync(f, 'utf8') : ''
 }
 
-/** 用 architect 会话的 MCP 配置（app 写在项目数据目录 mcp/ 下）直连 app 的 MCP 服务建任务，返回工具的文本结果。 */
+/** 用 Architect 会话的 MCP 配置（app 写在项目数据目录 mcp/ 下）直连 app 的 MCP 服务建任务，返回工具的文本结果。 */
 async function createTaskViaMcp(slug: string, title: string): Promise<string> {
   // 会话名未打包运行时带 -dev 后缀：两种都认
   const dir = join(cur().env.dataDir, 'projects', slug, 'mcp')
@@ -240,7 +245,7 @@ test('普通仓库（只有 main，无 develop / .gitignore / CLAUDE.md）：补
   expect(git('rev-list', '--count', `${head}..develop`)).toBe('1')
   expect(git('show', '--name-only', '--format=', 'develop')).toBe('.gitignore\nCLAUDE.md')
   // 补全在主工作目录（develop 的 worktree）里进行：创建流程结束后它仍然干净、检出主工作分支
-  const integ = await integrationOf(page, 'plain')
+  const integ = await mainWorkDirOf(page, 'plain')
   expect(integ.git('branch', '--show-current')).toBe('develop')
   expect(integ.git('status', '--porcelain')).toBe('')
   expect(readFileSync(join(integ.dir, '.gitignore'), 'utf8')).toContain('.env.local')
@@ -258,7 +263,7 @@ test('已有 develop，.gitignore 缺少条目：补全 .gitignore 后创建', a
   const head = git('rev-parse', 'HEAD')
   const page = await onboard({ name: 'Devy', slug: 'devy', repo: dir, mainBranch: 'develop', problems: ['.gitignore 缺少 .env.local'], shot: '61-develop' })
   // 补全提交落在 develop 上：主工作目录里的 .gitignore 两个条目都有；仓库目录（main）里的原样未动
-  const integ = await integrationOf(page, 'devy')
+  const integ = await mainWorkDirOf(page, 'devy')
   const ignore = readFileSync(join(integ.dir, '.gitignore'), 'utf8')
   expect(ignore).toContain('node_modules')
   expect(ignore).toContain('.env.local')

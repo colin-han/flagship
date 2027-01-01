@@ -1,7 +1,7 @@
 /** 调研助手（docs/requirements/readonly-agents.md）：主进程与界面共用。 */
 import type { ModelSlot } from './modelProfiles'
 
-/** 时间线、讨论、任务留言里的发言人；不是会话，不能 SendMessage */
+/** 时间线、话题、任务留言里的发言人；不是会话，不能 SendMessage */
 export const RESEARCH_ACTOR = 'research-assistant'
 export const RESEARCH_LABEL = '调研助手'
 
