@@ -730,6 +730,7 @@ if (settings) {
       c.startStaleRestarts()
       c.startSchedulers()
       c.startCrossProject()
+      c.resources.beginRestore() // 项目陆续恢复：恢复完之前不把没恢复的当作已停止（TK-745）
       void c.resources.start().catch((e: unknown) => console.error('[资源] 锁管理器启动失败：', e))
       c.startContextMonitor()
       c.startActivitySummary()
@@ -824,19 +825,23 @@ if (settings) {
         if (hangText) c.noteHang(slug, hangText)
       }
       if (restore.length === 0) createWindow()
+      const restoring: Promise<unknown>[] = []
       for (const w of restore) {
         const id = createWindow(w.geometry)
         startup.mark(`窗口 ${id} 已创建`)
         if (w.slug !== null) {
           const slug = w.slug
-          void c.restoreProject(id, slug).then(() => noteHang(slug))
+          restoring.push(c.restoreProject(id, slug).then(() => noteHang(slug)))
         }
       }
       // 上次在后台运行（没有窗口）的项目仍以后台方式恢复（D-57）
       for (const slug of background) {
         startup.mark(`${slug}: 以后台方式恢复`)
-        void c.startInBackground(slug).then(() => noteHang(slug))
+        restoring.push(c.startInBackground(slug).then(() => noteHang(slug)))
       }
+      void Promise.allSettled(restoring)
+        .then(() => c.resources.endRestore())
+        .catch((e: unknown) => console.error('[资源] 启动恢复后处理独占失败：', e))
     })
 
     let ptysDrained = false

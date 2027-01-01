@@ -8,7 +8,7 @@ import { effectiveReleaseBranch } from '../../shared/release'
 import type { AgentRequest } from '../../shared/agentControl'
 import { agentOpLine } from '../../shared/agentControl'
 import type { ExternalPendingCard } from '../../shared/externalMessages'
-import { AVAILABILITY_LABEL, availabilityOf, type ResourceSnapshot } from '../../shared/resources'
+import { stoppedText, AVAILABILITY_LABEL, availabilityOf, type ResourceSnapshot } from '../../shared/resources'
 import { formatWait, type OverviewProject, type OverviewSnapshot } from '../../shared/overview'
 import { quotaFallbackText, quotaWindowText } from '../../shared/quotaUsage'
 import { stalledForMs } from '../../shared/taskStall'
@@ -287,10 +287,10 @@ export class CoordinatorQueries {
       const of = holder ? `${holder.project}/${holder.task}` : '未知任务'
       const phase = st?.phase === 'exclusive' ? `${of} 正在独占${st.windowEnd ? `，到 ${time(st.windowEnd)} 为止` : ''}` : st?.phase === 'yielding' ? `正在让出给 ${of}，等其他任务停下` : '共享，没有任务独占'
       const windows = availabilityOf(r) === 'window' ? `（${r.exclusiveWindows.map((w) => `${w.start}–${w.end}`).join('、')}）` : ''
-      out.push([`## ${r.name}`, `现在：${phase}`, `允许独占的时段：${AVAILABILITY_LABEL[availabilityOf(r)]}${windows}`, ...s.requests.filter((x) => x.resource === r.id && ['pending', 'approved', 'suspended'].includes(x.status)).map((x) => `- ${x.id} ${x.project}/${x.task}：${x.status === 'pending' ? '等你批准' : '已批准，排队中'}，理由：${oneLine(x.reason, 200)}`)].join('\n'))
+      out.push([`## ${r.name}`, `现在：${phase}`, `允许独占的时段：${AVAILABILITY_LABEL[availabilityOf(r)]}${windows}`, ...s.requests.filter((x) => x.resource === r.id && ['pending', 'approved', 'suspended'].includes(x.status)).map((x) => `- ${x.id} ${x.project}/${x.task}：${x.status === 'pending' ? '等你批准' : (stoppedText(s, x.project) ?? '已批准，排队中')}，理由：${oneLine(x.reason, 200)}`)].join('\n'))
     }
     for (const m of s.mutexes ?? []) {
-      out.push([`## ${m.name}（${m.id}，一次只能一个任务用）`, m.holder ? `现在：${m.holder.project}/${m.holder.task} 在用，从 ${time(m.holder.acquiredAt)} 开始` : '现在：空闲', ...m.queue.map((w, i) => `- 排队第 ${i + 1}：${w.project}/${w.task}，从 ${time(w.enqueuedAt)} 开始等`)].join('\n'))
+      out.push([`## ${m.name}（${m.id}，一次只能一个任务用）`, m.holder ? `现在：${m.holder.project}/${m.holder.task} 在用，从 ${time(m.holder.acquiredAt)} 开始` : '现在：空闲', ...m.queue.map((w, i) => `- 排队第 ${i + 1}：${w.project}/${w.task}，从 ${time(w.enqueuedAt)} 开始等${stoppedText(s, w.project) ? `；${stoppedText(s, w.project)}` : ''}`)].join('\n'))
     }
     for (const c of s.conditions ?? []) {
       const status = c.status === 'available' ? '可用' : c.status === 'unavailable' ? '不可用' : '未知'

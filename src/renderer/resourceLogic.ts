@@ -1,4 +1,6 @@
 import {
+  NOT_RUNNING_QUEUE_TEXT,
+  stoppedText,
   activeRequest,
   availabilityOf,
   currentWindow,
@@ -62,10 +64,12 @@ export function queueHint(snap: ResourceSnapshot | null, now: number, resource =
   const queue = queueOf(snap.requests, resource)
   if (queue.length === 0) return null
   const head = `队列中有 ${queue.length} 条申请`
+  const runnable = queue.filter((r) => !stoppedText(snap, r.project))
+  if (runnable.length === 0) return `${head}，${NOT_RUNNING_QUEUE_TEXT}`
   const mode = availabilityOf(def)
   if (mode === 'never') return `${head}，已禁止独占，等解除`
   // 队首中最早能开始的时刻（notBefore 已到视为现在）
-  const earliest = Math.max(now, Math.min(...queue.map((r) => (r.notBefore ? Date.parse(r.notBefore) : 0))))
+  const earliest = Math.max(now, Math.min(...runnable.map((r) => (r.notBefore ? Date.parse(r.notBefore) : 0))))
   if (mode === 'always') return earliest === now ? `${head}，即将开始让出` : `${head}，将于 ${formatMD(earliest)} 开始`
   const win = currentWindow(def.exclusiveWindows, earliest)
   if (win && earliest === now) return `${head}，即将开始让出`

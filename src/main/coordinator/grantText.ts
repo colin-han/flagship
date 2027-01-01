@@ -1,6 +1,6 @@
 /** 把资源发放的询问写成给协调者看的文字（docs/requirements/coordinator.md §7）。其中的理由、任务标题都是资料。 */
 import { grantWaitText, type GrantInquiry, type GrantLogEntry, type InquiryItem } from '../../shared/resourceGrants'
-import { LOCAL_COMPUTE, type ResourceSnapshot } from '../../shared/resources'
+import { LOCAL_COMPUTE, NOT_RUNNING_QUEUE_TEXT, stoppedText, type ResourceSnapshot } from '../../shared/resources'
 import { formatMinute } from '../store/memoryStore'
 
 /** 申请对应任务里和发放有关的部分 */
@@ -24,8 +24,8 @@ export function occupancyText(snap: ResourceSnapshot): string {
   const state = snap.states.find((s) => s.resource === LOCAL_COMPUTE)
   const by = snap.requests.find((r) => r.id === state?.request)
   const compute = !state || state.phase === 'shared' ? '本机：共享中' : `本机：${by ? `${by.project} ${by.task}（${by.id}）` : '有任务'}${state.phase === 'exclusive' ? '正在独占' : '即将独占'}`
-  const queue = snap.requests.filter((r) => r.status === 'approved' || r.status === 'suspended').map((r) => `${r.id} ${r.project} ${r.task}`)
-  const mutexes = (snap.mutexes ?? []).map((v) => `${mutexLine(v.id, snap)}${v.queue.length ? `；排队：${v.queue.map((w) => `${w.project} ${w.task}`).join('、')}` : ''}`)
+  const queue = snap.requests.filter((r) => r.status === 'approved' || r.status === 'suspended').map((r) => `${r.id} ${r.project} ${r.task}${stoppedText(snap, r.project) ? `（${NOT_RUNNING_QUEUE_TEXT}）` : ''}`)
+  const mutexes = (snap.mutexes ?? []).map((v) => `${mutexLine(v.id, snap)}${v.queue.length ? `；排队：${v.queue.map((w) => `${w.project} ${w.task}${stoppedText(snap, w.project) ? `（${NOT_RUNNING_QUEUE_TEXT}）` : ''}`).join('、')}` : ''}`)
   return [compute, ...(queue.length ? [`已批准、在排队的独占申请：${queue.join('、')}`] : []), ...mutexes].join('\n')
 }
 

@@ -685,6 +685,7 @@ export class ProjectLifecycleService {
         ctx.reportsPending = false
         this.h.flushInjectors(ctx)
       })
+    void this.h.resources.projectOpened(ctx).catch((e: unknown) => console.error('[资源] 项目运行后重新评估失败：', errMsg(e)))
     void this.h.smartNetwork.refresh() // 项目引用智能 Profile（TK-333）：确保在检测网络、必要时弹确认框
     // 话题入库（D-74）：先把旧的 Artifact 话题迁移成文档话题（一次性、可重入），再开始跟随已绑定的文件
     void ctx
@@ -927,14 +928,13 @@ export class ProjectLifecycleService {
       await ctx.fullTest.stopped()
       await ctx.checkSetup.stopped()
       await ctx.research.stopped()
-      await this.h.resources.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
+      await this.h.resources.projectStopped(ctx).catch((e: unknown) => console.error('[资源] 停止项目时交回资源失败：', errMsg(e)))
       ctx.login.dispose()
       await ctx.sessions.whenIdle().catch(() => undefined)
       // 不等结果的后台写入（看板对账、待送达消息、运行记录等）还在写时，删除项目会失败，或把目录又建出来（TK-576）
       await ctx.runLog.idle()
       await whenLocksIdle(ctx.dir)
       this.h.contexts.delete(slug)
-      if (this.h.resources.service.mutexDefs().length > 0) void this.h.taskCycle.checkDispatch() // 释放的互斥资源可以给别的项目了
       if (this.h.windowState.lastProject === slug) this.h.windowState.lastProject = undefined
       this.h.windowState.saveState()
       if (failed.length > 0) await this.h.windowState.recordUnstopped(failed)

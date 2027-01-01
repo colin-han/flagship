@@ -33,6 +33,7 @@ import { runMutexCheck } from '../resources/mutexCheck'
 import type { GrantBroker } from '../resources/grantBroker'
 import type { ResourceService } from '../resources/resourceService'
 import { APP_EVENT_ACTOR, errMsg } from './constants'
+import { runningProject } from './projectRunning'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 import type { MessageKind } from '../project/delivery'
@@ -120,7 +121,9 @@ export class MutexOps {
     /** 挂起任务在等的条件是否都满足 */
     private readonly conditionsSatisfied: (ctx: ProjectContext, t: Task) => boolean,
     /** 授予前先询问（D-147）；它不生效时按原规则 */
-    private readonly grants: GrantBroker
+    private readonly grants: GrantBroker,
+    /** app 还在启动恢复项目 */
+    private readonly restoring: () => boolean
   ) {}
 
   dispose(): void {
@@ -395,8 +398,7 @@ export class MutexOps {
   }
 
   private openProject(slug: string): ProjectContext | undefined {
-    const ctx = this.h.contexts.get(slug)
-    return ctx?.activated ? ctx : undefined
+    return runningProject(this.h.contexts, slug)
   }
 
   private wantsQueue(ctx: ProjectContext, t: Task, tasks: readonly Task[], phases: readonly Phase[], now: number): string[] {
@@ -689,10 +691,17 @@ export class MutexOps {
       const found = new Map<string, Candidate>()
       const ready: GrantItem[] = []
       const direct: string[] = []
+      const gone = new Set<string>()
       for (const key of order) {
         const w = queue.find((x) => keyOf(x.project, x.task) === key) as MutexWaiter
         if (failed.has(key)) continue
-        if (!this.openProject(w.project) || this.inFlight.has(key)) {
+        const stopped = !this.openProject(w.project)
+        // 项目没有运行：不询问，已经在问的作废（启动恢复中的保持现状）
+        if (stopped && !this.restoring()) {
+          gone.add(key)
+          continue
+        }
+        if (stopped || this.inFlight.has(key)) {
           hold.add(key)
           continue
         }
@@ -704,7 +713,7 @@ export class MutexOps {
         else if (!this.grants.needsAsk(key) || (this.checksPassed(w.project, c.resources) && !(await this.taskHeld(c)))) ready.push(this.itemOf(c))
       }
       // 有联合申请的由独占那条一起问，不单独留记录
-      const alone = order.filter((key) => !this.service.snapshot().requests.some((r) => r.joint && keyOf(r.project, r.task) === key && this.service.activeRequestOf(r.project, r.task)?.id === r.id))
+      const alone = order.filter((key) => !gone.has(key) && !this.service.snapshot().requests.some((r) => r.joint && keyOf(r.project, r.task) === key && this.service.activeRequestOf(r.project, r.task)?.id === r.id))
       this.grants.sync('mutex', { alive: new Set(alone), ready, hold })
       for (const key of [...direct, ...this.grants.allowed('mutex', order)]) {
         const c = found.get(key)

@@ -8,6 +8,7 @@ import { useResources } from '../resourceStore'
 import { useNow } from '../useNow'
 import { useStore } from '../store'
 import { grantOf, grantText } from '@shared/resourceGrants'
+import { NOT_RUNNING_QUEUE_TEXT } from '@shared/resources'
 import { GrantNowButton } from './GrantControls'
 
 /**
@@ -281,6 +282,7 @@ function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
   const [error, setError] = useState<string | null>(null)
   const grants = useResources((s) => s.snapshot?.grants)
   const requests = useResources((s) => s.snapshot?.requests)
+  const stopped = useResources((s) => s.snapshot?.stopped)
   const jointOf = (w: { project: string; task: string }): string | undefined =>
     requests?.find((r) => r.project === w.project && r.task === w.task && r.joint?.mutexes.includes(v.id) && (r.status === 'approved' || r.status === 'suspended' || r.handback))?.id
   if (v.queue.length === 0) return null
@@ -304,7 +306,11 @@ function Queue({ v }: { v: MutexView }): React.JSX.Element | null {
                 和本机独占一起申请（{jointOf(w)}）
               </span>
             ) : null}
-            {grantOf(grants, waiterKey(w)) ? (
+            {stopped?.includes(w.project) ? (
+              <span className="dim" data-testid="mutex-queue-status">
+                {NOT_RUNNING_QUEUE_TEXT}
+              </span>
+            ) : grantOf(grants, waiterKey(w)) ? (
               <span className="dim" data-testid="mutex-queue-status">
                 {grantText(grantOf(grants, waiterKey(w))) ?? '已同意，等发放'}
               </span>

@@ -10,8 +10,11 @@ import {
   formatHM,
   LOCAL_COMPUTE,
   isYieldReason,
+  isLockLostReason,
+  NOT_RUNNING_QUEUE_TEXT,
   onlyWaitsForRequest,
   pickHead,
+  PROJECT_STOPPED_REASON,
   WINDOW_END_REASON,
   yieldReason,
   type ExclusiveRequest,
@@ -33,6 +36,7 @@ import { APP_EVENT_ACTOR, errMsg } from './constants'
 import { mutexHolderOf } from '../../shared/mutexResources'
 import { HANDOFF_GRACE_MS, MutexOps } from './mutexOps'
 import { ConditionOps } from './conditionOps'
+import { runningProject } from './projectRunning'
 import type { ProjectContext } from './types'
 import type { AppController } from '../appController'
 import { FLAGSHIP_EVENT } from '../../shared/messagePrefix'
@@ -104,6 +108,10 @@ export class ResourceOps {
   /** 正在交回独占的申请里，worker 收到通知后运行过的：停下就说明已收尾 */
   private readonly wrapping = new Set<string>()
   private readonly setTimer: (fn: () => void, ms: number) => unknown
+  /** app 启动恢复项目中：还没恢复的项目保持现状，不当作已停止 */
+  private restoring = false
+  /** start 的进度：项目停止 / 打开要等锁文件读完才能判断 */
+  private starting: Promise<void> | undefined
 
   constructor(private readonly h: ResourceOpsHost) {
     const clock = h.deps.resourceClock
@@ -135,10 +143,15 @@ export class ResourceOps {
       log: (m) => console.log(m)
     })
     this.condition = new ConditionOps(h, this.service, timing, () => h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot()))
-    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t), this.grants)
+    this.mutex = new MutexOps(h, this.service, timing, (ctx, now) => h.taskCycle.planInputOf(ctx, now), (t) => this.condition.gate(t), (ctx, t) => this.condition.satisfied(ctx, t), this.grants, () => this.restoring)
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.starting = this.load()
+    return this.starting
+  }
+
+  private async load(): Promise<void> {
     await this.grants.start()
     await this.service.start()
     if (this.service.mutexDefs().length > 0 || this.service.conditionDefs().length > 0) void this.h.checkDispatch() // 重启后按看板对账占用与队列、重新检查条件
@@ -153,7 +166,80 @@ export class ResourceOps {
 
   snapshot(): ResourceSnapshot {
     const grants = this.grants.view()
-    return { ...this.service.snapshot(), conditions: this.condition.views(), ...(grants.active || grants.log.length > 0 ? { grants } : {}) }
+    const snap = this.service.snapshot()
+    const queued = [...snap.requests.filter((r) => r.status === 'approved' || r.status === 'suspended'), ...(snap.mutexes ?? []).flatMap((m) => m.queue)]
+    const stopped = [...new Set(queued.map((x) => x.project))].filter((slug) => !runningProject(this.h.contexts, slug)).sort()
+    return { ...snap, conditions: this.condition.views(), ...(grants.active || grants.log.length > 0 ? { grants } : {}), ...(stopped.length > 0 && !this.restoring ? { stopped } : {}) }
+  }
+
+  // ---------- 项目停止与重新运行（TK-745） ----------
+
+  /** app 启动时要陆续恢复项目：在 {@link endRestore} 之前，没恢复上来的项目保持现状 */
+  beginRestore(): void {
+    this.restoring = true
+  }
+
+  /** 启动恢复结束：仍没有运行的项目按停止处理，交回它持有的独占 */
+  async endRestore(): Promise<void> {
+    this.restoring = false
+    if (!(await this.loaded())) return
+    await this.releaseStopped()
+    await this.reevaluate()
+  }
+
+  /** 项目停止（上下文已停用）：交回它占着的资源；排队的位置和批准保留 */
+  async projectStopped(ctx: ProjectContext): Promise<void> {
+    await this.mutex.projectClosed(ctx).catch((e: unknown) => console.error('[互斥资源] 停止项目时释放失败：', errMsg(e)))
+    if (!(await this.loaded())) return
+    await this.releaseStopped(ctx)
+    await this.reevaluate()
+  }
+
+  /** 项目重新运行：补上停着时错过的恢复，立即重新评估 */
+  async projectOpened(ctx: ProjectContext): Promise<void> {
+    if (!(await this.loaded())) return
+    if (this.service.isShared()) {
+      for (const t of await ctx.board.listTasks('blocked')) {
+        if (!isYieldReason(t.blockedOn?.reason)) continue
+        await this.resumeFromLock(ctx, t, '资源已回到共享状态，自动解除挂起（优先派回原负责人）').catch((e: unknown) => console.error(`[资源] 恢复 ${ctx.cfg.slug} ${t.id} 失败：`, errMsg(e)))
+      }
+    }
+    await this.reevaluate()
+  }
+
+  /** 等 start 读完；没启动过（或启动失败）时不动锁状态 */
+  private async loaded(): Promise<boolean> {
+    if (!this.starting) return false
+    return this.starting.then(() => true, () => false)
+  }
+
+  private async reevaluate(): Promise<void> {
+    await this.service.tick()
+    // 不等派单：停止项目时调用方占着窗口操作队列
+    void this.h.checkDispatch().catch((e: unknown) => console.error('[资源] 重新派单失败：', errMsg(e)))
+    this.h.deps.host.broadcast(IPC_PUSH.resourceChanged, this.snapshot())
+  }
+
+  /** 没有运行的项目持有的独占：退回队列，任务挂起；stopping = 正在停止的那个（没打开过的项目没有它的上下文） */
+  private async releaseStopped(stopping?: ProjectContext): Promise<void> {
+    for (const r of this.service.snapshot().requests) {
+      if (r.status !== 'running' || runningProject(this.h.contexts, r.project)) continue
+      await this.service.requeue(r.id, PROJECT_STOPPED_REASON)
+      const board = stopping?.cfg.slug === r.project ? stopping.board : await this.boardOf(r.project)
+      const t = await board?.getTask(r.task).catch(() => undefined)
+      if (!board || !t || !(occupiesWorker(t) || t.status === 'todo')) continue
+      await board
+        .updateTask(t.id, APP_EVENT_ACTOR, { status: 'blocked', waitFor: { reason: `${PROJECT_STOPPED_REASON}：打开后继续排队（${r.id}）` }, note: `项目停止，已交回本机独占；${r.id} 保留排队，打开项目后继续，不用重新批准` })
+        .catch((e: unknown) => console.error(`[资源] 挂起 ${r.project} ${r.task} 失败：`, errMsg(e)))
+    }
+  }
+
+  private async boardOf(project: string): Promise<BoardStore | undefined> {
+    const board = this.h.contexts.get(project)?.board
+    if (board) return board
+    if (!(await this.h.store.list()).some((p) => p.slug === project)) return undefined
+    const dir = this.h.deps.paths.projectDir(project)
+    return new BoardStore(dir, new EventLog(dir))
   }
 
   // ---------- 发放前询问（D-147） ----------
@@ -168,16 +254,14 @@ export class ResourceOps {
   /** 用户点「现在就给」：跳过询问，不跳过硬条件；现在给不了就抛出原因 */
   async grantNow(key: string): Promise<void> {
     if (!this.grants.active) throw new Error('现在没有由协调者安排资源，申请会按现有规则自动发放')
+    const project = key.startsWith('XR-') ? this.service.snapshot().requests.find((r) => r.id === key)?.project : key.split(':')[0]
+    if (project !== undefined && !runningProject(this.h.contexts, project)) throw new Error(`现在还不能给：${project} ${NOT_RUNNING_QUEUE_TEXT}`)
     this.grants.allowByUser(key.startsWith('XR-') ? await this.service.grantableNow(key) : await this.mutex.grantableNow(key))
   }
 
   private async taskState(project: string, task: string): Promise<'open' | 'ended' | undefined> {
-    let board = this.h.contexts.get(project)?.board
-    if (!board) {
-      if (!(await this.h.store.list()).some((p) => p.slug === project)) return undefined
-      const dir = this.h.deps.paths.projectDir(project)
-      board = new BoardStore(dir, new EventLog(dir))
-    }
+    const board = await this.boardOf(project)
+    if (!board) return undefined
     const t = await board.getTask(task).catch(() => undefined)
     return t && (isTaskClosed(t) ? 'ended' : 'open')
   }
@@ -315,14 +399,17 @@ export class ResourceOps {
   private async taskStates(requests: readonly ExclusiveRequest[]): Promise<RequestTaskStates> {
     const out: Record<string, RequestTaskState> = {}
     for (const r of requests) {
-      const ctx = this.h.contexts.get(r.project)
-      if (!ctx) continue
+      const ctx = runningProject(this.h.contexts, r.project)
+      if (!ctx) {
+        out[r.id] = { state: 'blocked', detail: NOT_RUNNING_QUEUE_TEXT, ...(this.restoring ? { checking: true as const } : { stopped: true as const }) }
+        continue
+      }
       const t = await ctx.board.getTask(r.task).catch(() => undefined)
       if (!t) continue
       if (isTaskClosed(t)) out[r.id] = { state: 'ended', taskStatus: t.status }
       else if (t.status === 'blocked') {
         const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-        if (isYieldReason(t.blockedOn?.reason) || t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
+        if (isYieldReason(t.blockedOn?.reason) || isLockLostReason(t.blockedOn?.reason) || onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), this.mutex.obtainable(ctx, t))) continue
         const checking = this.mutex.free(r.project, t) && onlyWaitsForRequest(t, r.id, depsOk, this.condition.satisfied(ctx, t), true)
         out[r.id] = { state: 'blocked', detail: blockedDetail(t), ...(checking ? { checking } : {}) }
       } else if (t.status === 'todo' && !this.mutex.obtainable(ctx, t)) {
@@ -472,7 +559,7 @@ export class ResourceOps {
         if (t?.status === 'todo') await this.mutex.reserve(ctx, t)
         if (t?.status === 'blocked') {
           const depsOk = dependencyState(t, await ctx.board.listTasks().catch((): Task[] => [])).satisfied
-          if (t.blockedOn?.reason?.startsWith(WINDOW_END_REASON) || isYieldReason(t.blockedOn?.reason)) {
+          if (isLockLostReason(t.blockedOn?.reason) || isYieldReason(t.blockedOn?.reason)) {
             await this.resumeFromLock(ctx, t, `已取得${def.name}的独占锁（${e.request.id}${end}），解除挂起`)
           } else if (onlyWaitsForRequest(t, e.request.id, depsOk, this.condition.satisfied(ctx, t), true)) {
             await this.resumeFromLock(ctx, t, `独占已授权（${e.request.id}${end}），自动解除挂起`)
