@@ -218,8 +218,12 @@ test('缩放后固定标题之间没有缝（TK-719）：界面缩放 -1、0、0
       for (const sel of ['.right-panel', '.sidebar-list']) {
         for (const ratio of [0, 0.3, 0.5, 0.7, 1]) {
           await scrollTo(window, sel, ratio)
-          const gaps = await seamReport(window, sel)
-          if (gaps.length > 0) found.push(`zoom=${level} ${sel} ratio=${ratio} gaps=${gaps.join(',')}`)
+          // 缩放后页面要过几帧才重排、重算偏移：等缝消失，一直不消失才算缝
+          let gaps: readonly number[] = []
+          await expect
+            .poll(async () => (gaps = await seamReport(window, sel)), { timeout: 2_000 })
+            .toEqual([])
+            .catch(() => found.push(`zoom=${level} ${sel} ratio=${ratio} gaps=${gaps.join(',')}`))
           if (sel === '.right-panel' && ratio === 0.5 && (level === 0 || level === 0.5)) {
             await window.locator('.right-panel').screenshot({ path: screenshotPath(`sticky-root-heads-right-zoom-${level}`) })
           }

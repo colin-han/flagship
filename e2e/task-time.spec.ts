@@ -15,6 +15,10 @@ const doc = (meta: Record<string, unknown>, body: string): string =>
 const pad = (n: number): string => String(n).padStart(2, '0')
 /** 今天的 HH:mm（本地时间），与界面显示的格式一致。 */
 const todayHm = (d: Date): string => `${pad(d.getHours())}:${pad(d.getMinutes())}`
+/** 今年里一个不是今天的时刻（界面跨年会带上年份，日期不能写死）。 */
+const now = new Date()
+const DONE_AT = new Date(now.getFullYear(), 0, now.getMonth() === 0 && now.getDate() === 1 ? 2 : 1, 9, 5)
+const DONE_MD = `01-${pad(DONE_AT.getDate())}`
 
 test.beforeAll(async () => {
   app = await launchApp()
@@ -45,7 +49,7 @@ test('创建项目，在项目设置里选发布分支并保存，播种待发�
   const root = join(app.env.dataDir, 'projects', 'epsilon')
   mkdirSync(join(root, 'tasks'), { recursive: true })
   const mergedAt = new Date().toISOString()
-  const doneAt = new Date(2026, 10, 20, 9, 5).toISOString()
+  const doneAt = DONE_AT.toISOString()
   writeFileSync(
     join(root, 'tasks', 'TK-1-merged-seed.md'),
     doc({ id: 'TK-1', title: '待发布的播种任务', status: 'merged', priority: 'P1', createdBy: 'e2e', branch: 'task/TK-1-seed', mergeCommit: 'abcdef1234567', mergedAt, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: mergedAt }, '## 背景\n\ne2e。\n\n## 进展记录\n')
@@ -80,7 +84,7 @@ test('已完成：完成时间显示为 MM-DD HH:mm（非今天），悬停显�
   if (await group.evaluate((el) => el.classList.contains('collapsed'))) await group.locator('.group-head').first().click()
   const row = group.locator('.task-item', { hasText: 'TK-2' })
   const time = row.locator('[data-testid="task-time"]')
-  await expect(time).toHaveText('11-20 09:05')
-  await expect(time).toHaveAttribute('title', '完成于 2026-11-20 09:05:00')
+  await expect(time).toHaveText(`${DONE_MD} 09:05`)
+  await expect(time).toHaveAttribute('title', `完成于 ${DONE_AT.getFullYear()}-${DONE_MD} 09:05:00`)
   await window.screenshot({ path: screenshotPath('171-task-time-done') })
 })
