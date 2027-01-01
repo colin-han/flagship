@@ -179,8 +179,13 @@ async function onboard(c: Case): Promise<Page> {
 /** 点「去信任」，等内置终端出现 claude 的信任提示，输入答案并回车（1 = 接受，其他 = 拒绝）。 */
 async function answerTrustPrompt(page: Page, answer: string, shot: string): Promise<void> {
   const panel = page.locator('[data-testid="preflight"]')
-  await panel.locator('[data-testid="trust-start"]').click()
+  // 按钮贴着窗口底边时点击：终端出现在按钮下方，要自己滚进可视区（否则 xterm 暂停绘制、用户也看不到）
+  await panel.locator('[data-testid="trust-start"]').evaluate((el) => {
+    el.scrollIntoView({ block: 'end' })
+    ;(el as HTMLElement).click()
+  })
   const term = panel.locator('[data-testid="trust-terminal"]')
+  await expect(term).toBeInViewport({ ratio: 0.9 })
   await expect(term).toContainText('Do you trust the files in this folder?', { timeout: 20_000 })
   if (answer === '1') await page.screenshot({ path: screenshotPath(`${shot}-1b-trust-terminal`), fullPage: true })
   const input = term.locator('textarea.xterm-helper-textarea')

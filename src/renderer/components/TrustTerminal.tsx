@@ -34,6 +34,8 @@ export function TrustTerminal({ repoPath, onEnd, onError }: Props): React.JSX.El
     term.loadAddon(fit)
     term.open(host)
     fit.fit()
+    // 终端常出现在按钮下方、窗口之外：滚进可视区，否则用户看不到，xterm 在不可见时也不绘制（TK-746）
+    host.scrollIntoView({ block: 'nearest' })
 
     let id: string | undefined
     let ended = false
